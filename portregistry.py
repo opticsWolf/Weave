@@ -3,10 +3,8 @@
 Weave: A modular PySide6 framework for the visual synthesis 
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
-
 SPDX-License-Identifier: Apache-2.0
 """
-
 import re
 import json
 from pathlib import Path
@@ -80,7 +78,14 @@ class PortRegistry:
     ``trace_color_palette``.  Use ``resolve_color(index)`` to obtain a
     ``QColor`` at render-time so that trace and port colours follow the
     current theme automatically.
+    
+    Persistence (Custom Types)
+    --------------------------
+    Custom types (type_id >= 200) are tracked in memory during runtime. 
+    Use :meth:`load_persistence` on startup and :meth:`save_persistence` 
+    on shutdown to ensure deterministic IDs/colors across application restarts.
     """
+    
     _by_name: ClassVar[Dict[str, PortType]] = {}
     _by_id: ClassVar[Dict[int, PortType]] = {}
     _cast_registry: ClassVar[Dict[Tuple[int, int], Optional[ConverterFunc]]] = {}
@@ -89,7 +94,79 @@ class PortRegistry:
     # Auto-incrementing colour-palette index for custom types.
     # The default palette has 256 entries (indices 0-255).
     # Custom types that do not specify an explicit index get 256+.
-    _next_color_index: ClassVar[int] = 256
+    _next_color_index: ClassVar[int] = 96
+
+    # ==========================================================================
+    # PERSISTENCE STATE FOR CUSTOM TYPES (ID >= 200)
+    # ==========================================================================
+    
+    _persistence_data: ClassVar[Dict[str, Dict]] = {}
+    _state_file: ClassVar[Union[str, Path]] = "port_registry_state.json"
+
+    @classmethod
+    def load_persistence(cls, filepath: Union[str, Path] | None = None) -> None:
+        """Load custom type ID/color mappings from a JSON state file.
+        
+        Automatically synchronizes internal counters (_next_id, _next_color_index)
+        to be strictly greater than any loaded values, preventing in-session collisions.
+        
+        Args:
+            filepath: Path to the persistence JSON file. Defaults to class-level _state_file.
+        """
+        path = Path(filepath or cls._state_file)
+        
+        # Graceful skip on first run / missing file
+        if not path.exists():
+            log.debug("Port registry state file not found. Starting with fresh counters.")
+            return
+
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                raw = json.load(f)
+            
+            # Structural validation before applying
+            if not isinstance(raw, dict):
+                raise TypeError("State file must contain a JSON object")
+                
+            cls._persistence_data = raw
+            
+            # Safely compute next available counters
+            max_id = max((meta['type_id'] for meta in cls._persistence_data.values()), default=199)
+            max_color = max((meta['color_index'] for meta in cls._persistence_data.values()), default=255)
+            
+            cls._next_id = max_id + 1
+            cls._next_color_index = max_color + 1
+            log.info("Loaded port registry state: %d custom types persisted.", len(cls._persistence_data))
+
+        except (json.JSONDecodeError, KeyError, TypeError, UnicodeDecodeError) as e:
+            # Fallback: discard corrupted data, reset to clean defaults
+            log.warning("Port registry state file is invalid or malformed (%s). Resetting to fresh state.", e)
+            cls._persistence_data = {}
+            
+        except OSError as e:
+            # Handles permission denied, read-only FS, locked files, etc.
+            log.error("Failed to read port registry state file (%s). Running without persistence.", e)
+            cls._persistence_data = {}
+
+    @classmethod
+    def save_persistence(cls, filepath: Union[str, Path] | None = None) -> None:
+        """Save mappings using atomic writes to prevent corruption on crash.
+        
+        Call this during application shutdown or after batch registrations 
+        to persist deterministic assignments across restarts.
+        
+        Args:
+            filepath: Destination path for the JSON state file.
+        """
+        path = Path(filepath or cls._state_file)
+        try:
+            tmp_path = path.with_suffix('.tmp')
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(cls._persistence_data, f, indent=2)
+            # Atomic rename (POSIX & Windows safe)
+            tmp_path.replace(path)
+        except OSError as e:
+            log.error("Failed to save port registry state (%s). Changes will not persist across restarts.", e)
 
     @classmethod
     def next_type_id(cls) -> int:
@@ -168,6 +245,10 @@ class PortRegistry:
         ``[0, 255]`` via modulo, so an out-of-range value such as 300
         silently becomes 44.  Duplicate colour usage across different
         port types is permitted by design.
+        
+        Custom types (type_id >= 200) automatically track their assigned 
+        ID and color_index in memory. Call :meth:`save_persistence` to 
+        write them to disk for deterministic cross-session behavior.
         """
         lower_name = name.lower()
 
@@ -183,21 +264,31 @@ class PortRegistry:
             )
             return existing
 
-        # Auto-assign ID if not provided
-        if type_id is None:
-            type_id = cls.next_type_id()
-
-        # Auto-assign colour index if not provided; otherwise wrap any
-        # caller-supplied value into the valid palette range so that
-        # resolve_color() can always find a slot.
-        if color_index is None:
-            color_index = cls.next_color_index()
+        # ==========================================================================
+        # PERSISTENCE-AWARE AUTO-ASSIGNMENT
+        # ==========================================================================
+        
+        meta = cls._persistence_data.get(lower_name)
+        if meta:
+            # Reuse previously assigned ID and color for deterministic behavior
+            type_id = meta['type_id']
+            color_index = meta['color_index']
         else:
-            wrapped = color_index % 256
-            if wrapped != color_index:
-                log.debug("Port '%s': color_index %d wrapped to %d",
-                          name, color_index, wrapped)
-            color_index = wrapped
+            # Auto-assign ID if not provided
+            if type_id is None:
+                type_id = cls.next_type_id()
+
+            # Auto-assign colour index if not provided; otherwise wrap any
+            # caller-supplied value into the valid palette range so that
+            # resolve_color() can always find a slot.
+            if color_index is None:
+                color_index = cls.next_color_index()
+            else:
+                wrapped = color_index % 256
+                if wrapped != color_index:
+                    log.debug("Port '%s': color_index %d wrapped to %d",
+                              name, color_index, wrapped)
+                color_index = wrapped
 
         # type_id collision is still a real error (the name guard is
         # handled above by the idempotency short-circuit).
@@ -243,6 +334,16 @@ class PortRegistry:
                         "type — cast skipped",
                         name, target,
                     )
+
+        # ==========================================================================
+        # PERSIST CUSTOM TYPES (ID >= 200)
+        # ==========================================================================
+        
+        if type_id >= 200:
+            cls._persistence_data[lower_name] = {
+                'type_id': type_id,
+                'color_index': color_index
+            }
 
         return new_type
 
@@ -349,12 +450,8 @@ class PortRegistry:
 #      9    Generic         [135, 135, 135, 255]
 #      8    Dummy           [120, 120, 120, 255]
 #      7    Number          [105, 105, 105, 255]
-#    125    Float           [  0, 255, 127, 255]
-#    166    Int             [  0, 127, 255, 255]
-
-
-#    166    Float           [  0, 127, 255, 255]
 #    125    Int             [  0, 255, 127, 255]
+#    166    Float           [  0, 127, 255, 255]
 #     24    Bool            [255,  76,  76, 255]
 #     59    String          [255, 191,   0, 255]
 #    221    Collection      [156,  89, 178, 255]
