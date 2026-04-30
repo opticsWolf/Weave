@@ -427,11 +427,16 @@ class PortRegistry:
 #
 #  UTILITIES
 #  110  = DateTime
-#  111  = Color             (QColor)
-#  120  = Path              (pathlib.Path / filepath)
-#  121  = Enum              (enum selection / choice)
-#  122  = Regex             (re.Pattern)
-#  123  = Error             (exception / result wrapper)
+#  115  = Color             (QColor)
+#
+#  120  = PathBase          (abstract parent for paths)
+#  121  = FilePath          (specific to files)
+#  122  = DirPath           (specific to directories)
+
+#  130  = Enum              (enum selection / choice)
+#  140  = Regex             (re.Pattern)
+#  145  = Error             (exception / result wrapper)
+#
 #
 #  CUSTOM
 #  200+ = Reserved for user-registered custom types
@@ -470,7 +475,9 @@ class PortRegistry:
 #    240    PILImage        [217,  54, 163, 255]
 #     58    DateTime        [255, 210,  76, 255]
 #    237    Color           [255,  76, 210, 255]
-#     62    Path            [178, 156,  89, 255]
+#     62    PathBase        [178, 156,  89, 255]
+#     63    FilePath        [190, 166,  95, 255]
+#     65    DirPath         [165, 144,  78, 255]
 #     64    Enum            [217, 190,  54, 255]
 #     35    Regex           [255, 121,  76, 255]
 #     23    Error           [255,   0,   0, 255]
@@ -538,7 +545,9 @@ def setup_default_ports():
         casts_to={
             41: lambda s: list(s),    # String -> List (chars)
             42: lambda s: tuple(s),   # String -> Tuple
-            120: lambda s: Path(s),   # String -> Path
+            120: lambda s: Path(s),   # String -> PathBase
+            121: lambda s: Path(s),   # String -> FilePath
+            122: lambda s: Path(s),   # String -> DirPath
         }
     )
 
@@ -611,7 +620,7 @@ def setup_default_ports():
         formatter=lambda x: f"JSON({len(x)} chars)" if isinstance(x, str) else str(x),
         casts_to={
             50: lambda j: json.loads(j),      # JSON -> Dict
-            41: lambda j: json.loads(j) if isinstance(json.loads(j), list) else list(json.loads(j).items()),  # JSON -> List
+            41: lambda j: parsed if isinstance((parsed := json.loads(j)), list) else list(parsed.items()),  # JSON -> List
             30: lambda j: j,                   # JSON -> String (identity)
         }
     )
@@ -773,7 +782,7 @@ def setup_default_ports():
 
     # --- Color (QColor) ---
     COLOR = _reg(
-        "Color", color_index=237, type_id=111, python_type=QColor,
+        "Color", color_index=237, type_id=115, python_type=QColor,
         default=lambda: QColor(255, 255, 255),
         formatter=lambda c: c.name() if isinstance(c, QColor) else str(c),
         casts_to={
@@ -783,25 +792,56 @@ def setup_default_ports():
             50: lambda c: {"r": c.red(), "g": c.green(), "b": c.blue(), "a": c.alpha()},
         }
     )
-    _cast[(30, 111)] = lambda s: QColor(s)
-    _cast[(41, 111)] = lambda lst: QColor(*lst[:4])
-    _cast[(42, 111)] = lambda t: QColor(*t[:4])
+    _cast[(30, 115)] = lambda s: QColor(s)
+    _cast[(41, 115)] = lambda lst: QColor(*lst[:4])
+    _cast[(42, 115)] = lambda t: QColor(*t[:4])
 
-    # --- Path / FilePath ---
-    FILEPATH = _reg(
-        "Path", color_index=62, type_id=120, python_type=Path,
+    # --- Base Path ---
+    # Used for nodes that accept ANY path (files or folders, e.g., "Delete Path")
+    PATH_BASE = _reg(
+        "PathBase", color_index=62, type_id=120, python_type=Path,
+        base_type_id=0,
         default=lambda: Path("."),
         formatter=lambda p: str(p),
+        casts_to={
+            30: lambda p: str(p),
+        }
+    )
+
+    # --- File Path ---
+    FILEPATH = _reg(
+        "FilePath", color_index=63, type_id=121, python_type=Path,
+        base_type_id=120, # Inherits from PathBase
+        default=lambda: Path("file.txt"),
+        validator=lambda p: not p.exists() or p.is_file(),
+        formatter=lambda p: f"File({p.name})",
         casts_to={
             30: lambda p: str(p),
             60: lambda p: p.read_bytes() if p.is_file() else b"",
         }
     )
+
+    # --- Directory Path ---
+    DIRPATH = _reg(
+        "DirPath", color_index=65, type_id=122, python_type=Path,
+        base_type_id=120, # Inherits from PathBase
+        default=lambda: Path("."),
+        validator=lambda p: not p.exists() or p.is_dir(),
+        formatter=lambda p: f"Dir({p.name}/)",
+        casts_to={
+            30: lambda p: str(p),
+            41: lambda p: list(p.iterdir()) if p.is_dir() else [],
+        }
+    )
+
+    # Global Reverse Casts for Paths
     _cast[(30, 120)] = lambda s: Path(s)
+    _cast[(30, 121)] = lambda s: Path(s)
+    _cast[(30, 122)] = lambda s: Path(s)
 
     # --- Enum / Choice ---
     ENUM = _reg(
-        "Enum", color_index=64, type_id=121, python_type=Enum,
+        "Enum", color_index=64, type_id=130, python_type=Enum,
         default=None,
         formatter=lambda e: f"{e.name}={e.value}" if isinstance(e, Enum) else str(e),
         casts_to={
@@ -812,18 +852,18 @@ def setup_default_ports():
 
     # --- Regex (compiled pattern) ---
     REGEX = _reg(
-        "Regex", color_index=35, type_id=122, python_type=re.Pattern,
+        "Regex", color_index=35, type_id=140, python_type=re.Pattern,
         default=lambda: re.compile(""),
         formatter=lambda r: f"re({r.pattern!r})" if isinstance(r, re.Pattern) else str(r),
         casts_to={
             30: lambda r: r.pattern,
         }
     )
-    _cast[(30, 122)] = lambda s: re.compile(s)
+    _cast[(30, 140)] = lambda s: re.compile(s)
 
     # --- Error / Result ---
     ERROR = _reg(
-        "Error", color_index=23, type_id=123, python_type=Exception,
+        "Error", color_index=23, type_id=145, python_type=Exception,
         default=None,
         formatter=lambda e: f"Error({type(e).__name__}: {e})" if isinstance(e, Exception) else str(e),
         casts_to={
