@@ -104,6 +104,11 @@ class MarkDownConverter:
         self._re_email_autolink = re.compile(
             r'<([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})>'
         )
+        # Triple delimiters first so that ***x*** doesn't produce overlapping
+        # tags from independent strong + em passes.
+        self._re_strong_em = re.compile(
+            r'(\*\*\*|___)(?=\S)(.+?)(?<=\S)\1'
+        )
         self._re_strong = re.compile(r'(\*\*|__)(?=\S)(.+?)(?<=\S)\1')
         self._re_em = re.compile(
             r'(?<![*\w])\*(?=\S)([^*\n]+?)(?<=\S)\*'
@@ -111,6 +116,10 @@ class MarkDownConverter:
             r'(?<![_\w])_(?=\S)([^_\n]+?)(?<=\S)_(?!\w)'
         )
         self._re_strike = re.compile(r'~~(?=\S)(.+?)(?<=\S)~~')
+
+        # CommonMark backslash escapes: any ASCII punctuation char.
+        # Ranges cover 0x21-0x2F, 0x3A-0x40, 0x5B-0x60, 0x7B-0x7E.
+        self._re_backslash_esc = re.compile(r'\\([!-/:-@\[-`{-~])')
 
     # -------------------------------------------------------------- pipeline
 
@@ -165,6 +174,11 @@ class MarkDownConverter:
         out: List[str] = []
         i = 0
         n = len(lines)
+        # Track whether the previous *source* line was blank. CommonMark
+        # forbids an indented code block from interrupting a paragraph,
+        # but a blank line between them resets that — without this flag we
+        # can't distinguish the two cases by inspecting `out` alone.
+        prev_blank = True
 
         while i < n:
             line = lines[i]
@@ -172,8 +186,15 @@ class MarkDownConverter:
 
             # Skip blank lines outright. (This was the original infinite-loop bug.)
             if not stripped:
+                prev_blank = True
                 i += 1
                 continue
+
+            # Snapshot for this iteration; reset the rolling flag so any
+            # `continue` below correctly reflects "we just consumed a
+            # non-blank line". A subsequent blank line will set it back.
+            after_blank = prev_blank
+            prev_blank = False
 
             # Setext headers: a non-blank line followed by an underline.
             # Crucially: only treat the underline as such, never as a list
@@ -232,10 +253,10 @@ class MarkDownConverter:
                 out.append(f'<pre><code{lang_attr}>{code}</code></pre>\n')
                 continue
 
-            # Indented code block. Only legal at the start of a block (i.e.
-            # not as a paragraph continuation), so we require either no
-            # prior block or that the previous block isn't a paragraph.
-            if line.startswith('    ') and self._can_start_indented_code(out):
+            # Indented code block. Per CommonMark, may not interrupt a
+            # paragraph: a blank line between is required. We track that
+            # via `after_blank` (set when the previous source line was blank).
+            if line.startswith('    ') and self._can_start_indented_code(out, after_blank):
                 code_lines = []
                 while i < n and (lines[i].startswith('    ') or not lines[i].strip()):
                     if lines[i].startswith('    '):
@@ -301,9 +322,14 @@ class MarkDownConverter:
 
     # ------------------------------------------------------- block helpers
 
-    def _can_start_indented_code(self, out: List[str]) -> bool:
+    def _can_start_indented_code(self, out: List[str], prev_blank: bool) -> bool:
         """Indented code blocks must not interrupt a paragraph."""
         if not out:
+            return True
+        # If the previous source line was blank, an indented block can
+        # always start. Otherwise, it can start only if we're not directly
+        # continuing a paragraph.
+        if prev_blank:
             return True
         return not out[-1].startswith('<p>')
 
@@ -510,14 +536,25 @@ class MarkDownConverter:
             placeholders[key] = html
             return key
 
-        # 1. Inline code spans (content escaped, then stashed so other
-        #    transformations can't touch them).
+        # 1. Inline code spans first. Per CommonMark, backslash escapes
+        #    do NOT apply inside code spans, so we have to stash code
+        #    content BEFORE the backslash-escape pass would otherwise
+        #    rewrite a `\*` sitting between backticks.
         text = self._re_code_inline.sub(
             lambda m: stash(f'<code>{self._escape_html(m.group(2))}</code>'),
             text,
         )
 
-        # 2. Inline images and links.
+        # 2. Backslash escapes. Stash the escaped char so subsequent
+        #    passes (emphasis, links, images, ...) can't see the original
+        #    delimiter. We escape HTML-special chars here so that, e.g.,
+        #    `\<` becomes a literal `<` rendered as `&lt;` rather than
+        #    markup. Done before links so that `\[not a link]` works.
+        text = self._re_backslash_esc.sub(
+            lambda m: stash(self._escape_html_text(m.group(1))), text
+        )
+
+        # 3. Inline images and links.
         def img_inline(m: Match[str]) -> str:
             alt, url, title = m.group(1), m.group(2), m.group(3)
             t = f' title="{self._escape_attr(title)}"' if title else ''
@@ -536,7 +573,7 @@ class MarkDownConverter:
 
         text = self._re_link_inline.sub(link_inline, text)
 
-        # 3. Reference-style images and links.
+        # 4. Reference-style images and links.
         def img_ref(m: Match[str]) -> str:
             alt = m.group(1)
             ref_label = m.group(2) or m.group(1)
@@ -565,7 +602,7 @@ class MarkDownConverter:
 
         text = self._re_link_ref.sub(link_ref, text)
 
-        # 4. Autolinks (URL and email).
+        # 5. Autolinks (URL and email).
         text = self._re_autolink.sub(
             lambda m: stash(
                 f'<a href="{self._escape_attr(m.group(1))}">{self._escape_attr(m.group(1))}</a>'
@@ -579,11 +616,16 @@ class MarkDownConverter:
             text,
         )
 
-        # 5. Now safe to escape remaining HTML special chars in text.
+        # 6. Now safe to escape remaining HTML special chars in text.
         if self.safe_mode:
             text = self._escape_html_text(text)
 
-        # 6. Emphasis. Strong before em so that ** is consumed first.
+        # 7. Emphasis. Triple delimiters (***x***) handled first so we
+        #    don't get overlapping tags from independent strong + em passes.
+        #    Then strong before em so that ** is consumed before *.
+        text = self._re_strong_em.sub(
+            r'<strong><em>\2</em></strong>', text
+        )
         text = self._re_strong.sub(r'<strong>\2</strong>', text)
         text = self._re_em.sub(
             lambda m: f'<em>{m.group(1) or m.group(2)}</em>',
@@ -591,16 +633,23 @@ class MarkDownConverter:
         )
         text = self._re_strike.sub(r'<del>\1</del>', text)
 
-        # 7. Hard breaks.
+        # 8. Hard breaks.
         if self.hard_breaks:
             text = text.replace('\n', '<br />\n')
         else:
             text = re.sub(r' {2,}\n', '<br />\n', text)
             text = re.sub(r'\\\n', '<br />\n', text)
 
-        # 8. Restore placeholders.
-        for key, val in placeholders.items():
-            text = text.replace(key, val)
+        # 9. Restore placeholders outermost-first. A placeholder for a link
+        #    label may itself contain a placeholder for an inline code span
+        #    nested inside that label; if we restored P00000 (inner) before
+        #    P00001 (outer link), the inner key wouldn't be present in
+        #    `text` yet and the inner replacement would no-op, leaving a
+        #    raw \x00P00000\x00 marker in the final HTML. Iterating in
+        #    reverse unwraps the outer placeholder first, exposing the
+        #    inner key just in time for the next iteration.
+        for key in reversed(placeholders):
+            text = text.replace(key, placeholders[key])
 
         return text
 
@@ -608,6 +657,9 @@ class MarkDownConverter:
         """Process emphasis/strikethrough inside a link or image label."""
         if self.safe_mode:
             text = self._escape_html_text(text)
+        text = self._re_strong_em.sub(
+            r'<strong><em>\2</em></strong>', text
+        )
         text = self._re_strong.sub(r'<strong>\2</strong>', text)
         text = self._re_em.sub(
             lambda m: f'<em>{m.group(1) or m.group(2)}</em>',
