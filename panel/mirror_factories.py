@@ -52,6 +52,9 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton,
 )
 
+from weave.logger import get_logger
+log = get_logger("MirrorFactory")
+
 if TYPE_CHECKING:
     from weave.widgetcore_port_models import WidgetBinding
 
@@ -203,6 +206,7 @@ def register_mirror_factory(
     factory: MirrorFactory,
     *,
     signal_name: Optional[str] = None,
+    force: bool = False,
 ) -> None:
     """Register a global mirror-widget factory for *widget_type*.
 
@@ -211,19 +215,30 @@ def register_mirror_factory(
     widget_type : type
         The concrete QWidget subclass this factory handles.
     factory : MirrorFactory
-        ``(original_widget, binding) -> QWidget``.  Must return a new
-        widget whose value is initialised from *original_widget*.
+        ``(original_widget, binding) -> QWidget``.
     signal_name : str, optional
         The name of the Qt signal on the widget that fires when the
-        user edits the value (e.g. ``"valueChanged"``).  If provided,
-        it is added to the global signal map so that both ``WidgetCore``
-        and ``NodePanel`` can auto-detect the change signal without the
-        node author passing ``change_signal_name`` explicitly.
+        user edits the value (e.g. ``"valueChanged"``).
+    force : bool, optional
+        If True, allows overwriting an existing factory for this widget type.
     """
+    # [NEW] The Safeguard
+    if widget_type in _CUSTOM_FACTORIES and not force:
+        # Check if they are trying to register the exact same factory function
+        if _CUSTOM_FACTORIES[widget_type] is factory:
+            log.debug(f"Mirror factory for {widget_type.__name__} is already registered. Skipping.")
+            return
+            
+        # If it's a different function, raise a loud error to prevent silent overwrites
+        raise RuntimeError(
+            f"A mirror factory for '{widget_type.__name__}' is already registered. "
+            "If you intentionally want to overwrite it, pass `force=True`."
+        )
+
+    # Proceed with registration
     _CUSTOM_FACTORIES[widget_type] = factory
     if signal_name is not None:
         _CUSTOM_SIGNAL_MAP[widget_type] = signal_name
-
 
 def unregister_mirror_factory(widget_type: type) -> None:
     """Remove a previously registered global factory."""

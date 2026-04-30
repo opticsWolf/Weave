@@ -67,11 +67,11 @@ from typing import (
     Any, Callable, Dict, Optional, TYPE_CHECKING,
 )
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Qt, QEvent, QObject, Signal, Slot
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QScrollArea,
     QLabel, QFrame, QPushButton,
-    QGraphicsItem,
+    QGraphicsItem, QGraphicsView, QApplication,
 )
 
 if TYPE_CHECKING:
@@ -198,6 +198,17 @@ class NodePanel(QWidget):
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._placeholder.setEnabled(False)
         self._form.addRow(self._placeholder)
+
+        # ── Undo / Redo interception ─────────────────────────────────────
+        # Application-wide event filter: lets this panel see KeyPress
+        # events for ``Ctrl+Z`` / ``Ctrl+Shift+Z`` *before* a focused
+        # editor child (``QLineEdit``, ``QTextEdit``, the internal
+        # line-edit inside ``QSpinBox`` / ``QDoubleSpinBox``) consumes
+        # them via its local undo handling. The filter scopes its
+        # action to events targeted at this panel or any descendant.
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     # ──────────────────────────────────────────────────────────────────────
     # Properties
@@ -1046,53 +1057,137 @@ class NodePanel(QWidget):
     # Keyboard — forward undo/redo to canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def keyPressEvent(self, event) -> None:
-        """Intercept Ctrl+Z / Ctrl+Shift+Z and forward to the canvas
-        undo manager.
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """Reroute ``Ctrl+Z`` / ``Ctrl+Shift+Z`` (and ``Cmd+Z`` /
+        ``Cmd+Shift+Z`` on macOS) to the canvas command provider when
+        they are targeted at this panel or any descendant.
 
-        Panel widgets are standard ``QWidget`` trees, not
-        ``QGraphicsProxyWidget``.  When a panel spinbox or combo has
-        focus, keyboard events go to the panel — the canvas scene's
-        ``keyPressEvent`` (in ``DefaultInteractionState``) never sees
-        them.  We catch undo/redo here and delegate to the scene's
-        ``CanvasCommandsMixin`` so the shortcuts work regardless of
-        where focus is.
+        Installed application-wide in ``__init__``. Acts only on
+        ``KeyPress`` events whose target is in this panel's widget tree
+        and only when a command provider can be located. All other
+        events are passed through unchanged so:
 
-        All other keys are forwarded to the default handler so normal
-        widget editing (typing in a spinbox, arrow keys, etc.) is not
-        affected.
+        * Editor children with their own undo stack (``QLineEdit``,
+          ``QTextEdit``, the internal line-edit inside ``QSpinBox`` /
+          ``QDoubleSpinBox``) never see the keypress, so their local
+          undo does not run.
+        * An empty / unbound inspector still forwards undo/redo: the
+          provider lookup falls back to walking the parent widget
+          chain for a ``QGraphicsView`` whose scene exposes
+          ``_context_menu_provider`` (see ``_find_command_provider``).
+        * If no provider can be located at all, the key is left
+          untouched and bubbles up to the application's normal
+          handlers.
+        * Mirror widgets keep normal text editing behaviour (typing,
+          arrow keys, Home/End, selection, etc.).
+
+        ``Ctrl+Y`` is intentionally **not** treated as redo —
+        ``Ctrl+Shift+Z`` is the only redo binding this panel forwards.
         """
-        from PySide6.QtCore import Qt
+        if event.type() != QEvent.Type.KeyPress:
+            return super().eventFilter(obj, event)
+
+        # Only intercept events targeted at widgets in our subtree.
+        if not isinstance(obj, QWidget):
+            return super().eventFilter(obj, event)
+        if obj is not self and not self.isAncestorOf(obj):
+            return super().eventFilter(obj, event)
 
         mod = event.modifiers()
         key = event.key()
         ctrl = bool(mod & Qt.KeyboardModifier.ControlModifier)
+        meta = bool(mod & Qt.KeyboardModifier.MetaModifier)
         shift = bool(mod & Qt.KeyboardModifier.ShiftModifier)
         alt = bool(mod & Qt.KeyboardModifier.AltModifier)
 
-        if ctrl and not alt and key == Qt.Key.Key_Z:
-            provider = self._find_command_provider()
-            if provider is not None:
-                if shift:
-                    provider.cmd_redo()
-                else:
-                    provider.cmd_undo()
-                event.accept()
-                return
+        # Match exactly Ctrl+Z and Ctrl+Shift+Z (and the Cmd-equivalents
+        # on macOS, where StandardKey would normally map). Reject any
+        # combination involving Alt or any key other than Z.
+        if not ((ctrl or meta) and not alt and key == Qt.Key.Key_Z):
+            return super().eventFilter(obj, event)
 
-        super().keyPressEvent(event)
+        provider = self._find_command_provider()
+        if provider is None:
+            # Nothing to dispatch to — let the key propagate.
+            return super().eventFilter(obj, event)
+
+        if shift:
+            provider.cmd_redo()
+        else:
+            provider.cmd_undo()
+        return True
+
+    @Slot()
+    def _handle_undo(self) -> None:
+        """Forward an undo request to the canvas command provider.
+
+        Useful as a slot target for menu items or external triggers.
+        """
+        provider = self._find_command_provider()
+        if provider is not None:
+            provider.cmd_undo()
+
+    @Slot()
+    def _handle_redo(self) -> None:
+        """Forward a redo request to the canvas command provider.
+
+        Useful as a slot target for menu items or external triggers.
+        """
+        provider = self._find_command_provider()
+        if provider is not None:
+            provider.cmd_redo()
 
     def _find_command_provider(self):
-        """Locate the ``CanvasCommandsMixin`` for undo/redo dispatch.
+        """Locate the canvas ``CanvasCommandsMixin`` for undo/redo
+        dispatch.
 
-        Walks: bound node → scene → ``_context_menu_provider``.
-        Returns ``None`` if any step fails.
+        Resolution order:
+
+        1. **Via the bound node** — ``node → scene →
+           _context_menu_provider``. This is always preferred when a
+           node is bound because it identifies the *correct* scene
+           when multiple canvases coexist.
+        2. **Fallback** — find this panel's top-level window via
+           ``self.window()`` and search it for a ``QGraphicsView``;
+           use the view's scene if it exposes
+           ``_context_menu_provider``. This is what allows an empty
+           or unbound inspector dock to still forward ``Ctrl+Z`` to
+           the canvas instead of silently dropping the key.
+           ``findChild`` returns the first match in depth-first
+           order, which is fine for a single-canvas app; if multiple
+           ``QGraphicsView`` instances live in the same window this
+           will pick whichever Qt encounters first.
+
+        Returns ``None`` if neither path yields a provider.
         """
+        # 1. Via the bound node.
         node = self._node
-        if node is None:
+        if node is not None:
+            try:
+                scene = node.scene()
+            except RuntimeError:
+                scene = None
+            if scene is not None:
+                provider = getattr(scene, "_context_menu_provider", None)
+                if provider is not None:
+                    return provider
+
+        # 2. Fallback — locate the top-level window and find a
+        # QGraphicsView under it.
+        try:
+            win = self.window()
+        except RuntimeError:
+            return None
+        if win is None:
             return None
         try:
-            scene = node.scene()
+            view = win.findChild(QGraphicsView)
+        except RuntimeError:
+            return None
+        if view is None:
+            return None
+        try:
+            scene = view.scene()
         except RuntimeError:
             return None
         if scene is None:
