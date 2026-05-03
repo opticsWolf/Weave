@@ -36,6 +36,21 @@ from weave.node.node_core import Node
 from weave.node.node_enums import NodeState, VerticalSizePolicy, DisabledBehavior
 from weave.panel.dock_properties import DockProperties
 
+# ─────────────────────────────────────────────────────────────────────────────
+# EXPORT FACADE
+# ─────────────────────────────────────────────────────────────────────────────
+__all__ = [
+    # Core Base Classes
+    "BaseControlNode",
+    "ActiveNode",
+    "ManualNode",
+    
+    # Re-exported structural enums for clean facade imports by node authors
+    "NodeState",
+    "VerticalSizePolicy",
+    "DisabledBehavior",
+]
+
 from weave.logger import get_logger
 log = get_logger("BaseNode")
 
@@ -280,24 +295,40 @@ class NodeDataFlow:
                 self._mark_downstream_dirty("upstream_evaluated")
 
     def _gather_inputs(self, visited: Optional[Set[int]] = None) -> Dict[str, Any]:
-        """Gather input values from connected upstream nodes.
+        """Gather input values for ``compute()``.
 
-        For each input port:
-        1. If connected, pull the upstream value via ``request_data()``.
-        2. If unconnected **and** a matching WidgetCore bidirectional
-           binding exists, fall back to the widget's current value so
-           node ``compute()`` methods don't need manual fallback logic.
-        3. Otherwise the value is ``None``.
+        Two passes:
 
-        This means a bidirectional port always provides a value to
-        ``compute()`` — either from upstream or from the local widget.
+        1. **Graph-port pass.** For each entry in ``self.inputs``:
+           a. If connected, pull the upstream value via ``request_data()``.
+           b. If unconnected **and** a matching WidgetCore INPUT or
+              BIDIRECTIONAL binding exists, fall back to the widget's
+              current value so node ``compute()`` methods don't need
+              manual fallback logic.
+           c. Otherwise the value is ``None``.
+
+        2. **Node-local widget pass.** Any WidgetCore binding whose role
+           is ``INTERNAL`` (node-local config that's persisted but not a
+           graph port — e.g. a mode-selector ``QComboBox``) is read off
+           the main thread and added to ``input_params`` under its
+           ``port_name``.  This is the path that lets ``ThreadedNode``
+           workers see config values without touching the GUI thread
+           themselves.  Names already filled in pass 1 are not
+           overwritten — upstream graph data wins over local widget
+           state.
+
+        DISPLAY and OUTPUT roles are intentionally excluded: DISPLAY is
+        computed read-only output, OUTPUT belongs on the producer side
+        of the dataflow and reaching it here would let nodes accidentally
+        read their own (possibly stale) outputs back as inputs.
         """
         input_params: Dict[str, Any] = {}
         inputs = getattr(self, 'inputs', [])
 
-        # Resolve WidgetCore once for the fallback path
+        # Resolve WidgetCore once for both passes
         wc = getattr(self, '_widget_core', None) or getattr(self, '_weave_core', None)
 
+        # ── Pass 1: graph input ports ───────────────────────────────
         for port in inputs:
             val = None
             traces = getattr(port, 'connected_traces', [])
@@ -326,6 +357,25 @@ class NodeDataFlow:
                             pass
 
             input_params[port.name] = val
+
+        # ── Pass 2: node-local INTERNAL widgets ─────────────────────
+        # Read on the main thread (callers are responsible for invoking
+        # us there — ThreadedNode does so via _start_worker_evaluation).
+        if wc is not None and hasattr(wc, 'bindings'):
+            try:
+                bindings_view = wc.bindings()
+            except Exception:
+                bindings_view = {}
+            for port_name, binding in bindings_view.items():
+                if port_name in input_params:
+                    continue  # Pass 1 already filled it; upstream wins
+                role_name = getattr(binding.role, 'name', '')
+                if role_name != 'INTERNAL':
+                    continue
+                try:
+                    input_params[port_name] = wc.get_port_value(port_name)
+                except Exception:
+                    input_params[port_name] = getattr(binding, 'default', None)
 
         return input_params
 
@@ -897,6 +947,39 @@ class BaseControlNode(Node, NodeDataFlow):
     def on_ui_change(self) -> None:
         """Hook for internal widgets to request updates."""
         self.set_dirty("ui_change")
+
+    def on_upstream_stream(self, port_name: str, value: Any) -> None:
+        """Hook: an upstream :class:`ThreadedNode` pushed a streaming preview
+        for the input bound to *port_name*.
+        
+        Default behavior: if a widget is registered for *port_name* and
+        its :class:`BindingPolicy` accepts streams (the default), write
+        the value into the widget without triggering ``compute()`` or
+        the eval fence.  Subclasses may override for custom preview
+        handling (progress bars, partial-result aggregation, …).
+        
+        Streaming values are **previews, never truth**.  The canonical
+        value arrives through the normal evaluation path when the
+        upstream worker finishes.
+        
+        Bypasses:
+            * the dataflow cache (intermediate values would otherwise be
+              overwritten by the final ``compute()`` result anyway).
+            * the eval fence (streaming is not a graph computation).
+            * ``port_value_written`` (no eval cascade).
+            
+        Honors:
+            * ``BindingPolicy.accepts_stream`` on the receiving binding
+              (default ``True``).  Set ``False`` to opt out per-binding.
+        """
+        wc = getattr(self, '_widget_core', None)
+        if wc is None:
+            return
+        try:
+            wc.apply_stream(port_name, value)
+        except RuntimeError:
+            # WidgetCore may have been deleted during teardown.
+            pass
 
     def cleanup(self) -> None:
         """Aggressive teardown: sever signals, clear caches, release fence (§7).

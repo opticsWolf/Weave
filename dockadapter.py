@@ -88,13 +88,13 @@ factory **before** binding the node::
         mirror.import_config(original.export_config())
         return mirror
 
-    panel.register_mirror_factory(MyFancyWidget, my_factory)
+    panel.register_mirror_contract(MyFancyWidget, my_factory)
     panel.bind_node(node_with_fancy_widgets)
 
 Or register globally so *all* panels can handle the type::
 
-    from weave.panel.mirror_factories import register_mirror_factory
-    register_mirror_factory(MyFancyWidget, my_factory, signal_name="valueChanged")
+    from weave.panel.mirror_contracts import register_mirror_contract
+    register_mirror_contract(MyFancyWidget, my_factory, signal_name="valueChanged")
 
 Serialisation
 -------------
@@ -119,7 +119,7 @@ if TYPE_CHECKING:
 
 from weave.logger import get_logger
 from weave.panel.dock_properties import DockProperties
-from weave.panel.mirror_factories import MirrorFactory
+from weave.panel.mirror_contracts import MirrorContract
 from weave.panel.node_panel import NodePanel
 
 log = get_logger("NodeDockAdapter")
@@ -297,11 +297,11 @@ class NodeDockAdapter(QDockWidget):
         """Unbind from the current node."""
         self._panel.unbind()
 
-    def register_mirror_factory(
-        self, widget_type: type, factory: MirrorFactory
+    def register_mirror_contract(
+        self, widget_type: type, factory: MirrorContract
     ) -> None:
         """Forward to the inner ``NodePanel``."""
-        self._panel.register_mirror_factory(widget_type, factory)
+        self._panel.register_mirror_contract(widget_type, factory)
 
     # ──────────────────────────────────────────────────────────────────────
     # DockProperties application (change #3)

@@ -545,9 +545,9 @@ def setup_default_ports():
         casts_to={
             41: lambda s: list(s),    # String -> List (chars)
             42: lambda s: tuple(s),   # String -> Tuple
-            120: lambda s: Path(s),   # String -> PathBase
-            121: lambda s: Path(s),   # String -> FilePath
-            122: lambda s: Path(s),   # String -> DirPath
+            #120: lambda s: Path(s),   # String -> PathBase
+            #121: lambda s: Path(s),   # String -> FilePath
+            #122: lambda s: Path(s),   # String -> DirPath
         }
     )
 

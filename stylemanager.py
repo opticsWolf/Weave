@@ -42,6 +42,12 @@ from weave.themes.core_theme import (
 )
 
 from weave.themes.custome_theme import THEMES
+from weave.themes.style_registry import (
+    CustomStyleCategory,
+    iter_all_categories,
+    _theme_overrides_for,
+    _get_registered_entry,
+)
 
 # ============================================================================
 # PERSISTENCE CONSTANTS
@@ -368,22 +374,44 @@ class StyleManager(QObject):
         super().__init__()
         if StyleManager._instance is not None:
             raise RuntimeError("Use StyleManager.instance() to get the singleton.")
-        
-        self._schemas: Dict[StyleCategory, Any] = {
-            cat: _create_default_schema(cat) for cat in StyleCategory
+
+        all_cats = list(iter_all_categories())
+
+        self._schemas: Dict[Any, Any] = {
+            cat: _create_default_schema(cat) for cat in all_cats
         }
-        self._subscribers: Dict[StyleCategory, WeakSet] = {
-            cat: WeakSet() for cat in StyleCategory
+        self._subscribers: Dict[Any, WeakSet] = {
+            cat: WeakSet() for cat in all_cats
         }
         self._current_theme = "dark"
-        self._dict_cache: Dict[StyleCategory, Optional[Dict[str, Any]]] = {
-            cat: None for cat in StyleCategory
+        self._dict_cache: Dict[Any, Optional[Dict[str, Any]]] = {
+            cat: None for cat in all_cats
         }
         self._suppress_signals = False
-        self._pending_changes: Dict[StyleCategory, Dict[str, Any]] = {}
-        # Initialize all categories to ensure no KeyError when accessing via enum keys
-        for cat in StyleCategory:
-            self._pending_changes[cat] = {}
+        self._pending_changes: Dict[Any, Dict[str, Any]] = {
+            cat: {} for cat in all_cats
+        }
+
+        # Apply runtime-registry theme overrides for the initial theme.
+        # ``_boot()`` will re-run ``apply_theme`` for the persisted theme
+        # if it differs, so this handles both cases:
+        #   (a) Persisted theme is "dark" → apply_theme short-circuits, but
+        #       this loop has already applied any custom dark overrides.
+        #   (b) Persisted theme is something else → apply_theme runs fully
+        #       and re-applies overrides via the standard path; our pre-applied
+        #       values get reset by _reset_to_defaults() and then re-applied.
+        # Either way the end state is correct.
+        for _cat, _overrides in _theme_overrides_for(self._current_theme).items():
+            if _cat in self._schemas:
+                for _k, _v in _overrides.items():
+                    if hasattr(self._schemas[_cat], _k):
+                        setattr(
+                            self._schemas[_cat],
+                            _k,
+                            _deep_coerce_for_storage(_v),
+                        )
+                self._dict_cache[_cat] = None
+
         self._initialized = False   # Set True after discover + restore in _boot()
     
     # ==========================================================================
@@ -393,7 +421,7 @@ class StyleManager(QObject):
     @contextmanager
     def batch_update(self):
         self._suppress_signals = True
-        self._pending_changes = {cat: {} for cat in StyleCategory}
+        self._pending_changes = {cat: {} for cat in iter_all_categories()}
         try:
             yield
         finally:
@@ -401,7 +429,9 @@ class StyleManager(QObject):
             for category, changes in self._pending_changes.items():
                 if changes:
                     self._notify_subscribers(category, changes)
-            self._pending_changes = {}
+            self._pending_changes = {
+                cat: {} for cat in iter_all_categories()
+            }
     
     # ==========================================================================
     # REGISTRATION
@@ -416,6 +446,32 @@ class StyleManager(QObject):
         else:
             for sub_set in self._subscribers.values():
                 sub_set.discard(subscriber)
+
+    # ==========================================================================
+    # CUSTOM CATEGORY LIFECYCLE (called by style_registry)
+    # ==========================================================================
+
+    def _install_custom_category(self, category: "CustomStyleCategory") -> None:
+        """Hot-install slots for a custom category registered after singleton init."""
+        if category in self._schemas:
+            return
+        self._schemas[category] = _create_default_schema(category)
+        self._subscribers[category] = WeakSet()
+        self._dict_cache[category] = None
+        self._pending_changes[category] = {}
+
+        entry = _get_registered_entry(category)
+        if entry is not None:
+            overrides = entry.theme_overrides.get(self._current_theme)
+            if overrides:
+                self.update(category, **overrides)
+
+    def _uninstall_custom_category(self, category: "CustomStyleCategory") -> None:
+        """Tear down slots for a custom category. Idempotent."""
+        self._schemas.pop(category, None)
+        self._subscribers.pop(category, None)
+        self._dict_cache.pop(category, None)
+        self._pending_changes.pop(category, None)
     
     # ==========================================================================
     # ACCESS  (read-time: raw → Qt)
@@ -561,6 +617,10 @@ class StyleManager(QObject):
             for category, overrides in THEMES[theme_name].items():
                 self.update(category, **overrides)
 
+            # Apply runtime-registered custom-category overrides for this theme.
+            for category, overrides in _theme_overrides_for(theme_name).items():
+                self.update(category, **overrides)
+
             # Re-apply snapping (suppressed — broadcast happens below).
             if persisted_snapping is not None:
                 self.update(StyleCategory.CANVAS,
@@ -571,15 +631,16 @@ class StyleManager(QObject):
             # Do NOT flush incremental _pending_changes here.
             # A full get_all() broadcast follows immediately below,
             # so flushing would cause a massive redundant double-repaint.
-            self._pending_changes = {cat: {} for cat in StyleCategory}
+            self._pending_changes = {cat: {} for cat in iter_all_categories()}
 
         self._current_theme = theme_name
 
         # Single full broadcast: send get_all() for every category so
         # that every subscriber refreshes its complete appearance —
         # including keys that reverted to defaults (which would be
-        # missing from an incremental delta).
-        for category in StyleCategory:
+        # missing from an incremental delta). Includes runtime-registered
+        # custom categories.
+        for category in iter_all_categories():
             self._notify_subscribers(category, self.get_all(category))
 
         self.theme_changed.emit(theme_name)
@@ -924,9 +985,9 @@ class StyleManager(QObject):
     
     def _reset_to_defaults(self) -> None:
         self._schemas = {
-            cat: _create_default_schema(cat) for cat in StyleCategory
+            cat: _create_default_schema(cat) for cat in iter_all_categories()
         }
-        for cat in StyleCategory:
+        for cat in iter_all_categories():
             self._dict_cache[cat] = None
     
     # ==========================================================================
@@ -971,7 +1032,7 @@ class StyleManager(QObject):
         data = {
             "__meta__": {"version": "1.0", "base_theme": self._current_theme}
         }
-        for cat in StyleCategory:
+        for cat in iter_all_categories():
             raw = _schema_to_dict(self._schemas[cat])
             data[cat.name] = self._serialize_value(raw)
         return data
@@ -1039,7 +1100,7 @@ class StyleManager(QObject):
             
             if is_full_state and apply:
                 with self.batch_update():
-                    for cat in StyleCategory:
+                    for cat in iter_all_categories():
                         if cat.name in data:
                             cat_data = self._deserialize_value(data[cat.name])
                             if isinstance(cat_data, dict):
@@ -1059,8 +1120,8 @@ class StyleManager(QObject):
             return False
     
     def save_current_as_theme(self, theme_name: str, filepath: Optional[str] = None) -> bool:
-        overrides: Dict[StyleCategory, Dict[str, Any]] = {}
-        for cat in StyleCategory:
+        overrides: Dict[Any, Dict[str, Any]] = {}
+        for cat in iter_all_categories():
             default_dict = _schema_to_dict(_create_default_schema(cat))
             current_dict = _schema_to_dict(self._schemas[cat])
             diff = {k: v for k, v in current_dict.items() if v != default_dict.get(k)}
@@ -1074,13 +1135,16 @@ class StyleManager(QObject):
     # NOTIFICATION
     # ==========================================================================
     
-    def _notify_subscribers(self, category: StyleCategory, changes: Dict[str, Any]) -> None:
+    def _notify_subscribers(self, category, changes: Dict[str, Any]) -> None:
         try:
             self.style_changed.emit(category, changes)
         except Exception as e:
             _debug_print(f"Signal emission failed: {e}")
-        
-        for subscriber in list(self._subscribers[category]):
+
+        sub_set = self._subscribers.get(category)
+        if sub_set is None:
+            return
+        for subscriber in list(sub_set):
             # Guard against dead C++ objects
             if isinstance(subscriber, QObject):
                 try:
