@@ -39,6 +39,7 @@ class AdvancedRangeListNode(ThreadedNode):
     node_name:         ClassVar[Optional[str]]       = "Advanced Range List"
     node_description:  ClassVar[Optional[str]]       = "Generates numerical lists with per-parameter auto-disable"
     node_tags:         ClassVar[List[str]]           = ["list", "range", "generator", "advanced", "auto-disable"]
+    node_icon:         ClassVar[str]                 = "list-numbers"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Adv Range List", **kwargs: Any) -> None:

@@ -16,13 +16,13 @@ from __future__ import annotations
 import math
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QTextEdit, QFormLayout
 
+from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
-from weave.node import VerticalSizePolicy
 from weave.logger import get_logger
 
 log = get_logger("DisplayNode")
@@ -30,11 +30,12 @@ log = get_logger("DisplayNode")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # ValueConverter  —  standalone, import-safe type renderer
-# (Unchanged: pure Python, worker-thread safe)
+# (Pure Python, worker-thread safe — no Qt access.)
 # ══════════════════════════════════════════════════════════════════════════════
 
 class ValueConverter:
     """Converts arbitrary Python values into a human-readable string."""
+
     MAX_STR_LEN: int       = 4_096
     MAX_BYTES_PREVIEW: int = 64
     MAX_REPR_LEN: int      = 512
@@ -56,7 +57,8 @@ class ValueConverter:
         if isinstance(value, float): return cls._fmt_float(value)
         if isinstance(value, complex): return cls._fmt_complex(value.real, value.imag)
         if isinstance(value, str):
-            if len(value) > cls.MAX_STR_LEN: return value[:cls.MAX_STR_LEN] + f"\n… ({len(value):,} chars total)"
+            if len(value) > cls.MAX_STR_LEN:
+                return value[:cls.MAX_STR_LEN] + f"\n… ({len(value):,} chars total)"
             return value
         if isinstance(value, (bytes, bytearray)): return cls._fmt_bytes(value)
 
@@ -91,7 +93,7 @@ class ValueConverter:
     def _fmt_bytes(cls, v: bytes | bytearray) -> str:
         n = len(v); preview = v[:cls.MAX_BYTES_PREVIEW]
         hex_str = " ".join(f"{b:02x}" for b in preview)
-        suffix = f" …" if n > cls.MAX_BYTES_PREVIEW else ""
+        suffix = " …" if n > cls.MAX_BYTES_PREVIEW else ""
         return f"{type(v).__name__}  ({n:,} B)\n{cls.DIVIDER}\n  {hex_str}{suffix}"
 
     @classmethod
@@ -132,18 +134,24 @@ class ValueConverter:
         for k, val in v.items():
             key_str = repr(k); val_str = cls._dispatch(val, depth + 1)
             sub = val_str.replace("\n", "\n      ") if "\n" in val_str else val_str
-            lines.append(f"  {key_str}  →\n      {sub}" if "\n" in val_str else f"  {key_str}  →  {val_str}")
+            lines.append(
+                f"  {key_str}  →\n      {sub}"
+                if "\n" in val_str
+                else f"  {key_str}  →  {val_str}"
+            )
         return "\n".join(lines)
 
     @classmethod
     def _fmt_scalar(cls, x: Any) -> str:
         try:
             import numpy as np
-            if np.issubdtype(type(x), np.complexfloating): return cls._fmt_complex(float(x.real), float(x.imag))
+            if np.issubdtype(type(x), np.complexfloating):
+                return cls._fmt_complex(float(x.real), float(x.imag))
             if np.issubdtype(type(x), np.floating): return cls._fmt_float(float(x))
-            if np.issubdtype(type(x), np.integer): return f"{int(x):,}"
-            if np.issubdtype(type(x), np.bool_): return "True" if x else "False"
-        except Exception: pass
+            if np.issubdtype(type(x), np.integer):  return f"{int(x):,}"
+            if np.issubdtype(type(x), np.bool_):    return "True" if x else "False"
+        except Exception:
+            pass
         return str(x)
 
     @classmethod
@@ -151,29 +159,41 @@ class ValueConverter:
         ndim = v.ndim; shape = v.shape; shape_str = "×".join(str(d) for d in shape)
         is_complex = np.issubdtype(v.dtype, np.complexfloating)
         lines = [f"ndarray  shape=({shape_str})  dtype={v.dtype}", cls.DIVIDER]
-        if v.size == 0: lines.append("  [empty]"); return "\n".join(lines)
+        if v.size == 0:
+            lines.append("  [empty]")
+            return "\n".join(lines)
         if not is_complex:
-            try: lines.append(f"  min={cls._fmt_scalar(np.nanmin(v))}  max={cls._fmt_scalar(np.nanmax(v))}")
-            except (TypeError, ValueError): pass
-        if ndim <= 1: lines.append(f"  [{' '.join(cls._fmt_scalar(x) for x in v.flat)}]")
+            try:
+                lines.append(f"  min={cls._fmt_scalar(np.nanmin(v))}  max={cls._fmt_scalar(np.nanmax(v))}")
+            except (TypeError, ValueError):
+                pass
+        if ndim <= 1:
+            lines.append(f"  [{' '.join(cls._fmt_scalar(x) for x in v.flat)}]")
         elif ndim == 2:
-            rows, cols = shape; cells = [[cls._fmt_scalar(v[r, c]) for c in range(cols)] for r in range(rows)]
+            rows, cols = shape
+            cells = [[cls._fmt_scalar(v[r, c]) for c in range(cols)] for r in range(rows)]
             col_widths = [max(len(cells[r][c]) for r in range(rows)) for c in range(cols)]
             row_label_w = len(str(rows - 1))
             for r, row_cells in enumerate(cells):
                 padded = "  ".join(cell.rjust(col_widths[c]) for c, cell in enumerate(row_cells))
                 lines.append(f"  row {r:{row_label_w}d}:  [{padded}]")
         else:
-            import itertools; ranges = [range(d) for d in shape]
+            import itertools
+            ranges = [range(d) for d in shape]
             for idx in itertools.product(*ranges):
                 lines.append(f"  [{', '.join(str(i) for i in idx)}]  {cls._fmt_scalar(v[idx])}")
         return "\n".join(lines)
 
     @classmethod
     def _fmt_generic(cls, v: Any) -> str:
-        qname = type(v).__qualname__; r = repr(v)
-        if len(r) > cls.MAX_REPR_LEN: r = r[:cls.MAX_REPR_LEN] + " …"
-        return f"{qname}\n{cls.DIVIDER}\n  {r}"
+        qname = type(v).__qualname__
+        s = str(v)
+        r = repr(v)
+        # Prefer str() when it's distinct from repr() (gives a clean path/object view).
+        display_val = s if s and s != r else r
+        if len(display_val) > cls.MAX_REPR_LEN:
+            display_val = display_val[:cls.MAX_REPR_LEN] + " …"
+        return f"{qname}\n{cls.DIVIDER}\n  {display_val}"
 
     @staticmethod
     def _common_type_label(items: list) -> str:
@@ -183,7 +203,8 @@ class ValueConverter:
 
     @staticmethod
     def _np() -> Any:
-        import sys; return sys.modules.get("numpy")
+        import sys
+        return sys.modules.get("numpy")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -196,73 +217,71 @@ class GenericDisplayNode(ThreadedNode):
 
     display_updated = Signal(str)
 
-    node_class:        ClassVar[str]                 = "Basic"
-    node_subclass:     ClassVar[str]                 = "Output"
-    node_name:         ClassVar[Optional[str]]       = "Generic Display"
-    node_description:  ClassVar[Optional[str]]       = "Displays any value with type-aware formatting; conversion runs off-thread"
-    node_tags:         ClassVar[List[str]]           = ["display", "output", "observer", "any", "smart", "threaded"]
-    vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
+    node_class:           ClassVar[str]                 = "Basic"
+    node_subclass:        ClassVar[str]                 = "Output"
+    node_name:            ClassVar[Optional[str]]       = "Generic Display"
+    node_description:     ClassVar[Optional[str]]       = (
+        "Displays any value with type-aware formatting; conversion runs off-thread"
+    )
+    node_tags:            ClassVar[List[str]]           = [
+        "display", "output", "observer", "any", "smart", "threaded",
+    ]
+    vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Generic Display", min_width: int = 200, min_height: int = 110, show_type_header: bool = False, placeholder: str = "Waiting for data…", **kwargs: Any) -> None:
-        # Step 1
+    def __init__(
+        self,
+        title: str = "Generic Display",
+        min_width: int = 200,
+        min_height: int = 110,
+        show_type_header: bool = False,
+        placeholder: str = "Waiting for data…",
+        **kwargs: Any,
+    ) -> None:
         super().__init__(title=title, **kwargs)
 
         self._show_type_header: bool = show_type_header
 
-        # Step 2
+        # 1. Ports — sink node, single input, no graph outputs
         self.add_input("data", datatype="any")
 
-        # Step 3
+        # 2. Layout + WidgetCore
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # Step 4
+        # 3. Display widget — spanning row (no label) to keep mirror-panel
+        #    layout discovery clean.
         self._display = QTextEdit()
         self._display.setReadOnly(True)
         self._display.setMinimumSize(min_width, min_height)
         self._display.setPlaceholderText(placeholder)
-        form.addRow("", self._display)
+        form.addRow(self._display)  # spanning role — no label slot
 
         self._widget_core.register_widget(
             "display", self._display,
-            role=PortRole.DISPLAY, datatype="string", default="",
-            getter=lambda: self._display.toPlainText(),
-            setter=lambda v: self._display.setPlainText(str(v)),
-            add_to_layout=False,  # Placed manually via form.addRow above
+            role=PortRole.DISPLAY, datatype="str", default="",
+            add_to_layout=False,
         )
 
-        # Step 5
-        self._widget_core.value_changed.connect(self._on_value_changed)
-        self._widget_core.port_value_written.connect(self._on_port_value_written)
-
-        # Step 6
+        # 4. Mount & patch
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
+        # Worker-thread → main-thread bridge for converted text.
         self._pending_text: Optional[str] = None
 
-    # ── Signal Handlers (Step 5 compliance) ───────────────────────────
-    @Slot(str)
-    def _on_value_changed(self, _port: str) -> None:
-        # Pure DISPLAY role has no user-editable widgets. Wired for pattern compliance.
-        pass
-
-    @Slot(str, object)
-    def _on_port_value_written(self, _port: str, _value: Any) -> None:
-        # Structural sync placeholder. No-op for read-only display nodes.
-        pass
-
     # ── Helpers (pure Python, worker-thread safe) ─────────────────────
+
     @staticmethod
     def _fmt_bytes(n: int) -> str:
         for unit in ("B", "KB", "MB", "GB"):
-            if n < 1024: return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+            if n < 1024:
+                return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
             n //= 1024
         return f"{n:.1f} TB"
 
@@ -271,27 +290,35 @@ class GenericDisplayNode(ThreadedNode):
         import sys
         try:
             np = sys.modules.get("numpy")
-            if np is not None and isinstance(value, np.ndarray): return GenericDisplayNode._fmt_bytes(value.nbytes)
-            if isinstance(value, (list, tuple, set, frozenset, dict)): return f"{len(value):,} item{'s' if len(value) != 1 else ''}"
-            if isinstance(value, (bytes, bytearray)): return GenericDisplayNode._fmt_bytes(len(value))
-            if isinstance(value, str): return f"{len(value):,} char{'s' if len(value) != 1 else ''}"
+            if np is not None and isinstance(value, np.ndarray):
+                return GenericDisplayNode._fmt_bytes(value.nbytes)
+            if isinstance(value, (list, tuple, set, frozenset, dict)):
+                return f"{len(value):,} item{'s' if len(value) != 1 else ''}"
+            if isinstance(value, (bytes, bytearray)):
+                return GenericDisplayNode._fmt_bytes(len(value))
+            if isinstance(value, str):
+                return f"{len(value):,} char{'s' if len(value) != 1 else ''}"
             return GenericDisplayNode._fmt_bytes(sys.getsizeof(value))
-        except Exception: return ""
+        except Exception:
+            return ""
 
     def _build_display_text(self, value: Any) -> str:
         body = ValueConverter.convert(value)
-        if not self._show_type_header: return body
-        type_name  = type(value).__qualname__
-        size_str   = self._size_hint(value)
-        sep        = "  " if size_str else ""
-        header     = f"[{type_name}]{sep}{size_str}"
-        divider    = "─" * max(len(header), 17)
+        if not self._show_type_header:
+            return body
+        type_name = type(value).__qualname__
+        size_str  = self._size_hint(value)
+        sep       = "  " if size_str else ""
+        header    = f"[{type_name}]{sep}{size_str}"
+        divider   = "─" * max(len(header), 17)
         return f"{header}\n{divider}\n{body}"
 
     # ── Computation (worker thread — NO Qt widget access) ─────────────
+
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         try:
-            if self.is_compute_cancelled(): return {}
+            if self.is_compute_cancelled():
+                return {}
             value = inputs.get("data")
             self._pending_text = self._build_display_text(value)
         except Exception as exc:
@@ -300,21 +327,39 @@ class GenericDisplayNode(ThreadedNode):
         return {}
 
     # ── Post-compute UI flush (main thread) ───────────────────────────
+
     def on_evaluate_finished(self) -> None:
+        super().on_evaluate_finished()  # MUST be first (R9.6)
         try:
             if self._pending_text is not None:
-                try:
-                    self._display.setPlainText(self._pending_text)
-                    self.display_updated.emit(self._pending_text)
-                    self._pending_text = None
-                except RuntimeError: pass  # Widget already deleted during scene teardown
+                self._widget_core.apply_port_value("display", self._pending_text)
+                self.display_updated.emit(self._pending_text)
+                self._pending_text = None
         except Exception as exc:
             log.error(f"Exception in GenericDisplayNode.on_evaluate_finished: {exc}")
-        finally:
-            super().on_evaluate_finished()
+
+    # ── Streaming preview override ────────────────────────────────────
+
+    def on_upstream_stream(self, port_name: str, value: Any) -> None:
+        """Render and display streaming previews while computation is running.
+
+        The preview routes through ``apply_stream`` (not ``apply_port_value``)
+        so it bypasses the dataflow cache and never triggers evaluation —
+        only the widget surface updates.
+        """
+        if port_name == "data":
+            try:
+                preview_text = self._build_display_text(value)
+                self._widget_core.apply_stream("display", preview_text)
+            except Exception as exc:
+                log.debug(f"Failed to process stream preview in GenericDisplayNode: {exc}")
+        else:
+            super().on_upstream_stream(port_name, value)
 
     # ── Cleanup ──────────────────────────────────────────────────────
+
     def cleanup(self) -> None:
         self._pending_text = None
-        if hasattr(self, 'cancel_compute'): self.cancel_compute()
-        super().cleanup()  # MUST be last
+        if hasattr(self, 'cancel_compute'):
+            self.cancel_compute()
+        super().cleanup()  # MUST be last (R15.1)
