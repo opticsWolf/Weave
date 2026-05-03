@@ -6,21 +6,37 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-WidgetCore: Central UI state manager for Weave nodes.
-Strictly adheres to PySide6 safety protocols and deterministic undo/redo state.
+WidgetCore — central UI state manager for Weave nodes.
+======================================================
+
+Strict three-layer model:
+
+* **Widget I/O semantics** live on the widget class via
+  :class:`MirrorContract` (resolved by ``widgetcore_adapter``).
+* **Per-binding integration** is governed by :class:`BindingPolicy`
+  passed at ``register_widget`` time.  Defaults are role-derived.
+* **Node integration** flows through ``set_node`` plus the standard
+  ``on_ui_change`` / ``set_dirty`` / fence machinery on
+  :class:`BaseControlNode`.
+
+Eval-trigger dispatch is centralised here — nodes do **not** connect
+to ``value_changed`` / ``port_value_written`` themselves.  Per-binding
+debounce timers are owned by WidgetCore.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Union
+from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
 
 from PySide6.QtCore import Qt, Signal, QObject, QEvent, QTimer
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton
 
 from weave.logger import get_logger
 from weave.stylemanager import StyleManager, StyleCategory
+from weave.panel.mirror_contracts import resolve_mirror_contract
 
 from .widgetcore_port_models import PortRole, WidgetBinding, PortDefinition
+from .binding_policy import BindingPolicy, DEFAULT, TRANSIENT
 from .widgetcore_adapter import (
     generic_get, generic_set,
     connect_change_signal, disconnect_change_signal,
@@ -36,41 +52,39 @@ log = get_logger("WidgetCore")
 __all__ = ["WidgetCore"]
 
 
+# Roles whose persisted value is recomputed on load — never restored from disk.
+_TRANSIENT_ROLES = (PortRole.DISPLAY,)
+
+
+def _default_policy_for_role(role: PortRole) -> BindingPolicy:
+    """Resolve the default :class:`BindingPolicy` for a port role."""
+    if role in _TRANSIENT_ROLES:
+        return TRANSIENT
+    return DEFAULT
+
+
 class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
-    """
-    Central widget container placed inside a node's body.
-    Mandates UUID-based serialization and PySide6 type safety.
+    """Central widget container placed inside a node's body.
 
     Signals
     -------
     value_changed(str)
-        Emitted when a registered widget's value changes (user edits).
-        The argument is the *port_name* that changed.
+        User edited the registered widget.  Argument is *port_name*.
     port_value_written(str, object)
-        Emitted on every programmatic write via ``set_port_value`` or 
-        ``apply_port_value``.  The second argument is the new value.
+        Emitted (deferred to next tick) on every programmatic write via
+        :meth:`apply_port_value`.
     port_enabled_changed(str, bool)
-        Emitted when a widget is enabled/disabled (auto-disable on
-        connect/disconnect).
-    widget_registered(str)
-        Emitted after a new widget is registered via ``register_widget()``.
-        Dock panels listen to this to add mirrors for dynamically
-        created widgets.
-    widget_unregistered(str)
-        Emitted after a widget is removed via ``unregister_widget()``.
-        Dock panels listen to this to remove mirrors for dynamically
-        destroyed widgets.
+        Auto-disable on connect/disconnect.
+    widget_registered(str) / widget_unregistered(str)
+        Dynamic widget add/remove.  Dock panels listen.
     widget_visibility_changed(str, bool)
-        Emitted when a registered widget is directly shown or hidden
-        (via ``setVisible()`` / ``show()`` / ``hide()``).  Only *direct*
-        calls trigger this — parent-propagated visibility changes
-        (e.g. node body collapsed) are intentionally ignored so the
-        dock panel stays fully visible regardless of the node's visual
-        state on the canvas.
+        Direct ``Show`` / ``Hide`` events on registered widgets.
+        Parent-propagated visibility changes (e.g. node body collapsed
+        on canvas) are intentionally ignored.
     """
 
-    value_changed = Signal(str)            # Emitted on user interaction
-    port_value_written = Signal(str, object) # Emitted on programmatic write (Rule 4)
+    value_changed = Signal(str)
+    port_value_written = Signal(str, object)
     port_enabled_changed = Signal(str, bool)
     widget_registered = Signal(str)
     widget_unregistered = Signal(str)
@@ -96,15 +110,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             layout.setSpacing(4)
         self.setLayout(layout)
 
-        # WidgetCore itself is transparent — the QPainter-drawn node body
-        # (including any state overlay) shows through from the scene canvas.
         self.setAutoFillBackground(False)
 
         # StyleManager subscription
         sm = StyleManager.instance()
         sm.register(self, StyleCategory.NODE)
-
-        # Initial Fusion + palette (before proxy exists)
         self._apply_container_background()
 
         # Deferred proxy patching
@@ -114,45 +124,39 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         self._layout_notify_enabled: bool = False
         self._content_change_pending: bool = False
 
+        # ── Policy-driven eval dispatch ──────────────────────────────
+        # Auto-connect: nodes never wire these themselves.
+        self.value_changed.connect(self._dispatch_user_edit)
+        self.port_value_written.connect(self._dispatch_programmatic_write)
+
     def _deferred_proxy_setup(self) -> None:
-        """Called via QTimer.singleShot(0) — patches proxy then themes it."""
         if self._patch_parent_proxy():
             self._apply_full_proxy_theme()
             self._layout_notify_enabled = True
 
     @contextmanager
     def suppress_signals(self):
-        """
-        Context manager to suppress ``value_changed`` emissions.
-
-        Usage::
-
-            with core.suppress_signals():
-                core.set_port_value("x", 42)
-                core.set_port_value("y", 99)
-        """
+        """Suppress ``value_changed`` emissions for the duration of the block."""
         self._suppress_depth += 1
         try:
             yield
         finally:
             self._suppress_depth -= 1
 
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
     # Widget Registration & Lifecycle
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
 
     def register_widget(
         self,
         port_name: str,
         widget: QWidget,
         *,
-        role: Union[str, PortRole] = PortRole.OUTPUT,
-        datatype: str = "any",
+        role: Optional[Union[str, PortRole]] = None,
+        datatype: Optional[str] = None,
         default: Any = None,
         description: str = "",
-        getter: Optional[Callable[[], Any]] = None,
-        setter: Optional[Callable[[Any], None]] = None,
-        change_signal_name: Optional[str] = None,
+        policy: Optional[BindingPolicy] = None,
         add_to_layout: bool = True,
     ) -> None:
         """Register *widget* as the UI element for *port_name*.
@@ -160,44 +164,49 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         Parameters
         ----------
         port_name : str
-            Must be unique within this core.
+            Unique within this core.
         widget : QWidget
-            The Qt widget (QSpinBox, QComboBox, QLineEdit, …).
-        role : Union[str, PortRole]
-            ``"input"``, ``"output"``, ``"bidirectional"``, ``"display"``
-            or ``"internal"``.
-        datatype : str
-            Port datatype string (``"float"``, ``"int"``, ``"string"`` …).
-        default : Any
-            Default value when nothing is connected.
-        description : str
-            Port description / tooltip.
-        getter : callable, optional
-            ``() -> Any`` — custom value reader.
-        setter : callable, optional
-            ``(value) -> None`` — custom value writer.
-        change_signal_name : str, optional
-            Signal name on *widget* that fires on edit.  ``None`` = auto.
+            The Qt widget.  I/O is delegated to its
+            :class:`MirrorContract` (or built-in adapter fallback).
+        role, datatype, default, description :
+            Standard port attributes.  ``role`` and ``datatype`` fall
+            back to the widget's :class:`MirrorContract` defaults if
+            ``None``.
+        policy : BindingPolicy, optional
+            Per-binding integration policy.  ``None`` resolves to
+            :data:`TRANSIENT` for ``DISPLAY`` and :data:`DEFAULT`
+            otherwise — including ``INTERNAL``, which must persist
+            and trigger evaluation so node-local config widgets reach
+            ``compute()``.
         add_to_layout : bool
             If True (default), widget is appended to this core's layout.
 
         Raises
         ------
         ValueError
-            When port_name is already registered.
+            When ``role`` is an invalid string.
         """
+        if port_name in self._bindings:
+            log.debug(f"register_widget: '{port_name}' already registered — returning (idempotent)")
+            return
+
+        # ── Contract auto-resolution ────────────────────────────────
+        spec = resolve_mirror_contract(widget)
+
+        if role is None:
+            role = spec.default_role if (spec and spec.default_role) else PortRole.OUTPUT
+        if datatype is None:
+            datatype = spec.default_datatype if (spec and spec.default_datatype) else "any"
+
         if isinstance(role, str):
             try:
                 role = PortRole[role.upper()]
             except KeyError as e:
                 raise ValueError(f"Invalid role '{role}'") from e
 
-        if port_name in self._bindings:
-            log.debug(
-                f"register_widget: '{port_name}' already registered — "
-                f"returning (idempotent)"
-            )
-            return
+        # ── Policy resolution ───────────────────────────────────────
+        if policy is None:
+            policy = _default_policy_for_role(role)
 
         binding = WidgetBinding(
             port_name=port_name,
@@ -206,53 +215,47 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             datatype=datatype,
             default=default,
             description=description,
-            getter=getter,
-            setter=setter,
-            change_signal_name=change_signal_name,
+            policy=policy,
         )
 
         self._bindings[port_name] = binding
         self._widget_to_port[id(widget)] = port_name
 
-        #widget.setAutoFillBackground(True)
         if not isinstance(widget, (QCheckBox, QRadioButton)):
             widget.setAutoFillBackground(True)
 
         if add_to_layout and self.layout() is not None:
             self.layout().addWidget(widget)
 
-        # Delegate signal wiring to adapter
-        pn = port_name  # capture for closure
+        # Wire change signal → value_changed.
+        pn = port_name
 
         def _on_change(*_args, _pn=pn):
             if not self._suppress_depth:
-                log.debug(f"_on_change → value_changed.emit('{_pn}')"
-                          f"  suppress_depth={self._suppress_depth}")
                 self.value_changed.emit(_pn)
-            else:
-                log.debug(f"_on_change SUPPRESSED: '{_pn}'  "
-                          f"suppress_depth={self._suppress_depth}")
 
         connect_change_signal(binding, _on_change)
         widget.installEventFilter(self)
 
-        # Notify listeners (dock panels) about the new widget.
         self.widget_registered.emit(port_name)
 
     def unregister_widget(self, port_name: str) -> Optional[QWidget]:
         """Remove a widget binding.  Returns the widget or ``None``.
 
-        The widget is disconnected from change-signal monitoring and
-        its event filter is removed.  The widget is **not** removed
-        from the layout — the caller is responsible for that (e.g.
-        ``form.removeRow(widget)``).
-
-        Emits ``widget_unregistered(port_name)`` so dock panels can
-        tear down the corresponding mirror widget.
+        The widget is **not** removed from the layout — caller is
+        responsible (e.g. ``form.removeRow(widget)``).  Emits
+        ``widget_unregistered(port_name)`` so dock panels can tear down
+        their mirror.
         """
         binding = self._bindings.pop(port_name, None)
         if binding is None:
             return None
+
+        # Stop debounce timer if any.
+        if binding._debounce_timer is not None:
+            binding._debounce_timer.stop()
+            binding._debounce_timer.deleteLater()
+            binding._debounce_timer = None
 
         self._widget_to_port.pop(id(binding.widget), None)
         disconnect_change_signal(binding)
@@ -262,17 +265,15 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         except RuntimeError:
             pass
 
-        # Notify listeners (dock panels) so they remove the mirror.
         self.widget_unregistered.emit(port_name)
-
         return binding.widget
 
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
     # Port Definitions
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
 
     def get_port_definitions(self) -> List[PortDefinition]:
-        """Returns a list describing which ports the node should create."""
+        """Return port definitions for graph wiring (excludes DISPLAY / INTERNAL)."""
         defs: List[PortDefinition] = []
         for binding in self._bindings.values():
             if binding.role in (PortRole.DISPLAY, PortRole.INTERNAL):
@@ -286,154 +287,233 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             ))
         return defs
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Value Access (Rule 3 & 4)
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
+    # Value Access
+    # ══════════════════════════════════════════════════════════════════
 
     def get_port_value(self, port_name: str) -> Any:
-        """Read the current value of the widget registered to *port_name*.
-
-        Resolution order:
-            1. Custom ``getter`` (if provided at registration).
-            2. ``generic_get`` auto-detection for standard Qt widgets.
-            3. ``binding.default`` if the above returned ``None``.
-            4. ``None`` only if the port name is not registered.
-        """
+        """Read the current value via the contract / adapter chain."""
         binding = self._bindings.get(port_name)
         if binding is None:
             return None
 
         try:
-            if binding.getter is not None:
-                val = binding.getter()
-            else:
-                val = generic_get(binding.widget, binding.default)
+            val = generic_get(binding.widget, binding.default)
             return val if val is not None else binding.default
         except (RuntimeError, AttributeError) as e:
             log.warning(f"Failed to get value for port '{port_name}': {e}")
             return binding.default
 
-    def apply_port_value(self, port_name: str, value: Any) -> bool:
-        """
-        Rule 4: Apply a value directly to a widget, blocking native signals.
-        
-        Used by UndoManager and Deserializer to set states without triggering
-        a cascade of value_changed events and redundant graph evaluations.
+    def apply_port_value(self, port_name: str, value: Any, *, 
+                         user_edit: bool = False,) -> bool:
+        """Apply a value programmatically.
 
-        Parameters
-        ----------
-        port_name : str
-            The name of the port whose associated widget will be updated.
-        value : Any
-            The new value to set on the widget.
-
-        Returns
-        -------
-        bool
-            True if successfully applied, False otherwise.
+            Parameters
+            ----------
+            user_edit : bool
+            When True, emit ``value_changed`` instead of ``port_value_written``
+            after the write settles.  Use when forwarding a user-initiated
+            edit from a different widget (e.g. a panel mirror) to the source
+            widget — the edit is semantically a user action, just routed
+            through the canonical write path because the panel doesn't own
+            the source widget.  Defaults to False (state-restoration semantics:
+            undo, deserialization, dock-panel state sync).
         """
         binding = self._bindings.get(port_name)
-        if not binding: 
-            log.debug(f"apply_port_value: '{port_name}' not bound -- skipped")
+        if not binding:
+            log.debug(f"apply_port_value: '{port_name}' not bound — skipped")
             return False
-            
-        # Store previous value for logging purposes only
-        previous_value = None
-        try:
-            if binding.getter is not None:
-                previous_value = binding.getter()
-            else:
-                previous_value = generic_get(binding.widget, binding.default)
-        except Exception:
-            pass
-
-        log.debug(f"apply_port_value: '{port_name}' = {value!r} "
-                  f"(suppress_depth will be {self._suppress_depth + 1})")
-        
-        # ── THE ARCHITECTURAL FIX: Hold the node's eval fence ──
-        # We must hold the fence BEFORE deferring the QTimer to ensure the 
-        # UndoManager's quiescence loop waits for all async layout shifts.
+    
         node = self.node
         if node is not None and hasattr(node, '_increment_eval_fence'):
             node._increment_eval_fence()
-
-        # Rule 4: Block ALL signals during the write to prevent race conditions.
-        # The widget's native valueChanged signal must not fire during undo/redo
-        # because it could create spurious undo commands.
+    
         was_blocked = binding.widget.signalsBlocked()
         try:
             self._suppress_depth += 1
-            binding.widget.blockSignals(True)  # BLOCK native widget signals
-            if binding.setter is not None:
-                binding.setter(value)
-            else:
-                generic_set(binding.widget, value, block_signals=True)
+            generic_set(binding.widget, value, block_signals=None)
         except (RuntimeError, AttributeError) as e:
             log.warning(f"Failed to apply value for port '{port_name}': {e}")
-            # Release fence on failure
             if node is not None and hasattr(node, '_decrement_eval_fence'):
                 node._decrement_eval_fence()
             return False
         finally:
-            binding.widget.blockSignals(was_blocked)  # Restore signal state
+            binding.widget.blockSignals(was_blocked)
             self._suppress_depth -= 1
-
+    
         proxy = self._find_proxy()
         if proxy is not None:
             proxy.update()
-
-        # Rule 4: Defer port_value_written emission to ensure any pending
-        # signals from other sources are processed first. This prevents
-        # race conditions where a queued signal fires after we think
-        # the restore is complete.
-        def _emit_port_value_written():
+    
+        def _emit():
+            print(f"[apply_port_value emit] port={port_name} user_edit={user_edit}")  # or user_edit=user_edit
             try:
-                self.port_value_written.emit(port_name, value)
-                # Log change detection after deferred emission
-                try:
-                    current_value = self.get_port_value(port_name)
-                    if current_value != previous_value:
-                        log.debug(f"apply_port_value: value changed {previous_value!r} -> {current_value!r}")
-                except Exception:
-                    pass
+                if user_edit:
+                    self.value_changed.emit(port_name)
+                else:
+                    self.port_value_written.emit(port_name, value)
             finally:
-                # ── THE ARCHITECTURAL FIX: Release the fence ──
-                # Released ONLY after all connected slots (and layout updates) execute.
                 if node is not None and hasattr(node, '_decrement_eval_fence'):
                     node._decrement_eval_fence()
-        
-        QTimer.singleShot(0, _emit_port_value_written)
+    
+        QTimer.singleShot(0, _emit)
         return True
 
-    def set_port_value(self, port_name: str, value: Any) -> None:
-        """Legacy wrapper; redirects to apply_port_value for safety."""
-        self.apply_port_value(port_name, value)
+    # #Claude test:
+    # def apply_port_value(self, port_name, value, *, user_edit=False):
+    #     binding = self._bindings.get(port_name)
+    #     if not binding:
+    #         return False
+    
+    #     node = self.node
+    #     if node is not None and hasattr(node, '_increment_eval_fence'):
+    #         node._increment_eval_fence()
+    
+    #     try:
+    #         self._suppress_depth += 1
+    #         generic_set(binding.widget, value, block_signals=None)
+    #     except (RuntimeError, AttributeError) as e:
+    #         log.warning(f"Failed to apply value for port '{port_name}': {e}")
+    #         if node is not None and hasattr(node, '_decrement_eval_fence'):
+    #             node._decrement_eval_fence()
+    #         return False
+    #     finally:
+    #         self._suppress_depth -= 1
+    
+    #     # Read back what the widget normalized the value to and update
+    #     # the cache directly — generic_set ran with signals blocked so
+    #     # the native-change pathway that normally maintains the cache
+    #     # didn't fire. Read-back (rather than trusting `value`) handles
+    #     # widgets that clamp/coerce: e.g. QSpinBox range-clipping.
+    #     try:
+    #         actual = generic_get(binding.widget)
+    #         self._cached_values[port_name] = actual   # <-- adjust to your cache attr
+    #     except Exception as e:
+    #         log.debug(f"apply_port_value: cache update failed for '{port_name}': {e}")
+    #         actual = value
+    
+    #     proxy = self._find_proxy()
+    #     if proxy is not None:
+    #         proxy.update()
+    
+    #     def _emit():
+    #         try:
+    #             if user_edit:
+    #                 self.value_changed.emit(port_name)
+    #             else:
+    #                 self.port_value_written.emit(port_name, actual)
+    #         finally:
+    #             if node is not None and hasattr(node, '_decrement_eval_fence'):
+    #                 node._decrement_eval_fence()
+    
+    #     QTimer.singleShot(0, _emit)
+    #     return True
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Auto-disable (when an input port gets connected)
-    # ══════════════════════════════════════════════════════════════════════
+    # def set_port_value(self, port_name: str, value: Any) -> None:
+    #     """Legacy alias; redirects to :meth:`apply_port_value`."""
+    #     self.apply_port_value(port_name, value)
+
+    # ══════════════════════════════════════════════════════════════════
+    # Streaming side-channel — preview-only widget updates
+    # ══════════════════════════════════════════════════════════════════
+
+    def apply_stream(self, port_name: str, value: Any) -> bool:
+        """Update a widget with a streaming preview from upstream.
+
+        Bypasses the dataflow cache, the eval fence, and
+        ``port_value_written``.  Honors :attr:`BindingPolicy.accepts_stream`.
+        Called by :meth:`BaseControlNode.on_upstream_stream`; subclasses
+        rarely call it directly.
+        """
+        binding = self._bindings.get(port_name)
+        if binding is None or not binding.policy.accepts_stream:
+            return False
+        try:
+            generic_set(binding.widget, value)
+            return True
+        except Exception as e:
+            log.warning(f"apply_stream: failed for '{port_name}': {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════════
+    # Policy-driven eval dispatch (auto-connected in __init__)
+    # ══════════════════════════════════════════════════════════════════
+
+    def _dispatch_user_edit(self, port_name: str) -> None:
+        """Slot for ``value_changed`` — user-initiated edit."""
+        binding = self._bindings.get(port_name)
+        if binding is None or self._node_ref is None:
+            return
+        if not binding.policy.user_triggers_eval:
+            return
+        self._schedule_eval(binding)
+
+    def _dispatch_programmatic_write(self, port_name: str, _value: Any) -> None:
+        """Slot for ``port_value_written`` — programmatic write."""
+        binding = self._bindings.get(port_name)
+        if binding is None or self._node_ref is None:
+            return
+        if not binding.policy.triggers_eval:
+            return
+        self._schedule_eval(binding)
+
+    def _schedule_eval(self, binding: WidgetBinding) -> None:
+        """Fire (or debounce) a single ``on_ui_change`` for this binding."""
+        if binding.policy.debounce_ms > 0:
+            timer = binding._debounce_timer
+            if timer is None:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                pn = binding.port_name
+                timer.timeout.connect(lambda _pn=pn: self._fire_ui_change(_pn))
+                binding._debounce_timer = timer
+            timer.start(binding.policy.debounce_ms)
+        else:
+            self._fire_ui_change(binding.port_name)
+
+    def _fire_ui_change(self, port_name: str) -> None:
+        """Drive ``node.on_ui_change()``.  Tolerant of dead nodes."""
+        node = self._node_ref
+        if node is None:
+            return
+        handler = getattr(node, 'on_ui_change', None)
+        if handler is None:
+            return
+        try:
+            handler()
+        except RuntimeError:
+            # Node may have been deleted; let cleanup handle the rest.
+            pass
+
+    # ══════════════════════════════════════════════════════════════════
+    # Auto-disable
+    # ══════════════════════════════════════════════════════════════════
 
     def set_port_enabled(self, port_name: str, enabled: bool) -> None:
-        """Enable or disable the widget for *port_name*."""
         binding = self._bindings.get(port_name)
         if binding is not None:
             binding.widget.setEnabled(enabled)
             self.port_enabled_changed.emit(port_name, enabled)
 
     def set_all_enabled(self, enabled: bool) -> None:
-        """Bulk enable / disable every registered widget."""
         for port_name, binding in self._bindings.items():
             binding.widget.setEnabled(enabled)
             self.port_enabled_changed.emit(port_name, enabled)
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Serialisation — THE sole source of widget state
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
+    # Serialisation — honors per-binding persistence policy
+    # ══════════════════════════════════════════════════════════════════
 
     def get_state(self) -> Dict[str, Any]:
-        """Persist every registered widget's value into a JSON-safe dict."""
+        """Persist values for bindings whose policy allows it.
+
+        ``DISPLAY``-role bindings (default policy ``TRANSIENT``) are
+        skipped — their values are recomputed on load.
+        """
         state: Dict[str, Any] = {}
         for name, binding in self._bindings.items():
+            if not binding.policy.persist:
+                continue
             try:
                 val = self.get_port_value(name)
                 if val is None or isinstance(val, (int, float, str, bool, list, dict)):
@@ -446,23 +526,21 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         return state
 
     def set_state(self, data: Dict[str, Any]) -> None:
-        """Restore widget values from a previously saved state dict."""
-        with self.suppress_signals():
-            for name, value in data.items():
-                binding = self._bindings.get(name)
-                if binding is None:
-                    continue
-                try:
-                    if binding.setter is not None:
-                        binding.setter(value)
-                    else:
-                        generic_set(binding.widget, value)
-                except Exception as e:
-                    log.warning(f"Failed to restore widget state for '{name}': {e}")
+        """Restore values via :meth:`apply_port_value`.
 
-    # ══════════════════════════════════════════════════════════════════════
+        Honors :attr:`BindingPolicy.restore`.  Routing through
+        ``apply_port_value`` guarantees ``port_value_written`` fires and
+        the eval fence is held, so downstream signals stay coherent.
+        """
+        for name, value in data.items():
+            binding = self._bindings.get(name)
+            if binding is None or not binding.policy.restore:
+                continue
+            self.apply_port_value(name, value)
+
+    # ══════════════════════════════════════════════════════════════════
     # Node back-reference
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
 
     def set_node(self, node: "Node") -> None:
         """Store a back-reference to the owning node."""
@@ -470,12 +548,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
     @property
     def node(self) -> Optional["Node"]:
-        """Return the reference to the parent node."""
         return self._node_ref
 
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
     # Binding access
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
 
     def bindings(self) -> Dict[str, WidgetBinding]:
         """Return a *copy* of the internal bindings dict."""
@@ -488,21 +565,14 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         return self._bindings.get(port_name)
 
     def get_widget(self, port_name: str) -> Optional[QWidget]:
-        """Shortcut to retrieve the QWidget for a port name."""
         binding = self._bindings.get(port_name)
         return binding.widget if binding is not None else None
 
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
     # Content-change coalescing
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
 
     def event(self, ev: QEvent) -> bool:
-        """Intercept ``LayoutRequest`` to auto-resize the parent node.
-
-        Qt fires LayoutRequest whenever a child widget is shown, hidden,
-        added, removed, or changes its size hint.  We coalesce into one
-        ``notify_content_changed()`` call per event-loop tick.
-        """
         if (
             ev.type() == QEvent.Type.LayoutRequest
             and self._layout_notify_enabled
@@ -515,7 +585,6 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         return super().event(ev)
 
     def _flush_content_change(self) -> None:
-        """Coalesced callback — notify the node exactly once per tick."""
         self._content_change_pending = False
         if not self._layout_notify_enabled:
             return
@@ -524,64 +593,38 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             try:
                 node.notify_content_changed()
             except RuntimeError:
-                pass  # C++ object deleted
+                pass
 
     def suppress_content_notify(self) -> None:
-        """Temporarily disable automatic content-change notifications."""
         self._layout_notify_enabled = False
+        self._content_change_pending = False
 
     def resume_content_notify(self, notify: bool = True) -> None:
-        """Re-enable automatic content-change notifications.
-
-        If *notify* is True, immediately fires one
-        ``notify_content_changed`` to catch anything that happened
-        while suppressed.
-        """
         self._layout_notify_enabled = True
         self._content_change_pending = False
         if notify:
             self._flush_content_change()
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Event filter — delegates to ProxyMixin + visibility tracking
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
+    # Event filter — proxy + visibility tracking
+    # ══════════════════════════════════════════════════════════════════
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        """Installed on every registered widget.
-
-        Handles:
-        - Focus forwarding and undo interception (via ``ProxyMixin``).
-        - Visibility tracking: direct ``Show`` / ``Hide`` events on
-          registered widgets emit ``widget_visibility_changed`` so dock
-          panels can follow.  ``ShowToParent`` / ``HideToParent`` are
-          ignored — those fire when a *parent* changes visibility (e.g.
-          node body collapsed on canvas) and the dock panel should remain
-          visible in that case.
-        """
         et = event.type()
-
-        # ── Visibility tracking ──────────────────────────────────────
         if et == QEvent.Type.Show or et == QEvent.Type.Hide:
             port_name = self._widget_to_port.get(id(obj))
             if port_name is not None:
                 self.widget_visibility_changed.emit(
                     port_name, et == QEvent.Type.Show,
                 )
-
-        # ── Proxy focus + undo ───────────────────────────────────────
         return self._proxy_event_filter(obj, event)
 
-    # ══════════════════════════════════════════════════════════════════════
-    # Cleanup (Rule 7)
-    # ══════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════
+    # Cleanup
+    # ══════════════════════════════════════════════════════════════════
 
     def cleanup(self) -> None:
-        """
-        Rule 7: Aggressive Cleanup to prevent memory leaks and phantom evals.
-        
-        Disconnect all signals, remove event filters, null references,
-        and purge internal caches.
-        """
+        """Disconnect signals, stop timers, null refs, purge caches."""
         self._layout_notify_enabled = False
         self._content_change_pending = False
 
@@ -590,7 +633,24 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         except Exception:
             pass
 
+        # Disconnect our own auto-wired dispatch slots.
+        try:
+            self.value_changed.disconnect(self._dispatch_user_edit)
+        except (RuntimeError, TypeError):
+            pass
+        try:
+            self.port_value_written.disconnect(self._dispatch_programmatic_write)
+        except (RuntimeError, TypeError):
+            pass
+
         for binding in list(self._bindings.values()):
+            if binding._debounce_timer is not None:
+                try:
+                    binding._debounce_timer.stop()
+                    binding._debounce_timer.deleteLater()
+                except RuntimeError:
+                    pass
+                binding._debounce_timer = None
             disconnect_change_signal(binding)
             try:
                 binding.widget.removeEventFilter(self)
@@ -600,4 +660,4 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         self._bindings.clear()
         self._widget_to_port.clear()
         self._node_ref = None
-        log.debug("WidgetCore cleanup: Purged all bindings.")
+        log.debug("WidgetCore cleanup: purged all bindings.")
