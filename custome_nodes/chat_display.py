@@ -11,17 +11,17 @@ import time
 from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QPushButton, QFormLayout
 
 # Import the custom widget with graceful fallback
 from weave.logger import get_logger
 log = get_logger("ChatDisplayNode")
 try:
-    from weave.custome_widgets.markdown_display_widget import MarkdownDisplayWidget
+    from weave.custome_widgets.markdown_widget import MarkdownWidget
 except ImportError as e:
     log = get_logger("ChatDisplayNode")
-    log.warning("MarkdownDisplayWidget not found. Falling back to basic QTextEdit. (Error: %s)", e)
-    MarkdownDisplayWidget = None
+    log.warning("MarkdownWidget not found. Falling back to basic QTextEdit. (Error: %s)", e)
+    MarkdownWidget = None
 
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
@@ -67,8 +67,8 @@ class ChatDisplayNode(ThreadedNode):
         self._widget_core.set_node(self)
 
         # Instantiate the custom display widget (or fallback to basic QTextEdit)
-        if MarkdownDisplayWidget is not None:
-            self._display_widget = MarkdownDisplayWidget(safe_mode=True, hard_breaks=True)
+        if MarkdownWidget is not None:
+            self._display_widget = MarkdownWidget(safe_mode=True, hard_breaks=True)
         else:
             from PySide6.QtWidgets import QTextEdit
             self._display_widget = QTextEdit()
