@@ -702,6 +702,17 @@ class UndoManager:
             if not port_name:
                 return
             
+            # --- ADD THIS PRINT ---
+            try:
+                live_val = wc.get_port_value(port_name)
+                print(f"[UNDO SLOT] fired for {port_name}. restoring={self._restoring}, "
+                      f"quiescence={self._quiescence_pending}, "
+                      f"baseline={repr(self._widget_baselines.get((node_uuid, port_name)))}, "
+                      f"live={repr(live_val)}")
+            except Exception as e:
+                print(f"[UNDO SLOT] Error reading live val: {e}")
+            # ----------------------
+            
             if self._restoring or self._quiescence_pending:
                 _dbg(f"value_changed during restore/quiescence: {node_uuid[:8]}:{port_name} "
                      f"— baseline updated, no command")
