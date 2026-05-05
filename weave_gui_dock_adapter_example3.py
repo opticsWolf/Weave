@@ -114,5 +114,5 @@ if __name__ == "__main__":
 
     from weave.default_nodes import *  # register nodes
     from weave.default_nodes.numpy import *  # register nodes
-    from weave.custome_nodes import *  # register nodes
+    from weave.custom_nodes import *  # register nodes
     main()

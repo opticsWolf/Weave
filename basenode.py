@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import uuid
 import weakref
 from enum import Enum
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QTimer, QObject
+from PySide6.QtCore import Qt, Signal, Slot, QTimer, QObject
 from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView
 from PySide6.QtGui import QColor, QPainter
 
@@ -494,6 +495,22 @@ class DisabledMarker:
         return False  # Evaluates to False in boolean context
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Streaming + pulse cross-thread bouncer
+# ─────────────────────────────────────────────────────────────────────────────
+
+class _StreamSignaller(QObject):
+    """Bounces ``emit_stream`` and ``pulse`` calls from any thread → main thread.
+
+    Both signals are connected via ``Qt.QueuedConnection`` on the owning
+    node so dispatch always lands in the main thread's event loop —
+    safe to call from a ``ThreadedNode`` worker, a sync slot, or
+    anywhere else.
+    """
+    streamed = Signal(str, object)   # (port_name, value)
+    pulsed = Signal(str, object)     # (port_name, payload)
+
+
 class BaseControlNode(Node, NodeDataFlow):
     """Hybrid Node: Combines UI (Node) with Logic (NodeDataFlow).
 
@@ -563,6 +580,13 @@ class BaseControlNode(Node, NodeDataFlow):
     
     data_updated = Signal()
 
+    # ── Streaming + pulse public signals ───────────────────────────
+    # Local listeners (node body widgets, panel mirrors) can subscribe
+    # to these to react to stream/pulse events without participating
+    # in the graph dispatch.
+    node_streamed = Signal(str, object)   # (port_name, value)
+    node_pulsed = Signal(str, object)     # (port_name, payload)
+
     def __init__(self, title: str, **kwargs):
         Node.__init__(self, title, **kwargs)
         NodeDataFlow.__init__(self)
@@ -574,7 +598,22 @@ class BaseControlNode(Node, NodeDataFlow):
         # ── THE FIX: Now acts as a counting semaphore ──
         self._fence_token: int = 0
         self._fence_scene_ref: Optional[weakref.ref] = None
-        
+
+        # ── Streaming + pulse infrastructure ─────────────────────
+        # Both channels share one QObject so cross-thread bouncing is
+        # done by Qt's queued-connection machinery exactly once.
+        self._stream_signaller = _StreamSignaller()
+        self._stream_signaller.streamed.connect(
+            self._on_stream_dispatch,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._stream_signaller.pulsed.connect(
+            self._on_pulse_dispatch,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._stream_throttle: Dict[str, float] = {}     # port_name → last emit ms
+        self._stream_min_interval_ms: int = 50            # default ~20 fps
+
         self.port_removed.connect(self._on_port_removed)
         QTimer.singleShot(0, self._post_init_eval)
 
@@ -589,6 +628,36 @@ class BaseControlNode(Node, NodeDataFlow):
             return self.scene() is not None
         except RuntimeError:
             return False
+
+    def _is_restoring(self) -> bool:
+        """Whether the owning canvas is in the middle of a state restore.
+
+        Read once at the top of any code path that could schedule
+        evaluation, dispatch a stream/pulse frame, or react to user
+        input — those paths must short-circuit while the canvas is
+        replaying serialized state so that batch deserialize / clone /
+        undo-redo don't trip a storm of premature evaluations.
+
+        The flag lives on the canvas (``QGraphicsScene`` subclass)
+        rather than on individual nodes because restore is a scene-
+        wide event: the serializer toggles ``canvas._restoring`` once
+        for the whole batch.  If the node has no scene yet (e.g. a
+        free-floating clone before ``add_node``) we treat that as
+        "not restoring" — restore-aware suppression only matters once
+        the node is wired into the scene.
+
+        Returns:
+            ``True`` if a scene is attached and its ``_restoring``
+            attribute is truthy; ``False`` otherwise (including when
+            the C++ scene side has been deleted out from under us).
+        """
+        try:
+            canvas = self.scene()
+            if canvas is not None:
+                return getattr(canvas, '_restoring', False)
+        except RuntimeError:
+            pass
+        return False
 
     def _update_colors(self, is_selected: bool):
         super()._update_colors(is_selected)
@@ -824,7 +893,19 @@ class BaseControlNode(Node, NodeDataFlow):
             self._decrement_eval_fence()
 
     def set_dirty(self, reason: str = "value_change") -> None:
-        """Mark dirty with improved fence handling and dependency barrier."""
+        """Mark dirty with improved fence handling and dependency barrier.
+
+        Short-circuits while the canvas is restoring (batch
+        deserialize, clone, undo-redo): re-evaluating mid-restore
+        would race against the connection-rebuild pass and produce
+        spurious results.  Each node's ``_post_init_eval`` will
+        re-fire after the canvas lifts ``_restoring``, kicking a
+        coherent fresh evaluation pass through the whole graph.
+        """
+        if self._is_restoring():
+            log.debug("set_dirty: skipped, canvas is restoring")
+            return
+
         NodeDataFlow.set_dirty(self, reason)
 
         if not self._manual_mode and not self._eval_pending:
@@ -949,25 +1030,31 @@ class BaseControlNode(Node, NodeDataFlow):
         self.set_dirty("ui_change")
 
     def on_upstream_stream(self, port_name: str, value: Any) -> None:
-        """Hook: an upstream :class:`ThreadedNode` pushed a streaming preview
-        for the input bound to *port_name*.
-        
+        """Hook: an upstream node pushed a streaming preview for the input
+        bound to *port_name*.
+
         Default behavior: if a widget is registered for *port_name* and
         its :class:`BindingPolicy` accepts streams (the default), write
         the value into the widget without triggering ``compute()`` or
-        the eval fence.  Subclasses may override for custom preview
-        handling (progress bars, partial-result aggregation, …).
-        
+        the eval fence.
+
+        **Subclassing for stream transformers.**  A node that wants to
+        reshape an upstream stream and re-emit it (e.g. a markdown node
+        that accumulates LLM tokens and emits parsed blocks) overrides
+        this method, processes ``value``, and calls :meth:`emit_stream`
+        on its own output port.  The node does not need to be a
+        :class:`ThreadedNode` — sync transformers are first-class.
+
         Streaming values are **previews, never truth**.  The canonical
         value arrives through the normal evaluation path when the
         upstream worker finishes.
-        
+
         Bypasses:
             * the dataflow cache (intermediate values would otherwise be
               overwritten by the final ``compute()`` result anyway).
             * the eval fence (streaming is not a graph computation).
             * ``port_value_written`` (no eval cascade).
-            
+
         Honors:
             * ``BindingPolicy.accepts_stream`` on the receiving binding
               (default ``True``).  Set ``False`` to opt out per-binding.
@@ -981,6 +1068,167 @@ class BaseControlNode(Node, NodeDataFlow):
             # WidgetCore may have been deleted during teardown.
             pass
 
+    # ══════════════════════════════════════════════════════════════════
+    # Streaming + pulse — producer side
+    # ══════════════════════════════════════════════════════════════════
+
+    def emit_stream(
+        self,
+        port_name: str,
+        value: Any,
+        throttle_ms: Optional[int] = None,
+    ) -> None:
+        """Push a streaming preview value through *port_name* to downstream
+        subscribers.
+
+        Safe to call from any thread — the signaller bounces dispatch
+        onto the main thread via a queued connection.
+
+        * Does **not** update this node's cache.
+        * Does **not** trigger downstream ``compute()``.
+        * Throttled per-port to avoid drowning the event loop;
+          override ``throttle_ms`` for a specific call (``0`` disables
+          throttling for this call only), or set
+          ``self._stream_min_interval_ms`` to change the default.
+
+        Use for live UI feedback during long-running computations
+        (e.g. progressive parser output to a downstream display node).
+        Final values still arrive through the normal evaluation path
+        when the worker completes.
+        """
+        interval = throttle_ms if throttle_ms is not None else self._stream_min_interval_ms
+        if interval > 0:
+            now_ms = time.monotonic() * 1000.0
+            last = self._stream_throttle.get(port_name, 0.0)
+            if (now_ms - last) < interval:
+                return
+            self._stream_throttle[port_name] = now_ms
+        self._stream_signaller.streamed.emit(port_name, value)
+
+    def pulse(self, port_name: str, payload: Any = None) -> None:
+        """Fire an edge-trigger event on output *port_name*.
+
+        Each downstream node connected to this port receives an
+        :meth:`on_pulse` call on the main thread.  The default
+        downstream behavior is to invalidate the cache and request
+        re-evaluation; :class:`ManualNode` and :class:`ThreadedManualNode`
+        override :meth:`on_pulse` to start their compute cycle, so
+        upstream pulses can wake manual-style nodes.
+
+        Safe to call from any thread.  Unlike :meth:`emit_stream`,
+        pulses are **not** throttled — they're discrete events.
+
+        ``payload`` is an optional value carried alongside the event;
+        pass a bool, a tuple, an enum, or whatever fits the receiver's
+        :meth:`on_pulse` override.  Pass ``None`` (the default) for a
+        purely void trigger.
+        """
+        self._stream_signaller.pulsed.emit(port_name, payload)
+
+    def on_pulse(
+        self,
+        port_name: str,
+        sender: 'BaseControlNode',
+        payload: Any = None,
+    ) -> None:
+        """Hook: an upstream node fired :meth:`pulse` targeting our
+        input *port_name*.
+
+        Default behavior: mark this node dirty under reason
+        ``f"pulse:{port_name}"``.  Auto-evaluating nodes
+        (:class:`ActiveNode`, :class:`ThreadedNode`) will then run
+        through their normal eval path.  Manual-style nodes override
+        this to call ``self.execute()`` directly.
+
+        Pulses always run on the main thread.  Subclasses may inspect
+        ``sender`` (the originating node) and ``payload`` to decide
+        what to do.
+        """
+        self.set_dirty(f"pulse:{port_name}")
+
+    # ── Internal dispatch (main-thread slots) ─────────────────────
+
+    @Slot(str, object)
+    def _on_stream_dispatch(self, port_name: str, value: Any) -> None:
+        """Main-thread fan-out for :meth:`emit_stream`.
+
+        Subclasses can override to add gating (see
+        :class:`ThreadedNode`, which gates on ``_is_computing``).
+        """
+        if self._is_restoring():
+            return
+        self._fan_out_stream(port_name, value)
+
+    def _fan_out_stream(self, port_name: str, value: Any) -> None:
+        """Walk *port_name*'s outgoing traces; invoke each downstream
+        :meth:`on_upstream_stream` (main thread)."""
+        # Local listeners (node body widgets, panel mirrors)
+        self.node_streamed.emit(port_name, value)
+
+        output_port = self._find_output_port(port_name)
+        if output_port is None:
+            return
+
+        for trace in getattr(output_port, 'connected_traces', []):
+            target_port = getattr(trace, 'target', None)
+            if target_port is None:
+                continue
+            target_node = getattr(target_port, 'node', None)
+            if target_node is None:
+                continue
+            target_port_name = getattr(target_port, 'name', None)
+            if target_port_name is None:
+                continue
+            handler = getattr(target_node, 'on_upstream_stream', None)
+            if handler is None:
+                continue
+            try:
+                handler(target_port_name, value)
+            except Exception as e:
+                log.warning(
+                    f"Stream handler failed on {type(target_node).__name__}: {e}"
+                )
+
+    @Slot(str, object)
+    def _on_pulse_dispatch(self, port_name: str, payload: Any) -> None:
+        """Main-thread fan-out for :meth:`pulse`."""
+        if self._is_restoring():
+            return
+
+        # Local listeners
+        self.node_pulsed.emit(port_name, payload)
+
+        output_port = self._find_output_port(port_name)
+        if output_port is None:
+            return
+
+        for trace in getattr(output_port, 'connected_traces', []):
+            target_port = getattr(trace, 'target', None)
+            if target_port is None:
+                continue
+            target_node = getattr(target_port, 'node', None)
+            if target_node is None:
+                continue
+            target_port_name = getattr(target_port, 'name', None)
+            if target_port_name is None:
+                continue
+            handler = getattr(target_node, 'on_pulse', None)
+            if handler is None:
+                continue
+            try:
+                handler(target_port_name, self, payload)
+            except Exception as e:
+                log.warning(
+                    f"Pulse handler failed on {type(target_node).__name__}: {e}"
+                )
+
+    def _find_output_port(self, port_name: str):
+        """Locate an output port by name. Override if your port lookup differs."""
+        for port in getattr(self, 'outputs', []):
+            if getattr(port, 'name', None) == port_name:
+                return port
+        return None
+
     def cleanup(self) -> None:
         """Aggressive teardown: sever signals, clear caches, release fence (§7).
 
@@ -993,6 +1241,26 @@ class BaseControlNode(Node, NodeDataFlow):
             self.port_removed.disconnect(self._on_port_removed)
         except (RuntimeError, TypeError):
             pass
+
+        # 1b. Tear down the stream signaller and its queued connections
+        sig = getattr(self, '_stream_signaller', None)
+        if sig is not None:
+            for src, slot in (
+                (getattr(sig, 'streamed', None), self._on_stream_dispatch),
+                (getattr(sig, 'pulsed', None), self._on_pulse_dispatch),
+            ):
+                if src is None:
+                    continue
+                try:
+                    src.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+            try:
+                sig.deleteLater()
+            except (RuntimeError, AttributeError):
+                pass
+            self._stream_signaller = None
+            self._stream_throttle.clear()
 
         # 2. Release ALL held eval-fence tokens so UndoManager isn't stuck
         if getattr(self, '_fence_token', None) is None:
@@ -1100,6 +1368,21 @@ class ManualNode(BaseControlNode):
     def execute(self) -> None:
         """Public slot to trigger execution."""
         self.trigger()
+
+    def on_pulse(
+        self,
+        port_name: str,
+        sender: 'BaseControlNode',
+        payload: Any = None,
+    ) -> None:
+        """An upstream pulse on a manual node fires its execute() so the
+        node's compute runs as if the user clicked it.
+
+        Override further if you only want pulses on specific ports to
+        fire execution; the default treats any upstream pulse as a
+        ``go`` signal.
+        """
+        self.execute()
 
 
 class PassthroughTestNode(BaseControlNode):

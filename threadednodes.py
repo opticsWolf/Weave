@@ -132,10 +132,10 @@ class ComputeWorker(QRunnable):
 # ══════════════════════════════════════════════════════════════════════
 # Cross-thread streaming bouncer
 # ══════════════════════════════════════════════════════════════════════
-
-class _StreamSignaller(QObject):
-    """Bounces ``emit_stream`` calls from worker thread to main thread."""
-    streamed = Signal(str, object)
+# Now lives in weave.basenode as part of BaseControlNode.  ThreadedNode
+# inherits both the signaller and ``emit_stream``; it only overrides
+# ``_on_stream_dispatch`` to add the ``_is_computing`` gate so cancelled
+# or unfinished workers can't leak frames.
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -146,8 +146,10 @@ class ThreadedNode(BaseControlNode):
     """Auto-evaluating node with background ``compute()``.
 
     Manages the eval fence around the worker lifecycle so undo / redo
-    waits for in-flight computations.  Provides a streaming
-    side-channel (:meth:`emit_stream`) for live downstream UI previews.
+    waits for in-flight computations.  Inherits the streaming +
+    pulse infrastructure from :class:`BaseControlNode`; only adds an
+    ``_is_computing`` gate on stream dispatch so cancelled workers
+    can't leak frames.
     """
 
     compute_started   = Signal()
@@ -155,9 +157,6 @@ class ThreadedNode(BaseControlNode):
     compute_cancelled = Signal()
     compute_error     = Signal(str)
     compute_progress  = Signal(int)
-
-    # Public stream signal — local listeners (e.g. node body widgets) can subscribe.
-    node_streamed = Signal(str, object)   # (port_name, value)
 
     def __init__(self, title: str = "Threaded Node", **kwargs: Any) -> None:
         super().__init__(title, **kwargs)
@@ -169,15 +168,6 @@ class ThreadedNode(BaseControlNode):
         self._pending_dirty: bool = False
         self._pre_compute_state: Optional[NodeState] = None
         self._worker_fence_token: Optional[int] = None
-
-        # ── Streaming infrastructure ─────────────────────────────
-        self._stream_signaller = _StreamSignaller()
-        self._stream_signaller.streamed.connect(
-            self._on_stream_dispatch,
-            Qt.ConnectionType.QueuedConnection,
-        )
-        self._stream_throttle: Dict[str, float] = {}     # port_name → last emit ms
-        self._stream_min_interval_ms: int = 50            # default ~20 fps
 
     # ══════════════════════════════════════════════════════════════
     # Cancellation
@@ -199,74 +189,17 @@ class ThreadedNode(BaseControlNode):
         if worker is not None:
             worker.signals.progress.emit(max(0, min(100, percent)))
 
-    def emit_stream(
-        self,
-        port_name: str,
-        value: Any,
-        throttle_ms: Optional[int] = None,
-    ) -> None:
-        """Push a preview value for *port_name* to downstream subscribers.
-
-        Safe to call from the compute worker thread.
-
-        * Does **not** update this node's cache.
-        * Does **not** trigger downstream ``compute()``.
-        * Throttled per-port to avoid drowning the event loop;
-          override ``throttle_ms`` for a specific call, or set
-          ``self._stream_min_interval_ms`` to change the default.
-
-        Use for live UI feedback during long-running computations
-        (e.g. progressive parser output to a downstream display node).
-        Final values still arrive through the normal evaluation path
-        when the worker completes.
-        """
-        interval = throttle_ms if throttle_ms is not None else self._stream_min_interval_ms
-        now_ms = time.monotonic() * 1000.0
-        last = self._stream_throttle.get(port_name, 0.0)
-        if (now_ms - last) < interval:
-            return
-        self._stream_throttle[port_name] = now_ms
-        self._stream_signaller.streamed.emit(port_name, value)
+    # ``emit_stream`` and ``pulse`` are inherited from BaseControlNode.
+    # We only override the dispatch slot to add the ``_is_computing``
+    # gate: stale frames from a cancelled or already-finished worker
+    # must not reach downstream nodes.
 
     @Slot(str, object)
     def _on_stream_dispatch(self, port_name: str, value: Any) -> None:
-        """Main-thread fan-out: notify each downstream subscriber."""
+        """Main-thread fan-out, gated by ``_is_computing``."""
         if self._is_restoring() or not self._is_computing:
             return
-
-        # Local listeners (node body, UI widgets directly bound to the node).
-        self.node_streamed.emit(port_name, value)
-
-        output_port = self._find_output_port(port_name)
-        if output_port is None:
-            return
-
-        for trace in getattr(output_port, 'connected_traces', []):
-            target_port = getattr(trace, 'target', None)
-            if target_port is None:
-                continue
-            target_node = getattr(target_port, 'node', None)
-            if target_node is None:
-                continue
-            target_port_name = getattr(target_port, 'name', None)
-            if target_port_name is None:
-                continue
-            handler = getattr(target_node, 'on_upstream_stream', None)
-            if handler is None:
-                continue
-            try:
-                handler(target_port_name, value)
-            except Exception as e:
-                log.warning(
-                    f"Stream handler failed on {type(target_node).__name__}: {e}"
-                )
-
-    def _find_output_port(self, port_name: str):
-        """Locate an output port by name.  Override if your port lookup differs."""
-        for port in getattr(self, 'outputs', []):
-            if getattr(port, 'name', None) == port_name:
-                return port
-        return None
+        self._fan_out_stream(port_name, value)
 
     # ══════════════════════════════════════════════════════════════
     # Widget input snapshot
@@ -324,11 +257,11 @@ class ThreadedNode(BaseControlNode):
         self._pre_compute_state = self._state
         if _HAS_COMPUTING_STATE and self._state != NodeState.COMPUTING:
             try:
-                super(BaseControlNode, self).set_state(NodeState.COMPUTING)
                 if hasattr(self, '_start_computing_pulse'):
                     self._start_computing_pulse()
-            except Exception:
-                pass
+                super(BaseControlNode, self).set_state(NodeState.COMPUTING)
+            except Exception as e:
+                log.exception(f"Failed to set computing state/pulse: {e}")
 
         self._cancel_token = CancellationToken()
         worker = ComputeWorker(
@@ -351,14 +284,14 @@ class ThreadedNode(BaseControlNode):
             self._decrement_eval_fence()
             self._worker_fence_token = None
 
-    def _is_restoring(self) -> bool:
-        try:
-            canvas = self.scene()
-            if canvas is not None:
-                return getattr(canvas, '_restoring', False)
-        except RuntimeError:
-            pass
-        return False
+    # Note on ``_is_restoring``: the implementation now lives on
+    # :class:`BaseControlNode` and is inherited.  The early-return
+    # check at the top of ``set_dirty`` above stays here (rather than
+    # being delegated to ``super().set_dirty()``) because
+    # ``ThreadedNode.set_dirty`` calls ``NodeDataFlow.set_dirty``
+    # directly to bypass ``BaseControlNode.set_dirty``'s auto-eval
+    # branch — so the parent-class restoring check would never run
+    # for this subclass.
 
     # ══════════════════════════════════════════════════════════════
     # State transition routing
@@ -474,8 +407,8 @@ class ThreadedNode(BaseControlNode):
                 if hasattr(self, '_stop_computing_pulse'):
                     self._stop_computing_pulse()
                 super(BaseControlNode, self).set_state(target)
-            except Exception:
-                pass
+            except Exception as e:
+                log.exception(f"Failed to restore pre-compute state/pulse: {e}")
 
     # ══════════════════════════════════════════════════════════════
     # Synchronous evaluate (passthrough fallback)
@@ -517,3 +450,19 @@ class ThreadedManualNode(ThreadedNode):
         else:
             self._pending_dirty = True
             self.cancel_compute()
+
+    def on_pulse(
+        self,
+        port_name: str,
+        sender: 'BaseControlNode',
+        payload: Any = None,
+    ) -> None:
+        """An upstream pulse on a threaded manual node fires its
+        ``execute()`` so its worker is started as if the user clicked.
+
+        If a worker is already running, the existing ``execute()``
+        logic queues a re-run via ``_pending_dirty`` and cancels the
+        in-flight worker — so a stream of pulses degrades gracefully
+        to "kick again when the current one finishes."
+        """
+        self.execute()
