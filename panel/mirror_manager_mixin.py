@@ -3,17 +3,16 @@
 Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
-
 SPDX-License-Identifier: Apache-2.0
 
-Mixin for managing widget mirrors.
+Mixin for managing widget mirrors with flicker reduction.
 """
-
 from __future__ import annotations
+
 import logging
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Slot
+from PySide6.QtCore import QObject, QMetaObject, Qt, Signal, Slot, QTimer
 from PySide6.QtWidgets import QWidget, QFormLayout, QLabel, QFrame
 
 if TYPE_CHECKING:
@@ -50,25 +49,37 @@ _UNSET = object()
 
 class MirrorManagerMixin:
     """
-    Mixin responsible for creating mirror widgets, syncing their state with 
-    the node's WidgetCore, and managing their lifecycle.
-    
-    Expects the host class to provide:
-        - self._node (Optional[Node])
-        - self._form (QFormLayout)
-        - self._mirrors (Dict[str, QWidget])
-        - self._mirror_labels (Dict[str, QLabel])
-        - self._mirror_connections (Dict[str, list[Any]])
-        - self._custom_contracts (Dict[type, MirrorContract])
+    Mixin responsible for creating mirror widgets and managing their lifecycle.
+    Includes atomic UI update logic to prevent layout flicker during batch changes.
     """
 
+    def _debounce_updates(self) -> None:
+        """
+        Suppress UI repaints until the end of the current event loop cycle.
+        
+        Prevents layout thrashing and visual flicker when multiple widgets 
+        are registered, unregistered, or updated in rapid succession.
+        """
+        if not hasattr(self, "setUpdatesEnabled"):
+            return
+        if self.updatesEnabled():
+            self.setUpdatesEnabled(False)
+            QTimer.singleShot(0, lambda: self.setUpdatesEnabled(True) if hasattr(self, "setUpdatesEnabled") else None)
+
     def _build_mirrors(self) -> None:
-        """Create mirror widgets by walking the source form row-by-row."""
+        """
+        Create mirror widgets by walking the source form row-by-row.
+        
+        Iterates through the Node's WidgetCore layout, identifies bindings,
+        and constructs corresponding mirror widgets in the panel's form.
+        Handles both standard field rows and custom decorative/spanning widgets.
+        """
+        self._debounce_updates()
+        
         wc = getattr(self._node, "_widget_core", None)
         if wc is None:
             return
 
-        # Hide placeholder if visible
         if hasattr(self, '_placeholder'):
             self._placeholder.hide()
             self._placeholder.setParent(None)
@@ -81,7 +92,6 @@ class MirrorManagerMixin:
                 self._add_mirror_for_binding(port_name, binding)
             return
 
-        # Build reverse map: id(source_widget) -> port_name
         bindings = wc.bindings()
         widget_to_port = {id(b.widget): pn for pn, b in bindings.items()}
 
@@ -103,7 +113,18 @@ class MirrorManagerMixin:
                         self._add_mirror_for_binding(port_name, binding)
                     continue
 
-                # Clone decorative elements (Labels/Frames)
+                # Clone custom decorative elements using MirrorContract
+                contract = resolve_mirror_contract(sw)
+                if contract is not None and hasattr(contract, 'clone') and callable(contract.clone):
+                    try:
+                        clone = contract.clone(sw, None) 
+                        if clone is not None:
+                            self._form.addRow(clone)
+                        continue
+                    except Exception as exc:
+                        log.warning(f"Failed to clone decorative widget {type(sw).__name__}: {exc}")
+
+                # Fallback: Clone native decorative elements
                 if isinstance(sw, QLabel):
                     clone = QLabel(sw.text())
                     clone.setAlignment(sw.alignment())
@@ -144,7 +165,14 @@ class MirrorManagerMixin:
         binding: "WidgetBinding",
         label_text: Any = _UNSET,
     ) -> None:
-        """Create a single mirror widget, add it to the form, wire signals."""
+        """
+        Create a single mirror widget, add it to the form, and wire signals.
+        
+        Args:
+            port_name: Unique identifier for the bound port.
+            binding: Source WidgetBinding containing metadata and references.
+            label_text: Optional explicit label text. Falls back to source discovery.
+        """
         mirror = self._create_mirror(binding)
         if mirror is None:
             return
@@ -182,7 +210,9 @@ class MirrorManagerMixin:
         self._connect_mirror_signal(port_name, mirror, binding)
 
     def _tear_down_mirrors(self) -> None:
-        """Remove all mirror widgets and disconnect their signals."""
+        """Remove all mirror widgets and disconnect their signals safely."""
+        self._debounce_updates()
+        
         for port_name in list(self._mirror_connections):
             mirror = self._mirrors.get(port_name)
             if mirror is not None:
@@ -204,7 +234,7 @@ class MirrorManagerMixin:
                 label.deleteLater()
             except RuntimeError:
                 pass
-
+        
         self._mirrors.clear()
         self._mirror_labels.clear()
 
@@ -217,7 +247,15 @@ class MirrorManagerMixin:
                 w.deleteLater()
 
     def _create_mirror(self, binding: "WidgetBinding") -> Optional[QWidget]:
-        """Create a mirror widget for *binding* based on contracts."""
+        """
+        Instantiate a mirror widget for the given binding based on contracts.
+        
+        Args:
+            binding: WidgetBinding describing the source widget and port.
+            
+        Returns:
+            A cloned QWidget mirror, or None if no contract is found.
+        """
         original = binding.widget
         orig_type = type(original)
         
@@ -249,20 +287,15 @@ class MirrorManagerMixin:
     def _connect_mirror_signal(
         self, port_name: str, mirror: QWidget, binding: "WidgetBinding"
     ) -> None:
-        """Connect the mirror widget's signals and display properties.
+        """
+        Wire up value sync, actions, display properties, and advanced model/view features.
         
         Args:
-            port_name: The unique identifier for the bound port.
+            port_name: Unique identifier for the bound port.
             mirror: The generated mirror widget instance.
             binding: The source WidgetBinding containing metadata and references.
         """
-                
         contract = getattr(mirror, "_weave_contract", None)
-        #for test purpose
-        print(f"[mirror connect] {port_name}: type={type(mirror).__name__} "
-        f"contract={contract is not None} "
-        f"value_signal={getattr(contract, 'value_signal', '<no contract>')}")
-        #to be removed
         if contract is None:
             return
 
@@ -276,41 +309,24 @@ class MirrorManagerMixin:
                 wc = getattr(self._node, "_widget_core", None)
                 if wc is not None:
                     read_fn = contract.read_value or generic_get
-                    
-                    # def _on_mirror_edited(*_args, _pn=port_name, _m=mirror, _wc=wc, _read=read_fn):
-                    #     value = _read(_m)
-                    #     # Auto-dispatch handles downstream propagation via port_value_written.
-                    #     # Manual emit removed to prevent double-firing on single edits.
-                    #     _wc.apply_port_value(_pn, value, user_edit=True)
-                    
+
                     def _on_mirror_edited(*_args, _pn=port_name, _m=mirror, _wc=wc, _read=read_fn):
                         value = _read(_m)
-                        print(f"[mirror edit] {_pn} -> {value!r}")
-                        try:
-                            _wc.apply_port_value(_pn, value, user_edit=True)
-                        except TypeError as e:
-                            print(f"[mirror edit] TypeError: {e}")
-                        except Exception as e:
-                            print(f"[mirror edit] {type(e).__name__}: {e}")
-                    
+                        # Auto-dispatch handles downstream propagation via port_value_written.
+                        _wc.apply_port_value(_pn, value, user_edit=True)
+
                     sig.connect(_on_mirror_edited)
                     connections.append((sig, _on_mirror_edited))
 
         # 2. Action proxy (Mirror -> Node)
-        action_slot = wire_action_proxy(contract, original, mirror)
-        if action_slot is not None and getattr(contract, "action_signal", None):
-            sig = getattr(mirror, contract.action_signal, None)
-            if sig is not None:
-                connections.append((sig, action_slot))
+        action_pairs = wire_action_proxy(contract, original, mirror)
+        for sig, slot in action_pairs:
+            connections.append((sig, slot))
 
         # 3. Display properties (Node -> Mirror)
-        display_slots = wire_display_properties(contract, original, mirror)
-        for (prop_name, sig_name), slot in zip(
-            getattr(contract, "display_properties", ()), display_slots
-        ):
-            sig = getattr(original, sig_name, None)
-            if sig is not None:
-                connections.append((sig, slot))
+        display_pairs = wire_display_properties(contract, original, mirror)
+        for sig, slot in display_pairs:
+            connections.append((sig, slot))
 
         # 4. Model / View Sync features
         if getattr(contract, "shared_model", False) and wire_shared_model is not None:
@@ -332,9 +348,8 @@ class MirrorManagerMixin:
 
         self._mirror_connections[port_name] = connections
 
-
     def _disconnect_mirror_signal(self, port_name: str, mirror: QWidget) -> None:
-        """Disconnect all bound signals for this mirror."""
+        """Disconnect all bound signals for a specific mirror port."""
         connections = self._mirror_connections.pop(port_name, [])
         for item in connections:
             if isinstance(item, tuple) and len(item) == 2:
@@ -346,7 +361,8 @@ class MirrorManagerMixin:
 
     @Slot(str)
     def _on_widget_registered(self, port_name: str) -> None:
-        """WidgetCore registered a new widget — add a mirror for it."""
+        """WidgetCore registered a new widget — add a mirror for it atomically."""
+        self._debounce_updates()
         if port_name in self._mirrors:
             return
         
@@ -358,7 +374,6 @@ class MirrorManagerMixin:
         if binding is None:
             return
 
-        # Remove placeholder if showing
         if hasattr(self, '_placeholder') and self._placeholder.parent() is self._body:
             self._placeholder.hide()
             self._placeholder.setParent(None)
@@ -367,7 +382,8 @@ class MirrorManagerMixin:
 
     @Slot(str)
     def _on_widget_unregistered(self, port_name: str) -> None:
-        """WidgetCore unregistered a widget — remove its mirror."""
+        """WidgetCore unregistered a widget — remove its mirror atomically."""
+        self._debounce_updates()
         mirror = self._mirrors.pop(port_name, None)
         if mirror is None:
             return
@@ -398,7 +414,8 @@ class MirrorManagerMixin:
 
     @Slot(str, bool)
     def _on_widget_visibility_changed(self, port_name: str, visible: bool) -> None:
-        """Sync visibility for a specific mirror row."""
+        """Sync visibility for a specific mirror row atomically."""
+        self._debounce_updates()
         mirror = self._mirrors.get(port_name)
         if mirror is not None:
             mirror.setVisible(visible)
@@ -421,16 +438,38 @@ class MirrorManagerMixin:
         value = wc.get_port_value(port_name)
         self._set_mirror_value(mirror, value)
 
-    #@staticmethod
+    @Slot(str, object)
+    def _on_node_streamed(self, port_name: str, value: Any) -> None:
+        """A streaming preview flowed through the node — update mirror."""
+        mirror = self._mirrors.get(port_name)
+        if mirror is not None:
+            self._set_mirror_value(mirror, value)
+
+    @Slot(str, object)
+    def _on_widget_display_pushed(self, port_name: str, value: Any) -> None:
+        """A cosmetic display update occurred bypassing eval — update mirror.
+        
+        Bridges the gap where WidgetCore.push_display() uses blockSignals(True) 
+        to prevent graph-side effects. Ensures dock panels receive cosmetic 
+        updates without triggering undo fences or downstream evaluation.
+        """
+        mirror = self._mirrors.get(port_name)
+        if mirror is not None:
+            self._set_mirror_value(mirror, value)
+
     def _set_mirror_value(self, mirror: QWidget, value: Any) -> None:
-        """Write *value* into *mirror* with signals blocked."""
+        """
+        Write *value* into *mirror* with signals blocked to prevent feedback loops.
+        
+        Args:
+            mirror: The target mirror widget.
+            value: The new value to apply.
+        """
         contract = getattr(mirror, "_weave_contract", None)
         read_fn  = (contract.read_value  if contract else None) or generic_get
         write_fn = (contract.write_value if contract else None) or generic_set
     
         # Dedup: don't echo a value the mirror already holds.
-        # Critical for QTextEdit/QPlainTextEdit — setPlainText() resets
-        # the cursor to position 0 even with signals blocked.
         try:
             if read_fn(mirror) == value:
                 return
@@ -448,13 +487,21 @@ class MirrorManagerMixin:
 
     @Slot(str, bool)
     def _on_port_enabled_changed(self, port_name: str, enabled: bool) -> None:
-        """A widget inside the node was enabled/disabled — sync."""
+        """A widget inside the node was enabled/disabled — sync mirror state."""
         mirror = self._mirrors.get(port_name)
         if mirror is not None:
             mirror.setEnabled(enabled)
 
     def _discover_label_text(self, widget: QWidget) -> Optional[str]:
-        """Look up the label for *widget* from the source QFormLayout."""
+        """
+        Look up the label for *widget* from the source QFormLayout.
+        
+        Args:
+            widget: The field widget to find the label for.
+            
+        Returns:
+            The label text string, or None if not found.
+        """
         wc = getattr(self._node, "_widget_core", None)
         if wc is None:
             return None

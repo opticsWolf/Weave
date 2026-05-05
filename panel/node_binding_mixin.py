@@ -1,5 +1,15 @@
-# weave/panel/mixins/node_binding.py
-"""Mixin for managing node binding and lifecycle."""
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: Apache-2.0
+
+node_binding_mixin.py
+Mixin for managing node binding and lifecycle.
+"""
+
 from __future__ import annotations
 import logging
 from typing import Optional, TYPE_CHECKING
@@ -96,6 +106,8 @@ class NodeBindingMixin:
             wc.widget_registered.connect(self._on_widget_registered)
             wc.widget_unregistered.connect(self._on_widget_unregistered)
             wc.widget_visibility_changed.connect(self._on_widget_visibility_changed)
+            # NEW in V5: Cosmetic push_display updates bypassing the eval fence
+            wc.widget_display_pushed.connect(self._on_widget_display_pushed)
 
         # Connect Node signals
         if hasattr(node, "state_changed"):
@@ -107,6 +119,15 @@ class NodeBindingMixin:
         if hasattr(node, "title_changed"):
             try:
                 node.title_changed.connect(self._on_node_title_changed)
+            except (RuntimeError, TypeError):
+                pass
+
+        # Streaming preview pipe — node_streamed carries values that
+        # bypass the WidgetCore eval signals (they're previews, not
+        # truth), so the panel must subscribe directly on the node.
+        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+            try:
+                node.node_streamed.connect(self._on_node_streamed)
             except (RuntimeError, TypeError):
                 pass
 
@@ -138,6 +159,7 @@ class NodeBindingMixin:
                 ("widget_registered", self._on_widget_registered),
                 ("widget_unregistered", self._on_widget_unregistered),
                 ("widget_visibility_changed", self._on_widget_visibility_changed),
+                ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
             ]:
                 try:
                     getattr(wc, sig_name).disconnect(slot)
@@ -154,6 +176,13 @@ class NodeBindingMixin:
         if hasattr(node, "title_changed"):
             try:
                 node.title_changed.disconnect(self._on_node_title_changed)
+            except (RuntimeError, TypeError):
+                pass
+
+        # Streaming preview pipe
+        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+            try:
+                node.node_streamed.disconnect(self._on_node_streamed)
             except (RuntimeError, TypeError):
                 pass
 
@@ -282,6 +311,7 @@ class NodeBindingMixin:
                 ("widget_registered", self._on_widget_registered),
                 ("widget_unregistered", self._on_widget_unregistered),
                 ("widget_visibility_changed", self._on_widget_visibility_changed),
+                ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
             ]:
                 try:
                     getattr(wc, sig_name).disconnect(slot)
@@ -297,6 +327,11 @@ class NodeBindingMixin:
             if hasattr(node, "title_changed"):
                 try:
                     node.title_changed.disconnect(self._on_node_title_changed)
+                except (RuntimeError, TypeError):
+                    pass
+            if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+                try:
+                    node.node_streamed.disconnect(self._on_node_streamed)
                 except (RuntimeError, TypeError):
                     pass
 
