@@ -16,12 +16,13 @@ from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 _OPS = {
     # Structural Ops
@@ -50,7 +51,7 @@ class NumpyArrayOpsNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Math"
     node_name:         ClassVar[Optional[str]]       = "Array Ops & Logic"
     node_description:  ClassVar[Optional[str]]       = "Sorting, Flipping, Cumsums, and Boolean state checks"
@@ -88,16 +89,20 @@ class NumpyArrayOpsNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep)
+        form.addRow(SeparatorLine())
 
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -149,7 +154,8 @@ class NumpyArrayOpsNode(ThreadedNode):
         
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None

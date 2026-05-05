@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QLabel,
     QSpinBox,
 )
@@ -30,13 +29,12 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -49,7 +47,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
     
     result_changed = Signal(object) # Emits dict: {"filtered": ..., "outlier_mask": ...}
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Data Cleaning"
     node_name:         ClassVar[Optional[str]]       = "Z-Score Filter"
     node_description:  ClassVar[Optional[str]]       = "Masks, clips, or removes outliers beyond a Z-score threshold"
@@ -111,6 +109,13 @@ class NumpyZScoreFilterNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -202,7 +207,8 @@ class NumpyZScoreFilterNode(ThreadedNode):
 
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None
@@ -229,11 +235,12 @@ class NumpyIQRFilterNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Data Cleaning"
     node_name:         ClassVar[Optional[str]]       = "IQR Clipper"
     node_description:  ClassVar[Optional[str]]       = "Masks or clips robust outliers using the IQR percentile method"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "iqr", "outlier", "clean", "filter", "percentile"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "IQR Clipper", **kwargs: Any) -> None:
@@ -290,6 +297,13 @@ class NumpyIQRFilterNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -376,7 +390,8 @@ class NumpyIQRFilterNode(ThreadedNode):
 
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None
@@ -403,11 +418,12 @@ class NumpyNaNHandlerNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Data Cleaning"
     node_name:         ClassVar[Optional[str]]       = "NaN / Inf Handler"
     node_description:  ClassVar[Optional[str]]       = "Replaces NaNs or Infs with statistically calculated substitutes"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "nan", "inf", "clean", "filter", "impute"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "NaN / Inf Handler", **kwargs: Any) -> None:
@@ -473,6 +489,13 @@ class NumpyNaNHandlerNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -576,7 +599,8 @@ class NumpyNaNHandlerNode(ThreadedNode):
 
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None

@@ -16,12 +16,13 @@ from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QLabel
+from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 _OPS = {
     "Equal (A == B)": np.equal,
@@ -48,7 +49,7 @@ class NumpyLogicNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Math"
     node_name:         ClassVar[Optional[str]]       = "Logic & Compare"
     node_description:  ClassVar[Optional[str]]       = "Comparisons, bitwise, and logical math on two NumPy arrays"
@@ -91,10 +92,7 @@ class NumpyLogicNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        sep1 = QFrame()
-        sep1.setFrameShape(QFrame.Shape.HLine)
-        sep1.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep1)
+        form.addRow(SeparatorLine())
 
         self._spin_scalar_b = QDoubleSpinBox()
         self._spin_scalar_b.setRange(-1e12, 1e12)
@@ -108,16 +106,18 @@ class NumpyLogicNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        sep2 = QFrame()
-        sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep2)
+        form.addRow(SeparatorLine())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         # 4. Mount
         self.set_content_widget(self._widget_core)
@@ -173,10 +173,8 @@ class NumpyLogicNode(ThreadedNode):
         super().on_evaluate_finished()
         
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass 
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         result = self._get_cached_value("result")

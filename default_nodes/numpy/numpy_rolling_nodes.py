@@ -10,7 +10,7 @@ numpy_rolling_nodes.py
 ----------------------
 Category 3: Rolling / Windowed Statistics for NumPy arrays.
 Nodes for moving averages and sliding window aggregations.
-Adheres to Weave Framework Custom Node V2 Rules.
+Adheres to Weave Framework Custom Node V4 Rules.
 """
 
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
@@ -27,7 +27,6 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
-    QFrame,
     QLabel,
     QSpinBox,
 )
@@ -36,13 +35,12 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -55,7 +53,7 @@ class NumpyMovingAverageNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Moving Average"
     node_description:  ClassVar[Optional[str]]       = "Computes Simple (SMA) and Exponential (EMA) moving averages"
@@ -125,6 +123,15 @@ class NumpyMovingAverageNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        
+        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
+        self._widget_core.register_widget(
+            "status", self._label_status, 
+            role=PortRole.DISPLAY, 
+            datatype="string", 
+            default="--", 
+            add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -135,7 +142,8 @@ class NumpyMovingAverageNode(ThreadedNode):
         self._pending_status: Optional[str] = None
 
         if not HAS_SCIPY:
-            self._label_status.setText("WARNING: scipy is missing. EMA is disabled.")
+            # R8.4 COMPLIANCE: Use WidgetCore for programmatic status updates
+            self._widget_core.apply_port_value("status", "WARNING: scipy is missing. EMA is disabled.")
 
         self.on_ui_change()
 
@@ -248,11 +256,9 @@ class NumpyMovingAverageNode(ThreadedNode):
             self._current_shape = sync_shape
             self.on_ui_change()  # Triggers the limit resync automatically
 
+        # R8.4 COMPLIANCE: Update status label via WidgetCore to mirror dock panels
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         result = self._get_cached_value("result")
@@ -285,11 +291,12 @@ class NumpyRollingAggregationNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Rolling Aggregation"
     node_description:  ClassVar[Optional[str]]       = "Computes rolling Var, Std, Min, Max, Median, and Sum"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "rolling", "window", "statistics", "variance", "min", "max"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-line"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Rolling Aggregation", **kwargs: Any) -> None:
@@ -352,6 +359,15 @@ class NumpyRollingAggregationNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        
+        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
+        self._widget_core.register_widget(
+            "status", self._label_status, 
+            role=PortRole.DISPLAY, 
+            datatype="string", 
+            default="--", 
+            add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -456,11 +472,9 @@ class NumpyRollingAggregationNode(ThreadedNode):
             self._current_shape = sync_shape
             self.on_ui_change()
 
+        # R8.4 COMPLIANCE: Update status label via WidgetCore to mirror dock panels
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         result = self._get_cached_value("result")

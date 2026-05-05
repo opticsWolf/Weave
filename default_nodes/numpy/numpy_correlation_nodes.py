@@ -30,13 +30,12 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -57,7 +56,7 @@ class NumpyCorrelationNode(ThreadedNode):
     
     result_changed = Signal(object) # Emits a dict containing both outputs
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Correlation"
     node_description:  ClassVar[Optional[str]]       = "Pearson, Spearman, and Kendall Tau correlation with p-values"
@@ -96,6 +95,10 @@ class NumpyCorrelationNode(ThreadedNode):
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False,
+        )
         form.addRow(self._label_status)
 
         self.set_content_widget(self._widget_core)
@@ -106,7 +109,7 @@ class NumpyCorrelationNode(ThreadedNode):
         self._pending_status: Optional[str] = None
         
         if not HAS_SCIPY:
-            self._label_status.setText("WARNING: scipy is not installed.")
+            self._widget_core.apply_port_value("status", "WARNING: scipy is not installed.")
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Strict I/O contract evaluation (R9). Scipy operations run here."""
@@ -181,7 +184,7 @@ class NumpyCorrelationNode(ThreadedNode):
         
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None
@@ -208,11 +211,12 @@ class NumpyCovarianceNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Covariance Matrix"
     node_description:  ClassVar[Optional[str]]       = "Computes the covariance matrix with bias and rowvar controls"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "statistics", "covariance", "matrix", "variance"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Covariance Matrix", **kwargs: Any) -> None:
@@ -254,6 +258,10 @@ class NumpyCovarianceNode(ThreadedNode):
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False,
+        )
         form.addRow(self._label_status)
 
         self.set_content_widget(self._widget_core)
@@ -299,7 +307,7 @@ class NumpyCovarianceNode(ThreadedNode):
         
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None
@@ -325,11 +333,12 @@ class NumpyCrossCorrelationNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Cross-Correlation"
     node_description:  ClassVar[Optional[str]]       = "Signal cross-correlation of two sequences with computed lags"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "scipy", "signal", "cross-correlation", "lags", "time-series"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Cross-Correlation", **kwargs: Any) -> None:
@@ -371,6 +380,10 @@ class NumpyCrossCorrelationNode(ThreadedNode):
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False,
+        )
         form.addRow(self._label_status)
 
         self.set_content_widget(self._widget_core)
@@ -380,7 +393,7 @@ class NumpyCrossCorrelationNode(ThreadedNode):
         self._pending_status: Optional[str] = None
 
         if not HAS_SCIPY:
-            self._label_status.setText("WARNING: scipy is not installed.")
+            self._widget_core.apply_port_value("status", "WARNING: scipy is not installed.")
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         _EMPTY = np.array([], dtype=np.float64)
@@ -421,7 +434,7 @@ class NumpyCrossCorrelationNode(ThreadedNode):
         
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None

@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
 numpy_slicer_node.py
 --------------------
 Dynamic multidimensional NumPy array slicer node.
-Adheres to Weave Framework Custom Node V2 Rules.
+Adheres to Weave Framework Custom Node V4 Rules.
 """
 
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
@@ -19,8 +19,8 @@ import numpy as np
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
     QFrame,
+    QFormLayout,
     QLabel,
     QSpinBox,
 )
@@ -29,16 +29,15 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 from weave.logger import get_logger
 
 log = get_logger("NumpySlicerNode")
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> QFrame:
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 @register_node
@@ -47,7 +46,7 @@ class NumpyArraySlicerNode(ThreadedNode):
 
     result_changed = Signal(object)
 
-    node_class:           ClassVar[str]                 = "Numpy"
+    node_class:           ClassVar[str]                 = "NumPy"
     node_subclass:        ClassVar[str]                 = "Array Ops"
     node_name:            ClassVar[Optional[str]]       = "Array Slicer"
     node_description:     ClassVar[Optional[str]]       = "Slices an n-dimensional array, adjusting limits automatically"
@@ -72,6 +71,15 @@ class NumpyArraySlicerNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        
+        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
+        self._widget_core.register_widget(
+            "status", self._label_status, 
+            role=PortRole.DISPLAY, 
+            datatype="string", 
+            default="Waiting for array...", 
+            add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -116,7 +124,8 @@ class NumpyArraySlicerNode(ThreadedNode):
 
             # Auto-default the Stop size if it's newly constructed
             if widgets.get("_is_new", False):
-                widgets["stop"].setValue(size)
+                # R4 COMPLIANCE: Use apply_port_value for programmatic writes
+                self._widget_core.apply_port_value(f"stop_{d}", size)
                 widgets["_is_new"] = False
 
         self._current_shape = new_shape
@@ -304,11 +313,9 @@ class NumpyArraySlicerNode(ThreadedNode):
                 self._rebuild_dynamic_ports(sync_shape)
                 self.on_ui_change()  # Apply default visibilities to newly built dimensions
 
+        # R8.4 COMPLIANCE: Update status label via WidgetCore to mirror dock panels
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         result = self._get_cached_value("result")

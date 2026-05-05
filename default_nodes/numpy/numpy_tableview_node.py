@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 numpy_tableview_node.py
 -----------------------
 Basic spreadsheet-style view node for NumPy arrays.
-Adheres to Weave Framework Custom Node V2 Rules.
+Adheres to Weave Framework Custom Node V2 Rules and V6 Contracts.
 """
 
 from typing import Any, ClassVar, Dict, List, Optional
@@ -23,7 +23,6 @@ from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import TRANSIENT
 
-
 # Import the separated custom widget
 from weave.default_widgets.numpy_table_widget import NumpyTableWidget
 
@@ -35,7 +34,7 @@ class NumpyTableViewNode(ThreadedNode):
     Evaluates completely off the UI thread per V2 strict UI isolation guidelines.
     """
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Display"
     node_name:         ClassVar[Optional[str]]       = "Table View"
     node_description:  ClassVar[Optional[str]]       = "Basic spreadsheet-style view of a NumPy array"
@@ -103,8 +102,9 @@ class NumpyTableViewNode(ThreadedNode):
         data = self._get_cached_value("table_data")
         
         # Safely push the array to the Table Model entirely on the main UI thread
+        # V6 Fix: Use push_display for DISPLAY roles to bypass the evaluation fence
         if data is not None:
-            self._widget_core.apply_port_value("table_data", data)
+            self._widget_core.push_display("table_data", data)
 
     def cleanup(self) -> None:
         """Teardown hooks per V2 §15."""

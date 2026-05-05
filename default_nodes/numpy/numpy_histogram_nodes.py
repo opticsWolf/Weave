@@ -30,13 +30,12 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -60,7 +59,7 @@ class NumpyHistogramNode(ThreadedNode):
     
     result_changed = Signal(object) # Emits dict: {"counts": ..., "bin_edges": ...}
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Distributions"
     node_name:         ClassVar[Optional[str]]       = "Histogram"
     node_description:  ClassVar[Optional[str]]       = "Computes data distributions, returning counts and bin edges"
@@ -151,11 +150,16 @@ class NumpyHistogramNode(ThreadedNode):
 
         form.addRow(_make_separator())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -242,10 +246,8 @@ class NumpyHistogramNode(ThreadedNode):
         super().on_evaluate_finished() 
         
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         counts = self._get_cached_value("counts")
@@ -270,11 +272,12 @@ class NumpyUniqueNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Distributions"
     node_name:         ClassVar[Optional[str]]       = "Unique / Counts"
     node_description:  ClassVar[Optional[str]]       = "Extracts unique elements/sub-arrays, generating counts and inverse indices"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "unique", "counts", "frequencies", "set"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-histogram"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Unique / Counts", **kwargs: Any) -> None:
@@ -315,11 +318,16 @@ class NumpyUniqueNode(ThreadedNode):
 
         form.addRow(_make_separator())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -397,10 +405,8 @@ class NumpyUniqueNode(ThreadedNode):
             self._current_ndim = sync_ndim
 
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         v = self._get_cached_value("values")

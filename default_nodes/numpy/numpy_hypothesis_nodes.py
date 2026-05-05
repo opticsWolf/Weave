@@ -36,13 +36,12 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -132,11 +131,16 @@ class NumpyTTestNode(ThreadedNode):
 
         form.addRow(_make_separator())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -237,10 +241,8 @@ class NumpyTTestNode(ThreadedNode):
             self.on_ui_change() 
 
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         stat = self._get_cached_value("statistic")
@@ -265,7 +267,7 @@ class NumpyNormalityTestNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Hypothesis Testing"
     node_name:         ClassVar[Optional[str]]       = "Normality Test"
     node_description:  ClassVar[Optional[str]]       = "Shapiro-Wilk and D'Agostino's K-squared normality tests"
@@ -311,11 +313,16 @@ class NumpyNormalityTestNode(ThreadedNode):
 
         form.addRow(_make_separator())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -408,10 +415,8 @@ class NumpyNormalityTestNode(ThreadedNode):
             self.on_ui_change() 
 
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         stat = self._get_cached_value("statistic")
@@ -436,7 +441,7 @@ class NumpyANOVANode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Hypothesis Testing"
     node_name:         ClassVar[Optional[str]]       = "One-Way ANOVA"
     node_description:  ClassVar[Optional[str]]       = "Analyzes variance across up to 4 groups"
@@ -479,11 +484,16 @@ class NumpyANOVANode(ThreadedNode):
 
         form.addRow(_make_separator())
 
+        # ── Status Display (R8.4 Compliant) ──
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -559,10 +569,8 @@ class NumpyANOVANode(ThreadedNode):
             self.on_ui_change() 
 
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            # R8.4: Use WidgetCore mirror dispatch instead of direct setText
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         stat = self._get_cached_value("statistic")

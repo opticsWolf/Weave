@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QLabel,
     QSpinBox,
 )
@@ -29,6 +28,7 @@ from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 
 _STAT_OPS = [
@@ -43,11 +43,9 @@ _STAT_OPS = [
     "Percentile",
 ]
 
-def _make_separator() -> QFrame:
-    sep = QFrame()
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    return sep
+def _make_separator(margin: int = 4) -> "QFrame":
+    """Create a horizontal line separator for the node UI."""
+    return SeparatorLine(margin)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -60,7 +58,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Basic Statistics"
     node_description:  ClassVar[Optional[str]]       = "Evaluates basic statistical metrics over the entire flattened array"
@@ -108,6 +106,13 @@ class NumpyBasicStatisticsNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -175,7 +180,8 @@ class NumpyBasicStatisticsNode(ThreadedNode):
         super().on_evaluate_finished() 
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None
@@ -201,11 +207,12 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
     node_name:         ClassVar[Optional[str]]       = "Advanced Statistics"
     node_description:  ClassVar[Optional[str]]       = "Evaluates statistical metrics along a dynamically specified array dimension"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "statistics", "axis", "advanced", "dimension"]
+    node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Advanced Statistics", **kwargs: Any) -> None:
@@ -270,6 +277,13 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -357,7 +371,8 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
 
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None

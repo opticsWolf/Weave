@@ -16,12 +16,13 @@ from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 def _safe_angle_deg(a: Any) -> np.ndarray:
     return np.degrees(np.angle(a))
@@ -56,12 +57,12 @@ class NumpyUnaryMathNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Math"
     node_name:         ClassVar[Optional[str]]       = "Unary Math"
     node_description:  ClassVar[Optional[str]]       = "Trig, Exp, Log, Rounding, and Complex math on an array"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "math", "unary", "trig", "exp", "log", "round", "array"]
-    node_icon:         ClassVar[Optional[str]]       = "math-sin"
+    node_icon:         ClassVar[Optional[str]]       = "math-cos"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Numpy Unary Math", **kwargs: Any) -> None:
@@ -97,16 +98,20 @@ class NumpyUnaryMathNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep)
+        form.addRow(SeparatorLine())
 
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+
+        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
+        self._widget_core.register_widget(
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="--",
+            add_to_layout=False,
+        )
 
         # 4. Mount
         self.set_content_widget(self._widget_core)
@@ -162,7 +167,8 @@ class NumpyUnaryMathNode(ThreadedNode):
         
         if self._pending_status is not None:
             try:
-                self._label_status.setText(self._pending_status)
+                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
+                self._widget_core.apply_port_value("status", self._pending_status)
             except RuntimeError:
                 pass
             self._pending_status = None

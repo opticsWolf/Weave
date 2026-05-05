@@ -9,19 +9,20 @@ SPDX-License-Identifier: Apache-2.0
 numpy_reduction_node.py
 -----------------------
 Array reduction operations for NumPy arrays.
-Adheres to Weave Framework Custom Node V2 Rules.
+Adheres to Weave Framework Custom Node V4 Rules.
 """
 
 from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QFormLayout, QFrame, QLabel
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
+from weave.default_widgets.seperator_line import SeparatorLine
 
 # Reductions wrap the original keepdims=True requirement to output a dimensioned array
 _OPS = {
@@ -54,11 +55,12 @@ class NumpyReductionNode(ThreadedNode):
     
     result_changed = Signal(object)
 
-    node_class:        ClassVar[str]                 = "Numpy"
+    node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Math"
     node_name:         ClassVar[Optional[str]]       = "Reductions"
     node_description:  ClassVar[Optional[str]]       = "Sum, Mean, Min, Max, and logical reductions on an array"
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "reduction", "sum", "mean", "min", "max", "array"]
+    node_icon:            ClassVar[str]              = "sum"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Numpy Reductions", **kwargs: Any) -> None:
@@ -91,16 +93,22 @@ class NumpyReductionNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep)
+        form.addRow(SeparatorLine())
 
         self._label_status = QLabel("--")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        
+        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
+        self._widget_core.register_widget(
+            "status", self._label_status, 
+            role=PortRole.DISPLAY, 
+            datatype="string", 
+            default="--", 
+            add_to_layout=False
+        )
 
         self.set_content_widget(self._widget_core)
 
@@ -148,13 +156,12 @@ class NumpyReductionNode(ThreadedNode):
             return {"result": _EMPTY}
 
     def on_evaluate_finished(self) -> None:
+        """Main thread hook to flush status and emit results (R9.6 / R8.4)."""
         super().on_evaluate_finished() 
         
+        # R8.4 COMPLIANCE: Update status label via WidgetCore to mirror dock panels
         if self._pending_status is not None:
-            try:
-                self._label_status.setText(self._pending_status)
-            except RuntimeError:
-                pass
+            self._widget_core.apply_port_value("status", self._pending_status)
             self._pending_status = None
 
         result = self._get_cached_value("result")
@@ -167,4 +174,4 @@ class NumpyReductionNode(ThreadedNode):
             self.cancel_compute()
         if hasattr(self, '_widget_core'):
             self._widget_core.cleanup()
-        super().cleanup()
+        super().cleanup()  # MUST be last per R15.1
