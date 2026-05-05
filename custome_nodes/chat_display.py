@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QPushButton, QFormLayout
 from weave.logger import get_logger
 log = get_logger("ChatDisplayNode")
 try:
-    from weave.custome_widgets.markdown_widget import MarkdownWidget
+    from weave.default_widgets.markdown_widget import MarkdownWidget
 except ImportError as e:
     log = get_logger("ChatDisplayNode")
     log.warning("MarkdownWidget not found. Falling back to basic QTextEdit. (Error: %s)", e)

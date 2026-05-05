@@ -22,7 +22,7 @@ from weave.threadednodes import ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.logger import get_logger
 from weave.node import VerticalSizePolicy
-from weave.custome_widgets.pathpicker_widget import PathPickerWidget
+from weave.default_widgets.pathpicker_widget import PathPickerWidget
 
 log = get_logger("GGUFLoader")
 

@@ -28,7 +28,7 @@ from weave.logger import get_logger
 
 # Assuming this converter exists in your project structure based on original imports
 try:
-    from weave.custome_nodes.markdown_converter import MarkDownConverter
+    from weave.default_nodes.markdown_converter import MarkDownConverter
 except ImportError:
     # Fallback if the specific path isn't available
     class MarkDownConverter:
