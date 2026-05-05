@@ -52,11 +52,12 @@ _DEBUG = os.environ.get("WEAVE_UNDO_DEBUG", "0") == "1"
 # node.compute_finished) are the primary signal — this poll only exists as
 # a safety net for cases where neither signal fires (e.g. fence leak,
 # external fence manipulation, canvas without the signal defined).
-_FENCE_WAIT_INTERVAL_MS = 250
+_FENCE_WAIT_INTERVAL_MS = 500
 
 def _dbg(msg: str) -> None:
-    if _DEBUG:
-        print(f"[UndoManager] {msg}", flush=True)
+    if not _DEBUG:
+        return
+    print(f"[UndoManager] {msg}", flush=True)
     log.debug(msg)
 
 

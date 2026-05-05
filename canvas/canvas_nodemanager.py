@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -9,13 +9,30 @@ SPDX-License-Identifier: Apache-2.0
 Node Management: Handles node addition, removal, cloning, and z-ordering.
 Fixed implementation with proper node tracking to prevent garbage collection.
 
-v11 Fix: Corrected attribute names in _reconstruct_connections:
-- _connected_traces -> connected_traces
-- _source -> source
-- _target -> target
+V4 (Contract-First) refactor — clone path
+-----------------------------------------
+``clone_nodes`` is structurally an in-memory deserialize: instantiate,
+replay state via ``get_state`` / ``restore_state``, then rewire traces.
+Three V4 alignments compared with the previous implementation:
+
+* The legacy ``get_widget_state`` / ``set_widget_state`` bridge that
+  used to live in Strategy 1 is gone.  ``BaseControlNode.get_state()``
+  already delegates widget I/O to ``WidgetCore.get_state()`` (under
+  the ``"widget_data"`` key) and ``restore_state()`` round-trips it
+  symmetrically — there is nothing left for the old bridge to do.
+
+* ``restore_state`` is wrapped in ``WidgetCore.suppress_signals()``
+  per R14.2.  The whole clone batch is also wrapped in a
+  ``scene._restoring`` toggle so ``ThreadedNode`` workers and the
+  stream/pulse dispatchers stay quiet until traces are reconstructed.
+
+* ``_reconstruct_connections`` resolves ports by **name on both
+  sides** (input and output).  Index-based pairing of input ports
+  was unsafe whenever a node had dynamic ports added/removed — index
+  positions shift but names are stable.
 
 Removed duplicate code (now in qt_portutils):
-- _create_connection -> ConnectionFactory.create
+- ``_create_connection`` -> ``ConnectionFactory.create``
 """
 
 import uuid
@@ -31,28 +48,22 @@ from weave.logger import get_logger
 log = get_logger("NodeManager")
 
 # Graceful import handling for external node components
-#try:
-#from weave.node import NodeTrace, DragTrace
 HAS_NODE_COMPONENTS = True
-#except ImportError:
-#    NodeTrace = Any
-#    DragTrace = Any
-#    HAS_NODE_COMPONENTS = False
 
 
 class NodeManager:
     """
     Manages node lifecycle: creation, cloning, removal, and z-ordering.
-    
+
     Maintains strong references to all managed nodes to prevent
     garbage collection issues.
     """
 
     def __init__(
-        self, 
-        scene: QGraphicsScene, 
-        z_order_manager: Any, 
-        grid_spacing: int = 20
+        self,
+        scene: QGraphicsScene,
+        z_order_manager: Any,
+        grid_spacing: int = 20,
     ) -> None:
         """
         Initializes the NodeManager.
@@ -65,9 +76,10 @@ class NodeManager:
         self._scene = scene
         self._z_order_manager = z_order_manager
         self._grid_spacing = grid_spacing
-        
-        # CRITICAL: Keep strong references to all managed nodes
-        # This prevents garbage collection from removing nodes unexpectedly
+
+        # CRITICAL: Keep strong references to all managed nodes.
+        # This prevents garbage collection from removing nodes
+        # unexpectedly.
         self._managed_nodes: List[QGraphicsItem] = []
 
     @property
@@ -81,26 +93,27 @@ class NodeManager:
 
         Args:
             node: The QGraphicsItem to add.
-            pos: (x, y) coordinates for the node position.
+            pos: ``(x, y)`` coordinates for the node position.
         """
         # Add to scene if not already there
         if node.scene() != self._scene:
             self._scene.addItem(node)
-        
+
         node.setPos(pos[0], pos[1])
         self._z_order_manager.bring_to_front(node)
-        
+
         # Keep strong reference to prevent garbage collection
         if node not in self._managed_nodes:
             self._managed_nodes.append(node)
 
     def remove_node(self, node: QGraphicsItem) -> None:
-        """Remove a node from the scene and properly clean up all associated traces and threads."""
+        """Remove a node from the scene and clean up traces and threads."""
         if hasattr(node, 'inputs') and hasattr(node, 'outputs'):
             node.clear_ports()
 
-        # Trigger the cleanup lifecycle to kill active ThreadedNode workers
-        # and sever tracked signal connections (§7 Aggressive Cleanup).
+        # Trigger the cleanup lifecycle to kill active ThreadedNode
+        # workers and sever tracked signal connections (§15 Aggressive
+        # Cleanup).
         if hasattr(node, 'cleanup') and callable(node.cleanup):
             try:
                 node.cleanup()
@@ -109,7 +122,7 @@ class NodeManager:
 
         if node in self._managed_nodes:
             self._managed_nodes.remove(node)
-        
+
         if node.scene() == self._scene:
             self._scene.removeItem(node)
 
@@ -122,10 +135,31 @@ class NodeManager:
         """
         self._z_order_manager.bring_to_front(node)
 
+    # =========================================================================
+    # CLONE
+    # =========================================================================
+
     def clone_nodes(self, nodes: List[QGraphicsItem]) -> List[QGraphicsItem]:
         """
         Clone a list of nodes using state serialization.
-        Preserves visual style, port configuration, and internal topology.
+
+        Preserves visual style, port configuration, widget values
+        (via ``BaseControlNode.get_state`` / ``restore_state``), and
+        internal topology between the cloned nodes themselves.
+
+        The whole batch runs under ``scene._restoring = True`` so:
+
+        * ``ThreadedNode.set_dirty`` short-circuits — no worker is
+          started while ports are still being wired up.
+        * ``BaseControlNode._on_stream_dispatch`` ignores any stream
+          frames that escape during init.
+        * ``ThreadedManualNode.execute`` no-ops if a stray pulse
+          arrives mid-batch.
+
+        Once the flag is lifted, each clone's queued
+        ``_post_init_eval`` fires normally and the dependency barrier
+        in ``_fenced_evaluate`` orders eval so upstream clones
+        compute first.
 
         Args:
             nodes: List of nodes to be cloned.
@@ -138,27 +172,41 @@ class NodeManager:
 
         log.info(f"Cloning {len(nodes)} nodes...")
 
-        # Mapping: Original Instance -> New Instance for connection reconstruction
+        # Mapping: Original Instance -> New Instance for connection
+        # reconstruction.
         original_to_clone: Dict[QGraphicsItem, QGraphicsItem] = {}
-        
+
         # Calculate offset (down and right)
         offset_val = self._grid_spacing * 2
         offset = QPointF(offset_val, offset_val)
-        
+
         new_nodes: List[QGraphicsItem] = []
 
-        # PASS 1: Instantiation & State Restoration
-        for original in nodes:
-            clone = self._clone_single_node(original, offset)
-            if clone:
-                original_to_clone[original] = clone
-                new_nodes.append(clone)
-                log.info(f"Cloned: {type(original).__name__}")
+        # Toggle the scene-level restoring flag for the whole batch.
+        # Use ``getattr`` with a default so we restore the previous
+        # value on exit — this keeps nested clone calls safe.
+        prev_restoring = getattr(self._scene, '_restoring', False)
+        self._scene._restoring = True
 
-        # PASS 2: Connection (Trace) Reconstruction
-        if len(new_nodes) > 1:
-            log.debug(f"Reconstructing connections for {len(new_nodes)} nodes...")
-            self._reconstruct_connections(original_to_clone)
+        try:
+            # PASS 1: Instantiation & State Restoration
+            for original in nodes:
+                clone = self._clone_single_node(original, offset)
+                if clone is not None:
+                    original_to_clone[original] = clone
+                    new_nodes.append(clone)
+                    log.debug(f"Cloned: {type(original).__name__}")
+
+            # PASS 2: Connection (Trace) Reconstruction
+            if len(new_nodes) > 1:
+                log.debug(f"Reconstructing connections for {len(new_nodes)} nodes...")
+                self._reconstruct_connections(original_to_clone)
+
+        finally:
+            # Lift the flag *before* this method returns so the
+            # _post_init_eval timers queued during clone see the
+            # scene in its normal state when they fire.
+            self._scene._restoring = prev_restoring
 
         # Update UI selection to the new clones
         self._scene.clearSelection()
@@ -169,9 +217,9 @@ class NodeManager:
 
         # Notify listeners (e.g. UndoManager) about cloned nodes.
         # clone_nodes bypasses the canvas-level add_node that normally
-        # emits node_added, so emit it explicitly here so that undo
-        # tracking, widget-core wiring, and baseline snapshots are set
-        # up for the clones.
+        # emits node_added, so emit it explicitly here so undo
+        # tracking, widget-core wiring, and baseline snapshots are
+        # set up for the clones.
         if hasattr(self._scene, 'node_added'):
             for node in new_nodes:
                 self._scene.node_added.emit(node)
@@ -180,149 +228,176 @@ class NodeManager:
         return new_nodes
 
     def _clone_single_node(
-        self, 
-        original: QGraphicsItem, 
-        offset: QPointF
+        self,
+        original: QGraphicsItem,
+        offset: QPointF,
     ) -> Optional[QGraphicsItem]:
         """
-        Internal helper to clone a single node via its state protocol.
-        
-        Tries multiple cloning strategies in order of preference:
-        1. get_state/restore_state protocol
-        2. clone() method if available
-        3. serialize/deserialize protocol
-        4. Basic instantiation with property copying
+        Clone a single node via its state protocol.
+
+        Cloning strategies, in order of preference:
+
+        1. ``get_state`` / ``restore_state`` — the canonical
+           Contract-First path.  ``BaseControlNode.get_state`` covers
+           position, ports, ``widget_data`` (via ``WidgetCore``), and
+           dataflow metadata in a single call; restore_state replays
+           it under ``WidgetCore.suppress_signals()`` per R14.2.
+        2. Custom ``clone()`` method — escape hatch for non-V4
+           items.
+        3. ``serialize`` / ``deserialize`` protocol — legacy
+           pre-Contract-First.
+        4. Bare instantiation — last resort.
         """
-        clone = None
-        
-        # Strategy 1: State protocol (preferred)
+        clone: Optional[QGraphicsItem] = None
+
+        # ── Strategy 1: State protocol (preferred — V4 canonical) ──
         if hasattr(original, 'get_state') and hasattr(original, 'restore_state'):
             try:
                 clone = type(original)()
                 state = original.get_state()
-                clone.restore_state(state)
-                
-                # Also restore widget state if available
-                if hasattr(original, 'get_widget_state') and hasattr(clone, 'set_widget_state'):
-                    widget_state = original.get_widget_state()
-                    clone.set_widget_state(widget_state)
-                    
+                self._restore_clone_state(clone, state)
             except Exception as e:
-                log.error(f"State-based clone failed for {type(original).__name__}: {e}")
+                log.error(
+                    f"State-based clone failed for {type(original).__name__}: {e}"
+                )
                 clone = None
-        
-        # Strategy 2: Clone method
+
+        # ── Strategy 2: clone() method ─────────────────────────────
         if clone is None and hasattr(original, 'clone'):
             try:
                 clone = original.clone()
             except Exception as e:
-                log.error(f"clone() method failed for {type(original).__name__}: {e}")
+                log.error(
+                    f"clone() method failed for {type(original).__name__}: {e}"
+                )
                 clone = None
-        
-        # Strategy 3: Serialization protocol
-        if clone is None and hasattr(original, 'serialize') and hasattr(type(original), 'deserialize'):
+
+        # ── Strategy 3: Serialize/deserialize protocol ─────────────
+        if clone is None and hasattr(original, 'serialize') \
+                and hasattr(type(original), 'deserialize'):
             try:
                 data = original.serialize()
                 clone = type(original).deserialize(data)
             except Exception as e:
-                log.error(f"Serialization clone failed for {type(original).__name__}: {e}")
+                log.error(
+                    f"Serialization clone failed for {type(original).__name__}: {e}"
+                )
                 clone = None
-        
-        # Strategy 4: Basic instantiation (last resort)
+
+        # ── Strategy 4: Bare instantiation (last resort) ───────────
         if clone is None:
             try:
                 clone = type(original)()
-                # Try to copy basic properties
                 if hasattr(original, 'node_name') and hasattr(clone, 'set_name'):
                     clone.set_name(original.node_name)
             except Exception as e:
-                log.error(f"Basic clone failed for {type(original).__name__}: {e}")
+                log.error(
+                    f"Basic clone failed for {type(original).__name__}: {e}"
+                )
                 return None
-        
+
         if clone is None:
             return None
 
-        # Prevent UUID Collision!
-        # The clone might have inherited the original's UUID via restore_state().
-        # Force a new UUID to prevent corrupting the UndoManager/Serializer.
+        # Force a fresh UUID — clones must not collide with originals.
+        # restore_state will have copied the original's UUID across,
+        # which would corrupt the UndoManager / Serializer keying.
         if hasattr(clone, 'unique_id'):
             clone.unique_id = str(uuid.uuid4())
 
-        # Position with offset
+        # Position with offset.  The pos baked into the cloned state
+        # was the original's pos — apply our visual offset on top.
         new_pos = original.pos() + offset
         clone.setPos(new_pos)
-        
-        # Register in scene and tracking via add_node
-        # This ensures the node is properly tracked
+
+        # Register in scene and tracking via add_node so the strong
+        # reference is held and z-ordering is normalised.
         self.add_node(clone, (new_pos.x(), new_pos.y()))
-        
+
         return clone
 
+    def _restore_clone_state(self, clone: QGraphicsItem, state: Dict[str, Any]) -> None:
+        """Call ``clone.restore_state(state)`` under WidgetCore signal
+        suppression where available (R14.2).
+
+        This mirrors ``GraphSerializer._restore_node_state`` — the
+        clone path is structurally identical to a deserialize and
+        benefits from the same suppression discipline.
+        """
+        wc = getattr(clone, '_widget_core', None)
+        if wc is not None and hasattr(wc, 'suppress_signals'):
+            with wc.suppress_signals():
+                clone.restore_state(state)
+        else:
+            clone.restore_state(state)
+
     def _reconstruct_connections(
-        self, 
-        original_to_clone: Dict[QGraphicsItem, QGraphicsItem]
+        self,
+        original_to_clone: Dict[QGraphicsItem, QGraphicsItem],
     ) -> None:
         """
-        Reconstruct connections between cloned nodes using the map.
-        
-        Only creates connections where BOTH endpoints are in the clone set.
-        This ensures cloned node groups are independent from originals.
+        Reconstruct connections between cloned nodes using
+        **name-based port resolution on both sides**.
+
+        Only creates connections where both endpoints are in the
+        clone set — cloned node groups are independent from
+        originals.
+
+        Index-based pairing was unsafe with dynamic ports: positions
+        shift when a node adds or removes ports during its lifetime,
+        but names are stable.
         """
         if not HAS_NODE_COMPONENTS:
             log.debug("No node components available for trace reconstruction")
             return
 
-        # Track which connections we've already created to avoid duplicates
         created_connections: Set[Tuple[int, int]] = set()
         connections_created = 0
 
-        # Iterate through all original nodes that were cloned
         for original, clone in original_to_clone.items():
-            # Check node has inputs/outputs
             original_inputs = getattr(original, 'inputs', [])
-            clone_inputs = getattr(clone, 'inputs', [])
-            
             if not original_inputs:
                 continue
 
-            # For each input port on the original node
-            for i, orig_input in enumerate(original_inputs):
-                if i >= len(clone_inputs):
+            # Build a name-keyed view of the clone's inputs once per
+            # node so each trace lookup is O(1) instead of O(n).
+            clone_inputs_by_name = {
+                getattr(p, 'name', ''): p
+                for p in getattr(clone, 'inputs', [])
+            }
+
+            for orig_input in original_inputs:
+                in_name = getattr(orig_input, 'name', '')
+                if not in_name:
                     continue
-                
-                clone_input = clone_inputs[i]
-                
-                connected_traces = getattr(orig_input, 'connected_traces', None)
-                if connected_traces is None:
-                    connected_traces = getattr(orig_input, '_connected_traces', [])
-                
-                # Iterate through traces connected to this input
+                clone_input = clone_inputs_by_name.get(in_name)
+                if clone_input is None:
+                    continue
+
+                connected_traces = getattr(orig_input, 'connected_traces', None) or []
+
                 for trace in list(connected_traces):
-                    # Get source port of the trace
-                    source_port = getattr(trace, 'source', None) or getattr(trace, '_source', None)
+                    source_port = getattr(trace, 'source', None)
                     if source_port is None:
                         continue
 
-                    # Get the node that owns the source port
-                    source_node = getattr(source_port, 'node', None) or getattr(source_port, '_node', None)
+                    source_node = getattr(source_port, 'node', None)
                     if source_node is None or source_node not in original_to_clone:
                         continue
-                    
-                    # Get the cloned version of the source node
+
                     cloned_source_node = original_to_clone[source_node]
-                    cloned_outputs = getattr(cloned_source_node, 'outputs', [])
-                    
-                    # Name-Based Resolution (§1): array indices are brittle
-                    # and shift if dynamic ports are added/removed.
+
+                    # Source-side name resolution
                     src_name = getattr(source_port, 'name', None)
                     if not src_name:
                         continue
 
                     cloned_source_port = next(
-                        (p for p in cloned_outputs if getattr(p, 'name', '') == src_name),
-                        None
+                        (p for p in getattr(cloned_source_node, 'outputs', [])
+                         if getattr(p, 'name', '') == src_name),
+                        None,
                     )
-                    if not cloned_source_port:
+                    if cloned_source_port is None:
                         continue
 
                     # Avoid duplicate connections
@@ -331,40 +406,46 @@ class NodeManager:
                         continue
                     created_connections.add(connection_key)
 
-                    # Create the connection using ConnectionFactory
+                    # Skip validation + skip compute trigger: the
+                    # batch-level _restoring flag plus the
+                    # _post_init_eval cascade handles eval correctly
+                    # once the scene exits the restoring state.
                     result = ConnectionFactory.create(
                         self._scene,
                         cloned_source_port,
                         clone_input,
-                        validate=False,  # Skip validation for cloning
-                        trigger_compute=False  # Don't trigger compute during cloning
+                        validate=False,
+                        trigger_compute=False,
                     )
-                    
+
                     if result:
                         connections_created += 1
 
         if connections_created > 0:
             log.debug(f"Reconstructed {connections_created} connections")
 
-    # ==========================================================================
+    # =========================================================================
     # STYLE REFRESH
-    # ==========================================================================
+    # =========================================================================
 
     def refresh_all_styles(self, style_manager) -> None:
         """
-        Force-refresh styles on all managed nodes and their sub-elements
-        (ports, traces).  Called after a theme switch to ensure every item
-        in the scene picks up the new colours/metrics — even items that
-        are not registered as StyleManager subscribers.
+        Force-refresh styles on all managed nodes and their
+        sub-elements (ports, traces).  Called after a theme switch
+        to ensure every item in the scene picks up the new
+        colours/metrics — even items that are not registered as
+        StyleManager subscribers.
 
         Args:
-            style_manager: The StyleManager instance to pull current styles from.
+            style_manager: The StyleManager instance to pull current
+                styles from.
         """
         node_styles = style_manager.get_all(StyleCategory.NODE)
         port_styles = style_manager.get_all(StyleCategory.PORT)
         trace_styles = style_manager.get_all(StyleCategory.TRACE)
 
-        # Track traces we've already refreshed (each trace is shared by two ports)
+        # Track traces we've already refreshed (each trace is shared
+        # by two ports).
         refreshed_traces: Set[int] = set()
 
         for node in self._managed_nodes:
@@ -377,15 +458,13 @@ class NodeManager:
                     self._refresh_item(port, StyleCategory.PORT, port_styles)
 
                     # --- Refresh traces connected to this port ---
-                    connected = getattr(port, 'connected_traces', None)
-                    if connected is None:
-                        connected = getattr(port, '_connected_traces', [])
+                    connected = getattr(port, 'connected_traces', None) or []
                     for trace in list(connected):
                         trace_id = id(trace)
                         if trace_id not in refreshed_traces:
                             refreshed_traces.add(trace_id)
                             self._refresh_item(
-                                trace, StyleCategory.TRACE, trace_styles
+                                trace, StyleCategory.TRACE, trace_styles,
                             )
 
         if self._managed_nodes:
@@ -413,9 +492,9 @@ class NodeManager:
         except Exception as e:
             log.debug(f"Style refresh failed for {type(item).__name__}: {e}")
 
-    # ==========================================================================
+    # =========================================================================
     # CLEANUP
-    # ==========================================================================
+    # =========================================================================
 
     def clear_all(self) -> None:
         """
@@ -423,10 +502,10 @@ class NodeManager:
         """
         # Create a copy of the list since we're modifying it
         nodes_to_remove = list(self._managed_nodes)
-        
+
         for node in nodes_to_remove:
             self.remove_node(node)
-    
+
     def get_node_count(self) -> int:
         """Returns the number of managed nodes."""
         return len(self._managed_nodes)
