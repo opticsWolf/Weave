@@ -19,6 +19,7 @@ from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex, QObject
 from PySide6.QtWidgets import QTableView, QVBoxLayout, QWidget, QHeaderView
 
 from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.panel import MirrorContract
 
 
 class NumpyTableModel(QAbstractTableModel):
@@ -79,6 +80,12 @@ class NumpyTableWidget(CompositeValueWidget):
     As a read-only widget, it does not generate internal change signals.
     """
     
+    # Declare MirrorContract for zero-copy sync (V6 Rule 15)
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: NumpyTableWidget(), 
+        shared_model=True
+    )
+    
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         
@@ -114,3 +121,22 @@ class NumpyTableWidget(CompositeValueWidget):
     def _internal_signal_sources(self) -> List[QObject]:
         # Empty since the user cannot edit values directly in this read-only viewer
         return []
+
+    def set_value(self, value: Any) -> None:
+        """
+        Bypass the base class scalar equality check which crashes when evaluating
+        NumPy arrays.
+        """
+        self._suppress_change_emission = True
+        try:
+            self._write(value)
+        finally:
+            self._suppress_change_emission = False
+            
+        # Re-read after write to ensure value is properly updated
+        try:
+            new_value = self._read()
+        except Exception:
+            new_value = value
+            
+        self.value_changed.emit(new_value)

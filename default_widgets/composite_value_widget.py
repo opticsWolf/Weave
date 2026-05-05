@@ -130,9 +130,26 @@ class CompositeValueWidget(QWidget):
             current = self._read()
         except Exception:
             current = None
+
+        # Safe equality check that prevents NumPy/Pandas broadcast crashes
+        is_equal = False
+        if current is value:
+            is_equal = True
+        else:
+            try:
+                eq = (current == value)
+                if isinstance(eq, bool):
+                    is_equal = eq
+                elif hasattr(eq, "all"):
+                    is_equal = bool(eq.all())
+            except Exception:
+                # Swallows ValueError from incompatible array shapes
+                is_equal = False
+
         print(f"[set_value] {type(self).__name__} current={current!r} new={value!r} "
-              f"equal={current == value}")
-        if current == value:
+              f"equal={is_equal}")
+        
+        if is_equal:
             return
 
         sources = self._internal_signal_sources()
