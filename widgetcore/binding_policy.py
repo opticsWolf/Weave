@@ -30,7 +30,12 @@ Resolution
 ``WidgetCore.register_widget`` resolves the binding's policy as:
 
 1. Explicit ``policy=`` argument (highest precedence).
-2. Role-based default — ``DISPLAY`` → :data:`TRANSIENT`,
+2. Contract-driven — if the widget's :class:`MirrorContract` declares
+   an ``action_signal``, the binding is treated as an action button
+   and assigned :data:`ACTION` (no eval triggering, no persistence).
+   This auto-recognises ``QPushButton`` and any custom widget whose
+   "value" is a presentation label rather than dataflow state.
+3. Role-based default — ``DISPLAY`` → :data:`TRANSIENT`,
    everything else (including ``INTERNAL``) → :data:`DEFAULT`.
 
    ``INTERNAL`` widgets are node-local config that *must* persist and
@@ -54,6 +59,14 @@ Presets
 :data:`STREAM_ONLY`
     Display-style widget that only reflects upstream streams.  Not
     persisted, not eval-triggering, but accepts stream pushes.
+:data:`ACTION`
+    Action-style widget — a button or command surface whose "value"
+    is a presentation label (e.g. ``"Start"`` / ``"Pause"``), not
+    graph state.  A label change must NEVER propagate as a UI edit:
+    on a ``ThreadedManualNode`` that would cancel the in-flight
+    worker.  Also non-persistent because labels are recomputed from
+    node state on load.  Auto-applied when the widget's
+    :class:`MirrorContract` declares an ``action_signal``.
 
 Use :func:`debounced` for typing-storm-prone widgets:
 
@@ -76,6 +89,7 @@ __all__ = [
     "TRANSIENT",
     "PASSIVE",
     "STREAM_ONLY",
+    "ACTION",
     "debounced",
 ]
 
@@ -138,6 +152,22 @@ STREAM_ONLY: BindingPolicy = BindingPolicy(
     triggers_eval=False,
     user_triggers_eval=False,
     accepts_stream=True,
+)
+
+# Action widgets (buttons): the "value" is a presentation label, not
+# graph state.  Label changes ("Start" → "Pause") must NEVER trigger
+# evaluation — doing so cancels in-flight workers on
+# ThreadedManualNode and creates feedback storms.  Not persistent
+# because labels are recomputed from node state on load.
+#
+# Auto-selected by WidgetCore.register_widget when the widget's
+# MirrorContract declares an ``action_signal``.
+ACTION: BindingPolicy = BindingPolicy(
+    persist=False,
+    restore=False,
+    triggers_eval=False,
+    user_triggers_eval=False,
+    accepts_stream=False,
 )
 
 
