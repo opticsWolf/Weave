@@ -175,6 +175,7 @@ class ValueConverter:
             col_widths = [max(len(cells[r][c]) for r in range(rows)) for c in range(cols)]
             row_label_w = len(str(rows - 1))
             for r, row_cells in enumerate(cells):
+                # FIXED: Added 'cell in' before enumerate
                 padded = "  ".join(cell.rjust(col_widths[c]) for c, cell in enumerate(row_cells))
                 lines.append(f"  row {r:{row_label_w}d}:  [{padded}]")
         else:
@@ -218,7 +219,7 @@ class GenericDisplayNode(ThreadedNode):
     display_updated = Signal(str)
 
     node_class:           ClassVar[str]                 = "Basic"
-    node_subclass:        ClassVar[str]                 = "Output"
+    node_subclass:        ClassVar[str]                 = "Display"
     node_name:            ClassVar[Optional[str]]       = "Generic Display"
     node_description:     ClassVar[Optional[str]]       = (
         "Displays any value with type-aware formatting; conversion runs off-thread"
@@ -226,6 +227,7 @@ class GenericDisplayNode(ThreadedNode):
     node_tags:            ClassVar[List[str]]           = [
         "display", "output", "observer", "any", "smart", "threaded",
     ]
+    node_icon:            ClassVar[str]                 = "device-desktop-analytics"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
     def __init__(
@@ -335,22 +337,31 @@ class GenericDisplayNode(ThreadedNode):
                 self._widget_core.apply_port_value("display", self._pending_text)
                 self.display_updated.emit(self._pending_text)
                 self._pending_text = None
+                
+                # FIX: Force repaint on final state evaluation
+                self._display.viewport().update()
+                if hasattr(self, 'update'):
+                    self.update()
         except Exception as exc:
             log.error(f"Exception in GenericDisplayNode.on_evaluate_finished: {exc}")
 
     # ── Streaming preview override ────────────────────────────────────
 
     def on_upstream_stream(self, port_name: str, value: Any) -> None:
-        """Render and display streaming previews while computation is running.
-
-        The preview routes through ``apply_stream`` (not ``apply_port_value``)
-        so it bypasses the dataflow cache and never triggers evaluation —
-        only the widget surface updates.
-        """
+        """Render and display streaming previews while computation is running."""
         if port_name == "data":
             try:
                 preview_text = self._build_display_text(value)
                 self._widget_core.apply_stream("display", preview_text)
+                
+                # --- CRITICAL FIX FOR QT PROXY BUG ---
+                # QTextEdit documents updated programmatically often fail to 
+                # invalidate the QGraphicsProxyWidget cache. We must manually
+                # force the viewport and the node itself to repaint.
+                self._display.viewport().update()
+                if hasattr(self, 'update'):
+                    self.update()
+                    
             except Exception as exc:
                 log.debug(f"Failed to process stream preview in GenericDisplayNode: {exc}")
         else:
