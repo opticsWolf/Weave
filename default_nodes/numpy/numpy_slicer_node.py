@@ -6,20 +6,20 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-
 numpy_slicer_node.py
 --------------------
 Dynamic multidimensional NumPy array slicer node.
-Adheres to Weave Framework Custom Node V4 Rules.
+Adheres to Weave Framework Custom Node V6 Rules.
 """
+
+from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 import numpy as np
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
-    QFrame,
     QFormLayout,
     QLabel,
     QSpinBox,
@@ -35,66 +35,78 @@ from weave.logger import get_logger
 log = get_logger("NumpySlicerNode")
 
 
-def _make_separator(margin: int = 4) -> QFrame:
-    """Create a horizontal line separator for the node UI."""
-    return SeparatorLine(margin)
-
-
 @register_node
 class NumpyArraySlicerNode(ThreadedNode):
-    """Dynamically scales slicing controls to match the incoming array's dimensions."""
+    """
+    Dynamically scales slicing controls to match the incoming array's dimensions.
+    Threaded execution per V6 §1.
+    """
 
     result_changed = Signal(object)
+    status_updated = Signal(str)
 
     node_class:           ClassVar[str]                 = "NumPy"
     node_subclass:        ClassVar[str]                 = "Array Ops"
     node_name:            ClassVar[Optional[str]]       = "Array Slicer"
     node_description:     ClassVar[Optional[str]]       = "Slices an n-dimensional array, adjusting limits automatically"
     node_tags:            ClassVar[Optional[List[str]]] = ["numpy", "slice", "index", "array", "crop", "multidimensional"]
-    node_icon:            ClassVar[Optional[str]]       = "slice"
+    node_icon:            ClassVar[str]                 = "slice"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Array Slicer", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 
+        # 1. Add ports per V6 §2
         self.add_input("A", datatype="ndarray")
         self.add_output("result", datatype="ndarray")
 
+        # 2. Layout + WidgetCore per V6 §3
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        self._label_status = QLabel("Waiting for array...")
+        # Footer Section
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
         
-        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
         self._widget_core.register_widget(
             "status", self._label_status, 
-            role=PortRole.DISPLAY, 
-            datatype="string", 
-            default="Waiting for array...", 
+            role=PortRole.DISPLAY, datatype="string", default="Idle", 
             add_to_layout=False
         )
 
-        self.set_content_widget(self._widget_core)
-
-        # Dynamic structure state tracking
+        # 3. Dynamic structure state
         self._current_shape: Tuple[int, ...] = ()
         self._dim_widgets: Dict[int, Dict[str, Any]] = {}
-        self._pending_status: Optional[str] = None
+
+        # 4. Mount per V6 §3
+        self.set_content_widget(self._widget_core)
 
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
 
+        # Cross-thread wiring for V6 status updates
+        self.status_updated.connect(self._on_status_updated)
+        
+        self.on_ui_change()
+
+    @Slot(str)
+    def _on_status_updated(self, text: str) -> None:
+        """V6 §7: Cosmetic UI update via push_display bypass."""
+        try:
+            self._widget_core.push_display("status", text)
+        except RuntimeError:
+            pass
+
     # ── Dynamic Dimension UI Builder ──────────────────────────────────────────
 
     def _rebuild_dynamic_ports(self, new_shape: Tuple[int, ...]) -> None:
-        """Adds, removes, and scales dim controls securely without triggering re-evals."""
+        """Adds, removes, and scales dim controls securely on the main thread."""
         if not new_shape:
             new_shape = ()
             
@@ -124,7 +136,6 @@ class NumpyArraySlicerNode(ThreadedNode):
 
             # Auto-default the Stop size if it's newly constructed
             if widgets.get("_is_new", False):
-                # R4 COMPLIANCE: Use apply_port_value for programmatic writes
                 self._widget_core.apply_port_value(f"stop_{d}", size)
                 widgets["_is_new"] = False
 
@@ -134,13 +145,16 @@ class NumpyArraySlicerNode(ThreadedNode):
         """Builds the 5 controls (Mode, Idx, Start, Stop, Step) for dimension d."""
         form: QFormLayout = self._widget_core.layout()
         
-        sep = _make_separator()
-        form.addRow(sep)
+        # Insert before the footer status row
+        insertion_idx = form.rowCount() - 1
+        
+        sep = SeparatorLine()
+        form.insertRow(insertion_idx, sep); insertion_idx += 1
 
         # Combo: Slicing strategy
         combo_mode = QComboBox()
         combo_mode.addItems(["All (:)", "Index", "Slice"])
-        form.addRow(f"Dim {d} Mode:", combo_mode)
+        form.insertRow(insertion_idx, f"Dim {d} Mode:", combo_mode); insertion_idx += 1
         self._widget_core.register_widget(
             f"mode_{d}", combo_mode, role=PortRole.INTERNAL, 
             datatype="string", default="All (:)", add_to_layout=False
@@ -150,7 +164,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         spin_idx = QSpinBox()
         spin_idx.setValue(0)
         lbl_idx = QLabel(f"Dim {d} Index:")
-        form.addRow(lbl_idx, spin_idx)
+        form.insertRow(insertion_idx, lbl_idx, spin_idx); insertion_idx += 1
         self._widget_core.register_widget(
             f"idx_{d}", spin_idx, role=PortRole.BIDIRECTIONAL, 
             datatype="int", default=0, add_to_layout=False
@@ -160,7 +174,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         spin_start = QSpinBox()
         spin_start.setValue(0)
         lbl_start = QLabel(f"Dim {d} Start:")
-        form.addRow(lbl_start, spin_start)
+        form.insertRow(insertion_idx, lbl_start, spin_start); insertion_idx += 1
         self._widget_core.register_widget(
             f"start_{d}", spin_start, role=PortRole.BIDIRECTIONAL, 
             datatype="int", default=0, add_to_layout=False
@@ -169,7 +183,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         spin_stop = QSpinBox()
         spin_stop.setValue(1)
         lbl_stop = QLabel(f"Dim {d} Stop:")
-        form.addRow(lbl_stop, spin_stop)
+        form.insertRow(insertion_idx, lbl_stop, spin_stop); insertion_idx += 1
         self._widget_core.register_widget(
             f"stop_{d}", spin_stop, role=PortRole.BIDIRECTIONAL, 
             datatype="int", default=1, add_to_layout=False
@@ -178,7 +192,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         spin_step = QSpinBox()
         spin_step.setValue(1)
         lbl_step = QLabel(f"Dim {d} Step:")
-        form.addRow(lbl_step, spin_step)
+        form.insertRow(insertion_idx, lbl_step, spin_step); insertion_idx += 1
         self._widget_core.register_widget(
             f"step_{d}", spin_step, role=PortRole.BIDIRECTIONAL, 
             datatype="int", default=1, add_to_layout=False
@@ -195,7 +209,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         }
 
     def _remove_dims(self, from_idx: int, to_idx: int) -> None:
-        """Tears down LIFO controls safely when array dimensions shrink."""
+        """Tears down controls safely when array dimensions shrink."""
         form: QFormLayout = self._widget_core.layout()
         
         for d in range(to_idx - 1, from_idx - 1, -1):
@@ -215,7 +229,7 @@ class NumpyArraySlicerNode(ThreadedNode):
                     except Exception as exc:
                         log.warning(f"Failed to remove {port_name}: {exc}")
 
-        # Plural removal of graph ports
+        # Bulk removal of input ports
         ports_to_remove = []
         for d in range(from_idx, to_idx):
             ports_to_remove.extend([f"idx_{d}", f"start_{d}", f"stop_{d}", f"step_{d}"])
@@ -225,7 +239,7 @@ class NumpyArraySlicerNode(ThreadedNode):
     # ── Visibility & Structural Sync ──────────────────────────────────────────
 
     def on_ui_change(self) -> None:
-        """Centralized structural sync for visibility toggle (R7.2)."""
+        """Centralized structural sync for visibility toggle."""
         for d in range(len(self._current_shape)):
             mode = self._widget_core.get_port_value(f"mode_{d}")
             is_idx = (mode == "Index")
@@ -252,7 +266,7 @@ class NumpyArraySlicerNode(ThreadedNode):
     # ── Background Execution ──────────────────────────────────────────────────
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Performs actual NumPy slicing strictly using the inputs dictionary (R9)."""
+        """Performs actual NumPy slicing strictly using the inputs dictionary per V6 §6."""
         _EMPTY = np.array([], dtype=np.float64)
 
         if self.is_compute_cancelled():
@@ -261,7 +275,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         try:
             A_raw = inputs.get("A")
             if A_raw is None:
-                self._pending_status = "Waiting for array connection..."
+                self.status_updated.emit("Waiting for input...")
                 return {"result": _EMPTY, "_sync_shape": ()}
 
             A = np.asarray(A_raw)
@@ -279,44 +293,38 @@ class NumpyArraySlicerNode(ThreadedNode):
                     start = int(inputs.get(f"start_{d}", 0))
                     stop = int(inputs.get(f"stop_{d}", shape[d]))
                     step = int(inputs.get(f"step_{d}", 1))
-                    if step == 0:  # Prevent 0-step crash
+                    if step == 0:
                         step = 1 
                     slice_tuple.append(slice(start, stop, step))
                     
                 else:  # All (:)
                     slice_tuple.append(slice(None))
 
-            # Apply the multidimensional slice
             arr = A[tuple(slice_tuple)]
 
             if self.is_compute_cancelled():
                 return {"result": _EMPTY}
 
             out_shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
-            self._pending_status = f"Output shape: ({out_shape_str})\nOutput dtype: {arr.dtype}"
+            self.status_updated.emit(f"Shape: ({out_shape_str})\nDtype: {arr.dtype}")
             
-            # Pass shape safely through output marker for main-thread
+            # Pass shape safely back to main-thread for UI reconciliation
             return {"result": arr, "_sync_shape": shape}
 
         except Exception as exc:
-            self._pending_status = f"Slicing error: {exc}"
+            self.status_updated.emit(f"Error: {exc}")
             return {"result": _EMPTY, "_sync_shape": ()}
 
     def on_evaluate_finished(self) -> None:
-        """Main thread loop hook. Reconciles UI limit logic safely (R9.6)."""
+        """Main thread loop hook per V6 §8."""
         super().on_evaluate_finished()
 
-        # Re-map limits or rebuild dimension controls if array shape changed upstream
+        # Rebuild dimension controls if array shape changed upstream
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             with self._widget_core.suppress_signals():
                 self._rebuild_dynamic_ports(sync_shape)
-                self.on_ui_change()  # Apply default visibilities to newly built dimensions
-
-        # R8.4 COMPLIANCE: Update status label via WidgetCore to mirror dock panels
-        if self._pending_status is not None:
-            self._widget_core.apply_port_value("status", self._pending_status)
-            self._pending_status = None
+                self.on_ui_change()
 
         result = self._get_cached_value("result")
         if result is not None:
@@ -333,22 +341,21 @@ class NumpyArraySlicerNode(ThreadedNode):
         return state
 
     def restore_state(self, state: Dict[str, Any]) -> None:
-        """Dynamic topological restore (R14.2). Rebuild structure BEFORE populating values."""
+        """Dynamic topological restore. Rebuild structure BEFORE populating values."""
         ns = state.get("numpy_slicer_node", {})
         saved_shape = tuple(ns.get("shape", ()))
 
-        # 1. Safely rebuild dynamic layout and ports FIRST
         with self._widget_core.suppress_signals():
             self._rebuild_dynamic_ports(saved_shape)
 
-        # 2. Base restore handles placing the widget values and deserializing ports
         super().restore_state(state)
-        
-        # 3. Restore visibility states of controls
         self.on_ui_change()
 
     def cleanup(self) -> None:
-        self._pending_status = None
-        if hasattr(self, 'cancel_compute'):
-            self.cancel_compute()
+        """Teardown hooks per V6 §8."""
+        self.cancel_compute()
+        try:
+            self.status_updated.disconnect(self._on_status_updated)
+        except (RuntimeError, TypeError):
+            pass
         super().cleanup()

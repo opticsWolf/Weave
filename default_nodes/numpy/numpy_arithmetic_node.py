@@ -9,6 +9,8 @@ numpy_arithmetic_node.py
 Element-wise arithmetic math node for NumPy arrays.
 Adheres to Weave Framework Custom Node V6 Rules.
 """
+from __future__ import annotations
+
 from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 from PySide6.QtCore import Qt, Signal, Slot
@@ -130,7 +132,7 @@ class NumpyArithmeticNode(ThreadedNode):
         form.addRow(QFrame(frameShape=QFrame.Shape.HLine, frameShadow=QFrame.Shadow.Sunken))
 
         # DISPLAY widget (cosmetic, no graph port, TRANSIENT policy auto-resolved)
-        self._label_status = QLabel("--")
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
@@ -138,7 +140,7 @@ class NumpyArithmeticNode(ThreadedNode):
         
         self._widget_core.register_widget(
             "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="string", default="--",
+            role=PortRole.DISPLAY, datatype="string", default="Idle",
             add_to_layout=False,
         )
 

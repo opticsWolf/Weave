@@ -9,6 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 numpy_complex_combiner_node.py
 -------------------------------
 Combines two numeric inputs into a single complex-valued NumPy array.
+Adheres to Weave Framework Custom Node V6 Rules.
 """
 
 from __future__ import annotations
@@ -16,12 +17,11 @@ from __future__ import annotations
 import numpy as np
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QLabel,
 )
 
@@ -35,7 +35,7 @@ from weave.logger import get_logger
 log = get_logger("NumpyComplexCombinerNode")
 
 
-# ── Module-level constants & helpers ────────────────────────────────────────────
+# ── Module-level constants ─────────────────────────────────────────────────
 
 _MISMATCH_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("Truncate", "truncate"),
@@ -44,42 +44,19 @@ _MISMATCH_OPTIONS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def _make_separator(margin: int = 4) -> "QFrame":
-    """Create a horizontal line separator for the node UI."""
-    return SeparatorLine(margin)
-
-
 # =============================================================================
 # NumpyComplexCombinerNode
 # =============================================================================
 
 @register_node
 class NumpyComplexCombinerNode(ThreadedNode):
-    """Combines real and imaginary inputs into a complex128 ndarray.
-
-    Type: Threaded (compute() runs on QThreadPool; propagates downstream
-    on any widget or port change).
-
-    Inputs
-    ------
-    real : ndarray | list | tuple | int | float, optional
-        Source for the real component.  Complex-dtype arrays have their
-        ``.real`` part extracted.  Lists and tuples are converted via
-        ``numpy.asarray``; on failure an ERROR is logged and 0 is used.
-        Scalars (int/float) are broadcast as a length-1 array.
-        When not connected the *Real* spinbox is used as a fallback.
-
-    imag : ndarray | list | tuple | int | float, optional
-        Source for the imaginary component.  Same rules as *real*.
-        When not connected the *Imag* spinbox is used as a fallback.
-
-    Outputs
-    -------
-    array : ndarray (complex128)
-        ``real_part + 1j * imag_part``
+    """
+    Combines real and imaginary inputs into a complex128 ndarray.
+    Threaded execution per V6 §1.
     """
 
-    array_changed = Signal(object)   # emits ndarray
+    array_changed = Signal(object)
+    status_updated = Signal(str)
 
     node_class:       ClassVar[str]           = "NumPy"
     node_subclass:    ClassVar[str]           = "Generator"
@@ -91,35 +68,31 @@ class NumpyComplexCombinerNode(ThreadedNode):
         "numpy", "complex", "combiner", "array", "real", "imaginary",
         "generator", "primitive",
     ]
-    node_icon:        ClassVar[Optional[str]] = "grid-dots"  # R3.2 compliance
+    node_icon:        ClassVar[Optional[str]] = "grid-dots"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Complex Combiner", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 
-        # ── 1. Add ports ────────────────────────────────────────────────
-        # R9.3 Legacy/Explicit pattern: hide graph port but keep widget fallback
+        # ── 1. Add ports per V6 §2 ──────────────────────────────────────
+        # BIDIRECTIONAL role handles graph-to-widget fallback natively.
         self.add_input("real", datatype="ndarray")
-        self.inputs[-1]._auto_disable = True
-        
         self.add_input("imag", datatype="ndarray")
-        self.inputs[-1]._auto_disable = True
-
         self.add_output("array", datatype="ndarray")
 
-        # ── 2. Build layout + WidgetCore ────────────────────────────────
+        # ── 2. Layout + WidgetCore per V6 §3 ────────────────────────────
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # ── 3. Create widgets, place in layout, register with WidgetCore ─
+        # ── 3. Widgets & Registration per V6 §3 & §5 ────────────────────
         
-        # Mismatch behaviour combo (INTERNAL → auto-gathered into compute inputs)
+        # Mismatch behaviour (INTERNAL)
         self._combo_mismatch = QComboBox()
-        for label, _ in _MISMATCH_OPTIONS:
-            self._combo_mismatch.addItem(label)
+        for label, value in _MISMATCH_OPTIONS:
+            self._combo_mismatch.addItem(label, userData=value)
         form.addRow("Mismatch:", self._combo_mismatch)
         self._widget_core.register_widget(
             "mismatch_mode", self._combo_mismatch,
@@ -127,97 +100,91 @@ class NumpyComplexCombinerNode(ThreadedNode):
             add_to_layout=False
         )
 
-        # Scalar fallbacks (INTERNAL widgets)
-        form.addRow(_make_separator())
-        form.addRow(QLabel("Fallback scalars:"))
+        form.addRow(SeparatorLine())
 
-        self._spin_real = self._make_spin(0.0)
-        form.addRow("Real:", self._spin_real)
+        # BIDIRECTIONAL widgets (fallback scalars)
+        self._spin_real = QDoubleSpinBox()
+        self._spin_real.setRange(-1e9, 1e9)
+        self._spin_real.setValue(0.0)
+        self._spin_real.setDecimals(6)
+        self._spin_real.setMinimumWidth(110)
+        form.addRow("Real Fallback:", self._spin_real)
         self._widget_core.register_widget(
-            "real_fallback", self._spin_real,
-            role=PortRole.INTERNAL, datatype="float", default=0.0,
+            "real", self._spin_real,
+            role=PortRole.BIDIRECTIONAL, datatype="float", default=0.0,
             add_to_layout=False
         )
 
-        self._spin_imag = self._make_spin(0.0)
-        form.addRow("Imag:", self._spin_imag)
+        self._spin_imag = QDoubleSpinBox()
+        self._spin_imag.setRange(-1e9, 1e9)
+        self._spin_imag.setValue(0.0)
+        self._spin_imag.setDecimals(6)
+        self._spin_imag.setMinimumWidth(110)
+        form.addRow("Imag Fallback:", self._spin_imag)
         self._widget_core.register_widget(
-            "imag_fallback", self._spin_imag,
-            role=PortRole.INTERNAL, datatype="float", default=0.0,
+            "imag", self._spin_imag,
+            role=PortRole.BIDIRECTIONAL, datatype="float", default=0.0,
             add_to_layout=False
         )
 
-        # Status display (read-only preview)
-        form.addRow(_make_separator())
-        self._label_status = QLabel("--")
+        # FOOTER SECTION
+        form.addRow(SeparatorLine())
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         form.addRow(self._label_status)
         
-        # R8.4 COMPLIANCE: Register status label as DISPLAY so mirrors/panels sync correctly
         self._widget_core.register_widget(
             "status", self._label_status, 
-            role=PortRole.DISPLAY, 
-            datatype="string", 
-            default="--", 
+            role=PortRole.DISPLAY, datatype="string", default="Idle", 
             add_to_layout=False
         )
 
-        # ── 4. Mount & patch ────────────────────────────────────────────
+        # ── 4. Mount & Patch per V6 §3 ──────────────────────────────────
         self.set_content_widget(self._widget_core)
         
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
-            
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
-    # ── Widget factory ───────────────────────────────────────────────
-    @staticmethod
-    def _make_spin(default: float) -> QDoubleSpinBox:
-        """Create a configured QDoubleSpinBox for numeric input."""
-        spin = QDoubleSpinBox()
-        spin.setRange(-1e15, 1e15)
-        spin.setValue(default)
-        spin.setDecimals(6)
-        spin.setMinimumWidth(110)
-        return spin
+        # Cross-thread wiring for V6 status updates
+        self.status_updated.connect(self._on_status_updated)
+        self.on_ui_change()
 
-    # ── Type conversion helper ───────────────────────────────────────
+    @Slot(str)
+    def _on_status_updated(self, text: str) -> None:
+        """V6 §7: Cosmetic UI update via push_display. Bypasses eval fence."""
+        try:
+            self._widget_core.push_display("status", text)
+        except RuntimeError:
+            pass
+
+    # ── Helpers (Pure Logic) ─────────────────────────────────────────
+
     @staticmethod
-    def _to_float64(
-        value: Any, component: str, fallback: float, port_name: str
-    ) -> Tuple[np.ndarray, bool]:
-        """Convert input to a float64 ndarray, returning (array, used_fallback)."""
+    def _to_float64(value: Any, component: str) -> np.ndarray:
+        """Convert input to a float64 ndarray."""
         if value is None:
-            return np.array([fallback], dtype=np.float64), True
+            return np.array([0.0], dtype=np.float64)
 
-        if isinstance(value, bool):
-            return np.array([float(value)], dtype=np.float64), False
-        if isinstance(value, (int, float)):
-            return np.array([float(value)], dtype=np.float64), False
+        if isinstance(value, (bool, int, float)):
+            return np.array([float(value)], dtype=np.float64)
 
         if isinstance(value, (list, tuple)):
-            try:
-                arr = np.asarray(value, dtype=np.float64)
-                return arr.reshape(1) if arr.ndim == 0 else arr, False
-            except (ValueError, TypeError) as exc:
-                log.error("Port '%s': conversion failed -- %s", port_name, exc)
-                return np.array([0.0], dtype=np.float64), True
+            arr = np.asarray(value, dtype=np.float64)
+            return arr.reshape(1) if arr.ndim == 0 else arr
 
         if isinstance(value, np.ndarray):
             if np.issubdtype(value.dtype, np.complexfloating):
                 part = value.real if component == "real" else value.imag
-                return part.astype(np.float64), False
-            return value.astype(np.float64), False
+                return part.astype(np.float64)
+            return value.astype(np.float64)
 
-        log.warning("Port '%s': unsupported type %s", port_name, type(value).__name__)
-        return np.array([0.0], dtype=np.float64), True
+        return np.array([0.0], dtype=np.float64)
 
-    # ── Dimension alignment helpers ──────────────────────────────────
     @staticmethod
     def _reduce_dims(arr: np.ndarray, target_ndim: int) -> np.ndarray:
-        """Merge leading dimensions into a single axis if ndim > target."""
         if arr.ndim <= target_ndim:
             return arr
         leading = arr.ndim - target_ndim
@@ -226,7 +193,6 @@ class NumpyComplexCombinerNode(ThreadedNode):
 
     @staticmethod
     def _align_length(re_arr: np.ndarray, im_arr: np.ndarray, mode: str) -> Tuple[np.ndarray, np.ndarray]:
-        """Align axis-0 lengths according to the specified mismatch handling mode."""
         lr, li = re_arr.shape[0], im_arr.shape[0]
         if lr == li:
             return re_arr, im_arr
@@ -252,85 +218,60 @@ class NumpyComplexCombinerNode(ThreadedNode):
                 im_arr = np.concatenate([im_arr, pad], axis=0)
         return re_arr, im_arr
 
-    # ── Background Computation (STRICTLY THREAD-SAFE) ────────────────
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute the complex combination logic on a background thread.
+    # ── Background Computation ───────────────────────────────────────
 
-        Reads all parameters from the pre-merged ``inputs`` dict.
-        No Qt objects are accessed here (R9.3).
-        """
+    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """Execute the complex combination logic on a background thread."""
+        _EMPTY = np.array([], dtype=np.complex128)
+
         if self.is_compute_cancelled():
-            return {"array": np.array([], dtype=np.complex128)}
+            return {"array": _EMPTY}
 
         try:
-            fb_real  = float(inputs.get("real_fallback", 0.0))
-            fb_imag  = float(inputs.get("imag_fallback", 0.0))
-            
-            # Handle combo box value (may be string or index depending on Weave version)
-            raw_mode = inputs.get("mismatch_mode", "truncate")
-            if isinstance(raw_mode, int):
-                mode = _MISMATCH_OPTIONS[raw_mode][1] if 0 <= raw_mode < len(_MISMATCH_OPTIONS) else "truncate"
-            else:
-                mode = str(raw_mode).lower()
+            mode = str(inputs.get("mismatch_mode", "truncate")).lower()
 
-            re_arr, re_fb = self._to_float64(inputs.get("real"), "real", fb_real, "real")
-            im_arr, im_fb = self._to_float64(inputs.get("imag"), "imag", fb_imag, "imag")
+            # Bidirectional inputs: will contain graph data OR spinbox value
+            re_arr = self._to_float64(inputs.get("real"), "real")
+            im_arr = self._to_float64(inputs.get("imag"), "imag")
 
             # Dimension alignment
             if re_arr.ndim != im_arr.ndim:
                 target_ndim = min(re_arr.ndim, im_arr.ndim)
                 if re_arr.ndim > target_ndim:
-                    old_s = re_arr.shape
                     re_arr = self._reduce_dims(re_arr, target_ndim)
-                    log.info("Real reduced %s → %s", old_s, re_arr.shape)
                 if im_arr.ndim > target_ndim:
-                    old_s = im_arr.shape
                     im_arr = self._reduce_dims(im_arr, target_ndim)
-                    log.info("Imag reduced %s → %s", old_s, im_arr.shape)
 
             # Axis-0 length alignment
             if re_arr.shape[0] != im_arr.shape[0]:
-                log.info("Aligning axis-0: real=%d, imag=%d (mode='%s')", 
-                         re_arr.shape[0], im_arr.shape[0], mode)
                 re_arr, im_arr = self._align_length(re_arr, im_arr, mode)
 
-            # Combine
             result = (re_arr + 1j * im_arr).astype(np.complex128)
             
             if self.is_compute_cancelled():
-                return {"array": np.array([], dtype=np.complex128)}
+                return {"array": _EMPTY}
+
+            shape_str = "×".join(str(d) for d in result.shape) or "scalar"
+            self.status_updated.emit(f"Shape: ({shape_str})\nDtype: complex128")
 
             return {"array": result}
 
         except Exception as exc:
-            log.error("NumpyComplexCombinerNode.compute failed: %s", exc)
-            return {"array": np.array([], dtype=np.complex128)}
+            self.status_updated.emit(f"Error: {exc}")
+            return {"array": _EMPTY}
 
-    # ── Main-Thread Post-Evaluation Hook (R9.6 / R8.4) ─────────────
     def on_evaluate_finished(self) -> None:
-        """Update UI status and emit downstream signals after compute completes."""
-        super().on_evaluate_finished()  # MUST be first per R9.6
+        """Main-thread completion hook per V6 §6 & §8."""
+        super().on_evaluate_finished() 
+        result = self._get_cached_value("array")
+        if result is not None:
+            self.array_changed.emit(result)
 
-        try:
-            result = self._get_cached_value("array")
-            
-            if result is not None and isinstance(result, np.ndarray):
-                shape_str = "×".join(str(d) for d in result.shape) or "scalar"
-                status_text = f"shape: ({shape_str})\ndtype: complex128"
-                # R8.4 COMPLIANCE: Use WidgetCore apply_port_value for DISPLAY mirror sync
-                self._widget_core.apply_port_value("status", status_text)
-            else:
-                self._widget_core.apply_port_value("status", "--")
-
-            if result is not None:
-                self.array_changed.emit(result)
-                
-        except Exception as exc:
-            log.error("Exception in on_evaluate_finished: %s", exc)
-
-    # ── Lifecycle Cleanup (R15.1) ────────────────────────────────────
     def cleanup(self) -> None:
-        """Cancel pending computations and clean up resources."""
-        if hasattr(self, 'cancel_compute'):
-            self.cancel_compute()
-        super().cleanup()  # MUST be last per R15.1
+        """Teardown hooks per V6 §8."""
+        self.cancel_compute()
+        try:
+            self.status_updated.disconnect(self._on_status_updated)
+        except (RuntimeError, TypeError):
+            pass
+        super().cleanup()

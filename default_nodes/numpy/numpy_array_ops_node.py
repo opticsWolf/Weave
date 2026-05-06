@@ -9,13 +9,14 @@ SPDX-License-Identifier: Apache-2.0
 numpy_array_ops_node.py
 -----------------------
 Sorting, flipping, cumulative transforms, and unary logic checks for NumPy arrays.
-Adheres to Weave Framework Custom Node V2 Rules.
+Adheres to Weave Framework Custom Node V6 Rules.
 """
+from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
@@ -47,9 +48,13 @@ _DTYPES = ["Auto", "float64", "float32", "int64", "int32", "complex128", "bool"]
 
 @register_node
 class NumpyArrayOpsNode(ThreadedNode):
-    """Array transformation and inspection node for NumPy arrays. Threaded execution per V2 §1."""
+    """
+    Array transformation and inspection node for NumPy arrays. 
+    Threaded execution per V6 §1.
+    """
     
     result_changed = Signal(object)
+    status_updated = Signal(str)
 
     node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Math"
@@ -91,16 +96,15 @@ class NumpyArrayOpsNode(ThreadedNode):
 
         form.addRow(SeparatorLine())
 
-        self._label_status = QLabel("--")
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
 
-        # [FIX] Register the label with WidgetCore as a DISPLAY role so mirrors can track it
         self._widget_core.register_widget(
             "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="string", default="--",
+            role=PortRole.DISPLAY, datatype="string", default="Idle",
             add_to_layout=False,
         )
 
@@ -111,7 +115,15 @@ class NumpyArrayOpsNode(ThreadedNode):
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
-        self._pending_status: Optional[str] = None
+        self.status_updated.connect(self._on_status_updated)
+
+    @Slot(str)
+    def _on_status_updated(self, text: str) -> None:
+        """V6 §7: UI update via push_display bypass."""
+        try:
+            self._widget_core.push_display("status", text)
+        except RuntimeError:
+            pass
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         _EMPTY = np.array([], dtype=np.float64)
@@ -122,7 +134,7 @@ class NumpyArrayOpsNode(ThreadedNode):
         try:
             A_raw = inputs.get("A")
             if A_raw is None:
-                self._pending_status = "Waiting for A"
+                self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY}
             
             A = np.asarray(A_raw)
@@ -142,32 +154,23 @@ class NumpyArrayOpsNode(ThreadedNode):
                 arr = arr.astype(out_dtype, copy=False)
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
-            self._pending_status = f"shape: ({shape_str})\ndtype: {arr.dtype}"
+            self.status_updated.emit(f"Shape: ({shape_str})\nDtype: {arr.dtype}")
             return {"result": arr}
 
         except Exception as exc:
-            self._pending_status = f"error: {exc}"
+            self.status_updated.emit(f"Error: {exc}")
             return {"result": _EMPTY}
 
     def on_evaluate_finished(self) -> None:
         super().on_evaluate_finished() 
-        
-        if self._pending_status is not None:
-            try:
-                # [FIX] Update via WidgetCore to ensure port_value_written fires for Mirror panels
-                self._widget_core.apply_port_value("status", self._pending_status)
-            except RuntimeError:
-                pass
-            self._pending_status = None
-
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)
 
     def cleanup(self) -> None:
-        self._pending_status = None
-        if hasattr(self, 'cancel_compute'):
-            self.cancel_compute()
-        if hasattr(self, '_widget_core'):
-            self._widget_core.cleanup()
+        self.cancel_compute()
+        try:
+            self.status_updated.disconnect(self._on_status_updated)
+        except (RuntimeError, TypeError):
+            pass
         super().cleanup()

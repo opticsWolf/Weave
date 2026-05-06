@@ -10,6 +10,7 @@ numpy_constant_nodes.py
 -----------------------
 Two lightweight source nodes that emit a single ``float`` scalar constant 
 selected from a dropdown. No input ports; one output port.
+Adheres to Weave Framework Custom Node V6 Rules.
 
 Provided nodes
 --------------
@@ -29,12 +30,11 @@ from __future__ import annotations
 import numpy as np
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QStandardItem
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
-    QFrame,
     QLabel,
 )
 
@@ -50,11 +50,6 @@ log = get_logger("ConstantNodes")
 
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
-
-def _make_separator(margin: int = 4) -> QFrame:
-    """Create a horizontal line separator for the node UI."""
-    return SeparatorLine(margin)
-
 
 def _populate_combo(combo: QComboBox, entries: Tuple) -> None:
     """Add entries to *combo*. Header items (value is None) are disabled."""
@@ -96,10 +91,10 @@ _MATH_VALUES: Dict[str, float] = {
     "sqrt2": np.sqrt(2.0), "sqrt3": np.sqrt(3.0), "sqrt5": np.sqrt(5.0),
     "ln2": np.log(2.0), "ln10": np.log(10.0),
     "log2e": np.log2(np.e), "log10e": np.log10(np.e),
-    "euler_gamma": 0.5772156649015328606065120900824024310421593359,
+    "euler_gamma": 0.57721566490153286,
     "zeta2": np.pi ** 2 / 6.0,
-    "zeta3": 1.2020569031595942853997381615114499907649862923,
-    "catalan": 0.9159655941772190462697242271544405641208767166,
+    "zeta3": 1.202056903159594,
+    "catalan": 0.915965594177219,
 }
 
 _SCI_ENTRIES: Tuple[Tuple[str, Optional[str], str], ...] = (
@@ -108,7 +103,7 @@ _SCI_ENTRIES: Tuple[Tuple[str, Optional[str], str], ...] = (
     ("e  — Electron charge", "e_charge", "1.602176634×10⁻¹⁹ C"),
     ("ε₀ — Vacuum permittivity", "eps0", "8.8541878188×10⁻¹² F/m"),
     ("μ₀ — Vacuum permeability", "mu0", "1.25663706127×10⁻⁶ N/A²"),
-    ("α  — Fine-structure constant", "alpha", "7.2973525643×10⁻³ (dimensionless)"),
+    ("α  — Fine-structure constant", "alpha", "7.2973525643×10⁻³"),
     ("── Quantum ──", None, ""),
     ("h  — Planck constant", "h", "6.62607015×10⁻³⁴ J·s"),
     ("ħ  — Reduced Planck", "hbar", "1.05457181764×10⁻³⁴ J·s"),
@@ -123,7 +118,6 @@ _SCI_ENTRIES: Tuple[Tuple[str, Optional[str], str], ...] = (
     ("R  — Gas constant", "R_gas", "8.314462618 J/(mol·K)"),
     ("F  — Faraday constant", "faraday", "96485.33212 C/mol"),
     ("σ  — Stefan-Boltzmann", "sigma_sb", "5.670374419×10⁻⁸ W/(m²·K⁴)"),
-    ("b  — Wien displacement", "wien", "2.897771955×10⁻³ m·K"),
     ("── Gravitational & Mechanical ──", None, ""),
     ("G  — Gravitational constant", "G", "6.67430×10⁻¹¹ m³/(kg·s²)"),
     ("g  — Standard gravity", "g_std", "9.80665 m/s²"),
@@ -138,126 +132,137 @@ _SCI_VALUES: Dict[str, float] = {
     "m_e": 9.1093837139e-31, "m_p": 1.67262192595e-27, "m_n": 1.67492750056e-27,
     "a0": 5.29177210544e-11, "rydberg": 1.0973731568157e7,
     "k_B": 1.380649e-23, "N_A": 6.02214076e+23, "R_gas": 8.314462618,
-    "faraday": 96485.33212, "sigma_sb": 5.670374419e-8, "wien": 2.897771955e-3,
+    "faraday": 96485.33212, "sigma_sb": 5.670374419e-8,
     "G": 6.67430e-11, "g_std": 9.80665, "amu": 1.66053906660e-27, "atm": 101325.0,
 }
 
 
 # ── Pre-built index maps ─────────────────────────────────────────────────────
 
-def _build_index_maps(entries: Tuple) -> Tuple[Dict[int, str], Dict[str, int], int, str]:
+def _build_index_maps(entries: Tuple) -> Tuple[Dict[int, str], int, str]:
     idx_to_val = {i: key for i, (_, key, _) in enumerate(entries) if key is not None}
-    val_to_idx = {v: k for k, v in idx_to_val.items()}
     default_idx = next(iter(idx_to_val))
-    default_val = entries[default_idx][1]
-    return idx_to_val, val_to_idx, default_idx, default_val
+    default_val = str(entries[default_idx][1])
+    return idx_to_val, default_idx, default_val
 
-_MATH_IDX_TO_VAL, _MATH_VAL_TO_IDX, _MATH_DEFAULT_IDX, _MATH_DEFAULT_VAL = _build_index_maps(_MATH_ENTRIES)
-_SCI_IDX_TO_VAL, _SCI_VAL_TO_IDX, _SCI_DEFAULT_IDX, _SCI_DEFAULT_VAL = _build_index_maps(_SCI_ENTRIES)
+_MATH_IDX_TO_VAL, _MATH_DEFAULT_IDX, _MATH_DEFAULT_VAL = _build_index_maps(_MATH_ENTRIES)
+_SCI_IDX_TO_VAL, _SCI_DEFAULT_IDX, _SCI_DEFAULT_VAL = _build_index_maps(_SCI_ENTRIES)
 
 
 # ── Shared base ───────────────────────────────────────────────────────────────
 
 class _ConstantNodeBase(ThreadedNode):
-    """Internal base for constant nodes. Handles UI binding, thread-safe compute, and state sync."""
+    """
+    Internal base for constant nodes. 
+    Threaded source node adhering to V6 standards.
+    """
 
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
-    value_changed_sig: ClassVar[Signal] = Signal(float)
+    value_changed = Signal(float)
+    status_updated = Signal(str)
 
     _ENTRIES: ClassVar[Tuple]
     _VALUES: ClassVar[Dict[str, float]]
-    _IDX_MAP: ClassVar[Dict[int, str]]
     _DEFAULT_IDX: ClassVar[int]
     _DEFAULT_VAL: ClassVar[str]
 
     def __init__(self, title: str, **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 
-        # 1. Add ports
+        # 1. Add ports per V6 §2
         self.add_output("value", datatype="float")
 
-        # 2. Layout + WidgetCore
+        # 2. Layout + WidgetCore per V6 §3
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # 3. Create widgets, place in layout, register with WidgetCore
+        # 3. Widgets & Registration per V6 §3 & §5
         self._combo_const = QComboBox()
         self._combo_const.setMinimumWidth(200)
         _populate_combo(self._combo_const, self._ENTRIES)
         self._combo_const.setCurrentIndex(self._DEFAULT_IDX)
         form.addRow("Constant:", self._combo_const)
         
-        # datatype="str" matches the key strings stored as userData
         self._widget_core.register_widget(
             "constant", self._combo_const,
             role=PortRole.INTERNAL, datatype="str", default=self._DEFAULT_VAL,
             add_to_layout=False,
         )
 
-        # Status label (R8.4 Compliant: Registered as DISPLAY & updated via WidgetCore)
-        form.addRow(_make_separator())
-        self._label_status = QLabel("--")
+        # Footer Section
+        form.addRow(SeparatorLine())
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
+        
         self._widget_core.register_widget(
             "status", self._label_status,
-            role=PortRole.DISPLAY, add_to_layout=False
+            role=PortRole.DISPLAY, datatype="str", default="Idle",
+            add_to_layout=False
         )
 
-        # 4. Mount + Patch render proxy (R7.1: No manual signal connections needed for standard widgets)
+        # 4. Mount per V6 §3
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
 
-    # ── Compute (Background Thread) ────────────────────────────────────────
+        # Cross-thread wiring for V6 status updates
+        self.status_updated.connect(self._on_status_updated)
+        self.on_ui_change()
+
+    @Slot(str)
+    def _on_status_updated(self, text: str) -> None:
+        """V6 §7: Cosmetic UI update via push_display bypass."""
+        try:
+            self._widget_core.push_display("status", text)
+        except RuntimeError:
+            pass
+
+    # ── Background Computation (STRICTLY THREAD-SAFE) ────────────────────────
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute constant lookup on a background thread."""
+        """Execute constant lookup on a background thread per V6 §6."""
         if self.is_compute_cancelled():
-            return {"value": np.float64(0.0), "status": "cancelled"}
+            return {"value": np.float64(0.0)}
 
         try:
-            key = inputs.get("constant", self._DEFAULT_VAL)
+            key = str(inputs.get("constant", self._DEFAULT_VAL))
             value = self._VALUES.get(key)
             if value is None:
                 raise KeyError(f"Unknown constant key: {key!r}")
 
             desc = next((d for (_l, k, d) in self._ENTRIES if k == key), "")
-            log.debug("%s: %s = %.15g", type(self).__name__, key, value)
             
-            # Return status string alongside value. Weave caches all returned keys safely.
-            return {"value": np.float64(value), "status": f"{value:.15g}\n{desc}"}
+            # Emit status from worker thread
+            self.status_updated.emit(f"{value:.15g}\n{desc}")
+            
+            return {"value": np.float64(value)}
 
         except Exception as exc:
-            log.warning("%s.compute: %s", type(self).__name__, exc)
-            return {"value": np.float64(0.0), "status": f"error: {exc}"}
+            self.status_updated.emit(f"Error: {exc}")
+            return {"value": np.float64(0.0)}
 
     # ── Post-eval flush (Main Thread) ───────────────────────────────────────
     def on_evaluate_finished(self) -> None:
-        """Flush status label and emit signal on main thread."""
-        super().on_evaluate_finished()  # MUST be first per R9.6
-
-        try:
-            status = self._get_cached_value("status")
-            if isinstance(status, str):
-                # R8.4: Use WidgetCore mirror dispatch instead of direct setText
-                self._widget_core.apply_port_value("status", status)
-
-            result = self._get_cached_value("value")
-            if result is not None:
-                self.value_changed_sig.emit(float(result))
-        except Exception as exc:
-            log.error("Exception in %s.on_evaluate_finished: %s", type(self).__name__, exc)
+        """Main-thread completion hook per V6 §8."""
+        super().on_evaluate_finished() 
+        result = self._get_cached_value("value")
+        if result is not None:
+            self.value_changed.emit(float(result))
 
     # ── Cleanup ─────────────────────────────────────────────────────────────
     def cleanup(self) -> None:
-        """Cancel pending computations and clean up resources."""
+        """Teardown hooks per V6 §8."""
         self.cancel_compute()
-        super().cleanup()  # MUST be last per R15.1
+        try:
+            self.status_updated.disconnect(self._on_status_updated)
+        except (RuntimeError, TypeError):
+            pass
+        super().cleanup()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -266,6 +271,7 @@ class _ConstantNodeBase(ThreadedNode):
 
 @register_node
 class MathConstantNode(_ConstantNodeBase):
+    """Source node for fundamental mathematical constants."""
     node_class: ClassVar[str] = "NumPy"
     node_subclass: ClassVar[str] = "Constant"
     node_name: ClassVar[Optional[str]] = "Math Constant"
@@ -277,7 +283,6 @@ class MathConstantNode(_ConstantNodeBase):
     node_icon:            ClassVar[str]                 = "math-pi"
     _ENTRIES = _MATH_ENTRIES
     _VALUES = _MATH_VALUES
-    _IDX_MAP = _MATH_IDX_TO_VAL
     _DEFAULT_IDX = _MATH_DEFAULT_IDX
     _DEFAULT_VAL = _MATH_DEFAULT_VAL
 
@@ -291,6 +296,7 @@ class MathConstantNode(_ConstantNodeBase):
 
 @register_node
 class ScientificConstantNode(_ConstantNodeBase):
+    """Source node for physical/scientific constants in SI units."""
     node_class: ClassVar[str] = "NumPy"
     node_subclass: ClassVar[str] = "Constant"
     node_name: ClassVar[Optional[str]] = "Scientific Constant"
@@ -304,7 +310,6 @@ class ScientificConstantNode(_ConstantNodeBase):
     node_icon:            ClassVar[str]                 = "alphabet-greek"
     _ENTRIES = _SCI_ENTRIES
     _VALUES = _SCI_VALUES
-    _IDX_MAP = _SCI_IDX_TO_VAL
     _DEFAULT_IDX = _SCI_DEFAULT_IDX
     _DEFAULT_VAL = _SCI_DEFAULT_VAL
 

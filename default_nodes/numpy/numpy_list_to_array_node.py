@@ -9,6 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 numpy_list_to_array_node.py
 ---------------------------
 Converts a Python list (or nested list) to a NumPy ndarray, trimming ragged dimensions automatically.
+Fully compliant with Weave Framework Custom Node V6 Rules.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -33,12 +34,6 @@ from weave.logger import get_logger
 
 log = get_logger("ListToArrayNode")
 
-
-def _make_separator(margin: int = 4) -> QFrame:
-    """Create a horizontal line separator for the node UI."""
-    return SeparatorLine(margin)
-
-
 # =============================================================================
 # ListNormalizer  --  standalone helper, no Qt dependency
 # =============================================================================
@@ -48,13 +43,7 @@ class ListNormalizer:
 
     @classmethod
     def analyse(cls, data: Any) -> Tuple[Optional[Tuple[int, ...]], str, List[str]]:
-        """Analyse the structure of *data* to determine shape and dtype.
-
-        Returns
-        -------
-        tuple
-            (shape, detected_dtype_str, messages)
-        """
+        """Analyse the structure of *data* to determine shape and dtype."""
         messages: List[str] = []
         if not isinstance(data, list):
             messages.append(f"Input is {type(data).__name__}, not list -- cannot convert")
@@ -85,13 +74,7 @@ class ListNormalizer:
 
     @classmethod
     def convert(cls, data: Any, dtype_override: Optional[str] = None) -> Tuple[Optional[np.ndarray], List[str]]:
-        """Convert *data* to a NumPy array using the provided *dtype_override*.
-
-        Returns
-        -------
-        tuple
-            (ndarray_or_None, messages)
-        """
+        """Convert *data* to a NumPy array using the provided *dtype_override*."""
         shape, detected, messages = cls.analyse(data)
         if shape is None:
             return None, messages
@@ -109,7 +92,6 @@ class ListNormalizer:
 
     @classmethod
     def _walk_shape(cls, node: Any, shape: List[int], messages: List[str], depth: int) -> bool:
-        """Walk the nested list structure to determine dimensions."""
         if not isinstance(node, list):
             return True
         n = len(node)
@@ -143,7 +125,6 @@ class ListNormalizer:
 
     @classmethod
     def _detect_dtype(cls, data: Any, shape: Tuple[int, ...]) -> Tuple[str, List[str]]:
-        """Detect the most appropriate NumPy dtype for *data*."""
         messages: List[str] = []
         has_complex = has_float = has_int = has_bool = False
         invalid: List[str] = []
@@ -186,29 +167,15 @@ class ListNormalizer:
 
 
 # =============================================================================
-# Dtype combo options
-# =============================================================================
-
-_DTYPE_OPTIONS: Tuple[Tuple[str, str], ...] = (
-    ("Auto",       "auto"),
-    ("float64",    "float64"),
-    ("float32",    "float32"),
-    ("int64",      "int64"),
-    ("int32",      "int32"),
-    ("complex128", "complex128"),
-    ("bool",       "bool"),
-)
-
-
-# =============================================================================
 # ListToArrayNode
 # =============================================================================
 
 @register_node
 class ListToArrayNode(ThreadedNode):
-    """Converts a Python list (or nested list) to a NumPy ndarray, trimming ragged dimensions automatically."""
+    """Converts a Python list to a NumPy ndarray with V6 compliance."""
 
     array_changed = Signal(object)
+    status_updated = Signal(str)
 
     node_class: ClassVar[str] = "NumPy"
     node_subclass: ClassVar[str] = "Converter"
@@ -216,30 +183,33 @@ class ListToArrayNode(ThreadedNode):
     node_description: ClassVar[Optional[str]] = (
         "Converts a Python list (or nested list) to a NumPy ndarray, trimming ragged dimensions automatically"
     )
-    node_tags: ClassVar[Optional[List[str]]] = [
-        "numpy", "list", "array", "converter", "ndarray", "nested", "primitive"
-    ]
-    node_icon: ClassVar[Optional[str]] = "grid-dots"  # R3.2 compliance
+    node_tags: ClassVar[Optional[List[str]]] = ["numpy", "list", "array", "converter"]
+    node_icon: ClassVar[Optional[str]] = "grid-dots"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "List to Array", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 
-        # 1. Add ports
+        # 1. Ports
         self.add_input("list", datatype="list")
         self.add_output("array", datatype="ndarray")
 
-        # 2. Layout + WidgetCore
+        # 2. Layout
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # 3. Widgets + Registration
+        # 3. Widgets
         self._combo_dtype = QComboBox()
-        for label, val in _DTYPE_OPTIONS:
+        dtypes = [
+            ("Auto", "auto"), ("float64", "float64"), ("float32", "float32"),
+            ("int64", "int64"), ("int32", "int32"), ("complex128", "complex128"), ("bool", "bool")
+        ]
+        for label, val in dtypes:
             self._combo_dtype.addItem(label, userData=val)
+        
         form.addRow("Dtype:", self._combo_dtype)
         self._widget_core.register_widget(
             "dtype", self._combo_dtype,
@@ -247,98 +217,82 @@ class ListToArrayNode(ThreadedNode):
             add_to_layout=False,
         )
 
-        # Status display (R8.4 Compliant: Registered as DISPLAY & updated via WidgetCore)
-        form.addRow(_make_separator())
-        self._label_status = QLabel("waiting for input")
+        form.addRow(SeparatorLine())
+        
+        self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
         self._widget_core.register_widget(
             "status", self._label_status,
-            role=PortRole.DISPLAY, add_to_layout=False
+            role=PortRole.DISPLAY, datatype="str", default="Idle",
+            add_to_layout=False
         )
 
-        # 4. Mount + Patch (R7.1: No manual signal connections needed for standard eval propagation)
+        # 4. Mount & Patch
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
+        
+        # 5. Wiring
+        self.status_updated.connect(self._on_status_updated)
+
+    @Slot(str)
+    def _on_status_updated(self, text: str) -> None:
+        """Main-thread cosmetic UI update via push_display bypass (R8.4)."""
+        if hasattr(self, '_widget_core'):
+            try:
+                self._widget_core.push_display("status", text)
+            except RuntimeError:
+                pass
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Runs on worker thread. Zero Qt/GUI access."""
         if self.is_compute_cancelled():
             return {"array": np.array([], dtype=np.float64)}
 
         try:
             raw = inputs.get("list")
-            # INTERNAL widgets are auto-snapshot by WidgetCore into `inputs`
             dtype_override = inputs.get("dtype", "auto")
 
-            # Normalize in case framework passes index or label text instead of userData
-            if isinstance(dtype_override, int):
-                idx = max(0, min(dtype_override, len(_DTYPE_OPTIONS) - 1))
-                dtype_override = _DTYPE_OPTIONS[idx][1]
-            elif dtype_override not in dict(_DTYPE_OPTIONS).values():
-                dtype_override = "auto"
-
             if raw is None:
+                self.status_updated.emit("Waiting for input")
                 return {"array": np.array([], dtype=np.float64)}
 
-            # Fast path for already-converted arrays
+            # Fast path for ndarrays
             if isinstance(raw, np.ndarray):
-                target_dtype = dtype_override if dtype_override != "auto" else str(raw.dtype)
-                try:
-                    arr = raw.astype(target_dtype, copy=False)
-                    return {"array": arr}
-                except Exception as exc:
-                    log.warning("dtype cast failed (%s)", exc)
-                    return {"array": raw}
+                target_dtype = dtype_override if dtype_override != "auto" else raw.dtype
+                arr = raw.astype(target_dtype, copy=False)
+                self.status_updated.emit(f"Cast: {arr.shape}\n{arr.dtype}")
+                return {"array": arr}
 
-            if not isinstance(raw, list):
-                log.warning("received %s instead of list or ndarray", type(raw).__name__)
-                return {"array": np.array([], dtype=np.float64)}
-
-            # Full normalization pipeline
+            # Normalization
             arr, messages = ListNormalizer.convert(raw, dtype_override)
-            for msg in messages:
-                lower = msg.lower()
-                if any(kw in lower for kw in ("error", "fail", "cannot")):
-                    log.warning("ListToArrayNode: %s", msg)
-                elif any(kw in lower for kw in ("trim", "clip", "mismatch", "ragged", "non-numeric", "mixed", "empty")):
-                    log.info("ListToArrayNode: %s", msg)
-                else:
-                    log.debug("ListToArrayNode: %s", msg)
-
+            
             if arr is not None:
+                self.status_updated.emit(f"Shape: {arr.shape}\nDtype: {arr.dtype}")
                 return {"array": arr}
             else:
+                self.status_updated.emit("Conversion failed")
                 return {"array": np.array([], dtype=np.float64)}
 
         except Exception as exc:
-            log.error("Exception in compute: %s", exc)
+            log.error("ListToArrayNode error: %s", exc)
+            self.status_updated.emit(f"Error: {exc}")
             return {"array": np.array([], dtype=np.float64)}
 
     def on_evaluate_finished(self) -> None:
-        """Flush status label and emit signal on main thread."""
-        super().on_evaluate_finished()  # MUST be first per R9.6
-
-        try:
-            result = self._get_cached_value("array")
-            
-            if result is not None and isinstance(result, np.ndarray):
-                status_text = f"shape: {result.shape}\ndtype: {result.dtype}"
-                # R8.4: Use WidgetCore mirror dispatch instead of direct setText
-                self._widget_core.apply_port_value("status", status_text)
-            else:
-                self._widget_core.apply_port_value("status", "--")
-
-            if result is not None:
-                self.array_changed.emit(result)
-                
-        except Exception as exc:
-            log.error("Exception in on_evaluate_finished: %s", exc)
+        super().on_evaluate_finished()
+        result = self._get_cached_value("array")
+        if result is not None:
+            self.array_changed.emit(result)
 
     def cleanup(self) -> None:
-        """Cancel pending computations and clean up resources."""
         self.cancel_compute()
-        super().cleanup()  # MUST be last per R15.1
+        try:
+            self.status_updated.disconnect(self._on_status_updated)
+        except RuntimeError:
+            pass
+        if hasattr(self, '_widget_core'):
+            self._widget_core.cleanup()
+        super().cleanup()
