@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox, QSpinBox, QDoubleSpinBox,
     QLineEdit, QTextEdit, QPlainTextEdit,
     QComboBox, QCheckBox, QAbstractSlider, QSlider,
-    QLabel,
+    QLabel, QProgressBar
 )
 
 from weave.logger import get_logger
@@ -68,6 +68,7 @@ _IO_REGISTRY: List[Tuple[Tuple[Type[QWidget], ...], str, str]] = [
     ((QComboBox,),                            'currentText', 'setCurrentText'),
     ((QCheckBox,),                            'isChecked',   'setChecked'),
     ((QAbstractSpinBox,),                     'value',       'setValue'),
+    ((QProgressBar,),                         'value',       'setValue'),
 ]
 
 
