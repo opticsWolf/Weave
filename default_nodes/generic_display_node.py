@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 generic_display_node.py
 ------------------------
-A ThreadedNode display sink that runs ValueConverter off the main thread.
+V6-Compliant ThreadedNode display sink.
 """
 
 from __future__ import annotations
@@ -175,7 +175,6 @@ class ValueConverter:
             col_widths = [max(len(cells[r][c]) for r in range(rows)) for c in range(cols)]
             row_label_w = len(str(rows - 1))
             for r, row_cells in enumerate(cells):
-                # FIXED: Added 'cell in' before enumerate
                 padded = "  ".join(cell.rjust(col_widths[c]) for c, cell in enumerate(row_cells))
                 lines.append(f"  row {r:{row_label_w}d}:  [{padded}]")
         else:
@@ -190,7 +189,6 @@ class ValueConverter:
         qname = type(v).__qualname__
         s = str(v)
         r = repr(v)
-        # Prefer str() when it's distinct from repr() (gives a clean path/object view).
         display_val = s if s and s != r else r
         if len(display_val) > cls.MAX_REPR_LEN:
             display_val = display_val[:cls.MAX_REPR_LEN] + " …"
@@ -243,39 +241,39 @@ class GenericDisplayNode(ThreadedNode):
 
         self._show_type_header: bool = show_type_header
 
-        # 1. Ports — sink node, single input, no graph outputs
+        # 1. Ports — sink node, single input
         self.add_input("data", datatype="any")
 
-        # 2. Layout + WidgetCore
+        # 2. Layout + WidgetCore[cite: 2]
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # 3. Display widget — spanning row (no label) to keep mirror-panel
-        #    layout discovery clean.
+        # 3. Display widget
         self._display = QTextEdit()
         self._display.setReadOnly(True)
         self._display.setMinimumSize(min_width, min_height)
         self._display.setPlaceholderText(placeholder)
-        form.addRow(self._display)  # spanning role — no label slot
+        form.addRow(self._display)
 
+        # V6: Register as DISPLAY role with TRANSIENT policy[cite: 2]
         self._widget_core.register_widget(
             "display", self._display,
             role=PortRole.DISPLAY, datatype="str", default="",
             add_to_layout=False,
         )
 
-        # 4. Mount & patch
+        # 4. Mount & patch[cite: 2]
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
-        # Worker-thread → main-thread bridge for converted text.
         self._pending_text: Optional[str] = None
+        self.on_ui_change()
 
     # ── Helpers (pure Python, worker-thread safe) ─────────────────────
 
@@ -318,6 +316,7 @@ class GenericDisplayNode(ThreadedNode):
     # ── Computation (worker thread — NO Qt widget access) ─────────────
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        """Strict off-thread logic[cite: 2]."""
         try:
             if self.is_compute_cancelled():
                 return {}
@@ -331,46 +330,41 @@ class GenericDisplayNode(ThreadedNode):
     # ── Post-compute UI flush (main thread) ───────────────────────────
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()  # MUST be first (R9.6)
+        super().on_evaluate_finished()  # MUST be first[cite: 2]
         try:
             if self._pending_text is not None:
-                self._widget_core.apply_port_value("display", self._pending_text)
+                # V6: push_display bypasses fence and syncs mirrors[cite: 2]
+                self._widget_core.push_display("display", self._pending_text)
                 self.display_updated.emit(self._pending_text)
                 self._pending_text = None
                 
-                # FIX: Force repaint on final state evaluation
+                # Force repaint for proxy cache invalidation
                 self._display.viewport().update()
-                if hasattr(self, 'update'):
-                    self.update()
+                self.update()
         except Exception as exc:
             log.error(f"Exception in GenericDisplayNode.on_evaluate_finished: {exc}")
 
     # ── Streaming preview override ────────────────────────────────────
 
     def on_upstream_stream(self, port_name: str, value: Any) -> None:
-        """Render and display streaming previews while computation is running."""
+        """Handle live previews via V6 cosmetic push[cite: 2]."""
         if port_name == "data":
             try:
                 preview_text = self._build_display_text(value)
-                self._widget_core.apply_stream("display", preview_text)
+                # V6: push_display for streaming bypasses graph state
+                self._widget_core.push_display("display", preview_text)
                 
-                # --- CRITICAL FIX FOR QT PROXY BUG ---
-                # QTextEdit documents updated programmatically often fail to 
-                # invalidate the QGraphicsProxyWidget cache. We must manually
-                # force the viewport and the node itself to repaint.
                 self._display.viewport().update()
-                if hasattr(self, 'update'):
-                    self.update()
-                    
+                self.update()
             except Exception as exc:
-                log.debug(f"Failed to process stream preview in GenericDisplayNode: {exc}")
+                log.debug(f"Failed to process stream preview: {exc}")
         else:
             super().on_upstream_stream(port_name, value)
 
     # ── Cleanup ──────────────────────────────────────────────────────
 
     def cleanup(self) -> None:
+        """Order: cancel -> super().cleanup()[cite: 2]."""
         self._pending_text = None
-        if hasattr(self, 'cancel_compute'):
-            self.cancel_compute()
-        super().cleanup()  # MUST be last (R15.1)
+        self.cancel_compute()
+        super().cleanup()

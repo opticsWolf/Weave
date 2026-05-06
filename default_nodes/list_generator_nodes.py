@@ -82,14 +82,15 @@ class IntRangeListNode(ThreadedNode):
         form.addRow("Stop:",  spin_stop)
         form.addRow("Step:",  spin_step)
 
+        # V6 FIX: Use PortRole.INPUT to prevent generating accidental Output graph pins
         self._widget_core.register_widget(
-            "start", spin_start, role=PortRole.BIDIRECTIONAL, datatype="int", default=0, add_to_layout=False
+            "start", spin_start, role=PortRole.INPUT, datatype="int", default=0, add_to_layout=False
         )
         self._widget_core.register_widget(
-            "stop", spin_stop, role=PortRole.BIDIRECTIONAL, datatype="int", default=10, add_to_layout=False
+            "stop", spin_stop, role=PortRole.INPUT, datatype="int", default=10, add_to_layout=False
         )
         self._widget_core.register_widget(
-            "step", spin_step, role=PortRole.BIDIRECTIONAL, datatype="int", default=1, add_to_layout=False
+            "step", spin_step, role=PortRole.INPUT, datatype="int", default=1, add_to_layout=False
         )
 
         # 4. Mount & patch proxy
@@ -98,6 +99,9 @@ class IntRangeListNode(ThreadedNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
+            
+        # V6 FIX: Complete the initialization cycle
+        self.on_ui_change()
 
     # ── Computation (Worker Thread) ──────────────────────────────────
 
@@ -197,14 +201,15 @@ class FloatRangeListNode(ThreadedNode):
         form.addRow("Stop:",  spin_stop)
         form.addRow("Step:",  spin_step)
 
+        # V6 FIX: Use PortRole.INPUT to prevent generating accidental Output graph pins
         self._widget_core.register_widget(
-            "start", spin_start, role=PortRole.BIDIRECTIONAL, datatype="float", default=0.0, add_to_layout=False
+            "start", spin_start, role=PortRole.INPUT, datatype="float", default=0.0, add_to_layout=False
         )
         self._widget_core.register_widget(
-            "stop", spin_stop, role=PortRole.BIDIRECTIONAL, datatype="float", default=10.0, add_to_layout=False
+            "stop", spin_stop, role=PortRole.INPUT, datatype="float", default=10.0, add_to_layout=False
         )
         self._widget_core.register_widget(
-            "step", spin_step, role=PortRole.BIDIRECTIONAL, datatype="float", default=1.0, add_to_layout=False
+            "step", spin_step, role=PortRole.INPUT, datatype="float", default=1.0, add_to_layout=False
         )
 
         # 4. Mount & patch proxy
@@ -213,6 +218,9 @@ class FloatRangeListNode(ThreadedNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
+            
+        # V6 FIX: Complete the initialization cycle
+        self.on_ui_change()
 
     # ── Computation (Worker Thread) ──────────────────────────────────
 

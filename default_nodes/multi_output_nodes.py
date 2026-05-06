@@ -9,40 +9,31 @@ SPDX-License-Identifier: Apache-2.0
 multi_output_nodes.py
 -----------------------------
 Dynamic multi-output generator nodes for primitive types.
-Follows Weave V4 Contract-First Architecture.
-
-Provided nodes
---------------
-``MultiFloatOutputNode``  Dynamic QDoubleSpinBox outputs (float)
-``MultiIntOutputNode``    Dynamic QSpinBox outputs (int)
-``MultiTextOutputNode``   Dynamic QLineEdit outputs (string)
-``MultiBoolOutputNode``   Dynamic QComboBox outputs (bool)
-``MultiMixedOutputNode``  Dynamic QLineEdit outputs (generic)
+Fully compliant with Weave Framework Custom Node V6 Rules.
 """
 
 from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
     QLineEdit,
     QSpinBox,
+    QLabel,
 )
 
 from weave.basenode import ActiveNode, VerticalSizePolicy
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
-
+from weave.default_widgets.seperator_line import SeparatorLine
 from weave.logger import get_logger
 
 log = get_logger("DynamicMultiOutput")
-
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Base Implementation (Abstract)
@@ -53,24 +44,30 @@ class _DynamicMultiBase(ActiveNode):
     
     Leaf classes must override:
         _WIDGET_CLASS, _DATATYPE, _DEFAULT_VALUE, _LABEL_PREFIX,
-        _INITIAL_COUNT, MAX_OUTPUTS, and all ClassVar metadata.
+        _INITIAL_COUNT, MAX_OUTPUTS, _DEFAULT_TITLE and all ClassVar metadata.
     """
     _WIDGET_CLASS = None
     _DATATYPE = "float"
     _DEFAULT_VALUE = 0.0
     _LABEL_PREFIX = "Value"
     _INITIAL_COUNT = 2
-    MAX_OUTPUTS = 20
+    MAX_OUTPUTS = 32
+    _DEFAULT_TITLE = "Dynamic Multi"
 
     values_changed = Signal(dict)
 
-    def __init__(self, title: str = "Dynamic Multi", initial_count: int | None = None, **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    def __init__(self, title: str | None = None, initial_count: int | None = None, **kwargs: Any) -> None:
+        # Resolve title from class default if not explicitly provided during instantiation
+        final_title = title if title is not None else self._DEFAULT_TITLE
+        super().__init__(title=final_title, **kwargs)
+        
         count = initial_count if initial_count is not None else self._INITIAL_COUNT
 
         # 1. Ports
         self.add_input("count", datatype="int")
-        self.inputs[-1]._auto_disable = True
+        # Prevents a graph-side pin from appearing by default; count is controlled via internal UI.
+        if hasattr(self.inputs[-1], '_auto_disable'):
+            self.inputs[-1]._auto_disable = True
 
         # 2. Layout + WidgetCore
         form = QFormLayout()
@@ -79,7 +76,7 @@ class _DynamicMultiBase(ActiveNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # 3. Count Widget (BIDIRECTIONAL for graph override or UI control)
+        # 3. Count Widget (BIDIRECTIONAL)
         self._spin_count = QSpinBox()
         self._spin_count.setRange(1, self.MAX_OUTPUTS)
         self._spin_count.setValue(count)
@@ -92,11 +89,7 @@ class _DynamicMultiBase(ActiveNode):
             add_to_layout=False,
         )
 
-        # Separator
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(sep)
+        form.addRow(SeparatorLine())
 
         self._current_count: int = 0
 
@@ -105,14 +98,14 @@ class _DynamicMultiBase(ActiveNode):
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
 
-        # Build initial outputs (signals blocked to avoid mid-init compute storms)
+        # Build initial outputs
         with self._widget_core.suppress_signals():
             self._set_count(count)
 
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
-        # 5. Initial structural sync
+        # 5. Structural sync
         self.on_ui_change()
 
     def _set_count(self, new_count: int) -> None:
@@ -131,19 +124,22 @@ class _DynamicMultiBase(ActiveNode):
 
     def _add_output(self, i: int) -> None:
         """Add a single dynamic output port + widget row."""
-        form = self._widget_core.layout()
+        form: QFormLayout = self._widget_core.layout()
         port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
+        internal_name = f"internal_{port_name}"
         
         widget = self._WIDGET_CLASS()
         self._configure_widget(widget, i)
+        
+        # Add to the end of the form
         form.addRow(f"{self._LABEL_PREFIX} {i}:", widget)
 
         # Debounce text inputs to avoid graph storms
-        policy = debounced(300) if self._DATATYPE in ("string", "generic") else None
+        policy = debounced(300) if self._DATATYPE in ("str", "generic") else None
 
         self._widget_core.register_widget(
-            port_name, widget,
-            role=PortRole.OUTPUT, datatype=self._DATATYPE, default=self._DEFAULT_VALUE,
+            internal_name, widget,
+            role=PortRole.INTERNAL, datatype=self._DATATYPE, default=self._DEFAULT_VALUE,
             policy=policy,
             add_to_layout=False,
         )
@@ -161,10 +157,11 @@ class _DynamicMultiBase(ActiveNode):
 
     def _remove_outputs(self, from_idx: int, to_idx: int) -> None:
         """Remove dynamic outputs LIFO."""
-        form = self._widget_core.layout()
+        form: QFormLayout = self._widget_core.layout()
         for i in range(to_idx - 1, from_idx - 1, -1):
             port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
-            widget = self._widget_core.unregister_widget(port_name)
+            internal_name = f"internal_{port_name}"
+            widget = self._widget_core.unregister_widget(internal_name)
             if widget is not None:
                 try:
                     form.removeRow(widget)
@@ -174,7 +171,7 @@ class _DynamicMultiBase(ActiveNode):
         self.remove_ports(port_names, is_output=True)
 
     def on_ui_change(self) -> None:
-        """R7.2: Structural sync triggered by WidgetCore policy dispatch."""
+        """R7.2: Structural sync triggered by UI changes."""
         try:
             count_val = self._widget_core.get_port_value("count")
             if count_val is not None:
@@ -184,14 +181,14 @@ class _DynamicMultiBase(ActiveNode):
                     if hasattr(self._widget_core, 'refresh_widget_palettes'):
                         self._widget_core.refresh_widget_palettes()
         except Exception as exc:
-            log.error(f"Exception in _DynamicMultiBase.on_ui_change: {exc}")
+            log.error(f"Exception in on_ui_change: {exc}")
 
         if hasattr(self._widget_core, 'resume_content_notify'):
             self._widget_core.resume_content_notify(True)
         super().on_ui_change()
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """R9.2/R9.3: Read directly from output widgets. Process dynamic counts."""
+        """Read directly from output widgets. Process dynamic counts."""
         result: Dict[str, Any] = {}
         
         # Resolve dynamic count from upstream if attached
@@ -201,13 +198,8 @@ class _DynamicMultiBase(ActiveNode):
         
         for i in range(new_count):
             port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
-            try:
-                # Read from widget core as this is a source node
-                val = self._widget_core.get_port_value(port_name)
-                if val is None:
-                    val = self._DEFAULT_VALUE
-            except Exception:
-                val = self._DEFAULT_VALUE
+            internal_name = f"internal_{port_name}"
+            val = inputs.get(internal_name, self._DEFAULT_VALUE)
 
             if self._DATATYPE == "float":
                 result[port_name] = float(val)
@@ -215,7 +207,7 @@ class _DynamicMultiBase(ActiveNode):
                 result[port_name] = int(val)
             elif self._DATATYPE == "bool":
                 result[port_name] = bool(val)
-            elif self._DATATYPE == "string":
+            elif self._DATATYPE == "str":
                 result[port_name] = str(val)
             else:
                 result[port_name] = val
@@ -223,7 +215,7 @@ class _DynamicMultiBase(ActiveNode):
 
     def on_evaluate_finished(self) -> None:
         """Reconcile dynamic count changes & emit custom output signals."""
-        super().on_evaluate_finished()
+        super().on_evaluate_finished() # R11.1: MUST BE FIRST
 
         # Reconcile count if driven dynamically from upstream
         sync_count = self._get_cached_value("_sync_count")
@@ -234,7 +226,7 @@ class _DynamicMultiBase(ActiveNode):
             if hasattr(self._widget_core, 'refresh_widget_palettes'):
                 self._widget_core.refresh_widget_palettes()
 
-        # Emit standard values changed
+        # Emit standard values changed for external wiring
         vals = {}
         for i in range(self._current_count):
             port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
@@ -250,27 +242,29 @@ class _DynamicMultiBase(ActiveNode):
         state["dynamic_multi"] = {
             "count": self._current_count,
             "values": {
-                str(i): self._widget_core.get_port_value(f"{self._LABEL_PREFIX.lower()}_{i}")
+                str(i): self._widget_core.get_port_value(f"internal_{self._LABEL_PREFIX.lower()}_{i}")
                 for i in range(self._current_count)
             },
         }
         return state
 
     def restore_state(self, state: Dict[str, Any]) -> None:
-        """R14.2: Rebuild structure first, then restore values completely silently."""
+        """R14.2: Rebuild structure first, then restore values silently."""
         super().restore_state(state)
         dm = state.get("dynamic_multi", {})
         count = dm.get("count", self._INITIAL_COUNT)
 
-        # 1. Tear down stale dynamic widgets/ports
+        # 1. Clear existing dynamic state
         prefix = f"{self._LABEL_PREFIX.lower()}"
-        stale_ports = [p for p in list(self.outputs) if p.name.startswith(f"{prefix}_")]
+        stale_ports = [p.name for p in self.outputs if p.name.startswith(f"{prefix}_")]
         if stale_ports:
-            self.remove_ports([p.name for p in stale_ports], is_output=True)
-        form = self._widget_core.layout()
+            self.remove_ports(stale_ports, is_output=True)
+            
+        form: QFormLayout = self._widget_core.layout()
         for i in range(self._current_count):
             port_name = f"{prefix}_{i}"
-            widget = self._widget_core.unregister_widget(port_name)
+            internal_name = f"internal_{port_name}"
+            widget = self._widget_core.unregister_widget(internal_name)
             if widget is not None:
                 try:
                     form.removeRow(widget)
@@ -278,21 +272,24 @@ class _DynamicMultiBase(ActiveNode):
                     pass
         self._current_count = 0
 
-        # 2. Rebuild & apply values under signal suppression using apply_port_value
+        # 2. Rebuild & apply values under signal suppression
         with self._widget_core.suppress_signals():
             self._widget_core.apply_port_value("count", count)
             self._set_count(count)
 
             for i_str, val in dm.get("values", {}).items():
-                port_name = f"{prefix}_{int(i_str)}"
-                if self._widget_core.has_binding(port_name):
-                    self._widget_core.apply_port_value(port_name, val)
+                p_name = f"{prefix}_{int(i_str)}"
+                internal_name = f"internal_{p_name}"
+                if self._widget_core.has_binding(internal_name):
+                    self._widget_core.apply_port_value(internal_name, val)
 
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
     def cleanup(self) -> None:
         """R15.1: super().cleanup() MUST be last."""
+        if hasattr(self, '_widget_core'):
+            self._widget_core.cleanup()
         super().cleanup()
 
 
@@ -305,9 +302,10 @@ class MultiFloatOutputNode(_DynamicMultiBase):
     """Dynamic QDoubleSpinBox outputs (float)."""
     _WIDGET_CLASS = QDoubleSpinBox
     _DATATYPE = "float"
-    _DEFAULT_VALUE = 0.0
+    _DEFAULT_VALUE = 1.0
     _LABEL_PREFIX = "Float"
     _INITIAL_COUNT = 2
+    _DEFAULT_TITLE = "Multi Float"
 
     node_class:        ClassVar[str]                 = "Basic"
     node_subclass:     ClassVar[str]                 = "MultiOutput"
@@ -323,9 +321,10 @@ class MultiIntOutputNode(_DynamicMultiBase):
     """Dynamic QSpinBox outputs (int)."""
     _WIDGET_CLASS = QSpinBox
     _DATATYPE = "int"
-    _DEFAULT_VALUE = 0
+    _DEFAULT_VALUE = 1
     _LABEL_PREFIX = "Int"
     _INITIAL_COUNT = 2
+    _DEFAULT_TITLE = "Multi Int"
 
     node_class:        ClassVar[str]                 = "Basic"
     node_subclass:     ClassVar[str]                 = "MultiOutput"
@@ -338,12 +337,13 @@ class MultiIntOutputNode(_DynamicMultiBase):
 
 @register_node
 class MultiTextOutputNode(_DynamicMultiBase):
-    """Dynamic QLineEdit outputs (string)."""
+    """Dynamic QLineEdit outputs (str)."""
     _WIDGET_CLASS = QLineEdit
-    _DATATYPE = "string"
+    _DATATYPE = "str"
     _DEFAULT_VALUE = ""
     _LABEL_PREFIX = "Text"
     _INITIAL_COUNT = 2
+    _DEFAULT_TITLE = "Multi Text"
 
     def _configure_widget(self, widget: Any, index: int) -> None:
         widget.setMinimumWidth(120)
@@ -366,6 +366,7 @@ class MultiBoolOutputNode(_DynamicMultiBase):
     _DEFAULT_VALUE = False
     _LABEL_PREFIX = "Bool"
     _INITIAL_COUNT = 2
+    _DEFAULT_TITLE = "Multi Bool"
 
     def _configure_widget(self, widget: Any, index: int) -> None:
         widget.addItem("True", userData=True)
