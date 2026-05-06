@@ -497,9 +497,15 @@ class CanvasCommandsMixin:
         dock = DockAdapter.create_dynamic(
             title, self._canvas, parent=main_win,
         )
-        main_win.addDockWidget(
-            Qt.DockWidgetArea.RightDockWidgetArea, dock,
-        )
+        # Logic for splitting vs adding
+        if self._dynamic_docks:
+            # Split the most recently added dynamic dock horizontally
+            target = self._dynamic_docks[-1]
+            main_win.splitDockWidget(target, dock, Qt.Orientation.Horizontal)
+        else:
+            # First one gets added normally
+            main_win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+            
         # When the user closes via the title-bar X, remove from the list.
         dock.destroyed.connect(lambda: self._dynamic_docks_discard(dock))
         self._dynamic_docks.append(dock)
@@ -577,9 +583,13 @@ class CanvasCommandsMixin:
         title = self._next_dock_title(base_title)
 
         dock = DockAdapter.create_static(title, node, parent=main_win)
-        main_win.addDockWidget(
-            Qt.DockWidgetArea.RightDockWidgetArea, dock,
-        )
+        if self._static_docks:
+            # Get the last static dock added
+            last_dock = list(self._static_docks.values())[-1]
+            main_win.splitDockWidget(last_dock, dock, Qt.Orientation.Vertical)
+        else:
+            # Add to the left area if it's the first static panel
+            main_win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
 
         # Clean up when the node is deleted.
         dock.panel.linked_node_lost.connect(
