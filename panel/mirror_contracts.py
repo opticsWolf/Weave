@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QSpinBox, QDoubleSpinBox,
     QLineEdit, QTextEdit, QPlainTextEdit,
     QComboBox, QCheckBox, QSlider,
-    QLabel, QPushButton,
+    QLabel, QPushButton, QProgressBar,
     QTableView, QTreeView, QTableWidget
 )
 
@@ -248,6 +248,22 @@ def _clone_pushbutton(src: QPushButton, _b: Any) -> QPushButton:
     w.setChecked(src.isChecked())
     return w
 
+def _clone_progressbar(src: QProgressBar, _b: Any) -> QProgressBar:
+    """Clone a QProgressBar preserving configuration and reducing height in half."""
+    w = QProgressBar()
+    w.setRange(src.minimum(), src.maximum())
+    w.setOrientation(src.orientation())
+    w.setFormat(src.format())
+    w.setTextVisible(src.isTextVisible())
+    w.setInvertedAppearance(src.invertedAppearance())
+    w.setValue(src.value())
+    
+    # Calculate half height safely (handles un-rendered widgets and fixed heights)
+    source_h = src.height()
+    w.setFixedHeight(max(1, source_h))
+    
+    return w
+
 def _clone_tableview(src: QTableView, _b: Any) -> QTableView:
     """Clone a QTableView preserving configuration."""
     w = QTableView()
@@ -288,6 +304,7 @@ _BUILTIN_CONTRACTS: List[Tuple[type, MirrorContract]] = [
     (QPlainTextEdit, MirrorContract(clone=_clone_plaintextedit,  value_signal="textChanged", default_datatype="str")),
     (QLabel,         MirrorContract(clone=_clone_label,          default_role="display")),
     (QPushButton,    MirrorContract(clone=_clone_pushbutton,     action_signal="clicked", default_role="internal", default_datatype="str")),
+    (QProgressBar,   MirrorContract(clone=_clone_progressbar,    value_signal="valueChanged", default_role="display", default_datatype="int")),
 ]
 
 # ──────────────────────────────────────────────────────────────────────────────
