@@ -619,7 +619,7 @@ class BaseControlNode(Node, NodeDataFlow):
 
     def _post_init_eval(self) -> None:
         if not self._is_scene_valid():
-            return
+            return       
         if not self._manual_mode:
             self.set_dirty("init")
 

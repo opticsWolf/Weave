@@ -35,17 +35,22 @@ def main():
     view = CanvasView(scene)
 
     minimap = CanvasMinimap(view, parent=view)
-    minimap.set_config(width=220, height=160)
+    #minimap.set_config(width=220, height=160)
     minimap.show()
 
     # ── Main window ──────────────────────────────────────────────────
     win = QMainWindow()
     win.setWindowTitle("Weave — Dock Adapter Demo")
 
+    win.setDockOptions(
+        QMainWindow.AllowNestedDocks | 
+        QMainWindow.AllowTabbedDocks | 
+        QMainWindow.AnimatedDocks
+    )
+
     # Pattern 2: zero-size hidden placeholder as central widget.
-    _placeholder = QWidget()
-    _placeholder.setFixedSize(0, 0)
-    win.setCentralWidget(_placeholder)
+    #_placeholder = QWidget()
+    #_placeholder.setFixedSize(0, 0)
 
     # ── Canvas dock — main view ──────────────────────────────────────
     canvas_dock = QDockWidget("Canvas", win)
@@ -55,10 +60,12 @@ def main():
         | QDockWidget.DockWidgetFeature.DockWidgetFloatable
     )
     canvas_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-    win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, canvas_dock)
+    #win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, canvas_dock)
+    win.setCentralWidget(canvas_dock)
 
     # ── Logger dock — bottom ─────────────────────────────────────────
     log_dock = QDockWidget("Log", win)
+    log_dock.setMinimumHeight(0)
     log_dock.setWidget(LogPane())
     log_dock.setFeatures(
         QDockWidget.DockWidgetFeature.DockWidgetMovable
@@ -68,7 +75,7 @@ def main():
         Qt.DockWidgetArea.TopDockWidgetArea
         | Qt.DockWidgetArea.BottomDockWidgetArea
     )
-    win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, log_dock)
+    win.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
 
     win.resize(1400, 900)
 
