@@ -81,12 +81,13 @@ class NumpyTableWidget(CompositeValueWidget):
     """
     
     # Declare MirrorContract for zero-copy sync (V6 Rule 15)
+    # The clone lambda now passes the primary widget's model to the mirror
     __mirror__ = MirrorContract(
-        clone=lambda src, _b: NumpyTableWidget(), 
+        clone=lambda src, _b: NumpyTableWidget(model=src.model), 
         shared_model=True
     )
     
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget] = None, model: Optional[NumpyTableModel] = None) -> None:
         super().__init__(parent)
         
         layout = QVBoxLayout(self)
@@ -94,7 +95,9 @@ class NumpyTableWidget(CompositeValueWidget):
         layout.setSpacing(0)
 
         self.table_view = QTableView()
-        self.model = NumpyTableModel()
+        
+        # Use the injected model if it exists, otherwise create a new one
+        self.model = model if model is not None else NumpyTableModel()
         self.table_view.setModel(self.model)
         
         # UI Optimizations for better spreadsheet UX

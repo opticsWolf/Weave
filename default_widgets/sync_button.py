@@ -19,6 +19,7 @@ from weave.panel.mirror_contracts import MirrorContract
 
 _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 
+
 class SyncButton(QPushButton):
     """
     A QPushButton that mirrors its label, tooltip, icon, and enabled state.
@@ -28,6 +29,8 @@ class SyncButton(QPushButton):
       based on the label text.
     - Theme Awareness: Neutral actions follow the StyleManager's label_color.
     - Mirroring: Implements MirrorContract for two-way state synchronization.
+    - Display Toggles: Allows selectively disabling the text label or the icon visually
+      while maintaining underlying semantic functionality.
     """
 
     # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
@@ -97,8 +100,18 @@ class SyncButton(QPushButton):
     icon_changed    = Signal()
     enabled_changed = Signal(bool)
 
-    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button", initial_icon: Optional[str] = None) -> None:
-        super().__init__(initial_text, parent)
+    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button", 
+                 initial_icon: Optional[str] = None, show_label: bool = True, 
+                 show_icon: bool = True) -> None:
+        super().__init__(parent)
+        
+        self._show_label = show_label
+        self._show_icon = show_icon
+        self._label_text = initial_text
+        
+        if self._show_label:
+            self.setText(initial_text)
+
         self._sm = StyleManager.instance()
         self._sm.register(self, StyleCategory.NODE)
 
@@ -125,10 +138,24 @@ class SyncButton(QPushButton):
         if event.type() == QEvent.Type.EnabledChange:
             self.enabled_changed.emit(self.isEnabled())
 
+    def set_show_label(self, show: bool) -> None:
+        """Dynamically toggle the text label visibility."""
+        if self._show_label != show:
+            self._show_label = show
+            self.setText(self._label_text if show else "")
+
+    def set_show_icon(self, show: bool) -> None:
+        """Dynamically toggle the icon visibility."""
+        if self._show_icon != show:
+            self._show_icon = show
+            self._apply_icon()
+
     def set_label(self, text: Any) -> None:
         new = "" if text is None else str(text)
-        if self.text() != new:
-            self.setText(new)
+        if self._label_text != new:
+            self._label_text = new
+            self.setText(new if self._show_label else "")
+            
             # Auto-update icon and color if label is in semantic map
             if new in self.SEMANTIC_MAP:
                 icon_name, _ = self.SEMANTIC_MAP[new]
@@ -138,7 +165,7 @@ class SyncButton(QPushButton):
             self.label_changed.emit(new)
 
     def label(self) -> str: 
-        return self.text()
+        return self._label_text
 
     def set_tooltip(self, text: Any) -> None:
         new = "" if text is None else str(text)
@@ -177,14 +204,14 @@ class SyncButton(QPushButton):
         self._apply_icon()
 
     def _apply_icon(self) -> None:
-        if self._icons is None or not self._icon_name: 
+        if self._icons is None or not self._icon_name or not self._show_icon: 
             self.setIcon(QIcon())
             self.icon_changed.emit()
             return
 
         # Determine if we should use an explicit semantic color or theme color
         explicit_color = None
-        current_text = self.text()
+        current_text = self._label_text
         
         if current_text in self.SEMANTIC_MAP:
             mapped_icon, mapped_color = self.SEMANTIC_MAP[current_text]
@@ -205,8 +232,13 @@ class SyncButton(QPushButton):
 
     # ── Single Source of Truth Contract ──
     __mirror__ = MirrorContract(
-        clone              = lambda src, _b: type(src)(initial_text=src.text(), initial_icon=src.icon_name()),
-        read_value         = lambda w: w.text(),
+        clone              = lambda src, _b: type(src)(
+            initial_text=src.label(), 
+            initial_icon=src.icon_name(),
+            show_label=src._show_label,
+            show_icon=src._show_icon
+        ),
+        read_value         = lambda w: w.label(),
         write_value        = lambda w, v: w.set_label(v),
         value_signal       = "label_changed",
         action_signal      = "clicked",

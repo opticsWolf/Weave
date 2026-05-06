@@ -22,10 +22,11 @@ from typing import Any, List, Literal, Optional
 
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLineEdit, QPushButton, QWidget,
+    QFileDialog, QHBoxLayout, QLineEdit, QWidget,
 )
 
 from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.default_widgets.sync_button import SyncButton
 from weave.panel.mirror_contracts import MirrorContract
 
 
@@ -59,7 +60,28 @@ class PathPickerWidget(CompositeValueWidget):
         layout.setSpacing(4)
 
         self.line_edit = QLineEdit()
-        self.btn_browse = QPushButton("...")
+        
+        # Map modes to semantic SyncButton labels and distinct tooltips
+        mode_action_map = {
+            "file": "Import",         # Triggers "folder-open" icon
+            "folder": "Open",       # Triggers "folder-open" icon
+            "save_file": "Save",    # Triggers "device-floppy" icon (Green)
+            "new_folder": "Open"    # Triggers "folder-open" icon
+        }
+        
+        mode_tooltip_map = {
+            "file": "Select File...",
+            "folder": "Select Folder...",
+            "save_file": "Save File As...",
+            "new_folder": "Create New Folder..."
+        }
+
+        action_label = mode_action_map.get(self._mode, "Open")
+        tooltip_text = mode_tooltip_map.get(self._mode, "Browse...")
+
+        # Initialize SyncButton using the mapped action but hiding the label
+        self.btn_browse = SyncButton(initial_text=action_label, show_label=False)
+        self.btn_browse.set_tooltip(tooltip_text)
         self.btn_browse.setFixedWidth(30)
 
         layout.addWidget(self.line_edit)
