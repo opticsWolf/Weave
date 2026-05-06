@@ -196,54 +196,56 @@ _CODESYNTAX_DARK_DEFAULTS: Dict[str, Any] = {
 # defaults above. The "midnight" entry is a saturated dark variant.
 _CODESYNTAX_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "light": {
-        # Surface
         "bg_color":                [253, 253, 253, 255],
         "fg_color":                [40, 42, 54, 255],
         "selection_bg_color":      [180, 215, 250, 200],
         "selection_fg_color":      [20, 22, 30, 255],
         "current_line_color":      [0, 0, 0, 14],
         "gutter_bg_color":         [244, 246, 248, 255],
-        "gutter_fg_color":         [150, 155, 165, 255],
-        "gutter_active_fg_color":  [30, 35, 45, 255],
-        "gutter_separator_color":  [220, 225, 230, 255],
-        "caret_color":             [40, 42, 54, 255],
-        "match_bracket_bg_color":  [120, 170, 230, 80],
-
-        # Tokens
         "keyword_color":       [120, 30, 180, 255],
         "builtin_color":       [0, 110, 130, 255],
-        "type_color":          [0, 110, 130, 255],
-        "constant_color":      [180, 70, 0, 255],
-        "self_color":          [180, 60, 60, 255],
-        "class_color":         [165, 110, 0, 255],
         "function_color":      [40, 80, 180, 255],
-        "function_call_color": [40, 80, 180, 255],
-        "decorator_color":     [165, 110, 0, 255],
         "string_color":        [10, 130, 30, 255],
-        "docstring_color":     [50, 130, 60, 255],
-        "number_color":        [180, 70, 0, 255],
         "comment_color":       [130, 135, 145, 255],
-        "operator_color":      [80, 85, 95, 255],
-        "punctuation_color":   [80, 85, 95, 255],
-
-        # Diff
-        "diff_added_bg":      [200, 240, 200, 200],
-        "diff_added_fg":      [20, 90, 20, 255],
-        "diff_removed_bg":    [250, 200, 200, 200],
-        "diff_removed_fg":    [120, 30, 30, 255],
-        "diff_header_bg":     [220, 230, 245, 220],
-        "diff_header_fg":     [40, 70, 130, 255],
-        "diff_meta_color":    [110, 115, 130, 255],
-        "diff_context_color": [100, 105, 115, 255],
     },
     "midnight": {
         "bg_color":           [12, 14, 22,  255],
         "gutter_bg_color":    [10, 12, 18,  255],
-        "current_line_color": [255, 255, 255, 18],
         "keyword_color":      [200, 130, 220, 255],
         "function_color":     [110, 190, 255, 255],
         "string_color":       [160, 220, 130, 255],
     },
+    "warm": {
+        # ── Surface ──────────────────────────────────────────────────────
+        "bg_color":                [38, 34, 30, 255],    # Deep Espresso
+        "fg_color":                [230, 220, 200, 255],   # Soft Parchment
+        "selection_bg_color":      [95, 65, 50, 160],    # Dusty Clay
+        "selection_fg_color":      [255, 245, 230, 255],
+        "current_line_color":      [255, 255, 255, 12],
+        "gutter_bg_color":         [32, 28, 25, 255],
+        "gutter_fg_color":         [115, 105, 95, 255],
+        "gutter_active_fg_color":  [240, 180, 100, 255],
+        "gutter_separator_color":  [55, 50, 45, 255],
+        "caret_color":             [255, 210, 100, 255],
+        "match_bracket_bg_color":  [180, 120, 80, 90],
+
+        # ── Tokens ───────────────────────────────────────────────────────
+        "keyword_color":       [240, 140, 70, 255],    # Burnt Orange
+        "builtin_color":       [210, 170, 100, 255],   # Muted Gold
+        "type_color":          [180, 160, 120, 255],
+        "constant_color":      [215, 130, 100, 255],   # Terracotta
+        "self_color":          [220, 110, 90, 255],    # Rust
+        "class_color":         [235, 190, 100, 255],   # Honey
+        "function_color":      [230, 180, 90, 255],    # Amber
+        "function_call_color": [245, 200, 120, 255],
+        "decorator_color":     [200, 160, 100, 255],
+        "string_color":        [160, 175, 100, 255],   # Sage/Moss
+        "docstring_color":     [135, 150, 90, 255],
+        "number_color":        [210, 130, 150, 255],   # Dusty Rose
+        "comment_color":       [125, 115, 105, 255],   # Smoke
+        "operator_color":      [185, 175, 160, 255],
+        "punctuation_color":   [165, 155, 140, 255],
+    }
 }
 
 
