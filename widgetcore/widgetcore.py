@@ -443,6 +443,10 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             label_widget = layout.labelForField(w)
             if label_widget:
                 label_widget.setVisible(visible)
+                
+        # Emit explicitly to handle the case where the parent is hidden 
+        # (e.g., node minimized) and Qt suppresses the Show/Hide event.
+        self.widget_visibility_changed.emit(port_name, visible)
 
     # ══════════════════════════════════════════════════════════════════
     # Policy-driven eval dispatch (auto-connected in __init__)
@@ -620,8 +624,14 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         if et == QEvent.Type.Show or et == QEvent.Type.Hide:
             port_name = self._widget_to_port.get(id(obj))
             if port_name is not None:
+                # Ignore parent-propagated visibility changes (e.g., node minimize).
+                # isVisibleTo() returns True if the widget explicitly wants to be 
+                # visible, regardless of whether its parent is currently hidden.
+                parent = obj.parentWidget()
+                is_explicitly_visible = obj.isVisibleTo(parent) if parent else obj.isVisible()
+                
                 self.widget_visibility_changed.emit(
-                    port_name, et == QEvent.Type.Show,
+                    port_name, is_explicitly_visible
                 )
         elif et == QEvent.Type.EnabledChange:
             port_name = self._widget_to_port.get(id(obj))
