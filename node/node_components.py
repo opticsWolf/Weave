@@ -487,7 +487,10 @@ class NodeProxyWidget(QGraphicsProxyWidget):
         super().__init__(host)
         self._host = host
         self._popup_children: int = 0
-        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
+        
+        # PERFORMANCE FIX: Removed ItemSendsGeometryChanges
+        # It is absolutely not required for ItemChildAddedChange events, and it 
+        # causes brutal layout-invalidation lag during PyQtGraph pan/zoom cycles.
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemChildAddedChange:
@@ -559,9 +562,19 @@ class NodeWidgetHost(QGraphicsItem):
             widget_h:   Available height for the widget.
             body_width: Full width of the body.
         """
+        new_rect = QRectF(10, widget_y, max(0, body_width - 20), max(0, widget_h))
+        
+        # CRITICAL PERFORMANCE FIX:
+        # Prevents an infinite layout-invalidation loop. PyQtGraph axes continuously 
+        # push QEvent.LayoutRequests during mouse drag. If we unconditionally call
+        # prepareGeometryChange() here, we destroy the Qt rendering pipeline.
+        if self._rect == new_rect:
+            return
+
         if self.scene():
             self.prepareGeometryChange()
-        self._rect = QRectF(10, widget_y, max(0, body_width - 20), max(0, widget_h))
+            
+        self._rect = new_rect
         self._proxy.setPos(10, widget_y)
         self._proxy.resize(max(0, body_width - 20), max(0, widget_h))
 
@@ -655,8 +668,14 @@ class NodeBody(QGraphicsItem):
             input_rect (QRectF): Input area rectangle
             output_rect (QRectF): Output area rectangle
         """
+        # CRITICAL PERFORMANCE FIX: Prevent unconditional scene invalidation
+        if (self._width == width and self._height == height and 
+            self._input_area_rect == input_rect and self._output_area_rect == output_rect):
+            return
+
         if self.scene():
             self.prepareGeometryChange()
+            
         self._width = width
         self._height = height
         self._input_area_rect = input_rect
