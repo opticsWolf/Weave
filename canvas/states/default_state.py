@@ -52,6 +52,20 @@ from weave.node.node_port import NodePort
 from weave.node.node_trace import DragTrace, NodeTrace
 from weave.canvas.undo_commands import get_node_uid
 
+# ==============================================================================
+# MODULE-LEVEL CONSTANTS (Hot-Path Optimizations)
+# ==============================================================================
+_SHORTCUTS = (
+    (Qt.Key.Key_Delete, False, False, False, "cmd_delete_selected"),
+    (Qt.Key.Key_Backspace, False, False, False, "cmd_disconnect_selected"),
+    (Qt.Key.Key_D, True, False, False, "cmd_duplicate_selected"),
+    (Qt.Key.Key_A, True, False, False, "cmd_select_all"),
+    (Qt.Key.Key_S, True, True, False, "cmd_save_as"),
+    (Qt.Key.Key_S, True, False, False, "cmd_save"),
+    (Qt.Key.Key_N, True, False, False, "cmd_new"),
+    (Qt.Key.Key_O, True, False, False, "cmd_open"),
+    (Qt.Key.Key_C, True, True, False, "cmd_clear_canvas"),
+)
 
 # ============================================================================
 # INTERACTION HANDLERS  (Review §3 — Chain of Responsibility)
@@ -749,14 +763,12 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         ctrl = bool(mod & Qt.KeyboardModifier.ControlModifier)
         shift = bool(mod & Qt.KeyboardModifier.ShiftModifier)
         alt = bool(mod & Qt.KeyboardModifier.AltModifier)
-
+    
         # ── Undo / Redo: always fire, regardless of widget focus ──────
-        # Must come before the focus guard so that Ctrl+Z / Ctrl+Shift+Z
-        # work even when a proxy widget or editable text item has focus.
         if ctrl and not alt and key == Qt.Key.Key_Z:
             self._cmd("cmd_redo" if shift else "cmd_undo")
             return True
-
+    
         # ── Focus guard: yield all other keys to embedded widgets ─────
         if self._suppressed_movable_node is not None:
             return False
@@ -766,30 +778,18 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         if isinstance(focus, QGraphicsTextItem):
             if focus.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable:
                 return False
-
-        # Shortcuts — compound modifiers checked first to avoid shadowing
-        _SHORTCUTS: list[tuple] = [
-            (Qt.Key.Key_Delete, False, False, False, "cmd_delete_selected"),
-            (Qt.Key.Key_Backspace, False, False, False, "cmd_disconnect_selected"),
-            (Qt.Key.Key_D, True, False, False, "cmd_duplicate_selected"),
-            (Qt.Key.Key_A, True, False, False, "cmd_select_all"),
-            (Qt.Key.Key_S, True, True, False, "cmd_save_as"),
-            (Qt.Key.Key_S, True, False, False, "cmd_save"),
-            (Qt.Key.Key_N, True, False, False, "cmd_new"),
-            (Qt.Key.Key_O, True, False, False, "cmd_open"),
-            (Qt.Key.Key_C, True, True, False, "cmd_clear_canvas"),
-        ]
-
+    
+        # ── Shortcut dispatch (uses module-level constant) ────────────
         for sc_key, sc_ctrl, sc_shift, sc_alt, cmd_name in _SHORTCUTS:
             if key == sc_key and ctrl == sc_ctrl and shift == sc_shift and alt == sc_alt:
                 self._cmd(cmd_name)
                 return True
-
+    
         # Recent files: Alt+1 … Alt+9
         if alt and Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
             self._cmd("cmd_open_recent_by_index", key - Qt.Key.Key_1)
             return True
-
+    
         return False
 
     # ==================================================================
