@@ -176,6 +176,9 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # 5. Initial Layout & Colors
         self._update_colors(is_selected=False)
 
+        # Proxy cache flush guard (prevents double-execution during restore/duplicate)
+        self._proxy_flush_done = False
+        
         # Deferred refinement
         QTimer.singleShot(25, self._sync_to_widget_size)
 
@@ -329,9 +332,6 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         Args:
             state (dict): State dictionary containing node configuration
         """
-        was_visible = self.isVisible()
-        self.setVisible(False)
-
         # 1. Restore Identity First - CRITICAL STEP
         if "id" in state:
             self.unique_id = state["id"]
@@ -483,7 +483,11 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         if hasattr(self, 'body'):
             self.body.update()
 
-        self.setVisible(was_visible)
+        # Use targeted proxy flush without dropping the node from hit-testing
+        if hasattr(self, 'widget_host') and self.widget_host:
+            QTimer.singleShot(0, self._flush_proxy_cache)
+        else:
+            self.update()
 
     # ==================================================================
     # INTERACTION

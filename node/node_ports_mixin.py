@@ -442,14 +442,6 @@ class NodePortsMixin:
 
         self._sync_to_widget_size()
 
-    def _sync_to_widget_size(self):
-        """Force geometry recalc based on body contents."""
-        if self.scene():
-            self.prepareGeometryChange()
-        self.auto_resize()
-        self.update_geometry()
-        self.update()
-
     # ------------------------------------------------------------------
     # Execution State
     # ------------------------------------------------------------------

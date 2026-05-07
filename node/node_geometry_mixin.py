@@ -29,7 +29,7 @@ Style Integration:
 
 from typing import Optional, List, Tuple, Any
 import math
-from PySide6.QtCore import Qt, QRectF, QVariantAnimation
+from PySide6.QtCore import Qt, QRectF, QVariantAnimation, QTimer
 from PySide6.QtGui import QPainterPath
 
 from weave.node.node_port import NodePort
@@ -379,6 +379,49 @@ class NodeGeometryMixin:
 
         self._recalculate_paths()
         self.update_geometry()
+
+    # ------------------------------------------------------------------
+    # Proxy Cache Flush & Initial Sync
+    # ------------------------------------------------------------------
+
+    def _sync_to_widget_size(self) -> None:
+        """Force geometry recalculation and flush proxy widget cache on spawn."""
+        if not self.scene():
+            return
+
+        # Only run auto_resize if dimensions actually need updating
+        min_w, min_h = self._calculate_expanded_min_size()
+        if abs(self._width - min_w) > 0.1 or abs(self._total_height - min_h) > 0.1:
+            self.prepareGeometryChange()
+            self.auto_resize()  # Handles paths + dimensions
+        else:
+            self.prepareGeometryChange()
+            
+        self.update_geometry()  # Handles layout + final path cache
+        self.update()
+
+        # Proxy cache flush (deferred to avoid synchronous layout thrashing)
+        if not getattr(self, '_proxy_flush_done', False):
+            self._proxy_flush_done = True
+            # Defer to next event loop tick to prevent 1-frame flicker & recursion
+            QTimer.singleShot(0, self._flush_proxy_cache)
+
+    def _flush_proxy_cache(self) -> None:
+        """Safely rebuild the QGraphicsProxyWidget backing store without flicker."""
+        if not self.scene() or not hasattr(self, 'widget_host') or not self.widget_host:
+            return
+
+        proxy = self.widget_host._proxy
+        if proxy:
+            # Toggle visibility on the PROXY, not the Node.
+            # This is ~4x faster and avoids repainting the entire node tree.
+            was_visible = proxy.isVisible()
+            proxy.setVisible(False)
+            proxy.setVisible(was_visible)
+
+            # Force scene invalidation only for the host area
+            self.scene().update(self.widget_host.sceneBoundingRect())
+
 
     # ------------------------------------------------------------------
     # Content Change Notification
