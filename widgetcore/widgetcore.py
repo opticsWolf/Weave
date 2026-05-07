@@ -2,37 +2,32 @@
 """
 Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
+
 Copyright (c) 2026 opticsWolf
+
 SPDX-License-Identifier: Apache-2.0
 
 WidgetCore — central UI state manager for Weave nodes.
-======================================================
-
 Strict three-layer model:
-* **Widget I/O semantics** live on the widget class via
-  :class:`MirrorContract` (resolved by ``widgetcore_adapter``).
-* **Per-binding integration** is governed by :class:`BindingPolicy`
-  passed at ``register_widget`` time.  Defaults are role-derived.
-* **Node integration** flows through ``set_node`` plus the standard
-  ``on_ui_change`` / ``set_dirty`` / fence machinery on
-  :class:`BaseControlNode`.
-
-Eval-trigger dispatch is centralised here — nodes do **not** connect
-to ``value_changed`` / ``port_value_written`` themselves.  Per-binding
+Widget I/O semantics live on the widget class via
+:class:`MirrorContract` (resolved by `widgetcore_adapter`).
+Per-binding integration is governed by :class:`BindingPolicy`
+passed at `register_widget` time.  Defaults are role-derived.
+Node integration flows through `set_node` plus the standard
+`on_ui_change` / `set_dirty` / fence machinery on
+:class:`BaseControlNode`.
+Eval-trigger dispatch is centralised here — nodes do not connect
+to `value_changed` / `port_value_written` themselves.  Per-binding
 debounce timers are owned by WidgetCore.
 """
 from __future__ import annotations
-
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
-
-from PySide6.QtCore import Qt, Signal, QObject, QEvent, QTimer
+from PySide6.QtCore import Qt, Signal, QObject, QEvent, QTimer, QSize
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
-
 from weave.logger import get_logger
 from weave.stylemanager import StyleManager, StyleCategory
 from weave.panel.mirror_contracts import resolve_mirror_contract
-
 from .widgetcore_port_models import PortRole, WidgetBinding, PortDefinition
 from .binding_policy import BindingPolicy, DEFAULT, TRANSIENT, ACTION
 from .widgetcore_adapter import (
@@ -47,7 +42,6 @@ if TYPE_CHECKING:
     from weave.panel.mirror_contracts import MirrorContract
 
 log = get_logger("WidgetCore")
-
 __all__ = ["WidgetCore"]
 
 # Roles whose persisted value is recomputed on load — never restored from disk.
@@ -59,16 +53,15 @@ def _default_policy_for_role(
     contract: Optional["MirrorContract"] = None,
 ) -> BindingPolicy:
     """Resolve the default :class:`BindingPolicy` for a port role.
-
     Resolution order:
 
     1. If the widget's resolved :class:`MirrorContract` declares an
-       ``action_signal``, return :data:`ACTION` regardless of role.
+       action_signal, return :data:`ACTION` regardless of role.
        Buttons and other action widgets must never propagate label
        changes as graph edits — doing so cancels in-flight workers
        on :class:`ThreadedManualNode` and creates feedback storms.
-    2. ``DISPLAY`` role → :data:`TRANSIENT`.
-    3. Everything else (including ``INTERNAL``) → :data:`DEFAULT`.
+    2. DISPLAY role → :data:`TRANSIENT`.
+    3. Everything else (including INTERNAL) → :data:`DEFAULT`.
     """
     if contract is not None and getattr(contract, "action_signal", None):
         return ACTION
@@ -79,7 +72,7 @@ def _default_policy_for_role(
 
 class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
     """Central widget container placed inside a node's body.
-
+    
     Signals
     -------
     value_changed(str)
@@ -127,7 +120,6 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             layout.setContentsMargins(4, 4, 4, 4)
             layout.setSpacing(4)
         self.setLayout(layout)
-
         self.setAutoFillBackground(False)
 
         # StyleManager subscription
@@ -142,6 +134,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         self._layout_notify_enabled: bool = False
         self._content_change_pending: bool = False
         self._content_notify_depth: int = 0  # Safe nesting for suppress/resume
+        self._last_size_hint: Optional[QSize] = None  # 🔥 NEW: Size-hint firewall cache
 
         # Declarative UI rules
         self._visibility_bindings: Dict[str, Dict[Any, List[str]]] = {}
@@ -166,7 +159,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             self._suppress_depth -= 1
 
     # ══════════════════════════════════════════════════════════════════
-    # Widget Registration & Lifecycle
+    # Widget  Registration  & Lifecycle
     # ══════════════════════════════════════════════════════════════════
 
     def register_widget(
@@ -307,11 +300,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         if not binding:
             log.debug(f"apply_port_value: '{port_name}' not bound — skipped")
             return False
-    
+
         node = self.node
         if node is not None and hasattr(node, '_increment_eval_fence'):
             node._increment_eval_fence()
-    
+
         was_blocked = binding.widget.signalsBlocked()
         try:
             self._suppress_depth += 1
@@ -324,11 +317,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         finally:
             binding.widget.blockSignals(was_blocked)
             self._suppress_depth -= 1
-    
+
         proxy = self._find_proxy()
         if proxy is not None:
             proxy.update()
-    
+
         def _emit():
             try:
                 if user_edit:
@@ -338,7 +331,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             finally:
                 if node is not None and hasattr(node, '_decrement_eval_fence'):
                     node._decrement_eval_fence()
-    
+
         QTimer.singleShot(0, _emit)
         return True
 
@@ -443,7 +436,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             label_widget = layout.labelForField(w)
             if label_widget:
                 label_widget.setVisible(visible)
-                
+                 
         # Emit explicitly to handle the case where the parent is hidden 
         # (e.g., node minimized) and Qt suppresses the Show/Hide event.
         self.widget_visibility_changed.emit(port_name, visible)
@@ -516,7 +509,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             binding.widget.setEnabled(enabled)
 
     # ══════════════════════════════════════════════════════════════════
-    # Serialisation — honors per-binding persistence policy
+    # Serialisation — honours per-binding persistence policy
     # ══════════════════════════════════════════════════════════════════
 
     def get_state(self) -> Dict[str, Any]:
@@ -584,10 +577,15 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             and self._layout_notify_enabled
             and not self._content_change_pending
         ):
-            node = self._node_ref
-            if node is not None and hasattr(node, "notify_content_changed"):
-                self._content_change_pending = True
-                QTimer.singleShot(0, self._flush_content_change)
+            # Firewall: Only propagate layout requests if the required 
+            # size actually changed. Blocks PyQtGraph pan jitter.
+            current_hint = self.minimumSizeHint()
+            if self._last_size_hint != current_hint:
+                self._last_size_hint = current_hint
+                node = self._node_ref
+                if node is not None and hasattr(node, "notify_content_changed"):
+                    self._content_change_pending = True
+                    QTimer.singleShot(0, self._flush_content_change)
         return super().event(ev)
 
     def _flush_content_change(self) -> None:
