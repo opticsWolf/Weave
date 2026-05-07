@@ -14,6 +14,7 @@ Handles:
 - Grid snapping
 - Z-ordering (depth management)
 """
+import itertools
 from typing import List
 from PySide6.QtCore import QRectF, QPointF, QTimer
 from PySide6.QtWidgets import QGraphicsScene, QGraphicsItem, QApplication
@@ -136,9 +137,11 @@ class CanvasOrchestrator:
         if hasattr(node, '_update_all_connected_traces'):
             node._update_all_connected_traces()
         else:
-            # Fallback for lightweight/custom items
-            ports = getattr(node, 'inputs', []) + getattr(node, 'outputs', [])
-            for port in ports:
+            # Fallback for lightweight/custom items utilizing generators to avoid allocation overhead
+            inputs = getattr(node, 'inputs', ())
+            outputs = getattr(node, 'outputs', ())
+            
+            for port in itertools.chain(inputs, outputs):
                 for trace in getattr(port, 'connected_traces', []):
                     if hasattr(trace, 'update_path'):
                         trace.update_path()
@@ -152,6 +155,23 @@ class CanvasOrchestrator:
         if item.zValue() < self._current_max_z:
             self._current_max_z += 1
             item.setZValue(self._current_max_z)
+
+    def bring_items_to_front(self, items: List[QGraphicsItem]) -> None:
+        """
+        Batch lift multiple items to the top of the visual stack.
+        Sorts items by their current Z value first to maintain relative order 
+        and updates the global depth counter efficiently.
+        """
+        if not items:
+            return
+            
+        # Maintain relative stacking order among the moved items
+        sorted_items = sorted(items, key=lambda i: i.zValue())
+        
+        for item in sorted_items:
+            if item.zValue() < self._current_max_z:
+                self._current_max_z += 1
+                item.setZValue(self._current_max_z)
 
     def send_to_back(self, item: QGraphicsItem, depth: int = 0) -> None:
         """Drop item to specific background depth."""

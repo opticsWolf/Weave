@@ -7,7 +7,7 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: Apache-2.0
 """
 
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget
 )
@@ -72,6 +72,9 @@ class CanvasView(QGraphicsView):
         # more efficient than FullViewportUpdate, avoids the under-invalidation
         # issues of MinimalViewportUpdate with overlapping items and glows.
         self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
+        
+        #self.setViewportUpdateMode(self.ViewportUpdateMode.FullViewportUpdate)
+
 
     # ==========================================================================
     # Initialization
@@ -82,15 +85,10 @@ class CanvasView(QGraphicsView):
         self.set_config(**self._get_canvas_config())
         
         # Update background color to match theme
-        bg_color = self._style_manager.get(StyleCategory.CANVAS, 'bg_color')
-        if isinstance(bg_color, QColor):
-            self._apply_bg_color(bg_color)
-        elif isinstance(bg_color, (list, tuple)) and len(bg_color) >= 3:
-            r, g, b = int(bg_color[0]), int(bg_color[1]), int(bg_color[2])
-            a = int(bg_color[3]) if len(bg_color) > 3 else 255
-            self._apply_bg_color(QColor(r, g, b, a))
-        elif isinstance(bg_color, str):
-            self._apply_bg_color(QColor(bg_color))
+        bg_color_val = self._style_manager.get(StyleCategory.CANVAS, 'bg_color')
+        parsed_color = self._parse_color(bg_color_val)
+        if parsed_color:
+            self._apply_bg_color(parsed_color)
 
     def _get_canvas_config(self) -> Dict[str, Any]:
         """Fetch zoom and scrollbar configuration from StyleManager."""
@@ -106,6 +104,22 @@ class CanvasView(QGraphicsView):
         palette = self.palette()
         palette.setColor(self.backgroundRole(), color)
         self.setPalette(palette)
+
+    def _parse_color(self, color_val: Any) -> Optional[QColor]:
+        """Safely parse a color from QColor, list, tuple, or string to prevent C++ crashes."""
+        try:
+            if isinstance(color_val, QColor):
+                return color_val
+            if isinstance(color_val, (list, tuple)) and len(color_val) >= 3:
+                r, g, b = int(color_val[0]), int(color_val[1]), int(color_val[2])
+                a = int(color_val[3]) if len(color_val) > 3 else 255
+                return QColor(r, g, b, a)
+            if isinstance(color_val, str):
+                return QColor(color_val)
+        except (ValueError, TypeError) as e:
+            from weave.logger import get_logger
+            get_logger("CanvasView").warning(f"Failed to parse view bg_color '{color_val}': {e}")
+        return None
 
     # ==========================================================================
     # Configuration API
@@ -147,11 +161,6 @@ class CanvasView(QGraphicsView):
         the window manager has settled the viewport to its final pixel
         geometry.  The grid drawn with those transient dimensions gets cached
         and every subsequent partial repaint mismatches against it.
-        
-        A single deferred apply_theme() after the show event is exactly what
-        the manual menu click does, and we know that fixes it permanently.
-        The singleShot(0) ensures all pending layout/resize events from the
-        show() chain have been processed first.
         """
         super().showEvent(event)
         if not self._initial_theme_applied:
@@ -159,13 +168,7 @@ class CanvasView(QGraphicsView):
             QTimer.singleShot(0, self._reapply_theme)
 
     def _reapply_theme(self) -> None:
-        """Reapply the current theme + workspace prefs now that geometry is settled.
-
-        Uses ``apply_theme_and_prefs`` so that the user's persisted
-        grid type, trace style, and snapping override the theme defaults
-        — matching exactly what ``_boot()`` established before the
-        view's geometry was ready.
-        """
+        """Reapply the current theme + workspace prefs now that geometry is settled."""
         self._style_manager.apply_theme_and_prefs(
             self._style_manager.current_theme
         )
@@ -226,7 +229,8 @@ class CanvasView(QGraphicsView):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         """Ctrl+Right-DoubleClick: focus item or fit content."""
-        if (event.modifiers() == Qt.KeyboardModifier.ControlModifier and 
+        # Use bitwise AND to allow functionality even with CapsLock/NumLock enabled
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier and 
             event.button() == Qt.MouseButton.RightButton):
             
             item = self.itemAt(event.position().toPoint())
@@ -343,23 +347,9 @@ class CanvasView(QGraphicsView):
 
         # Background color → update view palette
         if 'bg_color' in changes:
-            bg = changes['bg_color']
-
-            # Bulletproof C++ color casting to prevent crashes from
-            # malformed lists or float values in the theme config.
-            try:
-                if isinstance(bg, QColor):
-                    self._apply_bg_color(bg)
-                elif isinstance(bg, (list, tuple)) and len(bg) >= 3:
-                    r, g, b = int(bg[0]), int(bg[1]), int(bg[2])
-                    a = int(bg[3]) if len(bg) > 3 else 255
-                    self._apply_bg_color(QColor(r, g, b, a))
-                elif isinstance(bg, str):
-                    self._apply_bg_color(QColor(bg))
-            except Exception as e:
-                from weave.logger import get_logger
-                get_logger("CanvasView").warning(
-                    f"Failed to parse view bg_color '{bg}': {e}")
+            parsed_color = self._parse_color(changes['bg_color'])
+            if parsed_color:
+                self._apply_bg_color(parsed_color)
 
         # Zoom/scrollbar config → update config dict
         zoom_keys = {'zoom_min', 'zoom_max', 'zoom_factor', 'scrollbar_policy'}
@@ -371,12 +361,7 @@ class CanvasView(QGraphicsView):
     # ==========================================================================
 
     def closeEvent(self, event) -> None:
-        """Persist workspace preferences and unregister from StyleManager.
-
-        The view is typically the last widget destroyed, so this is the
-        safest place to flush preferences to QSettings and sever the
-        StyleManager subscription.
-        """
+        """Persist workspace preferences and unregister from StyleManager."""
         self._style_manager.unregister(self, StyleCategory.CANVAS)
         self._style_manager.persist_all()
         super().closeEvent(event)
