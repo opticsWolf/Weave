@@ -76,12 +76,17 @@ class _PoolManager:
     
     @classmethod
     def get_context(cls):
-        """Get spawn context (cross-platform safe with Qt)."""
+        """Get spawn context (cross-platform safe with Qt).
+
+        Note: ``mp.get_context('spawn')`` already returns a configured
+        spawn context.  Earlier versions of this file called
+        ``cls._context.set_start_method('spawn', force=True)`` here, but
+        ``set_start_method`` is a module-level function on
+        ``multiprocessing``, not a method on a context object — that line
+        raised ``AttributeError`` on CPython and has been removed.
+        """
         if cls._context is None:
             cls._context = mp.get_context('spawn')
-            # Prevent child processes from inheriting KeyboardInterrupt handlers
-            # This is critical for clean subprocess behavior
-            cls._context.set_start_method('spawn', force=True)
         return cls._context
     
     @classmethod
@@ -129,6 +134,38 @@ class _PoolManager:
             atexit.register(cls._emergency_atexit_cleanup)
             cls._emergency_cleanup_registered = True
             log.debug("Registered atexit emergency cleanup handler")
+
+    @staticmethod
+    def _join_pool_with_deadline(pool: mp.Pool, timeout: float) -> bool:
+        """Join an ``mp.Pool`` by joining its worker processes individually.
+
+        ``mp.Pool.join()`` does **not** accept a ``timeout`` argument on
+        CPython — calling ``pool.join(timeout=…)`` raises ``TypeError``.
+        We walk ``pool._pool`` and apply per-process ``join(timeout=…)``
+        deadlines that sum to roughly ``timeout`` total.
+
+        Returns True if every worker process exited within the deadline.
+        """
+        deadline = time.monotonic() + max(0.0, timeout)
+        workers = list(getattr(pool, '_pool', []) or [])
+
+        if not workers:
+            # Private attr unavailable (future Python?) — fall back to a
+            # blocking join.  We can't bound the wait without it.
+            try:
+                pool.join()
+            except Exception:
+                pass
+            return True
+
+        for p in workers:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                p.join(timeout=remaining)
+            except Exception:
+                pass
+
+        return all(not p.is_alive() for p in workers)
     
     @classmethod
     def shutdown(cls, graceful: bool = True, timeout: float = POOL_SHUTDOWN_TIMEOUT):
@@ -160,32 +197,24 @@ class _PoolManager:
             
             if graceful:
                 cls._instance.close()
-                cls._instance.join(timeout=timeout)
-                
+                joined_cleanly = cls._join_pool_with_deadline(
+                    cls._instance, timeout=timeout
+                )
+
                 # If workers didn't finish gracefully, escalate to terminate
-                if not cls._join_or_terminate(timeout=0.5):
+                if not joined_cleanly:
                     log.warning("Graceful shutdown failed, escalating to terminate")
                     cls._instance.terminate()
-                    cls._instance.join(timeout=2.0)
+                    cls._join_pool_with_deadline(cls._instance, timeout=2.0)
             else:
                 cls._instance.terminate()
-                cls._instance.join(timeout=timeout)
+                cls._join_pool_with_deadline(cls._instance, timeout=timeout)
                 
         except Exception as e:
             log.error(f"Error during pool shutdown: {e}")
         finally:
             cls._instance = None
             log.info("Pool shutdown complete")
-    
-    @classmethod
-    def _join_or_terminate(cls, timeout: float) -> bool:
-        """Helper to check if pool joined successfully."""
-        # Poll with timeout
-        cls._instance.join(timeout=timeout)
-        # Check if any processes are still alive
-        if hasattr(cls._instance, '_pool'):
-            return not any(p.is_alive() for p in cls._instance._pool)
-        return True
     
     @classmethod
     def _emergency_atexit_cleanup(cls):
@@ -200,8 +229,8 @@ class _PoolManager:
                 # Kill immediately - don't wait in atexit context
                 cls._instance.terminate()
                 # Short wait then force kill if needed
-                cls._instance.join(timeout=1.0)
-                
+                cls._join_pool_with_deadline(cls._instance, timeout=1.0)
+
                 # Force SIGKILL on Unix if still alive
                 if sys.platform != 'win32' and hasattr(cls._instance, '_pool'):
                     for p in cls._instance._pool:
@@ -288,7 +317,12 @@ class MultiprocessingWorker(QRunnable):
     QRunnable wrapper for multiprocessing with intermediate result support.
     Registers itself with PoolManager for emergency tracking.
     """
-    
+
+    # Grace period (seconds) given to the subprocess to notice a cancel
+    # event and return before we abandon ``async_result``.  Keeps the
+    # mp.Queue feeder thread from racing with our ``_cleanup()`` close.
+    CANCEL_GRACE_PERIOD: float = 0.5
+
     def __init__(
         self,
         compute_fn: Callable[[Dict[str, Any]], Any],
@@ -301,19 +335,34 @@ class MultiprocessingWorker(QRunnable):
         self._inputs = inputs
         self._token = cancel_token
         self.signals = MPWorkerSignals()
-        
+
         # Register with manager for emergency cleanup
         _PoolManager._active_workers.add(self)
-        
+
         # Setup IPC
         ctx = _PoolManager.get_context()
         self._intermediate_queue: mp.Queue = ctx.Queue(maxsize=100)
-        
-        # Validate pickling
+
+        # Validate pickling of the compute function.  The node-side
+        # ``_is_compute_picklable`` gate is the first line of defence;
+        # this is belt-and-braces against direct worker construction.
         try:
             pickle.dumps(compute_fn)
         except (pickle.PicklingError, TypeError, AttributeError) as e:
             raise RuntimeError(f"compute_fn must be picklable: {e}")
+
+        # Validate pickling of the user-provided inputs *before* we add
+        # framework-owned IPC objects (the mp.Event and mp.Queue, which
+        # are always picklable in a spawn context).  Without this,
+        # ``pool.apply_async`` would raise at dispatch time — after the
+        # node has already entered the COMPUTING visual state and
+        # acquired the eval fence.
+        try:
+            pickle.dumps(inputs)
+        except (pickle.PicklingError, TypeError, AttributeError) as e:
+            raise RuntimeError(
+                f"input data must be picklable for subprocess dispatch: {e}"
+            )
     
     def run(self) -> None:
         """Execute in QThreadPool thread."""
@@ -321,42 +370,68 @@ class MultiprocessingWorker(QRunnable):
             self.signals.cancelled.emit()
             self._cleanup()
             return
-        
+
         pool = get_multiprocessing_pool()
-        
+
         # Prepare IPC inputs
         inputs_with_ipc = dict(self._inputs)
         inputs_with_ipc['_cancel_event'] = self._token._event
         inputs_with_ipc['_intermediate_queue'] = self._intermediate_queue
-        
+
         async_result = None
         try:
             async_result = pool.apply_async(self._compute_fn, (inputs_with_ipc,))
-            
+
             # Poll loop: check completion, cancellation, and intermediate queue
             poll_interval = 0.005
             while not async_result.ready():
                 # Drain intermediate queue
                 self._drain_queue()
-                
+
                 if self._token.is_cancelled():
+                    # Grace period: give the subprocess a chance to notice
+                    # the cancel event, return its (possibly partial) result,
+                    # and stop writing to the intermediate queue *before*
+                    # ``_cleanup()`` closes the parent end.  Without this,
+                    # the subprocess racks up ``BrokenPipeError`` on its
+                    # next ``put_nowait`` and ``async_result`` is abandoned
+                    # un-consumed.
+                    try:
+                        async_result.get(timeout=self.CANCEL_GRACE_PERIOD)
+                    except mp.TimeoutError:
+                        # Subprocess didn't respond in time — abandon it.
+                        # The pool will recycle the worker eventually
+                        # (or it will finish and the result is discarded).
+                        pass
+                    except Exception:
+                        # Subprocess raised after seeing the cancel — fine.
+                        pass
                     self.signals.cancelled.emit()
                     self._cleanup()
                     return
-                
+
                 time.sleep(poll_interval)
-            
+
             # Final drain
             self._drain_queue(final=True)
-            
-            # Get result
-            result = async_result.get()
-            
+
+            # Get result.  ``ready()`` returning True guarantees this is
+            # non-blocking on healthy pools; the timeout is defence in
+            # depth against a hung result handler thread.
+            try:
+                result = async_result.get(timeout=5.0)
+            except mp.TimeoutError:
+                if not self._token.is_cancelled():
+                    self.signals.error.emit(
+                        "Worker result not retrievable within 5s of ready()"
+                    )
+                return
+
             if self._token.is_cancelled():
                 self.signals.cancelled.emit()
             else:
                 self.signals.finished.emit(result)
-                
+
         except Exception as exc:
             if not self._token.is_cancelled():
                 tb = traceback.format_exc()

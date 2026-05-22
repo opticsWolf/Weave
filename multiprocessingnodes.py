@@ -273,6 +273,10 @@ class _MultiprocessingMixin:
         Stale frames from cancelled / already-finished workers are
         dropped by the ``_is_computing`` gate; mid-restore frames are
         dropped by ``_is_restoring``.
+
+        Routes through :meth:`_normalize_results` (the same coercion
+        applied to final results in :meth:`_on_worker_finished`) so
+        previews and final values share a single shape contract.
         """
         if not self._is_computing or self._is_restoring():
             return
@@ -289,6 +293,18 @@ class _MultiprocessingMixin:
             if not results:
                 return
 
+        # Normalize the same way the final-result path does, so a
+        # compute that returns scalars/tuples gets coerced identically
+        # for previews and the final value.  Failures here are logged
+        # and the frame dropped — better than corrupting the cache.
+        try:
+            results = self._normalize_results(results)
+        except Exception as e:
+            log.error(f"Intermediate result normalization failed: {e}")
+            return
+        if not isinstance(results, dict):
+            return
+
         # Cache update — atomic per port, marked provisional via
         # source_state so downstream consumers can distinguish previews
         # from final values if they care.
@@ -304,6 +320,46 @@ class _MultiprocessingMixin:
         # Wake downstream + local listeners.
         self._mark_downstream_dirty("intermediate_update")
         self.data_updated.emit()
+
+    # ══════════════════════════════════════════════════════════════
+    # Cleanup
+    # ══════════════════════════════════════════════════════════════
+
+    def cleanup(self) -> None:
+        """Cancel subprocess worker, wait for the polling thread, then super.
+
+        Overrides the inherited :meth:`ThreadedNode.cleanup` because its
+        100 ms ``waitForDone`` is too short here: our QRunnable doesn't
+        run ``compute()`` itself, it runs a *poll loop* (5 ms cadence)
+        that blocks on the subprocess via ``async_result``.  The cancel
+        event has to propagate over IPC, the subprocess has to notice
+        it on its next cancellation check, return, and let the polling
+        thread observe ``async_result.ready()`` — all before the runnable
+        exits and the QThreadPool slot frees up.  A more generous
+        deadline avoids leaving the worker mid-flight when the node is
+        torn down.
+
+        Skips ``ThreadedNode.cleanup``'s own (redundant) cancel + wait
+        and proceeds directly to :class:`BaseControlNode.cleanup`.
+        """
+        # Best-effort cancel.  Safe even when no worker is in flight.
+        try:
+            self.cancel_compute()
+        except Exception as e:
+            log.debug(f"cancel_compute during cleanup raised: {e}")
+
+        # Generous deadline — must cover the cancellation grace period
+        # inside MultiprocessingWorker.run() (~0.5 s) plus IPC latency.
+        try:
+            self._thread_pool.waitForDone(2000)
+        except Exception as e:
+            log.debug(f"waitForDone during cleanup raised: {e}")
+
+        self._current_worker = None
+
+        # Skip ThreadedNode.cleanup (we just did cancel + a longer wait)
+        # and continue up the chain to BaseControlNode.
+        super(ThreadedNode, self).cleanup()
 
 
 # ══════════════════════════════════════════════════════════════════════
