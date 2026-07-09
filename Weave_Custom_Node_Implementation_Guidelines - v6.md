@@ -365,9 +365,15 @@ finally:
 
 ## §11 — Serialization & Lifecycle
 
-### 11.1 Override Only for Dynamic Structure
+### 11.0 What Is (and Is Not) Persisted
 
-`BaseControlNode.get_state()` already handles position, ports, widget values, and dataflow metadata. Override only if your node builds ports dynamically.
+`BaseControlNode.get_state()` saves **position, ports, widget values (via WidgetCore bindings), and dataflow metadata** — nothing else.
+
+**Plain instance attributes on `self` are NOT serialized.** This is by design: the engine never touches your internal state (accumulators, loaded models, expensive intermediate results survive every dirty/evaluate cycle) — but that state is equally invisible to save/load. A collector node that accumulates data on `self` starts empty after a restart unless you explicitly round-trip that state through a `get_state()` / `restore_state()` override (see §11.1) or bind it to a persisted widget role.
+
+### 11.1 Override Only for Dynamic Structure or Internal State
+
+`BaseControlNode.get_state()` already handles position, ports, widget values, and dataflow metadata. Override only if your node builds ports dynamically — or needs internal state (per §11.0) to survive restarts.
 
 ```python
 def get_state(self) -> Dict[str, Any]:
