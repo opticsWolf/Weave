@@ -1,120 +1,65 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
+
+Top-level package.  Exposes the most commonly used classes lazily
+(PEP 562) so that ``import weave`` stays cheap — Qt, numpy and the
+node libraries are only imported when actually touched.
 """
 
-import sys
-import importlib
-import pkgutil
-from pathlib import Path
-from threading import Lock
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 
-# ---------------------------------------------------------------------------
-# Global State
-# ---------------------------------------------------------------------------
+from weave.__about__ import __version__  # noqa: F401
 
-_MODEL_REGISTRY: Dict[str, Any] = {}
-_IS_INITIALIZED: bool = False
-_DISCOVERY_LOCK = Lock()
+# Public name → "module:attribute" it lives in.  Resolved on first
+# access via __getattr__ below; nothing here is imported eagerly.
+_LAZY_EXPORTS: Dict[str, str] = {
+    # Node base classes
+    "BaseControlNode": "weave.basenode:BaseControlNode",
+    "ActiveNode": "weave.basenode:ActiveNode",
+    "ManualNode": "weave.basenode:ManualNode",
+    "ThreadedNode": "weave.threadednodes:ThreadedNode",
+    "ThreadedManualNode": "weave.threadednodes:ThreadedManualNode",
+    "MultiprocessingNode": "weave.multiprocessingnodes:MultiprocessingNode",
+    "MultiprocessingManualNode": "weave.multiprocessingnodes:MultiprocessingManualNode",
+    # Structural enums
+    "NodeState": "weave.node.node_enums:NodeState",
+    "VerticalSizePolicy": "weave.node.node_enums:VerticalSizePolicy",
+    "DisabledBehavior": "weave.node.node_enums:DisabledBehavior",
+    # Registry
+    "NodeRegistry": "weave.noderegistry:NodeRegistry",
+    "NODE_REGISTRY": "weave.noderegistry:NODE_REGISTRY",
+    "register_node": "weave.noderegistry:register_node",
+    "PortRegistry": "weave.portregistry:PortRegistry",
+    # Canvas / view
+    "Canvas": "weave.canvas.canvas_core:Canvas",
+    "CanvasView": "weave.canvas.canvas_view:CanvasView",
+    # Persistence
+    "GraphSerializer": "weave.serializer:GraphSerializer",
+    # Theming
+    "StyleManager": "weave.stylemanager:StyleManager",
+    "StyleCategory": "weave.stylemanager:StyleCategory",
+}
 
+__all__ = sorted(_LAZY_EXPORTS) + ["__version__"]
 
-# ---------------------------------------------------------------------------
-# Internal Discovery Logic
-# ---------------------------------------------------------------------------
-
-def _discover_models() -> None:
-    """Discover and register public callables defined in package modules.
-
-    This function:
-    - Iterates over modules in this package directory.
-    - Avoids reloading, thanks to an initialization guard.
-    - Imports modules using relative imports.
-    - Registers public callables that originate from the module itself.
-
-    Discovery is idempotent and thread-safe.
-    """
-    global _IS_INITIALIZED
-
-    if _IS_INITIALIZED:
-        return
-
-    with _DISCOVERY_LOCK:
-        if _IS_INITIALIZED:
-            return
-
-        package_path = [str(Path(__file__).parent)]
-
-        # Deterministic ordering: sort module names before importing
-        discovered = sorted(pkgutil.iter_modules(package_path), key=lambda t: t[1])
-
-        for finder, mod_name, is_pkg in discovered:
-            if is_pkg:
-                continue
-
-            if mod_name in ("loader", "__init__"):
-                continue
-
-            try:
-                module = importlib.import_module(f".{mod_name}", package=__name__)
-            except ImportError as exc:
-                print(f"PADDOL Warning: Failed to import '{mod_name}': {exc}", file=sys.stderr)
-                continue
-
-            for name, obj in vars(module).items():
-                if (
-                    callable(obj)
-                    and not name.startswith("_")
-                    and getattr(obj, "__module__", None) == module.__name__
-                ):
-                    _MODEL_REGISTRY[name] = obj
-
-        _IS_INITIALIZED = True
-
-
-# ---------------------------------------------------------------------------
-# Lazy Loading (PEP 562)
-# ---------------------------------------------------------------------------
 
 def __getattr__(name: str) -> Any:
-    """Lazy attribute access hook.
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, _, attr = target.partition(":")
+    import importlib
 
-    Trigger discovery on first attribute lookup,
-    then resolve the symbol from the registry.
-    """
-    if not _IS_INITIALIZED:
-        _discover_models()
-
-    if name in _MODEL_REGISTRY:
-        return _MODEL_REGISTRY[name]
-
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = importlib.import_module(module_name)
+    value = getattr(module, attr)
+    globals()[name] = value  # cache so __getattr__ runs once per name
+    return value
 
 
 def __dir__() -> List[str]:
-    """Extended dir() to include lazily-discovered names."""
-    if not _IS_INITIALIZED:
-        _discover_models()
-
-    base = list(globals().keys())
-    dynamic = list(_MODEL_REGISTRY.keys())
-    return sorted(set(base + dynamic))
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-def get_model_registry() -> Dict[str, Any]:
-    """Return the dictionary of discovered model callables.
-
-    Returns:
-        Dict[str, Any]: Mapping of public model names to model objects.
-    """
-    if not _IS_INITIALIZED:
-        _discover_models()
-    return _MODEL_REGISTRY
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))
