@@ -13,15 +13,10 @@ from typing import Any, ClassVar, Dict, List, Optional
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton, QFormLayout
 
-# Import the custom widget with graceful fallback
 from weave.logger import get_logger
 log = get_logger("ChatDisplayNode")
-try:
-    from weave.default_widgets.markdown_widget import MarkdownWidget
-except ImportError as e:
-    log = get_logger("ChatDisplayNode")
-    log.warning("MarkdownWidget not found. Falling back to basic QTextEdit. (Error: %s)", e)
-    MarkdownWidget = None
+
+from weave.default_widgets.markdown_widget import MarkdownWidget
 
 from weave.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
@@ -45,12 +40,8 @@ class ChatDisplayNode(ThreadedNode):
         super().__init__(title=title, **kwargs)
 
         # Initialize converter for off-thread processing (R9.3 compliance)
-        try:
-            from weave.custome_nodes.markdown_converter import MarkDownConverter
-            self._converter = MarkDownConverter(safe_mode=True, hard_breaks=True)
-        except ImportError:
-            log.warning("MarkDownConverter not found. Conversion will be skipped.")
-            self._converter = None
+        from weave.default_widgets.markdown_converter import MarkDownConverter
+        self._converter = MarkDownConverter(safe_mode=True, hard_breaks=True)
         
         # Internal state for the continuous log
         self._chat_log_md: str = ""

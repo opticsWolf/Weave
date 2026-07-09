@@ -18,12 +18,7 @@ from PySide6.QtWidgets import QFormLayout, QTextEdit
 from weave.logger import get_logger
 log = get_logger("MarkdownNodes")
 
-try:
-    from weave.default_widgets.markdown_widget import MarkdownWidget
-except ImportError as e:
-    log.warning("MarkdownWidget not found. Falling back to QTextEdit. (Error: %s)", e)
-    MarkdownWidget = None
-
+from weave.default_widgets.markdown_widget import MarkdownWidget
 from weave.default_widgets.markdown_converter import MarkDownConverter
 
 

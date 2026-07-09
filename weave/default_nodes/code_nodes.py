@@ -33,44 +33,10 @@ from PySide6.QtWidgets import QFormLayout, QPlainTextEdit
 from weave.logger import get_logger
 log = get_logger("CodeNodes")
 
-try:
-    from weave.default_widgets.code_widget import CodeWidget
-except ImportError as e:
-    log.warning("CodeWidget not found. Falling back to QPlainTextEdit. (Error: %s)", e)
-    CodeWidget = None
-
-try:
-    from weave.default_widgets.code_widget import make_unified_diff
-except ImportError as e:
-    log.warning("make_unified_diff not found; using local difflib fallback. (Error: %s)", e)
-    import difflib
-
-    def make_unified_diff(  # type: ignore[no-redef]
-        old: str,
-        new: str,
-        *,
-        fromfile: str = "a",
-        tofile: str = "b",
-        n: int = 3,
-        fromfiledate: str = "",
-        tofiledate: str = "",
-    ) -> str:
-        diff_iter = difflib.unified_diff(
-            old.splitlines(), new.splitlines(),
-            fromfile=fromfile, tofile=tofile,
-            fromfiledate=fromfiledate, tofiledate=tofiledate,
-            n=n, lineterm="",
-        )
-        return "\n".join(diff_iter)
-
-try:
-    from weave.default_widgets.code_syntax.code_syntax_languages import (
-        get_language, detect_language_from_filename
-    )
-except ImportError as e:
-    log.warning("code_syntax_languages not found. Language auto-detection may fail. (Error: %s)", e)
-    get_language = None
-    detect_language_from_filename = None
+from weave.default_widgets.code_widget import CodeWidget, make_unified_diff
+from weave.default_widgets.code_syntax.code_syntax_languages import (
+    get_language, detect_language_from_filename
+)
 
 
 from weave.threadednodes import ThreadedNode

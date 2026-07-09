@@ -19,7 +19,7 @@ Exported names
     popup opened from a widget embedded inside a ``QGraphicsProxyWidget``.
     Import this into any new proxy-safe wrapper::
 
-        from weave.proxycombobox import _ProxyGlobalPosMixin
+        from weave.custom_widgets.proxy_widgets.proxycombobox import _ProxyGlobalPosMixin
 
 ``ProxyComboBox``
     Drop-in ``QComboBox`` replacement. See class docstring for details.
@@ -28,7 +28,7 @@ Usage
 -----
 ::
 
-    from weave.proxycombobox import ProxyComboBox
+    from weave.custom_widgets.proxy_widgets.proxycombobox import ProxyComboBox
 
     combo = ProxyComboBox()
     combo.addItems(["Alpha", "Beta", "Gamma"])

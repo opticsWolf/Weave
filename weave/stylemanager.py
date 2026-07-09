@@ -41,7 +41,7 @@ from weave.themes.core_theme import (
     TraceStyleSchema, MinimapStyleSchema, BASE_DEFAULTS
 )
 
-from weave.themes.custome_theme import THEMES
+from weave.themes.custom_theme import THEMES
 from weave.themes.style_registry import (
     CustomStyleCategory,
     iter_all_categories,

@@ -46,7 +46,7 @@ Exported names
 ``ProxyKeyEventFilter``
     The event filter class.  Install it on any focusable text widget::
 
-        from weave.widgets.proxykeyeventfilter import ProxyKeyEventFilter
+        from weave.custom_widgets.proxy_widgets.proxykeyeventfilter import ProxyKeyEventFilter
 
         ef = ProxyKeyEventFilter(parent=my_line_edit)
         my_line_edit.installEventFilter(ef)
@@ -56,7 +56,7 @@ Exported names
     call and returns the filter instance (so the caller can store a
     reference if needed)::
 
-        from weave.widgets.proxykeyeventfilter import install_key_event_filter
+        from weave.custom_widgets.proxy_widgets.proxykeyeventfilter import install_key_event_filter
 
         self._kf = install_key_event_filter(my_line_edit)
 
@@ -70,7 +70,7 @@ Usage
 ::
 
     from PySide6.QtWidgets import QLineEdit, QTextEdit
-    from weave.widgets.proxykeyeventfilter import install_key_event_filter
+    from weave.custom_widgets.proxy_widgets.proxykeyeventfilter import install_key_event_filter
 
     # Single-line input
     le = QLineEdit()
@@ -81,7 +81,7 @@ Usage
     kf2 = install_key_event_filter(te)
 
     # Editable combo-box
-    from weave.widgets.proxycombobox import ProxyComboBox
+    from weave.custom_widgets.proxy_widgets.proxycombobox import ProxyComboBox
     cb = ProxyComboBox()
     cb.setEditable(True)
     kf3 = install_key_event_filter(cb.lineEdit())

@@ -50,16 +50,8 @@ if TYPE_CHECKING:
 from weave.logger import get_logger
 log = get_logger("Serializer")
 
-# Import NodePort and Node to ensure compatibility
-try:
-    from weave.node.node_port import NodePort
-except ImportError:
-    NodePort = Any
-
-try:
-    from weave.node.node_core import Node
-except ImportError:
-    Node = Any
+from weave.node.node_port import NodePort
+from weave.node.node_core import Node
 
 
 def _get_node_id(node) -> str:

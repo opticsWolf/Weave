@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
     QFontComboBox,
 )
 
-from weave.widgets.proxycombobox import _ProxyGlobalPosMixin
+from weave.custom_widgets.proxy_widgets.proxycombobox import _ProxyGlobalPosMixin
 
 
 # ══════════════════════════════════════════════════════════════════════════════

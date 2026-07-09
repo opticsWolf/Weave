@@ -28,11 +28,7 @@ from weave.logger import get_logger
 
 from weave.default_widgets.sync_button import SyncButton
 
-# Import the new MarkdownWidget (fallback to local import if needed)
-try:
-    from weave.default_widgets.markdown_widget import MarkdownWidget
-except ImportError:
-    from markdown_widget import MarkdownWidget
+from weave.default_widgets.markdown_widget import MarkdownWidget
 
 log = get_logger("GGUFChat")
 

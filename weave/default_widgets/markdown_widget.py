@@ -36,28 +36,7 @@ from weave.panel.mirror_contracts import MirrorContract
 
 log = get_logger("MarkdownWidget")
 
-try:
-    from weave.default_widgets.markdown_converter import MarkDownConverter
-except ImportError as e:
-    log.warning(
-        "MarkDownConverter not found. Falling back to a safe plain-text renderer. "
-        "Ensure 'weave/custome_widgets/markdown_converter.py' is on PYTHONPATH. (Error: %s)",
-        e,
-    )
-
-    class _FallbackMarkdownConverter:
-        """Safe fallback converter that escapes HTML and wraps text in a <pre>."""
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
-
-        @staticmethod
-        def convert(text: str) -> str:
-            safe = (text.replace("&", "&amp;")
-                        .replace("<", "&lt;")
-                        .replace(">", "&gt;"))
-            return f"<pre style='font-family:sans-serif; white-space:pre-wrap;'>{safe}</pre>"
-
-    MarkDownConverter = _FallbackMarkdownConverter
+from weave.default_widgets.markdown_converter import MarkDownConverter
 
 
 class MarkdownWidget(CompositeValueWidget):

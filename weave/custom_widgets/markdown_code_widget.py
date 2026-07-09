@@ -17,21 +17,13 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QTextEdit
 
 from weave.logger import get_logger
 from weave.stylemanager import StyleManager
-from weave.widgets.code_syntax_highlighter import (
+from weave.default_widgets.code_syntax.code_syntax_highlighter import (
     CODESYNTAX, get_language, _compile_rules, LanguageDefinition,
     _STATE_NONE, _STATE_TRIPLE_DOUBLE, _STATE_TRIPLE_SINGLE,
     _STATE_BLOCK_COMMENT, _STATE_TEMPLATE_LITERAL
 )
 
-try:
-    from weave.custome_widgets.markdown_converter import MarkDownConverter
-except ImportError:
-    class MarkDownConverter:
-        """Safe fallback converter that escapes HTML and wraps text in a pre-formatted block."""
-        def __init__(self, **kwargs) -> None: pass
-        def convert(self, text: str) -> str:
-            safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            return f"<pre style='font-family:sans-serif; white-space:pre-wrap;'>{safe}</pre>"
+from weave.default_widgets.markdown_converter import MarkDownConverter
 
 log = get_logger("MarkdownCodeWidget")
 

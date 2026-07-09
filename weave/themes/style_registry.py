@@ -352,7 +352,7 @@ def unregister_style_category(
 
         category = entry.category
 
-        from weave.themes import stylemanager as _sm
+        from weave import stylemanager as _sm
         _sm._SCHEMA_MAP.pop(category, None)
         BASE_DEFAULTS.pop(category, None)
 

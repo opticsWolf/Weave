@@ -24,7 +24,7 @@ Usage
 -----
 ::
 
-    from weave.app_theme_bridge import AppThemeBridge
+    from weave.themes.theme_bridge import AppThemeBridge
 
     app = QApplication(sys.argv)
     bridge = AppThemeBridge()       # applies Fusion + skins the whole app
