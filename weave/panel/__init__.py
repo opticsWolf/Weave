@@ -8,9 +8,15 @@ SPDX-License-Identifier: Apache-2.0
 
 Dock-panel layer: panel mirroring of node widgets, dock properties,
 and panel chrome.
+
+Exports are lazy (see ``weave._lazy``) to stay robust against
+module-level import cycles between the node, canvas, panel, and
+widgetcore layers.
 """
 
-from weave.panel.mirror_contracts import MirrorContract
-from weave.panel.dock_properties import DockProperties
+from weave._lazy import lazy_exports
 
-__all__ = ["MirrorContract", "DockProperties"]
+__getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
+    "MirrorContract": "weave.panel.mirror_contracts:MirrorContract",
+    "DockProperties": "weave.panel.dock_properties:DockProperties",
+})

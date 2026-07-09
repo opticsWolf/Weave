@@ -8,23 +8,20 @@ SPDX-License-Identifier: Apache-2.0
 
 Visual node layer: the QGraphics ``Node`` item, its ports, traces,
 and the structural enums shared across the framework.
+
+Exports are lazy (see ``weave._lazy``) to stay robust against
+module-level import cycles between the node, canvas, panel, and
+widgetcore layers.
 """
 
-from weave.node.node_enums import (
-    NodeState,
-    VerticalSizePolicy,
-    DisabledBehavior,
-)
-from weave.node.node_core import Node
-from weave.node.node_port import NodePort
-from weave.node.node_trace import NodeTrace, DragTrace
+from weave._lazy import lazy_exports
 
-__all__ = [
-    "Node",
-    "NodePort",
-    "NodeTrace",
-    "DragTrace",
-    "NodeState",
-    "VerticalSizePolicy",
-    "DisabledBehavior",
-]
+__getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
+    "Node": "weave.node.node_core:Node",
+    "NodePort": "weave.node.node_port:NodePort",
+    "NodeTrace": "weave.node.node_trace:NodeTrace",
+    "DragTrace": "weave.node.node_trace:DragTrace",
+    "NodeState": "weave.node.node_enums:NodeState",
+    "VerticalSizePolicy": "weave.node.node_enums:VerticalSizePolicy",
+    "DisabledBehavior": "weave.node.node_enums:DisabledBehavior",
+})

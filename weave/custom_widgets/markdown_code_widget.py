@@ -647,7 +647,7 @@ class MarkdownCodeWidget(QWidget):
 # ========================================================================
 # Auto-Registration with Weave's Mirror Factory
 # ========================================================================
-from weave.panel.mirror_factories import register_mirror_contract
+from weave.panel.mirror_contracts import MirrorContract, register_mirror_contract
 
 def _clone_markdown_code_widget(src: MarkdownCodeWidget, binding) -> MarkdownCodeWidget:
     """Factory function to clone a MarkdownCodeWidget for mirror instances.
@@ -681,7 +681,10 @@ def _clone_markdown_code_widget(src: MarkdownCodeWidget, binding) -> MarkdownCod
     return w
 
 register_mirror_contract(
-    widget_type=MarkdownCodeWidget,
-    factory=_clone_markdown_code_widget,
-    signal_name="markdown_changed"
+    MarkdownCodeWidget,
+    MirrorContract(
+        clone=_clone_markdown_code_widget,
+        value_signal="markdown_changed",
+        default_datatype="str",
+    ),
 )
