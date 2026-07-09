@@ -37,6 +37,7 @@ from weave.node.node_trace import NodeTrace, DragTrace
 from weave.canvas.undo_commands import (
     get_node_uid, AddNodeCommand, capture_node_snapshot, AddConnectionCommand
 )
+from weave.canvas.undo_manager import UndoManager, default_registry_map
 from weave.stylemanager import StyleManager, StyleCategory
 from weave.evalcontext import EvaluationContext
 from weave.engine.scene_scheduler import SceneScheduler
@@ -75,6 +76,11 @@ class Canvas(QGraphicsScene):
 
         # Topologically ordered batch evaluation for dirty nodes.
         self.scheduler = SceneScheduler(self)
+
+        # Undo/redo is a document-level concern, owned by the Canvas.
+        # (Historically it lived on the ContextMenuProvider; the
+        # provider now aliases this instance.)
+        self.undo_manager = UndoManager(self, default_registry_map)
 
         self._style_manager = StyleManager.instance()
         self._sync_style_cache()
@@ -233,13 +239,9 @@ class Canvas(QGraphicsScene):
             node = node_cls()
             self.add_node(node, (pos.x(), pos.y()))
 
-            provider = getattr(self, '_context_menu_provider', None)
-            undo_manager = getattr(provider, '_undo_manager', None) if provider else None
-
-            if undo_manager:
-                uid, cls_name, state, npos = capture_node_snapshot(node)
-                cmd = AddNodeCommand(cls_name, state, uid, npos, provider._get_registry_map())
-                undo_manager.push(cmd)
+            uid, cls_name, state, npos = capture_node_snapshot(node)
+            self.undo_manager.push(
+                AddNodeCommand(cls_name, state, uid, npos, default_registry_map()))
         except Exception as e:
             log.error(f"Failed to spawn {node_cls.__name__}: {e}")
 
@@ -377,14 +379,12 @@ class Canvas(QGraphicsScene):
         result = ConnectionFactory.create(self, start, end, validate=True, trigger_compute=True)
         if result:
             self.connection_created.emit(start, end)
-            provider = getattr(self, '_context_menu_provider', None)
-            if provider is not None and hasattr(provider, '_undo_manager'):
-                src_node = getattr(start, 'node', None)
-                dst_node = getattr(end, 'node', None)
-                if src_node and dst_node:
-                    conn_tuple = (get_node_uid(src_node), getattr(start, 'name', ''),
-                                  get_node_uid(dst_node), getattr(end, 'name', ''))
-                    provider._undo_manager.push(AddConnectionCommand(conn_tuple))
+            src_node = getattr(start, 'node', None)
+            dst_node = getattr(end, 'node', None)
+            if src_node and dst_node:
+                conn_tuple = (get_node_uid(src_node), getattr(start, 'name', ''),
+                              get_node_uid(dst_node), getattr(end, 'name', ''))
+                self.undo_manager.push(AddConnectionCommand(conn_tuple))
         return result
 
     def show_compatible_node_menu(self, source_port: NodePort, scene_pos: QPointF) -> None:

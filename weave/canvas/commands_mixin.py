@@ -89,11 +89,21 @@ class CanvasCommandsMixin:
         # Static docks keyed by node UUID string — one per node.
         self._static_docks: Dict[str, Any] = {}
 
-        # Undo / Redo
-        from weave.canvas.undo_manager import UndoManager
-        self._undo_manager = UndoManager(
-            canvas, self._get_registry_map,
-        )
+        # Undo / Redo — owned by the Canvas (document-level concern).
+        # Attach one for plain scenes that were not constructed as a
+        # weave Canvas (tests, embedding).
+        if getattr(canvas, 'undo_manager', None) is None:
+            from weave.canvas.undo_manager import UndoManager
+            canvas.undo_manager = UndoManager(canvas, self._get_registry_map)
+
+    @property
+    def _undo_manager(self):
+        """Alias to the canvas-owned UndoManager.
+
+        Retained so existing ``provider._undo_manager`` access keeps
+        working; new code should use ``canvas.undo_manager`` directly.
+        """
+        return self._canvas.undo_manager
 
     # =========================================================================
     # PUBLIC COMMAND API

@@ -36,12 +36,12 @@ def test_undo_fence_decoupling():
     from weave.canvas.undo_commands import (
         MoveNodesCommand, ToggleMinimizeCommand, UndoCommand,
     )
-    from weave.canvas.undo_manager import UndoManager
     from weave.evalcontext import get_eval_context
 
     canvas = Canvas()
     ctx = get_eval_context(canvas)
-    um = UndoManager(canvas, lambda: {})
+    um = canvas.undo_manager  # owned by the Canvas since Phase 3.2
+    assert um is not None
 
     node = ActiveNode("N")
     canvas.add_node(node, (0, 0))

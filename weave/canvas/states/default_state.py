@@ -527,6 +527,6 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         fn(*args)
 
     def _push_cmd(self, cmd) -> None:
-        provider = getattr(self.canvas, "_context_menu_provider", None)
-        if provider is not None and hasattr(provider, "_undo_manager"):
-            provider._undo_manager.push(cmd)
+        mgr = getattr(self.canvas, "undo_manager", None)
+        if mgr is not None:
+            mgr.push(cmd)

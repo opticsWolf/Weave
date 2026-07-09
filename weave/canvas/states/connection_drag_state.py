@@ -149,10 +149,7 @@ class ConnectionDragState(CanvasInteractionState):
             self.request_transition("default")
             return True
 
-        mgr = None
-        provider = getattr(self.canvas, "_context_menu_provider", None)
-        if provider and hasattr(provider, "_undo_manager"):
-            mgr = provider._undo_manager
+        mgr = getattr(self.canvas, "undo_manager", None)
 
         # Open an Undo macro to bundle detachment and (optional) reconnection
         if self._detachment_occurred and mgr:

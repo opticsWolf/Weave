@@ -802,10 +802,7 @@ class CompatibleNodeMenuController:
         if not node_cls or not self._canvas:
             return
 
-        provider = getattr(self._canvas, '_context_menu_provider', None)
-        mgr = (
-            getattr(provider, '_undo_manager', None) if provider else None
-        )
+        mgr = getattr(self._canvas, 'undo_manager', None)
 
         if mgr:
             mgr.begin_macro("Spawn and Connect Node")

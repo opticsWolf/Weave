@@ -35,6 +35,16 @@ log = get_logger("UndoManager")
 
 _DEBUG = os.environ.get("WEAVE_UNDO_DEBUG", "0") == "1"
 
+
+def default_registry_map() -> Dict[str, type]:
+    """Return ``{class_name: cls}`` for node re-instantiation by undo
+    commands, sourced from the global ``NODE_REGISTRY``."""
+    try:
+        from weave.noderegistry import NODE_REGISTRY
+        return {cls.__name__: cls for cls in NODE_REGISTRY.get_all_nodes()}
+    except ImportError:
+        return {}
+
 # Slow-poll fallback interval used when waiting for the canvas eval_fence to
 # drop. Event-driven wakeups (Option A: canvas.eval_fence_idle, Option B:
 # node.compute_finished) are the primary signal — this poll only exists as
