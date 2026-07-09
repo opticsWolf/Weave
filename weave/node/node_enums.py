@@ -8,39 +8,21 @@ SPDX-License-Identifier: Apache-2.0
 
 Weave - Public enumerations and leaf-level utilities for the node subsystem.
 
-This module is intentionally dependency-free (stdlib + QtGui value types only)
-so it can be imported from any layer without circular-import risk.
+This module is intentionally dependency-light so it can be imported
+from any layer without circular-import risk.  The structural enums
+live in the Qt-free ``weave.engine.enums`` and are re-exported here
+for the Qt layer; only ``highlight_colors`` is Qt-specific.
 """
 
-from enum import Enum, IntEnum, auto
 from PySide6.QtGui import QColor
 
-# ── Enums ────────────────────────────────────────────────────────────
+# ── Enums (re-exported from the headless engine) ────────────────────
 
-class NodeState(Enum):
-    """Logical execution state of a node in the workflow."""
-    NORMAL      = 0
-    PASSTHROUGH = 1
-    DISABLED    = 2
-    COMPUTING   = 3
-
-
-class VerticalSizePolicy(IntEnum):
-    """Controls how a node's height responds to content changes.
-
-    GROW_ONLY:  Height only increases; user-set height preserved.
-    FIT:        Height always matches minimum required content.
-    """
-    GROW_ONLY = 0
-    FIT       = 1
-
-
-class DisabledBehavior(Enum):
-    """Defines what downstream nodes receive when this node is disabled."""
-    USE_LAST_VALID      = auto()
-    USE_NONE            = auto()
-    USE_DEFAULT         = auto()
-    PROPAGATE_DISABLED  = auto()
+from weave.engine.enums import (  # noqa: F401
+    NodeState,
+    VerticalSizePolicy,
+    DisabledBehavior,
+)
 
 
 # ── Utilities ────────────────────────────────────────────────────────
