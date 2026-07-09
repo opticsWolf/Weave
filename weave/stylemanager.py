@@ -736,16 +736,15 @@ class StyleManager(QObject):
             if not filename.endswith(".py") or filename in skip or filename.startswith("_"):
                 continue
 
-            module_path = os.path.join(themes_dir, filename)
             module_name = f"weave.themes.{filename[:-3]}"
 
             module = sys.modules.get(module_name)
             if module is None:
                 try:
-                    spec = importlib.util.spec_from_file_location(module_name, module_path)
-                    module = importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    sys.modules[module_name] = module
+                    # Normal import machinery: keeps package context intact
+                    # (helper modules like palette_bridge.py import cleanly
+                    # and are skipped below for lacking a THEMES dict).
+                    module = importlib.import_module(module_name)
                 except Exception as exc:
                     log.warning(f"Failed to import theme file '{filename}': {exc}")
                     continue

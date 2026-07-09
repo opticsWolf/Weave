@@ -67,13 +67,9 @@ class MarkdownDisplayNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        if MarkdownWidget is not None:
-            self._display_widget = MarkdownWidget(
-                mode='display', safe_mode=safe_mode, hard_breaks=hard_breaks,
-            )
-        else:
-            self._display_widget = QTextEdit()
-            self._display_widget.setReadOnly(True)
+        self._display_widget = MarkdownWidget(
+            mode='display', safe_mode=safe_mode, hard_breaks=hard_breaks,
+        )
 
         form.addRow(self._display_widget)
 
@@ -175,15 +171,12 @@ class MarkdownInputNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        if MarkdownWidget is not None:
-            self._editor_widget = MarkdownWidget(
-                mode='editor', safe_mode=safe_mode, hard_breaks=hard_breaks,
-            )
-            self._editor_widget.installEventFilter(self)
-            for child in self._editor_widget.findChildren(QObject):
-                child.installEventFilter(self)
-        else:
-            self._editor_widget = QTextEdit()
+        self._editor_widget = MarkdownWidget(
+            mode='editor', safe_mode=safe_mode, hard_breaks=hard_breaks,
+        )
+        self._editor_widget.installEventFilter(self)
+        for child in self._editor_widget.findChildren(QObject):
+            child.installEventFilter(self)
 
         form.addRow(self._editor_widget)
 
@@ -313,15 +306,12 @@ class MarkdownEditInputNode(ThreadedNode):
         self._widget_core.set_node(self)
 
         # 3. Create widgets & register with WidgetCore
-        if MarkdownWidget is not None:
-            self._editor_widget = MarkdownWidget(
-                mode='editor', safe_mode=safe_mode, hard_breaks=hard_breaks,
-            )
-            self._editor_widget.installEventFilter(self)
-            for child in self._editor_widget.findChildren(QObject):
-                child.installEventFilter(self)
-        else:
-            self._editor_widget = QTextEdit()
+        self._editor_widget = MarkdownWidget(
+            mode='editor', safe_mode=safe_mode, hard_breaks=hard_breaks,
+        )
+        self._editor_widget.installEventFilter(self)
+        for child in self._editor_widget.findChildren(QObject):
+            child.installEventFilter(self)
 
         form.addRow(self._editor_widget)
 

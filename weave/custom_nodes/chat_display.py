@@ -57,13 +57,7 @@ class ChatDisplayNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # Instantiate the custom display widget (or fallback to basic QTextEdit)
-        if MarkdownWidget is not None:
-            self._display_widget = MarkdownWidget(safe_mode=True, hard_breaks=True)
-        else:
-            from PySide6.QtWidgets import QTextEdit
-            self._display_widget = QTextEdit()
-            self._display_widget.setReadOnly(True)
+        self._display_widget = MarkdownWidget(safe_mode=True, hard_breaks=True)
 
         # Manually place widget in layout (R4.2)
         form.addRow("", self._display_widget)

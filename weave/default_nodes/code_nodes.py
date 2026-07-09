@@ -50,9 +50,8 @@ def resolve_language(lang_hint: str, default: str) -> str:
     """Helper to resolve a language name or filename to a canonical language name."""
     if not lang_hint:
         return default
-    if get_language is None or detect_language_from_filename is None:
-        return lang_hint
-        
+
+
     # Attempt filename detection first (e.g. "script.js")
     if "." in lang_hint:
         lang_obj = detect_language_from_filename(lang_hint)
@@ -108,12 +107,7 @@ class CodeDisplayNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        if CodeWidget is not None:
-            self._display_widget = CodeWidget(mode='display', language=language)
-        else:
-            self._display_widget = QPlainTextEdit()
-            self._display_widget.setReadOnly(True)
-            self._display_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self._display_widget = CodeWidget(mode='display', language=language)
 
         form.addRow(self._display_widget)
 
@@ -221,14 +215,10 @@ class CodeInputNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        if CodeWidget is not None:
-            self._editor_widget = CodeWidget(mode='editor', language=language)
-            self._editor_widget.installEventFilter(self)
-            for child in self._editor_widget.findChildren(QObject):
-                child.installEventFilter(self)
-        else:
-            self._editor_widget = QPlainTextEdit()
-            self._editor_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self._editor_widget = CodeWidget(mode='editor', language=language)
+        self._editor_widget.installEventFilter(self)
+        for child in self._editor_widget.findChildren(QObject):
+            child.installEventFilter(self)
 
         form.addRow(self._editor_widget)
 
@@ -389,14 +379,10 @@ class CodeEditInputNode(ThreadedNode):
         self._widget_core.set_node(self)
 
         # 3. Create widgets & register with WidgetCore
-        if CodeWidget is not None:
-            self._editor_widget = CodeWidget(mode='editor', language=language)
-            self._editor_widget.installEventFilter(self)
-            for child in self._editor_widget.findChildren(QObject):
-                child.installEventFilter(self)
-        else:
-            self._editor_widget = QPlainTextEdit()
-            self._editor_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self._editor_widget = CodeWidget(mode='editor', language=language)
+        self._editor_widget.installEventFilter(self)
+        for child in self._editor_widget.findChildren(QObject):
+            child.installEventFilter(self)
 
         form.addRow(self._editor_widget)
 
@@ -600,14 +586,9 @@ class CodeDiffNode(ThreadedNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        if CodeWidget is not None:
-            # Diff mode → CodeWidget._write routes to set_diff_text on
-            # the inner CodeViewer, giving dual gutter + +/- tinting.
-            self._display_widget = CodeWidget(mode='diff', language=language)
-        else:
-            self._display_widget = QPlainTextEdit()
-            self._display_widget.setReadOnly(True)
-            self._display_widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        # Diff mode → CodeWidget._write routes to set_diff_text on
+        # the inner CodeViewer, giving dual gutter + +/- tinting.
+        self._display_widget = CodeWidget(mode='diff', language=language)
 
         form.addRow(self._display_widget)
 
