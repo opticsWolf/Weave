@@ -106,8 +106,6 @@ Usage
 from __future__ import annotations
 
 import inspect
-import os
-import re
 from pathlib import Path
 from typing import Dict, Optional, Tuple, TYPE_CHECKING
 
@@ -117,6 +115,12 @@ from weave.themes.icon_loader import (
     SvgIconLoader,
     get_or_create_loader,
     menu_icon_size,
+)
+from weave.themes.themed_icons import (
+    FALLBACK_ICON_COLOR,
+    icon_from_pixmap,
+    inject_stroke_width,
+    resolve_theme_text_color,
 )
 from weave.stylemanager import StyleManager, StyleCategory
 from weave.logger import get_logger
@@ -205,15 +209,8 @@ class NodeIconProvider:
         ``menu_icon_size()`` in the ``for_menu*`` methods.
     """
 
-    _FALLBACK_COLOR = "#C8CDD7"
     _HEADER_LIGHT   = "#E8ECF4"   # icon tint on dark headers
     _HEADER_DARK    = "#1A1C22"   # icon tint on light headers
-
-    # Regex for SVG stroke-width injection — same patterns as MinimapIconProvider.
-    # Attribute form:  stroke-width="1.5"
-    _SW_ATTR  = re.compile(r'stroke-width\s*=\s*"[^"]*"')
-    # CSS property form inside style="…" or <style> blocks: stroke-width: 1.5 / stroke-width:2px
-    _SW_STYLE = re.compile(r'(stroke-width\s*:\s*)[0-9]*\.?[0-9]+(?:px)?')
 
     def __init__(
         self,
@@ -261,18 +258,10 @@ class NodeIconProvider:
     # ------------------------------------------------------------------
 
     def _menu_color(self) -> str:
-        """
-        Resolve menu-text colour from the active theme.
-
-        Mirrors ``MenuIconProvider._resolve_color()`` exactly so node
-        icons in menus are tinted identically to other menu icons.
-        """
-        sm = StyleManager.instance()
-        for key in ("body_text_color", "title_text_color"):
-            color = sm.get(StyleCategory.NODE, key)
-            if isinstance(color, QColor) and color.isValid():
-                return color.name()
-        return self._FALLBACK_COLOR
+        """Resolve menu-text colour from the active theme (shared
+        helper, so node icons in menus tint identically to all other
+        menu icons)."""
+        return resolve_theme_text_color(FALLBACK_ICON_COLOR)
 
     def _header_color(self, header_bg: QColor) -> str:
         """Derive a contrasting tint colour from *header_bg*."""
@@ -442,19 +431,17 @@ class NodeIconProvider:
     # Public API
     # ------------------------------------------------------------------
 
-    def for_menu(self, node_cls: "NodeCls") -> Optional[QIcon]:
-        """
-        Return a menu-context ``QIcon`` for *node_cls* (``node_icon``).
+    def _menu_icon_for(self, node_cls: "NodeCls",
+                       stem_attr: str) -> Optional[QIcon]:
+        """Shared body for the ``for_menu*`` trio.
 
-        Tinted to ``body_text_color``, rendered at ``menu_icon_size()``
+        Tints to ``body_text_color`` and renders at ``menu_icon_size()``
         so the SVG is rasterized at the exact OS menu metric in a single
-        pass — no bitmap resampling needed.  Consistent with all other
-        menu icons from ``MenuIconProvider``.
-
-        Returns ``None`` if the node has no ``node_icon`` or the path
-        cannot be resolved.
+        pass — consistent with all other menu icons.  Returns ``None``
+        if the node lacks the *stem_attr* classvar or the path cannot
+        be resolved.
         """
-        icon_path = self._resolve_full_path(node_cls, "node_icon", "node_icon_path")
+        icon_path = self._resolve_full_path(node_cls, stem_attr, "node_icon_path")
         if icon_path is None:
             return None
 
@@ -469,89 +456,28 @@ class NodeIconProvider:
             return None
 
         # Render at menu_icon_size() directly — no post-render scaling.
-        target_size = menu_icon_size()
         tinted = SvgIconLoader._tint_svg(svg, color)
-        pixmap = SvgIconLoader._render_svg(tinted.encode("utf-8"), target_size)
-
-        icon = QIcon()
-        icon.addPixmap(pixmap)
+        pixmap = SvgIconLoader._render_svg(tinted.encode("utf-8"), menu_icon_size())
+        icon = icon_from_pixmap(pixmap)
 
         self._menu_cache[cache_key] = icon
         return icon
+
+    def for_menu(self, node_cls: "NodeCls") -> Optional[QIcon]:
+        """Menu-context ``QIcon`` for *node_cls* (``node_icon``)."""
+        return self._menu_icon_for(node_cls, "node_icon")
 
     def for_menu_class(self, node_cls: "NodeCls") -> Optional[QIcon]:
-        """
-        Return a menu-context ``QIcon`` for *node_cls*'s **category**
-        (``node_class_icon``).
-
-        Intended for use as the icon on category-level ``QMenu`` entries
-        in the Browse Nodes hierarchy.  Tinted and sized identically to
-        ``for_menu()`` so all menu icons are visually consistent.
-
-        Returns ``None`` if the node has no ``node_class_icon`` or the
-        path cannot be resolved.
-        """
-        icon_path = self._resolve_full_path(node_cls, "node_class_icon", "node_icon_path")
-        if icon_path is None:
-            return None
-
-        color     = self._menu_color()
-        cache_key = (icon_path, color)
-
-        if cache_key in self._menu_cache:
-            return self._menu_cache[cache_key]
-
-        svg = self._load_raw(icon_path)
-        if svg is None:
-            return None
-
-        # Render at menu_icon_size() directly — no post-render scaling.
-        target_size = menu_icon_size()
-        tinted = SvgIconLoader._tint_svg(svg, color)
-        pixmap = SvgIconLoader._render_svg(tinted.encode("utf-8"), target_size)
-
-        icon = QIcon()
-        icon.addPixmap(pixmap)
-
-        self._menu_cache[cache_key] = icon
-        return icon
+        """Menu-context ``QIcon`` for *node_cls*'s **category**
+        (``node_class_icon``) — for category-level ``QMenu`` entries in
+        the Browse Nodes hierarchy."""
+        return self._menu_icon_for(node_cls, "node_class_icon")
 
     def for_menu_subclass(self, node_cls: "NodeCls") -> Optional[QIcon]:
-        """
-        Return a menu-context ``QIcon`` for *node_cls*'s **subcategory**
-        (``node_subclass_icon``).
-
-        Intended for use as the icon on subcategory-level ``QMenu``
-        entries in the Browse Nodes hierarchy.  Tinted and sized
-        identically to ``for_menu()`` so all menu icons are consistent.
-
-        Returns ``None`` if the node has no ``node_subclass_icon`` or the
-        path cannot be resolved.
-        """
-        icon_path = self._resolve_full_path(node_cls, "node_subclass_icon", "node_icon_path")
-        if icon_path is None:
-            return None
-
-        color     = self._menu_color()
-        cache_key = (icon_path, color)
-
-        if cache_key in self._menu_cache:
-            return self._menu_cache[cache_key]
-
-        svg = self._load_raw(icon_path)
-        if svg is None:
-            return None
-
-        # Render at menu_icon_size() directly — no post-render scaling.
-        target_size = menu_icon_size()
-        tinted = SvgIconLoader._tint_svg(svg, color)
-        pixmap = SvgIconLoader._render_svg(tinted.encode("utf-8"), target_size)
-
-        icon = QIcon()
-        icon.addPixmap(pixmap)
-
-        self._menu_cache[cache_key] = icon
-        return icon
+        """Menu-context ``QIcon`` for *node_cls*'s **subcategory**
+        (``node_subclass_icon``) — for subcategory-level ``QMenu``
+        entries in the Browse Nodes hierarchy."""
+        return self._menu_icon_for(node_cls, "node_subclass_icon")
 
     def for_header(
         self,
@@ -586,38 +512,10 @@ class NodeIconProvider:
 
         tinted = SvgIconLoader._tint_svg(svg, color)
         pixmap = SvgIconLoader._render_svg(tinted.encode("utf-8"), px_size)
-
-        icon = QIcon()
-        icon.addPixmap(pixmap)
+        icon = icon_from_pixmap(pixmap)
 
         self._header_cache[cache_key] = icon
         return icon
-
-    # ------------------------------------------------------------------
-    # Stroke-width injection
-    # ------------------------------------------------------------------
-
-    @classmethod
-    def _inject_stroke_width(cls, svg: str, width: float) -> str:
-        """
-        Replace every ``stroke-width`` declaration in *svg* with *width*.
-
-        Handles both the XML-attribute form (``stroke-width="…"``) and the
-        CSS-property form (``stroke-width: …`` inside ``style`` attributes
-        or ``<style>`` blocks), preserving units other than bare numbers
-        and ``px`` unchanged.
-
-        Parameters
-        ----------
-        svg : str
-            Raw SVG XML source.
-        width : float
-            Desired stroke-width value in SVG user units.
-        """
-        w = f"{width:.4g}"
-        svg = cls._SW_ATTR.sub(f'stroke-width="{w}"', svg)
-        svg = cls._SW_STYLE.sub(lambda m: f"{m.group(1)}{w}", svg)
-        return svg
 
     # ------------------------------------------------------------------
     # Header pixmap (tinted + stroke-width injected, for direct drawPixmap)
@@ -684,7 +582,7 @@ class NodeIconProvider:
             return None
 
         svg    = SvgIconLoader._tint_svg(svg, color_hex)
-        svg    = self._inject_stroke_width(svg, stroke_width)
+        svg    = inject_stroke_width(svg, stroke_width)
         pixmap = SvgIconLoader._render_svg(svg.encode("utf-8"), size)
 
         self._header_pixmap_cache[cache_key] = pixmap
