@@ -33,6 +33,7 @@ from weave.contracts import (
     WidgetCoreLike,
 )
 from weave.evalcontext import EvaluationContext, ensure_eval_context, get_eval_context
+from weave.engine.scene_scheduler import get_scene_scheduler
 from weave.node.node_core import Node
 from weave.node.node_enums import NodeState, VerticalSizePolicy, DisabledBehavior
 from weave.panel.dock_properties import DockProperties
@@ -769,8 +770,7 @@ class BaseControlNode(Node, NodeDataFlow):
         if old_state == NodeState.DISABLED:
             self._is_dirty = True
             if not self._manual_mode:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._fenced_evaluate)
+                self._schedule_eval()
 
         # anything -> DISABLED: Already preserved, notify downstream
         elif new_state == NodeState.DISABLED:
@@ -782,13 +782,47 @@ class BaseControlNode(Node, NodeDataFlow):
             self._cached_values.clear()
             self._is_dirty = True
             if not self._manual_mode:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._fenced_evaluate)
+                self._schedule_eval()
 
     def _safe_evaluate(self) -> None:
         """Evaluate with safety checks for Qt deletion."""
         if self._is_scene_valid():
             self.evaluate()
+
+    # ==================================================================
+    # Evaluation scheduling
+    # ==================================================================
+
+    def _eval_entrypoint(self) -> None:
+        """The scheduled evaluation entry for this node type.
+
+        ``BaseControlNode`` runs the fenced synchronous path;
+        ``ThreadedNode`` overrides this to start its worker instead.
+        Called by the scene's :class:`SceneScheduler` (or a fallback
+        timer) — never call directly; go through ``_schedule_eval``.
+        """
+        self._fenced_evaluate()
+
+    def _schedule_eval(self, deferred: bool = False) -> None:
+        """Queue this node for evaluation.
+
+        Routes through the scene's :class:`SceneScheduler` when one
+        exists (topologically ordered batch evaluation); falls back to
+        a per-node 0ms timer on plain scenes.  ``deferred`` marks a
+        dependency-barrier retry (upstream still computing), which the
+        scheduler re-ticks at a small delay instead of respinning at
+        0ms.
+        """
+        self._eval_pending = True
+        try:
+            scene = self.scene()
+        except RuntimeError:
+            return
+        scheduler = get_scene_scheduler(scene)
+        if scheduler is not None:
+            scheduler.request_eval(self, deferred=deferred)
+        else:
+            QTimer.singleShot(16 if deferred else 0, self._eval_entrypoint)
 
     # ==================================================================
     # Fence & Barrier Management
@@ -882,12 +916,11 @@ class BaseControlNode(Node, NodeDataFlow):
             return
 
         # Synchronization Barrier: wait for upstream nodes to finish.
-        # If upstream is still busy, RESCHEDULE so we try again on the
-        # next event-loop tick instead of relying solely on upstream to
-        # wake us via _mark_downstream_dirty.
+        # If upstream is still busy, RESCHEDULE so we try again shortly
+        # instead of relying solely on upstream to wake us via
+        # _mark_downstream_dirty.
         if not self._are_inputs_ready():
-            self._eval_pending = True
-            QTimer.singleShot(0, self._fenced_evaluate)
+            self._schedule_eval(deferred=True)
             return
 
         self._increment_eval_fence()
@@ -913,10 +946,9 @@ class BaseControlNode(Node, NodeDataFlow):
         NodeDataFlow.set_dirty(self, reason)
 
         if not self._manual_mode and not self._eval_pending:
-            self._eval_pending = True
-            # Fence increment moved inside _fenced_evaluate so we don't hold it
-            # unnecessarily while waiting at the dependency barrier
-            QTimer.singleShot(0, self._fenced_evaluate)
+            # Fence increment happens inside _fenced_evaluate so we don't
+            # hold it while waiting at the dependency barrier.
+            self._schedule_eval()
         elif self._manual_mode:
             self.update()
 

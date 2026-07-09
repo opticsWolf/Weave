@@ -39,6 +39,7 @@ from weave.canvas.undo_commands import (
 )
 from weave.stylemanager import StyleManager, StyleCategory
 from weave.evalcontext import EvaluationContext
+from weave.engine.scene_scheduler import SceneScheduler
 from weave.logger import get_logger
 
 from weave.canvas.interaction_router import InteractionRouter
@@ -71,6 +72,9 @@ class Canvas(QGraphicsScene):
         # listeners (e.g. UndoManager); it simply mirrors context.idle.
         self.eval_context = EvaluationContext(self)
         self.eval_context.idle.connect(self.eval_fence_idle)
+
+        # Topologically ordered batch evaluation for dirty nodes.
+        self.scheduler = SceneScheduler(self)
 
         self._style_manager = StyleManager.instance()
         self._sync_style_cache()

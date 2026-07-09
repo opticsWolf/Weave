@@ -235,8 +235,15 @@ class ThreadedNode(BaseControlNode):
             self._pending_dirty = True
             self.cancel_compute()
         elif not self._manual_mode and not self._eval_pending:
-            self._eval_pending = True
-            QTimer.singleShot(0, self._start_worker_evaluation)
+            self._schedule_eval()
+
+    def _eval_entrypoint(self) -> None:
+        """Scheduled evaluation entry: start a worker (or forward
+        synchronously when in PASSTHROUGH, where no compute runs)."""
+        if self._state == NodeState.PASSTHROUGH:
+            self._fenced_evaluate()
+        else:
+            self._start_worker_evaluation()
 
     def _start_worker_evaluation(self) -> None:
         """Start worker with proper fence acquisition + dependency barrier."""
@@ -245,11 +252,9 @@ class ThreadedNode(BaseControlNode):
         if not self._is_dirty or self._state == NodeState.DISABLED:
             return
 
-        # Wait for upstream nodes to finish.  Reschedule on next tick.
+        # Wait for upstream nodes to finish.  Reschedule shortly.
         if not self._are_inputs_ready():
-            if not self._eval_pending:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._start_worker_evaluation)
+            self._schedule_eval(deferred=True)
             return
 
         # Acquire fence for this worker.
@@ -313,8 +318,7 @@ class ThreadedNode(BaseControlNode):
                 self._cached_values.clear()
             self._is_dirty = True
             if not self._manual_mode:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._fenced_evaluate)
+                self._schedule_eval()
             return
 
         if old_state == NodeState.DISABLED or old_state == NodeState.PASSTHROUGH:
@@ -322,8 +326,7 @@ class ThreadedNode(BaseControlNode):
                 self._cached_values.clear()
             self._is_dirty = True
             if not self._manual_mode:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._start_worker_evaluation)
+                self._schedule_eval()
 
     # ══════════════════════════════════════════════════════════════
     # Worker callbacks (main thread)
