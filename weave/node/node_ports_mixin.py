@@ -16,7 +16,7 @@ Changelog
 - Added remove_port_by_uuid(), remove_ports() (batch), find_port_by_uuid().
 - clear_ports() now delegates to remove_ports() for consistent cleanup.
 - Added port_removed / port_added signals (declared on Node).
-- FIXED: Removed undefined _dbg reference in _detach_port
+
 """
 
 import uuid

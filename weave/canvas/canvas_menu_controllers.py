@@ -431,7 +431,7 @@ def _node_display_name(node_cls) -> str:
 class _PortSignatureCache:
     """Lazy cache mapping each registered node class to its port signatures.
 
-    FIXED: Uses the "Template Node" pattern. Instead of rapidly creating 
+    Uses the "Template Node" pattern: instead of rapidly creating
     and destroying dummy nodes (which corrupts PySide6's C++ style cache), 
     it keeps one template instance of each node alive in a hidden background scene.
     """

@@ -6,26 +6,14 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-UndoManager — Command-pattern undo/redo with compute-fence tracking
-FIXED VERSION: 
-1. Added missing _merge_open initialization in __init__
-2. Added quiescence period after restore before accepting new commands
-3. Widget slot checks for pending restore state more aggressively
-4. Deferred baseline snapshot to ensure all signals are processed
-5. CIRCUIT BREAKER: Detects stuck fence and forces completion
-6. Added descriptions for UI and fixed encapsulation leak
-7. Initialized _last_macro_size in __init__ and clear() (no more lazy getattr)
-8. Circuit breaker now resets the leaked fence on trip, so a single leak
-   doesn't cascade into every subsequent undo/redo operation
-9. Circuit breaker now also covers fence oscillation (0 → >0 → 0 → ...)
-   via a shared _trip_fence_circuit_breaker helper used by both
-   _try_finish_restore and _restore_final_check; retry counter now
-   accumulates across all reschedules within a single restore
-10. Event-driven fence wakeup (Option A: canvas.eval_fence_idle signal,
-    Option B: per-node compute_finished signal) replaces 0ms busy-poll
-    while waiting for long-running computes. Polling is retained as a
-    250ms safety-net fallback. _max_fence_retries bumped to 480 so the
-    circuit breaker is now a meaningful 120s wall-clock timeout.
+UndoManager — Command-pattern undo/redo with compute-fence tracking.
+
+Waits for the canvas eval fence to settle before closing macros or
+finishing a restore.  Fence wakeup is event-driven (canvas
+``eval_fence_idle`` / per-node ``compute_finished``) with a 250ms
+slow-poll safety net, a post-restore quiescence period, and a circuit
+breaker (~120s) that resets a stuck or oscillating fence so a single
+leak cannot cascade into every subsequent undo/redo operation.
 """
 
 from __future__ import annotations
@@ -62,10 +50,7 @@ def _dbg(msg: str) -> None:
 
 
 class UndoManager:
-    """Command-stack undo/redo with compute-fence-based macro support.
-    
-    FIXED: Added circuit breaker for stuck fence detection.
-    """
+    """Command-stack undo/redo with compute-fence-based macro support."""
 
     def __init__(
         self,
@@ -81,7 +66,6 @@ class UndoManager:
         self._redo_stack: deque[UndoCommand] = deque(maxlen=max_steps)
         self._restoring: bool = False
 
-        # FIXED: Initialize _merge_open (was missing!)
         self._merge_open: bool = False
 
         self._merge_window_ms = merge_window_ms
@@ -525,7 +509,7 @@ class UndoManager:
     def _exit_quiescence(self) -> None:
         """Exit quiescence and finalize the restore operation.
 
-        FIXED: Re-wire any nodes that were restored while ``_restoring``
+        Re-wires any nodes that were restored while ``_restoring``
         was True.  ``_on_node_added`` skips wiring during restore to
         avoid capturing transient signal emissions as undo commands.
         Once the restore is complete we must reconnect the WidgetCore

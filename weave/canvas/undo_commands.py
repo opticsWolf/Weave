@@ -243,7 +243,7 @@ class RemoveNodesCommand(UndoCommand):
             if hasattr(node, 'restore_state'):
                 node.restore_state(state)
             
-            # CRITICAL FIX: Ensure Canvas tracks the newly recreated node
+            # Register through add_node so the Canvas tracks the recreated node
             if hasattr(canvas, 'add_node'):
                 canvas.add_node(node, pos)
             else:

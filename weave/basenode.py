@@ -6,14 +6,8 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-BaseControlNode with robust fence management and enhanced dataflow logic.
-
-FIXED:
-- Added `_are_inputs_ready()` barrier for synchronous multi-input dependency synchronization.
-- Delegated `_handle_state_transition` re-evaluation to `self.set_dirty()` to ensure polymorphic safety.
-- Fixed `AttributeError` for computing pulse animations.
-- Fixed Terminal Node crash (0 outputs) in `_normalize_results`.
-- Fixed Passthrough type-dropping for "any" datatypes.
+BaseControlNode: dataflow logic (dirty propagation, caching, state
+handling, streaming/pulse channels) layered on top of the visual Node.
 """
 
 from __future__ import annotations
@@ -76,18 +70,17 @@ class CacheEntry:
 class NodeDataFlow:
     """Mixin to handle logic state, dirty-flag propagation, and lazy evaluation.
 
-    Key improvements over base implementation:
-    - Robust cycle detection in request_data()
-    - Atomic cache updates for thread-safety
-    - Better passthrough that properly pulls from upstream 
-    - State change notifications with reason
+    Covers cycle detection in ``request_data()``, atomic cache swaps,
+    passthrough forwarding, and reasoned state-change notifications.
+    All dataflow entry points are main-thread only; worker threads hand
+    results back via the owning node's Qt signals.
     """
 
     def __init__(self) -> None:
         self._is_dirty: bool = True
         self._is_computing: bool = False
         self._cached_values: Dict[str, CacheEntry] = {}
-        self._last_valid_values: Dict[str, Any] = {}  # NEW: Preserved before disable
+        self._last_valid_values: Dict[str, Any] = {}  # snapshot served while DISABLED
         self._manual_mode: bool = False
         self._disabled_behavior: DisabledBehavior = DisabledBehavior.USE_NONE
         self._port_defaults: Dict[str, Any] = {}
@@ -148,8 +141,9 @@ class NodeDataFlow:
     def request_data(self, port_name: str, visited: Optional[Set[int]] = None) -> Any:
         """Retrieves data for a specific port, evaluating upstream if necessary.
 
-        IMPROVED: Now properly handles DISABLED and PASSTHROUGH states with cycle detection.
-        
+        Handles DISABLED and PASSTHROUGH states and guards against
+        dependency cycles via the ``visited`` set.
+
         Args:
             port_name: The name of the output port to retrieve.
             visited: A set of node IDs to detect dependency cycles.
@@ -221,12 +215,10 @@ class NodeDataFlow:
     def evaluate(self, visited: Optional[Set[int]] = None) -> None:
         """Orchestrates upstream data gathering and local computation.
 
-        IMPROVED: Better state handling and atomic cache updates.
-        FIXED: ``_mark_downstream_dirty`` moved to ``finally`` so
-        downstream nodes waiting at the barrier are always woken up,
-        even when ``compute()`` raises.  Without this, an exception in
-        any upstream node permanently orphans the entire downstream
-        chain.
+        ``_mark_downstream_dirty`` runs in ``finally`` so downstream
+        nodes waiting at the barrier are always woken up, even when
+        ``compute()`` raises — otherwise an exception in any upstream
+        node permanently orphans the entire downstream chain.
         """
         # --- 1. STATE CHECK: DISABLED ---
         if self._state == NodeState.DISABLED:
@@ -255,7 +247,6 @@ class NodeDataFlow:
             results = self._normalize_results(results)
 
             # --- 6. BUILD NEW CACHE (atomic update) ---
-            import time
             timestamp = time.time()
             for port_name, value in results.items():
                 new_cache[port_name] = CacheEntry(
@@ -404,8 +395,9 @@ class NodeDataFlow:
 
     def _apply_passthrough(self, input_values: Dict[str, Any]) -> Dict[str, Any]:
         """Maps inputs to outputs for passthrough mode.
-        
-        IMPROVED: Better matching strategies and type compatibility checks.
+
+        Matching order: exact name match, then index-based (with type
+        compatibility check), then first non-None input as fallback.
         """
         results = {}
         in_ports = getattr(self, 'inputs', [])
@@ -514,8 +506,6 @@ class _StreamSignaller(QObject):
 class BaseControlNode(Node, NodeDataFlow):
     """Hybrid Node: Combines UI (Node) with Logic (NodeDataFlow).
 
-    IMPROVED: Comprehensive state change handling with proper cache management.
-    
     Class-Level Metadata (override in subclasses):
         node_class:        Category string for registry tree (e.g. "Math").
         node_subclass:     Subcategory string (e.g. "Trigonometry").
@@ -593,9 +583,10 @@ class BaseControlNode(Node, NodeDataFlow):
         
         self._vertical_size_policy = type(self).vertical_size_policy
 
-        # Fence tracking
+        # Fence tracking: _fence_token is a counting semaphore so a node
+        # can hold multiple concurrent fence increments (e.g. overlapping
+        # threaded evaluations) without under-releasing.
         self._eval_pending: bool = False
-        # ── THE FIX: Now acts as a counting semaphore ──
         self._fence_token: int = 0
         self._fence_scene_ref: Optional[weakref.ref] = None
 
@@ -733,12 +724,11 @@ class BaseControlNode(Node, NodeDataFlow):
         │ PASSTHROUGH  │ clear+reeval   │ preserve+notify│ -              │
         └──────────────┴────────────────┴────────────────┴────────────────┘
 
-        FIXED: State transitions unconditionally force ``_is_dirty = True``
-        and schedule ``_fenced_evaluate`` directly, bypassing ``set_dirty``
+        State transitions unconditionally force ``_is_dirty = True`` and
+        schedule ``_fenced_evaluate`` directly, bypassing ``set_dirty``
         whose ``NodeDataFlow.set_dirty`` guard (``if _is_dirty: return``)
-        can swallow the request when the node is already dirty.  The cache
-        clear + mode switch MUST trigger a fresh evaluation — the old code
-        did this correctly via direct assignment.
+        would swallow the request when the node is already dirty.  The
+        cache clear + mode switch MUST trigger a fresh evaluation.
         """
 
         # DISABLED -> anything else: Restore and re-evaluate
@@ -783,7 +773,8 @@ class BaseControlNode(Node, NodeDataFlow):
             if scene is not None:
                 current = getattr(scene, '_eval_fence', 0)
                 scene._eval_fence = current + 1
-                # CRITICAL FIX: Store weak reference to scene
+                # Weak ref lets us decrement later even if the node has
+                # been removed from the scene in the meantime.
                 self._fence_scene_ref = weakref.ref(scene)
                 _dbg(f"fence increment: {current} -> {current + 1} "
                      f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
@@ -864,12 +855,12 @@ class BaseControlNode(Node, NodeDataFlow):
     def _fenced_evaluate(self) -> None:
         """Run evaluate with guaranteed fence cleanup and barrier synchronization.
 
-        FIXED: When the barrier fails, reschedule instead of silently
-        dropping.  The old code (``_safe_evaluate``) had no barrier and
-        *always* evaluated.  A silent drop leaves the node dirty with
-        ``_eval_pending = False`` — if the upstream ``_mark_downstream_dirty``
-        recovery is not reached (e.g. upstream ``compute()`` throws), the
-        node stays stuck showing stale cached data forever.
+        When the barrier is not ready the node reschedules itself for
+        the next event-loop tick instead of silently dropping.  A silent
+        drop would leave the node dirty with ``_eval_pending = False`` —
+        if the upstream ``_mark_downstream_dirty`` recovery is never
+        reached (e.g. upstream ``compute()`` throws), the node would be
+        stuck showing stale cached data forever.
         """
         self._eval_pending = False
 
@@ -881,9 +872,8 @@ class BaseControlNode(Node, NodeDataFlow):
         # next event-loop tick instead of relying solely on upstream to
         # wake us via _mark_downstream_dirty.
         if not self._are_inputs_ready():
-            if not self._eval_pending:
-                self._eval_pending = True
-                QTimer.singleShot(0, self._fenced_evaluate)
+            self._eval_pending = True
+            QTimer.singleShot(0, self._fenced_evaluate)
             return
 
         self._increment_eval_fence()
@@ -1001,7 +991,7 @@ class BaseControlNode(Node, NodeDataFlow):
         self._last_valid_values.pop(name, None)
         self._port_defaults.pop(name, None)
 
-        # FIXED: Only mark dirty if node is still in a valid scene and not computing
+        # Only mark dirty if the node is still in a valid scene and not computing
         if not self._is_computing and self.scene() is not None:
             self.set_dirty("port_removed")
 
@@ -1014,10 +1004,7 @@ class BaseControlNode(Node, NodeDataFlow):
         self.update()
 
     def on_upstream_state_change(self, upstream_node: 'NodeDataFlow', new_state: NodeState) -> None:
-        """React to upstream node state changes.
-        
-        IMPROVED: More intelligent response to upstream changes.
-        """
+        """React to upstream node state changes."""
         if new_state == NodeState.DISABLED:
             # Upstream disabled - we need to re-evaluate with disabled values
             self.set_dirty("upstream_disabled")

@@ -542,7 +542,7 @@ class MarkdownCodeWidget(QWidget):
         if not isinstance(md_text, str):
             raise TypeError("Markdown text must be a string.")
             
-        # CRITICAL FIX for display mirrors:
+        # Display mirrors:
         # When WidgetCore syncs a pre-computed HTML string from a Display node, 
         # it routes it through this default setter. We detect HTML and bypass 
         # the converter to prevent the HTML from being double-escaped.
@@ -667,7 +667,7 @@ def _clone_markdown_code_widget(src: MarkdownCodeWidget, binding) -> MarkdownCod
         mode=mode
     )
     
-    # CRITICAL FIX: Ensure pure-HTML display nodes copy their HTML 
+    # Pure-HTML display nodes must copy their HTML
     # since their `raw_markdown` is functionally bypassed.
     if mode == 'display':
         current_html = src.get_html()
