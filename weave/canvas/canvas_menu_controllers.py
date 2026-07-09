@@ -815,14 +815,15 @@ class CompatibleNodeMenuController:
             )
 
             # 2. Push AddNodeCommand
-            if provider and mgr:
+            if mgr:
                 from weave.canvas.undo_commands import (
                     AddNodeCommand, capture_node_snapshot,
                 )
+                from weave.canvas.undo_manager import default_registry_map
                 uid, cls_name, state, npos = capture_node_snapshot(node)
                 mgr.push(AddNodeCommand(
                     cls_name, state, uid, npos,
-                    provider._get_registry_map(),
+                    default_registry_map(),
                 ))
 
             # 3. Find the matching port on the new node and connect

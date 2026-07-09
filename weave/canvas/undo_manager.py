@@ -734,18 +734,18 @@ class UndoManager:
         def _on_value_changed(port_name: str = ""):
             if not port_name:
                 return
-            
-            # --- ADD THIS PRINT ---
+
+            # DISPLAY-role widgets are computed read-only outputs
+            # (progress bars, status labels).  Their value changes are
+            # engine-driven, not user edits — recording them would fill
+            # the undo stack with one command per streamed frame.
             try:
-                live_val = wc.get_port_value(port_name)
-                print(f"[UNDO SLOT] fired for {port_name}. restoring={self._restoring}, "
-                      f"quiescence={self._quiescence_pending}, "
-                      f"baseline={repr(self._widget_baselines.get((node_uuid, port_name)))}, "
-                      f"live={repr(live_val)}")
-            except Exception as e:
-                print(f"[UNDO SLOT] Error reading live val: {e}")
-            # ----------------------
-            
+                binding = wc.get_binding(port_name)
+                if getattr(getattr(binding, 'role', None), 'name', '') == 'DISPLAY':
+                    return
+            except Exception:
+                pass
+
             if self._restoring or self._quiescence_pending:
                 _dbg(f"value_changed during restore/quiescence: {node_uuid[:8]}:{port_name} "
                      f"— baseline updated, no command")

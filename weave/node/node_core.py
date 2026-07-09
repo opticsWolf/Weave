@@ -311,6 +311,15 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # whose toolTip has not been populated yet.
         _full_title = self.header._title.toolTip() or self.header._title.toPlainText()
 
+        # COMPUTING is transient — a snapshot taken mid-compute (e.g.
+        # deleting a node while its worker runs) must not persist it,
+        # or the restored node replays the pulse animation with no
+        # worker behind it.  Persist the pre-compute state instead.
+        persist_state = self._state
+        if persist_state == NodeState.COMPUTING:
+            persist_state = (getattr(self, '_pre_compute_state', None)
+                             or NodeState.NORMAL)
+
         return {
             "id": self.unique_id,
             "title": _full_title,
@@ -321,7 +330,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             "inputs": inputs_state,
             "outputs": outputs_state,
             "minimized": self.is_minimized,
-            "node_state": self._state.value,
+            "node_state": persist_state.value,
             "vertical_size_policy": self._vertical_size_policy.value,
         }
 
@@ -442,7 +451,12 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # 5. Node Visual State
         if "node_state" in state:
             try:
-                self.set_state(NodeState(state["node_state"]))
+                restored = NodeState(state["node_state"])
+                # Defensive for pre-fix snapshots/files: COMPUTING is
+                # transient and must never be re-entered via restore.
+                if restored == NodeState.COMPUTING:
+                    restored = NodeState.NORMAL
+                self.set_state(restored)
             except (ValueError, TypeError):
                 log.error("Invalid node_state, defaulting to NORMAL")
                 self.set_state(NodeState.NORMAL)

@@ -242,46 +242,69 @@ class RemoveNodesCommand(UndoCommand):
         self._registry = registry_map
 
     def undo(self, canvas) -> None:
-        # 1. Re-create nodes
-        for uid, cls_name, state, pos in self._nodes:
-            cls = self._registry.get(cls_name)
-            if cls is None:
-                log.warning(f"RemoveNodesCommand: '{cls_name}' not in registry")
-                continue
-                
-            node = cls()
-            node.unique_id = uid
-            
-            if hasattr(node, '_eval_pending'):
-                node._eval_pending = True
-                
-            if hasattr(node, 'restore_state'):
-                node.restore_state(state)
-            
-            # Register through add_node so the Canvas tracks the recreated node
-            if hasattr(canvas, 'add_node'):
-                canvas.add_node(node, pos)
-            else:
-                canvas.addItem(node)
-                node.setPos(pos[0], pos[1])
+        # The whole batch runs inside the scene's restore_batch() (same
+        # suppression the serializer and clone paths use) so re-created
+        # nodes don't fire evaluation storms before their connections
+        # are rebuilt.  Their _post_init_eval timers fire after the
+        # batch exits and kick a coherent evaluation pass.
+        from contextlib import nullcontext
+        from weave.evalcontext import ensure_eval_context
 
-            _post_scene_geometry_refresh(node)
+        batch = (ensure_eval_context(canvas).restore_batch()
+                 if hasattr(canvas, 'addItem') else nullcontext())
 
-            if hasattr(node, '_eval_pending'):
-                node._eval_pending = False
+        with batch:
+            # 1. Re-create nodes.  Per-node fault isolation: one node
+            # failing to restore must not abort the rest of the batch.
+            for uid, cls_name, state, pos in self._nodes:
+                cls = self._registry.get(cls_name)
+                if cls is None:
+                    log.warning(f"RemoveNodesCommand: '{cls_name}' not in registry")
+                    continue
 
-        # 2. Re-create connections via ConnectionFactory (name-based)
-        for src_uid, src_name, dst_uid, dst_name in self._connections:
-            src_node = resolve_node_by_uuid(canvas, src_uid)
-            dst_node = resolve_node_by_uuid(canvas, dst_uid)
-            if src_node is None or dst_node is None:
-                continue
+                try:
+                    node = cls()
+                    node.unique_id = uid
 
-            src_port = next((p for p in getattr(src_node, 'outputs', []) if p.name == src_name), None)
-            dst_port = next((p for p in getattr(dst_node, 'inputs', []) if p.name == dst_name), None)
+                    if hasattr(node, '_eval_pending'):
+                        node._eval_pending = True
 
-            if src_port and dst_port:
-                ConnectionFactory.create(canvas, src_port, dst_port, validate=False, trigger_compute=True)
+                    if hasattr(node, 'restore_state'):
+                        node.restore_state(state)
+
+                    # Register through add_node so the Canvas tracks the node
+                    if hasattr(canvas, 'add_node'):
+                        canvas.add_node(node, pos)
+                    else:
+                        canvas.addItem(node)
+                        node.setPos(pos[0], pos[1])
+
+                    _post_scene_geometry_refresh(node)
+
+                    if hasattr(node, '_eval_pending'):
+                        node._eval_pending = False
+                except Exception as e:
+                    log.error(f"RemoveNodesCommand: failed to restore "
+                              f"{cls_name} ({uid[:8]}): {e}")
+
+            # 2. Re-create connections via ConnectionFactory (name-based)
+            for src_uid, src_name, dst_uid, dst_name in self._connections:
+                src_node = resolve_node_by_uuid(canvas, src_uid)
+                dst_node = resolve_node_by_uuid(canvas, dst_uid)
+                if src_node is None or dst_node is None:
+                    continue
+
+                src_port = next((p for p in getattr(src_node, 'outputs', []) if p.name == src_name), None)
+                dst_port = next((p for p in getattr(dst_node, 'inputs', []) if p.name == dst_name), None)
+
+                if src_port and dst_port:
+                    try:
+                        ConnectionFactory.create(canvas, src_port, dst_port,
+                                                 validate=False, trigger_compute=True)
+                    except Exception as e:
+                        log.error(f"RemoveNodesCommand: failed to reconnect "
+                                  f"{src_uid[:8]}.{src_name} -> "
+                                  f"{dst_uid[:8]}.{dst_name}: {e}")
 
         # ── FULL CANVAS REFRESH ──
         if hasattr(canvas, 'update'):
