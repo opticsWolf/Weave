@@ -11,9 +11,12 @@ import path, syntax error, missing first-party module) fails the test.
 from __future__ import annotations
 
 import importlib
+import os
 import pkgutil
 import sys
 import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Third-party packages that are genuinely optional: a weave module may
 # be skipped if (and only if) importing it raises ModuleNotFoundError

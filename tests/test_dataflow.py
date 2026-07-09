@@ -11,7 +11,10 @@ Run directly (``python tests/test_dataflow.py``) or via pytest.
 
 from __future__ import annotations
 
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _process_events(app, ms: int = 50) -> None:
