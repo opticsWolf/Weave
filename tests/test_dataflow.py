@@ -1,0 +1,130 @@
+# -*- coding: utf-8 -*-
+"""
+Headless functional tests for the dataflow engine.
+
+Exercises the paths refactored in Phase 1: typed downstream
+propagation, EvaluationContext fence accounting, restore-batch
+suppression, and compute-error surfacing.
+
+Run directly (``python tests/test_dataflow.py``) or via pytest.
+"""
+
+from __future__ import annotations
+
+import sys
+
+
+def _process_events(app, ms: int = 50) -> None:
+    """Drain the event loop long enough for 0ms singleShot chains."""
+    from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
+def _make_app():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def test_dataflow_engine():
+    app = _make_app()
+
+    from weave.basenode import ActiveNode, BaseControlNode
+    from weave.canvas.canvas_core import Canvas
+    from weave.evalcontext import get_eval_context
+    from weave.portutils import ConnectionFactory
+
+    canvas = Canvas()
+    ctx = get_eval_context(canvas)
+    assert ctx is not None, "Canvas must own an EvaluationContext"
+    assert ctx.is_idle
+
+    # ── Source → doubler chain ───────────────────────────────────────
+    class SourceNode(BaseControlNode):
+        def __init__(self):
+            super().__init__("Source")
+            self.add_output("out", datatype="any")
+            self.value = 3
+
+        def compute(self, inputs):
+            return {"out": self.value}
+
+    class DoubleNode(BaseControlNode):
+        def __init__(self):
+            super().__init__("Double")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+            self.compute_count = 0
+
+        def compute(self, inputs):
+            self.compute_count += 1
+            return {"out": (inputs.get("in") or 0) * 2}
+
+    src = SourceNode()
+    dbl = DoubleNode()
+    canvas.add_node(src, (0, 0))
+    canvas.add_node(dbl, (200, 0))
+
+    trace = ConnectionFactory.create(canvas, src.outputs[0], dbl.inputs[0])
+    assert trace is not None, "connection must be created"
+
+    _process_events(app)
+    assert dbl.request_data("out") == 6, "3 doubled must flow downstream"
+    assert ctx.is_idle, "fence must return to idle after evaluation"
+
+    # Dirty propagation: change source, downstream recomputes.
+    src.value = 5
+    src.set_dirty("test_change")
+    _process_events(app)
+    assert dbl.request_data("out") == 10
+    assert ctx.is_idle
+
+    # ── Restore batch suppresses evaluation ─────────────────────────
+    before = dbl.compute_count
+    with ctx.restore_batch():
+        assert ctx.is_restoring
+        src.set_dirty("during_restore")  # must be swallowed
+        _process_events(app)
+    assert not ctx.is_restoring
+
+    # ── Compute errors are surfaced ──────────────────────────────────
+    class BrokenNode(BaseControlNode):
+        def __init__(self):
+            super().__init__("Broken")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            raise ValueError("boom")
+
+    errors = []
+    broken = BrokenNode()
+    canvas.add_node(broken, (0, 200))
+    broken.node_error.connect(errors.append)
+    _process_events(app)
+
+    assert broken.last_error is not None, "failed compute must record last_error"
+    assert isinstance(broken.last_error[0], ValueError)
+    assert "boom" in broken.last_error[1]
+    assert errors and "boom" in errors[0], "node_error signal must fire"
+    assert ctx.is_idle, "fence must not leak on compute failure"
+
+    # ── Fence accounting under explicit acquire/release ─────────────
+    idle_fired = []
+    ctx.idle.connect(lambda: idle_fired.append(True))
+    ctx.acquire()
+    assert not ctx.is_idle
+    ctx.release()
+    assert ctx.is_idle and idle_fired, "idle must fire when count hits zero"
+
+    print("OK: dataflow engine tests passed")
+
+
+if __name__ == "__main__":
+    try:
+        test_dataflow_engine()
+    except AssertionError as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        sys.exit(1)

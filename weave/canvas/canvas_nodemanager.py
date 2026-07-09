@@ -23,7 +23,7 @@ Three V4 alignments compared with the previous implementation:
 
 * ``restore_state`` is wrapped in ``WidgetCore.suppress_signals()``
   per R14.2.  The whole clone batch is also wrapped in a
-  ``scene._restoring`` toggle so ``ThreadedNode`` workers and the
+  scene-level restore batch (``EvaluationContext.restore_batch``) so ``ThreadedNode`` workers and the
   stream/pulse dispatchers stay quiet until traces are reconstructed.
 
 * ``_reconstruct_connections`` resolves ports by **name on both
@@ -147,7 +147,7 @@ class NodeManager:
         (via ``BaseControlNode.get_state`` / ``restore_state``), and
         internal topology between the cloned nodes themselves.
 
-        The whole batch runs under ``scene._restoring = True`` so:
+        The whole batch runs inside the scene's ``restore_batch()`` so:
 
         * ``ThreadedNode.set_dirty`` short-circuits — no worker is
           started while ports are still being wired up.
@@ -182,13 +182,14 @@ class NodeManager:
 
         new_nodes: List[QGraphicsItem] = []
 
-        # Toggle the scene-level restoring flag for the whole batch.
-        # Use ``getattr`` with a default so we restore the previous
-        # value on exit — this keeps nested clone calls safe.
-        prev_restoring = getattr(self._scene, '_restoring', False)
-        self._scene._restoring = True
+        # Mark the whole clone batch as a restore on the scene's
+        # evaluation context (re-entrant, so nested clone calls are
+        # safe).  The flag is lifted before this method returns so the
+        # _post_init_eval timers queued during clone see the scene in
+        # its normal state when they fire.
+        from weave.evalcontext import ensure_eval_context
 
-        try:
+        with ensure_eval_context(self._scene).restore_batch():
             # PASS 1: Instantiation & State Restoration
             for original in nodes:
                 clone = self._clone_single_node(original, offset)
@@ -201,12 +202,6 @@ class NodeManager:
             if len(new_nodes) > 1:
                 log.debug(f"Reconstructing connections for {len(new_nodes)} nodes...")
                 self._reconstruct_connections(original_to_clone)
-
-        finally:
-            # Lift the flag *before* this method returns so the
-            # _post_init_eval timers queued during clone see the
-            # scene in its normal state when they fire.
-            self._scene._restoring = prev_restoring
 
         # Update UI selection to the new clones
         self._scene.clearSelection()

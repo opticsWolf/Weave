@@ -127,7 +127,9 @@ class UndoManager:
 
     def _eval_fence(self) -> int:
         """Read the scene-level pending-evaluation counter."""
-        return getattr(self._canvas, '_eval_fence', 0)
+        from weave.evalcontext import get_eval_context
+        ctx = get_eval_context(self._canvas)
+        return ctx.count if ctx is not None else 0
 
     # ── Event-driven fence wakeup (Options A + B) ─────────────────────
     #
@@ -439,10 +441,10 @@ class UndoManager:
                 f"Check that _decrement_eval_fence is called even when "
                 f"scene is None."
             )
-            try:
-                setattr(self._canvas, '_eval_fence', 0)
-            except (AttributeError, RuntimeError):
-                pass
+            from weave.evalcontext import get_eval_context
+            ctx = get_eval_context(self._canvas)
+            if ctx is not None:
+                ctx.force_reset(f"UndoManager circuit breaker in {where}")
             self._restore_retry_count = 0
             self._enter_quiescence()
             return True

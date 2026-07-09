@@ -22,8 +22,8 @@ Aligned with the Contract-First node architecture:
   internal widget state directly.
 
 * The pre-V4 ``_eval_pending = True`` hack used to suppress eval
-  storms during restore is removed.  Instead, the canvas-level
-  ``_restoring`` flag is toggled around the whole deserialize batch.
+  storms during restore is removed.  Instead, the scene-level
+  ``EvaluationContext.restore_batch()`` wraps the whole deserialize batch.
   ``ThreadedNode.set_dirty`` and ``BaseControlNode._on_stream_dispatch``
   already honour ``_is_restoring()``, which gates worker dispatch and
   stream fan-out without lying to the per-node fence.
@@ -267,11 +267,11 @@ class GraphSerializer:
         """
         Restore the graph state from a JSON string.
 
-        The whole batch (nodes + connections + view) is wrapped in a
-        ``canvas._restoring = True`` toggle.  Every restore-aware
-        code path on ``BaseControlNode`` honors the flag via
-        ``_is_restoring()`` — now defined on the base class and
-        inherited by every node type — so during the toggled window:
+        The whole batch (nodes + connections + view) is wrapped in the
+        scene's ``EvaluationContext.restore_batch()``.  Every
+        restore-aware code path on ``BaseControlNode`` honors the flag
+        via ``_is_restoring()`` — defined on the base class and
+        inherited by every node type — so during the batch window:
 
         * ``BaseControlNode.set_dirty`` and ``ThreadedNode.set_dirty``
           both return immediately.  No ``_fenced_evaluate`` runs, no
@@ -282,7 +282,7 @@ class GraphSerializer:
           that escape during init.
         * ``ThreadedManualNode.execute`` no-ops if invoked directly.
 
-        When the flag is lifted in this method's ``finally`` clause,
+        When the batch exits,
         each node's ``_post_init_eval`` timer (queued during
         ``__init__``) fires through the now-unblocked ``set_dirty``
         path and propagates dirtiness across the complete graph;
@@ -313,15 +313,18 @@ class GraphSerializer:
             log.error(f"Failed to parse JSON data: {e}")
             return
 
-        # Toggle the canvas-level restoring flag for the whole batch.
-        # Use ``getattr`` with a default so we restore the previous
-        # value (rather than blindly setting False) — this keeps
-        # nested restores safe.
-        prev_restoring = getattr(canvas, '_restoring', False)
-        if canvas is not None:
-            canvas._restoring = True
+        # Mark the whole batch as a restore on the scene's evaluation
+        # context; restore_batch() is re-entrant so nested restores are
+        # safe.  The flag is lifted before this function returns so the
+        # _post_init_eval timers queued during restore see the canvas
+        # in its normal state when they fire.
+        from contextlib import nullcontext
+        from weave.evalcontext import ensure_eval_context
 
-        try:
+        batch = (ensure_eval_context(canvas).restore_batch()
+                 if canvas is not None else nullcontext())
+
+        with batch:
             # Deserialize nodes first (in dependency-agnostic order;
             # the dependency barrier handles eval ordering after).
             node_map: Dict[str, Any] = {}
@@ -338,13 +341,6 @@ class GraphSerializer:
             # Restore view state if provided
             if "view" in parsed_data and view is not None:
                 self._restore_view(view, parsed_data["view"])
-
-        finally:
-            # Lift the flag *before* the function returns so the
-            # _post_init_eval timers queued during restore see the
-            # canvas in its normal state when they fire.
-            if canvas is not None:
-                canvas._restoring = prev_restoring
 
     def _restore_node(self, canvas, n_data: Dict[str, Any]) -> Optional[Any]:
         """Restore a single node ensuring UUID consistency."""

@@ -38,6 +38,7 @@ from weave.canvas.undo_commands import (
     get_node_uid, AddNodeCommand, capture_node_snapshot, AddConnectionCommand
 )
 from weave.stylemanager import StyleManager, StyleCategory
+from weave.evalcontext import EvaluationContext
 from weave.logger import get_logger
 
 from weave.canvas.interaction_router import InteractionRouter
@@ -65,7 +66,12 @@ class Canvas(QGraphicsScene):
     def __init__(self, parent=None, config=None):
         super().__init__(parent)
 
-        self._eval_fence: int = 0
+        # Single owner of the eval fence + restore flag for this scene.
+        # eval_fence_idle stays as a canvas-level signal for existing
+        # listeners (e.g. UndoManager); it simply mirrors context.idle.
+        self.eval_context = EvaluationContext(self)
+        self.eval_context.idle.connect(self.eval_fence_idle)
+
         self._style_manager = StyleManager.instance()
         self._sync_style_cache()
         self._update_grid_pen()

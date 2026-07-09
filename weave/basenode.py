@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+import traceback
 import uuid
 import weakref
 from enum import Enum
@@ -27,6 +28,11 @@ from PySide6.QtCore import Qt, Signal, Slot, QTimer, QObject
 from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView
 from PySide6.QtGui import QColor, QPainter
 
+from weave.contracts import (
+    EvaluatableNode, StateAwareNode, StreamReceiver, PulseReceiver,
+    WidgetCoreLike,
+)
+from weave.evalcontext import EvaluationContext, ensure_eval_context, get_eval_context
 from weave.node.node_core import Node
 from weave.node.node_enums import NodeState, VerticalSizePolicy, DisabledBehavior
 from weave.panel.dock_properties import DockProperties
@@ -74,6 +80,9 @@ class NodeDataFlow:
     passthrough forwarding, and reasoned state-change notifications.
     All dataflow entry points are main-thread only; worker threads hand
     results back via the owning node's Qt signals.
+
+    The host class must provide ``inputs`` and ``outputs`` port lists
+    (``Node`` does); this mixin is not usable standalone.
     """
 
     def __init__(self) -> None:
@@ -85,6 +94,9 @@ class NodeDataFlow:
         self._disabled_behavior: DisabledBehavior = DisabledBehavior.USE_NONE
         self._port_defaults: Dict[str, Any] = {}
         self._state: NodeState = NodeState.NORMAL
+        # (exception, formatted traceback) of the last failed compute(),
+        # cleared on the next successful evaluation.
+        self.last_error: Optional[tuple] = None
 
     def set_port_default(self, port_name: str, default_value: Any) -> None:
         """Set a default value for an output port (used when disabled with USE_DEFAULT)."""
@@ -109,29 +121,25 @@ class NodeDataFlow:
         self._is_dirty = True
         self._mark_downstream_dirty(reason)
 
+    def _iter_downstream_nodes(self):
+        """Yield each distinct downstream node connected to our outputs."""
+        for port in self.outputs:
+            for trace in port.connected_traces:
+                target = trace.target
+                if target is not None and target.node is not None:
+                    yield target.node
+
     def _mark_downstream_dirty(self, reason: str = "upstream_change") -> None:
         """Mark all downstream nodes as dirty with a reason."""
-        outputs = getattr(self, 'outputs', [])
-        for port in outputs:
-            traces = getattr(port, 'connected_traces', [])
-            for trace in traces:
-                if trace.target and trace.target.node:
-                    downstream = trace.target.node
-                    if hasattr(downstream, 'set_dirty'):
-                        downstream.set_dirty(reason)
-                    elif hasattr(downstream, '_is_dirty'):
-                        downstream._is_dirty = True
+        for downstream in self._iter_downstream_nodes():
+            if isinstance(downstream, EvaluatableNode):
+                downstream.set_dirty(reason)
 
     def _notify_downstream_state_change(self, new_state: NodeState) -> None:
         """Notify downstream nodes that our state changed (more specific than dirty)."""
-        outputs = getattr(self, 'outputs', [])
-        for port in outputs:
-            traces = getattr(port, 'connected_traces', [])
-            for trace in traces:
-                if trace.target and trace.target.node:
-                    downstream = trace.target.node
-                    if hasattr(downstream, 'on_upstream_state_change'):
-                        downstream.on_upstream_state_change(self, new_state)
+        for downstream in self._iter_downstream_nodes():
+            if isinstance(downstream, StateAwareNode):
+                downstream.on_upstream_state_change(self, new_state)
 
     def on_upstream_state_change(self, upstream_node: 'NodeDataFlow', new_state: NodeState) -> None:
         """Hook called when an upstream node changes state. Override for custom behavior."""
@@ -265,16 +273,21 @@ class NodeDataFlow:
             for port_name, entry in new_cache.items():
                 self._last_valid_values[port_name] = entry.value
 
+            self.last_error = None
+
             # --- 8. UI HOOK ---
-            if hasattr(self, 'on_evaluate_finished'):
-                self.on_evaluate_finished()
+            self.on_evaluate_finished()
 
         except Exception as e:
-            log.info(f"Error computing node {self}: {e}")
+            tb = traceback.format_exc()
+            self.last_error = (e, tb)
+            log.error("compute() failed on %s: %s\n%s",
+                      type(self).__name__, e, tb)
             # Mark cache entries as invalid but preserve values
             for port_name, entry in self._cached_values.items():
                 if isinstance(entry, CacheEntry):
                     entry.is_valid = False
+            self.on_compute_error(e)
 
         finally:
             self._is_computing = False
@@ -315,21 +328,20 @@ class NodeDataFlow:
         read their own (possibly stale) outputs back as inputs.
         """
         input_params: Dict[str, Any] = {}
-        inputs = getattr(self, 'inputs', [])
 
         # Resolve WidgetCore once for both passes
-        wc = getattr(self, '_widget_core', None)
+        wc: Optional[WidgetCoreLike] = getattr(self, '_widget_core', None)
 
         # ── Pass 1: graph input ports ───────────────────────────────
-        for port in inputs:
+        for port in self.inputs:
             val = None
-            traces = getattr(port, 'connected_traces', [])
+            traces = port.connected_traces
 
             if traces:
                 trace = traces[0]  # Single-source assumption
                 src_port = trace.source
 
-                if src_port and src_port.node:
+                if src_port is not None and isinstance(src_port.node, EvaluatableNode):
                     # Request data - upstream will handle its own state
                     val = src_port.node.request_data(src_port.name, visited)
 
@@ -338,7 +350,7 @@ class NodeDataFlow:
                         val = None
 
             # Fall back to WidgetCore for unconnected bidirectional ports
-            if val is None and wc is not None and hasattr(wc, 'get_binding'):
+            if val is None and wc is not None:
                 binding = wc.get_binding(port.name)
                 if binding is not None:
                     role_name = getattr(binding.role, 'name', '')
@@ -353,7 +365,7 @@ class NodeDataFlow:
         # ── Pass 2: node-local INTERNAL widgets ─────────────────────
         # Read on the main thread (callers are responsible for invoking
         # us there — ThreadedNode does so via _start_worker_evaluation).
-        if wc is not None and hasattr(wc, 'bindings'):
+        if wc is not None:
             try:
                 bindings_view = wc.bindings()
             except Exception:
@@ -373,8 +385,8 @@ class NodeDataFlow:
 
     def _normalize_results(self, results: Any) -> Dict[str, Any]:
         """Convert compute() return value to standard dict format."""
-        outputs = getattr(self, 'outputs', [])
-        
+        outputs = self.outputs
+
         if isinstance(results, dict):
             return results
         
@@ -400,8 +412,8 @@ class NodeDataFlow:
         compatibility check), then first non-None input as fallback.
         """
         results = {}
-        in_ports = getattr(self, 'inputs', [])
-        out_ports = getattr(self, 'outputs', [])
+        in_ports = self.inputs
+        out_ports = self.outputs
         
         # Build lookup for faster access
         input_by_name = {p.name: input_values.get(p.name) for p in in_ports}
@@ -455,6 +467,21 @@ class NodeDataFlow:
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """User-definable logic. Override in subclasses."""
         return {}
+
+    def on_evaluate_finished(self) -> None:
+        """Hook called after a successful evaluation.  Default: no-op.
+
+        ``BaseControlNode`` overrides this to emit ``data_updated``
+        and repaint.
+        """
+
+    def on_compute_error(self, error: Exception) -> None:
+        """Hook called when ``compute()`` raises.  Default: no-op.
+
+        ``BaseControlNode`` overrides this to emit ``node_error``.
+        The exception and formatted traceback are available on
+        ``self.last_error``.
+        """
 
     def trigger(self) -> None:
         """Forces evaluation manually (bypassing manual mode)."""
@@ -577,18 +604,29 @@ class BaseControlNode(Node, NodeDataFlow):
     node_streamed = Signal(str, object)   # (port_name, value)
     node_pulsed = Signal(str, object)     # (port_name, payload)
 
+    #: Emitted on the main thread when compute() raises.  Carries a
+    #: short error message; the full traceback is on ``last_error``.
+    node_error = Signal(str)
+
     def __init__(self, title: str, **kwargs):
         Node.__init__(self, title, **kwargs)
         NodeDataFlow.__init__(self)
-        
+
         self._vertical_size_policy = type(self).vertical_size_policy
+
+        # Optional WidgetCore; node subclasses assign it when they
+        # build their widget layout.
+        self._widget_core: Optional[WidgetCoreLike] = getattr(
+            self, '_widget_core', None)
 
         # Fence tracking: _fence_token is a counting semaphore so a node
         # can hold multiple concurrent fence increments (e.g. overlapping
         # threaded evaluations) without under-releasing.
         self._eval_pending: bool = False
         self._fence_token: int = 0
-        self._fence_scene_ref: Optional[weakref.ref] = None
+        # Weak ref to the EvaluationContext we acquired from, so we can
+        # release even after removal from the scene.
+        self._fence_ctx_ref: Optional[weakref.ref] = None
 
         # ── Streaming + pulse infrastructure ─────────────────────
         # Both channels share one QObject so cross-thread bouncing is
@@ -629,31 +667,29 @@ class BaseControlNode(Node, NodeDataFlow):
         replaying serialized state so that batch deserialize / clone /
         undo-redo don't trip a storm of premature evaluations.
 
-        The flag lives on the canvas (``QGraphicsScene`` subclass)
+        The flag lives on the scene's :class:`EvaluationContext`
         rather than on individual nodes because restore is a scene-
-        wide event: the serializer toggles ``canvas._restoring`` once
-        for the whole batch.  If the node has no scene yet (e.g. a
+        wide event: the serializer enters ``restore_batch()`` once for
+        the whole batch.  If the node has no scene yet (e.g. a
         free-floating clone before ``add_node``) we treat that as
         "not restoring" — restore-aware suppression only matters once
         the node is wired into the scene.
 
         Returns:
-            ``True`` if a scene is attached and its ``_restoring``
-            attribute is truthy; ``False`` otherwise (including when
-            the C++ scene side has been deleted out from under us).
+            ``True`` if a scene is attached and its evaluation context
+            is inside a restore batch; ``False`` otherwise (including
+            when the C++ scene side has been deleted out from under us).
         """
         try:
-            canvas = self.scene()
-            if canvas is not None:
-                return getattr(canvas, '_restoring', False)
+            ctx = get_eval_context(self.scene())
         except RuntimeError:
-            pass
-        return False
+            return False
+        return ctx.is_restoring if ctx is not None else False
 
     def _update_colors(self, is_selected: bool):
         super()._update_colors(is_selected)
         wc = getattr(self, '_widget_core', None)
-        if wc is not None and hasattr(wc, 'apply_node_palette'):
+        if wc is not None:
             wc.apply_node_palette(
                 self.header._bg_color,
                 self.body._bg_color,
@@ -690,13 +726,11 @@ class BaseControlNode(Node, NodeDataFlow):
 
         # --- STEP 2: Pre-transition work ---
 
-        # Use the correct encapsulated method names from NodePulseAnimMixin (§3)
+        # Pulse animation from NodePulseAnimMixin (always in Node's MRO)
         if state == NodeState.COMPUTING:
-            if hasattr(self, '_start_computing_pulse'):
-                self._start_computing_pulse()
+            self._start_computing_pulse()
         elif old_state == NodeState.COMPUTING:
-            if hasattr(self, '_stop_computing_pulse'):
-                self._stop_computing_pulse()
+            self._stop_computing_pulse()
 
         # Preserve cache snapshot before entering DISABLED so that
         # USE_LAST_VALID can serve the final good values downstream.
@@ -761,71 +795,51 @@ class BaseControlNode(Node, NodeDataFlow):
     # ==================================================================
 
     def _increment_eval_fence(self) -> None:
-        """Increment fence with a counting semaphore to support concurrent operations."""
+        """Acquire one token on the scene's :class:`EvaluationContext`."""
         try:
-            # Safely handle legacy nodes that might have initialized this to None
-            if getattr(self, '_fence_token', None) is None:
-                self._fence_token = 0
-
-            self._fence_token += 1
-
             scene = self.scene()
-            if scene is not None:
-                current = getattr(scene, '_eval_fence', 0)
-                scene._eval_fence = current + 1
-                # Weak ref lets us decrement later even if the node has
-                # been removed from the scene in the meantime.
-                self._fence_scene_ref = weakref.ref(scene)
-                _dbg(f"fence increment: {current} -> {current + 1} "
-                     f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
         except RuntimeError:
-            pass
+            return
+        if scene is None:
+            return
+
+        self._fence_token += 1
+        ctx = ensure_eval_context(scene)
+        ctx.acquire()
+        # Weak ref lets us release later even if the node has been
+        # removed from the scene in the meantime.
+        self._fence_ctx_ref = weakref.ref(ctx)
+        _dbg(f"fence acquire: count={ctx.count} "
+             f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
 
     def _decrement_eval_fence(self) -> None:
-        """Decrement fence using stored scene reference, supporting multiple concurrent holds."""
-        try:
-            if getattr(self, '_fence_token', None) is None:
-                self._fence_token = 0
+        """Release one token on the :class:`EvaluationContext` we acquired from."""
+        if self._fence_token <= 0:
+            return
+        self._fence_token -= 1
 
-            if self._fence_token > 0:
-                self._fence_token -= 1
-                scene = None
+        ctx: Optional[EvaluationContext] = None
+        if self._fence_ctx_ref is not None:
+            ctx = self._fence_ctx_ref()
+        if ctx is None:
+            # Fallback: context of the current scene (node may have been
+            # re-parented between acquire and release).
+            try:
+                ctx = get_eval_context(self.scene())
+            except RuntimeError:
+                ctx = None
 
-                # Try stored weak reference first (node may be removed from scene)
-                if self._fence_scene_ref is not None:
-                    scene = self._fence_scene_ref()
+        if ctx is not None:
+            ctx.release()
+            _dbg(f"fence release: count={ctx.count} "
+                 f"(node holds {self._fence_token})")
+        else:
+            _dbg(f"WARNING: Cannot release fence, context gone. "
+                 f"Node held {self._fence_token + 1} -> {self._fence_token}")
 
-                # Fallback to current scene() if stored ref is dead
-                if scene is None:
-                    scene = self.scene()
-
-                if scene is not None:
-                    current = getattr(scene, '_eval_fence', 0)
-                    if current > 0:
-                        scene._eval_fence = current - 1
-                        _dbg(f"fence decrement: {current} -> {current - 1} "
-                             f"(node holds {self._fence_token})")
-                        # Notify listeners (e.g. UndoManager) when the canvas
-                        # becomes idle — this lets them stop polling and
-                        # react immediately. Tolerant of canvases that do
-                        # not define the signal (graceful no-op).
-                        if scene._eval_fence == 0:
-                            sig = getattr(scene, 'eval_fence_idle', None)
-                            if sig is not None:
-                                try:
-                                    sig.emit()
-                                except (RuntimeError, AttributeError):
-                                    pass
-                else:
-                    _dbg(f"WARNING: Cannot decrement fence, scene gone. "
-                         f"Node held {self._fence_token + 1} -> {self._fence_token}")
-
-                # Clean up the weak ref when the node holds no more fences
-                if self._fence_token == 0:
-                    self._fence_scene_ref = None
-
-        except RuntimeError:
-            pass
+        # Clean up the weak ref when the node holds no more fences
+        if self._fence_token == 0:
+            self._fence_ctx_ref = None
 
     def _are_inputs_ready(self) -> bool:
         """Dependency Synchronization Barrier.
@@ -833,23 +847,23 @@ class BaseControlNode(Node, NodeDataFlow):
         Ensures this node waits until ALL upstream dependencies have
         finished evaluating before it attempts to compute.
         """
-        for port in getattr(self, 'inputs', []):
-            for trace in getattr(port, 'connected_traces', []):
-                src_port = getattr(trace, 'source', None)
-                if not src_port: continue
-
-                src_node = getattr(src_port, 'node', None)
-                if not src_node: continue
+        for port in self.inputs:
+            for trace in port.connected_traces:
+                src_port = trace.source
+                if src_port is None:
+                    continue
+                src_node = src_port.node
+                if not isinstance(src_node, NodeDataFlow):
+                    continue
                 # 1. Disabled nodes won't compute. Safe to proceed.
-                if getattr(src_node, '_state', None) == NodeState.DISABLED:
+                if src_node._state == NodeState.DISABLED:
                     continue
                 # 2. If upstream is currently running or queued, wait!
-                if getattr(src_node, '_is_computing', False) or getattr(src_node, '_eval_pending', False):
+                if src_node._is_computing or getattr(src_node, '_eval_pending', False):
                     return False
                 # 3. If upstream is marked dirty, it's about to be queued.
-                if getattr(src_node, '_is_dirty', False):
-                    if not getattr(src_node, '_manual_mode', False):
-                        return False
+                if src_node._is_dirty and not src_node._manual_mode:
+                    return False
         return True
 
     def _fenced_evaluate(self) -> None:
@@ -966,7 +980,7 @@ class BaseControlNode(Node, NodeDataFlow):
         if port.is_output:
             return
 
-        wc = getattr(self, '_widget_core', None)
+        wc = self._widget_core
         if wc is None:
             return
 
@@ -974,10 +988,10 @@ class BaseControlNode(Node, NodeDataFlow):
         binding = wc.get_binding(port.name)
         if binding is not None:
             role_name = getattr(binding.role, 'name', '')
-            
+
             # If the widget acts as a fallback for an input, auto-disable it!
             if role_name in ('BIDIRECTIONAL', 'INPUT'):
-                has_connections = len(getattr(port, 'connected_traces', [])) > 0
+                has_connections = len(port.connected_traces) > 0
                 wc.set_port_enabled(port.name, not has_connections)
 
     def _on_port_removed(self, port) -> None:
@@ -999,9 +1013,18 @@ class BaseControlNode(Node, NodeDataFlow):
         """Callback after compute() completes."""
         if not self._is_scene_valid():
             return
-        
+
         self.data_updated.emit()
         self.update()
+
+    def on_compute_error(self, error: Exception) -> None:
+        """Surface a compute() failure to UI listeners via ``node_error``."""
+        if not self._is_scene_valid():
+            return
+        try:
+            self.node_error.emit(str(error))
+        except RuntimeError:
+            pass
 
     def on_upstream_state_change(self, upstream_node: 'NodeDataFlow', new_state: NodeState) -> None:
         """React to upstream node state changes."""
@@ -1046,7 +1069,7 @@ class BaseControlNode(Node, NodeDataFlow):
             * ``BindingPolicy.accepts_stream`` on the receiving binding
               (default ``True``).  Set ``False`` to opt out per-binding.
         """
-        wc = getattr(self, '_widget_core', None)
+        wc = self._widget_core
         if wc is None:
             return
         try:
@@ -1156,21 +1179,15 @@ class BaseControlNode(Node, NodeDataFlow):
         if output_port is None:
             return
 
-        for trace in getattr(output_port, 'connected_traces', []):
-            target_port = getattr(trace, 'target', None)
-            if target_port is None:
+        for trace in output_port.connected_traces:
+            target_port = trace.target
+            if target_port is None or target_port.node is None:
                 continue
-            target_node = getattr(target_port, 'node', None)
-            if target_node is None:
-                continue
-            target_port_name = getattr(target_port, 'name', None)
-            if target_port_name is None:
-                continue
-            handler = getattr(target_node, 'on_upstream_stream', None)
-            if handler is None:
+            target_node = target_port.node
+            if not isinstance(target_node, StreamReceiver):
                 continue
             try:
-                handler(target_port_name, value)
+                target_node.on_upstream_stream(target_port.name, value)
             except Exception as e:
                 log.warning(
                     f"Stream handler failed on {type(target_node).__name__}: {e}"
@@ -1189,21 +1206,15 @@ class BaseControlNode(Node, NodeDataFlow):
         if output_port is None:
             return
 
-        for trace in getattr(output_port, 'connected_traces', []):
-            target_port = getattr(trace, 'target', None)
-            if target_port is None:
+        for trace in output_port.connected_traces:
+            target_port = trace.target
+            if target_port is None or target_port.node is None:
                 continue
-            target_node = getattr(target_port, 'node', None)
-            if target_node is None:
-                continue
-            target_port_name = getattr(target_port, 'name', None)
-            if target_port_name is None:
-                continue
-            handler = getattr(target_node, 'on_pulse', None)
-            if handler is None:
+            target_node = target_port.node
+            if not isinstance(target_node, PulseReceiver):
                 continue
             try:
-                handler(target_port_name, self, payload)
+                target_node.on_pulse(target_port.name, self, payload)
             except Exception as e:
                 log.warning(
                     f"Pulse handler failed on {type(target_node).__name__}: {e}"
@@ -1211,8 +1222,8 @@ class BaseControlNode(Node, NodeDataFlow):
 
     def _find_output_port(self, port_name: str):
         """Locate an output port by name. Override if your port lookup differs."""
-        for port in getattr(self, 'outputs', []):
-            if getattr(port, 'name', None) == port_name:
+        for port in self.outputs:
+            if port.name == port_name:
                 return port
         return None
 
@@ -1250,15 +1261,12 @@ class BaseControlNode(Node, NodeDataFlow):
             self._stream_throttle.clear()
 
         # 2. Release ALL held eval-fence tokens so UndoManager isn't stuck
-        if getattr(self, '_fence_token', None) is None:
-            self._fence_token = 0
-
         while self._fence_token > 0:
             self._decrement_eval_fence()
 
         # 3. Sever WidgetCore Qt signal bindings and event filters (§7)
-        wc = getattr(self, '_widget_core', None)
-        if wc is not None and hasattr(wc, 'cleanup'):
+        wc = self._widget_core
+        if wc is not None:
             try:
                 wc.cleanup()
             except Exception as e:
@@ -1281,9 +1289,9 @@ class BaseControlNode(Node, NodeDataFlow):
             BaseControlNode.get_state() → above + widget_data + dataflow
         '''
         state = super().get_state()
-        
+
         # Widget state — exclusively via WeaveWidgetCore
-        if hasattr(self, '_widget_core') and self._widget_core is not None:
+        if self._widget_core is not None:
             state["widget_data"] = self._widget_core.get_state()
         else:
             state["widget_data"] = {}
@@ -1304,7 +1312,7 @@ class BaseControlNode(Node, NodeDataFlow):
         
         # 2. Restore widget state — exclusively via WeaveWidgetCore
         widget_data = state.get("widget_data")
-        if widget_data and hasattr(self, '_widget_core') and self._widget_core is not None:
+        if widget_data and self._widget_core is not None:
             self._widget_core.set_state(widget_data)
         
         # 3. Restore dataflow metadata
