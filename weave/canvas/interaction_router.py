@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: Apache-2.0
+"""
+
+from enum import Enum
+from typing import Dict, Optional, Type, Any
+from PySide6.QtWidgets import QWidget, QGraphicsItem, QGraphicsProxyWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeyEvent
+
+from weave.widgetcore.interaction_contracts import InteractionPolicy
+
+class LockReason(Enum):
+    WIDGET_FOCUS = "widget_focus"
+    WIDGET_DRAG = "widget_drag"
+
+class DragContextTracker:
+    def __init__(self):
+        self.active_widget: Optional[QWidget] = None
+        self.is_dragging: bool = False
+
+    def start_drag(self, widget: QWidget):
+        self.active_widget = widget
+        self.is_dragging = True
+
+    def end_drag(self):
+        self.active_widget = None
+        self.is_dragging = False
+
+class PolicyRegistry:
+    def __init__(self):
+        self._policies: Dict[Type[QWidget], InteractionPolicy] = {}
+
+    def register(self, widget_type: Type[QWidget], policy: InteractionPolicy):
+        policy.widget_type = widget_type
+        self._policies[widget_type] = policy
+
+    def get_policy(self, widget_type: Type[QWidget]) -> Optional[InteractionPolicy]:
+        if widget_type in self._policies:
+            return self._policies[widget_type]
+            
+        # Fallback to the global ContractRegistry
+        from weave.widgetcore.interaction_contracts import ContractRegistry
+        contract = ContractRegistry.get_contract(widget_type)
+        if contract:
+            return contract.policy
+            
+        for registered_type, policy in self._policies.items():
+            if issubclass(widget_type, registered_type):
+                return policy
+        return None
+
+class InteractionRouter:
+    """
+    Centralized event router handling policy-driven focus and interaction.
+    Eliminates ad-hoc widget logic and the 'suppressed node' anti-pattern.
+    """
+    def __init__(self, canvas: Any):
+        self.canvas = canvas
+        self.registry = PolicyRegistry()
+        self.drag_tracker = DragContextTracker()
+        self._locked_nodes: Dict[QGraphicsItem, LockReason] = {}
+        self._active_widget: Optional[QWidget] = None  # Track explicit interaction
+
+    def register_policy(self, widget_type: Type[QWidget], policy: InteractionPolicy):
+        self.registry.register(widget_type, policy)
+
+    def lock_node_mobility(self, node: QGraphicsItem, reason: LockReason):
+        if not node or not (node.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsMovable):
+            return
+        node.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
+        self._locked_nodes[node] = reason
+
+    def unlock_node_mobility(self, node: QGraphicsItem):
+        if node in self._locked_nodes:
+            try:
+                node.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, True)
+            except RuntimeError:
+                pass
+            del self._locked_nodes[node]
+
+    def unlock_all(self):
+        self._active_widget = None  # Clear explicit tracker
+        for node in list(self._locked_nodes.keys()):
+            self.unlock_node_mobility(node)
+
+    def is_widget_active(self) -> bool:
+        # Primary: Explicit interaction trackers (mouse/drags)
+        if self._active_widget is not None or bool(self._locked_nodes):
+            return True
+            
+        # Fallback: Native scene focus (covers Tab traversal & programmatic focus)
+        focus_item = self.canvas.focusItem()
+        if isinstance(focus_item, QGraphicsProxyWidget):
+            # Guard against stale/detached proxies
+            return focus_item.scene() == self.canvas and focus_item.isVisible()
+            
+        return False
+
+    def get_active_proxy(self) -> Optional[QGraphicsProxyWidget]:
+        for node in self._locked_nodes:
+            core = getattr(node, '_widget_core', None)
+            if core is not None:
+                proxy = core.get_proxy()
+                if proxy is not None:
+                    return proxy
+        focus_item = self.canvas.focusItem()
+        if isinstance(focus_item, QGraphicsProxyWidget):
+            return focus_item
+        return None
+
+    def get_active_widget(self) -> Optional[QWidget]:
+        proxy = self.get_active_proxy()
+        if proxy is not None:
+            container = proxy.widget()
+            if container:
+                return container.focusWidget() or container
+        return None
+
+    def route_key_event(self, event: QKeyEvent) -> bool:
+        if not self.is_widget_active():
+            return False
+            
+        widget = self.get_active_widget()
+        if widget:
+            policy = self.registry.get_policy(type(widget))
+            if policy and not policy.captures_keyboard:
+                return False
+
+        if event.key() == Qt.Key.Key_Escape:
+            self.exit_widget_editing()
+            return True
+            
+        return False # Route to widget natively
+
+    def exit_widget_editing(self):
+        self.unlock_all()
+        focus_item = self.canvas.focusItem()
+        if hasattr(focus_item, "clearFocus"):
+            focus_item.clearFocus()
+            
+    def process_mouse_press(self, event, node: QGraphicsItem, widget: QWidget) -> bool:
+        policy = self.registry.get_policy(type(widget))
+        if not policy:
+            return False
+            
+        if event.button() in policy.native_buttons:
+            self._active_widget = widget  # Mark as actively interacting
+            
+            if policy.suppresses_node_drag:
+                self.lock_node_mobility(node, LockReason.WIDGET_FOCUS)
+            if policy.needs_focus:
+                proxy = self.get_proxy_for_node(node)
+                if proxy:
+                    proxy.setFocus(Qt.FocusReason.MouseFocusReason)
+            return False 
+            
+        return False
+
+    def get_proxy_for_node(self, node) -> Optional[QGraphicsProxyWidget]:
+        core = getattr(node, '_widget_core', None)
+        return core.get_proxy() if core else None
+        
+    def request_update(self):
+        proxy = self.get_active_proxy()
+        if proxy is not None:
+            proxy.update()

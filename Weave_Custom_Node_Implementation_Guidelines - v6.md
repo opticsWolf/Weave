@@ -1,0 +1,1011 @@
+# Weave Custom Node Implementation Guidelines -v6
+
+*Synthesized from framework source (`basenode`, `threadednodes`, `widgetcore`, `mirror_contracts`, `binding_policy`, `portregistry`) and V5/V6 specifications. This document supersedes all prior versions.*
+
+---
+
+## Table of Contents
+
+1. [Base Class Selection](#1--base-class-selection)
+2. [Class Declaration & Registration](#2--class-declaration--registration)
+3. [Construction Canonical Recipe](#3--construction-canonical-recipe)
+4. [Ports, Roles & Datatypes](#4--ports-roles--datatypes)
+5. [Binding Policies & Contract Resolution](#5--binding-policies--contract-resolution)
+6. [The Three Write Pathways](#6--the-three-write-pathways-critical)
+7. [Declarative UI & Visibility](#7--declarative-ui--visibility-v6)
+8. [Threading & Compute Contract](#8--threading--compute-contract)
+9. [Streaming & Pulses](#9--streaming--pulses)
+10. [State, Eval Fence & Undo](#10--state-eval-fence--undo)
+11. [Serialization & Lifecycle](#11--serialization--lifecycle)
+12. [Custom Widgets & MirrorContracts](#12--custom-widgets--mirrorcontracts)
+13. [Action Widgets & Buttons](#13--action-widgets--buttons)
+14. [Decorative & Structural Widgets](#14--decorative--structural-widgets)
+15. [Dynamic Structure & Port Management](#15--dynamic-structure--port-management)
+16. [Port Registry & Custom Data Types](#16--port-registry--custom-data-types)
+17. [Complete V6 Reference Implementation](#17--complete-v6-reference-implementation)
+18. [Pitfall Checklist](#18--pitfall-checklist)
+19. [Quick Decision Tables](#19--quick-decision-tables)
+
+---
+
+## §1 — Base Class Selection
+
+Choose exactly one base class. The framework manages `NodeState.COMPUTING` automatically; **never** set it manually.
+
+| Latency | Trigger | Base Class |
+|---|---|---|
+| **< 16 ms** | Auto-eval on dirty | `ActiveNode` |
+| **< 16 ms** | Manual / Pulse | `ManualNode` |
+| **>= 16 ms** | Auto-eval on dirty | `ThreadedNode` |
+| **>= 16 ms** | Manual / Pulse | `ThreadedManualNode` |
+
+- **`ActiveNode`** / **`ThreadedNode`**: Call `self.set_dirty()` or edit a registered widget to trigger evaluation.
+- **`ManualNode`** / **`ThreadedManualNode`**: Call `self.execute()` to trigger. Upstream `pulse()` auto-calls `execute()` (see [§9](#9--streaming--pulses)).
+- **Threaded variants**: `compute()` runs on a `QThreadPool` worker. All Qt access is forbidden inside `compute()`.
+
+---
+
+## §2 — Class Declaration & Registration
+
+Every concrete node must be decorated with `@register_node`. Declare **all** `ClassVar` metadata.
+
+```python
+from typing import Any, ClassVar, Dict, List, Optional
+from PySide6.QtCore import Signal, Slot
+from PySide6.QtWidgets import QFormLayout
+
+from weave.basenode import (
+    NodeState, VerticalSizePolicy, DisabledBehavior,
+    ActiveNode, ManualNode,
+)
+from weave.threadednodes import ThreadedNode, ThreadedManualNode
+from weave.noderegistry import register_node
+from weave.widgetcore import WidgetCore, PortRole
+from weave.widgetcore.binding_policy import (
+    BindingPolicy, debounced, TRANSIENT, PASSIVE, STREAM_ONLY, ACTION,
+)
+
+@register_node
+class MyNode(ThreadedNode):
+    node_class:           ClassVar[str]                 = "Category"
+    node_subclass:        ClassVar[str]                 = "Subcategory"
+    node_name:            ClassVar[Optional[str]]       = "Display Name"
+    node_description:     ClassVar[Optional[str]]       = "One-liner description."
+    node_tags:            ClassVar[Optional[List[str]]] = ["tag1", "tag2"]
+    node_icon:            ClassVar[Optional[str]]       = "node"
+    vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
+    # FIT = shrinks when content removed; GROW_ONLY (default) = only expands
+```
+
+---
+
+## §3 — Construction Canonical Recipe
+
+Follow this **exact** 5-step order in `__init__`. Do **not** manually wire `value_changed` or `port_value_written`.
+
+```python
+def __init__(self, title: str = "My Node", **kwargs: Any) -> None:
+    super().__init__(title=title, **kwargs)
+
+    # 1. Add graph ports
+    self.add_input("x", datatype="float")
+    self.add_output("y", datatype="float")
+
+    # 2. Build layout + WidgetCore
+    form = QFormLayout()
+    form.setContentsMargins(5, 5, 5, 5)
+    form.setSpacing(4)
+    self._widget_core = WidgetCore(layout=form)
+    self._widget_core.set_node(self)   # CRITICAL: back-reference
+
+    # 3. Create widgets, add to layout, register with WidgetCore
+    self._spin = QDoubleSpinBox()
+    form.addRow("X:", self._spin)
+    self._widget_core.register_widget(
+        "x", self._spin,
+        role=PortRole.BIDIRECTIONAL,
+        datatype="float",
+        default=0.0,
+        add_to_layout=False,   # because you already added it to the form
+    )
+
+    # 4. Mount WidgetCore into the node body
+    self.set_content_widget(self._widget_core)
+
+    # 5. Patch proxy & theme
+    if hasattr(self._widget_core, 'patch_proxy'):
+        self._widget_core.patch_proxy()
+    if hasattr(self._widget_core, 'refresh_widget_palettes'):
+        self._widget_core.refresh_widget_palettes()
+
+    # Initial structural sync if needed
+    self.on_ui_change()
+```
+
+**Why `add_to_layout=False`?** When you place the widget yourself via `form.addRow(...)`, the mirror manager uses the form's row structure to discover labels. Passing `add_to_layout=False` prevents double-insertion while preserving label propagation to dock panels.
+
+---
+
+## §4 — Ports, Roles & Datatypes
+
+### 4.1 Port Roles
+
+| Role | Graph Port? | Persisted? | Reaches `compute()`? | Typical Policy |
+|---|---|---|---|---|
+| `INPUT` | Yes (input) | Yes | Yes (graph -> widget fallback) | `DEFAULT` |
+| `OUTPUT` | Yes (output) | Yes | No (producer-side) | `DEFAULT` |
+| `BIDIRECTIONAL` | Yes (both) | Yes | Yes (graph -> widget fallback) | `DEFAULT` |
+| `DISPLAY` | **No** | **No** | No | `TRANSIENT` |
+| `INTERNAL` | **No** | Yes | **Yes** (auto-gathered) | `DEFAULT` or `ACTION` |
+
+**`INTERNAL` widgets** are node-local config (e.g., a `QComboBox` mode selector). They **do not** create graph ports, but their values are automatically gathered into the `inputs` dict passed to `compute()`. **Do not** call `add_input()` for an `INTERNAL` widget.
+
+**`DISPLAY` widgets** are read-only outputs (e.g., status `QLabel`s). They are excluded from `compute()` inputs and skipped by serialization.
+
+### 4.2 Datatypes
+
+Use lowercase strings. Common registry identifiers:
+- **Primitives**: `generic`, `number`, `float`, `int`, `bool`, `string`
+- **Collections**: `collection`, `list`, `tuple`, `set`, `dict`, `json`
+- **Scientific**: `ndarray`, `dataframe`
+- **Visuals**: `image`, `qimage`, `qpixmap`, `pilimage`, `color`
+- **System**: `datetime`, `filepath`, `dirpath`, `enum`, `regex`, `exec`
+
+---
+
+## §5 — Binding Policies & Contract Resolution
+
+`BindingPolicy` controls how a widget integrates with the node engine (persistence, evaluation, debouncing). It is **orthogonal** to `MirrorContract`, which controls widget I/O semantics.
+
+### 5.1 Policy Presets
+
+| Preset | Persist | Restore | Triggers Eval | User Triggers Eval | Accepts Stream | Use For |
+|---|---|---|---|---|---|---|
+| `DEFAULT` | Yes | Yes | Yes | Yes | Yes | Data widgets (inputs, outputs, internal config) |
+| `TRANSIENT` | No | No | No | No | Yes | `DISPLAY` widgets, computed readouts |
+| `PASSIVE` | Yes | Yes | No | No | Yes | Saved view state that shouldn't recalculate |
+| `STREAM_ONLY` | No | No | No | No | Yes | Stream-only receivers |
+| `ACTION` | No | No | No | No | No | Buttons, command surfaces |
+| `debounced(ms)` | Yes | Yes | Yes | Yes | Yes | Rapid typers (`QLineEdit`, `QTextEdit`) |
+
+### 5.2 Policy Resolution Order
+
+When `register_widget()` is called, the policy is resolved as:
+
+1. **Explicit** `policy=` argument (highest precedence).
+2. **Contract-driven**: If the widget's `MirrorContract` declares an `action_signal`, force `ACTION`.
+3. **Role-based**: `DISPLAY` -> `TRANSIENT`; everything else -> `DEFAULT`.
+
+```python
+# Explicit override
+self._widget_core.register_widget("text", self._editor, policy=debounced(300))
+
+# Auto-resolved to ACTION because QPushButton's MirrorContract has action_signal="clicked"
+self._widget_core.register_widget("go", self._btn, role=PortRole.INTERNAL, add_to_layout=False)
+```
+
+---
+
+## §6 — The Three Write Pathways (Critical)
+
+V6 strictly segregates writes. Using the wrong path causes feedback loops, worker cancellation, or mirror desync.
+
+| Intent | Method | Bypasses Fence? | Triggers Eval? | Mirror Sync? | Use When... |
+|---|---|---|---|---|---|
+| **Graph state update** | `apply_port_value(name, val)` | No | Yes (if policy permits) | Yes | Restoring state, driving graph data |
+| **Cosmetic / status** | `push_display(name, val)` | Yes | No | Yes (via `widget_display_pushed`) | Status labels, progress text |
+| **Upstream preview** | `apply_stream(name, val)` | Yes | No | Yes (stream policy) | Receiving `emit_stream` previews |
+
+### 6.1 `apply_port_value` — Graph State
+
+```python
+self._widget_core.apply_port_value("threshold", 0.42)
+```
+
+- Acquires eval fence, updates cache, may trigger downstream evaluation.
+- **Never** pass `user_edit=True` from node code. That flag is reserved for the framework/mirror infrastructure to distinguish user actions from programmatic writes for undo purposes.
+
+### 6.2 `push_display` — Cosmetic Writes
+
+```python
+self._widget_core.push_display("status", "Ready")
+```
+
+- Bypasses fence, cache, and downstream propagation.
+- Emits `widget_display_pushed` so dock mirrors update instantly.
+- **Use this for all `QLabel` status updates.** Direct `label.setText()` bypasses WidgetCore and mirrors won't sync because `QLabel` has no change signal.
+
+### 6.3 `apply_stream` — Preview-Only
+
+Called automatically by `BaseControlNode.on_upstream_stream`. You rarely call this directly.
+
+---
+
+## §7 — Declarative UI & Visibility (V6)
+
+**Never** override `on_ui_change()` to call `setVisible()` on widgets. Instead, declare visibility rules in `__init__` using `bind_visibility()`.
+
+```python
+self._widget_core.bind_visibility(
+    trigger_port="mode",
+    mapping={
+        "Fill": ["val"],           # show "val" only when mode == "Fill"
+        "Advanced": ["val", "tolerance"],
+    }
+)
+```
+
+**What it does:**
+- Hooks into `_dispatch_user_edit` and `_dispatch_programmatic_write`.
+- Safely wraps toggles in `suppress_content_notify()` / `resume_content_notify()` to prevent layout storms.
+- The event filter intercepts `Show`/`Hide` events and emits `widget_visibility_changed`, keeping dock mirrors synchronized automatically.
+
+**When to override `on_ui_change()`:** Only for structural changes that `bind_visibility` cannot express (e.g., dynamically adding/removing rows). Always call `super().on_ui_change()` at the end to trigger graph dirty/eval.
+
+```python
+def on_ui_change(self) -> None:
+    # Only if you have complex structural logic not covered by bind_visibility
+    # ...
+    super().on_ui_change()
+```
+
+---
+
+## §8 — Threading & Compute Contract
+
+### 8.1 Signature & Rules
+
+```python
+def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+```
+
+- **Thread safety**: Runs on a worker thread. **Never** touch Qt objects, `_widget_core`, or any GUI state.
+- **Input sources**: The framework gathers values in this priority:
+  1. Connected upstream graph ports (`request_data`).
+  2. Unconnected `INPUT`/`BIDIRECTIONAL` widget fallbacks.
+  3. `INTERNAL` widgets (auto-gathered by name).
+- **Return**: A `dict` keyed by output port name. Scalar returns are only allowed for single-output nodes.
+
+### 8.2 Cooperative Cancellation
+
+Check `self.is_compute_cancelled()` at chunk boundaries:
+
+```python
+for chunk in large_dataset:
+    if self.is_compute_cancelled():
+        return {"result": partial_data}
+    # ... process ...
+```
+
+### 8.3 Main-Thread Completion
+
+Override `on_evaluate_finished()` for UI updates after the worker completes. Always call `super()` first.
+
+```python
+def on_evaluate_finished(self) -> None:
+    super().on_evaluate_finished()
+    result = self._get_cached_value("array")
+    if result is not None:
+        self.array_changed.emit(result)
+    self._widget_core.push_display("status", "Done")  # cosmetic update
+```
+
+---
+
+## §9 — Streaming & Pulses
+
+### 9.1 Streaming Previews
+
+Emit live previews from `compute()` (safe from any thread):
+
+```python
+self.emit_stream("text", accumulated_text, throttle_ms=50)
+```
+
+- Default throttle is `~50 ms` (20 fps). Set `throttle_ms=0` to bypass.
+- `ThreadedNode` gates dispatch on `_is_computing`; cancelled workers cannot leak frames.
+
+**Receive/transform** by overriding `on_upstream_stream`:
+
+```python
+def on_upstream_stream(self, port_name: str, value: Any) -> None:
+    if port_name == "tokens":
+        self._buffer += str(value)
+        self.emit_stream("rendered", self._render(self._buffer), throttle_ms=0)
+    else:
+        super().on_upstream_stream(port_name, value)
+```
+
+### 9.2 Pulses (Edge-Triggered Events)
+
+One-shot signals across graph edges:
+
+```python
+# Emit
+self.pulse("done", payload=True)
+
+# Receive
+def on_pulse(self, port_name: str, sender: BaseControlNode, payload: Any = None) -> None:
+    if port_name == "abort":
+        self.cancel_compute()
+        return
+    super().on_pulse(port_name, sender, payload)  # ManualNode auto-calls execute()
+```
+
+---
+
+## §10 — State, Eval Fence & Undo
+
+### 10.1 Node State
+
+- Read: `self.state`
+- Change: `self.set_state(NodeState.NORMAL | DISABLED | PASSTHROUGH)`
+- **Never** call `self.set_state(NodeState.COMPUTING)`. It is reserved for `ThreadedNode` internals.
+
+### 10.2 Eval Fence
+
+Use only if you dispatch custom async work that must block undo macro closure:
+
+```python
+self._increment_eval_fence()
+try:
+    await self._async_task()
+finally:
+    self._decrement_eval_fence()
+```
+
+### 10.3 Undo
+
+- User edits are auto-captured as `WidgetValueCommand`.
+- Consecutive edits within 600 ms merge automatically.
+- Programmatic `apply_port_value()` (without `user_edit=True`) is **not** undoable.
+- `push_display`, streams, and pulses are **not** undoable.
+
+---
+
+## §11 — Serialization & Lifecycle
+
+### 11.1 Override Only for Dynamic Structure
+
+`BaseControlNode.get_state()` already handles position, ports, widget values, and dataflow metadata. Override only if your node builds ports dynamically.
+
+```python
+def get_state(self) -> Dict[str, Any]:
+    state = super().get_state()
+    state["my_dynamic_meta"] = self._dims
+    return state
+
+def restore_state(self, state: Dict[str, Any]) -> None:
+    # 1. Rebuild structure first
+    self._rebuild_structure(state.get("my_dynamic_meta", {}))
+
+    # 2. Restore values silently (prevents eval storms & false undo history)
+    with self._widget_core.suppress_signals():
+        super().restore_state(state)
+```
+
+### 11.2 Cleanup
+
+Always call `super().cleanup()` **last** to prevent ghost-signal segfaults.
+
+```python
+def cleanup(self) -> None:
+    self.cancel_compute()      # ThreadedNode only
+    # ... node-specific teardown ...
+    super().cleanup()          # MUST be last
+```
+
+---
+
+## §12 — Custom Widgets & MirrorContracts
+
+Widgets declare their own I/O semantics via `MirrorContract`. Nodes declare integration via `BindingPolicy`.
+
+### 12.1 Resolution Order
+
+`resolve_mirror_contract(widget)` searches:
+1. `cls.__dict__["__mirror__"]` (class attribute, not module-level)
+2. Custom registry (`register_mirror_contract`)
+3. Built-in types (`QSpinBox`, `QLineEdit`, etc.)
+4. Auto-synthesis from Qt `USER` property
+
+### 12.2 CompositeValueWidget (Recommended)
+
+Subclass for ~95% of custom value-bearing widgets:
+
+```python
+from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.panel.mirror_contracts import MirrorContract
+
+class TaggedInput(CompositeValueWidget):
+    def __init__(self, parent=None, tag: str = "TAG"):
+        super().__init__(parent)
+        self._tag = tag
+        layout = QHBoxLayout(self)
+        self._edit = QLineEdit()
+        layout.addWidget(self._edit)
+
+        # REQUIRED: connect inner signal to _notify_value_changed
+        self._edit.textChanged.connect(self._notify_value_changed)
+
+    def _read(self) -> Any:
+        return self._edit.text()
+
+    def _write(self, value: Any) -> None:
+        self._edit.setText(str(value) if value is not None else "")
+
+    def _internal_signal_sources(self) -> List[QObject]:
+        return [self._edit]
+
+    # Constructor-state cloning only. Value sync is automatic via USER property.
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: TaggedInput(tag=src._tag)
+    )
+```
+
+**Pitfalls:**
+- Forgetting to connect inner signals to `_notify_value_changed` -> mirror appears dead.
+- Overriding `set_value` instead of `_write` -> breaks dedup and signal blocking.
+- Declaring `__mirror__` module-level instead of inside the class -> resolver never finds it.
+
+---
+
+## §13 — Action Widgets & Buttons
+
+Action widgets (buttons) use `ACTION` policy. Their "value" is a presentation label, not graph state.
+
+### 13.1 Using SyncButton (Recommended)
+
+```python
+from weave.default_widgets.sync_button import SyncButton
+
+self._btn = SyncButton(initial_text="Run")
+self._btn.clicked.connect(self.execute)
+self._widget_core.register_widget("btn", self._btn, role=PortRole.INTERNAL, add_to_layout=False)
+```
+
+- Auto-resolves to `ACTION` policy.
+- Mirrors sync label, icon, tooltip, and enabled state automatically.
+- Clicks on the dock mirror forward back to the source.
+
+### 13.2 Updating Action Widgets
+
+Use direct method calls, **never** `apply_port_value`:
+
+```python
+self._btn.set_label("Pause")      # SyncButton API
+self._btn.setEnabled(False)       # Auto-propagates to mirror via event filter
+self._btn.setToolTip("Working...")  # Syncs via display_properties
+```
+
+### 13.3 Custom Action Widget Template
+
+```python
+class StatusButton(QPushButton):
+    label_changed = Signal(str)
+    enabled_changed = Signal(bool)
+
+    def set_label(self, text):
+        if self.text() != text:
+            self.setText(text)
+            self.label_changed.emit(text)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.enabled_changed.emit(self.isEnabled())
+
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: type(src)(src.text()),
+        read_value=lambda w: w.text(),
+        write_value=lambda w, v: w.set_label(v),
+        value_signal="label_changed",
+        action_signal="clicked",
+        display_properties=(("enabled", "enabled_changed"),),
+    )
+```
+
+---
+
+## §14 — Decorative & Structural Widgets
+
+Separators, headers, and custom dividers placed in the form layout (spanning rows with no port binding) are cloned into mirror panels via `MirrorManagerMixin`.
+
+**Requirements:**
+1. `__mirror__` must be a **class attribute** (inside the class body).
+2. Store every constructor arg on `self` so the clone lambda can read it.
+3. Declare `clone` only — no `read_value` / `write_value` / `value_signal`.
+
+```python
+class SeparatorLine(QFrame):
+    def __init__(self, margin: int = 2, parent=None):
+        super().__init__(parent)
+        self._margin = margin          # REQUIRED for clone lambda
+        self.setFrameShape(QFrame.Shape.HLine)
+        self.setProperty("opaque_bg", True)
+
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: SeparatorLine(margin=src._margin),
+    )
+```
+
+**Sanity check if mirrors render incorrectly:**
+
+```python
+from weave.panel.mirror_contracts import resolve_mirror_contract
+contract = resolve_mirror_contract(my_widget)
+assert contract is not None, "__mirror__ missing or module-level"
+clone = contract.clone(my_widget, None)
+assert isinstance(clone, type(my_widget)), "clone returned wrong type"
+```
+
+---
+
+## §15 — Dynamic Structure & Port Management
+
+Remove widgets and ports safely:
+
+```python
+# 1. Unregister widget (severs signals, stops timers)
+widget = self._widget_core.unregister_widget(name)
+
+# 2. Remove from layout
+if widget is not None:
+    try:
+        self._widget_core.layout().removeRow(widget)
+    except Exception:
+        pass
+
+# 3. Remove graph ports (plural, takes a list)
+self.remove_ports([name], is_output=False)
+```
+
+Cache invalidation is automatic. Do **not** manually call `set_dirty("port_removed")`.
+
+---
+
+## §16 — Port Registry & Custom Data Types
+
+The `PortRegistry` is the central authority for port type definitions, color resolution, type casting, and connection validation. Built-in types occupy IDs `0-199`; custom types use `200+`.
+
+### 16.1 Built-in Type Reference
+
+| Category | Type | ID | Color Index | Python Type |
+|---|---|---|---|---|
+| **Generic** | Generic | 0 | 9 | `object` |
+| | Dummy | 1 | 8 | `None` |
+| **Numeric** | Number | 10 | 7 | `object` |
+| | Float | 11 | 166 | `float` |
+| | Int | 12 | 125 | `int` |
+| **Bool** | Bool | 20 | 24 | `bool` |
+| **String** | String | 30 | 59 | `str` |
+| **Collections** | Collection | 40 | 221 | `object` |
+| | List | 41 | 207 | `list` |
+| | Tuple | 42 | 204 | `tuple` |
+| | Set | 43 | 186 | `set` |
+| | Dict | 50 | 139 | `dict` |
+| | JSON | 51 | 140 | `str` |
+| **Binary** | Bytes | 60 | 185 | `bytes` |
+| **Flow** | Exec | 70 | 17 | `NoneType` |
+| **Scientific** | NdArray | 80 | 135 | `np.ndarray` |
+| | DataFrame | 81 | 36 | `pl.DataFrame` |
+| **Image** | Image | 100 | 223 | `object` |
+| | QImage | 101 | 222 | `QImage` |
+| | QPixmap | 102 | 217 | `QPixmap` |
+| | PILImage | 103 | 240 | `PIL.Image` |
+| **Utilities** | DateTime | 110 | 58 | `datetime` |
+| | Color | 115 | 237 | `QColor` |
+| | PathBase | 120 | 62 | `Path` |
+| | FilePath | 121 | 63 | `Path` |
+| | DirPath | 122 | 65 | `Path` |
+| | Enum | 130 | 64 | `Enum` |
+| | Regex | 140 | 35 | `re.Pattern` |
+| | Error | 145 | 23 | `Exception` |
+
+### 16.2 Registering Custom Types
+
+Use `PortRegistry.register()` from anywhere in your node code or plugin initialization. The method is **idempotent** on `name` — re-imports and reloads are safe.
+
+```python
+from weave.portregistry import PortRegistry
+
+# Basic custom type
+vector3_type = PortRegistry.register(
+    name="Vector3",
+    color_index=256,           # Optional: auto-assigned if omitted (256+ wrapped mod 256)
+    type_id=200,               # Optional: auto-assigned if omitted (starts at 200)
+    python_type=tuple,         # Optional: runtime Python type hint
+    base_type_id=-1,           # Optional: parent type for upcasting (see 16.4)
+    default=(0.0, 0.0, 0.0),   # Optional: default value or zero-arg factory
+    validator=lambda v: isinstance(v, (tuple, list)) and len(v) == 3,
+    formatter=lambda v: f"Vec3({v[0]:.2f}, {v[1]:.2f}, {v[2]:.2f})",
+    casts_to={
+        "List": list,           # Cast to List (by name)
+        30: str,                # Cast to String (by ID)
+        41: list,               # Cast to List (by ID)
+    }
+)
+```
+
+**Auto-assignment behavior:**
+- Omit `type_id` -> auto-assigned from `200+` counter.
+- Omit `color_index` -> auto-assigned from `256+` counter, wrapped `mod 256` into valid palette range.
+- Explicit `color_index` out of range -> silently wrapped via modulo.
+
+**Idempotency:** If the name (case-insensitive) is already registered, the existing `PortType` is returned and all other arguments are ignored. This prevents `ValueError` on re-imports, plugin reloads, and hot module replacement.
+
+### 16.3 Using Custom Types in Nodes
+
+Once registered, use the custom type in `add_input()`, `add_output()`, and `register_widget()` exactly like built-ins:
+
+```python
+@register_node
+class VectorTransformNode(ThreadedNode):
+    node_class: ClassVar[str] = "Math"
+    node_subclass: ClassVar[str] = "Vector"
+
+    def __init__(self, title="Vector Transform", **kw):
+        super().__init__(title=title, **kw)
+
+        # Use custom type by name
+        self.add_input("vec", datatype="vector3")
+        self.add_output("scaled", datatype="vector3")
+
+        # Or use the returned PortType object
+        self.add_output("as_list", datatype="list")
+
+        # Widget registration with custom type
+        self._widget_core.register_widget(
+            "vec", self._vec_widget,
+            role=PortRole.BIDIRECTIONAL,
+            datatype="vector3",      # case-insensitive match
+            default=(1.0, 0.0, 0.0),
+        )
+```
+
+### 16.4 Type Inheritance & Upcasting
+
+Define parent-child relationships via `base_type_id` to allow implicit connections without explicit casts:
+
+```python
+# Register a numeric hierarchy
+PortRegistry.register("Scalar", type_id=200, color_index=150, python_type=float)
+PortRegistry.register("Complex", type_id=201, color_index=151, python_type=complex, base_type_id=200)
+
+# Now Complex can connect to Scalar ports (upcasting)
+# Scalar CANNOT connect to Complex ports (no downcast)
+```
+
+The `PortType.can_connect_from()` method and `PortRegistry.get_converter()` both honor `base_type_id`:
+
+```python
+scalar = PortRegistry.get("Scalar")
+complex_t = PortRegistry.get("Complex")
+
+# Complex -> Scalar: valid (upcast)
+ok, converter = PortRegistry.get_converter(complex_t, scalar)  # ok = True
+
+# Scalar -> Complex: invalid (no downcast unless explicit cast registered)
+ok, converter = PortRegistry.get_converter(scalar, complex_t)  # ok = False
+```
+
+### 16.5 Explicit Casts
+
+Register outbound converters from your type to others using `casts_to`:
+
+```python
+PortRegistry.register(
+    name="Vector3",
+    type_id=200,
+    casts_to={
+        "List": list,           # by name (case-insensitive)
+        41: list,               # by target type_id
+        "NdArray": lambda v: np.array(v),  # guarded if numpy unavailable
+    }
+)
+```
+
+**Reverse casts** (other types -> your custom type) must be registered manually on the `_cast_registry`:
+
+```python
+# Allow List -> Vector3 conversion
+PortRegistry._cast_registry[(41, 200)] = lambda lst: tuple(lst[:3])
+# Allow String -> Vector3 (parse "1,2,3")
+PortRegistry._cast_registry[(30, 200)] = lambda s: tuple(map(float, s.split(',')))
+```
+
+### 16.6 Persistence Across Sessions
+
+Custom types (`type_id >= 200`) are tracked in memory during runtime. Call persistence methods to survive restarts:
+
+```python
+# On application startup (before any node creation)
+PortRegistry.load_persistence("my_app_ports.json")
+
+# Register your plugin's custom types (safe to call multiple times)
+PortRegistry.register("MyCustomType", ...)
+
+# On application shutdown (or after batch registrations)
+PortRegistry.save_persistence("my_app_ports.json")
+```
+
+**What persists:** Only `type_id` and `color_index` mappings per type name. The full `PortType` metadata (validator, formatter, casts) must be re-registered at runtime.
+
+**Failure modes handled:**
+- Missing file -> starts fresh with default counters.
+- Corrupted JSON -> logs warning, resets to clean state.
+- Permission denied -> logs error, continues without persistence.
+
+### 16.7 Color Resolution
+
+Colors are resolved at render-time from the active theme's `trace_color_palette`:
+
+```python
+from weave.portregistry import PortRegistry
+
+port_type = PortRegistry.get("Float")
+color = PortRegistry.resolve_color(port_type.color_index)
+# Returns QColor(0, 127, 255, 255) for index 166 (current theme)
+```
+
+If the StyleManager is unavailable or the index is out of range, falls back to neutral gray `QColor(128, 128, 128, 255)`.
+
+### 16.8 Validation & Formatting
+
+```python
+port_type = PortRegistry.get("FilePath")
+
+# Validate a value
+is_valid = port_type.validator(Path("/tmp/test.txt"))  # True if file exists
+
+# Format for UI display
+label = port_type.formatter(Path("/tmp/test.txt"))  # "File(test.txt)"
+```
+
+### 16.9 Complete Custom Type Example
+
+```python
+from dataclasses import dataclass
+from typing import Any, ClassVar, Dict, Optional
+import numpy as np
+
+from weave.portregistry import PortRegistry
+from weave.threadednodes import ThreadedNode
+from weave.noderegistry import register_node
+from weave.widgetcore import WidgetCore, PortRole
+
+# 1. Register custom type (do this in plugin init or module top-level)
+PortRegistry.register(
+    name="Quaternion",
+    type_id=250,                    # explicit ID in custom range
+    color_index=300,                # wraps to 300 % 256 = 44
+    python_type=tuple,
+    base_type_id=200,               # inherits from hypothetical "Vector" type
+    default=(0.0, 0.0, 0.0, 1.0),   # identity quaternion
+    validator=lambda q: isinstance(q, (tuple, list)) and len(q) == 4,
+    formatter=lambda q: f"Q({q[0]:.3f}, {q[1]:.3f}, {q[2]:.3f}, {q[3]:.3f})",
+    casts_to={
+        "NdArray": lambda q: np.array(q),    # Quaternion -> NdArray
+        30: lambda q: f"({', '.join(f'{x:.3f}' for x in q)})",  # -> String
+    }
+)
+
+# Register reverse cast: NdArray -> Quaternion
+PortRegistry._cast_registry[(80, 250)] = lambda arr: tuple(arr[:4])
+
+# 2. Use in a node
+@register_node
+class RotationNode(ThreadedNode):
+    node_class: ClassVar[str] = "Math"
+    node_subclass: ClassVar[str] = "3D"
+
+    def __init__(self, title="Rotation", **kw):
+        super().__init__(title=title, **kw)
+
+        self.add_input("rotation", datatype="quaternion")
+        self.add_input("point", datatype="vector3")      # another custom type
+        self.add_output("rotated", datatype="vector3")
+
+        # ... build widgets, register with datatype="quaternion" ...
+
+    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        q = inputs.get("rotation", (0.0, 0.0, 0.0, 1.0))
+        p = inputs.get("point", (0.0, 0.0, 0.0))
+
+        # ... quaternion math ...
+        result = self._rotate_point(q, p)
+
+        return {"rotated": result}
+```
+
+### 16.10 Pitfalls
+
+| # | Symptom | Cause / Fix |
+|---|---|---|
+| 1 | `ValueError: type_id 200 already registered` | Another type claimed the ID. Use auto-assignment (`type_id=None`) or check `_by_id` first. |
+| 2 | Custom type color clashes with built-in | Colors wrap mod 256 by design; duplicate usage is permitted. Use explicit `color_index` for distinctiveness. |
+| 3 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register in plugin init, not inside `__init__`. |
+| 4 | Cast not working (e.g., `List` -> `MyType`) | Reverse cast missing from `_cast_registry`. Register explicitly: `_cast_registry[(source_id, target_id)] = fn`. |
+| 5 | Persistence file corrupted | `load_persistence()` handles this gracefully (logs + reset). Call `save_persistence()` atomically on clean shutdown. |
+| 6 | `can_connect_from()` returns False unexpectedly | Check `base_type_id` hierarchy. Child can connect to parent, not vice versa. |
+| 7 | Formatter/validator not called | These are on `PortType`, not `PortRegistry`. Access via `PortRegistry.get(name).validator(value)`. |
+
+---
+
+## §17 — Complete V6 Reference Implementation
+
+```python
+from typing import Any, ClassVar, Dict, Optional
+import numpy as np
+
+from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtWidgets import (
+    QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QFrame
+)
+
+from weave.basenode import VerticalSizePolicy
+from weave.threadednodes import ThreadedNode
+from weave.noderegistry import register_node
+from weave.widgetcore import WidgetCore, PortRole
+from weave.widgetcore.binding_policy import debounced
+
+@register_node
+class NumpyMathNodeV6(ThreadedNode):
+    status_updated = Signal(str)
+
+    node_class:           ClassVar[str] = "Math"
+    node_subclass:        ClassVar[str] = "Array"
+    node_name:            ClassVar[Optional[str]] = "NumPy Array Math (V6)"
+    node_description:     ClassVar[Optional[str]] = "V6 declarative UI, push_display, and action routing."
+    vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.set_title("NumPy Array Math (V6)")
+
+        # 1. Widgets
+        self._op_combo = QComboBox()
+        self._op_combo.addItems(["Multiply", "Add", "Fill Constant"])
+        self._fill_spin = QDoubleSpinBox()
+        self._fill_spin.setRange(0.0, 100.0)
+        self._fill_spin.setValue(1.0)
+        self._clear_btn = QPushButton("Clear Arrays")
+        self._status_label = QLabel("Ready.")
+        self._status_label.setStyleSheet("color: gray; font-style: italic;")
+
+        # 2. Layout + WidgetCore
+        layout = QFormLayout()
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(4)
+        self._widget_core = WidgetCore(layout=layout)
+        self._widget_core.set_node(self)
+
+        layout.addRow("Operation:", self._op_combo)
+        layout.addRow("Fill Value:", self._fill_spin)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        layout.addRow(sep)  # Auto-cloned decorative widget
+
+        layout.addRow(self._clear_btn)
+        layout.addRow(self._status_label)
+
+        # 3. Register
+        self._widget_core.register_widget("op", self._op_combo, role=PortRole.INTERNAL, default="Multiply")
+        self._widget_core.register_widget("fill_val", self._fill_spin, role=PortRole.INTERNAL, default=1.0)
+        self._widget_core.register_widget("status", self._status_label, role=PortRole.DISPLAY, datatype="str", add_to_layout=False)
+
+        self._clear_btn.clicked.connect(self.execute)
+        self._widget_core.register_widget("clear_btn", self._clear_btn, role=PortRole.INTERNAL, add_to_layout=False)
+
+        # V6: Declarative visibility
+        self._widget_core.bind_visibility(
+            trigger_port="op",
+            mapping={"Fill Constant": ["fill_val"]}
+        )
+
+        # 4. Mount & patch
+        self.set_content_widget(self._widget_core)
+        self._widget_core.patch_proxy()
+        self._widget_core.refresh_widget_palettes()
+        self.on_ui_change()
+
+    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        if self.is_compute_cancelled():
+            return {"output": np.array([])}
+
+        op = inputs.get("op", "Multiply")
+        fill = float(inputs.get("fill_val", 1.0))
+
+        if op == "Fill Constant":
+            result = np.full(10, fill)
+        elif op == "Add":
+            result = np.arange(10) + fill
+        else:
+            result = np.arange(10) * fill
+
+        return {"output": result}
+
+    def on_evaluate_finished(self) -> None:
+        super().on_evaluate_finished()
+        self._widget_core.push_display("status", "Computation complete.")
+        self.status_updated.emit("Done")
+
+    def cleanup(self) -> None:
+        self.cancel_compute()
+        super().cleanup()
+```
+
+---
+
+## §18 — Pitfall Checklist
+
+| # | Symptom | Cause / Fix |
+|---|---|---|
+| 1 | `compute()` never sees a widget's value | Register as `PortRole.INTERNAL` (no `add_input`) or `BIDIRECTIONAL`/`INPUT` with matching `add_input`. |
+| 2 | `INTERNAL` widget also created a graph port | You called `add_input()` for it. Remove `add_input`; `INTERNAL` is auto-gathered. |
+| 3 | Button click cancels running `ThreadedManualNode` worker | Button resolved to `DEFAULT` policy instead of `ACTION`. Use `SyncButton` or pass `policy=ACTION`. |
+| 4 | Status `QLabel` not updating in dock panel | Direct `setText()` bypasses WidgetCore. Use `push_display("status", "...")`. |
+| 5 | Mirror panel doesn't reflect `setEnabled(False)` | Widget not registered, or you're calling `setEnabled` before registration. |
+| 6 | Custom widget mirror appears dead | Forgot to connect inner signal to `_notify_value_changed`. |
+| 7 | Custom widget value sync broken | Declared `__mirror__` with explicit `read_value`/`write_value` while also having a `USER` property. Use `clone` only for `CompositeValueWidget` subclasses. |
+| 8 | Decorative widget wrong style in mirror | `__mirror__` is module-level (not class-level) or constructor args weren't stored on `self`. |
+| 9 | Custom action button mirror doesn't forward clicks | `__mirror__` missing `action_signal="clicked"`. |
+| 10 | `apply_port_value("btn", "Stop")` doesn't trigger `on_ui_change` | Correct behavior under `ACTION` policy. Use `btn.set_label("Stop")` instead. |
+| 11 | Qt crash inside `compute()` | Accessing Qt objects from worker thread. Read strictly from `inputs` dict. |
+| 12 | Undo history polluted during deserialization | Forgot `with self._widget_core.suppress_signals():` around restore logic. |
+| 13 | Worker leaks stream frames after cancellation | `ThreadedNode` gates this automatically; if overriding `_on_stream_dispatch`, respect `self._is_computing`. |
+| 14 | `on_ui_change` visibility logic causes layout storms | Replace with `bind_visibility()` in `__init__`. |
+| 15 | High-frequency local UI updates from worker lag | Use a custom `Signal` + `@Slot` on main thread; inside slot use `push_display()`. |
+| 16 | `remove_ports` throws | It is plural and takes a **list**: `self.remove_ports([name], is_output=False)`. |
+| 17 | `ValueError: type_id 200 already registered` | Another type claimed the ID. Use auto-assignment (`type_id=None`) or check `_by_id` first. |
+| 18 | Custom type color clashes with built-in | Colors wrap mod 256 by design; duplicate usage is permitted. Use explicit `color_index` for distinctiveness. |
+| 19 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register in plugin init, not inside `__init__`. |
+| 20 | Cast not working (e.g., `List` -> `MyType`) | Reverse cast missing from `_cast_registry`. Register explicitly: `_cast_registry[(source_id, target_id)] = fn`. |
+
+---
+
+## §19 — Quick Decision Tables
+
+### Which writer?
+
+| Situation | Method |
+|---|---|
+| Restore / drive graph state | `apply_port_value(name, val)` |
+| Update status / progress label | `push_display(name, val)` |
+| Update button label | `btn.set_label(val)` (direct) |
+| Disable a button | `btn.setEnabled(False)` (direct) |
+| Receive upstream stream | Framework calls `apply_stream` via `on_upstream_stream` |
+| Re-emit transformed stream | `self.emit_stream("out", val)` |
+
+### Which role?
+
+| Widget Purpose | Role |
+|---|---|
+| User-editable graph input | `BIDIRECTIONAL` (+ `add_input`) |
+| Read-only result display | `DISPLAY` |
+| Node-local config (mode, path) | `INTERNAL` |
+| Graph output (produced by `compute`) | `OUTPUT` (+ `add_output`) |
+
+### Which base class?
+
+| Compute time | Trigger | Class |
+|---|---|---|
+| < 16 ms | Auto | `ActiveNode` |
+| < 16 ms | Manual | `ManualNode` |
+| >= 16 ms | Auto | `ThreadedNode` |
+| >= 16 ms | Manual | `ThreadedManualNode` |
+
+### Which policy?
+
+| Widget Type | Auto-Resolved Policy | Explicit Override |
+|---|---|---|
+| Data input/output/config | `DEFAULT` | `debounced(ms)` for rapid typers |
+| Status label, readout | `TRANSIENT` (via `DISPLAY` role) | — |
+| Button, command surface | `ACTION` (via contract `action_signal`) | — |
+| Saved view state | — | `PASSIVE` |
+| Stream-only receiver | — | `STREAM_ONLY` |
+
+---
+
+*End of Guidelines. Adherence to these contracts ensures thread safety, undo integrity, and flawless dock mirror synchronization across the Weave ecosystem.*
