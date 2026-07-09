@@ -91,15 +91,17 @@ class UndoManager:
         self._quiescence_pending: bool = False
         self._pending_widget_signals: int = 0
 
-        # CIRCUIT BREAKER: Track retry counts for stuck fence detection.
-        # With _FENCE_WAIT_INTERVAL_MS=250 and event-driven wakeups as the
-        # primary mechanism, the breaker is now a wall-clock timeout: 480
-        # retries × 250ms = 120s budget. This must outlast the worst-case
-        # cancellation latency of any in-flight worker during restore (NOT
-        # the worst-case compute time — workers are cancelled by undo via
-        # set_dirty before the restore-finish wait begins).
+        # BOUNDED FENCE WAIT: the fence being >0 usually means a worker
+        # is legitimately computing — possibly one this undo/redo did
+        # not even touch (e.g. an LLM node mid-generation).  We wait a
+        # short budget (~10s: 20 retries × 500ms) for cascades from the
+        # restore itself to settle, then finalize anyway with a warning
+        # instead of stalling the undo pipeline (and dropping user
+        # input) for the worker's whole runtime.  The fence is NEVER
+        # force-reset here — it is owned by whoever acquired it.
         self._restore_retry_count: int = 0
-        self._max_fence_retries: int = 480
+        self._max_fence_retries: int = 20
+        self._macro_fence_retry_count: int = 0
 
         # Event-driven fence wakeup (Options A + B).
         # _fence_wakeup_pending dedupes the case where many nodes finish
@@ -241,6 +243,7 @@ class UndoManager:
         self._macro_stack = []
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         _dbg(f"begin_macro: '{label}'")
 
     def end_macro(self) -> None:
@@ -260,6 +263,7 @@ class UndoManager:
         self._macro_stack = []
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         _dbg(f"auto_macro OPEN: '{label}'")
 
     def _schedule_macro_check(self) -> None:
@@ -282,6 +286,18 @@ class UndoManager:
 
         if fence > 0:
             self._macro_stability_counter = 0
+            self._macro_fence_retry_count += 1
+            if self._macro_fence_retry_count > self._max_fence_retries:
+                waited_s = (self._macro_fence_retry_count
+                            * _FENCE_WAIT_INTERVAL_MS / 1000.0)
+                log.warning(
+                    f"UndoManager: fence still {fence} after ~{waited_s:.0f}s "
+                    f"while closing macro '{self._macro_label}' — a "
+                    f"long-running compute is in flight. Closing the macro "
+                    f"without waiting for it."
+                )
+                self._finalize_macro()
+                return
             _dbg(f"  → fence > 0, rescheduling in {_FENCE_WAIT_INTERVAL_MS}ms")
             # Slow-poll fallback. Event-driven wakeup via compute_finished /
             # eval_fence_idle will fire the check sooner if it can.
@@ -289,6 +305,7 @@ class UndoManager:
             QTimer.singleShot(_FENCE_WAIT_INTERVAL_MS, self._try_close_macro)
             return
 
+        self._macro_fence_retry_count = 0
         self._macro_stability_counter += 1
         
         if self._macro_stability_counter < 2:
@@ -311,6 +328,7 @@ class UndoManager:
         self._in_macro = False
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         self._last_macro_size = 0
         
         children = self._macro_stack
@@ -377,7 +395,8 @@ class UndoManager:
             _dbg(f"undo FAILED: {e}")
             return False
         finally:
-            self._schedule_restore_check()
+            self._schedule_restore_check(
+                wait_for_fence=getattr(cmd, "affects_dataflow", True))
 
     def redo(self) -> bool:
         self._close_merge_window()
@@ -406,45 +425,62 @@ class UndoManager:
             _dbg(f"redo FAILED: {e}")
             return False
         finally:
-            self._schedule_restore_check()
+            self._schedule_restore_check(
+                wait_for_fence=getattr(cmd, "affects_dataflow", True))
 
-    def _schedule_restore_check(self) -> None:
+    def _schedule_restore_check(self, wait_for_fence: bool = True) -> None:
         """Schedule a fence check for restore completion.
+
+        Pure UI commands (``affects_dataflow = False``) skip the fence
+        wait entirely: their undo/redo cannot start a compute, so an
+        unrelated in-flight worker holding the fence must not stall
+        them (or drop the user's next inputs behind ``_restoring``).
 
         Note: the retry counter is reset by undo()/redo() at restore start
         (once per restore operation). It must NOT be reset here — it must
-        accumulate across reschedules so the circuit breaker can detect
-        fence oscillation (0 → >0 → 0 → ...), not just a stuck-high fence.
+        accumulate across reschedules so the wait budget covers fence
+        oscillation (0 → >0 → 0 → ...), not just a stuck-high fence.
         """
-        if not self._restore_check_scheduled:
-            self._restore_check_scheduled = True
+        if self._restore_check_scheduled:
+            return
+        self._restore_check_scheduled = True
+        if wait_for_fence:
             QTimer.singleShot(0, self._try_finish_restore)
+        else:
+            QTimer.singleShot(0, self._finish_restore_ui_only)
+
+    def _finish_restore_ui_only(self) -> None:
+        """Finalize a UI-only restore without consulting the fence."""
+        self._restore_check_scheduled = False
+        if not self._restoring:
+            return
+        _dbg("restore finish: UI-only command, skipping fence wait")
+        self._enter_quiescence()
 
     def _trip_fence_circuit_breaker(self, fence: int, where: str) -> bool:
-        """Increment retry counter; if exceeded, force completion.
+        """Increment retry counter; if the wait budget is exhausted,
+        finalize the restore without waiting further.
 
-        Returns True if the breaker tripped (caller MUST return immediately).
-        Returns False if the caller should continue with its normal path.
+        Returns True if the budget tripped (caller MUST return
+        immediately).  Returns False to continue the normal wait path.
 
-        When the breaker trips, the leaked fence is reset to 0 so subsequent
-        undo/redo operations don't immediately re-trip on the same leak. The
-        underlying caller bug is NOT masked: the loud log.error above remains
-        the diagnostic, and points at the actual root cause.
+        The fence is deliberately NOT reset: a fence > 0 here almost
+        always belongs to a legitimately running worker (long compute,
+        possibly unrelated to this undo).  Its results will land
+        through the normal evaluation path after quiescence — the same
+        thing that happens when a compute finishes during ordinary
+        editing.  A genuine fence leak stays visible through this
+        warning recurring on every restore plus EvaluationContext's
+        own imbalance warnings.
         """
         self._restore_retry_count += 1
         if self._restore_retry_count > self._max_fence_retries:
-            log.error(
-                f"UndoManager: FENCE STUCK at {fence} for "
-                f"{self._restore_retry_count} ticks in {where}. "
-                f"Forcing completion and resetting fence to break the leak. "
-                f"This indicates a fence leak in node add/remove. "
-                f"Check that _decrement_eval_fence is called even when "
-                f"scene is None."
+            waited_s = self._restore_retry_count * _FENCE_WAIT_INTERVAL_MS / 1000.0
+            log.warning(
+                f"UndoManager: fence still {fence} after ~{waited_s:.0f}s "
+                f"in {where} — a long-running compute is in flight. "
+                f"Finalizing restore without waiting for it."
             )
-            from weave.evalcontext import get_eval_context
-            ctx = get_eval_context(self._canvas)
-            if ctx is not None:
-                ctx.force_reset(f"UndoManager circuit breaker in {where}")
             self._restore_retry_count = 0
             self._enter_quiescence()
             return True

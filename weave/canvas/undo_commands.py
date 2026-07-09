@@ -86,6 +86,14 @@ def resolve_node_by_uuid(canvas, node_uuid: Union[str, uuid.UUID]) -> Optional[Q
 class UndoCommand(QUndoCommand):
     """Abstract base class for all undo commands with unified hierarchical support."""
 
+    #: Whether executing this command can trigger node evaluation
+    #: (connections, node add/remove, widget values, state changes).
+    #: Pure UI commands (move, resize, minimize, rename) set this False
+    #: so the UndoManager skips the compute-fence wait after undo/redo —
+    #: otherwise an unrelated long-running worker (fence > 0) would
+    #: stall the restore and drop user input for its whole runtime.
+    affects_dataflow: bool = True
+
     def __init__(self, parent: Optional[QUndoCommand] = None) -> None:
         super().__init__(parent)
         self._child_count = 0
@@ -149,6 +157,13 @@ class CompoundCommand(UndoCommand):
     @property
     def children(self) -> List[UndoCommand]:
         return self._children
+
+    @property
+    def affects_dataflow(self) -> bool:  # type: ignore[override]
+        """A compound affects dataflow iff any child does."""
+        return any(
+            getattr(cmd, "affects_dataflow", True) for cmd in self._children
+        )
 
 
 # ======================================================================
@@ -289,6 +304,8 @@ class RemoveNodesCommand(UndoCommand):
 class MoveNodesCommand(UndoCommand):
     """Translate nodes between old and new positions."""
 
+    affects_dataflow = False  # pure geometry
+
     def __init__(self, moves: Dict[str, Tuple[QPointF, QPointF]]) -> None:
         super().__init__()
         self._moves = moves
@@ -321,6 +338,8 @@ class MoveNodesCommand(UndoCommand):
 class ResizeNodeCommand(UndoCommand):
     """Handle node scale adjustments."""
 
+    affects_dataflow = False  # pure geometry
+
     def __init__(self, uid: str, old_w: float, old_h: float, new_w: float, new_h: float):
         super().__init__()
         self._uid = uid
@@ -341,6 +360,8 @@ class ResizeNodeCommand(UndoCommand):
 
 class ToggleMinimizeCommand(UndoCommand):
     """Toggle a node's minimized geometry state."""
+
+    affects_dataflow = False  # visual collapse only
 
     def __init__(self, toggles: List[Tuple[str, bool]]):
         super().__init__()
