@@ -32,8 +32,10 @@ order (e.g. for batch pipelines with terminal side-effect nodes).
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional
+import uuid
+from typing import Any, Dict, Iterable, List, Optional, Set
 
+from weave.engine.cancellation import CancellationToken
 from weave.engine.dataflow import DataFlowCore
 from weave.engine.graph import dirty_closure, topological_order
 
@@ -115,9 +117,11 @@ class HeadlessNode(DataFlowCore):
         outputs: Optional[Iterable] = None,
     ) -> None:
         super().__init__()
+        self.uid: str = uuid.uuid4().hex
         self.title = title or type(self).__name__
         self.inputs: List[HeadlessPort] = []
         self.outputs: List[HeadlessPort] = []
+        self._cancel_token = CancellationToken()
         for spec in self._port_specs(inputs):
             self.add_input(*spec)
         for spec in self._port_specs(outputs):
@@ -173,6 +177,38 @@ class HeadlessNode(DataFlowCore):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Default compute: emit values installed via :meth:`set_output`."""
         return dict(getattr(self, "_source_values", {}))
+
+    # ── Cooperative cancellation (same contract as ThreadedNode) ────
+
+    def is_compute_cancelled(self) -> bool:
+        """Poll inside long-running ``compute()`` loops; ``True`` means
+        another thread requested cancellation via :meth:`cancel_compute`."""
+        return self._cancel_token.is_cancelled()
+
+    def cancel_compute(self) -> None:
+        """Request cancellation of the in-flight ``compute()`` (thread-safe)."""
+        self._cancel_token.cancel()
+
+    def evaluate(self, visited: Optional[Set[int]] = None) -> None:
+        # Fresh cancellation window per evaluation, mirroring
+        # ThreadedNode's fresh token per worker run.
+        self._cancel_token.reset()
+        super().evaluate(visited)
+
+    # ── Persistence (see weave.engine.serializer) ────────────────────
+
+    def get_state(self) -> Dict[str, Any]:
+        """Serializable node state.  Subclasses extend via super()."""
+        state: Dict[str, Any] = {}
+        source_values = getattr(self, "_source_values", None)
+        if source_values:
+            state["source_values"] = dict(source_values)
+        return state
+
+    def restore_state(self, state: Dict[str, Any]) -> None:
+        """Restore state produced by :meth:`get_state`."""
+        for name, value in state.get("source_values", {}).items():
+            self.set_output(name, value)
 
 
 def run_graph(nodes: Iterable[HeadlessNode]) -> None:

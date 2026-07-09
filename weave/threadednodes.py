@@ -65,27 +65,12 @@ _HAS_COMPUTING_STATE: bool = hasattr(NodeState, "COMPUTING")
 
 
 # ══════════════════════════════════════════════════════════════════════
-# Cooperative cancellation
+# Cooperative cancellation — lives in the Qt-free engine; re-exported
+# here so existing `from weave.threadednodes import CancellationToken`
+# imports keep working.
 # ══════════════════════════════════════════════════════════════════════
 
-class CancellationToken:
-    """Thread-safe cooperative cancellation flag."""
-    __slots__ = ("_event",)
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-
-    def cancel(self) -> None:
-        self._event.set()
-
-    def is_cancelled(self) -> bool:
-        return self._event.is_set()
-
-    def reset(self) -> None:
-        self._event.clear()
-
-    def __bool__(self) -> bool:
-        return self._event.is_set()
+from weave.engine.cancellation import CancellationToken  # noqa: F401
 
 
 # ══════════════════════════════════════════════════════════════════════

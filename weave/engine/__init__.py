@@ -16,17 +16,21 @@ canvas — it is deliberately not imported here so ``import
 weave.engine`` stays Qt-free.
 """
 
+from weave.engine.cancellation import CancellationToken
 from weave.engine.dataflow import CacheEntry, DataFlowCore, DisabledMarker
 from weave.engine.enums import DisabledBehavior, NodeState, VerticalSizePolicy
 from weave.engine.graph import GraphModel, dirty_closure, topological_order
 from weave.engine.headless import (
     HeadlessNode, HeadlessPort, HeadlessTrace, connect, disconnect, run_graph,
 )
+from weave.engine import serializer
 
 __all__ = [
+    "CancellationToken",
     "CacheEntry", "DataFlowCore", "DisabledMarker",
     "DisabledBehavior", "NodeState", "VerticalSizePolicy",
     "GraphModel", "dirty_closure", "topological_order",
     "HeadlessNode", "HeadlessPort", "HeadlessTrace",
     "connect", "disconnect", "run_graph",
+    "serializer",
 ]
