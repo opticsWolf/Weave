@@ -1,0 +1,40 @@
+# Tooling configuration for the weave repository.
+# The repo is run in place (no build system); this file only configures
+# dev tools. Install them with:  pip install ruff mypy
+#
+# - ruff: picked up automatically by `ruff check` and by the weave_lint
+#   ruff pass (python -m weave_lint <paths>).
+# - mypy: scoped to the typed core (contracts + Qt-free engine) so the
+#   output is actionable; widen `files` as more modules gain types.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["__pycache__", "*.bak"]
+
+[tool.ruff.lint]
+# Conservative selection for a large legacy codebase: real defects only
+# (pyflakes F, syntax-level E9). Widen deliberately, not by default.
+select = ["F", "E9"]
+
+[tool.mypy]
+python_version = "3.12"
+files = [
+    "weave/contracts.py",
+    "weave/evalcontext.py",
+    "weave/engine",
+    "weave/_lazy.py",
+    "weave/_discovery.py",
+    "weave_lint",
+]
+ignore_missing_imports = true
+warn_unused_ignores = true
+no_implicit_optional = true
+
+[tool.weave_lint]
+# Domain-specific lint config (python -m weave_lint [node|widget]).
+# mode = "relaxed"
+# ignore = []
+
+[tool.weave_widget_lint]
+# mode = "relaxed"

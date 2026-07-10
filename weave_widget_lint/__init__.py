@@ -1,22 +1,23 @@
 """
-weave_widget_lint — a linter for Weave custom-widget implementations.
+weave_widget_lint — deprecated alias for ``weave_lint.widget``.
 
-The package is split into four submodules:
-
-  model    constants, severity enum, dataclasses, AST helpers, model builder
-  rules    rule registry + every WVWxxx rule function
-  engine   running the rules, ruff pass, reporters, baseline
-  cli      argparse, config file, auto-fixers, --explain / --list-rules, main()
-
-Run the linter with:
-
-    python -m weave_widget_lint path [path ...]
-
-or import `main` from this package.
+The widget linter merged into the unified ``weave_lint`` package.
+Use ``python -m weave_lint widget`` (or import ``weave_lint.widget``)
+instead. This shim keeps old invocations and imports working.
 """
-from .cli import main
-from .model import Diagnostic, FileModel, Mode, Severity
-from .rules import RULES, RuleMeta
+from __future__ import annotations
+
+from typing import Optional
+
+from weave_lint.common import Diagnostic, Mode, Severity  # noqa: F401
+from weave_lint.widget import DOMAIN, RULES, RuleMeta  # noqa: F401
+from weave_lint.widget.model import FileModel  # noqa: F401
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    from weave_lint.cli import main as cli_main
+    return cli_main(DOMAIN, argv)
+
 
 __all__ = [
     "main",

@@ -3,9 +3,10 @@
 """
 weave_lint.engine — running the rules, ruff pass, reporters, baselines.
 
-Knows how to run the rule set over a set of paths and how to print the
-results in human / line / json / github-actions format. Does not know
-about argparse, config files, or auto-fixers — those live in `cli`.
+Domain-generic: every function takes the Domain descriptor (or only the
+data it needs), so the same engine drives the node and widget rule sets.
+Knows nothing about argparse, config files, or auto-fixers — those live
+in `cli`.
 """
 from __future__ import annotations
 
@@ -15,55 +16,48 @@ import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .model import (
-    Diagnostic,
-    FileModel,
-    Mode,
-    Severity,
-    build_file_model,
-    build_project_index,
-    enrich_file,
-    resolve_inheritance,
-)
-from .rules import RULES, Reporter
+from .common import Diagnostic, Mode, Severity
+from .domain import Domain
 
 
-def run_weave_linter(paths: list[str], mode: Mode,
-                     select: Optional[set[str]],
-                     ignore: set[str],
-                     overrides: Optional[dict[str, Severity]] = None,
-                     exclude: Optional[list[str]] = None,
-                     ) -> tuple[list[Diagnostic], int, list[FileModel]]:
+def run_linter(domain: Domain, paths: list[str], mode: Mode,
+               select: Optional[set[str]],
+               ignore: set[str],
+               overrides: Optional[dict[str, Severity]] = None,
+               exclude: Optional[list[str]] = None,
+               ) -> tuple[list[Diagnostic], int, list]:
     """Two-phase analysis.
 
-    Phase 1 parses every file and builds a ProjectIndex (custom types, class
-    kinds) so cross-module rules work. Phase 2 enriches each file with that
-    index and runs the rule set. Returns (diagnostics, files_analyzed, models).
+    Phase 1 parses every file and builds the domain's ProjectIndex so
+    cross-module rules work. Phase 2 enriches each file with that index,
+    resolves inheritance, and runs the rule set. Returns
+    (diagnostics, files_analyzed, models).
     """
+    model = domain.model
     overrides = overrides or {}
     diagnostics: list[Diagnostic] = []
-    files = list(_iter_python_files(paths, exclude or []))
+    files = list(_iter_python_files(paths, exclude or [], domain.cli_name))
 
     # ── phase 1: parse all files ──────────────────────────────────────────
-    models: list[FileModel] = []
+    models: list = []
     for path in files:
-        fm, err = build_file_model(path)
+        fm, err = model.build_file_model(path)
         if err is not None:
             diagnostics.append(err)
             continue
         assert fm is not None
         models.append(fm)
 
-    project = build_project_index(models)
+    project = model.build_project_index(models)
 
     # ── phase 2: enrich + resolve inheritance + run rules ─────────────────
     for fm in models:
-        enrich_file(fm, project)
-    resolve_inheritance(models, project)
+        model.enrich_file(fm, project)
+    model.resolve_inheritance(models, project)
 
     for fm in models:
         file_diags: list[Diagnostic] = []
-        for code, meta in RULES.items():
+        for code, meta in domain.rules.items():
             if select is not None and code not in select:
                 continue
             if code in ignore:
@@ -71,19 +65,19 @@ def run_weave_linter(paths: list[str], mode: Mode,
             severity = overrides.get(code, meta.severities[mode])
             if severity == Severity.OFF:
                 continue
-            reporter = Reporter(fm, code, severity, file_diags)
+            reporter = domain.reporter_cls(fm, code, severity, file_diags)
             try:
                 meta.func(fm, reporter)
             except Exception as exc:  # a rule bug must not abort the run
                 file_diags.append(Diagnostic(
-                    fm.path, 0, 0, "WV000", Severity.WARNING,
+                    fm.path, 0, 0, domain.internal_code, Severity.WARNING,
                     f"internal error in rule {code}: {exc}"))
         diagnostics.extend(_apply_noqa(file_diags, fm))
 
     return diagnostics, len(files), models
 
 
-def _apply_noqa(diags: list[Diagnostic], fm: FileModel) -> list[Diagnostic]:
+def _apply_noqa(diags: list[Diagnostic], fm) -> list[Diagnostic]:
     if not fm.noqa:
         return diags
     kept: list[Diagnostic] = []
@@ -96,8 +90,8 @@ def _apply_noqa(diags: list[Diagnostic], fm: FileModel) -> list[Diagnostic]:
     return kept
 
 
-def _iter_python_files(paths: list[str],
-                       exclude: list[str]) -> Iterable[str]:
+def _iter_python_files(paths: list[str], exclude: list[str],
+                       cli_name: str = "weave-lint") -> Iterable[str]:
     def excluded(p: str) -> bool:
         return any(Path(p).match(pat) or pat in p for pat in exclude)
 
@@ -114,7 +108,7 @@ def _iter_python_files(paths: list[str],
             # explicitly named non-.py file — skip silently
             continue
         else:
-            print(f"weave-lint: path not found: {p}", file=sys.stderr)
+            print(f"{cli_name}: path not found: {p}", file=sys.stderr)
 
 
 # ───────────────────────────── ruff pass ──────────────────────────────────
@@ -157,7 +151,15 @@ def _sev_color(sev: Severity) -> str:
             Severity.INFO: C.BLUE}.get(sev, "")
 
 
-def report_human(diags: list[Diagnostic], mode: Mode, files: int) -> None:
+def _counts(diags: list[Diagnostic]) -> dict[Severity, int]:
+    out = {Severity.ERROR: 0, Severity.WARNING: 0, Severity.INFO: 0}
+    for d in diags:
+        out[d.severity] = out.get(d.severity, 0) + 1
+    return out
+
+
+def report_human(domain: Domain, diags: list[Diagnostic],
+                 mode: Mode, files: int) -> None:
     by_file: dict[str, list[Diagnostic]] = {}
     for d in diags:
         by_file.setdefault(d.path, []).append(d)
@@ -174,24 +176,27 @@ def report_human(diags: list[Diagnostic], mode: Mode, files: int) -> None:
     counts = _counts(diags)
     print()
     if not diags:
-        print(f"{C.GREEN}Weave linter: clean{C.RESET} "
+        print(f"{C.GREEN}{domain.display_name}: clean{C.RESET} "
               f"({files} file{'s' if files != 1 else ''}, mode={mode.name.lower()})")
     else:
         summary = (f"{C.RED}{counts[Severity.ERROR]} error(s){C.RESET}, "
                    f"{C.YELLOW}{counts[Severity.WARNING]} warning(s){C.RESET}, "
                    f"{C.BLUE}{counts[Severity.INFO]} info{C.RESET}")
-        print(f"Weave linter: {summary} "
+        print(f"{domain.display_name}: {summary} "
               f"across {files} file{'s' if files != 1 else ''} "
               f"(mode={mode.name.lower()})")
 
 
-def report_line(diags: list[Diagnostic], mode: Mode, files: int) -> None:
+def report_line(domain: Domain, diags: list[Diagnostic],
+                mode: Mode, files: int) -> None:
     for d in sorted(diags, key=lambda d: d.sort_key()):
         print(f"{d.path}:{d.lineno}:{d.col}: {d.code} {d.severity.label}: "
               f"{d.message}")
 
 
-def report_json(diags: list[Diagnostic], mode: Mode, files: int) -> None:
+def report_json(domain: Domain, diags: list[Diagnostic],
+                mode: Mode, files: int) -> None:
+    rules = domain.rules
     payload = {
         "mode": mode.name.lower(),
         "files_analyzed": files,
@@ -201,8 +206,8 @@ def report_json(diags: list[Diagnostic], mode: Mode, files: int) -> None:
                 "path": d.path, "line": d.lineno, "col": d.col,
                 "code": d.code, "severity": d.severity.label,
                 "message": d.message,
-                "rule": RULES[d.code].name if d.code in RULES else None,
-                "section": RULES[d.code].section if d.code in RULES else None,
+                "rule": rules[d.code].name if d.code in rules else None,
+                "section": rules[d.code].section if d.code in rules else None,
             }
             for d in sorted(diags, key=lambda d: d.sort_key())
         ],
@@ -210,7 +215,8 @@ def report_json(diags: list[Diagnostic], mode: Mode, files: int) -> None:
     print(json.dumps(payload, indent=2))
 
 
-def report_github(diags: list[Diagnostic], mode: Mode, files: int) -> None:
+def report_github(domain: Domain, diags: list[Diagnostic],
+                  mode: Mode, files: int) -> None:
     """GitHub Actions workflow-command annotations."""
     level = {Severity.ERROR: "error", Severity.WARNING: "warning",
              Severity.INFO: "notice"}
@@ -218,13 +224,6 @@ def report_github(diags: list[Diagnostic], mode: Mode, files: int) -> None:
         msg = d.message.replace("\n", " ")
         print(f"::{level[d.severity]} file={d.path},line={d.lineno},"
               f"col={d.col + 1},title={d.code}::{d.code} {msg}")
-
-
-def _counts(diags: list[Diagnostic]) -> dict[Severity, int]:
-    out = {Severity.ERROR: 0, Severity.WARNING: 0, Severity.INFO: 0}
-    for d in diags:
-        out[d.severity] = out.get(d.severity, 0) + 1
-    return out
 
 
 # ───────────────────────────── baseline ───────────────────────────────────
@@ -257,4 +256,3 @@ def load_baseline(path: str) -> Optional[set[str]]:
 def apply_baseline(diags: list[Diagnostic],
                    baseline: set[str]) -> list[Diagnostic]:
     return [d for d in diags if _baseline_key(d) not in baseline]
-

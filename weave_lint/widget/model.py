@@ -1,24 +1,48 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-weave_widget_lint.model — semantic model used by every rule.
+weave_lint.widget.model — semantic model used by every widget rule.
 
-Pure data layer: constants, severity / mode enums, the Diagnostic record,
-dataclasses describing a parsed file (FileModel, WidgetInfo, MirrorInfo, …),
-small AST utilities, and the model-builder pipeline (parse → classify →
-enrich → resolve inheritance).
+Widget-domain data layer: constants, dataclasses describing a parsed file
+(FileModel, WidgetInfo, MirrorInfo, …), and the model-builder pipeline
+(parse → classify → enrich → resolve inheritance). The domain-neutral
+pieces (Severity/Mode, Diagnostic, CallInfo/MethodInfo, AST helpers, noqa
+parsing) live in ``weave_lint.common`` and are re-exported here so the
+rules module keeps a single import source.
 
 Nothing in here knows about the rule set, argparse, ruff, baselines, or
-fixers — every other module in the package imports from here.
+fixers — every other module in the domain imports from here.
 """
 from __future__ import annotations
 
 import ast
 import re
 from dataclasses import dataclass, field
-from enum import IntEnum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
+
+from weave_lint.common import (  # noqa: F401 — re-exported for rules/fixers
+    ARTIFACT_RE,
+    CITE_RE,
+    NOQA_RE,
+    CallInfo,
+    Diagnostic,
+    E,
+    IN,
+    MODE_BY_NAME,
+    MethodInfo,
+    Mode,
+    Severity,
+    W,
+    X,
+    build_noqa_map,
+    collect_calls as _collect_calls,
+    dotted_name,
+    is_truthy_const,
+    keyword_map,
+    last_segment,
+    str_const,
+)
 
 
 # ───────────────────────────── constants ──────────────────────────────────
@@ -71,82 +95,7 @@ DECORATIVE_NAME_RE = re.compile(r"(Separator|Divider|Header|Line|Spacer|Rule)",
 # button-ish Qt bases — a widget whose value is a presentation label (§13).
 ACTION_Q_BASES = {"QPushButton", "QToolButton", "QCommandLinkButton"}
 
-NOQA_RE = re.compile(r"#\s*noqa(?::\s*([A-Z0-9,\s]+))?", re.IGNORECASE)
-ARTIFACT_RE = re.compile(r"\[cite:\s*\d+\]|#\s*(TODO|FIXME|XXX)\b", re.IGNORECASE)
-CITE_RE = re.compile(r" *\[cite:\s*\d+\]")
-
-
-class Severity(IntEnum):
-    OFF = 0
-    INFO = 1
-    WARNING = 2
-    ERROR = 3
-
-    @property
-    def label(self) -> str:
-        return {1: "info", 2: "warning", 3: "error"}.get(int(self), "off")
-
-
-class Mode(IntEnum):
-    STRICT = 0
-    RELAXED = 1
-    LOOSE = 2
-
-
-MODE_BY_NAME = {"strict": Mode.STRICT, "relaxed": Mode.RELAXED, "loose": Mode.LOOSE}
-
-# shorthand for the severity table
-E, W, IN, X = Severity.ERROR, Severity.WARNING, Severity.INFO, Severity.OFF
-
-# ───────────────────────────── diagnostics ────────────────────────────────
-
-
-@dataclass
-class Diagnostic:
-    path: str
-    lineno: int
-    col: int
-    code: str
-    severity: Severity
-    message: str
-
-    def sort_key(self):
-        return (self.path, self.lineno, self.col, self.code)
-
-
 # ───────────────────────────── semantic model ─────────────────────────────
-
-
-@dataclass
-class CallInfo:
-    func: str               # dotted name, e.g. "self.line_edit.textChanged.connect"
-    node: ast.Call
-    lineno: int
-    col: int
-
-    @property
-    def tail(self) -> str:
-        return self.func.rsplit(".", 1)[-1] if self.func else ""
-
-
-@dataclass
-class MethodInfo:
-    name: str
-    node: ast.FunctionDef
-    lineno: int
-    calls: list[CallInfo] = field(default_factory=list)
-
-    @property
-    def call_tails(self) -> set[str]:
-        return {c.tail for c in self.calls}
-
-    def body_after_docstring(self) -> list[ast.stmt]:
-        body = self.node.body
-        if body and isinstance(body[0], ast.Expr) and isinstance(
-            getattr(body[0], "value", None), ast.Constant
-        ) and isinstance(body[0].value.value, str):
-            return body[1:]
-        return body
 
 
 @dataclass
@@ -229,38 +178,6 @@ class FileModel:
 # ───────────────────────────── ast helpers ────────────────────────────────
 
 
-def dotted_name(node: ast.AST | None) -> Optional[str]:
-    """Best-effort dotted name for an expression used as a callable/attribute."""
-    if node is None:
-        return None
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        base = dotted_name(node.value)
-        return f"{base}.{node.attr}" if base else node.attr
-    if isinstance(node, ast.Call):
-        return dotted_name(node.func)
-    return None
-
-
-def str_const(node: ast.AST | None) -> Optional[str]:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
-
-def keyword_map(call: ast.Call) -> dict[str, ast.AST]:
-    return {kw.arg: kw.value for kw in call.keywords if kw.arg}
-
-
-def last_segment(name: Optional[str]) -> Optional[str]:
-    return name.rsplit(".", 1)[-1] if name else None
-
-
-def is_truthy_const(node: ast.AST | None) -> bool:
-    return isinstance(node, ast.Constant) and bool(node.value)
-
-
 _WIDGET_CTOR_SUFFIXES = ("Widget", "Button", "Picker", "Line", "Bar", "Edit",
                          "Box", "View", "Label", "Slider", "Frame", "Area")
 
@@ -285,19 +202,6 @@ def _self_attr(expr: ast.AST) -> Optional[str]:
 
 
 # ───────────────────────────── model builder ──────────────────────────────
-
-
-def _collect_calls(fn: ast.FunctionDef) -> list[CallInfo]:
-    calls: list[CallInfo] = []
-    for n in ast.walk(fn):
-        if isinstance(n, ast.Call):
-            calls.append(CallInfo(
-                func=dotted_name(n.func) or "",
-                node=n,
-                lineno=getattr(n, "lineno", fn.lineno),
-                col=getattr(n, "col_offset", 0),
-            ))
-    return calls
 
 
 def _mirror_from_assign(stmt: ast.AST, module_level: bool) -> Optional[MirrorInfo]:
@@ -421,17 +325,7 @@ def build_file_model(path: str) -> tuple[Optional[FileModel], Optional[Diagnosti
                                 "WVW000", Severity.ERROR,
                                 f"syntax error: {exc.msg}")
     lines = source.splitlines()
-
-    noqa: dict[int, Optional[set[str]]] = {}
-    for idx, line in enumerate(lines, start=1):
-        m = NOQA_RE.search(line)
-        if not m:
-            continue
-        codes = m.group(1)
-        if codes:
-            noqa[idx] = {c.strip().upper() for c in codes.split(",") if c.strip()}
-        else:
-            noqa[idx] = None  # bare noqa = suppress all
+    noqa = build_noqa_map(lines)
 
     classes = [_build_class(n) for n in tree.body if isinstance(n, ast.ClassDef)]
 
