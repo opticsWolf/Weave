@@ -39,7 +39,7 @@ Integration:
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, TYPE_CHECKING
+from typing import Any, Dict, TYPE_CHECKING
 
 from PySide6.QtCore import QVariantAnimation, QEasingCurve, QRectF
 from PySide6.QtGui import QColor, QPen, QPainter, QPainterPath, QConicalGradient, QBrush

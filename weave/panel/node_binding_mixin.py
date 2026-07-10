@@ -12,10 +12,10 @@ Mixin for managing node binding and lifecycle.
 
 from __future__ import annotations
 import logging
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Slot
-from PySide6.QtWidgets import QWidget, QGraphicsItem
+from PySide6.QtCore import Slot
+from PySide6.QtWidgets import QGraphicsItem
 #from PySide6.QtGui import QGraphicsItem
 
 if TYPE_CHECKING:

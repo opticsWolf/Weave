@@ -6,7 +6,7 @@ and execution of high-concurrency simulation workflows.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, List, Optional, Dict, Tuple
+from typing import Any, Optional, Dict, Tuple
 
 from PySide6.QtCore import Signal, QEvent
 from PySide6.QtGui import QIcon

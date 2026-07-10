@@ -15,7 +15,7 @@ Adheres to Weave Framework Custom Node V6 Rules.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
 
 from PySide6.QtCore import Signal, Slot

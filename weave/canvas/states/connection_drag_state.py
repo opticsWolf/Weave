@@ -22,7 +22,6 @@ from PySide6.QtWidgets import QGraphicsSceneMouseEvent
 from PySide6.QtCore import Qt, QPointF
 
 from weave.canvas.states.interaction_state import CanvasInteractionState
-from weave.canvas.states.state_utils import ItemResolver
 from weave.portutils import PortUtils, PortFinder, ConnectionFactory
 from weave.node.node_port import NodePort
 from weave.node.node_trace import DragTrace, NodeTrace

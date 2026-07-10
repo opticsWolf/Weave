@@ -28,7 +28,7 @@ from __future__ import annotations
 import time
 import traceback
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 from weave.contracts import EvaluatableNode, StateAwareNode, WidgetCoreLike
 from weave.engine.enums import DisabledBehavior, NodeState
@@ -70,6 +70,11 @@ class DataFlowCore:
     The host class must provide ``inputs`` and ``outputs`` port lists;
     this mixin is not usable standalone.
     """
+
+    # Contract with the host class (Node / HeadlessNode): port lists.
+    # Annotations only — the host assigns the actual lists.
+    inputs: List[Any]
+    outputs: List[Any]
 
     def __init__(self) -> None:
         self._is_dirty: bool = True

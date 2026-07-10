@@ -16,7 +16,7 @@ Demonstrates a **fully-docked** layout (Pattern 2):
 
 import sys
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMainWindow, QDockWidget, QWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QDockWidget
 import os
 os.environ["WEAVE_UNDO_DEBUG"] = "1"
 
@@ -116,11 +116,10 @@ if __name__ == "__main__":
     from weave.canvas import Canvas
     from weave.canvas.canvas_view import CanvasView
     from weave.canvas.canvas_minimap import CanvasMinimap
-    from weave.dockadapter import NodeDockAdapter, DockMode
     from weave.logpane import LogPane
 
-    from weave.default_nodes import *  # register built-in nodes
-    from weave.custom_nodes import *   # register user nodes
-    import weave.plugins.numpy_nodes   # optional: numpy suite
-    import weave.plugins.llm           # optional: GGUF/LLM suite
+    from weave.default_nodes import *  # noqa: F403 — register built-in nodes
+    from weave.custom_nodes import *   # noqa: F403 — register user nodes
+    import weave.plugins.numpy_nodes   # noqa: F401 — optional: numpy suite
+    import weave.plugins.llm           # noqa: F401 — optional: GGUF/LLM suite
     main()

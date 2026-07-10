@@ -176,7 +176,6 @@ class ThemeMixin:
         """
         from weave.themes.palette_bridge import (
             resolve_theme_colors, build_theme_palette,
-            secure_node_transparency,
         )
 
         proxy = self._find_proxy()

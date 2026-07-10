@@ -17,7 +17,7 @@ import math
 from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtCore import Signal, Slot
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QFrame
+from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
 from weave.basenode import VerticalSizePolicy
 from weave.threadednodes import ThreadedNode

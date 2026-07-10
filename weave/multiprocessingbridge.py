@@ -30,8 +30,7 @@ import sys
 import weakref
 from typing import Any, Dict, Optional, Callable, List
 
-from PySide6.QtCore import QRunnable, Qt, QObject, Signal, Slot, QCoreApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QRunnable, Signal, QCoreApplication
 
 from weave.threadednodes import WorkerSignals as BaseWorkerSignals
 from weave.logger import get_logger

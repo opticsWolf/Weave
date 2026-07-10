@@ -34,12 +34,11 @@ frames.
 from __future__ import annotations
 
 import time
-import threading
 import traceback
-from typing import Any, Dict, Optional, Set, ClassVar
+from typing import Any, Dict, Optional, Set
 
 from PySide6.QtCore import (
-    Qt, QObject, Signal, Slot, QRunnable, QThreadPool, QTimer,
+    Qt, QObject, Signal, Slot, QRunnable, QThreadPool,
 )
 
 from weave.basenode import BaseControlNode, NodeDataFlow, CacheEntry

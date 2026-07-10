@@ -17,8 +17,19 @@ extend-exclude = ["__pycache__", "*.bak"]
 # (pyflakes F, syntax-level E9). Widen deliberately, not by default.
 select = ["F", "E9"]
 
+[tool.ruff.lint.per-file-ignores]
+# NAME = PortType(...) registration style — assignments document the type.
+"weave/portregistry.py" = ["F841"]
+# QApplication keep-alive assignments in test bootstrap.
+"tests/*" = ["F841"]
+# theme_bridge keep-alive in the example app.
+"weave_gui_dock_adapter_example3.py" = ["F841"]
+
 [tool.mypy]
 python_version = "3.12"
+# Scoped adoption: only the modules in `files` report; imports of the
+# not-yet-typed rest of the codebase are followed silently.
+follow_imports = "silent"
 files = [
     "weave/contracts.py",
     "weave/evalcontext.py",

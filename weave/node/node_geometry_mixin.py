@@ -29,12 +29,11 @@ Style Integration:
 
 from typing import Optional, List, Tuple, Any
 import math
-from PySide6.QtCore import Qt, QRectF, QVariantAnimation, QTimer
+from PySide6.QtCore import QRectF, QVariantAnimation, QTimer
 from PySide6.QtGui import QPainterPath
 
 from weave.node.node_port import NodePort
 from weave.node.node_enums import VerticalSizePolicy
-from weave.stylemanager import StyleManager, StyleCategory
 
 from weave.logger import get_logger
 log = get_logger("NodeGeometryMixin")

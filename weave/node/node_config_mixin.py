@@ -19,7 +19,7 @@ Handles:
 from typing import Optional, Dict, Any
 from PySide6.QtGui import QColor
 
-from weave.node.node_enums import NodeState, highlight_colors
+from weave.node.node_enums import highlight_colors
 from weave.stylemanager import StyleManager, StyleCategory
 
 from weave.logger import get_logger

@@ -24,9 +24,8 @@ import os
 import sys
 import importlib.util
 import typing
-from dataclasses import dataclass, fields
-from enum import Enum, auto
-from typing import Dict, Any, Optional, List, Set, Union
+from dataclasses import fields
+from typing import Dict, Any, Optional, List, Set
 from weakref import WeakSet
 from contextlib import contextmanager
 

@@ -25,6 +25,7 @@ from weave.node.node_enums import NodeState, highlight_colors
 # Forward declaration (as in original)
 if TYPE_CHECKING:
     from weave.node.node_core import Node
+    from weave.node.node_components import NodeHeader
 
 
 # ==============================================================================

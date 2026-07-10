@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Union
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QBrush
+from PySide6.QtGui import QFont, QPainter, QPen, QBrush
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QFrame
 
 from weave.stylemanager import StyleManager

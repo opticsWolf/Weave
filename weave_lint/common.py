@@ -72,7 +72,7 @@ class CallInfo:
 @dataclass
 class MethodInfo:
     name: str
-    node: ast.FunctionDef
+    node: ast.FunctionDef | ast.AsyncFunctionDef
     lineno: int
     calls: list[CallInfo] = field(default_factory=list)
 
@@ -82,9 +82,10 @@ class MethodInfo:
 
     def body_after_docstring(self) -> list[ast.stmt]:
         body = self.node.body
-        if body and isinstance(body[0], ast.Expr) and isinstance(
-            getattr(body[0], "value", None), ast.Constant
-        ) and isinstance(body[0].value.value, str):
+        first = body[0] if body else None
+        if isinstance(first, ast.Expr) and isinstance(
+            first.value, ast.Constant
+        ) and isinstance(first.value.value, str):
             return body[1:]
         return body
 
@@ -124,7 +125,7 @@ def is_truthy_const(node: ast.AST | None) -> bool:
     return isinstance(node, ast.Constant) and bool(node.value)
 
 
-def collect_calls(fn: ast.FunctionDef) -> list[CallInfo]:
+def collect_calls(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> list[CallInfo]:
     calls: list[CallInfo] = []
     for n in ast.walk(fn):
         if isinstance(n, ast.Call):

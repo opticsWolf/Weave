@@ -13,7 +13,7 @@ import re
 import time
 import bisect
 from pathlib import Path
-from typing import Dict, List, Union, Callable, Optional, Tuple, Any
+from typing import Dict, List, Union, Callable, Optional, Tuple
 
 
 class FileSearchEngine:

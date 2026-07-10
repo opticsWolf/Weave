@@ -7,10 +7,9 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: Apache-2.0
 """
 
-from enum import IntEnum, auto
-import math
+from enum import IntEnum
 import numpy as np
-from typing import List, Union, Optional
+from typing import List, Optional
 from PySide6.QtCore import QRectF, QPointF, QLineF
 from PySide6.QtGui import QPainter, QPen
 

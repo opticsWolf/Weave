@@ -15,7 +15,6 @@ Rule codes (numeric WVWxxx) group by category:
 from __future__ import annotations
 
 import ast
-import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 

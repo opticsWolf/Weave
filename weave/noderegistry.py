@@ -13,10 +13,8 @@ Uses the Decorator pattern for auto-registration at import time.
 Includes powerful search capabilities for node discovery.
 """
 
-import os
 from typing import Dict, List, Type, Union, Optional, Any, TYPE_CHECKING, NamedTuple
 from collections import defaultdict
-import re
 
 # Use TYPE_CHECKING to avoid circular imports during runtime
 if TYPE_CHECKING:

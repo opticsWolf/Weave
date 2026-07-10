@@ -29,7 +29,7 @@ the dependency arrow is one-way.
 
 import os
 from functools import partial
-from typing import Optional, List, Dict, Tuple
+from typing import Optional, List, Dict, Tuple, TYPE_CHECKING
 
 from PySide6.QtWidgets import (
     QMenu, QWidgetAction, QLineEdit,
@@ -40,6 +40,9 @@ from PySide6.QtGui import QAction, QIcon
 
 from weave.canvas.canvas_icon_provider import get_menu_icon_provider
 from weave.portregistry import PortRegistry
+
+if TYPE_CHECKING:
+    from weave.canvas.canvas_core import Canvas
 
 from weave.logger import get_logger
 log = get_logger("ContextMenu")

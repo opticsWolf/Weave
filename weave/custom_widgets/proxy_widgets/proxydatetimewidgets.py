@@ -81,7 +81,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, QDate, QTime, QDateTime
+from PySide6.QtCore import Qt, QTime, QDateTime
 from PySide6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
     QCalendarWidget, QSpinBox, QLabel, QDialogButtonBox, QSizePolicy,

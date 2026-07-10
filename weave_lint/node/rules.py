@@ -22,11 +22,9 @@ from typing import Callable, Iterable, Optional
 from .model import (
     # constants
     NODE_BASES,
-    THREADED_BASES,
     REQUIRED_CLASSVARS,
     STRICT_DATATYPES,
     EXAMPLE_EXTRA_DATATYPES,
-    COMPUTE_SAFE_SELF_METHODS,
     ARTIFACT_RE,
     # severity / mode + their shorthand
     Severity,
@@ -37,10 +35,8 @@ from .model import (
     X,
     # diagnostic + semantic dataclasses
     Diagnostic,
-    CallInfo,
     MethodInfo,
     RegisteredPort,
-    GraphPort,
     ClassInfo,
     FileModel,
     # ast helpers
@@ -49,7 +45,6 @@ from .model import (
     keyword_map,
     last_segment,
     is_truthy_const,
-    looks_like_widget_ctor,
 )
 
 

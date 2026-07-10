@@ -18,9 +18,7 @@ import uuid
 
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QTimer
 from PySide6.QtWidgets import (
-    QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget, QGraphicsTextItem,
-    QGraphicsSceneContextMenuEvent, QGraphicsSceneMouseEvent,
-    QMenu,
+    QGraphicsScene, QGraphicsItem, QGraphicsSceneContextMenuEvent, QGraphicsSceneMouseEvent,
 )
 from PySide6.QtGui import QPainter, QTransform, QColor, QPen, QKeyEvent
 
@@ -29,7 +27,7 @@ from weave.canvas.canvas_orchestrator import CanvasOrchestrator
 from weave.canvas.canvas_nodemanager import NodeManager
 from weave.canvas.canvas_menu import ContextMenuProvider
 from weave.canvas.canvas_states import (
-    CanvasInteractionState, create_state_factory, get_movable_nodes, ItemResolver
+    CanvasInteractionState, create_state_factory, get_movable_nodes
 )
 from weave.portutils import PortUtils, ConnectionFactory
 from weave.node.node_port import NodePort

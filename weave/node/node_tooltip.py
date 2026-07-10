@@ -8,10 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 from typing import Dict, Any, Optional
-import sys
 
 from PySide6.QtWidgets import (
-    QWidget, QGraphicsDropShadowEffect, QGraphicsView, QToolTip, QApplication
+    QWidget, QGraphicsDropShadowEffect, QGraphicsView, QToolTip
 )
 from PySide6.QtCore import (
     Qt, QObject, QRectF, QPoint, QSize, QEvent, QTimer, 

@@ -2,13 +2,13 @@
 """Mixin for intercepting Undo/Redo keyboard events."""
 from __future__ import annotations
 import logging
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QEvent, Qt, Slot
 from PySide6.QtWidgets import QWidget, QGraphicsView
 
 if TYPE_CHECKING:
-    from weave.node.node_core import Node
+    pass
 
 log = logging.getLogger("NodePanel")
 

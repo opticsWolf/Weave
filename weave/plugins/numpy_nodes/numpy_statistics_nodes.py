@@ -15,7 +15,7 @@ Includes NaN-handling checkboxes and dynamic axis locking.
 
 from __future__ import annotations
 import numpy as np
-from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (

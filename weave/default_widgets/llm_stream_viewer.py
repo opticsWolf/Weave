@@ -12,7 +12,7 @@ import re
 import html
 from typing import Optional, List, Tuple
 from PySide6.QtWidgets import QTextEdit, QWidget
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPalette, QTextCursor, QTextOption
 
 from weave.stylemanager import StyleManager

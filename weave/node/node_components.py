@@ -12,22 +12,21 @@ and context menu handling now managed at the canvas level.
 Includes StateSlider: An interactive toggle switch for node state.
 """
 import math
-from typing import Optional, Callable, Tuple, TYPE_CHECKING
+from typing import Optional, Tuple, TYPE_CHECKING
 #from enum import Enum
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsProxyWidget, QWidget, QVBoxLayout,
-    QGraphicsTextItem, QStyleOptionGraphicsItem, QGraphicsObject,
-    QGraphicsSceneHoverEvent, QGraphicsSceneMouseEvent
+    QStyleOptionGraphicsItem
 )
-from PySide6.QtCore import Qt, QRectF, QPointF, Signal, Property, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QPainterPath, QFont, QTextCursor, QFontMetrics,
-    QLinearGradient, QPainterPathStroker, QBrush
+    QPainter, QColor, QPen, QPainterPath, QFontMetrics,
+    QLinearGradient
 )
 
 from weave.node.node_enums import NodeState, highlight_colors
 from weave.node.node_subcomponents import (
-    StateSlider, MinimizeButton, EditableTitle, ResizeHandle
+    StateSlider, MinimizeButton, EditableTitle
     )
 from weave.node.node_icon_provider import get_node_icon_provider
 

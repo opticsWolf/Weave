@@ -20,7 +20,7 @@ Changelog
 """
 
 import uuid
-from typing import Optional, List, Dict, Any, Union
+from typing import Optional, List, Union
 from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QColor
 

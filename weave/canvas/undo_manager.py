@@ -732,7 +732,7 @@ class UndoManager:
                     self._compute_finished_slots[id(node)] = (
                         node, self._on_compute_finished
                     )
-                    _dbg(f"  → connected compute_finished (Option B)")
+                    _dbg("  → connected compute_finished (Option B)")
                 except (RuntimeError, TypeError):
                     pass
 

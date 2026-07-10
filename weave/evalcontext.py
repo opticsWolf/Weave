@@ -126,5 +126,6 @@ def ensure_eval_context(scene: QObject) -> EvaluationContext:
     ctx = get_eval_context(scene)
     if ctx is None:
         ctx = EvaluationContext(scene)
-        scene.eval_context = ctx
+        # Dynamic attribute by design: plain scenes gain the context.
+        scene.eval_context = ctx  # type: ignore[attr-defined]
     return ctx

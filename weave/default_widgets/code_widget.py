@@ -29,13 +29,12 @@ import difflib
 import re
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal, QObject, Slot, QTimer, QEvent
+from PySide6.QtCore import QRect, QSize, Qt, Signal, QObject
 from PySide6.QtGui import (
-    QColor, QFont, QPainter, QPalette, QResizeEvent, QTextCharFormat,
-    QTextCursor, QTextFormat, QTextOption,
+    QColor, QFont, QPainter, QPalette, QResizeEvent, QTextFormat, QTextOption,
 )
 from PySide6.QtWidgets import (
-    QPlainTextEdit, QTextEdit, QWidget, QVBoxLayout, QFormLayout,
+    QPlainTextEdit, QTextEdit, QWidget, QVBoxLayout,
 )
 
 from weave.stylemanager import StyleManager
@@ -43,7 +42,7 @@ from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette,
 )
 from weave.default_widgets.code_syntax.code_syntax_styles import (
-    CODESYNTAX, CodeSyntaxStyleSchema,
+    CODESYNTAX,
 )
 from weave.default_widgets.code_syntax.code_syntax_languages import (
     LanguageDefinition, detect_language_from_filename,
@@ -447,7 +446,6 @@ class CodeViewer(QPlainTextEdit):
         fg          = _qc("fg_color",                QColor(220, 222, 230))
         sel_bg      = _qc("selection_bg_color",      QColor(60, 90, 140, 140))
         sel_fg      = _qc("selection_fg_color",      QColor(240, 244, 252))
-        caret       = _qc("caret_color",             fg)
         cur_line    = _qc("current_line_color",      QColor(255, 255, 255, 14))
         gutter_bg   = _qc("gutter_bg_color",         QColor(18, 21, 26))
         gutter_fg   = _qc("gutter_fg_color",         QColor(90, 96, 110))

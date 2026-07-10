@@ -84,7 +84,7 @@ import csv
 import io
 import json
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple, Type, Union
+from typing import Any, Callable, List, Optional, Tuple, Type, Union, TYPE_CHECKING
 
 from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
@@ -101,6 +101,9 @@ from weave.canvas.canvas_icon_provider import (
 )
 from weave.widgetcore.widgetcore_adapter import generic_get, generic_set
 from weave.widgetcore.widgetcore_port_models import WidgetBinding
+
+if TYPE_CHECKING:
+    from weave.canvas.canvas_core import Canvas
 
 log = get_logger("WidgetMenus")
 

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 import numpy as np
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QFrame
+    QComboBox, QDoubleSpinBox, QFormLayout, QLabel
 )
 
 from weave.basenode import VerticalSizePolicy

@@ -7,7 +7,7 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: Apache-2.0
 """
 
-from typing import Any, Dict
+from typing import Any
 
 from pathlib import Path
 from PySide6.QtCore import Qt, QFileInfo, QObject

@@ -8,21 +8,18 @@ Outputs JSON in [R, G, B, A] format sorted by grey tones then hue.
 """
 
 import sys
-import json
 import colorsys
 import math
 from pathlib import Path
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QGridLayout, QLabel, QSlider, QPushButton, QFileDialog,
-    QGroupBox, QSpinBox, QScrollArea, QToolTip, QStatusBar,
-    QSplitter, QTextEdit, QCheckBox, QComboBox, QFrame
+    QLabel, QSlider, QPushButton, QFileDialog,
+    QGroupBox, QSpinBox, QScrollArea, QToolTip, QSplitter, QTextEdit, QCheckBox
 )
-from PySide6.QtCore import Qt, Signal, QRect, QPoint, QSize
+from PySide6.QtCore import Qt, Signal, QRect, QPoint
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QBrush, QFont, QFontMetrics,
-    QClipboard, QMouseEvent, QPaintEvent, QResizeEvent
+    QColor, QPainter, QPen, QBrush, QMouseEvent, QPaintEvent, QResizeEvent
 )
 
 

@@ -52,7 +52,7 @@ from __future__ import annotations
 
 import time
 import pickle
-from typing import Any, Dict, Optional
+from typing import Any
 
 from PySide6.QtCore import Qt, Slot, QTimer
 

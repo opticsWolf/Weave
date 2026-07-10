@@ -275,8 +275,8 @@ def main(domain: Domain, argv: Optional[list[str]] = None) -> int:
     # Windows consoles/redirects may default to cp1252, which cannot encode
     # the ✎ / ↑ glyphs — degrade gracefully instead of crashing.
     try:
-        sys.stdout.reconfigure(errors="replace")
-        sys.stderr.reconfigure(errors="replace")
+        sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]
+        sys.stderr.reconfigure(errors="replace")  # type: ignore[union-attr]
     except (AttributeError, OSError):
         pass
 

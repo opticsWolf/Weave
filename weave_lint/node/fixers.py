@@ -41,11 +41,14 @@ def _fix_wv104(source: str) -> tuple[str, int]:
                 want = _ANNOTATION_FIX.get(stmt.target.id)
                 if not want or stmt.annotation is None:
                     continue
+                end_col = stmt.annotation.end_col_offset
+                if end_col is None:
+                    continue
                 cur = ast.unparse(stmt.annotation)
                 if cur.replace(" ", "") != want.replace(" ", ""):
                     edits.append((stmt.annotation.lineno,
                                   stmt.annotation.col_offset,
-                                  stmt.annotation.end_col_offset, want))
+                                  end_col, want))
     if not edits:
         return source, 0
     lines = source.splitlines(keepends=True)

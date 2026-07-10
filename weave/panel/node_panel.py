@@ -69,10 +69,9 @@ Upstream data arrives / user edits node widget
 """
 
 from __future__ import annotations
-import logging
 from typing import Optional, TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QObject, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QFormLayout, QGridLayout, QScrollArea,
     QLabel, QFrame, QApplication,
@@ -85,7 +84,6 @@ from weave.panel.panel_undo_redo_mixin import UndoRedoInterceptorMixin
 
 if TYPE_CHECKING:
     from weave.node.node_core import Node
-    from weave.widgetcore.widgetcore_port_models import WidgetBinding
     from weave.panel.mirror_contracts import MirrorContract
 
 from weave.panel.panel_header import PanelHeader

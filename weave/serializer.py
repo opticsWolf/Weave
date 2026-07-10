@@ -50,7 +50,6 @@ if TYPE_CHECKING:
 from weave.logger import get_logger
 log = get_logger("Serializer")
 
-from weave.node.node_port import NodePort
 from weave.node.node_core import Node
 
 

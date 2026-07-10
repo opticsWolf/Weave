@@ -28,7 +28,7 @@ its per-request ``visited`` set).
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, Iterable, Iterator, List
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 __all__ = ["GraphModel", "dirty_closure", "topological_order"]
 
@@ -163,7 +163,7 @@ class GraphModel:
     def dirty_closure(self, roots: Iterable[Any]) -> List[Any]:
         return dirty_closure(roots, self.successors)
 
-    def topological_order(self, nodes: Iterable[Any] = None) -> List[Any]:
+    def topological_order(self, nodes: Optional[Iterable[Any]] = None) -> List[Any]:
         return topological_order(
             self.nodes if nodes is None else nodes, self.successors)
 

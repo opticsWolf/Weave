@@ -109,7 +109,7 @@ from __future__ import annotations
 from enum import Enum, auto
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal, Slot, QTimer, QByteArray, QPoint, QSize
+from PySide6.QtCore import Qt, Signal, Slot, QTimer, QByteArray
 from PySide6.QtWidgets import (
     QWidget, QDockWidget, QGraphicsScene, QMainWindow,
 )

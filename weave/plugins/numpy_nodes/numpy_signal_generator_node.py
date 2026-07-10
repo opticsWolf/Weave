@@ -113,7 +113,7 @@ methods during ``restore_state``.
 from __future__ import annotations
 
 import numpy as np
-from typing import Any, ClassVar, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Signal, Slot, Qt
 from PySide6.QtWidgets import (
@@ -503,12 +503,10 @@ class NumpySignalGenerator2DNode(ThreadedNode):
             off = float(inputs.get("offset", 0.0))
             freq = float(inputs.get("frequency", 1.0))
             duty = float(inputs.get("duty_cycle", 0.5))
-            width = float(inputs.get("width", 0.1))
-            f_end = float(inputs.get("f_end", 100.0))
             dtype = inputs.get("dtype", "float64")
 
             t = np.linspace(0.0, (n_cols - 1) / sr, n_cols)
-            
+
             sig_2d = self._generate_2d(sig_type, t, n_rows, n_cols, amp, off, freq, base_phase, shift, duty)
             sig_2d = sig_2d.astype(dtype, copy=False)
 

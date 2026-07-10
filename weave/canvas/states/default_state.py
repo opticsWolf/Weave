@@ -8,13 +8,12 @@ SPDX-License-Identifier: Apache-2.0
 """
 
 from __future__ import annotations
-from typing import Optional, Sequence
+from typing import Optional
 
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsProxyWidget,
     QGraphicsSceneMouseEvent,
-    QGraphicsTextItem,
 )
 from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QKeyEvent

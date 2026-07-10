@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 from typing import Any, Dict, List, ClassVar, Optional
 from pathlib import Path
-from PySide6.QtCore import Qt, Signal, QObject, QModelIndex
+from PySide6.QtCore import Qt, Signal, QObject
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QTreeView, QVBoxLayout, QFileSystemModel, QMenu, QApplication
 

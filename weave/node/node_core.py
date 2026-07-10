@@ -22,17 +22,16 @@ This file retains:
 
 import sys
 import math
-import uuid
 from typing import Optional, List, Dict, Any
 from PySide6.QtWidgets import (
     QApplication, QGraphicsObject, QGraphicsView, QGraphicsScene,
-    QStyleOptionGraphicsItem, QGraphicsItem, QWidget, QLabel, QStyle
+    QStyleOptionGraphicsItem, QGraphicsItem, QLabel, QStyle
 )
 from PySide6.QtCore import (
-    Qt, QRectF, QPointF, QVariantAnimation, QEasingCurve, QTimer, Signal
+    Qt, QRectF, QVariantAnimation, QEasingCurve, QTimer, Signal
 )
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QPainterPath, QFont, QBrush
+    QPainter, QColor, QPen, QPainterPath
 )
 
 # Import node components (unchanged from original)
@@ -41,7 +40,7 @@ from weave.node.node_subcomponents import ResizeHandle
 from weave.node.node_port import NodePort
 
 from weave.node.node_enums import (
-    NodeState, VerticalSizePolicy, DisabledBehavior, highlight_colors,
+    NodeState, VerticalSizePolicy,
 )
 
 # Import style manager for integration

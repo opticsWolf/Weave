@@ -35,7 +35,6 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QTextCharFormat
 from PySide6.QtWidgets import QWidget, QPlainTextEdit, QVBoxLayout, QSizePolicy
 

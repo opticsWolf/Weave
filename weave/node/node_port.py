@@ -11,8 +11,7 @@ Node Port - Fixed version with complete overlay propagation and rendering.
 This file contains the fixed NodePort class that properly propagates state overlays 
 to connected traces and renders them visually.
 """
-import uuid
-from typing import Optional, List
+from typing import Optional, List, TYPE_CHECKING
 from PySide6.QtWidgets import QGraphicsItem, QStyleOptionGraphicsItem
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPainterPath, QFont, QBrush, QFontMetrics
@@ -20,7 +19,11 @@ from PySide6.QtGui import QPainter, QColor, QPainterPath, QFont, QBrush, QFontMe
 from weave.portregistry import PortRegistry
 from weave.stylemanager import StyleManager, StyleCategory
 from weave.node.node_enums import highlight_colors
-from weave.node.uuid_mixin import UUIDMixin  # <-- NEW IMPORT
+from weave.node.uuid_mixin import UUIDMixin
+
+if TYPE_CHECKING:
+    from weave.node.node_core import Node
+    from weave.node.node_trace import NodeTrace
 
 
 class NodePort(UUIDMixin, QGraphicsItem):

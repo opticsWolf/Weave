@@ -13,10 +13,9 @@ serialization, and accurate widget state restoration.
 
 import uuid
 from typing import Optional, List, Dict, Set, Tuple, Union, Any
-from enum import Enum
 
-from PySide6.QtCore import QObject, Signal, QPointF
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
+from PySide6.QtCore import QPointF
+from PySide6.QtWidgets import QGraphicsItem
 from PySide6.QtGui import QUndoCommand
 
 from weave.portutils import PortUtils, ConnectionFactory

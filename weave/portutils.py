@@ -23,7 +23,7 @@ REPLACES duplicated code in:
 - nodetrace.py (DragTrace._detect_port_direction)
 """
 
-from typing import Optional, Any, Tuple, List, Set, TYPE_CHECKING, Union
+from typing import Optional, Any, Tuple, Union, TYPE_CHECKING
 import uuid  # Added for UUID support
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtWidgets import QGraphicsScene
@@ -44,6 +44,9 @@ from weave.portregistry import PortRegistry, PortType
 
 from weave.node.node_port import NodePort
 HAS_NODE_PORT = True
+
+if TYPE_CHECKING:
+    from weave.node.node_trace import NodeTrace
 
 from weave.logger import get_logger
 log = get_logger("PortUtils")

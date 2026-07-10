@@ -15,16 +15,14 @@ StyleManager Integration:
 - Added on_style_changed callback for live style updates
 - Registers with StyleManager for MINIMAP category
 """
-import sys
-import math
 from enum import Enum
 from typing import Optional, Tuple, List, Dict, Any
 
 from PySide6.QtWidgets import (
-    QGraphicsView, QGraphicsItem, QWidget, QApplication, QStyleOptionGraphicsItem, QToolTip
+    QGraphicsView, QGraphicsItem, QWidget, QStyleOptionGraphicsItem, QToolTip
 )
 from PySide6.QtCore import (
-    Qt, QEvent, QObject, QRectF, QPointF, QPoint, QTimer, 
+    Qt, QEvent, QObject, QRectF, QPointF, QTimer, 
     QVariantAnimation, QEasingCurve, QAbstractAnimation
 )
 from PySide6.QtGui import (

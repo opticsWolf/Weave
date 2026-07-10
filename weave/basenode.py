@@ -15,9 +15,8 @@ from __future__ import annotations
 import os
 import sys
 import time
-import uuid
 import weakref
-from typing import Any, Dict, List, Optional, Set, Final, ClassVar, Callable, Type
+from typing import Any, Dict, List, Optional, ClassVar, Callable, Type, TYPE_CHECKING
 
 from pathlib import Path
 
@@ -31,6 +30,9 @@ from weave.engine.scene_scheduler import get_scene_scheduler
 from weave.node.node_core import Node
 from weave.node.node_enums import NodeState, VerticalSizePolicy, DisabledBehavior
 from weave.panel.dock_properties import DockProperties
+
+if TYPE_CHECKING:
+    from weave.portregistry import PortType
 
 # ─────────────────────────────────────────────────────────────────────────────
 # EXPORT FACADE

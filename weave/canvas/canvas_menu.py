@@ -29,7 +29,7 @@ Dependency arrow is one-way:
 """
 
 from functools import partial
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from PySide6.QtWidgets import QMenu, QGraphicsItem
 from PySide6.QtCore import QPointF
@@ -50,6 +50,9 @@ from weave.canvas.canvas_menu_controllers import (
     NODE_REGISTRY,
 )
 from weave.canvas.canvas_menu_submenus import SubmenuBuildersMixin
+
+if TYPE_CHECKING:
+    from weave.canvas.canvas_core import Canvas
 from weave.canvas.states.state_utils import ItemResolver
 from weave.widgetcore.widget_menus import build_for as build_widget_menu
 

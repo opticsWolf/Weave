@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, ClassVar
 
 from PySide6.QtGui import QColor
 from PySide6.QtCore import Property, Signal
-from PySide6.QtWidgets import QVBoxLayout, QGraphicsView, QSizePolicy
+from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 
 from weave.stylemanager import StyleManager

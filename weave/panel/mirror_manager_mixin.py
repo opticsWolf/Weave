@@ -12,11 +12,10 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional, TYPE_CHECKING, Tuple
 
-from PySide6.QtCore import QObject, QMetaObject, Qt, Signal, Slot, QTimer
+from PySide6.QtCore import QObject, Qt, Slot, QTimer
 from PySide6.QtWidgets import QWidget, QFormLayout, QLabel, QFrame, QGridLayout, QVBoxLayout
 
 if TYPE_CHECKING:
-    from weave.node.node_core import Node
     from weave.widgetcore.widgetcore_port_models import WidgetBinding
     from weave.panel.mirror_contracts import MirrorContract
 

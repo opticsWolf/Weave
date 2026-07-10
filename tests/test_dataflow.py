@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def _process_events(app, ms: int = 50) -> None:
     """Drain the event loop long enough for 0ms singleShot chains."""
-    from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+    from PySide6.QtCore import QEventLoop, QTimer
 
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
@@ -35,7 +35,7 @@ def _make_app():
 def test_dataflow_engine():
     app = _make_app()
 
-    from weave.basenode import ActiveNode, BaseControlNode
+    from weave.basenode import BaseControlNode
     from weave.canvas.canvas_core import Canvas
     from weave.evalcontext import get_eval_context
     from weave.portutils import ConnectionFactory

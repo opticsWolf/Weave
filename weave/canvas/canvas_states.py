@@ -14,9 +14,7 @@ wires up the state machine without mutual imports between states.
 
 from __future__ import annotations
 
-from typing import Sequence
 
-from PySide6.QtWidgets import QGraphicsItem
 
 from weave.logger import get_logger
 
@@ -38,7 +36,6 @@ from weave.canvas.states.state_utils import (              # noqa: F401
     build_connection_tuples,
 )
 from weave.canvas.commands_mixin import CanvasCommandsMixin  # noqa: F401
-from weave.node.node_trace import NodeTrace, DragTrace
 from weave.portutils import ConnectionFactory
 
 

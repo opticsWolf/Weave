@@ -28,7 +28,7 @@ from __future__ import annotations
 from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtCore import Signal, QObject, Slot, QTimer, QEvent
-from PySide6.QtWidgets import QFormLayout, QPlainTextEdit
+from PySide6.QtWidgets import QFormLayout
 
 from weave.logger import get_logger
 log = get_logger("CodeNodes")

@@ -16,14 +16,13 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QLineEdit,
     QSpinBox,
-    QLabel,
 )
 
 from weave.basenode import ActiveNode, VerticalSizePolicy

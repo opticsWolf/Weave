@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QSpinBox,
-    QWidget,
     QFrame,
 )
 
@@ -26,7 +25,6 @@ from weave.threadednodes import ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.logger import get_logger
 from weave.node import VerticalSizePolicy
-from weave.portregistry import PortRegistry
 from weave.panel.mirror_contracts import MirrorContract
 
 from weave.default_widgets.sync_button import SyncButton
@@ -47,7 +45,7 @@ GGUF_MODEL_TYPE = ThreadedManualNode.register_port_type(
     validator=lambda v: bool(v) and isinstance(v, dict) 
                         and v.get("backend") == "gguf" 
                         and ("model" in v or "pool" in v),
-    formatter=lambda v: f"<GGUF Pool/Model>" if isinstance(v, dict) else str(v),
+    formatter=lambda v: "<GGUF Pool/Model>" if isinstance(v, dict) else str(v),
     casts_to={},
 )
 
@@ -498,9 +496,27 @@ class GGUFLNode(ThreadedManualNode):
             "verbose": False,
         }
 
-        type_k = inputs.get("type_k", "f16")
-        type_v = inputs.get("type_v", "f16")
-        
+        # KV-cache quantization: the UI provides type names, llama.cpp
+        # expects GGML type enums.  Only forwarded when set away from the
+        # f16 default so llama-cpp-python builds without the kwargs keep
+        # working (the TypeError fallback below strips them again).
+        _kv_type_consts = {"f16": "GGML_TYPE_F16", "bf16": "GGML_TYPE_BF16",
+                           "q8_0": "GGML_TYPE_Q8_0", "q4_0": "GGML_TYPE_Q4_0"}
+        import llama_cpp as _llama_cpp_mod
+        for _key in ("type_k", "type_v"):
+            _name = inputs.get(_key, "f16")
+            if _name == "f16":
+                continue
+            _const = getattr(_llama_cpp_mod, _kv_type_consts.get(_name, ""), None)
+            if _const is not None:
+                llama_kwargs[_key] = _const
+            else:
+                log.warning(
+                    f"KV cache type '{_name}' not supported by this "
+                    f"llama_cpp build — '{_key}' ignored."
+                )
+
+
         if prompt_cache := inputs.get("prompt_cache") or self.path_picker_prompt_cache.get_path():
             llama_kwargs.update({
                 "prompt_cache": prompt_cache,
