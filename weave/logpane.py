@@ -39,7 +39,7 @@ from PySide6.QtGui import QColor, QFont, QTextCharFormat
 from PySide6.QtWidgets import QWidget, QPlainTextEdit, QVBoxLayout, QSizePolicy
 
 from weave.logger import add_log_callback, remove_log_callback, get_logger
-from weave.themes.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette, ThemeColors,
 )

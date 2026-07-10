@@ -33,12 +33,12 @@ def _make_app():
 def test_scheduler_diamond_and_threaded():
     app = _make_app()
 
-    from weave.node.basenode import BaseControlNode
-    from weave.canvas.canvas_core import Canvas
+    from weave.node.base import BaseControlNode
+    from weave.canvas.core import Canvas
     from weave.engine.scene_scheduler import get_scene_scheduler
     from weave.evalcontext import get_eval_context
-    from weave.node.portutils import ConnectionFactory
-    from weave.node.threadednodes import ThreadedNode
+    from weave.node.port_utils import ConnectionFactory
+    from weave.node.threaded import ThreadedNode
 
     canvas = Canvas()
     assert get_scene_scheduler(canvas) is not None, "Canvas must own a SceneScheduler"

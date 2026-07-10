@@ -39,7 +39,7 @@ def lazy_exports(
     Usage::
 
         __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
-            "Canvas": "weave.canvas.canvas_core:Canvas",
+            "Canvas": "weave.canvas.core:Canvas",
         })
     """
 

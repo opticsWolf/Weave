@@ -19,30 +19,30 @@ from weave.__about__ import __version__  # noqa: F401
 # access via __getattr__ below; nothing here is imported eagerly.
 _LAZY_EXPORTS: Dict[str, str] = {
     # Node base classes
-    "BaseControlNode": "weave.node.basenode:BaseControlNode",
-    "ActiveNode": "weave.node.basenode:ActiveNode",
-    "ManualNode": "weave.node.basenode:ManualNode",
-    "ThreadedNode": "weave.node.threadednodes:ThreadedNode",
-    "ThreadedManualNode": "weave.node.threadednodes:ThreadedManualNode",
-    "MultiprocessingNode": "weave.node.multiprocessingnodes:MultiprocessingNode",
-    "MultiprocessingManualNode": "weave.node.multiprocessingnodes:MultiprocessingManualNode",
+    "BaseControlNode": "weave.node.base:BaseControlNode",
+    "ActiveNode": "weave.node.base:ActiveNode",
+    "ManualNode": "weave.node.base:ManualNode",
+    "ThreadedNode": "weave.node.threaded:ThreadedNode",
+    "ThreadedManualNode": "weave.node.threaded:ThreadedManualNode",
+    "MultiprocessingNode": "weave.node.multiprocess:MultiprocessingNode",
+    "MultiprocessingManualNode": "weave.node.multiprocess:MultiprocessingManualNode",
     # Structural enums
-    "NodeState": "weave.node.node_enums:NodeState",
-    "VerticalSizePolicy": "weave.node.node_enums:VerticalSizePolicy",
-    "DisabledBehavior": "weave.node.node_enums:DisabledBehavior",
+    "NodeState": "weave.node.enums:NodeState",
+    "VerticalSizePolicy": "weave.node.enums:VerticalSizePolicy",
+    "DisabledBehavior": "weave.node.enums:DisabledBehavior",
     # Registry
-    "NodeRegistry": "weave.noderegistry:NodeRegistry",
-    "NODE_REGISTRY": "weave.noderegistry:NODE_REGISTRY",
-    "register_node": "weave.noderegistry:register_node",
-    "PortRegistry": "weave.node.portregistry:PortRegistry",
+    "NodeRegistry": "weave.registry:NodeRegistry",
+    "NODE_REGISTRY": "weave.registry:NODE_REGISTRY",
+    "register_node": "weave.registry:register_node",
+    "PortRegistry": "weave.node.port_registry:PortRegistry",
     # Canvas / view
-    "Canvas": "weave.canvas.canvas_core:Canvas",
-    "CanvasView": "weave.canvas.canvas_view:CanvasView",
+    "Canvas": "weave.canvas.core:Canvas",
+    "CanvasView": "weave.canvas.view:CanvasView",
     # Persistence
     "GraphSerializer": "weave.canvas.serializer:GraphSerializer",
     # Theming
-    "StyleManager": "weave.themes.stylemanager:StyleManager",
-    "StyleCategory": "weave.themes.stylemanager:StyleCategory",
+    "StyleManager": "weave.themes.styles:StyleManager",
+    "StyleCategory": "weave.themes.styles:StyleCategory",
 }
 
 __all__ = sorted(_LAZY_EXPORTS) + ["__version__"]

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QGraphicsItem
 #from PySide6.QtGui import QGraphicsItem
 
 if TYPE_CHECKING:
-    from weave.node.node_core import Node
+    from weave.node.core import Node
 
 # Graceful degradation for shiboken6
 try:

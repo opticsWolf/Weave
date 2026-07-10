@@ -35,10 +35,10 @@ def _make_app():
 def test_dataflow_engine():
     app = _make_app()
 
-    from weave.node.basenode import BaseControlNode
-    from weave.canvas.canvas_core import Canvas
+    from weave.node.base import BaseControlNode
+    from weave.canvas.core import Canvas
     from weave.evalcontext import get_eval_context
-    from weave.node.portutils import ConnectionFactory
+    from weave.node.port_utils import ConnectionFactory
 
     canvas = Canvas()
     ctx = get_eval_context(canvas)
@@ -115,7 +115,7 @@ def test_dataflow_engine():
     assert ctx.is_idle, "fence must not leak on compute failure"
 
     # ── Visual ERROR state ───────────────────────────────────────────
-    from weave.node.node_enums import NodeState
+    from weave.node.enums import NodeState
     assert broken._state == NodeState.ERROR, "failed compute must enter ERROR"
     assert broken._overlay_color.alpha() > 0, "ERROR must draw an overlay"
 

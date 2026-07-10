@@ -114,8 +114,8 @@ def main():
 if __name__ == "__main__":
     # ── Weave imports ────────────────────────────────────────────────
     from weave.canvas import Canvas
-    from weave.canvas.canvas_view import CanvasView
-    from weave.canvas.canvas_minimap import CanvasMinimap
+    from weave.canvas.view import CanvasView
+    from weave.canvas.minimap import CanvasMinimap
     from weave.logpane import LogPane
 
     from weave.default_nodes import *  # noqa: F403 — register built-in nodes

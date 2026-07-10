@@ -54,12 +54,12 @@ from typing import Any, ClassVar, Dict, List, Optional
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import QFormLayout
 
-from weave.node.basenode import (
+from weave.node.base import (
     NodeState, VerticalSizePolicy, DisabledBehavior,
     ActiveNode, ManualNode,
 )
-from weave.node.threadednodes import ThreadedNode, ThreadedManualNode
-from weave.noderegistry import register_node
+from weave.node.threaded import ThreadedNode, ThreadedManualNode
+from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import (
     BindingPolicy, debounced, TRANSIENT, PASSIVE, STREAM_ONLY, ACTION,
@@ -432,7 +432,7 @@ Widgets declare their own I/O semantics via `MirrorContract`. Nodes declare inte
 Subclass for ~95% of custom value-bearing widgets:
 
 ```python
-from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.default_widgets.composite_value import CompositeValueWidget
 from weave.panel.mirror_contracts import MirrorContract
 
 class TaggedInput(CompositeValueWidget):
@@ -625,7 +625,7 @@ The `PortRegistry` is the central authority for port type definitions, color res
 Use `PortRegistry.register()` from anywhere in your node code or plugin initialization. The method is **idempotent** on `name` — re-imports and reloads are safe.
 
 ```python
-from weave.node.portregistry import PortRegistry
+from weave.node.port_registry import PortRegistry
 
 # Basic custom type
 vector3_type = PortRegistry.register(
@@ -759,7 +759,7 @@ PortRegistry.save_persistence("my_app_ports.json")
 Colors are resolved at render-time from the active theme's `trace_color_palette`:
 
 ```python
-from weave.node.portregistry import PortRegistry
+from weave.node.port_registry import PortRegistry
 
 port_type = PortRegistry.get("Float")
 color = PortRegistry.resolve_color(port_type.color_index)
@@ -787,9 +787,9 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Dict, Optional
 import numpy as np
 
-from weave.node.portregistry import PortRegistry
-from weave.node.threadednodes import ThreadedNode
-from weave.noderegistry import register_node
+from weave.node.port_registry import PortRegistry
+from weave.node.threaded import ThreadedNode
+from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 
 # 1. Register custom type (do this in plugin init or module top-level)
@@ -861,9 +861,9 @@ from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QFrame
 )
 
-from weave.node.basenode import VerticalSizePolicy
-from weave.node.threadednodes import ThreadedNode
-from weave.noderegistry import register_node
+from weave.node.base import VerticalSizePolicy
+from weave.node.threaded import ThreadedNode
+from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
 

@@ -82,7 +82,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 
-from weave.themes.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 
 
 # ══════════════════════════════════════════════════════════════════════════════

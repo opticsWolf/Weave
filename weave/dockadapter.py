@@ -115,12 +115,12 @@ from PySide6.QtWidgets import (
 )
 
 if TYPE_CHECKING:
-    from weave.node.node_core import Node
+    from weave.node.core import Node
 
 from weave.logger import get_logger
 from weave.panel.dock_properties import DockProperties
 from weave.panel.mirror_contracts import MirrorContract
-from weave.panel.node_panel import NodePanel
+from weave.panel.core import NodePanel
 
 log = get_logger("NodeDockAdapter")
 
@@ -730,7 +730,7 @@ class NodeDockAdapter(QDockWidget):
 
         selected = self._selection_scene.selectedItems()
 
-        from weave.node.node_core import Node
+        from weave.node.core import Node
         nodes = [item for item in selected if isinstance(item, Node)]
 
         if len(nodes) == 1:

@@ -12,7 +12,7 @@ module so their ``@register_node`` decorators populate the global
 do not abort loading of the remaining nodes.
 
 The ``numpy`` subpackage is *not* loaded automatically — import
-``weave.default_nodes.numpy`` explicitly to register those nodes.
+``weave.plugins.numpy_nodes`` explicitly to register those nodes.
 """
 
 from weave._discovery import import_submodules

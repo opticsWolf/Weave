@@ -16,6 +16,6 @@ widgetcore layers.
 from weave._lazy import lazy_exports
 
 __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
-    "WidgetCore": "weave.widgetcore.widgetcore:WidgetCore",
-    "PortRole": "weave.widgetcore.widgetcore_port_models:PortRole",
+    "WidgetCore": "weave.widgetcore.core:WidgetCore",
+    "PortRole": "weave.widgetcore.port_models:PortRole",
 })

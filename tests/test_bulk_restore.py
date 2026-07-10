@@ -31,11 +31,11 @@ def test_bulk_delete_restore():
 
     app = QApplication.instance() or QApplication([])
 
-    from weave.node.basenode import BaseControlNode
-    from weave.canvas.canvas_core import Canvas
+    from weave.node.base import BaseControlNode
+    from weave.canvas.core import Canvas
     from weave.evalcontext import get_eval_context
-    from weave.noderegistry import register_node
-    from weave.node.portutils import ConnectionFactory
+    from weave.registry import register_node
+    from weave.node.port_utils import ConnectionFactory
 
     @register_node
     class BulkAddOne(BaseControlNode):
@@ -120,10 +120,10 @@ def test_bulk_delete_restore_widget_nodes():
 
     app = QApplication.instance() or QApplication([])
 
-    from weave.canvas.canvas_core import Canvas
+    from weave.canvas.core import Canvas
     from weave.canvas.undo_commands import resolve_node_by_uuid
-    from weave.default_nodes.basic_nodes import FloatInputNode
-    from weave.default_nodes.countdown_timer_node import CountdownTimerNode
+    from weave.default_nodes.basic import FloatInputNode
+    from weave.default_nodes.countdown_timer import CountdownTimerNode
     from weave.evalcontext import get_eval_context
 
     canvas = Canvas()
@@ -174,7 +174,7 @@ def test_bulk_delete_restore_widget_nodes():
     # The restored timer must not claim to be computing (bug 1) and
     # must not run a pulse animation.
     new_timer = restored[-1]
-    from weave.node.node_enums import NodeState
+    from weave.node.enums import NodeState
     assert new_timer._state != NodeState.COMPUTING, (
         "restored node must not be in COMPUTING state")
     anim = getattr(new_timer, '_pulse_anim', None) or getattr(

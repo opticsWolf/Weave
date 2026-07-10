@@ -19,21 +19,21 @@ widgetcore layers.
 from weave._lazy import lazy_exports
 
 __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
-    "Node": "weave.node.node_core:Node",
-    "NodePort": "weave.node.node_port:NodePort",
-    "NodeTrace": "weave.node.node_trace:NodeTrace",
-    "DragTrace": "weave.node.node_trace:DragTrace",
-    "NodeState": "weave.node.node_enums:NodeState",
-    "VerticalSizePolicy": "weave.node.node_enums:VerticalSizePolicy",
-    "DisabledBehavior": "weave.node.node_enums:DisabledBehavior",
+    "Node": "weave.node.core:Node",
+    "NodePort": "weave.node.port:NodePort",
+    "NodeTrace": "weave.node.trace:NodeTrace",
+    "DragTrace": "weave.node.trace:DragTrace",
+    "NodeState": "weave.node.enums:NodeState",
+    "VerticalSizePolicy": "weave.node.enums:VerticalSizePolicy",
+    "DisabledBehavior": "weave.node.enums:DisabledBehavior",
     # Control-layer node base classes (moved here from the flat root)
-    "BaseControlNode": "weave.node.basenode:BaseControlNode",
-    "ActiveNode": "weave.node.basenode:ActiveNode",
-    "ManualNode": "weave.node.basenode:ManualNode",
-    "ThreadedNode": "weave.node.threadednodes:ThreadedNode",
-    "ThreadedManualNode": "weave.node.threadednodes:ThreadedManualNode",
-    "MultiprocessingNode": "weave.node.multiprocessingnodes:MultiprocessingNode",
-    "MultiprocessingManualNode": "weave.node.multiprocessingnodes:MultiprocessingManualNode",
+    "BaseControlNode": "weave.node.base:BaseControlNode",
+    "ActiveNode": "weave.node.base:ActiveNode",
+    "ManualNode": "weave.node.base:ManualNode",
+    "ThreadedNode": "weave.node.threaded:ThreadedNode",
+    "ThreadedManualNode": "weave.node.threaded:ThreadedManualNode",
+    "MultiprocessingNode": "weave.node.multiprocess:MultiprocessingNode",
+    "MultiprocessingManualNode": "weave.node.multiprocess:MultiprocessingManualNode",
     # Port model
-    "PortRegistry": "weave.node.portregistry:PortRegistry",
+    "PortRegistry": "weave.node.port_registry:PortRegistry",
 })

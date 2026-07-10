@@ -46,7 +46,7 @@ class FileCommandsMixin(CommandsBase):
 
     def cmd_new(self) -> None:
         """Create a new blank canvas with default settings."""
-        from weave.themes.stylemanager import StyleManager
+        from weave.themes.styles import StyleManager
 
         if hasattr(self._canvas, '_node_manager'):
             self._canvas._node_manager.clear_all()

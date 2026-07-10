@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 from weave.logger import get_logger
 log = get_logger("Serializer")
 
-from weave.node.node_core import Node
+from weave.node.core import Node
 
 
 def _get_node_id(node) -> str:
@@ -202,7 +202,7 @@ class GraphSerializer:
         connections: List[Dict[str, Any]] = []
 
         try:
-            from weave.node.node_trace import NodeTrace
+            from weave.node.trace import NodeTrace
         except ImportError:
             log.warning("Could not import NodeTrace. Connections will not be saved.")
             return connections
@@ -449,7 +449,7 @@ class GraphSerializer:
     ) -> None:
         """Restore all connections using the node mapping."""
         try:
-            from weave.node.node_trace import NodeTrace  # noqa: F401
+            from weave.node.trace import NodeTrace  # noqa: F401
         except ImportError:
             log.warning("Could not import NodeTrace. Connections will not be restored.")
             return
@@ -507,7 +507,7 @@ class GraphSerializer:
 
                 # Only create trace if both ports exist
                 if src_port and tgt_port:
-                    from weave.node.portutils import ConnectionFactory
+                    from weave.node.port_utils import ConnectionFactory
                     # Skip validation + skip compute trigger: the
                     # batch-level restoring flag plus the
                     # _post_init_eval cascade handles eval correctly

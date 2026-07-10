@@ -34,7 +34,7 @@ def import_submodules(package_name: str) -> Dict[str, BaseException]:
     """Import every direct submodule of *package_name*.
 
     Subpackages are skipped (import them explicitly if you want their
-    nodes registered — e.g. ``import weave.default_nodes.numpy``).
+    nodes registered — e.g. ``import weave.plugins.numpy_nodes``).
 
     Args:
         package_name: Fully qualified package name (pass ``__name__``

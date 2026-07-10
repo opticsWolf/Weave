@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, Qt, Slot, QTimer
 from PySide6.QtWidgets import QWidget, QFormLayout, QLabel, QFrame, QGridLayout, QVBoxLayout
 
 if TYPE_CHECKING:
-    from weave.widgetcore.widgetcore_port_models import WidgetBinding
+    from weave.widgetcore.port_models import WidgetBinding
     from weave.panel.mirror_contracts import MirrorContract
 
 # Graceful degradation for Model/View sync features
@@ -31,7 +31,7 @@ except ImportError:
     wire_selection_sync = None
     wire_view_state_sync = None
 
-from weave.widgetcore.widgetcore_adapter import generic_get, generic_set
+from weave.widgetcore.adapter import generic_get, generic_set
 from weave.panel.mirror_contracts import (
     MirrorContract,
     resolve_mirror_contract,
@@ -429,7 +429,7 @@ class MirrorManagerMixin:
 
         def _on_context_menu(pos, _m=mirror, _b=binding):
             try:
-                from weave.widgetcore.widget_menus import build_for
+                from weave.widgetcore.menus import build_for
                 canvas = None
                 if self._node is not None and hasattr(self._node, "scene"):
                     canvas = self._node.scene()

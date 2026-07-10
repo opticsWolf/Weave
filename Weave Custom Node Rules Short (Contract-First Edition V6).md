@@ -45,9 +45,9 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QPushButton, QFrame
 )
 
-from weave.node.basenode import VerticalSizePolicy
-from weave.node.threadednodes import ThreadedNode
-from weave.noderegistry import register_node
+from weave.node.base import VerticalSizePolicy
+from weave.node.threaded import ThreadedNode
+from weave.registry import register_node
 from weave.widgetcore import PortRole, TRANSIENT, PASSIVE, ACTION
 ```
 
@@ -292,8 +292,8 @@ from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QLabel, QPushButton, QFrame
 )
 
-from weave.node.threadednodes import ThreadedNode
-from weave.noderegistry import register_node
+from weave.node.threaded import ThreadedNode
+from weave.registry import register_node
 from weave.widgetcore import PortRole
 
 @register_node("Math/Array")

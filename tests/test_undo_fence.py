@@ -31,8 +31,8 @@ def test_undo_fence_decoupling():
 
     app = QApplication.instance() or QApplication([])
 
-    from weave.node.basenode import ActiveNode
-    from weave.canvas.canvas_core import Canvas
+    from weave.node.base import ActiveNode
+    from weave.canvas.core import Canvas
     from weave.canvas.undo_commands import (
         MoveNodesCommand, ToggleMinimizeCommand, UndoCommand,
     )

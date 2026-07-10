@@ -21,14 +21,14 @@ from PySide6.QtWidgets import (
 )
 
 from weave.widgetcore import WidgetCore, PortRole
-from weave.node.threadednodes import ThreadedManualNode
-from weave.noderegistry import register_node
+from weave.node.threaded import ThreadedManualNode
+from weave.registry import register_node
 from weave.logger import get_logger
 from weave.node import VerticalSizePolicy
 from weave.panel.mirror_contracts import MirrorContract
 
 from weave.default_widgets.sync_button import SyncButton
-from weave.default_widgets.pathpicker_widget import PathPickerWidget
+from weave.default_widgets.path_picker import PathPickerWidget
 
 log = get_logger("GGUFLNode")
 

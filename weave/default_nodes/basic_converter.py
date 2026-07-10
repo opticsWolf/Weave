@@ -19,11 +19,11 @@ from typing import Any, ClassVar, Dict, List, Optional
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
-from weave.node.basenode import VerticalSizePolicy
-from weave.node.threadednodes import ThreadedNode
-from weave.noderegistry import register_node
+from weave.node.base import VerticalSizePolicy
+from weave.node.threaded import ThreadedNode
+from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
-from weave.default_widgets.seperator_line import SeparatorLine
+from weave.default_widgets.separator_line import SeparatorLine
 
 # ── Conversion Methods ────────────────────────────────────────────────────────
 

@@ -40,7 +40,7 @@ def default_registry_map() -> Dict[str, type]:
     """Return ``{class_name: cls}`` for node re-instantiation by undo
     commands, sourced from the global ``NODE_REGISTRY``."""
     try:
-        from weave.noderegistry import NODE_REGISTRY
+        from weave.registry import NODE_REGISTRY
         return {cls.__name__: cls for cls in NODE_REGISTRY.get_all_nodes()}
     except ImportError:
         return {}

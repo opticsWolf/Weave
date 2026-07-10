@@ -10,7 +10,7 @@ Canvas layer: the node-graph scene, view, interaction states,
 undo stack, and context menus.
 
 Exports are lazy (see ``weave._lazy``): ``canvas_menu`` imports
-``widgetcore.widget_menus`` which imports ``canvas_icon_provider``,
+``widgetcore.menus`` which imports ``canvas.icons``,
 so importing submodules eagerly here would make the package fragile
 to import order.
 """
@@ -18,7 +18,7 @@ to import order.
 from weave._lazy import lazy_exports
 
 __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
-    "Canvas": "weave.canvas.canvas_core:Canvas",
-    "CanvasView": "weave.canvas.canvas_view:CanvasView",
+    "Canvas": "weave.canvas.core:Canvas",
+    "CanvasView": "weave.canvas.view:CanvasView",
     "GraphSerializer": "weave.canvas.serializer:GraphSerializer",
 })

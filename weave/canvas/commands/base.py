@@ -12,7 +12,7 @@ Shared state contract and helpers for the canvas command mixins
 (:mod:`file_ops`, :mod:`editing`, :mod:`panels`, :mod:`view_prefs`).
 
 Every command mixin inherits from this class; the host
-(:class:`~weave.canvas.commands_mixin.CanvasCommandsMixin`) sets
+(:class:`~weave.canvas.commands.CanvasCommandsMixin`) sets
 ``self._canvas`` in ``_init_commands`` before any command runs.
 """
 
@@ -56,7 +56,7 @@ class CommandsBase:
     def _get_registry_map(self) -> Dict[str, type]:
         """Return ``{class_name: cls}`` for node instantiation by undo commands."""
         try:
-            from weave.noderegistry import NODE_REGISTRY
+            from weave.registry import NODE_REGISTRY
             return {cls.__name__: cls for cls in NODE_REGISTRY.get_all_nodes()}
         except ImportError:
             return {}

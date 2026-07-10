@@ -13,8 +13,8 @@ All routed through StyleManager so every subscriber stays in sync,
 and persisted as workspace preferences.
 """
 
-from weave.canvas.canvas_grid import GridType
-from weave.themes.stylemanager import StyleManager, StyleCategory
+from weave.canvas.grid import GridType
+from weave.themes.styles import StyleManager, StyleCategory
 
 from weave.canvas.commands.base import CommandsBase, log
 

@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 if TYPE_CHECKING:
-    from weave.widgetcore.widgetcore_port_models import WidgetBinding
+    from weave.widgetcore.port_models import WidgetBinding
 
 log = logging.getLogger("MirrorContract")
 

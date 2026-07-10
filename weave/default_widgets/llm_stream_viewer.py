@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QTextEdit, QWidget
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPalette, QTextCursor, QTextOption
 
-from weave.themes.stylemanager import StyleManager
-from weave.default_widgets.code_syntax.code_syntax_highlighter import (
+from weave.themes.styles import StyleManager
+from weave.default_widgets.code_syntax.highlighter import (
     CODESYNTAX, CodeSyntaxHighlighter, LanguageDefinition,
     get_language, _compile_rules
 )

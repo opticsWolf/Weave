@@ -61,7 +61,7 @@ from typing import Any, Dict, Optional, Union
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget, QStyleFactory
 
-from weave.themes.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.palette_bridge import resolve_theme_colors, build_theme_palette
 
 from weave.logger import get_logger

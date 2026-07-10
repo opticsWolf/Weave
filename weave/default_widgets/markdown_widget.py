@@ -30,7 +30,7 @@ from typing import Any, List, Literal, Optional
 from PySide6.QtCore import Signal, QEvent, Qt, QObject
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QTextEdit
 
-from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.default_widgets.composite_value import CompositeValueWidget
 from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
 

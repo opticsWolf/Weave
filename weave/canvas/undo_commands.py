@@ -18,7 +18,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem
 from PySide6.QtGui import QUndoCommand
 
-from weave.node.portutils import PortUtils, ConnectionFactory
+from weave.node.port_utils import PortUtils, ConnectionFactory
 from weave.logger import get_logger
 
 log = get_logger("UndoCommands")

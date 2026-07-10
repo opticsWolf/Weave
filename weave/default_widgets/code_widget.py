@@ -37,20 +37,20 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QTextEdit, QWidget, QVBoxLayout,
 )
 
-from weave.themes.stylemanager import StyleManager
+from weave.themes.styles import StyleManager
 from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette,
 )
-from weave.default_widgets.code_syntax.code_syntax_styles import (
+from weave.default_widgets.code_syntax.styles import (
     CODESYNTAX,
 )
-from weave.default_widgets.code_syntax.code_syntax_languages import (
+from weave.default_widgets.code_syntax.languages import (
     LanguageDefinition, detect_language_from_filename,
 )
-from weave.default_widgets.code_syntax.code_syntax_highlighter import (
+from weave.default_widgets.code_syntax.highlighter import (
     CodeSyntaxHighlighter,
 )
-from weave.default_widgets.composite_value_widget import CompositeValueWidget
+from weave.default_widgets.composite_value import CompositeValueWidget
 from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
 

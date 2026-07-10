@@ -12,9 +12,9 @@ from PySide6.QtCore import Signal, QEvent, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QToolButton, QWidget
 
-from weave.themes.stylemanager import StyleManager
+from weave.themes.styles import StyleManager
 from weave.themes.core_theme import StyleCategory
-from weave.widgetcore.widget_icon_provider import WidgetIconProvider
+from weave.widgetcore.icons import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract
 
 _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"

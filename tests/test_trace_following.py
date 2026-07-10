@@ -29,10 +29,10 @@ def pump(ms=50):
     loop.exec()
 
 
-from weave.canvas.canvas_core import Canvas
-from weave.default_nodes.basic_nodes import FloatInputNode
-from weave.default_nodes.generic_display_node import GenericDisplayNode
-from weave.node.portutils import ConnectionFactory
+from weave.canvas.core import Canvas
+from weave.default_nodes.basic import FloatInputNode
+from weave.default_nodes.generic_display import GenericDisplayNode
+from weave.node.port_utils import ConnectionFactory
 
 
 def _make_graph():

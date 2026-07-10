@@ -30,7 +30,7 @@ from typing import Any, Callable, List, Optional, Union
 from PySide6.QtGui import QColor, QIcon, QPixmap
 
 from weave.logger import get_logger
-from weave.themes.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.icon_loader import SvgIconLoader, get_or_create_loader
 
 log = get_logger("ThemedIcons")

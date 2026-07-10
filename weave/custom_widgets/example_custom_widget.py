@@ -33,7 +33,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QPainter, QPen, QBrush
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QFrame
 
-from weave.themes.stylemanager import StyleManager
+from weave.themes.styles import StyleManager
 from weave.themes.style_registry import (
     CustomStyleCategory,
     GenericWidgetStyleSchema,

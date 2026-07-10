@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 Structural enums for the dataflow engine.
 
 Pure stdlib — importable from any layer, including headless code with
-no Qt installed.  ``weave.node.node_enums`` re-exports these for the
+no Qt installed.  ``weave.node.enums`` re-exports these for the
 Qt layer, so existing imports keep working.
 """
 
