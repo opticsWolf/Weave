@@ -1,0 +1,331 @@
+# Weave Refactor — Handover Document
+
+**Period:** 2026-07-10 (single extended session)
+**Scope:** Architecture-review remediation, Phases 0–3 (partial), plus two rounds of GUI-reported bug fixes.
+**State at handoff:** 19 commits on `main` (`1d41416` baseline → `0f137d8`), 8 test suites, all green.
+
+---
+
+## 1. How This Started
+
+A full architectural review of the framework (~57k LOC, 162 files) identified five
+systemic problem classes:
+
+1. **No enforced contracts** — 525 `hasattr` / 398 `getattr`-with-default calls in
+   place of interfaces; 257 blanket `except Exception`.
+2. **Choreographed execution** — correctness depended on event-loop tick ordering:
+   40 `QTimer.singleShot` sites, a self-respinning dependency barrier, an eval
+   fence smeared across 11 files as ad-hoc `scene._eval_fence` attributes.
+3. **Copy-paste debt** — 12 byte-identical auto-discovery `__init__.py` files
+   (with an error string from a *different* project, "PADDOL"), import fallbacks
+   to modules that never existed, five parallel icon providers.
+4. **Qt-entangled engine** — dataflow logic lived on `QGraphicsObject`; no headless
+   execution, no unit tests possible for the trickiest code.
+5. **No version control** (fixed first — everything below is one commit each).
+
+The remediation plan: Phase 0 (stop the bleeding), Phase 1 (typed contracts),
+Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
+
+---
+
+## 2. What Was Changed, By Phase
+
+### Phase 0 — Stop the Bleeding (`b87f2b2`, `7cc28ba`, `c2a2020`, `dce1061`)
+
+- **git init + baseline commit** (`1d41416`), `.gitignore` (pycache, venvs, `*.gguf`).
+- **All 12 discovery `__init__.py` files replaced.**
+  - Top-level `weave/__init__.py`: PEP 562 lazy export map (public API resolves on
+    first touch, nothing eager).
+  - `weave/_discovery.py`: node packages (`default_nodes`, `custom_nodes`, `numpy`)
+    import their modules eagerly for `@register_node` side effects; failures are
+    logged **and** warned and exposed as `IMPORT_FAILURES` — broken node files no
+    longer vanish silently.
+  - `weave/_lazy.py`: shared PEP 562 helper; `canvas`/`node`/`panel`/`widgetcore`
+    packages use **lazy** re-exports (see Deviations §4.1).
+- **Dead import fallbacks removed / typo modules fixed:**
+  - `weave.widgets.*`, `weave.proxycombobox`, `weave.custome_widgets`,
+    `weave.custome_nodes`, `weave.app_theme_bridge` references removed or corrected.
+  - `themes/custome_theme.py` → `custom_theme.py` (imports updated).
+  - Live bug fixed: `style_registry.unregister_style_category()` imported the
+    non-existent `weave.themes.stylemanager` → guaranteed `ImportError` on call.
+  - `ChatDisplayNode` had *never* had a working markdown converter (typo'd path,
+    silently swallowed); it does now.
+  - `serializer.py` `NodePort/Node = Any` fallbacks removed.
+- **Changelog comments** (`FIXED:`, `IMPROVED:`, `THE FIX:` …) stripped repo-wide;
+  4 stray `.bak` files deleted; dead always-true condition in `_fenced_evaluate`
+  and a redundant function-local `import time` fixed.
+- **`tests/test_imports.py`** — walks every module; only declared optional deps
+  (`pyqtgraph`, `llama_cpp`) may be missing. It immediately caught:
+  - `markdown_code_widget` registering against a **non-existent API**
+    (`weave.panel.mirror_factories`) — adapted to real `MirrorContract` signature.
+  - A genuine module-level cycle `canvas_menu ↔ widget_menus` (see §4.1).
+
+### Phase 1 — Contracts (`efe92ab`, cleanup `3eb0870`)
+
+- **`weave/contracts.py`** — runtime-checkable Protocols: `PortLike`, `TraceLike`,
+  `EvaluatableNode`, `StateAwareNode`, `StreamReceiver`, `PulseReceiver`,
+  `WidgetCoreLike`. Deliberately Qt-free.
+- `basenode.py` hot paths (`_mark_downstream_dirty`, `_gather_inputs`,
+  `_are_inputs_ready`, stream/pulse fan-out, WidgetCore access, pulse-anim calls)
+  converted from `hasattr`/`getattr` chains to typed access +
+  `isinstance`-against-protocol. `NodeDataFlow` gained explicit no-op hooks
+  (`on_evaluate_finished`, `on_compute_error`) replacing hasattr dispatch.
+- **`weave/evalcontext.py`** — `EvaluationContext` owns the fence counter and
+  batch-restore flag (previously ad-hoc `scene._eval_fence` / `_restoring`
+  attributes across 11 files). `acquire()/release()` (never negative, emits
+  `idle` at zero), re-entrant `restore_batch()`, `force_reset()` escape hatch.
+  Canvas owns one; `ensure_eval_context()` attaches to plain scenes on demand.
+- **Compute errors surfaced:** `compute()` failures log at ERROR with traceback
+  (was `info`), record `node.last_error = (exc, tb)` (cleared on next success),
+  and emit the new `node_error` signal.
+- Cleanup commit: theme discovery via `importlib.import_module` (killed the
+  startup `palette_bridge.py` warning), removed always-true
+  `if MarkdownWidget is not None:` guards + unreachable fallback branches.
+
+### Phase 2 — Engine Extraction (`4bed456`, `c1b3156`, `00a601f`, `e0922f0`)
+
+- **`weave/engine/graph.py`** (pure Python): `dirty_closure()`,
+  `topological_order()` (Kahn, deterministic tie-breaking, cycle remainder in
+  input order), `GraphModel`.
+- **`weave/engine/scene_scheduler.py`**: `SceneScheduler` owned by Canvas.
+  Dirty nodes enqueue via `BaseControlNode._schedule_eval()`; each tick evaluates
+  the batch in **topological order** over the live trace graph. A sync cascade
+  settles in one tick with each node evaluated exactly once (verified: diamond
+  topology → join computes once, strictly after both branches). All five former
+  per-node `QTimer.singleShot(0, …)` sites route through `_schedule_eval`;
+  barrier deferrals re-tick at 16 ms instead of respinning at 0 ms.
+  `_eval_entrypoint()` is the polymorphic scheduled entry
+  (`BaseControlNode` → fenced sync eval; `ThreadedNode` → worker start, or the
+  sync forward pass when in PASSTHROUGH).
+- **`weave/engine/enums.py` + `weave/engine/dataflow.py`**: the complete
+  `NodeDataFlow` semantics (dirty propagation, lazy pull with cycle detection,
+  atomic cache swaps, DISABLED/PASSTHROUGH, error recording, widget-fallback
+  input gathering via the Qt-free `WidgetCoreLike` protocol) moved into
+  `DataFlowCore` — **zero Qt imports**. `basenode.NodeDataFlow` is now a thin
+  subclass; `node_enums` re-exports the enums. Canvas nodes literally execute
+  `weave/engine/dataflow.py` (visible in tracebacks).
+- **`weave/engine/headless.py`**: `HeadlessNode` (canvas-compatible
+  `add_input`/`add_output`/`compute()` surface), `connect()`/`disconnect()`
+  with the single-source invariant, `run_graph()` for batch pipelines.
+  `tests/test_headless.py` asserts **PySide6 is never imported**.
+- **`weave/engine/cancellation.py`**: `CancellationToken` moved from
+  `threadednodes` (re-exported for compat); `HeadlessNode` exposes the same
+  `is_compute_cancelled()`/`cancel_compute()` contract, fresh token per eval.
+- **`weave/engine/serializer.py`**: headless graph save/load
+  (`weave-headless-1.0` JSON: nodes + connections by node id/port name, class
+  registry, structure-only fallback for unknown classes, file helpers).
+  `HeadlessNode` gained a stable `uid` and `get_state()`/`restore_state()` hooks.
+
+### Phase 3 — Consolidation (partial: `1795075`, `63adfa9`)
+
+- **3.1 Icon providers** (`1795075`): new `weave/themes/themed_icons.py` is the
+  single source of truth for colour normalization (was 3 copies), theme
+  text-colour resolution (3), theme-change cache-flush wiring (4), stroke-width
+  injection regexes (2), the `#C8CDD7` fallback (5), and the
+  `QIcon.addPixmap` wrapper. `ThemedIconProvider` is the common base.
+  Panel 273→97 lines, Widget 315→179, canvas 720→393, Node 728→616 (its three
+  byte-identical `for_menu*` bodies merged). ~730 duplicated lines removed,
+  **zero public API changes** (verified by rendering real icons through every
+  provider).
+- **3.2 Undo ownership** (`63adfa9`): `Canvas` creates and owns `undo_manager`
+  (`undo_manager.default_registry_map()` supplies the class map). The
+  `ContextMenuProvider._undo_manager` reach-through is gone from `spawn_node`,
+  connection creation, both interaction states, and menu controllers; the
+  provider keeps a read-only alias property for unfound callers; plain scenes
+  get a manager attached on demand.
+
+### Interleaved bug-fix commits (from field/GUI testing)
+
+- **`7930134` — undo fence stall** (user log: ToggleMinimize undo stuck ~58 s
+  behind an unrelated worker, `push BLOCKED` dropping input):
+  - `UndoCommand.affects_dataflow` flag; `MoveNodes`/`ResizeNode`/
+    `ToggleMinimize` set `False` → their undo/redo skips the fence wait
+    entirely. `CompoundCommand` derives from children.
+  - Fence-wait budget 480×500 ms (240 s) → 20×500 ms (~10 s); on expiry the
+    restore finalizes with a warning **without force-resetting the fence**
+    (the old breaker reset a token a live worker still owned → would corrupt
+    the count on its release). Same bound added to macro-close.
+  - `tests/test_undo_fence.py` reproduces the scenario headlessly.
+- **`77f7a3d` — first GUI bug round:**
+  1. Spawn-and-connect dropped the node without wiring — **regression from
+     3.2** (dangling `provider` name → swallowed `NameError`). Fixed.
+  2. Phantom pulse on restore: `Node.get_state()` persisted transient
+     `COMPUTING`; restore replayed it. Persists pre-compute state now;
+     restore coerces `COMPUTING → NORMAL` (covers old files).
+  3. Bulk-restore hardening: `RemoveNodesCommand.undo` now runs inside
+     `restore_batch()` (undo never set the flag despite docs promising it)
+     and is per-node/per-connection fault-isolated.
+  4. **DISPLAY-role widgets no longer generate `WidgetValueCommand`s** — every
+     streamed progress frame was pushing an undo entry, burying real history.
+     Also removed a leftover unconditional `[UNDO SLOT]` debug print.
+  5. New **`LongRunningTaskNode`** (Demo→Utility, `default_nodes/long_task_node.py`):
+     duration, progress streaming, "Respect cancel requests" toggle (OFF =
+     rude compute that holds its fence), "Fail at end" toggle.
+- **`cd3d197` — second GUI bug round:**
+  1. `cycle_state` from COMPUTING fell into its ValueError fallback → always
+     landed on NORMAL (no overlay; looked ignored). Now cycles from the
+     pre-compute state.
+  2. Entering DISABLED/PASSTHROUGH mid-compute now **cancels the worker**;
+     late results from cancel-ignoring computes are **discarded**; a
+     PASSTHROUGH forward pass scheduled mid-run (dropped by the
+     `_is_computing` guard) is rescheduled at worker cleanup — previously the
+     node stayed stale forever.
+  3. Trace following made **position-driven**: `Node.itemChange` updates
+     connected traces on `ItemPositionHasChanged` (previously only the default
+     interaction state's mouse-move handler did it → drags starting with
+     widget focus, e.g. after touching a pyqtgraph plot, left traces behind).
+  4. Teardown hardening: `emit_stream`/`pulse`/`report_progress`/worker emits
+     tolerate deleted Qt signal objects ("Signal source has been deleted").
+- **`0f137d8` — deferred structural pushes + docs:**
+  - Deleting a node during a restore window (which running nodes hold open)
+    hit `push BLOCKED (_restoring)` → the deletion was never recorded → undo
+    couldn't restore. Structural commands are now **deferred and replayed**
+    after quiescence; WidgetValueCommands are still dropped (correctly — they
+    are restore cascades). Verified headless including the exact race
+    (delete during a restore window held by a 30 s compute).
+  - Guidelines **§10.1.1**: the mid-compute state-change recovery contract
+    (worker cancelled → result discarded → semantics switch immediately →
+    NORMAL re-entry recomputes; `self.*` hygiene is the node author's job,
+    three recommended patterns). Also earlier: **§11.0** (plain instance
+    state is NOT serialized — by design; escape hatches documented).
+
+---
+
+## 3. Test Suite (all runnable standalone or via pytest)
+
+Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe" tests\test_X.py`
+(project root on `sys.path` is self-bootstrapped by each file).
+
+| File | Covers | Needs Qt |
+|---|---|---|
+| `test_imports.py` | every module imports; only declared optional deps may be missing | yes |
+| `test_engine_graph.py` | topo order, dirty closure, cycles, GraphModel | **no** |
+| `test_headless.py` | chains/diamonds/disabled/passthrough/errors/run_graph; asserts no PySide6 | **no** |
+| `test_engine_serializer.py` | headless save/load round-trips, cancellation | **no** |
+| `test_dataflow.py` | canvas dataflow: propagation, fence idle, restore suppression, error surfacing | yes |
+| `test_scheduler.py` | topo-ordered batch eval (diamond → join once), threaded chain | yes |
+| `test_undo_fence.py` | UI-only undo skips fence wait; dataflow undo waits and resumes | yes |
+| `test_bulk_restore.py` | 12-node chain + widget/threaded nodes (incl. mid-compute delete) delete/undo | yes |
+
+---
+
+## 4. Deviations From the Original Plan, and Why
+
+1. **Lazy instead of eager package `__init__` re-exports** (Phase 0.2): eager
+   exports resurrected the pre-existing `canvas_menu ↔ widget_menus` module
+   cycle *depending on import order* (caught by the smoke test). PEP 562 lazy
+   maps keep `from weave.canvas import Canvas` working without the init-time
+   edge. The cycle itself still exists (see Open Items).
+2. **No visual ERROR NodeState** (Phase 1.3): adding an enum member touches the
+   state-slider pipeline and serialized state names and needs GUI verification.
+   Shipped the conservative version instead: ERROR-level logging + `last_error`
+   + `node_error` signal. The visual state remains open.
+3. **Scheduler kept the dependency barrier as a safety net** (Phase 2.2) rather
+   than replacing it outright — the barrier now rarely fires (topo order means
+   upstream ran first) but protects async (worker) edges.
+4. **Fence breaker semantics changed rather than removed** (undo fix): the plan
+   said "circuit breaker for leaks"; reality showed the fence is usually held
+   *legitimately* by a long compute — so the breaker became a bounded wait
+   **without** reset. A genuine leak now shows up as a recurring warning +
+   `EvaluationContext` imbalance warnings instead of a 240 s hang.
+5. **Cancel-poll sweep turned out unnecessary**: nearly all built-in ThreadedNodes
+   already poll the token (gguf_chat polls per generated token). The 58 s fence
+   hold was llama.cpp's uninterruptible C++ prompt-processing phase + the undo
+   manager's coupling to the global fence — fixed on the undo side instead.
+6. **Phase 2 "executor interface for ThreadedNode"** was replaced by the more
+   immediately valuable pair: engine-level `CancellationToken` + headless
+   serialization. The Qt worker plumbing (QRunnable + queued signals) works and
+   swapping it for abstraction's sake was judged all risk, no user value (open
+   as a future option, not a commitment).
+
+---
+
+## 5. Side Observations (environment & non-code)
+
+- **The user's Python 3.12 install is broken**: `C:\Users\Frank\AppData\Local\Programs\Python\Python312`
+  has `Lib\site-packages` (PySide6 6.11.1, numpy) and `Scripts` but **no
+  `python.exe`**. Nothing is on PATH. The working interpreter is
+  `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
+  (3.13.14, has everything incl. pyqtgraph + llama_cpp). Recorded in Claude's
+  project memory. The orphaned Python312 install could be deleted/repaired.
+- StyleManager persists theme + workspace prefs in **QSettings**
+  (`opticsWolf/Weave`) — test runs and the real app share them (harmless, but
+  explains theme flipping between headless runs when the app is used in
+  parallel).
+- `weave/canvas/canvas_states.py` (module) coexists with `weave/canvas/states/`
+  (package) — confusing naming, not touched.
+- Two homegrown lint frameworks (`weave_lint/`, `weave_widget_lint/`) at repo
+  root — consolidation still pending (Phase 3 item).
+- `weave_gui_dock_adapter_example3.py` floats at repo root (examples 1–2 gone).
+- The repo contains two large node-author guideline MDs; they are actively
+  maintained (we added §10.1.1 and §11.0) and proved accurate.
+
+---
+
+## 6. Deferred (deliberately, with rationale)
+
+| Item | Why deferred |
+|---|---|
+| Visual ERROR node state (enum member + slider + overlay) | needs GUI verification; serialization compat |
+| `widgetcore.py`'s `hasattr(node, '_increment_eval_fence')` guards | private-API probing; proper fix belongs to a widget→EvaluationContext migration |
+| Breaking the `canvas_menu ↔ widget_menus` import cycle at the root | layering work; lazy `__init__`s neutralize the symptom |
+| Executor abstraction for ThreadedNode worker plumbing | working Qt code; abstraction has no current consumer |
+| Headless execution of **canvas** save files | node classes are QGraphics classes; needs per-node compute extraction or a headless twin registry |
+| `default_nodes/numpy` auto-registration from `default_nodes` | old discovery skipped subpackages; behavior preserved (import `weave.default_nodes.numpy` explicitly) |
+| Barrier deferral re-tick (16 ms) → fully event-driven wakeup | worker-finished wake already covers the common case; respin is bounded and rare |
+
+---
+
+## 7. Open Items / Next Steps (suggested order)
+
+1. **GUI verification pass by the user** — large behavioral surface changed
+   (scheduler, undo deferral, state-cycling, trace following, icon providers).
+   The last GUI test round predates commits `cd3d197`/`0f137d8`.
+2. **Phase 3.3: split `canvas/commands_mixin.py`** (1,040 lines: file I/O,
+   clipboard, duplication, panel management, undo glue in one mixin).
+3. **Phase 3.4: extract GGUF/LLM nodes (`custom_nodes/gguf_*`) and the numpy
+   suite into optional plugin packages** (entry-point or explicit-import
+   discovery already supported by `_discovery.py`).
+4. **Phase 3.5: merge `weave_lint` + `weave_widget_lint`**; wire ruff/mypy —
+   `weave/contracts.py` exists precisely so mypy has something to check.
+5. **Visual ERROR state** (deferred Phase 1.3) — good first GUI-verified task;
+   `node_error` signal + `last_error` already provide the data.
+6. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
+   the review's final structural recommendation; engine/ is done, the rest of
+   the flat root (`basenode`, `threadednodes`, `serializer`, `portutils`,
+   `portregistry`, `stylemanager`) still awaits sorting.
+7. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
+   if users report lost widget edits made in the instant after an undo — the
+   current drop is correct for cascades but cannot distinguish a genuinely
+   fast user edit.
+8. `noderegistry.py` still mixes registration, fuzzy search scoring, and
+   display-metadata resolution (SRP finding from the review; untouched).
+
+## 8. Key New Modules Map
+
+```
+weave/
+  contracts.py            # typed Protocols (Qt-free)
+  evalcontext.py          # EvaluationContext: fence + restore batch (owner: Canvas)
+  _discovery.py           # loud node-package discovery
+  _lazy.py                # PEP 562 lazy re-export helper
+  engine/
+    __init__.py           # full headless API (never imports scene_scheduler)
+    enums.py              # NodeState & friends (Qt-free)
+    dataflow.py           # DataFlowCore — THE dataflow semantics (Qt-free)
+    graph.py              # topo order / dirty closure / GraphModel (Qt-free)
+    headless.py           # HeadlessNode / connect / run_graph (Qt-free)
+    serializer.py         # headless graph save/load (Qt-free)
+    cancellation.py       # CancellationToken (Qt-free)
+    scene_scheduler.py    # SceneScheduler (Qt) — topo batch eval for Canvas
+  themes/
+    themed_icons.py       # ThemedIconProvider + shared icon helpers
+  default_nodes/
+    long_task_node.py     # diagnostic LongRunningTaskNode
+tests/                    # 8 suites, see §3
+```
+
+Ownership rules established this session: the **Canvas** owns `eval_context`,
+`scheduler`, and `undo_manager`. Nodes talk to them via
+`get_eval_context(scene)` / `get_scene_scheduler(scene)` /
+`canvas.undo_manager` — never via the context-menu provider.
