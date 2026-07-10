@@ -1,8 +1,8 @@
 # Weave Refactor — Handover Document
 
-**Period:** 2026-07-10 (single extended session)
-**Scope:** Architecture-review remediation, Phases 0–3 (partial), plus two rounds of GUI-reported bug fixes.
-**State at handoff:** 19 commits on `main` (`1d41416` baseline → `0f137d8`), 8 test suites, all green.
+**Period:** 2026-07-10 (extended session + follow-up session)
+**Scope:** Architecture-review remediation, Phases 0–3 (complete), plus two rounds of GUI-reported bug fixes.
+**State at handoff:** 23 commits on `main` (`1d41416` baseline → `c211a0c`), 8 test suites, all green.
 
 ---
 
@@ -116,7 +116,7 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   registry, structure-only fallback for unknown classes, file helpers).
   `HeadlessNode` gained a stable `uid` and `get_state()`/`restore_state()` hooks.
 
-### Phase 3 — Consolidation (partial: `1795075`, `63adfa9`)
+### Phase 3 — Consolidation (`1795075`, `63adfa9`, `4c9bea6`, `2698b6e`, `c211a0c`)
 
 - **3.1 Icon providers** (`1795075`): new `weave/themes/themed_icons.py` is the
   single source of truth for colour normalization (was 3 copies), theme
@@ -133,6 +133,33 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   connection creation, both interaction states, and menu controllers; the
   provider keeps a read-only alias property for unfound callers; plain scenes
   get a manager attached on demand.
+- **3.3 Commands split** (`4c9bea6`): `canvas/commands_mixin.py` (1,051 lines)
+  is now a 56-line aggregator over `weave/canvas/commands/` — `base` (shared
+  contract/helpers), `file_ops`, `editing`, `panels`, `view_prefs`. Public
+  API unchanged (every `cmd_*`/`_on_*`, properties, `HAS_*` re-exports).
+  Fixed in passing: `_next_dock_title`'s malformed numbering regex
+  (`$(\d+)$$` → `\((\d+)\)$`) — duplicate dock titles were possible.
+- **3.4 Optional node suites** (`2698b6e`): new `weave/plugins/` package —
+  `plugins/llm/` (gguf_loader, gguf_chat, chat_display, ex-custom_nodes)
+  and `plugins/numpy_nodes/` (the 21-module numpy suite, ex-
+  default_nodes/numpy). **No Plugin interface was invented**: a plugin is a
+  plain package whose import registers its nodes via the existing
+  `@register_node` side effects through `_discovery.import_submodules`
+  (loud failures, `IMPORT_FAILURES` dict). `weave.default_nodes.numpy`
+  remains as a deprecation shim; `weave.custom_nodes` is now the empty
+  user drop-in package. Saved graphs are unaffected (class-name lookup).
+- **3.5 Lint merge** (`c211a0c`): `weave_lint` + `weave_widget_lint` merged
+  into one `weave_lint` package: `common.py` (shared data layer),
+  `domain.py` (Domain descriptor), ONE `engine.py` + `cli.py` (domain-
+  parametrized), and `node/` (WVxxx) + `widget/` (WVWxxx) domains whose
+  `rules.py` moved **verbatim** (models re-export shared names). Entry:
+  `python -m weave_lint [node|widget]` (node default = old behaviour);
+  `python -m weave_widget_lint` is a deprecated shim. Diagnostics verified
+  byte-identical to pre-merge baselines. Also fixed a cp1252
+  UnicodeEncodeError crash in `--list-rules`/`--fix` output on Windows
+  redirects. New `pyproject.toml` wires ruff (F+E9) and mypy (scoped to
+  contracts/engine/evalcontext/weave_lint); neither tool is installed in
+  the dev env yet — config activates on `pip install ruff mypy`.
 
 ### Interleaved bug-fix commits (from field/GUI testing)
 
@@ -254,8 +281,8 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
   parallel).
 - `weave/canvas/canvas_states.py` (module) coexists with `weave/canvas/states/`
   (package) — confusing naming, not touched.
-- Two homegrown lint frameworks (`weave_lint/`, `weave_widget_lint/`) at repo
-  root — consolidation still pending (Phase 3 item).
+- The two homegrown lint frameworks were merged in Phase 3.5; the linters
+  themselves have no automated tests (verified by baseline output diffing).
 - `weave_gui_dock_adapter_example3.py` floats at repo root (examples 1–2 gone).
 - The repo contains two large node-author guideline MDs; they are actively
   maintained (we added §10.1.1 and §11.0) and proved accurate.
@@ -279,27 +306,27 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 ## 7. Open Items / Next Steps (suggested order)
 
 1. **GUI verification pass by the user** — large behavioral surface changed
-   (scheduler, undo deferral, state-cycling, trace following, icon providers).
-   The last GUI test round predates commits `cd3d197`/`0f137d8`.
-2. **Phase 3.3: split `canvas/commands_mixin.py`** (1,040 lines: file I/O,
-   clipboard, duplication, panel management, undo glue in one mixin).
-3. **Phase 3.4: extract GGUF/LLM nodes (`custom_nodes/gguf_*`) and the numpy
-   suite into optional plugin packages** (entry-point or explicit-import
-   discovery already supported by `_discovery.py`).
-4. **Phase 3.5: merge `weave_lint` + `weave_widget_lint`**; wire ruff/mypy —
-   `weave/contracts.py` exists precisely so mypy has something to check.
-5. **Visual ERROR state** (deferred Phase 1.3) — good first GUI-verified task;
+   (scheduler, undo deferral, state-cycling, trace following, icon providers,
+   commands split, plugin extraction). The last GUI test round predates
+   commits `cd3d197`/`0f137d8` and everything after.
+2. **Install + triage ruff/mypy** — `pip install ruff mypy` in the dev env,
+   then run `ruff check .` and `mypy` and burn down findings (config is in
+   `pyproject.toml`; kept deliberately conservative).
+3. **Visual ERROR state** (deferred Phase 1.3) — good first GUI-verified task;
    `node_error` signal + `last_error` already provide the data.
-6. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
+4. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
    the review's final structural recommendation; engine/ is done, the rest of
    the flat root (`basenode`, `threadednodes`, `serializer`, `portutils`,
    `portregistry`, `stylemanager`) still awaits sorting.
-7. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
+5. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
    if users report lost widget edits made in the instant after an undo — the
    current drop is correct for cascades but cannot distinguish a genuinely
    fast user edit.
-8. `noderegistry.py` still mixes registration, fuzzy search scoring, and
+6. `noderegistry.py` still mixes registration, fuzzy search scoring, and
    display-metadata resolution (SRP finding from the review; untouched).
+7. **Smoke tests for the merged linter** — the baseline-diff verification was
+   one-off; a small test that runs both domains over a fixture file would
+   lock the behaviour in.
 
 ## 8. Key New Modules Map
 
@@ -320,8 +347,21 @@ weave/
     scene_scheduler.py    # SceneScheduler (Qt) — topo batch eval for Canvas
   themes/
     themed_icons.py       # ThemedIconProvider + shared icon helpers
+  canvas/
+    commands_mixin.py     # 56-line aggregator (Phase 3.3)
+    commands/             # base / file_ops / editing / panels / view_prefs
+  plugins/                # optional node suites (import = registration)
+    llm/                  # GGUF loader/chat + chat display (needs llama_cpp)
+    numpy_nodes/          # the numpy suite (ex default_nodes/numpy)
   default_nodes/
     long_task_node.py     # diagnostic LongRunningTaskNode
+    numpy/                # deprecation shim -> weave.plugins.numpy_nodes
+weave_lint/               # merged linter (Phase 3.5)
+  common.py               # shared data layer   domain.py  # Domain descriptor
+  engine.py cli.py        # domain-parametrized engine + CLI
+  node/  widget/          # WVxxx / WVWxxx: model + rules + fixers
+weave_widget_lint/        # deprecated shim -> weave_lint.widget
+pyproject.toml            # ruff + mypy config (tools not yet installed)
 tests/                    # 8 suites, see §3
 ```
 
