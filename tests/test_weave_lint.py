@@ -1,0 +1,162 @@
+# -*- coding: utf-8 -*-
+"""
+Smoke tests for the merged weave_lint package (node + widget domains).
+
+The Phase-3.5 merge was verified once by baseline-diffing the two old
+linters' output; this suite locks the behaviour in permanently:
+
+* the node domain (WVxxx) flags a rule-breaking node class,
+* the widget domain (WVWxxx) flags a rule-breaking value widget,
+* a module without node/widget classes produces no diagnostics,
+* ``# noqa: <code>`` suppresses exactly that code,
+* the CLI dispatcher routes ``node`` / ``widget`` and exits non-zero
+  on findings.
+
+No Qt required — the linter is pure AST analysis.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from weave_lint.common import MODE_BY_NAME  # noqa: E402
+from weave_lint.engine import run_linter  # noqa: E402
+from weave_lint.node import DOMAIN as NODE_DOMAIN  # noqa: E402
+from weave_lint.widget import DOMAIN as WIDGET_DOMAIN  # noqa: E402
+
+STRICT = MODE_BY_NAME["strict"]
+
+BAD_NODE = '''\
+from weave.node.base import ActiveNode
+
+
+class BadNode(ActiveNode):
+    def __init__(self):
+        self.x = 1
+        super().__init__("Bad")
+'''
+
+BAD_WIDGET = '''\
+from PySide6.QtWidgets import QWidget
+
+
+class BadValueWidget(QWidget):
+    def __init__(self):
+        self.thing = 1
+        super().__init__()
+
+    def get_value(self):
+        return self.thing
+
+    def set_value(self, v):
+        self.thing = v
+'''
+
+CLEAN_MODULE = '''\
+"""A module with no node or widget classes at all."""
+
+
+def helper(x):
+    return x + 1
+'''
+
+
+def _lint(domain, source: str, filename: str) -> list:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, filename)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        diags, files_analyzed, _models = run_linter(
+            domain, [path], STRICT, None, set())
+        assert files_analyzed == 1, f"expected 1 file analyzed, got {files_analyzed}"
+        return diags
+
+
+def test_node_domain_flags_bad_node():
+    diags = _lint(NODE_DOMAIN, BAD_NODE, "bad_node.py")
+    codes = {d.code for d in diags}
+    # The stable core findings for this fixture; further rules may fire
+    # too, but these must never silently disappear.
+    for expected in ("WV101", "WV103", "WV111"):
+        assert expected in codes, f"{expected} missing from {sorted(codes)}"
+    assert all(c.startswith("WV") and not c.startswith("WVW") for c in codes), codes
+
+
+def test_widget_domain_flags_bad_widget():
+    diags = _lint(WIDGET_DOMAIN, BAD_WIDGET, "bad_widget.py")
+    codes = {d.code for d in diags}
+    for expected in ("WVW101", "WVW103"):
+        assert expected in codes, f"{expected} missing from {sorted(codes)}"
+    assert all(c.startswith("WVW") for c in codes), codes
+
+
+def test_clean_module_produces_no_diagnostics():
+    assert _lint(NODE_DOMAIN, CLEAN_MODULE, "clean.py") == []
+    assert _lint(WIDGET_DOMAIN, CLEAN_MODULE, "clean.py") == []
+
+
+def test_noqa_suppresses_single_code():
+    suppressed = BAD_NODE.replace(
+        "class BadNode(ActiveNode):",
+        "class BadNode(ActiveNode):  # noqa: WV101",
+    )
+    codes = {d.code for d in _lint(NODE_DOMAIN, suppressed, "bad_node.py")}
+    assert "WV101" not in codes, "noqa: WV101 must suppress WV101"
+    assert "WV103" in codes, "noqa: WV101 must not suppress other codes"
+
+
+def test_select_and_ignore_filters():
+    diags = _lint(NODE_DOMAIN, BAD_NODE, "bad_node.py")
+    assert "WV101" in {d.code for d in diags}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "bad_node.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        only, _, _ = run_linter(NODE_DOMAIN, [path], STRICT, {"WV101"}, set())
+        assert {d.code for d in only} == {"WV101"}
+        without, _, _ = run_linter(NODE_DOMAIN, [path], STRICT, None, {"WV101"})
+        assert "WV101" not in {d.code for d in without}
+
+
+def test_cli_dispatcher_routes_domains():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        node_path = os.path.join(tmp, "bad_node.py")
+        with open(node_path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        widget_path = os.path.join(tmp, "bad_widget.py")
+        with open(widget_path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_WIDGET)
+
+        env = dict(os.environ, PYTHONPATH=root)
+        node_run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "node", node_path],
+            capture_output=True, text=True, env=env, cwd=root)
+        assert node_run.returncode != 0, "findings must exit non-zero"
+        assert "WV101" in node_run.stdout
+
+        widget_run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "widget", widget_path],
+            capture_output=True, text=True, env=env, cwd=root)
+        assert widget_run.returncode != 0
+        assert "WVW101" in widget_run.stdout
+
+
+if __name__ == "__main__":
+    try:
+        test_node_domain_flags_bad_node()
+        test_widget_domain_flags_bad_widget()
+        test_clean_module_produces_no_diagnostics()
+        test_noqa_suppresses_single_code()
+        test_select_and_ignore_filters()
+        test_cli_dispatcher_routes_domains()
+    except AssertionError as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        sys.exit(1)
+    print("OK: weave_lint smoke tests passed")
