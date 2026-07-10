@@ -3,7 +3,7 @@
 code_syntax_styles — Theme schema, defaults, and registration for CODESYNTAX.
 ===========================================================================
 Contains only the data model, defaults, and style registry registration.
-No Qt GUI dependencies beyond type hints. Safe for theme managers, config 
+No Qt GUI dependencies beyond type hints. Safe for theme managers, config
 loaders, and non-GUI subsystems.
 """
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -214,7 +214,7 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             return False
 
         if core.activate_at(scene_pos):
-            return True 
+            return True
 
         hit = core.widget_at(scene_pos)
         if hit is not None:
@@ -245,7 +245,7 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             try:
                 node.handle.set_active(False)
             except RuntimeError:
-                pass 
+                pass
         self._resize_node = None
         self._resize_start_scene_pos = None
         self._resize_start_size = (0.0, 0.0)
@@ -315,7 +315,7 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             return False
 
         # 3. If a widget is actively focused, yield idle mouse moves to Qt.
-        # This prevents the canvas from processing shakes or background drags 
+        # This prevents the canvas from processing shakes or background drags
         # while the user is editing text/interacting with a widget.
         router = getattr(self.canvas, "interaction_router", None)
         if router and router.is_widget_active():
@@ -496,24 +496,24 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         ctrl = bool(mod & Qt.KeyboardModifier.ControlModifier)
         shift = bool(mod & Qt.KeyboardModifier.ShiftModifier)
         alt = bool(mod & Qt.KeyboardModifier.AltModifier)
-    
+
         if ctrl and not alt and key == Qt.Key.Key_Z:
             self._cmd("cmd_redo" if shift else "cmd_undo")
             return True
-    
+
         router = getattr(self.canvas, "interaction_router", None)
         if router and router.is_widget_active():
             return False
-    
+
         for sc_key, sc_ctrl, sc_shift, sc_alt, cmd_name in _SHORTCUTS:
             if key == sc_key and ctrl == sc_ctrl and shift == sc_shift and alt == sc_alt:
                 self._cmd(cmd_name)
                 return True
-    
+
         if alt and Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
             self._cmd("cmd_open_recent_by_index", key - Qt.Key.Key_1)
             return True
-    
+
         return False
 
     def _cmd(self, method_name: str, *args) -> None:

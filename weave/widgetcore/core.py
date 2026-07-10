@@ -73,7 +73,7 @@ def _default_policy_for_role(
 
 class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
     """Central widget container placed inside a node's body.
-    
+
     Signals
     -------
     value_changed(str)
@@ -90,7 +90,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         Parent-propagated visibility changes (e.g. node body collapsed
         on canvas) are intentionally ignored.
     widget_display_pushed(str, object)
-        Emitted when a cosmetic visual update bypasses graph evaluation 
+        Emitted when a cosmetic visual update bypasses graph evaluation
         (push_display). Notifies mirror managers to sync the UI clone.
     """
 
@@ -211,11 +211,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
         self._bindings[port_name] = binding
         self._widget_to_port[id(widget)] = port_name
-        
+
         # Attach interaction policy for the router to discover
         if interaction_policy is not None:
             widget._interaction_policy = interaction_policy
-            
+
             # Auto-register with the canvas router if the node is already attached
             if self._node_ref is not None:
                 scene = getattr(self._node_ref, "scene", lambda: None)()
@@ -262,7 +262,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             pass
 
         # Remove from visibility mappings to prevent stale references
-        for trigger, mapping in self._visibility_bindings.items():
+        for mapping in self._visibility_bindings.values():
             for deps in mapping.values():
                 if port_name in deps:
                     deps.remove(port_name)
@@ -306,7 +306,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             log.warning(f"Failed to get value for port '{port_name}': {e}")
             return binding.default
 
-    def apply_port_value(self, port_name: str, value: Any, *, 
+    def apply_port_value(self, port_name: str, value: Any, *,
                          user_edit: bool = False,) -> bool:
         """Apply a value programmatically."""
         binding = self._bindings.get(port_name)
@@ -354,7 +354,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
     def push_display(self, port_name: str, value: Any) -> bool:
         """Update a registered widget for *display purposes only*.
-        
+
         Bypasses the eval fence, dataflow cache, and downstream propagation.
         Signals widget_display_pushed so mirror panels can sync.
         """
@@ -375,7 +375,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         proxy = self._find_proxy()
         if proxy is not None:
             proxy.update()
-            
+
         # Emit signal so the MirrorManagerMixin can update clone UI despite blockSignals(True)
         self.widget_display_pushed.emit(port_name, value)
         return True
@@ -404,7 +404,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         """Bind the visibility of dependent ports to the value of a trigger port."""
         if trigger_port not in self._bindings:
             raise KeyError(f"bind_visibility: trigger_port '{trigger_port}' is not registered.")
-            
+
         self._visibility_bindings[trigger_port] = mapping
         self._apply_visibility_rules(trigger_port)
 
@@ -414,7 +414,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
         mapping = self._visibility_bindings[trigger_port]
         current_value = self.get_port_value(trigger_port)
-        
+
         to_show = set(mapping.get(current_value, []))
         to_hide = set()
         for val, deps in mapping.items():
@@ -440,17 +440,17 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         w = self.get_widget(port_name)
         if not w:
             return
-            
+
         w.setVisible(visible)
-        
+
         layout = self.layout()
         if isinstance(layout, QFormLayout):
             # labelForField returns a QLabel directly, not a QLayoutItem
             label_widget = layout.labelForField(w)
             if label_widget:
                 label_widget.setVisible(visible)
-                 
-        # Emit explicitly to handle the case where the parent is hidden 
+
+        # Emit explicitly to handle the case where the parent is hidden
         # (e.g., node minimized) and Qt suppresses the Show/Hide event.
         self.widget_visibility_changed.emit(port_name, visible)
 
@@ -606,11 +606,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         """Resolve a scene position directly to its registered WidgetBinding."""
         if not hasattr(self, "widget_at"):
             return None
-            
+
         hit = self.widget_at(scene_pos)
         if hit is None:
             return None
-            
+
         leaf_widget, _local = hit
         return self.binding_for_widget(leaf_widget)
 
@@ -624,7 +624,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             and self._layout_notify_enabled
             and not self._content_change_pending
         ):
-            # Firewall: Only propagate layout requests if the required 
+            # Firewall: Only propagate layout requests if the required
             # size actually changed. Blocks PyQtGraph pan jitter.
             current_hint = self.minimumSizeHint()
             if self._last_size_hint != current_hint:
@@ -670,11 +670,11 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             port_name = self._widget_to_port.get(id(obj))
             if port_name is not None:
                 # Ignore parent-propagated visibility changes (e.g., node minimize).
-                # isVisibleTo() returns True if the widget explicitly wants to be 
+                # isVisibleTo() returns True if the widget explicitly wants to be
                 # visible, regardless of whether its parent is currently hidden.
                 parent = obj.parentWidget()
                 is_explicitly_visible = obj.isVisibleTo(parent) if parent else obj.isVisible()
-                
+
                 self.widget_visibility_changed.emit(
                     port_name, is_explicitly_visible
                 )

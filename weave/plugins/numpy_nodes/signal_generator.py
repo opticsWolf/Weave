@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 numpy_signal_generator_nodes.py
 -------------------------------
-Updated to Weave V6 Contract: Declarative visibility, 3-tier write pathway, 
+Updated to Weave V6 Contract: Declarative visibility, 3-tier write pathway,
 and action-proxy routing.
 1-D and 2-D signal generator nodes. Emits a ``numpy.ndarray`` representing a
 discrete-time signal constructed purely from NumPy (no SciPy dependency).
@@ -25,9 +25,9 @@ Provided nodes
 
 ``NumpySignalGenerator2DNode``
     Source node that generates a 2-D ``ndarray`` of shape (*n_signals*, *n_samples*).
-    It broadcasts the base signal across multiple rows, applying a cumulative 
+    It broadcasts the base signal across multiple rows, applying a cumulative
     phase offset defined by *phase_shift_row* to each subsequent signal row.
-    Useful for simulating phased arrays, multi-channel interferometry, or 
+    Useful for simulating phased arrays, multi-channel interferometry, or
     spatial wave propagation.
 
     Signal categories & types
@@ -66,7 +66,7 @@ Provided nodes
     Visibility
     ~~~~~~~~~~
     Parameter rows are shown or hidden based on the selected signal so
-    that only relevant controls are displayed. In the 2D node, `phase_shift_row` 
+    that only relevant controls are displayed. In the 2D node, `phase_shift_row`
     is additionally visible for signals where relative phase is applicable.
 
     ============== ==============================================================
@@ -105,8 +105,8 @@ because those widgets are registered with ``role="bidirectional"`` or
 ``role="internal"``.
 
 Weave V6 handles declarative visibility automatically upon state restoration
-via ``bind_visibility()``, ensuring that parameter rows hidden for the 
-restored signal type are correctly concealed without requiring manual override 
+via ``bind_visibility()``, ensuring that parameter rows hidden for the
+restored signal type are correctly concealed without requiring manual override
 methods during ``restore_state``.
 """
 
@@ -225,8 +225,8 @@ def _populate_combo(combo: QComboBox, default_val: str = _SIG_DEFAULT_VALUE) -> 
         if sig_key is None:
             item = combo.model().item(combo.count() - 1)
             item.setFlags(Qt.ItemFlag.NoItemFlags)
-            
-    # Explicitly force the current index to the first real signal 
+
+    # Explicitly force the current index to the first real signal
     # so it doesn't default to the disabled index 0 header.
     idx = combo.findData(default_val)
     if idx >= 0:
@@ -255,10 +255,10 @@ class NumpySignalGeneratorNode(ThreadedNode):
 
         # 1. Ports
         self.add_input("n_samples", datatype="int")
-        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase", 
+        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase",
                   "duty_cycle", "width", "f_end"]:
             self.add_input(p, datatype="float")
-        
+
         self.add_output("time", datatype="ndarray")
         self.add_output("signal", datatype="ndarray")
 
@@ -274,7 +274,7 @@ class NumpySignalGeneratorNode(ThreadedNode):
         _populate_combo(self._combo_sig)
         form.addRow("Signal:", self._combo_sig)
         self._widget_core.register_widget(
-            "signal_type", self._combo_sig, role=PortRole.INTERNAL, 
+            "signal_type", self._combo_sig, role=PortRole.INTERNAL,
             datatype="str", default=_SIG_DEFAULT_VALUE, add_to_layout=False
         )
 
@@ -367,14 +367,14 @@ class NumpySignalGeneratorNode(ThreadedNode):
     def _generate(sig_type, t, n, sr, amp, off, freq, ph, duty, width, f_end):
         if sig_type == "sine": return amp * np.sin(2.0 * np.pi * freq * t + ph) + off
         if sig_type == "cosine": return amp * np.cos(2.0 * np.pi * freq * t + ph) + off
-        
+
         phi = (freq * t + ph / (2.0 * np.pi)) % 1.0
         if sig_type == "square": return amp * np.where(phi < duty, 1.0, -1.0) + off
         if sig_type == "sawtooth_rise": return amp * (2.0 * phi - 1.0) + off
         if sig_type == "triangle": return amp * (2.0 * np.abs(2.0 * phi - 1.0) - 1.0) + off
         if sig_type == "noise_uniform": return amp * np.random.uniform(-1.0, 1.0, n) + off
         if sig_type == "noise_normal": return amp * np.random.normal(0.0, 1.0, n) + off
-        
+
         return np.zeros_like(t) + off
 
     def cleanup(self) -> None:
@@ -407,10 +407,10 @@ class NumpySignalGenerator2DNode(ThreadedNode):
         self.add_input("n_signals", datatype="int")
         self.add_input("n_samples", datatype="int")
         self.add_input("phase_shift_row", datatype="float")
-        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase", 
+        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase",
                   "duty_cycle", "width", "f_end"]:
             self.add_input(p, datatype="float")
-        
+
         self.add_output("time", datatype="ndarray")
         self.add_output("signal", datatype="ndarray")
 
@@ -426,7 +426,7 @@ class NumpySignalGenerator2DNode(ThreadedNode):
         _populate_combo(self._combo_sig)
         form.addRow("Signal:", self._combo_sig)
         self._widget_core.register_widget(
-            "signal_type", self._combo_sig, role=PortRole.INTERNAL, 
+            "signal_type", self._combo_sig, role=PortRole.INTERNAL,
             datatype="str", default=_SIG_DEFAULT_VALUE, add_to_layout=False
         )
 
@@ -531,25 +531,25 @@ class NumpySignalGenerator2DNode(ThreadedNode):
         row_idx = np.arange(n_rows).reshape(-1, 1)
         phases = base_phase + (row_idx * shift)
 
-        if sig_type == "sine": 
+        if sig_type == "sine":
             return amp * np.sin(2.0 * np.pi * freq * t + phases) + off
-        if sig_type == "cosine": 
+        if sig_type == "cosine":
             return amp * np.cos(2.0 * np.pi * freq * t + phases) + off
-        
+
         phi = (freq * t + phases / (2.0 * np.pi)) % 1.0
-        if sig_type == "square": 
+        if sig_type == "square":
             return amp * np.where(phi < duty, 1.0, -1.0) + off
-        if sig_type == "sawtooth_rise": 
+        if sig_type == "sawtooth_rise":
             return amp * (2.0 * phi - 1.0) + off
-        if sig_type == "triangle": 
+        if sig_type == "triangle":
             return amp * (2.0 * np.abs(2.0 * phi - 1.0) - 1.0) + off
-        
+
         # Noise generation across 2D array
-        if sig_type == "noise_uniform": 
+        if sig_type == "noise_uniform":
             return amp * np.random.uniform(-1.0, 1.0, (n_rows, n_cols)) + off
-        if sig_type == "noise_normal": 
+        if sig_type == "noise_normal":
             return amp * np.random.normal(0.0, 1.0, (n_rows, n_cols)) + off
-        
+
         return np.zeros((n_rows, n_cols)) + off
 
     def cleanup(self) -> None:

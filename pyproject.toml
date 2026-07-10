@@ -13,9 +13,11 @@ line-length = 100
 extend-exclude = ["__pycache__", "*.bak"]
 
 [tool.ruff.lint]
-# Conservative selection for a large legacy codebase: real defects only
-# (pyflakes F, syntax-level E9). Widen deliberately, not by default.
-select = ["F", "E9"]
+# Grown deliberately from the initial ["F", "E9"]: W (whitespace/style
+# warnings, auto-fixable) and B (bugbear — likely-bug patterns) added
+# once the codebase was clean under them. Next candidate: the E series
+# (E501/E7xx are ~750 style findings — churn, low value; decide later).
+select = ["F", "E9", "W", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 # NAME = PortType(...) registration style — assignments document the type.
@@ -24,6 +26,9 @@ select = ["F", "E9"]
 "tests/*" = ["F841"]
 # theme_bridge keep-alive in the example app.
 "weave_gui_dock_adapter_example3.py" = ["F841"]
+# CanvasInteractionState's empty methods are optional hooks by design,
+# not forgotten abstract methods.
+"weave/canvas/states/base.py" = ["B027"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -36,6 +41,8 @@ files = [
     "weave/engine",
     "weave/_lazy.py",
     "weave/_discovery.py",
+    "weave/registry",
+    "weave/logger.py",
     "weave_lint",
 ]
 ignore_missing_imports = true

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget, QGraphicsDropShadowEffect, QGraphicsView, QToolTip
 )
 from PySide6.QtCore import (
-    Qt, QObject, QRectF, QPoint, QSize, QEvent, QTimer, 
+    Qt, QObject, QRectF, QPoint, QSize, QEvent, QTimer,
     QPropertyAnimation, QEasingCurve, Property
 )
 from PySide6.QtGui import (
@@ -31,7 +31,7 @@ DEFAULT_TOOLTIP_CONFIG: Dict[str, Any] = {
     'border_color': QColor(80, 80, 80, 255),
     'border_width': 1.0,
     'corner_radius': 6.0,
-    
+
     # Padding / Spacing
     'padding_x': 10,
     'padding_y': 6,
@@ -62,15 +62,15 @@ class NodeTooltip(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None, config: Optional[Dict[str, Any]] = None):
         super().__init__(parent)
-        
+
         # 1. Window Flags
         self.setWindowFlags(
-            Qt.WindowType.ToolTip | 
-            Qt.WindowType.FramelessWindowHint | 
+            Qt.WindowType.ToolTip |
+            Qt.WindowType.FramelessWindowHint |
             Qt.WindowType.WindowTransparentForInput |
             Qt.WindowType.NoDropShadowWindowHint
         )
-        
+
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -79,14 +79,14 @@ class NodeTooltip(QWidget):
         self._config = DEFAULT_TOOLTIP_CONFIG.copy()
         if config:
             self.update_config(config)
-            
+
         self._text: str = ""
         self._font: QFont = QFont()
         self._update_font_object()
 
         # 3. Animation State
         self._scale_factor: float = 1.0
-        
+
         # We need a QPropertyAnimation to drive the value smoothly
         self._anim = QPropertyAnimation(self, b"scale_factor", self)
         self._anim.setDuration(self._config['anim_duration_ms'])
@@ -133,29 +133,29 @@ class NodeTooltip(QWidget):
     def setText(self, text: str) -> None:
         if self._text == text:
             return
-            
+
         self._text = text
-        
+
         # Calculate Size
         fm = QFontMetrics(self._font)
         w_text = fm.horizontalAdvance(text)
         h_text = fm.height()
-        
+
         px = self._config['padding_x']
         py = self._config['padding_y']
-        
+
         total_w = w_text + (px * 2)
         total_h = h_text + (py * 2)
-        
+
         self.resize(QSize(int(total_w), int(total_h)))
 
     def show_at(self, global_pos: QPoint, text: str = None) -> None:
         if text is not None:
             self.setText(text)
-            
+
         offset_pos = global_pos + QPoint(10, 10)
         self.move(offset_pos)
-        
+
         # If hidden, or if we want to restart animation on every move:
         # (Usually only animate if popping up from hidden state)
         if self.isHidden():
@@ -176,7 +176,7 @@ class NodeTooltip(QWidget):
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
         rect = QRectF(self.rect())
-        
+
         # --- ANIMATION TRANSFORM ---
         # "Enlarging from the top": Scale vertically, anchored at the top-center.
         if self._scale_factor < 1.0:
@@ -184,36 +184,36 @@ class NodeTooltip(QWidget):
             pivot_x = rect.center().x()
             pivot_y = rect.top()
             painter.translate(pivot_x, pivot_y)
-            
+
             # 2. Scale (X=1.0 keeps width, Y=factor grows height)
             painter.scale(1.0, self._scale_factor)
-            
+
             # 3. Translate back
             painter.translate(-pivot_x, -pivot_y)
         # ---------------------------
 
         bw = self._config['border_width']
         draw_rect = rect.adjusted(bw/2, bw/2, -bw/2, -bw/2)
-        
+
         # 1. Draw Background & Border
         path = QPainterPath()
         radius = self._config['corner_radius']
         path.addRoundedRect(draw_rect, radius, radius)
-        
+
         painter.setBrush(QBrush(self._config['bg_color']))
-        
+
         pen = QPen(self._config['border_color'])
         pen.setWidthF(bw)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin) 
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        
+
         painter.drawPath(path)
 
         # 2. Draw Text
         painter.setFont(self._font)
         painter.setPen(self._config['text_color'])
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._text)
-        
+
         painter.end()
 
 
@@ -225,9 +225,9 @@ class GlobalTooltipProxy(QObject):
     def __init__(self, tooltip_widget: NodeTooltip):
         super().__init__()
         self._tooltip = tooltip_widget
-        self._current_watched_item: Optional[Any] = None 
+        self._current_watched_item: Optional[Any] = None
         self._current_view: Optional[QGraphicsView] = None
-        
+
         # --- MISSING PART WAS HERE ---
         # Initialize the timer immediately
         self._hide_timer = QTimer(self)
@@ -235,7 +235,7 @@ class GlobalTooltipProxy(QObject):
         self._hide_timer.timeout.connect(self._perform_hide)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        
+
         # 1. SHOW LOGIC
         if event.type() == QEvent.ToolTip:
             # If we are about to show something, cancel any pending hide
@@ -244,16 +244,16 @@ class GlobalTooltipProxy(QObject):
 
             text = ""
             sender_item = None
-            
+
             parent = obj.parent() if isinstance(obj, QWidget) else None
-            
+
             if isinstance(parent, QGraphicsView):
                 self._current_view = parent
                 local_pos = obj.mapFromGlobal(QCursor.pos())
                 sender_item = parent.itemAt(local_pos)
                 if sender_item:
                     text = sender_item.toolTip()
-            
+
             else:
                 self._current_view = None
                 text = obj.toolTip()
@@ -261,13 +261,13 @@ class GlobalTooltipProxy(QObject):
 
             if text:
                 self._current_watched_item = sender_item
-                
+
                 global_pos = QCursor.pos()
                 if isinstance(event, (QEvent, QObject)) and hasattr(event, "globalPos"):
                      global_pos = event.globalPos()
 
                 self._tooltip.show_at(global_pos, text)
-                return True 
+                return True
 
         # 2. HIDE LOGIC A: Leaving Widget
         elif event.type() == QEvent.Leave:
@@ -276,7 +276,7 @@ class GlobalTooltipProxy(QObject):
         # 3. HIDE LOGIC B: GraphicsItem Tracking
         elif event.type() == QEvent.MouseMove:
             if self._tooltip.isVisible() and self._current_view and self._current_watched_item:
-                
+
                 item_under_mouse = self._current_view.itemAt(event.pos())
                 if item_under_mouse != self._current_watched_item:
                     self._schedule_hide()
@@ -289,8 +289,8 @@ class GlobalTooltipProxy(QObject):
 
     def _schedule_hide(self, immediate: bool = False):
         """Starts the timer to hide, or hides immediately."""
-        
-        # SAFETY CHECK: Lazy-load the timer if it doesn't exist 
+
+        # SAFETY CHECK: Lazy-load the timer if it doesn't exist
         # (Fixes your specific crash if __init__ wasn't re-run)
         if not hasattr(self, '_hide_timer'):
             self._hide_timer = QTimer(self)
@@ -314,6 +314,6 @@ class GlobalTooltipProxy(QObject):
         if self._tooltip.isVisible():
             self._tooltip.hide()
             QToolTip.hideText()
-        
+
         self._current_watched_item = None
         self._current_view = None

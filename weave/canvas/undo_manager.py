@@ -26,7 +26,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QGraphicsItem
 
 from weave.canvas.undo_commands import (
-    UndoCommand, WidgetValueCommand, CompoundCommand, 
+    UndoCommand, WidgetValueCommand, CompoundCommand,
     AddNodeCommand, RemoveNodesCommand, get_node_uid,
 )
 from weave.logger import get_logger
@@ -85,7 +85,7 @@ class UndoManager:
 
         self._connected_cores: Dict[int, Tuple[Any, Any]] = {}
         self._port_slots: Dict[int, Tuple[Any, Any, Any]] = {}
-        
+
         self._active_node_uuids: Set[str] = set()
         self._widget_baselines: Dict[Tuple[str, str], Any] = {}
 
@@ -97,7 +97,7 @@ class UndoManager:
         self._last_macro_size: int = 0
 
         self._restore_check_scheduled: bool = False
-        
+
         self._quiescence_pending: bool = False
         # Structural commands pushed during a restore window; replayed
         # once quiescence exits (see push()).
@@ -225,7 +225,7 @@ class UndoManager:
             return
 
         prev_undo_len = len(self._undo_stack)
-        
+
         _dbg(f"push: {cmd.description}  macro={self._in_macro}  "
              f"fence={self._eval_fence()}")
 
@@ -244,11 +244,11 @@ class UndoManager:
 
         self._macro_stack.append(cmd)
         _dbg(f"  → macro stack (depth={len(self._macro_stack)})")
-        
+
         self._macro_stability_counter = 0
         self._schedule_macro_check()
 
-        if (len(self._undo_stack) == self._undo_stack.maxlen and 
+        if (len(self._undo_stack) == self._undo_stack.maxlen and
             prev_undo_len == self._undo_stack.maxlen and
             len(self._widget_baselines) > len(self._connected_cores) * 2):
             _dbg("  → undo stack full, triggering baseline GC")
@@ -329,7 +329,7 @@ class UndoManager:
 
         self._macro_fence_retry_count = 0
         self._macro_stability_counter += 1
-        
+
         if self._macro_stability_counter < 2:
             _dbg(f"  → fence=0, stability={self._macro_stability_counter}, need 2")
             self._schedule_macro_check()
@@ -352,7 +352,7 @@ class UndoManager:
         self._macro_stability_counter = 0
         self._macro_fence_retry_count = 0
         self._last_macro_size = 0
-        
+
         children = self._macro_stack
         self._macro_stack = []
         label = self._macro_label
@@ -404,9 +404,9 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset retry counter
         _dbg(f"undo START: {cmd.description}")
-        
+
         self._refresh_baselines_for_command(cmd)
-        
+
         try:
             cmd.undo(self._canvas)
             self._redo_stack.append(cmd)
@@ -434,9 +434,9 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset retry counter
         _dbg(f"redo START: {cmd.description}")
-        
+
         self._refresh_baselines_for_command(cmd)
-        
+
         try:
             cmd.redo(self._canvas)
             self._undo_stack.append(cmd)
@@ -646,16 +646,16 @@ class UndoManager:
                         self._active_node_uuids.add(uid)
                 except (RuntimeError, AttributeError):
                     pass
-        
+
         dead_keys = [
-            key for key in self._widget_baselines 
+            key for key in self._widget_baselines
             if key[0] not in self._active_node_uuids
         ]
-        
+
         for key in dead_keys:
             del self._widget_baselines[key]
             _dbg(f"GC baseline: {key[0][:8]}:{key[1]}")
-        
+
         if dead_keys:
             _dbg(f"GC complete: removed {len(dead_keys)} orphaned baselines, "
                  f"remaining {len(self._widget_baselines)}")
@@ -665,11 +665,11 @@ class UndoManager:
         if isinstance(cmd, WidgetValueCommand):
             key = (cmd.node_uuid, cmd.port_name)
             self._widget_baselines[key] = cmd.old_value
-            
+
         elif isinstance(cmd, CompoundCommand):
             for child in cmd.children:
                 self._refresh_baselines_for_command(child)
-                
+
         elif isinstance(cmd, (AddNodeCommand, RemoveNodesCommand)):
             self._gc_widget_baselines()
 
@@ -706,9 +706,9 @@ class UndoManager:
             node_uuid = get_node_uid(node)
             if not node_uuid:
                 return
-            
+
             self._active_node_uuids.add(node_uuid)
-            
+
             for port_name in wc.bindings():
                 try:
                     val = wc.get_port_value(port_name)
@@ -787,7 +787,7 @@ class UndoManager:
                 return
 
             old_value = self._widget_baselines.get(key)
-            
+
             if old_value is None:
                 self._widget_baselines[key] = new_value
                 _dbg(f"value_changed: {node_uuid[:8]}:{port_name} "
@@ -883,7 +883,7 @@ class UndoManager:
                 wc.value_changed.disconnect(slot)
             except (RuntimeError, TypeError):
                 pass
-            
+
             try:
                 node_uuid = get_node_uid(node)
                 dead_keys = [k for k in self._widget_baselines if k[0] == node_uuid]
@@ -902,7 +902,7 @@ class UndoManager:
                 node.compute_finished.disconnect(cf_slot)
             except (RuntimeError, TypeError):
                 pass
-                
+
         port_entry = self._port_slots.pop(id(node), None)
         if port_entry is not None:
             _node_ref, pa_slot, pr_slot = port_entry
@@ -921,7 +921,7 @@ class UndoManager:
         """Full refresh of all widget baselines."""
         self._widget_baselines.clear()
         self._active_node_uuids.clear()
-        
+
         for wc, _slot in self._connected_cores.values():
             node_ref = getattr(wc, '_node_ref', None)
             if node_ref is None:
@@ -939,6 +939,6 @@ class UndoManager:
                         pass
             except (RuntimeError, AttributeError):
                 pass
-                
+
         _dbg(f"snapshot_baselines: {len(self._widget_baselines)} entries "
              f"for {len(self._active_node_uuids)} nodes")

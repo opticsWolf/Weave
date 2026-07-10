@@ -3,9 +3,9 @@
 GGUF Chat Manual Node
 
 A ThreadedManualNode for inference using llama.cpp (GGUF).
-It maintains conversation history, accepts markdown via graph input, and uses 
+It maintains conversation history, accepts markdown via graph input, and uses
 MarkdownWidget to render a live preview of the AI's streaming response.
-Includes terminal-style Enter-to-send, Up/Down history navigation, a 
+Includes terminal-style Enter-to-send, Up/Down history navigation, a
 boolean trigger port for remote execution, and live graph streaming.
 """
 
@@ -33,14 +33,14 @@ from weave.default_widgets.markdown_widget import MarkdownWidget
 log = get_logger("GGUFChat")
 
 # ==============================================================================
-# GGUF Chat Node 
+# GGUF Chat Node
 # ==============================================================================
 
 @register_node
 class GGUFChatNode(ThreadedManualNode):
-    
+
     text_generated = Signal(str)
-    
+
     # V6 Custom Signal for bridging the worker thread to the GUI thread safely
     chunk_streamed = Signal(str)
 
@@ -61,12 +61,12 @@ class GGUFChatNode(ThreadedManualNode):
         self._current_kv_state: Optional[Any] = None
 
         # ── 1. Ports ──
-        self.add_input("model_obj", datatype="gguf_model")  
-        self.add_input("system_prompt", datatype="string")   
-        self.add_input("user_prompt", datatype="string")  
-        self.add_input("start_trigger", datatype="bool")     
+        self.add_input("model_obj", datatype="gguf_model")
+        self.add_input("system_prompt", datatype="string")
+        self.add_input("user_prompt", datatype="string")
+        self.add_input("start_trigger", datatype="bool")
         self.add_input("max_new_tokens", datatype="int")
-        
+
         self.add_output("generated_text", datatype="string")
         self.add_output("chat_turn", datatype="dict")
 
@@ -79,7 +79,7 @@ class GGUFChatNode(ThreadedManualNode):
         self._widget_core.set_node(self)
 
         # ── 3. Widgets ──
-        
+
         # Context Strategy Selection
         self._combo_strategy = QComboBox()
         self._combo_strategy.addItem("Method B: Full Re-Eval (Low RAM, Safe)", userData="re_eval")
@@ -94,33 +94,33 @@ class GGUFChatNode(ThreadedManualNode):
         self.text_prompt = MarkdownWidget(mode="editor")
         self.text_prompt._text_edit.setPlaceholderText("Type a message (Shift+Enter for newline)...")
         self.text_prompt._text_edit.setMaximumHeight(80)
-        self.text_prompt._text_edit.installEventFilter(self) 
-        
+        self.text_prompt._text_edit.installEventFilter(self)
+
         form.addRow("Message:", self.text_prompt)
         self._widget_core.register_widget(
-            "user_prompt", self.text_prompt, 
-            role=PortRole.BIDIRECTIONAL, datatype="string", 
+            "user_prompt", self.text_prompt,
+            role=PortRole.BIDIRECTIONAL, datatype="string",
             default="", add_to_layout=False
         )
 
         # Config & Controls
         controls_layout = QHBoxLayout()
-        
+
         self.spin_max_tokens = QSpinBox()
         self.spin_max_tokens.setRange(1, 16384)
         self.spin_max_tokens.setValue(512)
         controls_layout.addWidget(self.spin_max_tokens)
-        
+
         # Action Widget (Clear)
         self.btn_clear = SyncButton(initial_text="Clear Context")
         self.btn_clear.clicked.connect(self._clear_context)
         controls_layout.addWidget(self.btn_clear)
-        
+
         form.addRow("Tokens:", controls_layout)
-        
+
         self._widget_core.register_widget(
-            "max_new_tokens", self.spin_max_tokens, 
-            role=PortRole.BIDIRECTIONAL, datatype="int", 
+            "max_new_tokens", self.spin_max_tokens,
+            role=PortRole.BIDIRECTIONAL, datatype="int",
             default=512, add_to_layout=False
         )
         self._widget_core.register_widget("btn_clear", self.btn_clear, role=PortRole.INTERNAL, add_to_layout=False)
@@ -129,10 +129,10 @@ class GGUFChatNode(ThreadedManualNode):
         self.text_preview = MarkdownWidget(mode="display")
         self.text_preview._text_edit.setPlaceholderText("Markdown response preview...")
         form.addRow("Preview:", self.text_preview)
-        
+
         self._widget_core.register_widget(
-            "preview_display", self.text_preview, 
-            role=PortRole.DISPLAY, datatype="string", 
+            "preview_display", self.text_preview,
+            role=PortRole.DISPLAY, datatype="string",
             default="", add_to_layout=False
         )
 
@@ -140,7 +140,7 @@ class GGUFChatNode(ThreadedManualNode):
         self.btn_run = SyncButton(initial_text="Send Message")
         self.btn_run.setFixedHeight(30)
         self.btn_run.setStyleSheet("font-weight: bold;")
-        self.btn_run.clicked.connect(self.execute) 
+        self.btn_run.clicked.connect(self.execute)
 
         layout.addLayout(form)
         layout.addWidget(self.btn_run)
@@ -148,14 +148,14 @@ class GGUFChatNode(ThreadedManualNode):
 
         container = QWidget()
         container.setLayout(layout)
-        
+
         # Wire UI signals
         self._widget_core.value_changed.connect(self._on_value_changed)
         self._widget_core.port_value_written.connect(self._on_port_value_written)
-        
+
         # Wire the Custom Stream Signal to the Main Thread Slot
         self.chunk_streamed.connect(self._on_chunk_streamed)
-        
+
         # ── 4. Mount & Patch ──
         self.set_content_widget(container)
         if hasattr(self._widget_core, 'patch_proxy'):
@@ -167,22 +167,22 @@ class GGUFChatNode(ThreadedManualNode):
         if obj == self.text_prompt._text_edit and event.type() == QEvent.Type.KeyPress:
             key = event.key()
             modifiers = event.modifiers()
-            
+
             if key in (Qt.Key_Return, Qt.Key_Enter):
                 if modifiers & Qt.ShiftModifier:
-                    return False  
+                    return False
                 else:
                     self.execute()
-                    return True  
-                    
+                    return True
+
             elif key == Qt.Key_Up:
                 self._navigate_history(-1)
                 return True
-                
+
             elif key == Qt.Key_Down:
                 self._navigate_history(1)
                 return True
-                
+
         return super().eventFilter(obj, event)
 
     def _navigate_history(self, direction: int) -> None:
@@ -235,7 +235,7 @@ class GGUFChatNode(ThreadedManualNode):
     def _on_port_value_written(self, port_name: str, value: Any) -> None:
         if port_name == "system_prompt":
             self._current_kv_state = None
-            
+
         elif port_name == "start_trigger" and value is True:
             self.execute()
 
@@ -266,22 +266,22 @@ class GGUFChatNode(ThreadedManualNode):
             if current_text:
                 if not self._history or self._history[-1] != current_text:
                     self._history.append(current_text)
-                    if len(self._history) > 100:  
+                    if len(self._history) > 100:
                         self._history.pop(0)
-            
+
             self._history_idx = len(self._history)
             self._draft_text = ""
-            
+
             self.btn_run.set_label("Cancel Generation")
-            
+
             # Instant feedback that the node heard the click
             self._widget_core.push_display("preview_display", "<i>Thinking...</i>")
-            
+
             super().execute()
 
     def on_evaluate_finished(self) -> None:
         super().on_evaluate_finished()
-        
+
         self.btn_run.set_label("Send Message")
         result = self._get_cached_value("generated_text")
         if result:
@@ -296,7 +296,7 @@ class GGUFChatNode(ThreadedManualNode):
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         model_dict = inputs.get("model_obj")
-        
+
         if not model_dict or model_dict.get("backend") != "gguf" or not ("model" in model_dict or "pool" in model_dict):
             self.compute_error.emit("Error: Invalid GGUF model object.")
             return {"generated_text": "Error: No valid GGUF model loaded."}
@@ -304,16 +304,16 @@ class GGUFChatNode(ThreadedManualNode):
         try:
             val_prompt = inputs.get("user_prompt")
             prompt = str(val_prompt) if val_prompt is not None else ""
-            
+
             val_sys = inputs.get("system_prompt")
             sys_prompt = str(val_sys) if val_sys is not None else "You are a helpful assistant."
-            
+
             max_tokens = int(inputs.get("max_new_tokens") or 512)
             strategy = inputs.get("context_strategy", "re_eval")
 
             current_context = list(self._chat_context)
             current_context.append({"role": "user", "content": prompt})
-            
+
             full_messages = [{"role": "system", "content": sys_prompt}] + current_context
 
             if self.is_compute_cancelled():
@@ -332,7 +332,7 @@ class GGUFChatNode(ThreadedManualNode):
             }
 
             return {
-                "generated_text": result, 
+                "generated_text": result,
                 "chat_turn": chat_turn
             }
 
@@ -343,12 +343,12 @@ class GGUFChatNode(ThreadedManualNode):
 
     def _run_gguf(self, model_dict: Dict[str, Any], messages: List[Dict[str, str]], max_tokens: int, strategy: str) -> str:
         pool = model_dict.get("pool")
-        
+
         if pool is not None:
             model = pool.checkout()
             if model is None:
                 raise RuntimeError("Model pool exhausted. Increase pool size or wait for active chats to finish.")
-            
+
             try:
                 if strategy == "serialize":
                     log.info("Using Method A: KV State Serialization")
@@ -361,15 +361,15 @@ class GGUFChatNode(ThreadedManualNode):
                             msgs_to_send = messages
                     else:
                         msgs_to_send = messages
-                        
+
                     response = self._execute_inference(model, msgs_to_send, max_tokens)
                     self._current_kv_state = model.save_state()
                     return response
-                    
+
                 else:
                     log.info("Using Method B: Full Context Re-Evaluation")
                     return self._execute_inference(model, messages, max_tokens)
-                    
+
             finally:
                 pool.checkin(model)
         else:
@@ -384,23 +384,23 @@ class GGUFChatNode(ThreadedManualNode):
             max_tokens=max_tokens,
             stream=True,
         )
-        
+
         full_response = ""
         for chunk in stream:
             if self.is_compute_cancelled():
                 return full_response + "\n\n*[Cancelled]*"
-                
+
             delta = chunk['choices'][0].get('delta', {})
             if 'content' in delta:
                 content = delta['content']
                 full_response += content
-                
+
                 # 1. Update internal preview window (via Main Thread slot)
                 self.chunk_streamed.emit(full_response)
-                
+
                 # 2. V6 Stream Emission to downstream graph nodes
                 self.emit_stream("generated_text", full_response, throttle_ms=50)
-                
+
         return full_response
 
     def cleanup(self) -> None:

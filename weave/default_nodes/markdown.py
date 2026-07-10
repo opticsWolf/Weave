@@ -29,7 +29,7 @@ from weave.node.base import VerticalSizePolicy
 
 
 # ══════════════════════════════════════════════════════════════════════
-# Node 1: Pure Viewer 
+# Node 1: Pure Viewer
 # ══════════════════════════════════════════════════════════════════════
 @register_node
 class MarkdownDisplayNode(ThreadedNode):
@@ -82,7 +82,7 @@ class MarkdownDisplayNode(ThreadedNode):
         )
 
         self.set_content_widget(self._widget_core)
-        
+
         # R4.1 Step 5: Patch render proxy & styles (REQUIRED)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
@@ -190,7 +190,7 @@ class MarkdownInputNode(ThreadedNode):
         )
 
         self.set_content_widget(self._widget_core)
-        
+
         # R4.1 Step 5: Patch render proxy & styles (REQUIRED)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
@@ -222,11 +222,11 @@ class MarkdownInputNode(ThreadedNode):
         try:
             if self.is_compute_cancelled():
                 return {"markdown": ""}
-            
+
             # V6 FIX: Strict thread-safety (Rule 6). Never call widget methods off-thread!
             # We strictly extract the pre-gathered value from the inputs dictionary.
             result_md = str(inputs.get("internal_markdown", ""))
-            
+
         except Exception as exc:
             log.error("MarkdownInputNode compute error: %s", exc)
             result_md = ""
@@ -236,14 +236,14 @@ class MarkdownInputNode(ThreadedNode):
         """R14.1: Explicitly capture markdown state for custom widgets."""
         state = super().get_state()
         val = self._widget_core.get_port_value("internal_markdown")
-        
+
         # Fallback to direct widget interrogation if WidgetCore lacks a MirrorContract
         if not val:
             if hasattr(self._editor_widget, 'get_markdown'):
                 val = self._editor_widget.get_markdown()
             elif hasattr(self._editor_widget, 'toPlainText'):
                 val = self._editor_widget.toPlainText()
-                
+
         state["markdown_content"] = str(val or "")
         return state
 
@@ -251,10 +251,10 @@ class MarkdownInputNode(ThreadedNode):
         """R14.2: Restore markdown state silently."""
         super().restore_state(state)
         content = state.get("markdown_content", "")
-        
+
         with self._widget_core.suppress_signals():
             self._widget_core.apply_port_value("internal_markdown", content)
-            
+
             # Direct fallback for safety if the custom widget lacks write contracts
             if hasattr(self._editor_widget, 'set_markdown'):
                 self._editor_widget.set_markdown(content)
@@ -385,15 +385,15 @@ class MarkdownEditInputNode(ThreadedNode):
     def on_evaluate_finished(self) -> None:
         """Apply pending upstream overwrites on the main UI thread (R9.6)."""
         super().on_evaluate_finished()  # MUST be first per R9.6
-        
+
         try:
             if self._pending_overwrite is not None:
                 new_text = self._pending_overwrite
                 self._pending_overwrite = None
-                
+
                 # V6 FIX: Target the bound internal widget so the UI reflects the overwritten text
                 self._widget_core.apply_port_value("internal_markdown", new_text)
-                
+
         except Exception as e:
             log.error("Sync error in MarkdownEditInputNode: %s", e)
 
@@ -401,13 +401,13 @@ class MarkdownEditInputNode(ThreadedNode):
         """R14.1: Explicitly capture markdown state for custom widgets."""
         state = super().get_state()
         val = self._widget_core.get_port_value("internal_markdown")
-        
+
         if not val:
             if hasattr(self._editor_widget, 'get_markdown'):
                 val = self._editor_widget.get_markdown()
             elif hasattr(self._editor_widget, 'toPlainText'):
                 val = self._editor_widget.toPlainText()
-                
+
         state["markdown_content"] = str(val or "")
         state["last_input_val"] = self._last_input_val
         return state
@@ -417,10 +417,10 @@ class MarkdownEditInputNode(ThreadedNode):
         super().restore_state(state)
         content = state.get("markdown_content", "")
         self._last_input_val = state.get("last_input_val")
-        
+
         with self._widget_core.suppress_signals():
             self._widget_core.apply_port_value("internal_markdown", content)
-            
+
             if hasattr(self._editor_widget, 'set_markdown'):
                 self._editor_widget.set_markdown(content)
             elif hasattr(self._editor_widget, 'setPlainText'):

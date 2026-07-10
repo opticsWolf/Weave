@@ -138,7 +138,7 @@ class ConnectionDragState(CanvasInteractionState):
     def on_mouse_release(self, event: QGraphicsSceneMouseEvent) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return True
-        # Ensure the router cleans up any widget locks (e.g., if a drag was 
+        # Ensure the router cleans up any widget locks (e.g., if a drag was
         # started while a widget was actively capturing interaction)
         router = getattr(self.canvas, "interaction_router", None)
         if router:
@@ -179,7 +179,7 @@ class ConnectionDragState(CanvasInteractionState):
         if released_on_empty and source_port is not None and self._has_dragged:
             if hasattr(self.canvas, 'show_compatible_node_menu'):
                 self.canvas.show_compatible_node_menu(source_port, drop_pos)
-                
+
         # Transition to default state, which calls on_exit() and cleans up the trace visuals.
         # This will now only execute after the user has interacted with or closed the menu.
         self.request_transition("default")

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 """
 
@@ -44,12 +44,12 @@ class SyncToolButtonGalleryNode(ManualNode):
     node_name:         ClassVar[Optional[str]]       = "ToolButton Compact Gallery"
     node_description:  ClassVar[Optional[str]]       = "Visual grid test for 32x32 SyncToolButtons without labels."
     node_icon:         ClassVar[Optional[str]]       = "hand-click"
-    
+
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "ToolButton Gallery", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         self._last_clicked_action: str = "None"
 
         # 1. Graph ports
@@ -74,11 +74,11 @@ class SyncToolButtonGalleryNode(ManualNode):
                 "Undo", "Redo", "Cut", "Copy", "Paste", "Find", "Search", "Replace", "Clear", "History"
             ],
             "Text & Formatting": [
-                "Bold", "Italic", "Underline", "Strike", "Align Left", "Align Center", 
+                "Bold", "Italic", "Underline", "Strike", "Align Left", "Align Center",
                 "Align Right", "Justify", "List", "Code", "Link", "Attach"
             ],
             "View & Layout": [
-                "Zoom In", "Zoom Out", "Fit", "Fullscreen", "Refresh", "Reload", 
+                "Zoom In", "Zoom Out", "Fit", "Fullscreen", "Refresh", "Reload",
                 "Settings", "Preferences", "Layers", "Layout"
             ],
             "Data & Operations": [
@@ -115,7 +115,7 @@ class SyncToolButtonGalleryNode(ManualNode):
             header = SectionHeader(category_name)
             grid.addWidget(header, current_row, 0, 1, MAX_COLUMNS)
             current_row += 1
-            
+
             col = 0
             for label in labels:
                 if col >= MAX_COLUMNS:
@@ -124,16 +124,16 @@ class SyncToolButtonGalleryNode(ManualNode):
 
                 # Create the tool button: 32x32, no label
                 btn = SyncToolButton(
-                    initial_text=label, 
-                    show_label=False, 
+                    initial_text=label,
+                    show_label=False,
                     dimensions=32
                 )
                 btn.setToolTip(f"{label} Action")
-                
+
                 grid.addWidget(btn, current_row, col)
-                
+
                 port_id = f"btn_{label.lower().replace(' ', '_')}"
-                
+
                 self._widget_core.register_widget(
                     port_name=port_id,
                     widget=btn,
@@ -142,10 +142,10 @@ class SyncToolButtonGalleryNode(ManualNode):
                     add_to_layout=False,
                     policy=PASSIVE
                 )
-                
+
                 btn.clicked.connect(lambda checked, l=label: self._on_button_clicked(l))
                 col += 1
-                
+
             current_row += 1
 
         # Status Display
@@ -154,12 +154,12 @@ class SyncToolButtonGalleryNode(ManualNode):
         line.setFrameShadow(QFrame.Sunken)
         grid.addWidget(line, current_row, 0, 1, MAX_COLUMNS)
         current_row += 1
-        
+
         self._status_label = QLabel("Click an icon to test...")
         self._status_label.setStyleSheet("color: #AAA; font-style: italic;")
         self._status_label.setAlignment(Qt.AlignCenter)
         grid.addWidget(self._status_label, current_row, 0, 1, MAX_COLUMNS)
-        
+
         self._widget_core.register_widget(
             "status", self._status_label,
             role=PortRole.DISPLAY,
@@ -174,7 +174,7 @@ class SyncToolButtonGalleryNode(ManualNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         self.on_ui_change()
 
     def _on_button_clicked(self, label: str) -> None:

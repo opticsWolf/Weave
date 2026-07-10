@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -53,7 +53,7 @@ class NumpyCorrelationNode(ThreadedNode):
     Computes correlation coefficients and p-values using Scipy.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -100,7 +100,7 @@ class NumpyCorrelationNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",
@@ -115,10 +115,10 @@ class NumpyCorrelationNode(ThreadedNode):
 
         # Cross-thread wiring for V6 status updates
         self.status_updated.connect(self._on_status_updated)
-        
+
         if not HAS_SCIPY:
             self.status_updated.emit("Error: scipy missing")
-        
+
         self.on_ui_change()
 
     @Slot(str)
@@ -141,7 +141,7 @@ class NumpyCorrelationNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"statistic": _EMPTY, "p_value": _EMPTY}
-            
+
             A = np.asarray(A_raw)
             B_raw = inputs.get("B")
             B = np.asarray(B_raw) if B_raw is not None else None
@@ -153,7 +153,7 @@ class NumpyCorrelationNode(ThreadedNode):
                 if B is None:
                     self.status_updated.emit("Pairwise requires A & B")
                     return {"statistic": _EMPTY, "p_value": _EMPTY}
-                
+
                 A_flat, B_flat = A.ravel(), B.ravel()
                 if A_flat.size != B_flat.size:
                     self.status_updated.emit(f"Mismatch: {A_flat.size} vs {B_flat.size}")
@@ -172,7 +172,7 @@ class NumpyCorrelationNode(ThreadedNode):
             else:  # Matrix Modes
                 if "Pearson" in op:
                     stat = np.corrcoef(A, y=B)
-                    pval = np.full_like(stat, np.nan) 
+                    pval = np.full_like(stat, np.nan)
                 elif "Spearman" in op:
                     res = stats.spearmanr(A, b=B, axis=1)
                     stat, pval = np.asarray(res.statistic), np.asarray(res.pvalue)
@@ -182,7 +182,7 @@ class NumpyCorrelationNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in stat.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nTest Complete")
-            
+
             return {"statistic": stat, "p_value": pval}
 
         except Exception as exc:
@@ -214,7 +214,7 @@ class NumpyCorrelationNode(ThreadedNode):
 @register_node
 class NumpyCovarianceNode(ThreadedNode):
     """Estimates the covariance matrix. Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -296,7 +296,7 @@ class NumpyCovarianceNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"covariance": _EMPTY}
-            
+
             A = np.asarray(A_raw)
             B_raw = inputs.get("B")
             B = np.asarray(B_raw) if B_raw is not None else None
@@ -339,7 +339,7 @@ class NumpyCovarianceNode(ThreadedNode):
 @register_node
 class NumpyCrossCorrelationNode(ThreadedNode):
     """Computes cross-correlation of two sequences. Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -401,10 +401,10 @@ class NumpyCrossCorrelationNode(ThreadedNode):
             self._widget_core.patch_proxy()
 
         self.status_updated.connect(self._on_status_updated)
-        
+
         if not HAS_SCIPY:
             self.status_updated.emit("Error: scipy missing")
-            
+
         self.on_ui_change()
 
     @Slot(str)
@@ -427,7 +427,7 @@ class NumpyCrossCorrelationNode(ThreadedNode):
             if A_raw is None or B_raw is None:
                 self.status_updated.emit("Waiting for A and B")
                 return {"correlation": _EMPTY, "lags": _EMPTY}
-            
+
             A = np.asarray(A_raw).ravel()
             B = np.asarray(B_raw).ravel()
 

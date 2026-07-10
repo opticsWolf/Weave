@@ -18,7 +18,7 @@ from typing import Dict, List, Union, Callable, Optional, Tuple
 
 class FileSearchEngine:
     """
-    A standalone engine for executing advanced text searches and replacements 
+    A standalone engine for executing advanced text searches and replacements
     across local files, with built-in progress tracking and cancellation support.
     """
 
@@ -114,29 +114,29 @@ class FileSearchEngine:
         try:
             return re.compile(pattern_str, flags)
         except re.error as e:
-            raise ValueError(f"Invalid search pattern: {e}")
+            raise ValueError(f"Invalid search pattern: {e}") from e
 
     def _extract_results(
-        self, text: str, pattern: re.Pattern, char_limit: int, 
+        self, text: str, pattern: re.Pattern, char_limit: int,
         show_context: bool, context_padding: int, include_line_numbers: bool
     ) -> List[str]:
         """Extracts text, optionally centering the match and including line numbers."""
         blocks = []
-        
+
         # Identify all match objects to center context reliably
         matches = list(pattern.finditer(text))
         if not matches:
             return []
-            
+
         lines = text.splitlines()
-        
+
         # Precompute line offsets for fast binary search of line numbers
         line_offsets = []
         current_offset = 0
         for line in lines:
             line_offsets.append(current_offset)
             current_offset += len(line) + 1  # +1 for newline character
-            
+
         def get_line_number(index: int) -> int:
             return bisect.bisect_right(line_offsets, index)
 
@@ -148,13 +148,13 @@ class FileSearchEngine:
                 if line_idx not in seen_lines:
                     seen_lines.add(line_idx)
                     line_text = lines[line_idx].strip()
-                    
+
                     line_match = pattern.search(line_text)
                     if line_match and len(line_text) > char_limit:
                         line_text = self._center_truncate(line_text, line_match.start(), line_match.end(), char_limit)
                     elif len(line_text) > char_limit:
                         line_text = self.truncate_to_words(line_text, char_limit)
-                        
+
                     if include_line_numbers:
                         blocks.append(f"Line {line_idx + 1}: {line_text}")
                     else:
@@ -170,15 +170,15 @@ class FileSearchEngine:
                 center_line_idx = get_line_number(m.start()) - 1
                 start_idx = max(0, center_line_idx - context_padding)
                 end_idx = min(len(lines), center_line_idx + context_padding + 1)
-                
+
                 block_key = (start_idx, end_idx)
                 if block_key in seen_blocks:
                     continue
                 seen_blocks.add(block_key)
-                
+
                 raw_lines = lines[start_idx:end_idx]
                 raw_chunk = "\n".join(raw_lines)
-                
+
                 # If chunk exceeds limits, fallback to truncated range
                 if len(raw_chunk) > char_limit:
                     chunk_match = pattern.search(raw_chunk)
@@ -186,7 +186,7 @@ class FileSearchEngine:
                         context_chunk = self._center_truncate(raw_chunk, chunk_match.start(), chunk_match.end(), char_limit)
                     else:
                         context_chunk = self.truncate_to_words(raw_chunk, char_limit)
-                        
+
                     if include_line_numbers:
                         context_chunk = f"[Lines {start_idx + 1}-{end_idx}]\n{context_chunk}"
                 else:
@@ -196,17 +196,17 @@ class FileSearchEngine:
                         context_chunk = "\n".join(formatted_lines)
                     else:
                         context_chunk = raw_chunk
-                        
+
                 blocks.append(context_chunk)
         else:
             # Prose mode mapping (extracts sentences rather than literal breaks)
             sentence_spans = []
             for match in re.finditer(r'[^.!?]+[.!?]*', text):
                 sentence_spans.append(match.span())
-                
+
             if not sentence_spans:
                 sentence_spans = [(0, len(text))]
-                
+
             seen_blocks = set()
             for m in matches:
                 sent_idx = -1
@@ -216,32 +216,32 @@ class FileSearchEngine:
                         break
                 if sent_idx == -1:
                     sent_idx = max(0, len(sentence_spans) - 1)
-                    
+
                 start_idx = max(0, sent_idx - context_padding)
                 end_idx = min(len(sentence_spans), sent_idx + context_padding + 1)
-                
+
                 block_key = (start_idx, end_idx)
                 if block_key in seen_blocks:
                     continue
                 seen_blocks.add(block_key)
-                
+
                 start_char = sentence_spans[start_idx][0]
                 end_char = sentence_spans[end_idx - 1][1]
                 context_chunk = text[start_char:end_char].strip()
-                
+
                 if len(context_chunk) > char_limit:
                     chunk_match = pattern.search(context_chunk)
                     if chunk_match:
                         context_chunk = self._center_truncate(context_chunk, chunk_match.start(), chunk_match.end(), char_limit)
                     else:
                         context_chunk = self.truncate_to_words(context_chunk, char_limit)
-                        
+
                 if include_line_numbers:
                     start_line = get_line_number(start_char)
                     end_line = get_line_number(end_char)
                     prefix = f"[Line {start_line}] " if start_line == end_line else f"[Lines {start_line}-{end_line}]\n"
                     context_chunk = prefix + context_chunk
-                    
+
                 blocks.append(context_chunk)
 
         return blocks
@@ -341,7 +341,7 @@ class FileSearchEngine:
 
                 if pattern.search(text):
                     contexts = self._extract_results(
-                        text, pattern, char_limit, show_context, 
+                        text, pattern, char_limit, show_context,
                         context_padding, include_line_numbers
                     )
                     if contexts:
@@ -431,7 +431,7 @@ class FileSearchEngine:
 
                 # Execute Replacement
                 new_text, sub_count = pattern.subn(repl_arg, text)
-                
+
                 if sub_count > 0:
                     path_obj.write_text(new_text, encoding=encoding_used)
                     results_dict[str(path_obj)] = sub_count

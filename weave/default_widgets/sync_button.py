@@ -23,9 +23,9 @@ _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 class SyncButton(QPushButton):
     """
     A QPushButton that mirrors its label, tooltip, icon, and enabled state.
-    
+
     Features:
-    - Semantic Mapping: Automatically assigns icons and specific colors (Green/Red) 
+    - Semantic Mapping: Automatically assigns icons and specific colors (Green/Red)
       based on the label text.
     - Theme Awareness: Neutral actions follow the StyleManager's label_color.
     - Mirroring: Implements MirrorContract for two-way state synchronization.
@@ -101,11 +101,11 @@ class SyncButton(QPushButton):
     icon_changed    = Signal()
     enabled_changed = Signal(bool)
 
-    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button", 
-                 initial_icon: Optional[str] = None, show_label: bool = True, 
+    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button",
+                 initial_icon: Optional[str] = None, show_label: bool = True,
                  show_icon: bool = True, icon_size: int = 16) -> None:
         super().__init__(parent)
-        
+
         self._show_label = show_label
         self._show_icon = show_icon
         self._label_text = initial_text
@@ -119,12 +119,12 @@ class SyncButton(QPushButton):
         self._icons = None
         try:
             self._icons = WidgetIconProvider(
-                directory=_ICON_DIR, 
+                directory=_ICON_DIR,
                 category=StyleCategory.NODE,
-                color_field="body_text_color", 
+                color_field="body_text_color",
                 default_size=self._icon_size
             )
-        except FileNotFoundError: 
+        except FileNotFoundError:
             pass
 
         # If an icon isn't explicitly provided, check if the text matches a semantic action
@@ -156,7 +156,7 @@ class SyncButton(QPushButton):
         if self._label_text != new:
             self._label_text = new
             self.setText(new if self._show_label else "")
-            
+
             # Auto-update icon and color if label is in semantic map
             if new in self.SEMANTIC_MAP:
                 icon_name, _ = self.SEMANTIC_MAP[new]
@@ -165,7 +165,7 @@ class SyncButton(QPushButton):
                 self._apply_icon() # Refresh current icon tinting logic based on new text
             self.label_changed.emit(new)
 
-    def label(self) -> str: 
+    def label(self) -> str:
         return self._label_text
 
     def set_tooltip(self, text: Any) -> None:
@@ -176,36 +176,36 @@ class SyncButton(QPushButton):
 
     def set_icon_name(self, name: Optional[str]) -> None:
         normalised = name or None
-        if normalised == self._icon_name: 
+        if normalised == self._icon_name:
             return
         self._icon_name = normalised
         self._apply_icon()
 
-    def icon_name(self) -> Optional[str]: 
+    def icon_name(self) -> Optional[str]:
         return self._icon_name
 
     def on_style_changed(self, category, _changes) -> None:
-        if category == StyleCategory.NODE: 
+        if category == StyleCategory.NODE:
             self._refresh_style()
 
     def _refresh_style(self) -> None:
         s = self._sm.get_all(StyleCategory.NODE)
-        if not s: 
+        if not s:
             return
-        
+
         # Pull default icon name from schema if none currently set
         if self._icon_name is None:
             schema_default = s.get("icon_name") or None
-            if schema_default: 
+            if schema_default:
                 self._icon_name = schema_default
 
         if self._icons is not None:
             self._icons.set_default_size(int(s.get("icon_size", self._icon_size)))
-        
+
         self._apply_icon()
 
     def _apply_icon(self) -> None:
-        if self._icons is None or not self._icon_name or not self._show_icon: 
+        if self._icons is None or not self._icon_name or not self._show_icon:
             self.setIcon(QIcon())
             self.icon_changed.emit()
             return
@@ -213,7 +213,7 @@ class SyncButton(QPushButton):
         # Determine if we should use an explicit semantic color or theme color
         explicit_color = None
         current_text = self._label_text
-        
+
         if current_text in self.SEMANTIC_MAP:
             mapped_icon, mapped_color = self.SEMANTIC_MAP[current_text]
             # Only apply the semantic color (Red/Green) if the icon name matches the text's intent
@@ -226,15 +226,15 @@ class SyncButton(QPushButton):
         self.icon_changed.emit()
 
     def cleanup(self) -> None:
-        try: 
+        try:
             self._sm.unregister(self)
-        except Exception: 
+        except Exception:
             pass
 
     # ── Single Source of Truth Contract ──
     __mirror__ = MirrorContract(
         clone              = lambda src, _b: type(src)(
-            initial_text=src.label(), 
+            initial_text=src.label(),
             initial_icon=src.icon_name(),
             show_label=src._show_label,
             show_icon=src._show_icon
@@ -244,7 +244,7 @@ class SyncButton(QPushButton):
         value_signal       = "label_changed",
         action_signal      = "clicked",
         display_properties = (
-            ("toolTip", "tooltip_changed"), 
+            ("toolTip", "tooltip_changed"),
             ("icon", "icon_changed"),
             ("enabled", "enabled_changed")
         ),

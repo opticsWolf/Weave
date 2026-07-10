@@ -88,7 +88,7 @@ class NumpyComplexCombinerNode(ThreadedNode):
         self._widget_core.set_node(self)
 
         # ── 3. Widgets & Registration per V6 §3 & §5 ────────────────────
-        
+
         # Mismatch behaviour (INTERNAL)
         self._combo_mismatch = QComboBox()
         for label, value in _MISMATCH_OPTIONS:
@@ -133,16 +133,16 @@ class NumpyComplexCombinerNode(ThreadedNode):
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
-            "status", self._label_status, 
-            role=PortRole.DISPLAY, datatype="string", default="Idle", 
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="Idle",
             add_to_layout=False
         )
 
         # ── 4. Mount & Patch per V6 §3 ──────────────────────────────────
         self.set_content_widget(self._widget_core)
-        
+
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
@@ -247,7 +247,7 @@ class NumpyComplexCombinerNode(ThreadedNode):
                 re_arr, im_arr = self._align_length(re_arr, im_arr, mode)
 
             result = (re_arr + 1j * im_arr).astype(np.complex128)
-            
+
             if self.is_compute_cancelled():
                 return {"array": _EMPTY}
 
@@ -262,7 +262,7 @@ class NumpyComplexCombinerNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main-thread completion hook per V6 §6 & §8."""
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("array")
         if result is not None:
             self.array_changed.emit(result)

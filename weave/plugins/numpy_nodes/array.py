@@ -135,7 +135,7 @@ class NumpyArrayNode(ThreadedNode):
         self._spin_fill_val.setDecimals(6)
         self._spin_fill_val.setMinimumWidth(100)
         form.addRow(self._label_fill_val, self._spin_fill_val)
-        
+
         self._widget_core.register_widget(
             "label_fill_val", self._label_fill_val,
             role=PortRole.DISPLAY, datatype="str", add_to_layout=False
@@ -170,11 +170,11 @@ class NumpyArrayNode(ThreadedNode):
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
-        
+
         # Add them to the layout; they will be pushed down as we add rows above them
         form.addRow(self._footer_sep)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",
@@ -228,7 +228,7 @@ class NumpyArrayNode(ThreadedNode):
         spin.setRange(1, 9_999)
         spin.setValue(self._DEFAULT_DIM_SIZE)
         spin.setMinimumWidth(80)
-        
+
         # Insert BEFORE the footer (the footer consists of the last 2 rows: sep + status)
         # FormLayout.rowCount() - 2 gives us the index where the footer starts.
         insertion_idx = form.rowCount() - 2

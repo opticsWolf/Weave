@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -97,7 +97,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # 1. Configuration & State Setup
         self._config = StyleManager.instance().get_all(StyleCategory.NODE)
         self._port_config = StyleManager.instance().get_all(StyleCategory.PORT)
-        
+
         if config:
             self.set_config(strict=False, **config)
 
@@ -177,7 +177,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
 
         # Proxy cache flush guard (prevents double-execution during restore/duplicate)
         self._proxy_flush_done = False
-        
+
         # Deferred refinement
         QTimer.singleShot(25, self._sync_to_widget_size)
 
@@ -283,7 +283,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
     def get_state(self) -> Dict[str, Any]:
         """
         Serializes GUI-only state, now including the persistent UUID.
-        
+
         Returns:
             dict: State dictionary with node configuration and identity
         """
@@ -338,7 +338,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
     def restore_state(self, state: Dict[str, Any]) -> None:
         """
         Restores GUI-only state from a dictionary including persistent UUID.
-        
+
         Args:
             state (dict): State dictionary containing node configuration
         """
@@ -694,8 +694,8 @@ if __name__ == "__main__":
     scene = QGraphicsScene()
     scene.setSceneRect(0, 0, 800, 600)
     scene.setBackgroundBrush(QColor(30, 30, 30))
-    setattr(scene, "grid_spacing", 20)
-    setattr(scene, "snapping_enabled", True)
+    scene.grid_spacing = 20
+    scene.snapping_enabled = True
 
     view.setScene(scene)
     view.setRenderHint(QPainter.RenderHint.Antialiasing)

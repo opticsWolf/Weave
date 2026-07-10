@@ -139,7 +139,7 @@ class MarkdownWidget(CompositeValueWidget):
                 return "<p style='color:#888; font-style:italic;'>Click to edit Markdown...</p>"
             # Display mode gets neutral empty space for blank input
             return ""
-        
+
         try:
             return self._converter.convert(raw_text)
         except Exception as e:

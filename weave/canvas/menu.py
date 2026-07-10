@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -63,11 +63,11 @@ log = get_logger("ContextMenu")
 class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     """
     Provides context menu functionality for the canvas.
-    
+
     Two modes:
     1. Node Actions: When clicking on a node (duplicate, delete, etc.)
     2. Node Registry: When clicking on background (spawn new nodes)
-    
+
     All canvas commands are provided by :class:`CanvasCommandsMixin`.
     File operations (Save, Save As, Load) are backed by
     :class:`GraphSerializer` via the mixin.
@@ -76,16 +76,16 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     colour) is provided by :class:`SubmenuBuildersMixin`.  See its
     docstring for the host-class contract.
     """
-    
+
     def __init__(self, canvas: 'Canvas'):
         """
         Initialize the context menu provider.
-        
+
         Args:
             canvas: The Canvas instance this provider serves.
         """
         self._init_commands(canvas)
-    
+
     # ==========================================================================
     # ROUTING
     # ==========================================================================
@@ -93,11 +93,11 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     def create_menu(self, scene_pos: QPointF, target_item: Optional[QGraphicsItem] = None) -> Optional[QMenu]:
         """
         Creates and returns the appropriate context menu.
-        
+
         Args:
             scene_pos: The position in scene coordinates where the menu was requested.
             target_item: The item that was clicked, or None if background was clicked.
-            
+
         Returns:
             QMenu instance ready to be shown, or None if no menu should be shown.
         """
@@ -112,16 +112,16 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
 
         # 2. Get the view for proper menu parenting
         view = self._canvas.views()[0] if self._canvas.views() else None
-        
+
         # 3. Create standard menu with proper parent
         menu = QMenu(parent=view)
-        
+
         # Determine what kind of menu to build
         if target_item:
             self._build_node_actions(menu, target_item)
         else:
             self._build_registry_actions(menu, scene_pos)
-        
+
         return menu if menu.actions() else None
 
     def show_compatible_node_menu(
@@ -163,7 +163,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
 
         # 4. Show (blocks until dismissed)
         menu.exec(screen_pos)
-    
+
     # ==========================================================================
     # NODE ACTIONS  (right-click on a node)
     # ==========================================================================
@@ -171,7 +171,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     def _build_node_actions(self, menu: QMenu, target_item: QGraphicsItem) -> None:
         """
         Builds node-specific action menu with multi-selection awareness.
-        
+
         Args:
             menu: The QMenu to populate.
             target_item: The node/item that was clicked.
@@ -180,7 +180,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         root_node = target_item
         while root_node and root_node.parentItem():
             root_node = root_node.parentItem()
-        
+
         # Check if this is part of a multi-selection
         selected_items = self._canvas.selectedItems()
         selected_nodes = [
@@ -188,10 +188,10 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             if (item.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsMovable)
             and not (HAS_NODE_COMPONENTS and isinstance(item, (NodeTrace, DragTrace)))
         ]
-        
+
         is_multi_selection = root_node in selected_nodes and len(selected_nodes) > 1
         node_count = len(selected_nodes) if is_multi_selection else 1
-        
+
         # Action: Duplicate Node(s)
         dup_text = f"Duplicate {node_count} Nodes" if is_multi_selection else "Duplicate Node"
         duplicate_action = QAction(dup_text, menu)
@@ -199,7 +199,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         duplicate_action.triggered.connect(lambda: self.cmd_duplicate(target_item))
         if ic := _icon("duplicate"): duplicate_action.setIcon(ic)
         menu.addAction(duplicate_action)
-        
+
         # Action: Delete Node(s)
         del_text = f"Delete {node_count} Nodes" if is_multi_selection else "Delete Node"
         delete_action = QAction(del_text, menu)
@@ -207,7 +207,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         delete_action.triggered.connect(lambda: self.cmd_delete(target_item))
         if ic := _icon("square-minus"): delete_action.setIcon(ic)
         menu.addAction(delete_action)
-        
+
         menu.addSeparator()
 
         # Action: Undo
@@ -260,28 +260,28 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         clear_canvas_action.triggered.connect(self.cmd_clear_canvas)
         if ic := _icon("eraser"): clear_canvas_action.setIcon(ic)
         menu.addAction(clear_canvas_action)
-        
+
         menu.addSeparator()
-        
+
         # --- New Section: Header Color Sub-menu ---
         # Retrieve the palette list from StyleManager
         node_styles = StyleManager.instance().get_all(StyleCategory.NODE)
         palette = node_styles.get('header_color_palette', [])
-        
+
         if palette:
             # Determine which nodes are targets for color change
             targets = selected_nodes if is_multi_selection else [root_node]
-            
+
             color_menu = menu.addMenu("Set Header Color")
             if ic := _icon("palette"): color_menu.setIcon(ic)
             for i, color in enumerate(palette):
                 # Generate action with a color swatch icon
                 action = QAction(f"Color {i + 1}", color_menu)
-                
+
                 pix = QPixmap(16, 16)
                 pix.fill(color)
                 action.setIcon(QIcon(pix))
-                
+
                 # Use partial to pass the target nodes and palette INDEX.
                 # This ensures _header_color_index is stored on each node,
                 # which enables correct theme switching (colors map to the
@@ -291,16 +291,16 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                     partial(self._on_change_header_color_by_index, targets, i)
                 )
                 color_menu.addAction(action)
-            
+
             menu.addSeparator()
-        
+
         # Action: Select All
         select_all_action = QAction("Select All", menu)
         select_all_action.setShortcut("Ctrl+A")
         select_all_action.triggered.connect(self.cmd_select_all)
         if ic := _icon("click"): select_all_action.setIcon(ic)
         menu.addAction(select_all_action)
-        
+
         # Action: Bring to Front
         front_action = QAction("Bring to Front", menu)
         front_action.triggered.connect(lambda: self.cmd_bring_to_front(target_item))
@@ -311,7 +311,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
 
         # --- Styles submenu (Themes, Grid Style, Trace Style) ---
         self._build_styles_submenu(menu)
-    
+
     # ==========================================================================
     # REGISTRY ACTIONS  (right-click on background)
     # ==========================================================================
@@ -319,7 +319,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     def _build_registry_actions(self, menu: QMenu, scene_pos: QPointF) -> None:
         """
         Builds the node creation menu from the registry.
-        
+
         Args:
             menu: The QMenu to populate.
             scene_pos: Where the new node should be spawned.
@@ -335,19 +335,19 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             new_action.triggered.connect(self._on_new)
             if ic := _icon("file-new"): new_action.setIcon(ic)
             file_menu.addAction(new_action)
-            
+
             save_action = QAction("Save", file_menu)
             save_action.setShortcut("Ctrl+S")
             save_action.triggered.connect(self._on_save)
             if ic := _icon("file-save"): save_action.setIcon(ic)
             file_menu.addAction(save_action)
-            
+
             save_as_action = QAction("Save As...", file_menu)
             save_as_action.setShortcut("Ctrl+Shift+S")
             save_as_action.triggered.connect(self._on_save_as)
             if ic := _icon("file-save_as"): save_as_action.setIcon(ic)
             file_menu.addAction(save_as_action)
-            
+
             # Add recent files submenu
             if self._file_history:
                 recent_files_menu = file_menu.addMenu("Recent Files")
@@ -360,29 +360,29 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                         action.setShortcut(f"Alt+{i + 1}")
                     recent_files_menu.addAction(action)
                 file_menu.addSeparator()
-            
+
             load_action = QAction("Open...", file_menu)
             load_action.setShortcut("Ctrl+O")
             load_action.triggered.connect(self._on_load)
             if ic := _icon("open"): load_action.setIcon(ic)
             file_menu.addAction(load_action)
-            
+
             menu.addSeparator()
-        
+
         # Action: Select All (available even when clicking background)
         select_all_action = QAction("Select All", menu)
         select_all_action.setShortcut("Ctrl+A")
         select_all_action.triggered.connect(self._on_select_all)
         if ic := _icon("click"): select_all_action.setIcon(ic)
         menu.addAction(select_all_action)
-        
+
         # Action: Clear Canvas
         clear_canvas_action = QAction("Clear Canvas", menu)
         clear_canvas_action.setShortcut("Ctrl+Shift+C")
         clear_canvas_action.triggered.connect(self._on_clear_canvas_triggered)
         if ic := _icon("eraser"): clear_canvas_action.setIcon(ic)
         menu.addAction(clear_canvas_action)
-        
+
         menu.addSeparator()
 
         # Action: Undo
@@ -402,7 +402,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         menu.addAction(redo_action)
 
         menu.addSeparator()
-        
+
         # --- Panels submenu ---
         self._build_panels_submenu(menu)
 
@@ -413,7 +413,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             no_reg.setEnabled(False)
             menu.addAction(no_reg)
             return
-        
+
         # --- Styles submenu (Themes, Grid Style, Trace Style) ---
         self._build_styles_submenu(menu)
 
@@ -425,7 +425,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             browse_menu = menu.addMenu("Browse Nodes")
             if ic := _icon("list-tree"): browse_menu.setIcon(ic)
             self._populate_browse_menu(browse_menu, tree, scene_pos)
-        
+
         menu.addSeparator()
 
         # --- Search: injected as plain actions into the menu ---
@@ -438,7 +438,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             menu=menu,
             insert_before=None,
         )
-    
+
     # ==========================================================================
     # BROWSE-NODES TREE POPULATION
     # ==========================================================================
@@ -450,7 +450,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         for category, sub_dict in sorted(tree.items()):
             if not isinstance(sub_dict, dict) or not sub_dict:
                 continue
-            
+
             valid_sub_cats = {}
             for sub_cat, node_classes in sub_dict.items():
                 if not node_classes:
@@ -458,10 +458,10 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                 valid_nodes = [c for c in node_classes if c is not None]
                 if valid_nodes:
                     valid_sub_cats[sub_cat] = valid_nodes
-            
+
             if not valid_sub_cats:
                 continue
-            
+
             cat_menu = browse_menu.addMenu(str(category))
 
             # Category icon — scan every node in the category looking for one
@@ -495,7 +495,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                     )
                 if any(k is not None for k in valid_sub_cats.keys()):
                     cat_menu.addSeparator()
-            
+
             for sub_cat, valid_nodes in sorted(
                 ((k, v) for k, v in valid_sub_cats.items() if k is not None),
                 key=lambda x: str(x[0])
@@ -533,7 +533,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                     action.triggered.connect(
                         partial(self._canvas.spawn_node, node_cls, scene_pos)
                     )
-    
+
     def _get_node_display_name(self, node_cls) -> str:
         """
         Extracts a display name for a node class.

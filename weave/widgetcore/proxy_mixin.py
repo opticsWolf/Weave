@@ -273,7 +273,7 @@ class ProxyMixin:
                             router = getattr(scene, "interaction_router", None) if scene else None
                             if router:
                                 policy = router.registry.get_policy(type(obj))
-                    
+
                     if policy and policy.captures_keyboard:
                         return False
                 proxy = self._find_proxy()

@@ -1,5 +1,5 @@
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsItem, QWidget, QStyleOptionGraphicsItem, QToolTip
 )
 from PySide6.QtCore import (
-    Qt, QEvent, QObject, QRectF, QPointF, QTimer, 
+    Qt, QEvent, QObject, QRectF, QPointF, QTimer,
     QVariantAnimation, QEasingCurve, QAbstractAnimation
 )
 from PySide6.QtGui import (
@@ -60,18 +60,18 @@ class CanvasMinimap(QGraphicsView):
     """
     Optimized Minimap with 'Screen Space' rendering, Interactive UI controls,
     and Auto-Minimize functionality with QVariantAnimation.
-    
+
     Integrated with StyleManager for centralized styling.
     """
 
     def __init__(
-        self, 
-        target_view: QGraphicsView, 
-        parent: Optional[QWidget] = None, 
+        self,
+        target_view: QGraphicsView,
+        parent: Optional[QWidget] = None,
         config: Optional[Dict[str, Any]] = None
     ):
         super().__init__(parent)
-        
+
         self._target_view = target_view
         self._target_scene = target_view.scene()
         self.setScene(self._target_scene)
@@ -97,13 +97,13 @@ class CanvasMinimap(QGraphicsView):
         self._is_panning_view = False
         self._is_dragging_widget = False
         self._drag_start_pos = QPointF()
-        
+
         # Auto-Hide State — restore persisted minimized state.
         # If it was minimized, auto-hide must also be enabled, otherwise
         # the expand/minimize hover cycle won't function correctly.
         self._is_minimized = self._style_manager.get_minimap_minimized()
         self._auto_hide_enabled = self._is_minimized
-        
+
         # UI State
         self._hovered_button: MinimapButton = MinimapButton.NONE
 
@@ -122,20 +122,20 @@ class CanvasMinimap(QGraphicsView):
         self._anim.valueChanged.connect(self._on_anim_value_changed)
         self._anim.finished.connect(self._on_anim_finished)
         # Store animation direction to handle state changes at end
-        self._anim_target_is_minimized = False 
+        self._anim_target_is_minimized = False
 
         self._setup_properties()
         self._setup_connections()
-        
+
         # ==========================================================
         # AUTO-RESIZE LOGIC
         # ==========================================================
         if self.parentWidget():
             self.parentWidget().installEventFilter(self)
-        
+
         # Initial position update
         self.update_position()
-        
+
         # Register for style change notifications
         # GAP 1 FIX: Using weakref registration via StyleManager.register() to prevent memory leaks.
         # Do NOT use self._style_manager.style_changed.connect(...) directly.
@@ -144,7 +144,7 @@ class CanvasMinimap(QGraphicsView):
     def _get_minimap_config(self) -> Dict[str, Any]:
         """
         Get the current minimap configuration from StyleManager.
-        
+
         Returns:
             A dictionary of minimap styling parameters.
         """
@@ -153,7 +153,7 @@ class CanvasMinimap(QGraphicsView):
     def on_style_changed(self, category: StyleCategory, changes: Dict[str, Any]) -> None:
         """
         Callback method called when StyleManager notifies about style changes.
-        
+
         Args:
             category: The style category that changed (should be StyleCategory.MINIMAP)
             changes: Dictionary of changed keys and their new values
@@ -161,19 +161,19 @@ class CanvasMinimap(QGraphicsView):
         if category == StyleCategory.MINIMAP:
             # Update internal config with new values
             self._config.update(changes)
-            
+
             # Check if geometry-related keys changed
             geom_keys = {'width', 'height', 'margin', 'minimized_size'}
             if geom_keys.intersection(changes.keys()):
                 self.update_position()
-            
+
             # Trigger repaint
             self.viewport().update()
 
     def set_config(self, **kwargs):
         """Update configuration with provided values."""
         should_update_geom = False
-        
+
         for key, value in kwargs.items():
             if key in self._config:
                 self._config[key] = value
@@ -184,14 +184,14 @@ class CanvasMinimap(QGraphicsView):
 
         if should_update_geom:
             self.update_position()
-        
+
         self.viewport().update()
 
     def _setup_properties(self) -> None:
         """Configure view properties."""
         self.setInteractive(False)
         self.setRenderHints(
-            QPainter.RenderHint.Antialiasing | 
+            QPainter.RenderHint.Antialiasing |
             QPainter.RenderHint.TextAntialiasing |
             QPainter.RenderHint.SmoothPixmapTransform
         )
@@ -241,9 +241,9 @@ class CanvasMinimap(QGraphicsView):
 
     def _calculate_geometry_rect(self, minimized: bool) -> QRectF:
         """Helper to calculate target geometry without applying it."""
-        if not self.parentWidget(): 
+        if not self.parentWidget():
             return QRectF(self.geometry())
-        
+
         m = self._config['margin']
         if minimized:
             w = self._config['minimized_size']
@@ -251,7 +251,7 @@ class CanvasMinimap(QGraphicsView):
         else:
             w = self._config['width']
             h = self._config['height']
-        
+
         p_rect = self.parentWidget().rect()
         x, y = self._get_coords_for_corner(self._current_corner, p_rect, w, h, m)
         return QRectF(x, y, w, h)
@@ -260,19 +260,19 @@ class CanvasMinimap(QGraphicsView):
         """Instant geometry update (no animation)."""
         rect = self._calculate_geometry_rect(self._is_minimized)
         self.setGeometry(rect.toRect())
-        
+
         if not self._is_minimized:
             self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
     def _get_coords_for_corner(self, corner: MinimapCorner, p_rect: QRectF, w, h, m) -> Tuple[int, int]:
         """Get coordinates for a specific corner."""
-        if corner == MinimapCorner.TOP_LEFT: 
+        if corner == MinimapCorner.TOP_LEFT:
             return (m, m)
-        elif corner == MinimapCorner.TOP_RIGHT: 
+        elif corner == MinimapCorner.TOP_RIGHT:
             return (int(p_rect.width() - w - m), m)
-        elif corner == MinimapCorner.BOTTOM_LEFT: 
+        elif corner == MinimapCorner.BOTTOM_LEFT:
             return (m, int(p_rect.height() - h - m))
-        elif corner == MinimapCorner.BOTTOM_RIGHT: 
+        elif corner == MinimapCorner.BOTTOM_RIGHT:
             return (int(p_rect.width() - w - m), int(p_rect.height() - h - m))
         return (0, 0)
 
@@ -307,7 +307,7 @@ class CanvasMinimap(QGraphicsView):
         self._anim.stop()
 
         # 1. VISUAL STATE: We must be 'Expanded' logically to draw map contents while growing
-        self._is_minimized = False 
+        self._is_minimized = False
         self._anim_target_is_minimized = False
 
         # 2. Setup Animation
@@ -326,8 +326,8 @@ class CanvasMinimap(QGraphicsView):
 
         self._timer_show.stop()
         self._anim.stop()
-        
-        # 1. We keep _is_minimized = False so it scales down visibly. 
+
+        # 1. We keep _is_minimized = False so it scales down visibly.
         # We only flip to True (Icon mode) when animation finishes.
         self._anim_target_is_minimized = True
 
@@ -371,18 +371,18 @@ class CanvasMinimap(QGraphicsView):
         icon_size = self._config['icon_size']
         padding = self._config['icon_padding']
         spacing = self._config['icon_spacing']
-        
+
         base_x = vp_rect.width() - padding
         base_y = padding
-        
+
         rects = {}
         # Order requested: Pin -> Snap -> Reset -> Fit (Left to Right)
         # We calculate from Right to Left for easier anchor to edge.
-        
+
         # 4. Fit (Rightmost)
         x_fit = base_x - icon_size
         rects[MinimapButton.FIT] = QRectF(x_fit, base_y, icon_size, icon_size)
-        
+
         # 3. Reset (Left of Fit)
         x_reset = x_fit - icon_size - spacing
         rects[MinimapButton.RESET] = QRectF(x_reset, base_y, icon_size, icon_size)
@@ -394,7 +394,7 @@ class CanvasMinimap(QGraphicsView):
         # 1. Pin (Left of Snap)
         x_pin = x_snap - icon_size - spacing
         rects[MinimapButton.PIN] = QRectF(x_pin, base_y, icon_size, icon_size)
-        
+
         return rects
 
     def _get_tooltip_text(self, btn_type: MinimapButton) -> str:
@@ -420,21 +420,21 @@ class CanvasMinimap(QGraphicsView):
         """Draw minimap background."""
         painter.save()
         painter.resetTransform()
-        
+
         vp_rect = self.viewport().rect()
         bw = self._config['border_width']
         radius = self._config['corner_radius']
         adj = bw / 2
-        
+
         bg_rect = QRectF(vp_rect).adjusted(adj, adj, -adj, -adj)
         path = QPainterPath()
         path.addRoundedRect(bg_rect, radius, radius)
-        
+
         painter.setBrush(self._config['bg_color'])
         pen = QPen(self._config['border_color'], bw)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        
+
         painter.drawPath(path)
         painter.restore()
 
@@ -455,13 +455,13 @@ class CanvasMinimap(QGraphicsView):
 
         for item in items:
             color = default_color
-            if hasattr(item, '_custom_header_bg'): 
+            if hasattr(item, '_custom_header_bg'):
                 color = item._custom_header_bg
-            elif hasattr(item, 'color'): 
+            elif hasattr(item, 'color'):
                 color = item.color
-            elif hasattr(item, 'brush'): 
+            elif hasattr(item, 'brush'):
                 color = item.brush().color()
-                
+
             painter.setBrush(QBrush(color))
             painter.drawRoundedRect(item.sceneBoundingRect(), visual_radius, visual_radius)
 
@@ -482,30 +482,30 @@ class CanvasMinimap(QGraphicsView):
         else:
             # DRAW LENS
             target_viewport = self._target_view.viewport().rect()
-            
+
             # Map the viewport to the scene polygon
             view_polygon = self._target_view.mapToScene(target_viewport)
-            
+
             # Convert polygon to bounding rect
             lens_rect = view_polygon.boundingRect()
 
             # --- DYNAMIC RADIUS CALCULATION ---
             minimap_scale = self.transform().m11()
             desired_px_radius = self._config.get('lens_corner_radius', 0.0)
-            
+
             if minimap_scale > 0.0001:
                 lens_radius_scene = desired_px_radius / minimap_scale
             else:
                 lens_radius_scene = 0.0
-            
+
             pen = QPen(self._config['lens_border_color'])
             pen.setWidthF(self._config['lens_border_width'])
             pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             pen.setCosmetic(True)
-            
+
             painter.setPen(pen)
             painter.setBrush(self._config['lens_fill_color'])
-            
+
             painter.drawRoundedRect(lens_rect, lens_radius_scene, lens_radius_scene)
 
             # DRAW UI
@@ -523,34 +523,34 @@ class CanvasMinimap(QGraphicsView):
         """Draw zoom percentage label."""
         zoom_val = int(self._target_view.transform().m11() * 100)
         text = f"{zoom_val}%"
-        
+
         font = QFont(self._config['font_family'], self._config['font_size'])
         font.setBold(True)
         painter.setFont(font)
         painter.setPen(self._config['text_color'])
-        
+
         vp_rect = self.viewport().rect()
         text_rect = painter.fontMetrics().boundingRect(text)
-        
+
         # Bottom-Right
         painter.drawText(
-            vp_rect.width() - text_rect.width() - 10, 
-            vp_rect.height() - 10, 
+            vp_rect.width() - text_rect.width() - 10,
+            vp_rect.height() - 10,
             text
         )
 
     def _draw_control_buttons(self, painter: QPainter):
         """Draw control buttons."""
         rects = self._get_ui_button_rects()
-        
+
         # Prepare standard UI pens
         pen_outline = QPen(self._config['border_color'], 1.0)
-        
+
         # Prepare "default" symbol pen (painters may override this, but good to have set)
         pen_symbol = QPen(self._config['text_color'], self._config['icon_symbol_width'])
         pen_symbol.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen_symbol.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        
+
         # Check global states once
         is_snapping = False
         if hasattr(self._target_scene, 'snapping_enabled'):
@@ -563,16 +563,16 @@ class CanvasMinimap(QGraphicsView):
                 painter.setBrush(self._config['icon_hover_color'])
             else:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-            
+
             painter.drawRoundedRect(rect, 4, 4)
 
             # 2. Prepare for Icon Paint
             painter.save()
-            
+
             # Set default drawing context for the icon
             painter.setPen(pen_symbol)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            
+
             # Determine state for the icon provider
             state = False
             if btn_type == MinimapButton.PIN:
@@ -594,14 +594,14 @@ class CanvasMinimap(QGraphicsView):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         """Handle mouse move."""
         if self._is_minimized:
-            return 
+            return
 
         pos = event.position()
         rects = self._get_ui_button_rects()
-        
+
         prev_hover = self._hovered_button
         self._hovered_button = MinimapButton.NONE
-        
+
         tooltip_shown = False
 
         for btn_type, rect in rects.items():
@@ -611,7 +611,7 @@ class CanvasMinimap(QGraphicsView):
                 QToolTip.showText(QCursor.pos(), self._get_tooltip_text(btn_type), self)
                 tooltip_shown = True
                 break
-        
+
         if not tooltip_shown:
             QToolTip.hideText()
 
@@ -643,13 +643,13 @@ class CanvasMinimap(QGraphicsView):
 
         pos = event.position()
         rects = self._get_ui_button_rects()
-        
+
         clicked_btn = MinimapButton.NONE
         for btn_type, rect in rects.items():
             if rect.contains(pos):
                 clicked_btn = btn_type
                 break
-        
+
         if clicked_btn != MinimapButton.NONE:
             if clicked_btn == MinimapButton.RESET:
                 self._action_reset_view()
@@ -659,7 +659,7 @@ class CanvasMinimap(QGraphicsView):
                 self._action_toggle_autohide()
             elif clicked_btn == MinimapButton.SNAP:
                 self._action_toggle_snapping()
-            
+
             # Immediately update tooltip text after action (e.g., Snap Enable -> Disable)
             if clicked_btn in [MinimapButton.PIN, MinimapButton.SNAP]:
                  QToolTip.showText(QCursor.pos(), self._get_tooltip_text(clicked_btn), self)
@@ -689,7 +689,7 @@ class CanvasMinimap(QGraphicsView):
                 self._is_dragging_widget = False
                 self._remove_snap_overlay()
                 self._snap_to_nearest_corner()
-                
+
             self._is_panning_view = False
         super().mouseReleaseEvent(event)
 
@@ -701,7 +701,7 @@ class CanvasMinimap(QGraphicsView):
         """Toggles the auto-hide feature."""
         self._auto_hide_enabled = not self._auto_hide_enabled
         self.viewport().update()
-        
+
         if self._auto_hide_enabled and not self.underMouse():
             self._timer_hide.start(self._config.get('hover_leave_delay', 400))
 
@@ -746,11 +746,11 @@ class CanvasMinimap(QGraphicsView):
 
     def _snap_to_nearest_corner(self):
         """Snap to nearest corner after dragging."""
-        if not self.parentWidget(): 
+        if not self.parentWidget():
             return
         parent_rect = self.parentWidget().rect()
         current_pos = self.pos()
-        
+
         # Always calculate snap based on MAXIMIZED size
         w = self._config['width']
         h = self._config['height']
@@ -762,7 +762,7 @@ class CanvasMinimap(QGraphicsView):
             (MinimapCorner.BOTTOM_LEFT, self._get_coords_for_corner(MinimapCorner.BOTTOM_LEFT, parent_rect, w, h, m)),
             (MinimapCorner.BOTTOM_RIGHT, self._get_coords_for_corner(MinimapCorner.BOTTOM_RIGHT, parent_rect, w, h, m)),
         ]
-        
+
         best_corner = min(corners, key=lambda x: (current_pos.x()-x[1][0])**2 + (current_pos.y()-x[1][1])**2)[0]
         self._current_corner = best_corner
         self._style_manager.set_minimap_corner(best_corner.name)
@@ -775,12 +775,12 @@ class CanvasMinimap(QGraphicsView):
 
     def _create_snap_overlay(self):
         """Create snap overlay for drag feedback."""
-        if not self.parentWidget(): 
+        if not self.parentWidget():
             return
         self._overlay = SnapOverlay(self.parentWidget(), self._style_manager)
         self._overlay.resize(self.parentWidget().size())
         self._overlay.show()
-        self.raise_() 
+        self.raise_()
 
     def _remove_snap_overlay(self):
         """Remove snap overlay."""
@@ -799,7 +799,7 @@ class CanvasMinimap(QGraphicsView):
 
 class SnapOverlay(QWidget):
     """Visual overlay showing snap positions during minimap drag."""
-    
+
     def __init__(self, parent, style_manager: StyleManager):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -811,13 +811,13 @@ class SnapOverlay(QWidget):
         """Paint snap overlay."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
+
         c = self._config.get('snap_color', QColor(128, 128, 128, 128))
         width_pen = self._config.get('snap_width', 1.5)
 
         pen = QPen(c)
         pen.setWidthF(width_pen)
-        pen.setStyle(Qt.PenStyle.DashLine) 
+        pen.setStyle(Qt.PenStyle.DashLine)
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
 

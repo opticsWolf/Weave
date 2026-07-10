@@ -208,7 +208,7 @@ class ListToArrayNode(ThreadedNode):
         ]
         for label, val in dtypes:
             self._combo_dtype.addItem(label, userData=val)
-        
+
         form.addRow("Dtype:", self._combo_dtype)
         self._widget_core.register_widget(
             "dtype", self._combo_dtype,
@@ -217,7 +217,7 @@ class ListToArrayNode(ThreadedNode):
         )
 
         form.addRow(SeparatorLine())
-        
+
         self._label_status = QLabel("Idle")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
@@ -233,7 +233,7 @@ class ListToArrayNode(ThreadedNode):
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
-        
+
         # 5. Wiring
         self.status_updated.connect(self._on_status_updated)
 
@@ -267,7 +267,7 @@ class ListToArrayNode(ThreadedNode):
 
             # Normalization
             arr, messages = ListNormalizer.convert(raw, dtype_override)
-            
+
             if arr is not None:
                 self.status_updated.emit(f"Shape: {arr.shape}\nDtype: {arr.dtype}")
                 return {"array": arr}

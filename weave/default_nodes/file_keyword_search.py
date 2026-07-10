@@ -153,11 +153,11 @@ class FileKeywordSearchNode(ThreadedManualNode):
             progress_val (float): A normalized value (0.0 to 1.0) indicating progress.
         """
         self._widget_core.push_display("status", msg)
-        
+
         # Clamp between 0.0 and 1.0, then scale to 1000 for the QProgressBar
         clamped_val = min(max(progress_val, 0.0), 1.0)
         scaled_int_val = int(clamped_val * 1000)
-        
+
         # Update via WidgetCore or bypass directly to widget if bypass preferred
         self._progress_bar.setValue(scaled_int_val)
 
@@ -202,7 +202,7 @@ class FileKeywordSearchNode(ThreadedManualNode):
             return {"results": {}}
 
         results_dict: Dict[str, List[str]] = {}
-        
+
         self.search_progress.emit("Calculating workload...", 0.0)
 
         # 1. PRE-PASS: Calculate Total Bytes (Fast Operation)
@@ -224,10 +224,10 @@ class FileKeywordSearchNode(ThreadedManualNode):
         # 2. SETUP FOR THREAD SAFE PROGRESS AND THROTTLING
         total_files = len(valid_paths)
         processed_bytes = 0
-        
+
         # Throttling config (0.05 seconds = 20 UI updates per second max)
         last_emit_time = time.monotonic()
-        update_interval = 0.05 
+        update_interval = 0.05
 
         self.search_progress.emit("Starting search...", 0.0)
 
@@ -270,7 +270,7 @@ class FileKeywordSearchNode(ThreadedManualNode):
             if current_time - last_emit_time >= update_interval or i == total_files - 1:
                 # Compute size-based progress
                 progress = processed_bytes / total_bytes
-                
+
                 self.search_progress.emit(f"Searching file {i+1}/{total_files}...", progress)
                 last_emit_time = current_time
 

@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 basic_nodes.py
 ------------------
-Primitive source and generator nodes. 
+Primitive source and generator nodes.
 Aligned with V6 declarative UI contracts and threaded execution,
 optimized for minimal UI footprint by removing status feedback.
 """

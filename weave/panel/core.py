@@ -102,10 +102,10 @@ class NodePanel(
     A plain ``QWidget`` that mirrors the widgets of a single node's
     ``WidgetCore`` into standard Qt widgets suitable for embedding in
     dock panels, sidebars, dialogs, or tab widgets.
-    
-    Both **inspector** (dynamic) and **mirror** (static) panels are fully 
+
+    Both **inspector** (dynamic) and **mirror** (static) panels are fully
     **bidirectional**.
-    
+
     Signals
     -------
     node_bound(object)
@@ -119,7 +119,7 @@ class NodePanel(
     dock_title_changed(str)
         Emitted when the dock title should update (static mode).
     """
-    
+
     node_bound = Signal(object)
     node_unbound = Signal()
     linked_node_lost = Signal()
@@ -128,13 +128,13 @@ class NodePanel(
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        
+
         # --- State Initialization (Required by Mixins) ---
         self._node: Optional["Node"] = None
         self._static: bool = False
         self._pinned: bool = False
         self._watching_lifetime: bool = False
-        
+
         # Mirror storage
         self._mirrors: dict[str, QWidget] = {}
         self._mirror_labels: dict[str, QLabel] = {}
@@ -209,7 +209,7 @@ class NodePanel(
         """
         Replace the body widget (and its layout) with a new instance
         of *layout_class* (QFormLayout or QGridLayout).
-        
+
         This is called by MirrorManagerMixin when the source node
         switches between form and grid layouts.
         """

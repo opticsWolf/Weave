@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: Apache-2.0
@@ -60,10 +60,10 @@ _DTYPES = ["Auto", "float64", "float32", "int64", "int32", "complex128", "bool"]
 @register_node
 class NumpyArithmeticNode(ThreadedNode):
     """
-    Binary arithmetic node for NumPy arrays. 
+    Binary arithmetic node for NumPy arrays.
     Threaded execution per V6 §1.
     """
-    
+
     # Signals
     result_changed = Signal(object)
     # Cross-thread signal for local UI updates from compute() per V6 §6
@@ -80,7 +80,7 @@ class NumpyArithmeticNode(ThreadedNode):
 
     def __init__(self, title: str = "Numpy Arithmetic", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         # 1. Add ports per V6 §2
         self.add_input("A", datatype="ndarray")
         # V6: BIDIRECTIONAL role natively handles graph-array-to-widget fallback.
@@ -138,7 +138,7 @@ class NumpyArithmeticNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="string", default="Idle",
@@ -147,7 +147,7 @@ class NumpyArithmeticNode(ThreadedNode):
 
         # 4. Mount per V6 §3
         self.set_content_widget(self._widget_core)
-        
+
         # 5. Patch render proxy & styles per V6 §3
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
@@ -156,8 +156,8 @@ class NumpyArithmeticNode(ThreadedNode):
 
         # V6 §6: Cross-thread wiring for UI updates
         self.status_updated.connect(self._on_status_updated)
-        
-        # V6 §4 & §7.2: Initial structural sync. 
+
+        # V6 §4 & §7.2: Initial structural sync.
         # Note: V6 mandates declarative visibility via bind_visibility() instead of on_ui_change overrides.
         # No dynamic visibility is required here, so we call super() to trigger initial graph dirty state.
         self.on_ui_change()
@@ -173,41 +173,41 @@ class NumpyArithmeticNode(ThreadedNode):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Strict I/O contract evaluation per V6 §6."""
         _EMPTY = np.array([], dtype=np.float64)
-        
+
         if self.is_compute_cancelled():
             return {"result": _EMPTY}
-        
+
         try:
             A_raw = inputs.get("A")
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
-            
+
             # Bidirectional merge: graph array wins, falls back to widget float
             B = np.asarray(inputs["B"])
-            
+
             op_name = inputs.get("op", list(_OPS.keys())[0])
             op_func = _OPS.get(op_name)
-            
+
             if not op_func:
                 raise ValueError(f"Unknown operation: {op_name}")
-            
+
             arr = op_func(A, B)
-            
+
             if self.is_compute_cancelled():
                 return {"result": _EMPTY}
-            
+
             out_dtype = inputs.get("dtype", "Auto")
             if out_dtype != "Auto":
                 arr = arr.astype(out_dtype, copy=False)
-            
+
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
-            
+
             # Emit status update from worker thread (Qt safely handles unconnected signals)
             self.status_updated.emit(f"shape: ({shape_str})\ndtype: {arr.dtype}")
-                
+
             return {"result": arr}
         except Exception as exc:
             self.status_updated.emit(f"error: {exc}")
@@ -216,7 +216,7 @@ class NumpyArithmeticNode(ThreadedNode):
     def on_evaluate_finished(self) -> None:
         """Main-thread completion hook per V6 §6 & §8."""
         super().on_evaluate_finished()  # MUST be first
-        
+
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)

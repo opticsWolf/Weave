@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -59,7 +59,7 @@ _DTYPE_OPTIONS: Tuple[Tuple[str, str], ...] = (
 @register_node
 class NumpyLinalgNode(ThreadedNode):
     """Linear algebra node for NumPy arrays. Threaded execution per V2 §1."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -114,7 +114,7 @@ class NumpyLinalgNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",
@@ -143,18 +143,18 @@ class NumpyLinalgNode(ThreadedNode):
         try:
             A_raw = inputs.get("A")
             B_raw = inputs.get("B")
-            
+
             if A_raw is None or B_raw is None:
                 self.status_updated.emit("Waiting for A and B")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
             B = np.asarray(B_raw)
 
             op_name = inputs.get("op", _OPS[0][0])
             # Find function by name in our tuple list
             op_func = next((func for name, func in _OPS if name == op_name), None)
-            
+
             if not op_func:
                 raise ValueError(f"Unknown operation: {op_name}")
 
@@ -171,7 +171,7 @@ class NumpyLinalgNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nDtype: {arr.dtype}")
-            
+
             return {"result": arr}
 
         except Exception as exc:
@@ -190,7 +190,7 @@ class NumpyLinalgNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main-thread completion hook per V2 §9.6."""
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)

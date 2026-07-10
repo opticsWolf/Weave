@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -39,13 +39,13 @@ from weave.default_widgets.separator_line import SeparatorLine
 # ══════════════════════════════════════════════════════════════════════════════
 
 _BIN_RULES = [
-    "auto", 
-    "fd (Freedman-Diaconis)", 
-    "doane", 
-    "scott", 
-    "stone", 
-    "rice", 
-    "sturges", 
+    "auto",
+    "fd (Freedman-Diaconis)",
+    "doane",
+    "scott",
+    "stone",
+    "rice",
+    "sturges",
     "sqrt"
 ]
 
@@ -55,7 +55,7 @@ class NumpyHistogramNode(ThreadedNode):
     Computes the histogram of a dataset with dynamic rule/count bindings.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object) # Emits dict: {"counts": ..., "bin_edges": ...}
     status_updated = Signal(str)
 
@@ -83,7 +83,7 @@ class NumpyHistogramNode(ThreadedNode):
         self._widget_core.set_node(self)
 
         # 3. Widgets & Registration per V6 §3 & §5
-        
+
         # Bin Mode (INTERNAL)
         self._combo_mode = QComboBox()
         self._combo_mode.addItems(["Auto Rule", "Fixed Count"])
@@ -212,11 +212,11 @@ class NumpyHistogramNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"counts": _EMPTY, "bin_edges": _EMPTY}
-            
+
             # Histograms require 1D arrays; strip NaNs
             A = np.asarray(A_raw).ravel()
             A = A[~np.isnan(A)]
-            
+
             if A.size == 0:
                 self.status_updated.emit("Empty or pure NaN array")
                 return {"counts": _EMPTY, "bin_edges": _EMPTY}
@@ -251,7 +251,7 @@ class NumpyHistogramNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main thread completion hook per V6 §8."""
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         counts = self._get_cached_value("counts")
         edges = self._get_cached_value("bin_edges")
         if counts is not None and edges is not None:
@@ -277,7 +277,7 @@ class NumpyUniqueNode(ThreadedNode):
     Finds unique elements, their counts, and inverse reconstruction indices.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -355,7 +355,7 @@ class NumpyUniqueNode(ThreadedNode):
         )
 
         self._current_ndim: int = 1
-        
+
         # Cross-thread wiring for V6 status updates
         self.status_updated.connect(self._on_status_updated)
         self.on_ui_change()
@@ -371,7 +371,7 @@ class NumpyUniqueNode(ThreadedNode):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Perform `np.unique` safely on background thread per V6 §6."""
         _EMPTY = np.array([], dtype=np.float64)
-        
+
         if self.is_compute_cancelled():
             return {"values": _EMPTY, "counts": _EMPTY, "inverse_indices": _EMPTY, "_sync_ndim": 1}
 
@@ -380,7 +380,7 @@ class NumpyUniqueNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"values": _EMPTY, "counts": _EMPTY, "inverse_indices": _EMPTY, "_sync_ndim": 1}
-            
+
             A = np.asarray(A_raw)
             actual_ndim = A.ndim
 
@@ -398,10 +398,10 @@ class NumpyUniqueNode(ThreadedNode):
                 return {"values": _EMPTY, "counts": _EMPTY, "inverse_indices": _EMPTY, "_sync_ndim": 1}
 
             self.status_updated.emit(f"Unique entries: {counts.size}")
-            
+
             return {
-                "values": unique_vals, 
-                "counts": counts, 
+                "values": unique_vals,
+                "counts": counts,
                 "inverse_indices": inv_idx,
                 "_sync_ndim": actual_ndim
             }
@@ -412,8 +412,8 @@ class NumpyUniqueNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main thread loop hook per V6 §8."""
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         # Sync dynamically scaled axis limits
         sync_ndim = self._get_cached_value("_sync_ndim")
         if sync_ndim is not None and sync_ndim != self._current_ndim:
@@ -424,7 +424,7 @@ class NumpyUniqueNode(ThreadedNode):
         v = self._get_cached_value("values")
         c = self._get_cached_value("counts")
         i = self._get_cached_value("inverse_indices")
-        
+
         if v is not None:
             self.result_changed.emit({"values": v, "counts": c, "inverse_indices": i})
 

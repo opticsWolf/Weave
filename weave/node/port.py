@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Node Port - Fixed version with complete overlay propagation and rendering.
 
-This file contains the fixed NodePort class that properly propagates state overlays 
+This file contains the fixed NodePort class that properly propagates state overlays
 to connected traces and renders them visually.
 """
 from typing import Optional, List, TYPE_CHECKING
@@ -29,21 +29,21 @@ if TYPE_CHECKING:
 class NodePort(UUIDMixin, QGraphicsItem):
     """
     Simplified node port with unified UUID support.
-    
-    This version properly propagates state overlays to connected traces and 
+
+    This version properly propagates state overlays to connected traces and
     renders them visually.
     """
 
     __slots__ = (
         '_uuid',                 # Memory slot for UUIDMixin
-        'node', 
-        'name', 
-        'is_output', 
+        'node',
+        'name',
+        'is_output',
         'color',
         'datatype',
         'port_type',
         'radius',
-        'connected_traces', 
+        'connected_traces',
         '_is_highlighted',
         '_brush_default',
         '_brush_highlight',
@@ -52,7 +52,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
         '_boundingRect',
         # Connection State Visuals
         '_temp_brush',
-        '_temp_opacity', 
+        '_temp_opacity',
         '_is_connection_active',
         '_temp_inner_brush',
         # Port Area Extensions
@@ -65,13 +65,13 @@ class NodePort(UUIDMixin, QGraphicsItem):
         '_auto_disable'          # When True, disables matching widget on connection
     )
 
-    def __init__(self, parent: 'Node', name: str, datatype: str, is_output: bool, 
+    def __init__(self, parent: 'Node', name: str, datatype: str, is_output: bool,
                  port_description: str = "", existing_uuid: Optional[str] = None):
         # Must call super().__init__ before any Python attribute assignments
         # to ensure the PySide6 C++ wrapper is fully instantiated first.
         super().__init__(parent)
         self._init_uuid(existing_uuid)
-        
+
         self.node = parent
         self.name = name
         self.datatype = datatype
@@ -83,52 +83,52 @@ class NodePort(UUIDMixin, QGraphicsItem):
         self.is_summary_port: bool = False
         self._is_highlighted = False
         self._auto_disable: bool = False
-        
+
         # 1. Type & Color Lookup (colour resolved from theme palette)
         self.port_type = PortRegistry.get(datatype)
         self.color = PortRegistry.resolve_color(self.port_type.color_index)
-        
+
         # Connection State (handled in state machine now)
         self._is_connection_active = False
         self._temp_brush: Optional[QBrush] = None
         self._temp_inner_brush: Optional[QBrush] = None
         self._temp_opacity: float = 1.0
-        
+
         # Cache the style manager instance FIRST (needed by _get_port_config)
         self._style_manager = StyleManager.instance()
-        
+
         # State overlay: a fully transparent QColor means "no overlay".
         # Always stored as QColor for reliable alpha() checks.
         self._state_overlay_color = QColor(0, 0, 0, 0)
-        
+
         # 2. Geometry Config - Get from StyleManager instead of node config
         self.cfg = self._get_port_config()
-        
+
         # Set radius from config (used by geometry calculations)
         # Uses 'radius' — the canonical name from PortStyleSchema
         self.radius = self.cfg.get('radius', 8)
-        
+
         # 3. Pre-calculate Brushes (Performance: Avoid creating QBrush in paint loop)
         self._brush_default = QBrush(self.color)
-        
+
         # Use helper function for highlight color
         hl_color = self._highlight_colors(self.color, self.cfg['highlight'], 20)
         self._brush_highlight = QBrush(hl_color)
-        
+
         # 4. Pre-calculate Paths
         self._cached_path = QPainterPath()
         self._inner_path = QPainterPath()
         self._boundingRect = QRectF()
         self._rebuild_paths()
-        
+
         # 5. Port Label (Create if port area is enabled)
         self._label: Optional[PortLabel] = None
         if self.cfg.get('enable_area', False):
             self._create_label()
-        
+
         # 6. Set Tooltip
         self._update_tooltip()
-        
+
         self.setAcceptHoverEvents(True)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges, True)
@@ -231,14 +231,14 @@ class NodePort(UUIDMixin, QGraphicsItem):
     def _create_label(self):
         """Creates and configures the port label."""
         cfg = self.cfg
-        
+
         type_display = getattr(self.port_type, 'name', self.datatype)
-        
+
         if self.port_description:
             label_text = f"{self.name} - {self.port_description}"
         else:
             label_text = f"{self.name} ({type_display})"
-        
+
         # Create label with configuration using PortStyleSchema key names
         self._label = PortLabel(self, label_text)
         self._label.set_config(
@@ -249,13 +249,13 @@ class NodePort(UUIDMixin, QGraphicsItem):
             color=cfg.get('label_color', QColor(200, 200, 200)),
             max_width=cfg.get('label_max_width', 120)
         )
-        
+
         self._position_label()
 
     def _rebuild_paths(self) -> None:
         r = self.radius
         inner_r = self.cfg.get('inner_radius', 4.0)
-        
+
         # Outer Path (Half-Circle)
         self._cached_path = QPainterPath()
         if not self.is_output:
@@ -265,11 +265,11 @@ class NodePort(UUIDMixin, QGraphicsItem):
             self._cached_path.arcMoveTo(-r, -r, 2*r, 2*r, 90)
             self._cached_path.arcTo(-r, -r, 2*r, 2*r, 90, 180)
         self._cached_path.closeSubpath()
-        
+
         # Inner Circle Path
         self._inner_path = QPainterPath()
         self._inner_path.addEllipse(QPointF(0, 0), inner_r, inner_r)
-        
+
         # Bounding Rect (Slightly larger to avoid clipping)
         margin = 2.0
         self._boundingRect = QRectF(-r - margin, -r -margin, 2*r + 2*margin, 2*r + 2*margin)
@@ -278,10 +278,10 @@ class NodePort(UUIDMixin, QGraphicsItem):
         """Positions the label relative to the port."""
         if not self._label:
             return
-        
+
         spacing = self.cfg.get('label_spacing', 8)
         r = self.radius
-        
+
         if self.is_output:
             # Output Port (Right Side of Node): Label is to the LEFT of the port
             label_w = self._label.get_width()
@@ -295,12 +295,12 @@ class NodePort(UUIDMixin, QGraphicsItem):
     def _update_tooltip(self):
         """Updates the tooltip based on current configuration."""
         type_display = getattr(self.port_type, 'name', self.datatype)
-        
+
         if self.port_description:
             tooltip = f"{type_display}\n{self.port_description}"
         else:
             tooltip = type_display
-        
+
         self.setToolTip(tooltip)
 
     def refresh_label_style(self) -> None:
@@ -313,7 +313,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
         if not self._label:
             return 0.0
         return self._label.get_width() + self.cfg.get('label_spacing', 8) + self.radius
-    
+
     def get_label_height(self) -> float:
         """Returns the height of the label."""
         if not self._label:
@@ -333,7 +333,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
             if self.is_output:
                 return getattr(self.node, '_summary_output', self)
             return getattr(self.node, '_summary_input', self)
-        
+
         return self
 
     # ==========================================================================
@@ -342,7 +342,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
 
     def add_trace(self, trace: 'NodeTrace') -> None:
         """
-        Registers a connection. 
+        Registers a connection.
         Enforces: Input ports can only have ONE connection.
         If _auto_disable is True on this input port, disables the matching
         widget in the owning node's WidgetCore.
@@ -353,27 +353,27 @@ class NodePort(UUIDMixin, QGraphicsItem):
                     # Remove old traces via scene removal
                     if hasattr(existing_trace, 'remove_from_scene'):
                         existing_trace.remove_from_scene()
-        
+
         if trace not in self.connected_traces:
             self.connected_traces.append(trace)
-    
+
         # ── Auto-disable: grey-out the matching widget on connection ──
         # ARCHITECTURAL FIX: Notify the mediator (Node)
         if hasattr(self.node, 'on_port_connection_changed'):
             self.node.on_port_connection_changed(self)
-    
+
         self.refresh_label_style()
         self.update()
-    
+
     def remove_trace(self, trace: 'NodeTrace') -> None:
         if trace in self.connected_traces:
             self.connected_traces.remove(trace)
-    
+
             # ── Auto-disable: re-enable widget when last connection removed ──
             # ARCHITECTURAL FIX: Notify the mediator (Node)
             if hasattr(self.node, 'on_port_connection_changed'):
                 self.node.on_port_connection_changed(self)
-    
+
             self.refresh_label_style()
             self.update()
 
@@ -388,8 +388,8 @@ class NodePort(UUIDMixin, QGraphicsItem):
         for edge in list(self.connected_traces):
             if hasattr(edge, 'remove_from_scene'):
                 edge.remove_from_scene()
-            elif hasattr(edge, 'setParentItem'): 
-                edge.setParentItem(None) 
+            elif hasattr(edge, 'setParentItem'):
+                edge.setParentItem(None)
 
     # Alias for backward compatibility
     def clear_connections(self) -> None:
@@ -402,15 +402,15 @@ class NodePort(UUIDMixin, QGraphicsItem):
 
     def set_connection_state(self, is_compatible: bool) -> None:
         self._is_connection_active = True
-        
+
         if is_compatible:
             sat_delta = self.cfg['compatible_saturation']
             val_delta = self.cfg['compatible_brightness']
             new_color = self._highlight_colors(self.color, val_delta, sat_delta)
-            
+
             self._temp_opacity = 1.0
             self._temp_brush = QBrush(new_color)
-            
+
             # Inner circle highlight logic
             if self.cfg['use_outline_color']:
                 # Derive base from the node body's outline color, shifted by outline_bright
@@ -426,7 +426,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
             self._temp_opacity = self.cfg['incompatible_opacity']
             sat_delta = self.cfg['incompatible_saturation']
             val_delta = self.cfg['incompatible_brightness']
-            
+
             new_color = self._highlight_colors(self.color, val_delta, sat_delta)
             self._temp_brush = QBrush(new_color)
 
@@ -469,12 +469,12 @@ class NodePort(UUIDMixin, QGraphicsItem):
     def set_highlight(self, active: bool) -> None:
         if self._is_highlighted != active:
             self._is_highlighted = active
-            self.update() 
+            self.update()
 
     # ==========================================================================
     # STATE MANAGEMENT
     # ==========================================================================
-    
+
     def get_state(self) -> dict:
         """
         Returns a dictionary representing the configuration of this port.
@@ -507,11 +507,11 @@ class NodePort(UUIDMixin, QGraphicsItem):
     def set_state_overlay(self, overlay_color):
         """
         Sets the state overlay color for this port and forwards it to connected traces.
-        
-        Only outgoing ports forward the overlay color to prevent redundant propagation 
-        through connections. This ensures efficient rendering while maintaining visual 
+
+        Only outgoing ports forward the overlay color to prevent redundant propagation
+        through connections. This ensures efficient rendering while maintaining visual
         consistency across the node graph.
-    
+
         Args:
             overlay_color: QColor or Qt.GlobalColor.transparent for blending effect
         """
@@ -520,7 +520,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
             self._state_overlay_color = QColor(overlay_color)
         else:
             self._state_overlay_color = QColor(0, 0, 0, 0)
-        
+
         # Only forward to connected traces if this is an outgoing port
         # This prevents redundant propagation through connections
         if self.is_output:
@@ -530,7 +530,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
                         trace.set_state_overlay(self._state_overlay_color)
                     except Exception:
                         pass
-        
+
         # Refresh trace colors to match the new port overlay color
         for trace in self.connected_traces:
             if hasattr(trace, 'refresh_style'):
@@ -538,10 +538,10 @@ class NodePort(UUIDMixin, QGraphicsItem):
                     trace.refresh_style()
                 except Exception:
                     pass
-        
+
         self.update()
 
-    
+
     def _blend_color_with_overlay(self, base_color: QColor, overlay_color) -> QColor:
         """
         Alpha-composite *overlay_color* over *base_color*.
@@ -568,7 +568,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
         b = int(base_color.blue()  * inv + overlay_color.blue()  * factor)
 
         return QColor(r, g, b, base_color.alpha())
-    
+
     def _has_real_connections(self) -> bool:
         """Check whether the real ports this summary port represents have traces."""
         real_ports = getattr(self.node, 'outputs' if self.is_output else 'inputs', [])
@@ -580,7 +580,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget=None) -> None:
         """
         Renders the port with complete state overlay support.
-        
+
         Draws both the main visual representation and an optional overlay layer
         when a state color is applied.
         """
@@ -589,7 +589,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
             painter.setOpacity(self._temp_opacity)
         else:
             painter.setOpacity(1.0)
-    
+
         # Determine brush based on state and connection status
         if self._is_highlighted:
             own_brush = self._brush_highlight
@@ -597,16 +597,16 @@ class NodePort(UUIDMixin, QGraphicsItem):
             own_brush = self._temp_brush
         else:
             own_brush = self._brush_default
-    
+
         # === OVERLAY BLENDING ===
         # If we have a state overlay color, blend it with the brush color
         if self._state_overlay_color.alpha() > 0:
             base_color = own_brush.color()
             blended_color = self._blend_color_with_overlay(base_color, self._state_overlay_color)
             own_brush = QBrush(blended_color)
-    
+
         painter.setPen(Qt.PenStyle.NoPen)
-    
+
         # Draw outer shape based on connection state
         if not self.connected_traces:
             # Check if this is a summary (dummy) port on a minimised node
@@ -619,52 +619,52 @@ class NodePort(UUIDMixin, QGraphicsItem):
                 # Not connected -> Draw Standard Half-Circle
                 painter.setBrush(own_brush)
                 painter.drawPath(self._cached_path)
-                
+
         else:
             draw_full_circle = False
-            
+
             if self.is_output:
                 draw_full_circle = True
             else:
                 other_trace = self.connected_traces[0]
                 other_port = getattr(other_trace, 'source', None)
-    
+
                 if other_port and other_port.datatype == self.datatype:
                     draw_full_circle = True
                 else:
                     # Split circle logic - drawing both halves with different colors
                     painter.setBrush(own_brush)
                     painter.drawPath(self._cached_path)
-                    
+
                     complementary = QPainterPath()
                     r = self.radius
-                    
-                    if not self.is_output: 
+
+                    if not self.is_output:
                         complementary.arcMoveTo(-r, -r, 2*r, 2*r, 90)
                         complementary.arcTo(-r, -r, 2*r, 2*r, 90, 180)
                     else:
                         complementary.arcMoveTo(-r, -r, 2*r, 2*r, 270)
                         complementary.arcTo(-r, -r, 2*r, 2*r, 270, 180)
-                    
+
                     complementary.closeSubpath()
-                    
+
                     if other_port:
                         other_col = other_port.color
                         if self._is_highlighted:
                             other_col = self._highlight_colors(other_col, self.cfg['highlight'], 20)
-                        
+
                         # Also blend overlay with the complementary color
                         if self._state_overlay_color.alpha() > 0:
                             other_col = self._blend_color_with_overlay(other_col, self._state_overlay_color)
-                        
+
                         painter.setBrush(QBrush(other_col))
-                    
+
                     painter.drawPath(complementary)
-    
+
             if draw_full_circle:
                 painter.setBrush(own_brush)
                 painter.drawEllipse(QPointF(0, 0), self.radius, self.radius)
-    
+
         # Draw inner circle
         if self._temp_inner_brush:
             inner_brush = self._temp_inner_brush
@@ -676,18 +676,18 @@ class NodePort(UUIDMixin, QGraphicsItem):
                 )
             else:
                 base_inner = self.cfg['inner_color']
-            
+
             if self.connected_traces or (self.is_summary_port and self._has_real_connections()):
                 final_inner = self._highlight_colors(base_inner, self.cfg['highlight'], 0)
             else:
                 final_inner = base_inner
-            
+
             # Blend overlay with inner circle color too
             if self._state_overlay_color.alpha() > 0:
                 final_inner = self._blend_color_with_overlay(final_inner, self._state_overlay_color)
-            
+
             inner_brush = QBrush(final_inner)
-        
+
         painter.setBrush(inner_brush)
         painter.drawPath(self._inner_path)
 
@@ -699,7 +699,7 @@ class PortLabel(QGraphicsItem):
         '_port', '_text', '_font', '_color', '_max_width',
         '_cached_rect', '_text_lines', '_line_height'
     )
-    
+
     def __init__(self, parent: 'NodePort', text: str):
         super().__init__(parent)
         self._port = parent
@@ -711,22 +711,22 @@ class PortLabel(QGraphicsItem):
         self._text_lines = []
         self._line_height = 0
         self._calculate_layout()
-    
-    def set_config(self, font_family: str, font_size: int, font_weight, 
+
+    def set_config(self, font_family: str, font_size: int, font_weight,
                    font_italic: bool, color: QColor, max_width: float):
         """Initial configuration setup."""
         self._max_width = max_width
         self.refresh_style()
         self._calculate_layout()
-    
+
     def refresh_style(self):
         """Updates font and color based on connection status.
-        
+
         All keys use the canonical names from PortStyleSchema in core_theme.py.
         """
         cfg = self._port.cfg
         is_conn = len(self._port.connected_traces) > 0
-        
+
         # 'label_color' — PortStyleSchema.label_color
         base_color = cfg['label_color']
         if is_conn:
@@ -735,13 +735,13 @@ class PortLabel(QGraphicsItem):
             self._color = self._port._highlight_colors(base_color, shift)
         else:
             self._color = base_color
-            
+
         # 'label_font_family', 'label_font_size' — PortStyleSchema fields
         self._font = QFont(
             cfg['label_font_family'],
             cfg['label_font_size']
         )
-        
+
         if is_conn:
             # 'label_connected_weight', 'label_connected_italic' — PortStyleSchema fields
             self._font.setWeight(cfg['label_connected_weight'])
@@ -750,18 +750,18 @@ class PortLabel(QGraphicsItem):
             # 'label_font_weight', 'label_font_italic' — PortStyleSchema fields
             self._font.setWeight(cfg['label_font_weight'])
             self._font.setItalic(cfg['label_font_italic'])
-            
+
         self.update()
 
     def _calculate_layout(self):
         """Calculates text wrapping and bounding rect."""
         fm = QFontMetrics(self._font)
         self._line_height = fm.height()
-        
+
         words = self._text.split()
         self._text_lines = []
         current_line = ""
-        
+
         for word in words:
             test_line = current_line + (" " if current_line else "") + word
             if fm.horizontalAdvance(test_line) <= self._max_width:
@@ -770,31 +770,31 @@ class PortLabel(QGraphicsItem):
                 if current_line:
                     self._text_lines.append(current_line)
                 current_line = word
-        
+
         if current_line:
             self._text_lines.append(current_line)
-        
+
         if not self._text_lines:
             self._text_lines = [self._text]
-        
+
         actual_width = max(fm.horizontalAdvance(line) for line in self._text_lines) if self._text_lines else 0
         total_height = len(self._text_lines) * self._line_height
-        
+
         self._cached_rect = QRectF(0, -total_height / 2, actual_width, total_height)
-    
+
     def get_width(self) -> float:
         return self._cached_rect.width()
-    
+
     def get_height(self) -> float:
         return self._cached_rect.height()
-    
+
     def boundingRect(self) -> QRectF:
         return self._cached_rect
-    
+
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget=None):
         painter.setFont(self._font)
         painter.setPen(self._color)
-        
+
         y_offset = self._cached_rect.top()
         for i, line in enumerate(self._text_lines):
             painter.drawText(QPointF(0, y_offset + (i + 1) * self._line_height - 3), line)

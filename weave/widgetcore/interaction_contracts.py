@@ -115,8 +115,8 @@ class ItemViewContract(WidgetInteractionContract):
     def __init__(self):
         super().__init__(InteractionPolicy(
             native_buttons={
-                Qt.MouseButton.LeftButton, 
-                Qt.MouseButton.RightButton, 
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.RightButton,
                 Qt.MouseButton.MiddleButton
             },
             captures_keyboard=True,   # Editing cells, navigating rows
@@ -136,8 +136,8 @@ class PlotWidgetContract(WidgetInteractionContract):
     def __init__(self):
         super().__init__(InteractionPolicy(
             native_buttons={
-                Qt.MouseButton.LeftButton, 
-                Qt.MouseButton.MiddleButton, 
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.MiddleButton,
                 Qt.MouseButton.RightButton
             },
             modifier_map={
@@ -155,18 +155,18 @@ class PlotWidgetContract(WidgetInteractionContract):
 class ContractRegistry:
     """Global registry for widget interaction contracts."""
     _contracts: Dict[Type[QWidget], WidgetInteractionContract] = {}
-    
+
     @classmethod
     def register(cls, widget_type: Type[QWidget], contract: WidgetInteractionContract):
         contract.policy.widget_type = widget_type
         cls._contracts[widget_type] = contract
-    
+
     @classmethod
     def get_contract(cls, widget_type: Type[QWidget]) -> Optional[WidgetInteractionContract]:
         # Direct hit
         if widget_type in cls._contracts:
             return cls._contracts[widget_type]
-            
+
         # Walk inheritance tree (e.g., QCheckBox matches QAbstractButton)
         for registered_type, contract in cls._contracts.items():
             if issubclass(widget_type, registered_type):

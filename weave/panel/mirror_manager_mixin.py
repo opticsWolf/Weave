@@ -62,8 +62,8 @@ class MirrorManagerMixin:
     def _debounce_updates(self) -> None:
         """
         Suppress UI repaints until the end of the current event loop cycle.
-        
-        Prevents layout thrashing and visual flicker when multiple widgets 
+
+        Prevents layout thrashing and visual flicker when multiple widgets
         are registered, unregistered, or updated in rapid succession.
         """
         if not hasattr(self, "setUpdatesEnabled"):

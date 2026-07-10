@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -59,7 +59,7 @@ _ROLLING_OPS = [
 @register_node
 class NumpyMovingAverageNode(ThreadedNode):
     """Computes Simple and Exponential Moving Averages using sliding windows and SciPy IIR filters."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -134,8 +134,8 @@ class NumpyMovingAverageNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         form.addRow(self._label_status)
         self._widget_core.register_widget(
-            "status", self._label_status, 
-            role=PortRole.DISPLAY, datatype="str", default="Idle", 
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="str", default="Idle",
             add_to_layout=False
         )
 
@@ -161,7 +161,7 @@ class NumpyMovingAverageNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for input A")
                 return {"result": _EMPTY, "_sync_shape": ()}
-            
+
             A = np.asarray(A_raw)
             shape = A.shape
             actual_ndim = A.ndim
@@ -185,7 +185,7 @@ class NumpyMovingAverageNode(ThreadedNode):
                 alpha = 2.0 / (window + 1)
                 b, a = [alpha], [1.0, -(1.0 - alpha)]
                 arr = signal.lfilter(b, a, A_proc, axis=axis)
-                
+
                 if "Valid" in padding:
                     slices = [slice(None)] * arr.ndim
                     slices[axis] = slice(window - 1, None)
@@ -213,7 +213,7 @@ class NumpyMovingAverageNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Output: ({shape_str})\nDtype: {arr.dtype}")
-            
+
             return {"result": arr, "_sync_shape": shape}
 
         except Exception as exc:
@@ -229,14 +229,14 @@ class NumpyMovingAverageNode(ThreadedNode):
                 pass
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
             actual_ndim = len(self._current_shape)
             axis_val = self._widget_core.get_port_value("axis")
-            
+
             if axis_val == -1:
                 dim_size = np.prod(self._current_shape)
             else:
@@ -283,7 +283,7 @@ class NumpyMovingAverageNode(ThreadedNode):
 @register_node
 class NumpyRollingAggregationNode(ThreadedNode):
     """Applies a sliding window metric (Min, Max, Sum, etc.) across a dimension."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -355,8 +355,8 @@ class NumpyRollingAggregationNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         form.addRow(self._label_status)
         self._widget_core.register_widget(
-            "status", self._label_status, 
-            role=PortRole.DISPLAY, datatype="str", default="Idle", 
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="str", default="Idle",
             add_to_layout=False
         )
 
@@ -378,7 +378,7 @@ class NumpyRollingAggregationNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY, "_sync_shape": ()}
-            
+
             A = np.asarray(A_raw)
             shape = A.shape
             actual_ndim = A.ndim
@@ -397,7 +397,7 @@ class NumpyRollingAggregationNode(ThreadedNode):
             op = inputs.get("op", "Sum")
 
             swv = sliding_window_view(A_proc, window_shape=window, axis=axis)
-            
+
             if op == "Sum":                 arr = np.sum(swv, axis=-1)
             elif op == "Min":               arr = np.min(swv, axis=-1)
             elif op == "Max":               arr = np.max(swv, axis=-1)
@@ -419,7 +419,7 @@ class NumpyRollingAggregationNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Output: ({shape_str})\nMetric: {op}")
-            
+
             return {"result": arr, "_sync_shape": shape}
 
         except Exception as exc:
@@ -435,14 +435,14 @@ class NumpyRollingAggregationNode(ThreadedNode):
                 pass
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
             actual_ndim = len(self._current_shape)
             axis_val = self._widget_core.get_port_value("axis")
-            
+
             if axis_val == -1:
                 dim_size = np.prod(self._current_shape)
             else:

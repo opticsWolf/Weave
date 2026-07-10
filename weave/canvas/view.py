@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -20,7 +20,7 @@ from weave.themes.styles import get_style_manager, StyleCategory
 class CanvasView(QGraphicsView):
     """
     A highly optimized QGraphicsView for node editors.
-    
+
     Features:
     - Configurable Zoom Limits & Sensitivity via set_config().
     - Middle-click panning (native handling without synthetic events).
@@ -30,15 +30,15 @@ class CanvasView(QGraphicsView):
     """
 
     def __init__(
-        self, 
-        scene: QGraphicsScene, 
+        self,
+        scene: QGraphicsScene,
         parent=None
     ):
         super().__init__(scene, parent)
         self._style_manager = get_style_manager()
         self._style_manager.register(self, StyleCategory.CANVAS)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
+
         self._current_zoom = 1.0
         self._config: Dict[str, Any] = {}
         self._initial_theme_applied = False
@@ -48,7 +48,7 @@ class CanvasView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        
+
         self._apply_initial_styles()
         self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
 
@@ -118,16 +118,16 @@ class CanvasView(QGraphicsView):
         item = self.itemAt(event.position().toPoint())
         while item is not None:
             if isinstance(item, QGraphicsProxyWidget):
-                # Prevent QGraphicsView from scrolling its own scrollbars 
+                # Prevent QGraphicsView from scrolling its own scrollbars
                 # if the widget reaches its scroll limit and ignores the event.
                 h_bar = self.horizontalScrollBar()
                 v_bar = self.verticalScrollBar()
                 h_val = h_bar.value()
                 v_val = v_bar.value()
-                
+
                 # Let the view translate the QWheelEvent natively
                 super().wheelEvent(event)
-                
+
                 # Restore scrollbar values to completely block canvas scrolling bleed
                 h_bar.setValue(h_val)
                 v_bar.setValue(v_val)
@@ -146,7 +146,7 @@ class CanvasView(QGraphicsView):
         if z_min <= new_zoom <= z_max:
             self.scale(zoom_factor, zoom_factor)
             self._current_zoom = new_zoom
-        
+
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent):
@@ -155,7 +155,7 @@ class CanvasView(QGraphicsView):
             self.setDragMode(QGraphicsView.DragMode.NoDrag)
         elif event.button() == Qt.MouseButton.LeftButton:
             self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
-            
+
         # MMB policy check BEFORE scene dispatch
         if event.button() == Qt.MouseButton.MiddleButton:
             item = self.itemAt(event.position().toPoint())
@@ -169,7 +169,7 @@ class CanvasView(QGraphicsView):
                             super().mousePressEvent(event)  # Widget handles it natively
                             return
                 item = item.parentItem()
-            
+
             # No proxy hit, or proxy allows canvas to handle MMB
             self._start_panning(event)
             return
@@ -209,7 +209,7 @@ class CanvasView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
 
     def mouseDoubleClickEvent(self, event):
-        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier and 
+        if (event.modifiers() & Qt.KeyboardModifier.ControlModifier and
             event.button() == Qt.MouseButton.RightButton):
             item = self.itemAt(event.position().toPoint())
             if item:
@@ -229,7 +229,7 @@ class CanvasView(QGraphicsView):
         rect = self.scene().itemsBoundingRect()
         if rect.isNull():
             return
-        rect.adjust(-rect.width() * 0.05, -rect.height() * 0.05, 
+        rect.adjust(-rect.width() * 0.05, -rect.height() * 0.05,
                      rect.width() * 0.05,  rect.height() * 0.05)
         viewport_rect = self.viewport().rect()
         if viewport_rect.width() == 0 or viewport_rect.height() == 0:
@@ -262,7 +262,7 @@ class CanvasView(QGraphicsView):
             self.centerOn(center_point)
         finally:
             self.setTransformationAnchor(original_anchor)
-    
+
     def on_style_changed(self, category: StyleCategory, changes: Dict[str, Any]):
         if category != StyleCategory.CANVAS:
             return

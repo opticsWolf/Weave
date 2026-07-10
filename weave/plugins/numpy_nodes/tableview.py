@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -62,10 +62,10 @@ class NumpyTableViewNode(ThreadedNode):
         # Register the widget strictly as a DISPLAY mechanism
         self._widget_core.register_widget(
             "table_data", self._table_widget,
-            role=PortRole.DISPLAY, 
-            datatype="ndarray", 
+            role=PortRole.DISPLAY,
+            datatype="ndarray",
             default=None,
-            add_to_layout=False, 
+            add_to_layout=False,
             policy=TRANSIENT
         )
 
@@ -86,21 +86,21 @@ class NumpyTableViewNode(ThreadedNode):
         A_raw = inputs.get("A")
         if A_raw is None:
             return {"table_data": None}
-        
+
         A = np.asarray(A_raw)
-        
+
         return {"table_data": A}
 
     def on_evaluate_finished(self) -> None:
         """
-        Main thread sync (R9.6 applies). 
+        Main thread sync (R9.6 applies).
         Data processed by the background thread is safely pumped to the widget here.
         """
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         # Read the evaluated data from the node cache
         data = self._get_cached_value("table_data")
-        
+
         # Safely push the array to the Table Model entirely on the main UI thread
         # V6 Fix: Use push_display for DISPLAY roles to bypass the evaluation fence
         if data is not None:

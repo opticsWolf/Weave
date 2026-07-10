@@ -42,7 +42,7 @@ class ChatDisplayNode(ThreadedNode):
         # Initialize converter for off-thread processing (R9.3 compliance)
         from weave.default_widgets.markdown_converter import MarkDownConverter
         self._converter = MarkDownConverter(safe_mode=True, hard_breaks=True)
-        
+
         # Internal state for the continuous log
         self._chat_log_md: str = ""
         self._last_turn_id: Optional[str] = None
@@ -96,22 +96,22 @@ class ChatDisplayNode(ThreadedNode):
             return {}
 
         turn = inputs.get("chat_turn")
-        
+
         if isinstance(turn, dict):
             t_id = turn.get("turn_id")
-            
-            # Check if this is a newly generated turn to avoid duplicate 
+
+            # Check if this is a newly generated turn to avoid duplicate
             # appends on spurious re-evaluations
             if t_id and t_id != self._last_turn_id:
                 self._last_turn_id = t_id
-                
+
                 user_text = turn.get("user", "")
                 ai_text = turn.get("ai", "")
                 t_stamp = turn.get("timestamp", time.time())
-                
+
                 # Create nice time markers
                 time_str = time.strftime("%I:%M %p", time.localtime(t_stamp))
-                
+
                 # Format as Markdown
                 new_entry = (
                     f"**👤 User** ({time_str}):\n\n{user_text}\n\n"
@@ -143,9 +143,9 @@ class ChatDisplayNode(ThreadedNode):
                 self._display_widget.text_edit.setHtml(self._pending_html)
             else:
                 self._display_widget.setHtml(self._pending_html)
-                
+
             self.display_updated.emit(self._pending_html)
-            
+
             # Auto-scroll to bottom
             if hasattr(self._display_widget, 'text_edit'):
                 sb = self._display_widget.text_edit.verticalScrollBar()
@@ -153,7 +153,7 @@ class ChatDisplayNode(ThreadedNode):
             else:
                 sb = self._display_widget.verticalScrollBar()
                 sb.setValue(sb.maximum())
-                
+
         super().on_evaluate_finished()
 
     def cleanup(self) -> None:

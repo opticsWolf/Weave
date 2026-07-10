@@ -71,12 +71,12 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         self._formats: Dict[str, QTextCharFormat] = {}
         self._code_bg: Optional[QColor] = None
         self._current_line_bg: Optional[QColor] = None
-        
+
         # Language registry to map string names (e.g., 'python') to integer IDs
         self._lang_registry: Dict[str, int] = {}
         self._lang_cache: Dict[int, Tuple[Optional[LanguageDefinition], List[Any]]] = {}
         self._next_lang_idx = 1
-        
+
         # Markdown Regexes
         self._re_header = re.compile(r'^(#{1,6})\s+(.*)')
         self._re_bold = re.compile(r'(\*\*|__)(?=\S)(.+?)(?<=\S)\1')
@@ -84,7 +84,7 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         self._re_inline_code = re.compile(r'(?<!\\)(`+)(.+?)\1(?!`)')
         self._re_quote = re.compile(r'^\s*>\s*(.*)')
         self._re_list = re.compile(r'^\s*([-*+]|\d+\.)\s+')
-        
+
         self._rebuild_formats()
         StyleManager.instance().register(self, CODESYNTAX)
 
@@ -103,7 +103,7 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         """Reconstruct all QTextCharFormat instances based on the current theme."""
         sm = StyleManager.instance()
         get = lambda key, default=None: sm.get(CODESYNTAX, key, default)
-        
+
         def _make_fmt(color_key: str, bold: bool = False, italic: bool = False) -> QTextCharFormat:
             fmt = QTextCharFormat()
             c = get(color_key)
@@ -116,20 +116,20 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
             return fmt
 
         # Standard code formats (Mapped directly from CODESYNTAX)
-        keys = ["keyword", "builtin", "type", "constant", "self", "class", 
-                "function", "function_call", "decorator", "string", "docstring", 
+        keys = ["keyword", "builtin", "type", "constant", "self", "class",
+                "function", "function_call", "decorator", "string", "docstring",
                 "number", "comment", "operator", "punctuation"]
-        
+
         for k in keys:
             self._formats[k] = _make_fmt(f"{k}_color")
-            
+
         # Apply specific weights/styles
         self._formats["keyword"].setFontWeight(get("keyword_weight", QFont.Weight.Bold))
         self._formats["function"].setFontWeight(get("function_weight", QFont.Weight.Bold))
         self._formats["class"].setFontWeight(get("class_weight", QFont.Weight.Bold))
         self._formats["comment"].setFontItalic(bool(get("comment_italic", True)))
         self._formats["docstring"].setFontItalic(bool(get("docstring_italic", True)))
-        
+
         # Markdown specific formats (reusing code palette for consistency)
         self._formats["md_header"] = _make_fmt("fg_color", bold=True)
         self._formats["md_bold"] = _make_fmt("fg_color", bold=True)
@@ -137,7 +137,7 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         self._formats["md_quote"] = _make_fmt("comment_color", italic=True)
         self._formats["md_list"] = _make_fmt("operator_color", bold=True)
         self._formats["md_inline_code"] = _make_fmt("string_color")
-        
+
         # Code block background tint
         self._code_bg = get("gutter_bg_color") # Reusing gutter for subtle block tint
         self._formats["fence"] = _make_fmt("comment_color", bold=True)
@@ -158,17 +158,17 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         if name in self._lang_registry:
             idx = self._lang_registry[name]
             return idx, self._lang_cache[idx][0], self._lang_cache[idx][1]
-        
+
         lang = get_language(name)
         idx = self._next_lang_idx
         self._next_lang_idx += 1
-        
+
         if lang:
             rules = _compile_rules(lang)
             self._lang_registry[name] = idx
             self._lang_cache[idx] = (lang, rules)
             return idx, lang, rules
-            
+
         self._lang_registry[name] = idx
         self._lang_cache[idx] = (None, [])
         return idx, None, []
@@ -182,11 +182,11 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         if not text:
             self.setCurrentBlockState(_STATE_NONE)
             return
-            
+
         state = self.previousBlockState()
         in_code, lang_idx, inner_state = _unpack_state(state)
         text_stripped = text.strip()
-        
+
         # 1. Entering a code block
         if not in_code:
             m_fence = re.match(r'^(`{3,}|~{3,})\s*([\w+-]+)?', text_stripped)
@@ -196,40 +196,40 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
                 self.setCurrentBlockState(_pack_state(new_idx, _STATE_NONE))
                 self.setFormat(0, len(text), self._formats["fence"])
                 return
-                
+
             # Normal Markdown
             self.setCurrentBlockState(_STATE_NONE)
             self._highlight_markdown(text)
             return
-            
+
         # 2. Exiting a code block
         m_fence = re.match(r'^(`{3,}|~{3,})\s*$', text_stripped)
         if m_fence:
             self.setCurrentBlockState(_STATE_NONE)
             self.setFormat(0, len(text), self._formats["fence"])
             return
-            
+
         # 3. Inside a code block
         self.setCurrentBlockState(_pack_state(lang_idx, inner_state))
         self._current_line_bg = self._code_bg
-        
+
         # Paint the whole line background
         if self._code_bg:
             bg_fmt = QTextCharFormat()
             bg_fmt.setBackground(self._code_bg)
             self.setFormat(0, len(text), bg_fmt)
-            
+
         lang, rules = self._lang_cache.get(lang_idx, (None, []))
         if not lang:
             return
-            
+
         # Handle multi-line constructs
         offset = 0
         if inner_state in (_STATE_TRIPLE_DOUBLE, _STATE_TRIPLE_SINGLE, _STATE_BLOCK_COMMENT, _STATE_TEMPLATE_LITERAL):
             offset = self._consume_multiline(text, 0, inner_state, lang_idx, lang)
             if offset >= len(text):
                 return
-                
+
         self._scan_single_line(text, offset, lang, rules, lang_idx)
 
     def _highlight_markdown(self, text: str) -> None:
@@ -239,23 +239,23 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
             text: The raw string content of the current QTextBlock.
         """
         self._current_line_bg = None
-        
+
         if m := self._re_header.match(text):
             self.setFormat(0, len(text), self._formats["md_header"])
             return
-            
+
         if m := self._re_quote.match(text):
             self.setFormat(0, len(text), self._formats["md_quote"])
-            
+
         if m := self._re_list.match(text):
             self.setFormat(m.start(1), len(m.group(1)), self._formats["md_list"])
-            
+
         for match in self._re_bold.finditer(text):
             self.setFormat(match.start(), match.end() - match.start(), self._formats["md_bold"])
-            
+
         for match in self._re_italic.finditer(text):
             self.setFormat(match.start(), match.end() - match.start(), self._formats["md_italic"])
-            
+
         for match in self._re_inline_code.finditer(text):
             self.setFormat(match.start(), match.end() - match.start(), self._formats["md_inline_code"])
 
@@ -269,7 +269,7 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         """
         fmt = self._formats.get(fmt_key)
         if not fmt: return
-        
+
         if self._current_line_bg:
             mixed = QTextCharFormat(fmt)
             mixed.setBackground(self._current_line_bg)
@@ -304,13 +304,13 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
             close_state = _STATE_NONE
         else:
             return 0
-            
+
         end = text.find(delim, offset)
         if end == -1:
             self._apply(offset, len(text) - offset, fmt_key)
             self.setCurrentBlockState(_pack_state(lang_idx, state))
             return len(text) - offset
-            
+
         consumed = end - offset + len(delim)
         self._apply(offset, consumed, fmt_key)
         self.setCurrentBlockState(_pack_state(lang_idx, close_state))
@@ -330,7 +330,7 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
         comment_start = None
         i = start
         n = len(text)
-        
+
         # Tokenizer pass (Strings & Comments)
         while i < n:
             ch = text[i]
@@ -358,20 +358,20 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
                     string_spans.append((i, span_end))
                     i = span_end
                     continue
-                    
+
                 if lang.line_comment and text.startswith(lang.line_comment, i):
                     comment_start = i
                     self._apply(i, n - i, "comment")
                     break
-                    
+
                 if ch in lang.string_delims:
                     # simplified unescaped finder
                     j = i + 1
                     while j < n:
-                        if text[j] == '\\': 
+                        if text[j] == '\\':
                             j += 2
                             continue
-                        if text[j] == ch: 
+                        if text[j] == ch:
                             break
                         j += 1
                     span_end = (j + 1) if j < n else n
@@ -379,18 +379,18 @@ class MarkdownSyntaxHighlighter(QSyntaxHighlighter):
                     string_spans.append((i, span_end))
                     i = span_end
                     continue
-                    
+
                 i += 1
                 continue
-                
+
         # Rule pass
         scan_end = comment_start if comment_start is not None else n
         for rule in rules:
             for m in rule.pattern.finditer(text, start, scan_end):
                 ms, me = m.span(rule.group)
-                if ms == -1 or ms == me: 
+                if ms == -1 or ms == me:
                     continue
-                if any(s < me and ms < e for s, e in string_spans): 
+                if any(s < me and ms < e for s, e in string_spans):
                     continue
                 self._apply(ms, me - ms, rule.fmt_key)
 
@@ -404,10 +404,10 @@ class MarkdownCodeWidget(QWidget):
     markdown_changed = Signal(str)
 
     def __init__(
-        self, 
-        parent: Optional[QWidget] = None, 
+        self,
+        parent: Optional[QWidget] = None,
         mode: Literal['display', 'editor'] = 'editor',
-        safe_mode: bool = True, 
+        safe_mode: bool = True,
         hard_breaks: bool = False
     ) -> None:
         """Initialize the MarkdownCodeWidget with specified rendering and safety parameters.
@@ -419,32 +419,32 @@ class MarkdownCodeWidget(QWidget):
             hard_breaks: Whether to treat single newlines as <br> tags in rendered output.
         """
         super().__init__(parent)
-        
+
         self._mode = mode
         self._safe_mode = safe_mode
         self._hard_breaks = hard_breaks
         self._converter = MarkDownConverter(safe_mode=safe_mode, hard_breaks=hard_breaks)
-        
+
         self._is_rendered = False
         self._last_markdown: str = ""
-        
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        
+
         self._text_edit = QTextEdit()
         self._text_edit.setMinimumHeight(150)
-        
+
         # Attach our custom MD+Code highlighter
         self._highlighter = MarkdownSyntaxHighlighter(self._text_edit.document())
-        
+
         self.setFocusPolicy(Qt.StrongFocus)
         self.setFocusProxy(self._text_edit)
         self.installEventFilter(self)
         self._text_edit.installEventFilter(self)
         self._text_edit.textChanged.connect(self._on_text_changed)
-        
+
         layout.addWidget(self._text_edit)
-        
+
         if self._mode == 'editor':
             self._switch_to_display_mode()
         else:
@@ -483,13 +483,13 @@ class MarkdownCodeWidget(QWidget):
         if event.type() in (QEvent.Type.FocusIn, QEvent.Type.WindowActivate):
             if self._mode == 'editor' and self._is_rendered:
                 self._switch_to_edit_mode()
-                
+
         elif event.type() in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.Hide):
             if self._mode == 'editor' and not self._is_rendered:
                 # Ensure neither parent nor child holds active focus before forcing an HTML render
                 if not self.hasFocus() and not self._text_edit.hasFocus():
                     self._switch_to_display_mode()
-                    
+
         return super().eventFilter(obj, event)
 
     def _on_text_changed(self) -> None:
@@ -526,11 +526,11 @@ class MarkdownCodeWidget(QWidget):
             self._is_rendered = True
         finally:
             self._text_edit.blockSignals(False)
-            
+
         if raw_text != self._last_markdown:
             self._last_markdown = raw_text
             self.markdown_changed.emit(raw_text)
-            
+
         self.html_changed.emit(html_output)
 
     def set_markdown(self, md_text: str) -> None:
@@ -541,15 +541,15 @@ class MarkdownCodeWidget(QWidget):
         """
         if not isinstance(md_text, str):
             raise TypeError("Markdown text must be a string.")
-            
+
         # Display mirrors:
-        # When WidgetCore syncs a pre-computed HTML string from a Display node, 
-        # it routes it through this default setter. We detect HTML and bypass 
+        # When WidgetCore syncs a pre-computed HTML string from a Display node,
+        # it routes it through this default setter. We detect HTML and bypass
         # the converter to prevent the HTML from being double-escaped.
         if self._mode == 'display' and md_text.strip().startswith("<"):
             self.set_html(md_text)
             return
-            
+
         # 1. Update actively edited plain-text without suddenly rendering it
         if self._mode == 'editor' and not self._is_rendered:
             if self._text_edit.toPlainText() != md_text:  # Prevent cursor jumping
@@ -558,16 +558,16 @@ class MarkdownCodeWidget(QWidget):
                     self._text_edit.setPlainText(md_text)
                 finally:
                     self._text_edit.blockSignals(False)
-                
+
             if md_text != self._last_markdown:
                 self._last_markdown = md_text
                 self.markdown_changed.emit(md_text)
             return
-            
+
         # 2. Skip redundant renders to save CPU
         if md_text == self._last_markdown and self._is_rendered:
             return
-            
+
         # 3. Update rendered HTML
         html_output = self._generate_html(md_text)
 
@@ -579,11 +579,11 @@ class MarkdownCodeWidget(QWidget):
             self._is_rendered = True
         finally:
             self._text_edit.blockSignals(False)
-            
+
         if md_text != self._last_markdown:
             self._last_markdown = md_text
             self.markdown_changed.emit(md_text)
-            
+
         self.html_changed.emit(html_output)
 
     def set_html(self, html_text: str) -> None:
@@ -659,14 +659,14 @@ def _clone_markdown_code_widget(src: MarkdownCodeWidget, binding) -> MarkdownCod
     Returns:
         A fully synchronized MarkdownCodeWidget mirror instance.
     """
-    mode = getattr(src, '_mode', 'editor') 
-    
+    mode = getattr(src, '_mode', 'editor')
+
     w = MarkdownCodeWidget(
-        safe_mode=src._safe_mode, 
+        safe_mode=src._safe_mode,
         hard_breaks=src._hard_breaks,
         mode=mode
     )
-    
+
     # Pure-HTML display nodes must copy their HTML
     # since their `raw_markdown` is functionally bypassed.
     if mode == 'display':
@@ -677,7 +677,7 @@ def _clone_markdown_code_widget(src: MarkdownCodeWidget, binding) -> MarkdownCod
         current_md = src.get_markdown()
         if current_md:
             w.set_markdown(current_md)
-        
+
     return w
 
 register_mirror_contract(

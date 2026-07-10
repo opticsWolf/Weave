@@ -29,7 +29,7 @@ log = get_logger("LLMCodeMarkdownViewer")
 class CodeHtmlHighlighter:
     """Converts plain code strings to theme-aware HTML with inline <span> styles.
     Reuses the regex rules and CODESYNTAX theme from CodeSyntaxHighlighter."""
-    
+
     @staticmethod
     def highlight(code: str, lang: Optional[LanguageDefinition]) -> str:
         if not lang or not code.strip():
@@ -57,7 +57,7 @@ class CodeHtmlHighlighter:
         for line in code.split('\n'):
             spans: List[Tuple[int, int, str]] = []
             occupied: List[Tuple[int, int]] = []
-            
+
             for rule in rules:
                 for m in rule.pattern.finditer(line):
                     ms, me = m.span(rule.group)
@@ -66,9 +66,9 @@ class CodeHtmlHighlighter:
                     if not any(s < me and e > ms for s, e in occupied):
                         spans.append((ms, me, rule.fmt_key))
                         occupied.append((ms, me))
-            
+
             spans.sort(key=lambda x: x[0])
-            
+
             parts: List[str] = []
             idx = 0
             for s, e, fmt_key in spans:
@@ -80,9 +80,9 @@ class CodeHtmlHighlighter:
                 idx = e
             if idx < len(line):
                 parts.append(html.escape(line[idx:]))
-                
+
             html_lines.append("".join(parts))
-            
+
         return "<br/>".join(html_lines)
 
 
@@ -90,26 +90,26 @@ class LLMCodeMarkdownViewer(QTextEdit):
     """Read-only QTextEdit that renders streaming Markdown with highlighted code blocks.
     Optimized for LLM output streams: preserves scroll position, auto-scrolls on new chunks,
     and uses an append-only architecture via QTextCursor for O(1) chunk rendering."""
-    
+
     def __init__(self, parent: Optional[QWidget] = None, debounce_ms: int = 50) -> None:
         super().__init__(parent)
         self.setReadOnly(True)
         self.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.setWordWrapMode(QTextOption.WrapMode.WordWrap)
-        
+
         self._raw_md: str = ""
         self._converter = MarkDownConverter(safe_mode=True, hard_breaks=False)
         self._code_hl = CodeHtmlHighlighter()
-        
+
         # Virtualization state for append-only diffing
         self._rendered_blocks: List[str] = []
         self._block_positions: List[int] = []
-        
+
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render)
         self._debounce_ms = debounce_ms
-        
+
         self._apply_theme()
         StyleManager.instance().register(self, CODESYNTAX)
 
@@ -152,22 +152,22 @@ class LLMCodeMarkdownViewer(QTextEdit):
         self._converter._references = {}
         lines = self._converter._extract_references(text.splitlines())
         html_blocks = self._converter._process_blocks(lines)
-        
+
         return [self._inject_code_highlighting(b) for b in html_blocks]
 
     def _render(self) -> None:
         new_blocks = self._get_html_blocks(self._raw_md)
-        
+
         diff_idx = 0
         min_len = min(len(self._rendered_blocks), len(new_blocks))
         while diff_idx < min_len:
             if self._rendered_blocks[diff_idx] != new_blocks[diff_idx]:
                 break
             diff_idx += 1
-            
+
         if diff_idx == len(new_blocks) and len(new_blocks) == len(self._rendered_blocks):
             return
-            
+
         scrollbar = self.verticalScrollBar()
         max_val = scrollbar.maximum()
         at_bottom = max_val <= 0 or scrollbar.value() >= max_val - 15
@@ -183,7 +183,7 @@ class LLMCodeMarkdownViewer(QTextEdit):
             cursor.setPosition(pos)
             cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
             cursor.removeSelectedText()
-            
+
             self._rendered_blocks = self._rendered_blocks[:diff_idx]
             self._block_positions = self._block_positions[:diff_idx]
 

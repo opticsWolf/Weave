@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """GGUF LLM Loader Module.
 
-Provides a specialized, thread-safe node for loading Large Language Models 
+Provides a specialized, thread-safe node for loading Large Language Models
 via the GGUF format using llama.cpp. Compliant with Weave V6 specifications.
 """
 
@@ -42,8 +42,8 @@ GGUF_MODEL_TYPE = ThreadedManualNode.register_port_type(
     color_index=232,
     type_id=None,
     default=lambda: {},
-    validator=lambda v: bool(v) and isinstance(v, dict) 
-                        and v.get("backend") == "gguf" 
+    validator=lambda v: bool(v) and isinstance(v, dict)
+                        and v.get("backend") == "gguf"
                         and ("model" in v or "pool" in v),
     formatter=lambda v: "<GGUF Pool/Model>" if isinstance(v, dict) else str(v),
     casts_to={},
@@ -78,14 +78,14 @@ class SeparatorLine(QFrame):
 
 class GGUFModelPool:
     """Thread-safe pool of isolated Llama instances with lazy initialization."""
-    
+
     def __init__(self, model_path: str, n_instances: int = 4, clear_on_return: bool = True, **llama_kwargs: Any) -> None:
         self._lock = threading.RLock()
         self._max_instances = n_instances
         self._clear_on_return = clear_on_return
         self._model_path = model_path
         self._llama_kwargs = llama_kwargs
-        
+
         self._idle_instances: List[Llama] = []
         self._all_instances: List[Llama] = []
         self._active_count = 0
@@ -100,7 +100,7 @@ class GGUFModelPool:
         with self._lock:
             if self._idle_instances:
                 return self._idle_instances.pop()
-            
+
             if self._active_count < self._max_instances:
                 try:
                     new_instance = Llama(model_path=self._model_path, **self._llama_kwargs)
@@ -112,7 +112,7 @@ class GGUFModelPool:
                     if self._active_count > 0:
                         self._active_count -= 1
                     return None
-                    
+
             log.warning("Checkout: Pool exhausted.")
             return None
 
@@ -122,7 +122,7 @@ class GGUFModelPool:
                 instance.reset()
             except Exception as e:
                 log.warning(f"Checkin: Failed to reset model instance cache: {e}")
-            
+
         with self._lock:
             if self._active_count > 0:
                 self._active_count -= 1
@@ -137,11 +137,11 @@ class GGUFModelPool:
                         inst.close()
                 except Exception as e:
                     log.warning(f"GGUF Pool: Error closing instance during cleanup: {e}")
-            
+
             self._all_instances.clear()
             self._idle_instances.clear()
             self._active_count = 0
-        
+
         gc.collect()
 
 # ==============================================================================
@@ -161,7 +161,7 @@ class GGUFLNode(ThreadedManualNode):
 
     def __init__(self, title: str = "GGUF Loader", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         # 1. Add Graph Ports
         self.add_input("model_path", datatype="filepath")
         self.add_input("prompt_cache", datatype="filepath")
@@ -170,20 +170,20 @@ class GGUFLNode(ThreadedManualNode):
         self.model_pool: Optional[GGUFModelPool] = None
         self._pool_size = 4
         self._last_parsed_path: str = ""  # Cache to prevent redundant metadata reads
-        
+
         # 2. Build Layout + WidgetCore
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
-        
+
         # 3. Create Widgets, Add to Layout, Register
         self.path_picker = PathPickerWidget(mode="file", filters=["GGUF Models (*.gguf)", "All Files (*)"])
         self.path_picker.setToolTip("Select the .gguf model file from your file system. Weights will be shared across all pool instances.")
         form.addRow("Model Path:", self.path_picker)
         self._widget_core.register_widget(
-            "model_path", self.path_picker, role=PortRole.BIDIRECTIONAL, 
+            "model_path", self.path_picker, role=PortRole.BIDIRECTIONAL,
             datatype="filepath", default="", add_to_layout=False
         )
 
@@ -226,7 +226,7 @@ class GGUFLNode(ThreadedManualNode):
         self.chk_mmap.setChecked(True)
         form.addRow("Use mmap():", self.chk_mmap)
         self._widget_core.register_widget("use_mmap", self.chk_mmap, role=PortRole.INTERNAL, datatype="bool", default=True, add_to_layout=False)
-        
+
         self._combo_type_k = QComboBox()
         self._combo_type_k.addItems(["f16", "bf16", "q8_0", "q4_0"])
         form.addRow("KV Cache Type K:", self._combo_type_k)
@@ -240,7 +240,7 @@ class GGUFLNode(ThreadedManualNode):
         self.path_picker_prompt_cache = PathPickerWidget(mode="save_file", filters=["Cache Files (*.cache)", "All Files (*)"])
         form.addRow("Prompt Cache File:", self.path_picker_prompt_cache)
         self._widget_core.register_widget(
-            "prompt_cache", self.path_picker_prompt_cache, role=PortRole.BIDIRECTIONAL, 
+            "prompt_cache", self.path_picker_prompt_cache, role=PortRole.BIDIRECTIONAL,
             datatype="filepath", default="", add_to_layout=False
         )
 
@@ -251,7 +251,7 @@ class GGUFLNode(ThreadedManualNode):
         self.chk_prompt_cache_ro = QCheckBox()
         form.addRow("Prompt Cache RO:", self.chk_prompt_cache_ro)
         self._widget_core.register_widget("prompt_cache_ro", self.chk_prompt_cache_ro, role=PortRole.INTERNAL, datatype="bool", default=False, add_to_layout=False)
-        
+
         self.chk_clear_cache = QCheckBox()
         self.chk_clear_cache.setChecked(True)
         form.addRow("Clear Cache on Return:", self.chk_clear_cache)
@@ -263,7 +263,7 @@ class GGUFLNode(ThreadedManualNode):
         self._widget_core.register_widget("cram", self.spin_cram, role=PortRole.INTERNAL, datatype="int", default=0, add_to_layout=False)
 
         form.addRow(SeparatorLine())
-        
+
         # V6: Display readout for status estimation
         self._label_status = QLabel("Select a model to estimate VRAM.")
         self._label_status.setEnabled(False)
@@ -282,8 +282,8 @@ class GGUFLNode(ThreadedManualNode):
             trigger_port="mode",
             mapping={
                 "advanced": [
-                    "n_threads", "n_batch", "flash_attn", "use_mmap", 
-                    "type_k", "type_v", "prompt_cache", "prompt_cache_all", 
+                    "n_threads", "n_batch", "flash_attn", "use_mmap",
+                    "type_k", "type_v", "prompt_cache", "prompt_cache_all",
                     "prompt_cache_ro", "clear_on_return", "cram"
                 ]
             }
@@ -298,7 +298,7 @@ class GGUFLNode(ThreadedManualNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         self.on_ui_change()
 
     def _update_spinbox_limits(self, path: Path) -> None:
@@ -307,16 +307,16 @@ class GGUFLNode(ThreadedManualNode):
         # Avoid re-parsing the header if the path hasn't actually changed
         if path_str == self._last_parsed_path:
             return
-            
+
         self._last_parsed_path = path_str
-        
+
         try:
             import gguf
             reader = gguf.GGUFReader(path_str)
-            
+
             max_ctx = None
             layers = None
-            
+
             # Helper to extract ints reliably from varying gguf array structures
             def _extract_int(field_data: Any) -> Optional[int]:
                 try:
@@ -336,16 +336,16 @@ class GGUFLNode(ThreadedManualNode):
             # Block signals temporarily to prevent updating logic from triggering infinite evaluation loops
             was_blocked_ctx = self.spin_ctx.blockSignals(True)
             was_blocked_gpu = self.spin_gpu.blockSignals(True)
-            
+
             if max_ctx is not None and max_ctx > 0:
                 self.spin_ctx.setMaximum(max_ctx)
                 log.debug(f"Dynamic Limit: Max Context Window updated to {max_ctx}")
-            
+
             if layers is not None and layers > 0:
                 # Layers + 1 accommodates the output/LM head layer for full offloading
                 self.spin_gpu.setMaximum(layers + 1)
                 log.debug(f"Dynamic Limit: Max GPU Layers updated to {layers + 1}")
-                
+
             self.spin_ctx.blockSignals(was_blocked_ctx)
             self.spin_gpu.blockSignals(was_blocked_gpu)
 
@@ -358,25 +358,25 @@ class GGUFLNode(ThreadedManualNode):
         """Update the VRAM estimation label dynamically via push_display (V6)."""
         path_str = self.path_picker.get_path()
         n_ctx = self.spin_ctx.value()
-        
+
         if not path_str:
             self._widget_core.push_display("status", "No model selected.")
             self._last_parsed_path = ""
             return
-            
+
         path = Path(path_str)
         if not path.exists():
             self._widget_core.push_display("status", "File not found.")
             return
-            
+
         # Parse header for dynamic UI adjustments before calculating sizes
         self._update_spinbox_limits(path)
-            
+
         try:
             size_gb = path.stat().st_size / (1024**3)
             kv_cache_gb = (n_ctx / 1024) * 0.125
-            total_est = size_gb + (kv_cache_gb * self._pool_size) 
-            
+            total_est = size_gb + (kv_cache_gb * self._pool_size)
+
             msg = (
                 f"Base Model: ~{size_gb:.2f} GB\n"
                 f"Max KV Cache (x{self._pool_size}): ~{kv_cache_gb * self._pool_size:.2f} GB\n"
@@ -398,7 +398,7 @@ class GGUFLNode(ThreadedManualNode):
             self.path_picker.set_path(value)
         elif port_name == "prompt_cache":
             self.path_picker_prompt_cache.set_path(value)
-            
+
         self._update_estimation()
 
     def _is_model_loaded(self) -> bool:
@@ -411,29 +411,29 @@ class GGUFLNode(ThreadedManualNode):
 
     def _unload_model(self) -> None:
         log.info(f"Ejecting model for {self.node_name}...")
-        
+
         if self.model_pool is not None:
             self.model_pool.cleanup()
             self.model_pool = None
-            
+
         cached_val = self._get_cached_value("model_obj")
         if cached_val is not None:
             if "model" in cached_val:
                 model = cached_val["model"]
                 if hasattr(model, 'close'):
                     try:
-                        model.close() 
+                        model.close()
                     except Exception:
                         pass
                 del cached_val["model"]
-                
+
             if "pool" in cached_val:
                 del cached_val["pool"]
-                
+
         gc.collect()
         log.info("Model ejected and VRAM cleared.")
-        
-        self.on_ui_change() 
+
+        self.on_ui_change()
         self._update_button_idle()
 
     def execute(self) -> None:
@@ -457,7 +457,7 @@ class GGUFLNode(ThreadedManualNode):
     def on_evaluate_finished(self) -> None:
         super().on_evaluate_finished()
         log.debug("Evaluate Finished: Resetting button state.")
-        self._update_button_idle() 
+        self._update_button_idle()
 
     def _cleanup_after_worker(self) -> None:
         self._update_button_idle()
@@ -471,11 +471,11 @@ class GGUFLNode(ThreadedManualNode):
             return {"model_obj": None}
 
         model_path = inputs.get("model_path") or self.path_picker.get_path()
-        
+
         if not model_path:
             self.compute_error.emit("No model path provided.")
             return {"model_obj": None}
-            
+
         try:
             model_path = str(Path(model_path).resolve())
         except Exception as e:
@@ -523,7 +523,7 @@ class GGUFLNode(ThreadedManualNode):
                 "prompt_cache_all": inputs.get("prompt_cache_all", False),
                 "prompt_cache_ro": inputs.get("prompt_cache_ro", False)
             })
-            
+
         if (cram := inputs.get("cram", 0)) > 0:
             llama_kwargs["cram"] = cram
 
@@ -548,8 +548,8 @@ class GGUFLNode(ThreadedManualNode):
             clear_on_return=inputs.get("clear_on_return", True),
             **llama_kwargs
         )
-        
-        self.model_pool.register_instance(test_instance) 
+
+        self.model_pool.register_instance(test_instance)
         self.model_pool.checkin(test_instance)
 
         return {"model_obj": {"backend": "gguf", "pool": self.model_pool}}

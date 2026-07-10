@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -48,13 +48,13 @@ class SyncButtonGalleryNode(ManualNode):
     node_name:         ClassVar[Optional[str]]       = "Button Gallery"
     node_description:  ClassVar[Optional[str]]       = "Visual test for SyncButton semantic mapping."
     node_icon:         ClassVar[Optional[str]]       = "hand-click"
-    
+
     # R1.1: ManualNode is user-triggered. FIT required for dynamic gallery height.
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
     def __init__(self, title: str = "Button Gallery", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         # State tracking for the clicked button
         self._last_clicked_action: str = "None"
 
@@ -91,15 +91,15 @@ class SyncButtonGalleryNode(ManualNode):
             # Decorative spanning widget
             header = SectionHeader(category_name)
             form.addRow(header)
-            
+
             for label in labels:
                 btn = SyncButton(initial_text=label)
                 btn.setToolTip(f"Semantic test for '{label}'")
-                
+
                 port_id = f"btn_{label.lower().replace(' ', '_')}"
                 form.addRow(f"{label}:", btn)
-                
-                # R5.1 / R6.2: INTERNAL + PASSIVE prevents triggering compute() 
+
+                # R5.1 / R6.2: INTERNAL + PASSIVE prevents triggering compute()
                 # on value changes. Buttons only drive logic via clicked action.
                 self._widget_core.register_widget(
                     port_name=port_id,
@@ -109,7 +109,7 @@ class SyncButtonGalleryNode(ManualNode):
                     add_to_layout=False,
                     policy=PASSIVE
                 )
-                
+
                 # FIX: Absorb the boolean emitted by QPushButton.clicked to preserve the label string
                 btn.clicked.connect(lambda checked, l=label: self._on_button_clicked(l))
 
@@ -118,11 +118,11 @@ class SyncButtonGalleryNode(ManualNode):
         line.setFrameShape(QFrame.HLine)
         line.setFrameShadow(QFrame.Sunken)
         form.addRow(line)
-        
+
         self._status_label = QLabel("Click a button to test signals...")
         self._status_label.setStyleSheet("color: #AAA; font-style: italic;")
         form.addRow("Status:", self._status_label)
-        
+
         # R8.4: Register as DISPLAY to enable proper mirroring in dock panels.
         # Standard QLabels do not emit change signals, so WidgetCore must handle updates.
         self._widget_core.register_widget(
@@ -140,7 +140,7 @@ class SyncButtonGalleryNode(ManualNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         # Initial structural sync
         self.on_ui_change()
 
@@ -148,11 +148,11 @@ class SyncButtonGalleryNode(ManualNode):
         """Update internal state and trigger execution."""
         # 1. Store the state
         self._last_clicked_action = label
-        
+
         # 2. Update status UI via WidgetCore to ensure panel mirroring (R8.4)
         # Direct setText() bypasses WidgetCore and breaks dock panel synchronization.
         self._widget_core.apply_port_value("status", f"Executed: {label}")
-        
+
         # 3. Trigger ManualNode evaluation
         self.execute()
 

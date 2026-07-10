@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-Refactored NodeBody and NodeHeader - Removed redundant mouse interaction 
+Refactored NodeBody and NodeHeader - Removed redundant mouse interaction
 and context menu handling now managed at the canvas level.
 
 Includes StateSlider: An interactive toggle switch for node state.
@@ -44,11 +44,11 @@ def shift_color(color: QColor, shift: int) -> QColor:
     Shifts Saturation, Lightness, and Hue by a single value.
     All values cast to int to prevent PySide6 C++ signature mismatch
     with QColor.fromHsl when shift/4 produces a float.
-    
+
     Args:
         color (QColor): The base color to shift
         shift (int): Amount to shift HSL channels
-        
+
     Returns:
         QColor: A new color with shifted values
     """
@@ -62,13 +62,13 @@ def shift_color(color: QColor, shift: int) -> QColor:
 def create_angled_gradient(rect: QRectF, angle_deg: float, color_start: QColor, color_end: QColor) -> QLinearGradient:
     """
     Creates a QLinearGradient angled across a rectangle.
-    
+
     Args:
         rect (QRectF): The bounding rectangle for the gradient
         angle_deg (float): Angle in degrees
-        color_start (QColor): Start color of the gradient  
+        color_start (QColor): Start color of the gradient
         color_end (QColor): End color of the gradient
-        
+
     Returns:
         QLinearGradient: Configured linear gradient object
     """
@@ -77,31 +77,31 @@ def create_angled_gradient(rect: QRectF, angle_deg: float, color_start: QColor, 
     r = math.sqrt(rect.width()**2 + rect.height()**2) / 2
     dx = r * math.cos(angle_rad)
     dy = r * math.sin(angle_rad)
-    
+
     start_point = QPointF(cx - dx, cy - dy)
     end_point = QPointF(cx + dx, cy + dy)
-    
+
     gradient = QLinearGradient(start_point, end_point)
     gradient.setColorAt(0.0, color_start)
     gradient.setColorAt(1.0, color_end)
     return gradient
 
 # ==============================================================================
-# 2. COMPONENTS 
+# 2. COMPONENTS
 # ==============================================================================
 
 class NodeHeader(QGraphicsItem):
     """
     Refactored header component with removed context menu handling.
-    
+
     Includes StateSlider for interactive state toggling and MinimizeButton
     for visual minimize/maximize feedback.
-    
-    Removed: 
+
+    Removed:
     - contextMenuEvent (now handled at Canvas level)
     - mousePressEvent (selection logic now via standard flags)
     """
-    
+
     __slots__ = (
         '_node', '_width', '_title', '_bg_color', '_outline_color',
         '_height', '_minimize_btn', '_state_slider',
@@ -112,7 +112,7 @@ class NodeHeader(QGraphicsItem):
     def __init__(self, parent: 'Node', title_text: str):
         """
         Initialize NodeHeader with a parent node.
-        
+
         Args:
             parent (Node): The owning node
             title_text (str): Initial title text
@@ -120,26 +120,26 @@ class NodeHeader(QGraphicsItem):
         super().__init__(parent)
         self._node = parent
         self._width = parent._config['width']
-        
+
         self._shape_path = QPainterPath()
         self._outline_path = QPainterPath()
         self._bottom_line_path = QPainterPath()
-        
+
         self.setAcceptHoverEvents(True)
         self._title = EditableTitle(title_text, self)
-        
+
         # Use the node's already-configured colors
         self._bg_color = parent._config['header_bg']
         self._outline_color = parent._config['outline_color']
-        
+
         self._height = parent._config['header_height']
-        
+
         # Selection state — tracked so paint() can compute icon stroke weight
         self._is_selected = False
 
         # Create the MinimizeButton - visual component with hover states
         self._minimize_btn = MinimizeButton(self)
-        
+
         # Create the StateSlider - No longer passing height directly to constructor
         self._state_slider = StateSlider(self)
         self._recalculate_layout()
@@ -155,10 +155,10 @@ class NodeHeader(QGraphicsItem):
     def set_colors(self, bg: QColor, outline: QColor, text: QColor) -> None:
         """
         Set all header colors at once.
-        
+
         Args:
             bg (QColor): Background color
-            outline (QColor): Outline color  
+            outline (QColor): Outline color
             text (QColor): Text color
         """
         self._bg_color = bg
@@ -176,7 +176,7 @@ class NodeHeader(QGraphicsItem):
         """
         Synchronizes the StateSlider to reflect the current node state.
         Called by Node when state changes.
-        
+
         Args:
             state (NodeState): Current node state
             animate (bool): Whether to animate the change
@@ -188,7 +188,7 @@ class NodeHeader(QGraphicsItem):
         """
         Returns the StateSlider's bounding rect in NODE-LOCAL coordinates.
         Used by canvas state machine for hit testing.
-        
+
         Returns:
             QRectF: Slider rectangle
         """
@@ -196,7 +196,7 @@ class NodeHeader(QGraphicsItem):
             # Get slider rect in header coords, then map to node coords
             slider_rect = self._state_slider.boundingRect()
             slider_pos = self._state_slider.pos()
-            return QRectF(slider_pos.x(), slider_pos.y(), 
+            return QRectF(slider_pos.x(), slider_pos.y(),
                          slider_rect.width(), slider_rect.height())
         return QRectF()
 
@@ -204,7 +204,7 @@ class NodeHeader(QGraphicsItem):
         """
         Synchronizes the MinimizeButton appearance with the node's minimized state.
         Called by Node when minimize state changes.
-        
+
         Args:
             is_minimized (bool): Whether node is currently minimized
         """
@@ -215,7 +215,7 @@ class NodeHeader(QGraphicsItem):
         """
         Returns the MinimizeButton's bounding rect in NODE-LOCAL coordinates.
         Used by canvas state machine for hit testing.
-        
+
         Returns:
             QRectF: Button rectangle
         """
@@ -226,7 +226,7 @@ class NodeHeader(QGraphicsItem):
                          btn_rect.width(), btn_rect.height())
         return QRectF()
 
-    # Removed hoverMoveEvent/hoverLeaveEvent - now handled at canvas level 
+    # Removed hoverMoveEvent/hoverLeaveEvent - now handled at canvas level
     # with global mouse move tracking for better performance
 
     def update_selection_style(self, is_selected: bool):
@@ -239,8 +239,8 @@ class NodeHeader(QGraphicsItem):
         """
         Recalculates layout using a unidirectional dependency chain:
         Button (Fixed) <- Slider (Dependent) <- Title (Dependent & Elided).
-        
-        Strictly prevents text wrapping (multiline) by eliding text 
+
+        Strictly prevents text wrapping (multiline) by eliding text
         that exceeds the available horizontal space.
         """
         # prepareGeometryChange() MUST be called BEFORE any attribute that
@@ -250,32 +250,32 @@ class NodeHeader(QGraphicsItem):
             self.prepareGeometryChange()
 
         cfg = self._node._config
-        
+
         # Update sub-component configs before layout positioning
         if hasattr(self, '_state_slider'):
             self._state_slider.update_config()
         if hasattr(self, '_minimize_btn'):
             self._minimize_btn.update_config()
-    
+
         # --- 1. Load Configuration ---
         left_padding = cfg.get('header_left_padding', 'header_h_padding')
         right_padding = cfg.get('header_right_padding', 'header_h_padding')
         title_slider_spacing = cfg.get('header_title_slider_spacing', 'header_item_spacing')
         slider_minimize_spacing = cfg.get('header_slider_minimize_spacing', 'header_item_spacing')
-    
+
         # --- 2. Calculate Vertical Geometry ---
         font = self._title.font()
         fm = QFontMetrics(font)
         req_height = fm.height() + (cfg['header_v_padding'] * 2)
         self._height = max(cfg['header_height'], req_height)
-        
+
         # Vertical centering
         slider_bounds = self._state_slider.boundingRect()
         slider_y = (self._height - slider_bounds.height()) / 2
-        
+
         btn_size = cfg['minimize_btn_size']
         btn_y = (self._height - btn_size) / 2
-        
+
         title_y = (self._height - self._title.boundingRect().height()) / 2
 
         # --- 2b. Header Icon Reserved Space ---
@@ -286,25 +286,25 @@ class NodeHeader(QGraphicsItem):
             _icon_h = max(10, fm.height())
             _icon_spacing = cfg.get('header_item_spacing', 10)
             _icon_reserved = float(_icon_h + _icon_spacing/3)
-    
+
         # --- 3. Position Button (Primary Anchor) ---
         btn_x = self._width - right_padding - btn_size
         btn_rect = QRectF(0, 0, btn_size, btn_size)
-        
+
         if hasattr(self, '_minimize_btn'):
             self._minimize_btn.set_rect(btn_rect)
             self._minimize_btn.setPos(btn_x, btn_y)
-    
+
         # --- 4. Position Slider (Button-Anchored) ---
         slider_x = btn_x - slider_minimize_spacing - slider_bounds.width()
         slider_x = max(0.0, slider_x)
         self._state_slider.setPos(slider_x, slider_y)
-    
+
         # --- 5. Position Title ---
         title_x = left_padding + _icon_reserved
         max_title_width = slider_x - title_slider_spacing/2 - title_x
         max_title_width = max(0.0, max_title_width)
-    
+
         full_text = ""
         if hasattr(self._node, 'name'):
             val = self._node.name
@@ -313,14 +313,14 @@ class NodeHeader(QGraphicsItem):
             full_text = self._title.toolTip()
         if not full_text:
             full_text = self._title.toPlainText()
-    
+
         elided_text = fm.elidedText(full_text, Qt.ElideRight, int(max_title_width))
         if self._title.toPlainText() != elided_text:
             self._title.setPlainText(elided_text)
         if self._title.toolTip() != full_text:
             self._title.setToolTip(full_text)
         self._title.setPos(title_x, title_y)
-    
+
         # --- 6. Finalize ---
         self._build_shape_path()
 
@@ -331,10 +331,10 @@ class NodeHeader(QGraphicsItem):
         h = self._height
         is_minimized = self._node.is_minimized
         border_w = cfg['border_width']
-        
+
         stroke_inset = border_w / 2.0
         effective_r = min(r, h / 2) if is_minimized else r
-        
+
         fill_path = QPainterPath()
         fill_path.moveTo(0, h if not is_minimized else h - effective_r)
         fill_path.lineTo(0, effective_r)
@@ -349,21 +349,21 @@ class NodeHeader(QGraphicsItem):
             fill_path.arcTo(0, h - 2*effective_r, 2*effective_r, 2*effective_r, 270, -90)
             fill_path.closeSubpath()
             self._outline_path = fill_path
-            self._bottom_line_path = QPainterPath() 
+            self._bottom_line_path = QPainterPath()
         else:
             fill_path.lineTo(w, h)
             fill_path.lineTo(0, h)
             fill_path.closeSubpath()
-            
+
             bottom_line_active = cfg.get('header_bottom_line_enabled', False)
             outline_path = QPainterPath()
-            outline_path.moveTo(0, h) 
+            outline_path.moveTo(0, h)
             outline_path.lineTo(0, effective_r)
             outline_path.arcTo(0, 0, 2*effective_r, 2*effective_r, 180, -90)
             outline_path.lineTo(w - effective_r, 0)
             outline_path.arcTo(w - 2*effective_r, 0, 2*effective_r, 2*effective_r, 90, -90)
             outline_path.lineTo(w, h)
-            
+
             if not bottom_line_active:
                 outline_path.lineTo(0, h)
                 outline_path.closeSubpath()
@@ -381,7 +381,7 @@ class NodeHeader(QGraphicsItem):
     def set_width(self, width: float) -> None:
         """
         Set the header's width and update layout.
-        
+
         Args:
             width (float): New width
         """
@@ -403,10 +403,10 @@ class NodeHeader(QGraphicsItem):
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: Optional[QWidget] = None) -> None:
         """
         Paint the header component.
-        
+
         Args:
             painter (QPainter): The painter
-            option (QStyleOptionGraphicsItem): Style options  
+            option (QStyleOptionGraphicsItem): Style options
             widget (QWidget, optional): Widget being painted on
         """
         cfg = self._node._config
@@ -420,26 +420,26 @@ class NodeHeader(QGraphicsItem):
             painter.setBrush(grad)
         else:
             painter.setBrush(self._bg_color)
-            
+
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPath(self._shape_path)
 
         pen = QPen(self._outline_color, cfg['border_width'])
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         if cfg.get('header_bottom_line_enabled', False) and not self._node.is_minimized:
-             pen.setCapStyle(Qt.PenCapStyle.FlatCap) 
+             pen.setCapStyle(Qt.PenCapStyle.FlatCap)
 
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self._outline_path)
-        
+
         if not self._bottom_line_path.isEmpty() and cfg.get('header_bottom_line_enabled', False):
             line_shift = cfg['header_bottom_line_shift']
             line_color = self._bg_color
             line_color = highlight_colors(line_color, line_shift, line_shift)
-            
+
             line_pen = QPen(line_color, cfg['header_bottom_line_width'])
-            line_pen.setCapStyle(Qt.PenCapStyle.FlatCap) 
+            line_pen.setCapStyle(Qt.PenCapStyle.FlatCap)
             painter.setPen(line_pen)
             painter.drawPath(self._bottom_line_path)
 
@@ -486,9 +486,9 @@ class NodeProxyWidget(QGraphicsProxyWidget):
         super().__init__(host)
         self._host = host
         self._popup_children: int = 0
-        
+
         # PERFORMANCE FIX: Removed ItemSendsGeometryChanges
-        # It is absolutely not required for ItemChildAddedChange events, and it 
+        # It is absolutely not required for ItemChildAddedChange events, and it
         # causes brutal layout-invalidation lag during PyQtGraph pan/zoom cycles.
 
     def itemChange(self, change, value):
@@ -562,9 +562,9 @@ class NodeWidgetHost(QGraphicsItem):
             body_width: Full width of the body.
         """
         new_rect = QRectF(10, widget_y, max(0, body_width - 20), max(0, widget_h))
-        
+
         # CRITICAL PERFORMANCE FIX:
-        # Prevents an infinite layout-invalidation loop. PyQtGraph axes continuously 
+        # Prevents an infinite layout-invalidation loop. PyQtGraph axes continuously
         # push QEvent.LayoutRequests during mouse drag. If we unconditionally call
         # prepareGeometryChange() here, we destroy the Qt rendering pipeline.
         if self._rect == new_rect:
@@ -572,7 +572,7 @@ class NodeWidgetHost(QGraphicsItem):
 
         if self.scene():
             self.prepareGeometryChange()
-            
+
         self._rect = new_rect
         self._proxy.setPos(10, widget_y)
         self._proxy.resize(max(0, body_width - 20), max(0, widget_h))
@@ -628,7 +628,7 @@ class NodeBody(QGraphicsItem):
 
     Widget hosting has been extracted into ``NodeWidgetHost``.
     """
-    
+
     __slots__ = (
         '_node', '_width', '_height', '_bg_color', '_outline_color',
         '_shape_path', '_outline_path',
@@ -638,7 +638,7 @@ class NodeBody(QGraphicsItem):
     def __init__(self, parent: 'Node'):
         """
         Initialize NodeBody with a parent node.
-        
+
         Args:
             parent (Node): The owning node
         """
@@ -648,45 +648,45 @@ class NodeBody(QGraphicsItem):
         self._height = 100
         self._bg_color = parent._config['body_bg']
         self._outline_color = parent._config['outline_color']
-        
+
         self._shape_path = QPainterPath()
         self._outline_path = QPainterPath()
         self._input_area_rect = QRectF()
         self._output_area_rect = QRectF()
-        
+
         self._recalculate_path()
 
-    def update_layout(self, width: float, height: float, 
+    def update_layout(self, width: float, height: float,
                      input_rect: QRectF, output_rect: QRectF):
         """
         Updates the geometry of the body (paint area only).
 
         Args:
             width (float): New width
-            height (float): New height  
+            height (float): New height
             input_rect (QRectF): Input area rectangle
             output_rect (QRectF): Output area rectangle
         """
         # CRITICAL PERFORMANCE FIX: Prevent unconditional scene invalidation
-        if (self._width == width and self._height == height and 
+        if (self._width == width and self._height == height and
             self._input_area_rect == input_rect and self._output_area_rect == output_rect):
             return
 
         if self.scene():
             self.prepareGeometryChange()
-            
+
         self._width = width
         self._height = height
         self._input_area_rect = input_rect
         self._output_area_rect = output_rect
-        
+
         self._recalculate_path()
         self.update()
 
     def set_size(self, width: float, height: float) -> None:
         """
         Compatibility wrapper for update_layout.
-        
+
         Args:
             width (float): New width
             height (float): New height
@@ -696,7 +696,7 @@ class NodeBody(QGraphicsItem):
     def set_colors(self, bg: QColor, outline: QColor) -> None:
         """
         Set body colors.
-        
+
         Args:
             bg (QColor): Background color
             outline (QColor): Outline color
@@ -710,7 +710,7 @@ class NodeBody(QGraphicsItem):
         r = cfg['radius']
         w = self._width
         h = self._height
-        
+
         fill_path = QPainterPath()
         fill_path.moveTo(0, 0)
         fill_path.lineTo(w, 0)
@@ -721,7 +721,7 @@ class NodeBody(QGraphicsItem):
         fill_path.lineTo(0, 0)
         fill_path.closeSubpath()
         self._shape_path = fill_path
-        
+
         outline_path = QPainterPath()
         outline_path.moveTo(0, 0)
         outline_path.lineTo(0, h - r)
@@ -744,7 +744,7 @@ class NodeBody(QGraphicsItem):
         Paint the body component.
         """
         cfg = self._node._config
-        
+
         if cfg['body_gradient_enabled']:
             shift = cfg['body_gradient_shift']
             angle = cfg['body_gradient_angle']

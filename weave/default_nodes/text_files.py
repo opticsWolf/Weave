@@ -117,7 +117,7 @@ class TextFileLoaderNode(ThreadedNode):
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
         self.on_ui_change()
-        
+
         # Thread sync state
         self._sync_status: str = "Ready"
 
@@ -142,13 +142,13 @@ class TextFileLoaderNode(ThreadedNode):
 
         try:
             content = path.read_text(encoding=encoding)
-            
+
             if self.is_compute_cancelled():
                 return {"text": "", "filepath": None}
-                
+
             self._sync_status = f"Loaded {len(content):,} chars."
             return {"text": content, "filepath": path}
-            
+
         except UnicodeDecodeError:
             self._sync_status = f"Decode Error ({encoding}). Try another."
             log.error(f"Failed to decode {path.name} using {encoding}")
@@ -284,7 +284,7 @@ class TextFileSaveNode(ThreadedManualNode):
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
         self.on_ui_change()
-        
+
         self._sync_status: str = "Ready"
         self._sync_filepath: Optional[str] = None
         self._sync_status_update: bool = True
@@ -304,7 +304,7 @@ class TextFileSaveNode(ThreadedManualNode):
         super().set_dirty(reason)
         if self._is_restoring():
             return
-        
+
         # Run an immediate dry-run strictly to update UI components
         self._intent_to_save = False
         super().execute()
@@ -317,7 +317,7 @@ class TextFileSaveNode(ThreadedManualNode):
 
         text = inputs.get("text", "")
         path_str = inputs.get("filepath")
-        
+
         # Capture incoming path to sync UI if provided by graph
         self._sync_filepath = str(path_str) if path_str else ""
 
@@ -338,18 +338,18 @@ class TextFileSaveNode(ThreadedManualNode):
 
         self._sync_status_update = True
         path = Path(str(path_str))
-        
+
         try:
             # Actual disk write intent
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(str(text), encoding="utf-8")
-            
+
             if self.is_compute_cancelled():
                 return {"saved_path": None}
-                
+
             self._sync_status = f"Saved {len(str(text)):,} chars."
             return {"saved_path": path}
-            
+
         except Exception as exc:
             self._sync_status = f"Write Error: {str(exc)[:20]}"
             log.error(f"Error saving file {path}: {exc}")

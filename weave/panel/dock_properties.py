@@ -101,4 +101,3 @@ class DockProperties:
     movable: Optional[bool] = None
     floatable: Optional[bool] = None
     title_bar_visible: Optional[bool] = None
-    

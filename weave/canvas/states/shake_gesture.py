@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -28,10 +28,10 @@ class ShakeGestureRouter:
             under = ItemResolver.resolve_node_at(canvas, drag_started_pos)
             if under is not None and under in get_movable_nodes([under]):
                 nodes = [under]
-                
+
         if not nodes:
             nodes = get_movable_nodes(canvas.selectedItems())
-            
+
         if not nodes:
             return
 

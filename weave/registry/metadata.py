@@ -30,11 +30,12 @@ def get_display_name(node_cls: "NodeCls") -> str:
         2. ``NODE_NAME``  (legacy uppercase convention)
         3. ``__name__``   (fallback to Python class name)
     """
-    return (
+    name = (
         getattr(node_cls, 'node_name', None)
         or getattr(node_cls, 'NODE_NAME', None)
-        or getattr(node_cls, '__name__', 'Unknown Node')
+        or getattr(node_cls, '__name__', None)
     )
+    return str(name) if name is not None else 'Unknown Node'
 
 
 def get_description(node_cls: "NodeCls") -> Optional[str]:

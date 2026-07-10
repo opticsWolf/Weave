@@ -78,7 +78,7 @@ class FilePathInputNode(ThreadedNode):
         )
 
         self.set_content_widget(self._widget_core)
-        
+
         # V6 FIX: Complete the initialization and syncing lifecycle
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
@@ -165,7 +165,7 @@ class FolderPathInputNode(ThreadedNode):
         )
 
         self.set_content_widget(self._widget_core)
-        
+
         # V6 FIX: Complete the initialization and syncing lifecycle
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
@@ -235,16 +235,16 @@ class PathJoinNode(ThreadedNode):
         try:
             folder = inputs.get("folder")
             fname = inputs.get("filename")
-            
+
             if not folder or not fname:
                 return {"path_out": None}
-                
+
             base_path = folder if isinstance(folder, Path) else Path(str(folder))
-            
+
             # If the input path resolves to an existing file, strip the filename
             # to get the parent directory. Otherwise, treat it as the base folder.
             base_dir = base_path.parent if base_path.is_file() else base_path
-            
+
             return {"path_out": base_dir / str(fname)}
         except Exception as exc:
             log.error(f"Error joining path in {self.title}: {exc}")
@@ -275,13 +275,13 @@ class PathSplitNode(ThreadedNode):
             p = inputs.get("path_in")
             if p is None:
                 return {"folder": None, "filename": None}
-                
+
             path_obj = p if isinstance(p, Path) else Path(str(p))
-            
+
             # Extract components using standard pathlib
             folder = path_obj.parent
             filename = path_obj.name
-            
+
             # Graceful fallback for paths ending with a separator or root paths
             if not filename:
                 filename = path_obj.stem if path_obj.stem else ""

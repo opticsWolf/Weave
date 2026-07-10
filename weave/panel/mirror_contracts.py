@@ -8,10 +8,10 @@ SPDX-License-Identifier: Apache-2.0
 
 mirror_contracts — Spec-based widget mirroring for NodePanel.
 =============================================================
-This module provides a contract-driven architecture for synchronizing 
-source and mirror Qt widgets. It supports scalar value binding, model/view 
-sharing, selection synchronization, view state proxying, and action signal forwarding. 
-Contracts are resolved via class attributes, custom registries, built-in mappings, 
+This module provides a contract-driven architecture for synchronizing
+source and mirror Qt widgets. It supports scalar value binding, model/view
+sharing, selection synchronization, view state proxying, and action signal forwarding.
+Contracts are resolved via class attributes, custom registries, built-in mappings,
 or auto-synthesis from Qt USER properties.
 Resolution order: `__mirror__` class attr → custom registry → built-in types → USER property.
 """
@@ -282,7 +282,7 @@ def _clone_progressbar(src: QProgressBar, _b: Any) -> QProgressBar:
     w.setTextVisible(src.isTextVisible())
     w.setInvertedAppearance(src.invertedAppearance())
     w.setValue(src.value())
-    
+
     # Calculate half height safely (handles un-rendered widgets and fixed heights)
     source_h = src.height()
     w.setFixedHeight(max(1, source_h))
@@ -319,19 +319,19 @@ def _clone_listview(src: Union[QListView, QListWidget], _b: Any) -> QListView:
 # Populated with intelligent auto-wiring defaults
 _BUILTIN_CONTRACTS: List[Tuple[type, MirrorContract]] = [
     # Complex Views
-    (QTableWidget,   MirrorContract(clone=_clone_tableview, shared_model=True, sync_selection=True, 
+    (QTableWidget,   MirrorContract(clone=_clone_tableview, shared_model=True, sync_selection=True,
                                    view_state_sync=("horizontalScrollBar", "verticalScrollBar", "headerDataChanged"), default_datatype="dataframe")),
-    (QTableView,     MirrorContract(clone=_clone_tableview, shared_model=True, sync_selection=True, 
+    (QTableView,     MirrorContract(clone=_clone_tableview, shared_model=True, sync_selection=True,
                                    view_state_sync=("horizontalScrollBar", "verticalScrollBar", "headerDataChanged"), default_datatype="dataframe")),
-    (QTreeWidget,    MirrorContract(clone=_clone_treeview,  shared_model=True, sync_selection=True, 
+    (QTreeWidget,    MirrorContract(clone=_clone_treeview,  shared_model=True, sync_selection=True,
                                    view_state_sync=("expanded", "collapsed", "horizontalScrollBar", "verticalScrollBar"), default_datatype="dict_list")),
-    (QTreeView,      MirrorContract(clone=_clone_treeview,  shared_model=True, sync_selection=True, 
+    (QTreeView,      MirrorContract(clone=_clone_treeview,  shared_model=True, sync_selection=True,
                                    view_state_sync=("expanded", "collapsed", "horizontalScrollBar", "verticalScrollBar"), default_datatype="dict_list")),
     (QListWidget,    MirrorContract(clone=_clone_listview,  shared_model=True, sync_selection=True,
                                    view_state_sync=("horizontalScrollBar", "verticalScrollBar"), default_datatype="list")),
     (QListView,      MirrorContract(clone=_clone_listview,  shared_model=True, sync_selection=True,
                                    view_state_sync=("horizontalScrollBar", "verticalScrollBar"), default_datatype="list")),
-    
+
     # Scalars
     (QDoubleSpinBox, MirrorContract(clone=_clone_double_spinbox, value_signal="valueChanged", default_datatype="float")),
     (QSpinBox,       MirrorContract(clone=_clone_spinbox,        value_signal="valueChanged", default_datatype="int")),
@@ -374,59 +374,59 @@ def _synthesise_from_user_property(widget: QWidget) -> Optional[MirrorContract]:
     prop = user_property(widget)
     if prop is None or not prop.isReadable() or not prop.isWritable():
         return None
-    
+
     cls = type(widget)
     notify = _user_property_notify_name(widget)
-    
+
     def _default_clone(src: QWidget, _b: Any) -> QWidget:
         return cls()
-        
+
     return MirrorContract(clone=_default_clone, value_signal=notify)
 
 def resolve_mirror_contract(widget: QWidget) -> Optional[MirrorContract]:
     """Resolve the appropriate MirrorContract for a widget using priority-based lookup."""
     cls = type(widget)
-    
+
     spec = cls.__dict__.get("__mirror__")
     if spec is None:
         for base in cls.__mro__[1:]:
             spec = base.__dict__.get("__mirror__")
             if spec is not None:
                 break
-                
+
     if isinstance(spec, MirrorContract):
         if spec.value_signal is None:
             notify = _user_property_notify_name(widget)
             if notify:
                 spec = replace(spec, value_signal=notify)
         return spec
-        
+
     spec = _CUSTOM_CONTRACTS.get(cls)
     if spec is not None:
         return spec
-        
+
     for typ, builtin_contract in _BUILTIN_CONTRACTS:
         if isinstance(widget, typ):
             return builtin_contract
-            
+
     return _synthesise_from_user_property(widget)
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Wiring Logic (Actions, Display, Models, Selection, View States)
 # ──────────────────────────────────────────────────────────────────────────────
 def wire_action_proxy(
-    spec: MirrorContract, 
-    source_widget: QWidget, 
+    spec: MirrorContract,
+    source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
     """Wires action signals from the MIRROR widget to invoke the SOURCE widget."""
     if not spec.action_signal:
         return []
-        
+
     forwarders: List[Tuple[Any, Callable]] = []
     try:
         mirror_signal = getattr(mirror_widget, spec.action_signal)
-        
+
         invoker = spec.action_invoker
         if invoker is None:
             def _default_invoker(src: QWidget, args: Tuple[Any, ...]) -> None:
@@ -439,18 +439,18 @@ def wire_action_proxy(
                     if src_sig is not None:
                         src_sig.emit(*args)
             invoker = _default_invoker
-            
+
         def _on_action(*args, _invoker=invoker, _src=source_widget) -> None:
             try:
                 _invoker(_src, args)
             except Exception as e:
                 log.error(f"Action proxy invocation failed on source {type(_src).__name__}: {e}")
-                
+
         mirror_signal.connect(_on_action)
         forwarders.append((mirror_signal, _on_action))
     except AttributeError:
         log.warning(f"Action signal '{spec.action_signal}' not found on mirror {type(mirror_widget).__name__}")
-        
+
     return forwarders
 
 def _resolve_property_reader(widget: QWidget, prop_name: str) -> Optional[Callable[[], Any]]:
@@ -517,14 +517,14 @@ def wire_display_properties(
             try:
                 value = _read()
             except Exception as exc:
-                log.debug(f"display sync read failed for '{prop_name}': {exc}")
+                log.debug(f"display sync read failed for '{_prop}': {exc}")
                 return
             was_blocked = _mir.signalsBlocked()
             _mir.blockSignals(True)
             try:
                 _write(value)
             except Exception as exc:
-                log.debug(f"display sync write failed for '{prop_name}': {exc}")
+                log.debug(f"display sync write failed for '{_prop}': {exc}")
             finally:
                 _mir.blockSignals(was_blocked)
 
@@ -550,39 +550,39 @@ def wire_display_properties(
     return forwarders
 
 def wire_shared_model(
-    spec: MirrorContract, 
-    source_widget: QWidget, 
+    spec: MirrorContract,
+    source_widget: QWidget,
     mirror_widget: QWidget
 ) -> None:
     """Assigns the source's data model to the mirror if shared_model is True."""
     if not spec.shared_model:
         return
-        
+
     if hasattr(source_widget, "model") and hasattr(mirror_widget, "setModel"):
         model = source_widget.model()
         if model is not None:
             mirror_widget.setModel(model)
 
 def wire_selection_sync(
-    spec: MirrorContract, 
-    source_widget: QWidget, 
+    spec: MirrorContract,
+    source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
     """Binds the selection models of two widgets to keep highlight states in sync."""
     if not spec.sync_selection:
         return []
-        
+
     if not hasattr(source_widget, "selectionModel") or not hasattr(mirror_widget, "selectionModel"):
         return []
-        
+
     src_sel = source_widget.selectionModel()
     mir_sel = mirror_widget.selectionModel()
-    
+
     if src_sel is None or mir_sel is None:
         return []
-        
+
     forwarders: List[Tuple[Any, Callable]] = []
-    
+
     def _src_to_mir(*args, _src=src_sel, _mir=mir_sel):
         was = _mir.signalsBlocked()
         _mir.blockSignals(True)
@@ -590,7 +590,7 @@ def wire_selection_sync(
             _mir.select(_src.selection(), QItemSelectionModel.ClearAndSelect)
         finally:
             _mir.blockSignals(was)
-            
+
     def _mir_to_src(*args, _src=src_sel, _mir=mir_sel):
         was = _src.signalsBlocked()
         _src.blockSignals(True)
@@ -598,24 +598,24 @@ def wire_selection_sync(
             _src.select(_mir.selection(), QItemSelectionModel.ClearAndSelect)
         finally:
             _src.blockSignals(was)
-            
+
     src_sel.selectionChanged.connect(_src_to_mir)
     mir_sel.selectionChanged.connect(_mir_to_src)
-    
+
     forwarders.extend([(src_sel.selectionChanged, _src_to_mir), (mir_sel.selectionChanged, _mir_to_src)])
     return forwarders
 
 def wire_view_state_sync(
-    spec: MirrorContract, 
-    source_widget: QWidget, 
+    spec: MirrorContract,
+    source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
     """Proxies specific view state methods (scrolling, expanding) across the widgets."""
     if not spec.view_state_sync:
         return []
-        
+
     forwarders: List[Tuple[Any, Callable]] = []
-    
+
     for state in spec.view_state_sync:
         if state in ("expanded", "collapsed") and hasattr(source_widget, "expanded"):
             def _on_expanded(index, _mir=mirror_widget):
@@ -625,7 +625,7 @@ def wire_view_state_sync(
                     _mir.expand(index)
                 finally:
                     _mir.blockSignals(was)
-                    
+
             def _on_collapsed(index, _mir=mirror_widget):
                 was = _mir.signalsBlocked()
                 _mir.blockSignals(True)
@@ -633,11 +633,11 @@ def wire_view_state_sync(
                     _mir.collapse(index)
                 finally:
                     _mir.blockSignals(was)
-                    
+
             source_widget.expanded.connect(_on_expanded)
             source_widget.collapsed.connect(_on_collapsed)
             forwarders.extend([(source_widget.expanded, _on_expanded), (source_widget.collapsed, _on_collapsed)])
-            
+
         elif state == "horizontalScrollBar" and hasattr(source_widget, "horizontalScrollBar"):
             src_bar = source_widget.horizontalScrollBar()
             mir_bar = mirror_widget.horizontalScrollBar()
@@ -649,10 +649,10 @@ def wire_view_state_sync(
                         _target.setValue(val)
                     finally:
                         _target.blockSignals(was)
-                        
+
                 src_bar.valueChanged.connect(_sync_h_scroll)
                 forwarders.append((src_bar.valueChanged, _sync_h_scroll))
-                
+
         elif state == "verticalScrollBar" and hasattr(source_widget, "verticalScrollBar"):
             src_bar = source_widget.verticalScrollBar()
             mir_bar = mirror_widget.verticalScrollBar()
@@ -664,10 +664,10 @@ def wire_view_state_sync(
                         _target.setValue(val)
                     finally:
                         _target.blockSignals(was)
-                        
+
                 src_bar.valueChanged.connect(_sync_v_scroll)
                 forwarders.append((src_bar.valueChanged, _sync_v_scroll))
-                
+
         elif state == "headerDataChanged" and hasattr(source_widget, "horizontalHeader"):
             src_header = source_widget.horizontalHeader()
             mir_header = mirror_widget.horizontalHeader()
@@ -679,8 +679,8 @@ def wire_view_state_sync(
                         _target.resizeSection(logicalIndex, newSize)
                     finally:
                         _target.blockSignals(was)
-                        
+
                 src_header.sectionResized.connect(_sync_section_resize)
                 forwarders.append((src_header.sectionResized, _sync_section_resize))
-                
+
     return forwarders

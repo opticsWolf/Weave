@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -56,7 +56,7 @@ _DTYPES = ["Auto", "float64", "float32", "int64", "int32", "complex128", "bool"]
 @register_node
 class NumpyLogicNode(ThreadedNode):
     """Comparison and boolean logic node for NumPy arrays. Threaded execution per V2 §1."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -74,11 +74,11 @@ class NumpyLogicNode(ThreadedNode):
         # 1. Add ports
         self.add_input("A", datatype="ndarray")
         self.add_input("B", datatype="ndarray")
-        # Automatically disable the 'B' graph port if no wire is connected, 
+        # Automatically disable the 'B' graph port if no wire is connected,
         # allowing the internal scalar spinbox to take priority.
         if hasattr(self.inputs[-1], '_auto_disable'):
             self.inputs[-1]._auto_disable = True
-            
+
         self.add_output("result", datatype="ndarray")
 
         # 2. Build layout + WidgetCore
@@ -132,7 +132,7 @@ class NumpyLogicNode(ThreadedNode):
         form.addRow(self._label_status)
         self._widget_core.register_widget(
             "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="str", default="Idle", 
+            role=PortRole.DISPLAY, datatype="str", default="Idle",
             add_to_layout=False
         )
 
@@ -160,7 +160,7 @@ class NumpyLogicNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for input A")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
             # Fetch B from inputs (can be ndarray from port or float from internal spinbox)
             B_raw = inputs.get("B", 1.0)
@@ -184,7 +184,7 @@ class NumpyLogicNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nDtype: {arr.dtype}")
-            
+
             return {"result": arr}
 
         except Exception as exc:

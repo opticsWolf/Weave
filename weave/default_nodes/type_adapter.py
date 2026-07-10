@@ -17,8 +17,8 @@ Provided nodes
 ``TypeAdapterNode``
     Starts with a generic input and a generic output.  When an
     upstream trace is connected, ``compute()`` detects the source
-    port's datatype and triggers a main-thread reconciliation to 
-    remove the old output and create a new one that matches.  
+    port's datatype and triggers a main-thread reconciliation to
+    remove the old output and create a new one that matches.
     When disconnected, the output reverts to generic.
 """
 
@@ -100,7 +100,7 @@ class TypeAdapterNode(ActiveNode):
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
-            
+
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
 
@@ -127,7 +127,7 @@ class TypeAdapterNode(ActiveNode):
     def _adapt_output_type(self, new_type: str) -> None:
         """Remove the current output port and create a new one with
         *new_type* — but only if the type actually changed.
-        
+
         Note: This is strictly a main-thread operation.
         """
         if new_type == self._current_out_type:
@@ -150,7 +150,7 @@ class TypeAdapterNode(ActiveNode):
         """Runs in background. Computes values and flags main-thread UI sync."""
         value = inputs.get("data_in")
         detected = self._detect_input_type(value)
-        
+
         # We pass _sync_type so the main thread knows to update the UI
         return {
             "data_out": value,

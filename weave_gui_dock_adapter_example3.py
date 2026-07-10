@@ -43,8 +43,8 @@ def main():
     win.setWindowTitle("Weave — Dock Adapter Demo")
 
     win.setDockOptions(
-        QMainWindow.AllowNestedDocks | 
-        QMainWindow.AllowTabbedDocks | 
+        QMainWindow.AllowNestedDocks |
+        QMainWindow.AllowTabbedDocks |
         QMainWindow.AnimatedDocks
     )
 

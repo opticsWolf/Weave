@@ -428,7 +428,7 @@ class MarkDownConverter:
             return f' style="text-align:{a}"' if a else ''
 
         parts: List[str] = ['<table>\n<thead>\n<tr>']
-        for h, a in zip(headers, aligns):
+        for h, a in zip(headers, aligns, strict=False):  # malformed tables may mismatch
             parts.append(
                 f'<th{align_attr(a)}>{self._process_inline(h.strip())}</th>'
             )
@@ -437,7 +437,7 @@ class MarkDownConverter:
             parts.append('<tbody>\n')
             for row in rows:
                 parts.append('<tr>')
-                for cell, a in zip(row, aligns):
+                for cell, a in zip(row, aligns, strict=False):  # malformed tables may mismatch
                     parts.append(
                         f'<td{align_attr(a)}>{self._process_inline(cell.strip())}</td>'
                     )

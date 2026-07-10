@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QRectF, QPointF, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QPainterPath, QFont, QTextCursor, 
+    QPainter, QColor, QPen, QPainterPath, QFont, QTextCursor,
     QPainterPathStroker, QBrush
 )
 
@@ -35,12 +35,12 @@ if TYPE_CHECKING:
 class StateSlider(QGraphicsObject):
     """
     A sliding toggle switch that visually represents NodeState.
-    
+
     This is a VISUAL-ONLY component. It does NOT handle mouse clicks directly.
     Click handling is done by the canvas state machine (IdleState) which detects
     clicks on the slider's bounding rect and calls the node's cycle_state() method.
     The node then calls header.sync_state_slider() to update this visual.
-    
+
     States: Normal (Green/Left) -> Passthrough (Orange/Center) -> Disabled (Red/Right)
     """
 
@@ -49,12 +49,12 @@ class StateSlider(QGraphicsObject):
         self._node_header = parent
         # Access the node's configuration for slider properties
         self._node = parent._node
-        
+
         # Internal state
         self._anim_value = 0.0
         self._current_state = NodeState.NORMAL
         self._hovered = False
-        
+
         # Shared animation instance
         self._animation = QPropertyAnimation(self, b"anim_value", self)
         self._animation.setEasingCurve(QEasingCurve.Type.OutQuad)
@@ -75,22 +75,22 @@ class StateSlider(QGraphicsObject):
         # BSP tree corruption / heap corruption via null scene pointer.
         if self.scene():
             self.prepareGeometryChange()
-        
+
         # 1. Geometry properties
         base_h = cfg['state_slider_height']
-        self._padding = cfg['state_slider_padding'] 
+        self._padding = cfg['state_slider_padding']
         self._height = base_h + (2 * self._padding)
         self._width = base_h * cfg['state_slider_width_ratio']
-        
+
         # 2. Animation properties
         self._animation_duration = cfg['state_slider_animation_duration']
         self._animation.setDuration(self._animation_duration)
-        
+
         self.update()
 
     def boundingRect(self) -> QRectF:
         return QRectF(0, 0, self._width, self._height)
-    
+
     def get_scene_rect(self) -> QRectF:
         """Returns the bounding rect in scene coordinates for hit testing."""
         return self.mapRectToScene(self.boundingRect())
@@ -113,15 +113,15 @@ class StateSlider(QGraphicsObject):
         """
         if state == self._current_state:
             return
-            
+
         self._current_state = state
-        
+
         end_val = 0.0
         if state == NodeState.PASSTHROUGH:
             end_val = 1.0
         elif state == NodeState.DISABLED:
             end_val = 2.0
-            
+
         if animate and self._animation_duration > 0:
             self._animation.stop()
             self._animation.setStartValue(self._anim_value)
@@ -143,7 +143,7 @@ class StateSlider(QGraphicsObject):
         read-time conversion of list colors → QColor.  Uses STRING keys
         ('NORMAL', 'PASSTHROUGH', 'DISABLED') matching core_theme.BASE_DEFAULTS.
         """
-        
+
         v = self._anim_value
         cfg = self._node_header._node._config
         visuals = cfg['state_visuals']
@@ -182,37 +182,37 @@ class StateSlider(QGraphicsObject):
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: Optional[QWidget] = None) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cfg = self._node_header._node._config
-        
+
         h = self._height
         w = self._width
         knob_d = h - (self._padding * 2)
-        
+
         # 1. Draw Track (Pill-shaped)
         track_rect = QRectF(0, 0, w, h)
         radius = h / 2.0
-        
+
         # Use header outline color and body background color
-        outline_color = self._node_header._outline_color 
+        outline_color = self._node_header._outline_color
         body_bg = cfg['body_bg']
-        
+
         # Apply hover highlight to background and knob only (not the edge)
         is_hover_hl = self._hovered and cfg['state_slider_highlight_on_hover']
         if is_hover_hl:
             shift = cfg['state_slider_highlight_color_shift']
             body_bg = highlight_colors(body_bg, shift / 2)
-        
+
         painter.setPen(QPen(outline_color, 1.5))
         painter.setBrush(QBrush(body_bg)) # Now uses body background
         painter.drawRoundedRect(track_rect, radius, radius)
-        
+
         # 2. Calculate Knob Position
         min_x = self._padding
         max_x = w - self._padding - knob_d
-        norm_pos = self._anim_value / 2.0 
+        norm_pos = self._anim_value / 2.0
         current_x = min_x + (max_x - min_x) * norm_pos
-        
+
         knob_rect = QRectF(current_x, self._padding, knob_d, knob_d)
-        
+
         # 3. Draw Knob (highlight knob color on hover)
         knob_color = self._interpolate_color()
         if is_hover_hl:
@@ -220,30 +220,30 @@ class StateSlider(QGraphicsObject):
         painter.setBrush(knob_color)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(knob_rect)
- 
+
 
 class MinimizeButton(QGraphicsObject):
     """
-    A visual minimize button for nodes with hover states and different appearances 
+    A visual minimize button for nodes with hover states and different appearances
     based on node's minimized state.
-    
+
     The button changes appearance when:
     - Hovered (different color)
     - When the node is minimized vs expanded
     """
-    
+
     def __init__(self, parent: 'NodeHeader'):
         super().__init__(parent)
         self._header = parent
         self._node = parent._node
-        
+
         # State tracking
         self._hovered = False
         self._is_minimized = False
-        
+
         # Geometry setup - will be calculated by parent during layout
         self._rect = QRectF()
-        
+
         # Configure initial state
         self.update_config()
         self.setAcceptHoverEvents(True)
@@ -259,20 +259,20 @@ class MinimizeButton(QGraphicsObject):
         cfg = self._node._config
         if self.scene():
             self.prepareGeometryChange()
-        
+
         # Load settings for button appearance
         btn_size = cfg['minimize_btn_size']
         self._btn_radius = btn_size / 2.0
-        
+
         # Colors based on configuration - no fallback needed now that schema provides all defaults
         self._normal_color = cfg['minimize_btn_normal_color']
         self._hover_color = cfg['minimize_btn_hover_color']
         self._minimized_color = cfg['minimize_btn_minimized_color']
-        
+
         # Additional configuration options
         self._border_width = cfg['minimize_btn_border_width']
         self._border_color = cfg['minimize_btn_border_color']
-        
+
         # Update rect based on current size
         if not self._rect.isEmpty():
             center = self._rect.center()
@@ -282,7 +282,7 @@ class MinimizeButton(QGraphicsObject):
                 self._btn_radius * 2,
                 self._btn_radius * 2
             )
-        
+
         self.update()
 
     def boundingRect(self) -> QRectF:
@@ -292,9 +292,9 @@ class MinimizeButton(QGraphicsObject):
         """Return a circle path for accurate hit-testing."""
         path = QPainterPath()
         center = self._rect.center()
-        path.addEllipse(center.x() - self._btn_radius, 
+        path.addEllipse(center.x() - self._btn_radius,
                        center.y() - self._btn_radius,
-                       self._btn_radius * 2, 
+                       self._btn_radius * 2,
                        self._btn_radius * 2)
         return path
 
@@ -310,7 +310,7 @@ class MinimizeButton(QGraphicsObject):
     def sync_to_minimized_state(self, is_minimized: bool) -> None:
         """
         Syncs button appearance with node's minimized state.
-        
+
         Args:
             is_minimized: True if node is currently minimized
         """
@@ -335,19 +335,19 @@ class MinimizeButton(QGraphicsObject):
     def paint(self, painter: QPainter, option, widget=None) -> None:
         """
         Paint the minimize button with appropriate appearance based on current state.
-        
+
         Draws a circle that changes color based on:
         - Hover state (mouse over)
         - Minimized state (node's state)
         """
         if self._rect.isEmpty():
             return
-            
+
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        
+
         # Determine button color
         color = self._normal_color
-        
+
         if self._hovered:
             color = self._hover_color
         elif self._is_minimized:
@@ -355,13 +355,13 @@ class MinimizeButton(QGraphicsObject):
 
         # Draw the circle with appropriate color and border
         painter.setBrush(color)
-        
+
         # Handle border drawing
         if self._border_width > 0 and not self._border_color.alpha() == 0:
             painter.setPen(QPen(self._border_color, self._border_width))
         else:
             painter.setPen(Qt.PenStyle.NoPen)
-            
+
         center = self._rect.center()
         painter.drawEllipse(
             center.x() - self._btn_radius,
@@ -376,19 +376,19 @@ class EditableTitle(QGraphicsTextItem):
     Title item that handles editing and syncing back to the node.
     """
     __slots__ = ('_header',)
-    
+
     def __init__(self, text: str, parent: 'NodeHeader'):
         super().__init__(text, parent)
-        self._header = parent 
+        self._header = parent
         self._apply_font(is_selected=False)
         self._lock_interaction()
-        
+
     def set_color(self, color: QColor) -> None:
         self.setDefaultTextColor(color)
-        
+
     def update_selection_style(self, is_selected: bool) -> None:
         self._apply_font(is_selected)
-        
+
     def _apply_font(self, is_selected: bool) -> None:
         cfg = self._header._node._config
         font = QFont(cfg['font_family'], cfg['font_size'])
@@ -414,11 +414,11 @@ class EditableTitle(QGraphicsTextItem):
         if hasattr(self._header._node, 'name'):
             val = self._header._node.name
             full_text = val() if callable(val) else str(val)
-        
+
         # 2. Fallback to ToolTip
         if not full_text:
             full_text = self.toolTip()
-            
+
         # 3. Apply
         if full_text and full_text != self.toPlainText():
             self.setPlainText(full_text)
@@ -426,27 +426,27 @@ class EditableTitle(QGraphicsTextItem):
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
-        
+
         cursor = self.textCursor()
         cursor.select(QTextCursor.SelectionType.Document)
         self.setTextCursor(cursor)
 
     def focusOutEvent(self, event) -> None:
         """
-        Called when user clicks away or hits Enter. 
+        Called when user clicks away or hits Enter.
         Saves the text to the Node, pushes to UndoManager, and re-locks.
         """
         self._lock_interaction()
-        
+
         # 1. Clean the new text (remove newlines from Enter key)
         new_name = self.toPlainText().strip()
-        
+
         # 2. Capture the old name BEFORE overwriting the tooltip
         old_name = self.toolTip()
-        
+
         # 3. Update ToolTip IMMEDIATELY
         self.setToolTip(new_name)
-        
+
         node = self._header._node
 
         # 4. Push to UndoManager
@@ -454,7 +454,7 @@ class EditableTitle(QGraphicsTextItem):
             try:
                 from weave.canvas.undo_manager import UndoManager
                 from weave.canvas.undo_commands import NodeTitleCommand, get_node_uid
-                
+
                 um = UndoManager.of(self.scene())
                 # Only push if we aren't currently in the middle of a programmatic undo/redo
                 if um is not None and not getattr(um, '_restoring', False):
@@ -469,13 +469,13 @@ class EditableTitle(QGraphicsTextItem):
             node.set_name(new_name)
         elif hasattr(node, 'name'):
             node.name = new_name
-            
+
         super().focusOutEvent(event)
-        
+
         # 6. Trigger Layout Update
         if hasattr(node, 'enforce_min_dimensions'):
             node.enforce_min_dimensions()
-        
+
         self._header._recalculate_layout()
 
         # 7. Notify external listeners
@@ -487,7 +487,7 @@ class EditableTitle(QGraphicsTextItem):
             self.clearFocus()  # This triggers focusOutEvent
             return
         super().keyPressEvent(event)
-        
+
 class ResizeHandle(QGraphicsObject):
     """Visual resize handle — hit-test and paint only.
 

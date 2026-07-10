@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -49,10 +49,10 @@ _DTYPES = ["Auto", "float64", "float32", "int64", "int32", "complex128", "bool"]
 @register_node
 class NumpyArrayOpsNode(ThreadedNode):
     """
-    Array transformation and inspection node for NumPy arrays. 
+    Array transformation and inspection node for NumPy arrays.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -136,7 +136,7 @@ class NumpyArrayOpsNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
 
             op_name = inputs.get("op", list(_OPS.keys())[0])
@@ -162,7 +162,7 @@ class NumpyArrayOpsNode(ThreadedNode):
             return {"result": _EMPTY}
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)

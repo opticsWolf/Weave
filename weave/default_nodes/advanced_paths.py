@@ -54,12 +54,12 @@ class AdvancedPathNode(ActiveNode):
         self._mode_combo = QComboBox()
         self._mode_combo.addItems(["Join", "Split", "Resolve Name", "Resolve Absolute"])
         self._mode_combo.currentTextChanged.connect(self._on_mode_changed)
-        
+
         form.addRow("Operation:", self._mode_combo)
 
         # Register combo box as INTERNAL so its value reaches `compute()` automatically
         self._widget_core.register_widget(
-            "mode", 
+            "mode",
             self._mode_combo,
             role=PortRole.INTERNAL,
             datatype="string",
@@ -75,14 +75,14 @@ class AdvancedPathNode(ActiveNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         self.on_ui_change()
 
     def _on_mode_changed(self, mode: str) -> None:
         """Triggered when the user changes the combo box mode."""
         if self._current_mode == mode:
             return
-            
+
         self._rebuild_structure(mode)
         self.on_ui_change() # Trigger graph dirty/eval and UI sizing updates
 
@@ -90,7 +90,7 @@ class AdvancedPathNode(ActiveNode):
         """Dynamically builds or tears down ports based on the current mode."""
         if getattr(self, '_current_mode', None) == mode:
             return
-            
+
         self._current_mode = mode
 
         # Cleanly sever and remove previous dynamic input ports
@@ -108,31 +108,31 @@ class AdvancedPathNode(ActiveNode):
             self.add_input("folder", datatype="pathbase")
             self.add_input("filename", datatype="string")
             self._active_in_ports.extend(["folder", "filename"])
-            
+
             self.add_output("path_out", datatype="filepath")
             self._active_out_ports.append("path_out")
-            
+
         elif mode == "Split":
             self.add_input("path_in", datatype="filepath")
             self._active_in_ports.append("path_in")
-            
+
             self.add_output("folder_out", datatype="dirpath")
             self.add_output("filename_out", datatype="string")
             self._active_out_ports.extend(["folder_out", "filename_out"])
-            
+
         elif mode == "Resolve Name":
             self.add_input("path_in", datatype="filepath")
             self._active_in_ports.append("path_in")
-            
+
             self.add_output("filename_out", datatype="string")
             self.add_output("stem", datatype="string")
             self.add_output("extension", datatype="string")
             self._active_out_ports.extend(["filename_out", "stem", "extension"])
-            
+
         elif mode == "Resolve Absolute":
             self.add_input("path_in", datatype="pathbase")
             self._active_in_ports.append("path_in")
-            
+
             self.add_output("path_out", datatype="pathbase")
             self._active_out_ports.append("path_out")
 
@@ -146,7 +146,7 @@ class AdvancedPathNode(ActiveNode):
                 fname = inputs.get("filename")
                 if not folder or not fname:
                     return {"path_out": None}
-                
+
                 base_path = folder if isinstance(folder, Path) else Path(str(folder))
                 base_dir = base_path.parent if base_path.is_file() else base_path
                 return {"path_out": base_dir / str(fname)}
@@ -155,7 +155,7 @@ class AdvancedPathNode(ActiveNode):
                 p = inputs.get("path_in")
                 if not p:
                     return {"folder_out": None, "filename_out": None}
-                
+
                 path_obj = p if isinstance(p, Path) else Path(str(p))
                 folder = path_obj.parent
                 filename = path_obj.name
@@ -167,7 +167,7 @@ class AdvancedPathNode(ActiveNode):
                 in_val = inputs.get("path_in")
                 if not in_val:
                     return {"filename_out": None, "stem": None, "extension": None}
-                
+
                 p = in_val if isinstance(in_val, Path) else Path(str(in_val))
                 name = p.name or p.parent.name
                 stem = p.stem if p.stem else name
@@ -178,13 +178,13 @@ class AdvancedPathNode(ActiveNode):
                 in_val = inputs.get("path_in")
                 if not in_val:
                     return {"path_out": None}
-                
+
                 p = in_val if isinstance(in_val, Path) else Path(str(in_val))
                 return {"path_out": p.resolve()}
-                
+
         except Exception as exc:
             log.error(f"Error executing AdvancedPathNode ({mode}): {exc}")
-            
+
         # Fallback empty return
         return {}
 

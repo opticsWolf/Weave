@@ -23,13 +23,13 @@ _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 class SyncToolButton(QToolButton):
     """
     A QToolButton that mirrors its label, tooltip, icon, and enabled state.
-    
+
     Features:
     - Toolbar Optimized: Defaults to Auto-Raise for a flat toolbar appearance.
-    - Flexible Geometry: Can be forced to square or rectangular dimensions via the 
+    - Flexible Geometry: Can be forced to square or rectangular dimensions via the
       'dimensions' parameter (int or Iterable[int, int]).
     - Native Styles: Uses QToolButton's native setToolButtonStyle for toggling text/icons.
-    - Semantic Mapping: Automatically assigns icons and specific colors (Green/Red) 
+    - Semantic Mapping: Automatically assigns icons and specific colors (Green/Red)
       based on the label text.
     - Theme Awareness: Neutral actions follow the StyleManager's label_color.
     - Mirroring: Implements MirrorContract for two-way state synchronization.
@@ -107,7 +107,7 @@ class SyncToolButton(QToolButton):
         "Database": ("database", None),
         "Connect":  ("plug", "#4CAF50"),
         "Disconnect":("plug-off", "#F44336"),
-        
+
         # --- Expanded Database ---
         "Query":     ("database-search", None),
         "Table":     ("table", None),
@@ -139,7 +139,7 @@ class SyncToolButton(QToolButton):
         "Send":     ("send", None),
         "Build":    ("hammer", None),
         "Bug":      ("bug", None),
-        
+
         # --- Expanded Coding/Debug ---
         "Breakpoint": ("circle-dot", "#F44336"),
         "Step Over":  ("player-skip-forward", None),
@@ -195,17 +195,17 @@ class SyncToolButton(QToolButton):
     icon_changed    = Signal()
     enabled_changed = Signal(bool)
 
-    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button", 
-                 initial_icon: Optional[str] = None, show_label: bool = True, 
+    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button",
+                 initial_icon: Optional[str] = None, show_label: bool = True,
                  show_icon: bool = True,
                  dimensions: Optional[Union[int, Iterable[int]]] = None) -> None:
         super().__init__(parent)
-        
+
         self._show_label = show_label
         self._show_icon = show_icon
         self._label_text = initial_text
         self._dimensions = dimensions
-        
+
         # QToolButton specific defaults
         self.setAutoRaise(True)
         self.setText(initial_text)
@@ -220,12 +220,12 @@ class SyncToolButton(QToolButton):
         self._icons = None
         try:
             self._icons = WidgetIconProvider(
-                directory=_ICON_DIR, 
+                directory=_ICON_DIR,
                 category=StyleCategory.NODE,
-                color_field="body_text_color", 
+                color_field="body_text_color",
                 default_size=16
             )
-        except FileNotFoundError: 
+        except FileNotFoundError:
             pass
 
         # If an icon isn't explicitly provided, check if the text matches a semantic action
@@ -282,8 +282,8 @@ class SyncToolButton(QToolButton):
         new = "" if text is None else str(text)
         if self._label_text != new:
             self._label_text = new
-            self.setText(new) 
-            
+            self.setText(new)
+
             # Auto-update icon and color if label is in semantic map
             if new in self.SEMANTIC_MAP:
                 icon_name, _ = self.SEMANTIC_MAP[new]
@@ -292,7 +292,7 @@ class SyncToolButton(QToolButton):
                 self._apply_icon()
             self.label_changed.emit(new)
 
-    def label(self) -> str: 
+    def label(self) -> str:
         return self._label_text
 
     def set_tooltip(self, text: Any) -> None:
@@ -303,33 +303,33 @@ class SyncToolButton(QToolButton):
 
     def set_icon_name(self, name: Optional[str]) -> None:
         normalised = name or None
-        if normalised == self._icon_name: 
+        if normalised == self._icon_name:
             return
         self._icon_name = normalised
         self._apply_icon()
 
-    def icon_name(self) -> Optional[str]: 
+    def icon_name(self) -> Optional[str]:
         return self._icon_name
 
     def on_style_changed(self, category, _changes) -> None:
-        if category == StyleCategory.NODE: 
+        if category == StyleCategory.NODE:
             self._refresh_style()
 
     def _refresh_style(self) -> None:
         s = self._sm.get_all(StyleCategory.NODE)
-        if not s: 
+        if not s:
             return
-        
+
         # Pull default icon name from schema if none currently set
         if self._icon_name is None:
             schema_default = s.get("icon_name") or None
-            if schema_default: 
+            if schema_default:
                 self._icon_name = schema_default
 
         if self._icons is not None:
             # Base size from theme
             base_size = int(s.get("icon_size", 16))
-            
+
             # If we have fixed dimensions, scale icon to roughly 60% of the smallest side
             if self._dimensions is not None:
                 if isinstance(self._dimensions, int):
@@ -338,20 +338,20 @@ class SyncToolButton(QToolButton):
                     d_list = list(self._dimensions)
                     if d_list:
                         base_size = int(min(d_list) * 0.8)
-            
+
             self._icons.set_default_size(base_size)
-        
+
         self._apply_icon()
 
     def _apply_icon(self) -> None:
-        if self._icons is None or not self._icon_name or not self._show_icon: 
+        if self._icons is None or not self._icon_name or not self._show_icon:
             self.setIcon(QIcon())
             self.icon_changed.emit()
             return
 
         explicit_color = None
         current_text = self._label_text
-        
+
         if current_text in self.SEMANTIC_MAP:
             mapped_icon, mapped_color = self.SEMANTIC_MAP[current_text]
             if mapped_icon == self._icon_name:
@@ -362,15 +362,15 @@ class SyncToolButton(QToolButton):
         self.icon_changed.emit()
 
     def cleanup(self) -> None:
-        try: 
+        try:
             self._sm.unregister(self)
-        except Exception: 
+        except Exception:
             pass
 
     # ── Single Source of Truth Contract ──
     __mirror__ = MirrorContract(
         clone              = lambda src, _b: type(src)(
-            initial_text=src.label(), 
+            initial_text=src.label(),
             initial_icon=src.icon_name(),
             show_label=src._show_label,
             show_icon=src._show_icon,
@@ -381,7 +381,7 @@ class SyncToolButton(QToolButton):
         value_signal       = "label_changed",
         action_signal      = "clicked",
         display_properties = (
-            ("toolTip", "tooltip_changed"), 
+            ("toolTip", "tooltip_changed"),
             ("icon", "icon_changed"),
             ("enabled", "enabled_changed")
         ),

@@ -8,12 +8,12 @@ process prevention via maxtasksperchild and aggressive termination.
 Usage:
     import multiprocessing
     multiprocessing.set_start_method('spawn')
-    
+
     from weave.multiprocessing_interface import (
         setup_multiprocessing_cleanup,
         MultiprocessingNode,  # if importing nodes directly
     )
-    
+
     app = QApplication(sys.argv)
     setup_multiprocessing_cleanup(app)  # Registers both Qt and atexit handlers
 """
@@ -42,7 +42,7 @@ log = get_logger("MultiprocessingBridge")
 # ═══════════════════════════════════════════════════════════════════════════════
 
 # Recycle workers after N tasks to prevent memory leaks (None = unlimited)
-MAX_TASKS_PER_CHILD = 100  
+MAX_TASKS_PER_CHILD = 100
 
 # Timeout for graceful pool shutdown (seconds)
 POOL_SHUTDOWN_TIMEOUT = 5.0
@@ -72,7 +72,7 @@ class _PoolManager:
     _shutdown_initiated: bool = False
     _emergency_cleanup_registered: bool = False
     _active_workers: weakref.WeakSet = weakref.WeakSet()  # Track live workers
-    
+
     @classmethod
     def get_context(cls):
         """Get spawn context (cross-platform safe with Qt).
@@ -87,13 +87,13 @@ class _PoolManager:
         if cls._context is None:
             cls._context = mp.get_context('spawn')
         return cls._context
-    
+
     @classmethod
     def get_pool(cls, processes: Optional[int] = None) -> mp.Pool:
         """Return global process pool with maxtasksperchild for stability."""
         if cls._instance is None:
             ctx = cls.get_context()
-            
+
             # Initialize pool with worker recycling to prevent memory bloat
             cls._instance = ctx.Pool(
                 processes=processes,
@@ -101,16 +101,16 @@ class _PoolManager:
                 initializer=cls._init_worker_process,
                 initargs=()
             )
-            
+
             log.info(f"Started multiprocessing pool "
                     f"(workers={processes or 'auto'}, "
                     f"maxtasksperchild={MAX_TASKS_PER_CHILD})")
-            
+
             # Register emergency cleanup if not already done
             cls._register_emergency_cleanup()
-            
+
         return cls._instance
-    
+
     @staticmethod
     def _init_worker_process():
         """
@@ -125,7 +125,7 @@ class _PoolManager:
         except ImportError:
             pass
         log.debug(f"Worker process started (PID: {os.getpid()})")
-    
+
     @classmethod
     def _register_emergency_cleanup(cls):
         """Register atexit handler as safety net (Tier 2)."""
@@ -165,25 +165,25 @@ class _PoolManager:
                 pass
 
         return all(not p.is_alive() for p in workers)
-    
+
     @classmethod
     def shutdown(cls, graceful: bool = True, timeout: float = POOL_SHUTDOWN_TIMEOUT):
         """
         Tier 1: Graceful shutdown (call from Qt aboutToQuit).
-        
+
         Args:
             graceful: If True, uses close()+join(); else terminate()
             timeout: Seconds to wait for workers to finish
         """
         if cls._shutdown_initiated:
             return
-        
+
         cls._shutdown_initiated = True
         log.info(f"Initiating pool shutdown (graceful={graceful})...")
-        
+
         if cls._instance is None:
             return
-        
+
         try:
             # Cancel any running workers first (cooperative)
             for worker_ref in list(cls._active_workers):
@@ -193,7 +193,7 @@ class _PoolManager:
                         worker._token.cancel()
                     except Exception:
                         pass
-            
+
             if graceful:
                 cls._instance.close()
                 joined_cleanly = cls._join_pool_with_deadline(
@@ -208,13 +208,13 @@ class _PoolManager:
             else:
                 cls._instance.terminate()
                 cls._join_pool_with_deadline(cls._instance, timeout=timeout)
-                
+
         except Exception as e:
             log.error(f"Error during pool shutdown: {e}")
         finally:
             cls._instance = None
             log.info("Pool shutdown complete")
-    
+
     @classmethod
     def _emergency_atexit_cleanup(cls):
         """
@@ -252,16 +252,16 @@ def setup_multiprocessing_cleanup(app: QCoreApplication):
     """
     Initialize the Hybrid Shutdown Strategy.
     Call this once after creating QApplication.
-    
+
     Tier 1: Qt graceful shutdown
     Tier 2: atexit emergency fallback (already registered, but we ensure it)
     """
     # Primary: Qt graceful shutdown
     app.aboutToQuit.connect(lambda: _PoolManager.shutdown(graceful=True))
-    
+
     # Verify atexit is registered (Tier 2 fallback)
     _PoolManager._register_emergency_cleanup()
-    
+
     log.debug("Multiprocessing cleanup initialized (Hybrid Strategy)")
 
 
@@ -272,14 +272,14 @@ def setup_multiprocessing_cleanup(app: QCoreApplication):
 class MultiprocessingCancellationToken:
     """Process-safe cancellation token using mp.Event."""
     __slots__ = ("_event",)
-    
+
     def __init__(self):
         ctx = _PoolManager.get_context()
         self._event = ctx.Event()
-    
+
     def cancel(self) -> None:
         self._event.set()
-    
+
     def is_cancelled(self) -> bool:
         return self._event.is_set()
 
@@ -348,7 +348,7 @@ class MultiprocessingWorker(QRunnable):
         try:
             pickle.dumps(compute_fn)
         except (pickle.PicklingError, TypeError, AttributeError) as e:
-            raise RuntimeError(f"compute_fn must be picklable: {e}")
+            raise RuntimeError(f"compute_fn must be picklable: {e}") from e
 
         # Validate pickling of the user-provided inputs *before* we add
         # framework-owned IPC objects (the mp.Event and mp.Queue, which
@@ -361,8 +361,8 @@ class MultiprocessingWorker(QRunnable):
         except (pickle.PicklingError, TypeError, AttributeError) as e:
             raise RuntimeError(
                 f"input data must be picklable for subprocess dispatch: {e}"
-            )
-    
+            ) from e
+
     def run(self) -> None:
         """Execute in QThreadPool thread."""
         if self._token.is_cancelled():
@@ -440,7 +440,7 @@ class MultiprocessingWorker(QRunnable):
                 self.signals.error.emit((exc, tb))
         finally:
             self._cleanup()
-    
+
     def _drain_queue(self, final: bool = False):
         """Pull items from intermediate queue."""
         timeout = 0.1 if final else 0.001
@@ -455,7 +455,7 @@ class MultiprocessingWorker(QRunnable):
                     break
         except Exception:
             pass
-    
+
     def _cleanup(self):
         """Cleanup resources."""
         try:
@@ -476,44 +476,44 @@ class SharedMemoryHandle:
     Shared memory handle with automatic cleanup registration.
     Prevents shared memory leaks if the app crashes.
     """
-    
+
     _global_handles: List['SharedMemoryHandle'] = []
-    
+
     def __init__(self, shm: 'mp.shared_memory.SharedMemory', name: str, size: int):
         self.shm = shm
         self.name = name
         self.size = size
         self._closed = False
         self._unlink_on_exit = True
-        
+
         # Register for emergency cleanup
         SharedMemoryHandle._global_handles.append(self)
-    
+
     @classmethod
     def create(cls, size: int) -> 'SharedMemoryHandle':
         """Create new shared memory block."""
         ctx = _PoolManager.get_context()
         shm = ctx.shared_memory.SharedMemory(create=True, size=size)
         handle = cls(shm, shm.name, size)
-        
+
         # Register atexit cleanup for this specific segment
         atexit.register(handle._emergency_unlink)
         return handle
-    
+
     def copy_from(self, buffer):
         self.shm.buf[:len(buffer)] = buffer
-    
+
     def to_numpy(self, dtype, shape):
         """View as numpy array (zero-copy)."""
         import numpy as np
         return np.ndarray(shape, dtype=dtype, buffer=self.shm.buf)
-    
+
     def close(self):
         """Close this reference (call from subprocess)."""
         if not self._closed:
             self.shm.close()
             self._closed = True
-    
+
     def unlink(self):
         """Permanently remove (call from main process when done)."""
         if self._unlink_on_exit:
@@ -525,7 +525,7 @@ class SharedMemoryHandle:
             # Remove from tracking
             if self in SharedMemoryHandle._global_handles:
                 SharedMemoryHandle._global_handles.remove(self)
-    
+
     def _emergency_unlink(self):
         """Emergency cleanup via atexit."""
         if self._unlink_on_exit:
@@ -533,10 +533,10 @@ class SharedMemoryHandle:
                 self.shm.unlink()
             except Exception:
                 pass
-    
+
     def __getstate__(self):
         return {'name': self.name, 'size': self.size}
-    
+
     def __setstate__(self, state):
         self.name = state['name']
         self.size = state['size']

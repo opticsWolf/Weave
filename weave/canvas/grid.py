@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -142,7 +142,7 @@ class GridRenderer:
         xx, yy = np.meshgrid(x_coords, y_coords)
         # Using a list comprehension for QPointF conversion is the fastest
         # path for PySide6's drawPoints C++ binding
-        pts = [QPointF(x, y) for x, y in zip(xx.ravel(), yy.ravel())]
+        pts = [QPointF(x, y) for x, y in zip(xx.ravel(), yy.ravel(), strict=True)]
         painter.drawPoints(pts)
 
     # ------------------------------------------------------------------
@@ -226,8 +226,8 @@ class GridRenderer:
         x_coords = np.arange(f_left, right  + spacing, spacing)
         y_coords = np.arange(f_top,  bottom + spacing, spacing)
 
-        # GAP FIX: Cast coordinates to integer indices safely using np.round() 
-        # to prevent IEEE 754 floating-point precision errors from randomly 
+        # GAP FIX: Cast coordinates to integer indices safely using np.round()
+        # to prevent IEEE 754 floating-point precision errors from randomly
         # dropping major grid accents as the user pans the camera!
         x_indices = np.round(x_coords / spacing).astype(np.int64)
         y_indices = np.round(y_coords / spacing).astype(np.int64)
@@ -244,9 +244,9 @@ class GridRenderer:
         flat_major = major_mask.ravel()
 
         minor_pts = [QPointF(float(x), float(y))
-                     for x, y, m in zip(flat_x, flat_y, flat_major) if not m]
+                     for x, y, m in zip(flat_x, flat_y, flat_major, strict=True) if not m]
         major_pts = [QPointF(float(x), float(y))
-                     for x, y, m in zip(flat_x, flat_y, flat_major) if m]
+                     for x, y, m in zip(flat_x, flat_y, flat_major, strict=True) if m]
 
         painter.setPen(minor_pen)
         if minor_pts:

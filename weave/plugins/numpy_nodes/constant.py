@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 
 numpy_constant_nodes.py
 -----------------------
-Two lightweight source nodes that emit a single ``float`` scalar constant 
+Two lightweight source nodes that emit a single ``float`` scalar constant
 selected from a dropdown. No input ports; one output port.
 Adheres to Weave Framework Custom Node V6 Rules.
 
@@ -153,7 +153,7 @@ _SCI_IDX_TO_VAL, _SCI_DEFAULT_IDX, _SCI_DEFAULT_VAL = _build_index_maps(_SCI_ENT
 
 class _ConstantNodeBase(ThreadedNode):
     """
-    Internal base for constant nodes. 
+    Internal base for constant nodes.
     Threaded source node adhering to V6 standards.
     """
 
@@ -185,7 +185,7 @@ class _ConstantNodeBase(ThreadedNode):
         _populate_combo(self._combo_const, self._ENTRIES)
         self._combo_const.setCurrentIndex(self._DEFAULT_IDX)
         form.addRow("Constant:", self._combo_const)
-        
+
         self._widget_core.register_widget(
             "constant", self._combo_const,
             role=PortRole.INTERNAL, datatype="str", default=self._DEFAULT_VAL,
@@ -199,7 +199,7 @@ class _ConstantNodeBase(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",
@@ -236,10 +236,10 @@ class _ConstantNodeBase(ThreadedNode):
                 raise KeyError(f"Unknown constant key: {key!r}")
 
             desc = next((d for (_l, k, d) in self._ENTRIES if k == key), "")
-            
+
             # Emit status from worker thread
             self.status_updated.emit(f"{value:.15g}\n{desc}")
-            
+
             return {"value": np.float64(value)}
 
         except Exception as exc:
@@ -249,7 +249,7 @@ class _ConstantNodeBase(ThreadedNode):
     # ── Post-eval flush (Main Thread) ───────────────────────────────────────
     def on_evaluate_finished(self) -> None:
         """Main-thread completion hook per V6 §8."""
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("value")
         if result is not None:
             self.value_changed.emit(float(result))

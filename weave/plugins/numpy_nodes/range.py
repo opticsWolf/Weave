@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 numpy_range_nodes.py
 -------------------
 Updated range generator nodes (1D and 2D).
-Aligned with V6 declarative UI contracts, push_display bypass, 
+Aligned with V6 declarative UI contracts, push_display bypass,
 and pinned footer status labels.
 """
 from __future__ import annotations
@@ -18,10 +18,10 @@ from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import (
-    QComboBox, 
-    QDoubleSpinBox, 
-    QFormLayout, 
-    QLabel, 
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
     QSpinBox
 )
 
@@ -37,22 +37,22 @@ log = get_logger("NumpyRangeNodes")
 # ── Module-level constants ─────────────────────────────────────────────────
 
 _GEN_MODES: Tuple[Tuple[str, str], ...] = (
-    ("Arange", "arange"), 
+    ("Arange", "arange"),
     ("Linspace", "linspace")
 )
 
 _DTYPE_OPTIONS: Tuple[Tuple[str, str], ...] = (
-    ("float64", "float64"), 
+    ("float64", "float64"),
     ("float32", "float32"),
-    ("int64", "int64"), 
-    ("int32", "int32"), 
+    ("int64", "int64"),
+    ("int32", "int32"),
     ("complex128", "complex128"),
 )
 
 _RESULT_MODES: Tuple[Tuple[str, str], ...] = (
-    ("Meshgrid X", "meshgrid_x"), 
+    ("Meshgrid X", "meshgrid_x"),
     ("Meshgrid Y", "meshgrid_y"),
-    ("Meshgrid Stack", "meshgrid_stack"), 
+    ("Meshgrid Stack", "meshgrid_stack"),
     ("Outer Product", "outer"),
     ("Column Stack", "column_stack"),
 )
@@ -164,7 +164,7 @@ class NumpyRange1DNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         form.addRow(self._footer_sep)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",
@@ -308,7 +308,7 @@ class NumpyRange2DNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         form.addRow(self._footer_sep)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="str", default="Idle",

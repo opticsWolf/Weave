@@ -75,11 +75,11 @@ class LogPane(QWidget):
         self._text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self._text.setMaximumBlockCount(self._max_lines)
 
-        #self.setMinimumHeight(0) 
+        #self.setMinimumHeight(0)
         #self._text.setMinimumHeight(0)
 
         self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, 
+            QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Ignored
             )
 

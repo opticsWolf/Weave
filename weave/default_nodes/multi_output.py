@@ -40,7 +40,7 @@ log = get_logger("DynamicMultiOutput")
 
 class _DynamicMultiBase(ActiveNode):
     """Base handler for dynamic multi-output port management.
-    
+
     Leaf classes must override:
         _WIDGET_CLASS, _DATATYPE, _DEFAULT_VALUE, _LABEL_PREFIX,
         _INITIAL_COUNT, MAX_OUTPUTS, _DEFAULT_TITLE and all ClassVar metadata.
@@ -59,7 +59,7 @@ class _DynamicMultiBase(ActiveNode):
         # Resolve title from class default if not explicitly provided during instantiation
         final_title = title if title is not None else self._DEFAULT_TITLE
         super().__init__(title=final_title, **kwargs)
-        
+
         count = initial_count if initial_count is not None else self._INITIAL_COUNT
 
         # 1. Ports
@@ -126,10 +126,10 @@ class _DynamicMultiBase(ActiveNode):
         form: QFormLayout = self._widget_core.layout()
         port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
         internal_name = f"internal_{port_name}"
-        
+
         widget = self._WIDGET_CLASS()
         self._configure_widget(widget, i)
-        
+
         # Add to the end of the form
         form.addRow(f"{self._LABEL_PREFIX} {i}:", widget)
 
@@ -189,12 +189,12 @@ class _DynamicMultiBase(ActiveNode):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Read directly from output widgets. Process dynamic counts."""
         result: Dict[str, Any] = {}
-        
+
         # Resolve dynamic count from upstream if attached
         count_val = inputs.get("count")
         new_count = max(1, min(self.MAX_OUTPUTS, int(count_val) if count_val is not None else self._current_count))
         result["_sync_count"] = new_count
-        
+
         for i in range(new_count):
             port_name = f"{self._LABEL_PREFIX.lower()}_{i}"
             internal_name = f"internal_{port_name}"
@@ -258,7 +258,7 @@ class _DynamicMultiBase(ActiveNode):
         stale_ports = [p.name for p in self.outputs if p.name.startswith(f"{prefix}_")]
         if stale_ports:
             self.remove_ports(stale_ports, is_output=True)
-            
+
         form: QFormLayout = self._widget_core.layout()
         for i in range(self._current_count):
             port_name = f"{prefix}_{i}"

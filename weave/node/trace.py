@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -53,11 +53,11 @@ class TracePathMixin:
         return rect
 
     def _calculate_path(
-        self, 
-        p_src: QPointF, 
-        p_dst: QPointF, 
-        connection_type: str, 
-        start_sign: float = 1.0, 
+        self,
+        p_src: QPointF,
+        p_dst: QPointF,
+        connection_type: str,
+        start_sign: float = 1.0,
         end_sign: float = -1.0
     ) -> QPainterPath:
         path = QPainterPath()
@@ -67,7 +67,7 @@ class TracePathMixin:
             # Initial 20px horizontal line for both start and end ports
             p1 = QPointF(p_src.x() + start_sign * 20.0, p_src.y())
             p2 = QPointF(p_dst.x() + end_sign * 20.0, p_dst.y())
-            
+
             path.lineTo(p1)
             path.lineTo(p2)
             path.lineTo(p_dst)
@@ -77,7 +77,7 @@ class TracePathMixin:
             p1 = QPointF(p_src.x() + start_sign * 10.0, p_src.y())
             p2 = QPointF(p_dst.x() + end_sign * 10.0, p_dst.y())
             mid_x = (p1.x() + p2.x()) / 2.0
-            
+
             path.lineTo(p1)
             path.lineTo(mid_x, p1.y())
             path.lineTo(mid_x, p2.y())
@@ -94,7 +94,7 @@ class TracePathMixin:
             cp2 = QPointF(p_dst.x() + end_sign * ctrl_dist, p_dst.y())
 
             path.cubicTo(cp1, cp2, p_dst)
-            
+
         return path
 
 
@@ -165,7 +165,7 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
         config = self._style_manager.get_all(StyleCategory.TRACE)
         config.update(self._local_style)
         self._setup_pens(config)
-        
+
         # Determine connection type (bezier, straight, angular)
         self._connection_type = config.get("connection_type", "bezier")
 

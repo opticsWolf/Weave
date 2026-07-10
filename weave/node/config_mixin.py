@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -136,7 +136,7 @@ class NodeConfigMixin:
     def on_style_changed(self, category: StyleCategory, changes: Dict[str, Any]) -> None:
         """
         Callback method called when the StyleManager notifies about style changes.
-    
+
         Args:
             category (StyleCategory): The style category that changed.
             changes (Dict[str, Any]): Dictionary of style key-value pairs that changed.
@@ -154,7 +154,7 @@ class NodeConfigMixin:
             if hasattr(self, 'header'):
                 self.header._recalculate_layout()
                 self.header._title.update_selection_style(self.isSelected())
-    
+
             # Re-derive _custom_header_bg from the stored palette index against the
             # freshly-updated theme palette.  Must be called AFTER _config.update()
             # (so the new palette is available) but BEFORE _update_colors() (so the
@@ -174,16 +174,16 @@ class NodeConfigMixin:
             # are only recalculated when update_config() is called explicitly.
             if hasattr(self, 'handle') and hasattr(self.handle, 'update_config'):
                 self.handle.update_config()
-    
+
             self._recalculate_paths()
             self.enforce_min_dimensions()
             self.update_geometry()
             self.update()
-    
+
             # Ensure sub-components also repaint
-            if hasattr(self, 'header'): 
+            if hasattr(self, 'header'):
                 self.header.update()
-            if hasattr(self, 'body'): 
+            if hasattr(self, 'body'):
                 self.body.update()
 
         elif category == StyleCategory.PORT:

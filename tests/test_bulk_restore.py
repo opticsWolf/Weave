@@ -61,7 +61,7 @@ def test_bulk_delete_restore():
         n = BulkAddOne(f"n{i}")
         canvas.add_node(n, (i * 120, 0))
         nodes.append(n)
-    for a, b in zip(nodes, nodes[1:]):
+    for a, b in zip(nodes, nodes[1:], strict=False):  # pairwise: unequal by design
         assert ConnectionFactory.create(canvas, a.outputs[0], b.inputs[0])
     _process_events(150)
 
@@ -91,7 +91,7 @@ def test_bulk_delete_restore():
 
     from weave.canvas.undo_commands import resolve_node_by_uuid
     restored = [resolve_node_by_uuid(canvas, uid) for uid in uids]
-    missing = [uid[:8] for uid, node in zip(uids, restored) if node is None]
+    missing = [uid[:8] for uid, node in zip(uids, restored, strict=True) if node is None]
     assert not missing, f"nodes missing after undo: {missing}"
     assert len(canvas._node_manager.nodes) == N_NODES, (
         f"expected {N_NODES} nodes, got {len(canvas._node_manager.nodes)}")
@@ -147,7 +147,7 @@ def test_bulk_delete_restore_widget_nodes():
         timer.execute()
         _process_events(120)
     except Exception as e:
-        raise AssertionError(f"countdown execute failed: {e}")
+        raise AssertionError(f"countdown execute failed: {e}") from e
 
     uids = [n.get_uuid_string() for n in nodes]
 
@@ -168,7 +168,7 @@ def test_bulk_delete_restore_widget_nodes():
             break
 
     restored = [resolve_node_by_uuid(canvas, uid) for uid in uids]
-    missing = [uid[:8] for uid, node in zip(uids, restored) if node is None]
+    missing = [uid[:8] for uid, node in zip(uids, restored, strict=True) if node is None]
     assert not missing, f"widget nodes missing after undo: {missing}"
 
     # The restored timer must not claim to be computing (bug 1) and

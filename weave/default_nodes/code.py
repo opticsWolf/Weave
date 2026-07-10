@@ -57,12 +57,12 @@ def resolve_language(lang_hint: str, default: str) -> str:
         lang_obj = detect_language_from_filename(lang_hint)
         if lang_obj:
             return lang_obj.name
-            
+
     # Attempt direct or alias lookup (e.g. "javascript" or "js")
     lang_obj = get_language(lang_hint)
     if lang_obj:
         return lang_obj.name
-        
+
     return lang_hint
 
 
@@ -96,7 +96,7 @@ class CodeDisplayNode(ThreadedNode):
 
         self.add_input("code", datatype="string")
         self.add_input("language", datatype="string")
-        
+
         # Passthrough output — mirrors MarkdownDisplayNode emitting "html".
         self.add_output("code", datatype="string")
         self.add_output("language", datatype="string")
@@ -133,7 +133,7 @@ class CodeDisplayNode(ThreadedNode):
         try:
             if self.is_compute_cancelled():
                 return {"code": "", "language": self._language}
-            
+
             code = str(inputs.get("code", "") or "")
             lang_hint = str(inputs.get("language", "") or "")
             resolved_lang = resolve_language(lang_hint, self._language)
@@ -367,7 +367,7 @@ class CodeEditInputNode(ThreadedNode):
 
         self.add_input("code_in", datatype="string")
         self.add_input("language", datatype="string")
-        
+
         self.add_output("code_out", datatype="string")
         self.add_output("language", datatype="string")
 
@@ -576,7 +576,7 @@ class CodeDiffNode(ThreadedNode):
         self.add_input("old", datatype="string")
         self.add_input("new", datatype="string")
         self.add_input("language", datatype="string")
-        
+
         self.add_output("diff", datatype="string")
         self.add_output("language", datatype="string")
 
@@ -617,7 +617,7 @@ class CodeDiffNode(ThreadedNode):
 
             old = str(inputs.get("old", "") or "")
             new = str(inputs.get("new", "") or "")
-            
+
             lang_hint = str(inputs.get("language", "") or "")
             resolved_lang = resolve_language(lang_hint, self._language)
 

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -58,10 +58,10 @@ _DTYPES = ["Auto", "float64", "float32", "int64", "int32", "complex128", "bool"]
 @register_node
 class NumpyUnaryMathNode(ThreadedNode):
     """
-    Element-wise unary continuous math node for NumPy arrays. 
+    Element-wise unary continuous math node for NumPy arrays.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -132,7 +132,7 @@ class NumpyUnaryMathNode(ThreadedNode):
 
         # V6 §6: Cross-thread wiring for UI updates
         self.status_updated.connect(self._on_status_updated)
-        
+
         # Initial structural sync
         self.on_ui_change()
 
@@ -156,7 +156,7 @@ class NumpyUnaryMathNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
 
             op_name = inputs.get("op", list(_OPS.keys())[0])
@@ -175,7 +175,7 @@ class NumpyUnaryMathNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nDtype: {arr.dtype}")
-            
+
             return {"result": arr}
 
         except Exception as exc:
@@ -184,7 +184,7 @@ class NumpyUnaryMathNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main-thread completion hook per V6 §8."""
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)

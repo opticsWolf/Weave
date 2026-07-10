@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -68,7 +68,7 @@ _NAN_MAP: Dict[str, str] = {
 @register_node
 class NumpyBasicStatisticsNode(ThreadedNode):
     """Basic statistical node for NumPy arrays. Operates on the flattened array."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -120,7 +120,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
         self._spin_percentile.setValue(50.0)
         self._label_percentile = QLabel("Percentile:")
         form.addRow(self._label_percentile, self._spin_percentile)
-        
+
         self._widget_core.register_widget(
             "label_percentile", self._label_percentile,
             role=PortRole.DISPLAY, add_to_layout=False
@@ -156,7 +156,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
 
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
-            
+
         self.status_updated.connect(self._on_status_updated)
 
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -169,7 +169,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for input A")
                 return {"result": _EMPTY}
-            
+
             A = np.asarray(A_raw)
             op_name = inputs.get("op", "Mean")
             ignore_nans = bool(inputs.get("ignore_nan", True))
@@ -177,7 +177,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
             # Determine function name
             func_name = _NAN_MAP.get(op_name) if ignore_nans else op_name.lower().replace(" ", "")
             if func_name == "standarddeviation": func_name = "std" # normalize string
-            
+
             func = getattr(np, func_name)
 
             # Compute
@@ -202,7 +202,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
         self._widget_core.push_display("status", text)
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         result = self._get_cached_value("result")
         if result is not None:
             self.result_changed.emit(result)
@@ -219,7 +219,7 @@ class NumpyBasicStatisticsNode(ThreadedNode):
 @register_node
 class NumpyAdvancedStatisticsNode(ThreadedNode):
     """Advanced statistical node with NaN toggles and dynamic axis range locking."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -259,7 +259,7 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
 
         # 3. Axis Control
         self._spin_axis = QSpinBox()
-        self._spin_axis.setRange(-1, 0) 
+        self._spin_axis.setRange(-1, 0)
         self._spin_axis.setSpecialValueText("None (Flat)")
         self._spin_axis.setValue(-1)
         form.addRow("Axis:", self._spin_axis)
@@ -276,7 +276,7 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
         self._spin_percentile.setValue(50.0)
         self._label_percentile = QLabel("Percentile:")
         form.addRow(self._label_percentile, self._spin_percentile)
-        
+
         self._widget_core.register_widget("label_percentile", self._label_percentile, role=PortRole.DISPLAY, add_to_layout=False)
         self._widget_core.register_widget("percentile", self._spin_percentile, role=PortRole.BIDIRECTIONAL, default=50.0, add_to_layout=False)
 
@@ -313,7 +313,7 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"result": _EMPTY, "_sync_ndim": 1}
-            
+
             A = np.asarray(A_raw)
             actual_ndim = A.ndim
             op_name = inputs.get("op", "Mean")
@@ -343,7 +343,7 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"shape: ({shape_str})\nelements: {arr.size}\ndtype: {arr.dtype}")
-            
+
             return {"result": arr, "_sync_ndim": actual_ndim}
 
         except Exception as exc:
@@ -355,8 +355,8 @@ class NumpyAdvancedStatisticsNode(ThreadedNode):
         self._widget_core.push_display("status", text)
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         # Sync dimensionality to UI
         sync_ndim = self._get_cached_value("_sync_ndim")
         if sync_ndim is not None and sync_ndim != self._current_ndim:

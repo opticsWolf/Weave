@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -50,7 +50,7 @@ class NumpyTTestNode(ThreadedNode):
     Evaluates 1-Sample and 2-Sample T-Tests returning statistics and p-values.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -81,8 +81,8 @@ class NumpyTTestNode(ThreadedNode):
         # 3. Widgets & Registration per V6 §3 & §5
         self._combo_op = QComboBox()
         self._combo_op.addItems([
-            "1-Sample T-Test", 
-            "Independent 2-Sample T-Test", 
+            "1-Sample T-Test",
+            "Independent 2-Sample T-Test",
             "Paired (Related) 2-Sample T-Test"
         ])
         form.addRow("Test Type:", self._combo_op)
@@ -159,13 +159,13 @@ class NumpyTTestNode(ThreadedNode):
         )
 
         self._current_shape: Tuple[int, ...] = ()
-        
+
         # Cross-thread wiring for V6 status updates
         self.status_updated.connect(self._on_status_updated)
-        
+
         if not HAS_SCIPY:
             self.status_updated.emit("Error: scipy missing")
-        
+
         self.on_ui_change()
 
     @Slot(str)
@@ -207,7 +207,7 @@ class NumpyTTestNode(ThreadedNode):
             shape = A.shape
             axis_val = int(inputs.get("axis", -1))
             axis = None if axis_val == -1 else min(axis_val, max(0, A.ndim - 1))
-            
+
             op = str(inputs.get("op", "Independent 2-Sample T-Test"))
 
             if "1-Sample" in op:
@@ -217,7 +217,7 @@ class NumpyTTestNode(ThreadedNode):
                 if B_raw is None:
                     self.status_updated.emit("Waiting for B")
                     return {"statistic": _EMPTY, "p_value": _EMPTY, "_sync_shape": shape}
-                
+
                 B = np.asarray(B_raw)
                 if "Independent" in op:
                     eq_var = "True" in str(inputs.get("equal_var", "True"))
@@ -242,12 +242,12 @@ class NumpyTTestNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main thread loop hook per V6 §8."""
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         stat = self._get_cached_value("statistic")
         pval = self._get_cached_value("p_value")
@@ -271,7 +271,7 @@ class NumpyTTestNode(ThreadedNode):
 @register_node
 class NumpyNormalityTestNode(ThreadedNode):
     """Evaluates whether an array sample comes from a normal distribution. Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -412,11 +412,11 @@ class NumpyNormalityTestNode(ThreadedNode):
             return {"statistic": _EMPTY, "p_value": _EMPTY, "_sync_shape": ()}
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         stat = self._get_cached_value("statistic")
         pval = self._get_cached_value("p_value")
@@ -439,7 +439,7 @@ class NumpyNormalityTestNode(ThreadedNode):
 @register_node
 class NumpyANOVANode(ThreadedNode):
     """1-Way Analysis of Variance (ANOVA) comparing means across multiple groups. Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -530,7 +530,7 @@ class NumpyANOVANode(ThreadedNode):
                 arr = inputs.get(group)
                 if arr is not None:
                     arrays.append(np.asarray(arr))
-            
+
             if len(arrays) < 2:
                 self.status_updated.emit(f"Need >=2 groups (Found {len(arrays)})")
                 return {"statistic": _EMPTY, "p_value": _EMPTY, "_sync_shape": ()}
@@ -538,7 +538,7 @@ class NumpyANOVANode(ThreadedNode):
             shape = arrays[0].shape
             axis_val = int(inputs.get("axis", -1))
             axis = 0 if axis_val == -1 else min(axis_val, max(0, arrays[0].ndim - 1))
-            
+
             if axis_val == -1:
                 arrays = [a.ravel() for a in arrays]
 
@@ -558,11 +558,11 @@ class NumpyANOVANode(ThreadedNode):
             return {"statistic": _EMPTY, "p_value": _EMPTY, "_sync_shape": ()}
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
+        super().on_evaluate_finished()
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         stat = self._get_cached_value("statistic")
         pval = self._get_cached_value("p_value")

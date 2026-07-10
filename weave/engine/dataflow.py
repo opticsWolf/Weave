@@ -291,7 +291,7 @@ class DataFlowCore:
             log.error("compute() failed on %s: %s\n%s",
                       type(self).__name__, e, tb)
             # Mark cache entries as invalid but preserve values
-            for port_name, entry in self._cached_values.items():
+            for entry in self._cached_values.values():
                 if isinstance(entry, CacheEntry):
                     entry.is_valid = False
             self.on_compute_error(e)
@@ -455,7 +455,7 @@ class DataFlowCore:
 
             # Strategy 3: First available input (fallback)
             if val is None and input_values:
-                for in_name, in_val in input_values.items():
+                for in_val in input_values.values():
                     if in_val is not None:
                         val = in_val
                         break

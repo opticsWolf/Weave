@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -87,7 +87,7 @@ class PythonArithmeticNode(ThreadedNode):
     Binary arithmetic node for scalar floats using Python's math module.
     Threaded execution per V5 §1.
     """
-    
+
     # Signals
     result_changed = Signal(object)
     status_updated = Signal(str)
@@ -103,19 +103,19 @@ class PythonArithmeticNode(ThreadedNode):
 
     def __init__(self, title: str = "Float Arithmetic", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         # 1. Graph ports
         self.add_input("A", datatype="float")
         self.add_input("B", datatype="float")
         self.add_output("result", datatype="float")
-        
+
         # 2. Layout + WidgetCore
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
-        
+
         # 3. Widgets & Registration
         # INTERNAL: Operation selector
         self._combo_op = QComboBox()
@@ -127,9 +127,9 @@ class PythonArithmeticNode(ThreadedNode):
             role=PortRole.INTERNAL, datatype="string", default=_OPS[0][0],
             add_to_layout=False,
         )
-        
+
         form.addRow(SeparatorLine())
-        
+
         # BIDIRECTIONAL: Scalar B fallback widget
         self._spin_scalar_b = QDoubleSpinBox()
         self._spin_scalar_b.setRange(-1e12, 1e12)
@@ -142,29 +142,29 @@ class PythonArithmeticNode(ThreadedNode):
             role=PortRole.BIDIRECTIONAL, datatype="float", default=1.0,
             add_to_layout=False,
         )
-        
+
         form.addRow(SeparatorLine())
-        
+
         # DISPLAY: Status label (cosmetic, transient)
         self._label_status = QLabel("Waiting for input")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="string", default="Waiting for input",
             add_to_layout=False,
         )
-        
+
         # 4. Mount & Patch
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         # 5. Cross-thread UI wiring
         self.status_updated.connect(self._on_status_updated)
         self.on_ui_change()  # Initial structural sync
@@ -181,32 +181,32 @@ class PythonArithmeticNode(ThreadedNode):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Strict I/O contract evaluation per V5 §6. Thread-safe, no Qt access."""
         _EMPTY = 0.0
-        
+
         if self.is_compute_cancelled():
             return {"result": _EMPTY}
-        
+
         try:
             a = inputs.get("A")
             b = inputs.get("B")
-            
+
             if a is None or b is None:
                 self.status_updated.emit("Waiting for input")
                 return {"result": _EMPTY}
-            
+
             op_name = inputs.get("op", _OPS[0][0])
             func = next((f for n, f in _OPS if n == op_name), None)
-            
+
             if not func:
                 raise ValueError(f"Unknown operation: {op_name}")
-            
+
             res = func(float(a), float(b))
-            
+
             if self.is_compute_cancelled():
                 return {"result": _EMPTY}
-            
+
             self.status_updated.emit(f"Result: {res:.6f}")
             return {"result": res}
-            
+
         except Exception as exc:
             self.status_updated.emit(f"Error: {exc}")
             return {"result": _EMPTY}
@@ -237,7 +237,7 @@ class PythonArithmeticNode(ThreadedNode):
 @register_node
 class PythonUnaryMathNode(ThreadedNode):
     """Unary math node using Python's `math` module. Threaded execution per V5 §1."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -281,7 +281,7 @@ class PythonUnaryMathNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="string", default="Waiting for input",
@@ -313,7 +313,7 @@ class PythonUnaryMathNode(ThreadedNode):
             if val is None:
                 self.status_updated.emit("Waiting for input")
                 return {"result": _EMPTY}
-            
+
             op_name = inputs.get("op", _OPS_U[0][0])
             func = next((f for n, f in _OPS_U if n == op_name), None)
             if not func:

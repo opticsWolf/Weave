@@ -60,7 +60,7 @@ class PathPickerWidget(CompositeValueWidget):
         layout.setSpacing(4)
 
         self.line_edit = QLineEdit()
-        
+
         # Map modes to semantic SyncButton labels and distinct tooltips
         mode_action_map = {
             "file": "Import",         # Triggers "folder-open" icon
@@ -68,7 +68,7 @@ class PathPickerWidget(CompositeValueWidget):
             "save_file": "Save",    # Triggers "device-floppy" icon (Green)
             "new_folder": "Open"    # Triggers "folder-open" icon
         }
-        
+
         mode_tooltip_map = {
             "file": "Select File...",
             "folder": "Select Folder...",

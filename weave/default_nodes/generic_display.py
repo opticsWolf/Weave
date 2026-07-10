@@ -337,7 +337,7 @@ class GenericDisplayNode(ThreadedNode):
                 self._widget_core.push_display("display", self._pending_text)
                 self.display_updated.emit(self._pending_text)
                 self._pending_text = None
-                
+
                 # Force repaint for proxy cache invalidation
                 self._display.viewport().update()
                 self.update()
@@ -353,7 +353,7 @@ class GenericDisplayNode(ThreadedNode):
                 preview_text = self._build_display_text(value)
                 # V6: push_display for streaming bypasses graph state
                 self._widget_core.push_display("display", preview_text)
-                
+
                 self._display.viewport().update()
                 self.update()
             except Exception as exc:

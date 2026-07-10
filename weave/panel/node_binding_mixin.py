@@ -33,9 +33,9 @@ log = logging.getLogger("NodePanel")
 
 class NodeBindingMixin:
     """
-    Mixin responsible for binding to a Node, managing static/dynamic modes, 
+    Mixin responsible for binding to a Node, managing static/dynamic modes,
     pinning, and watching node lifetime.
-    
+
     Expects the host class to provide:
         - self._node (Optional[Node])
         - self._static (bool)
@@ -49,7 +49,7 @@ class NodeBindingMixin:
         """Bind to *node* — populate the panel with mirror widgets."""
         if self._node is node:
             return
-            
+
         # Check locks
         if (self._static or self._pinned) and self._node is not None:
             log.debug(
@@ -70,7 +70,7 @@ class NodeBindingMixin:
 
         self._node = node
         self._static = static
-        
+
         # Update Header UI
         title = self._node_title(node)
         if not static:
@@ -115,7 +115,7 @@ class NodeBindingMixin:
                 node.state_changed.connect(self._on_node_state_changed)
             except (RuntimeError, TypeError):
                 pass
-                
+
         if hasattr(node, "title_changed"):
             try:
                 node.title_changed.connect(self._on_node_title_changed)
@@ -146,7 +146,7 @@ class NodeBindingMixin:
         """Core unbind logic."""
         if self._node is None:
             return
-            
+
         node = self._node
         wc = getattr(node, "_widget_core", None)
 
@@ -172,7 +172,7 @@ class NodeBindingMixin:
                 node.state_changed.disconnect(self._on_node_state_changed)
             except (RuntimeError, TypeError):
                 pass
-                
+
         if hasattr(node, "title_changed"):
             try:
                 node.title_changed.disconnect(self._on_node_title_changed)
@@ -187,14 +187,14 @@ class NodeBindingMixin:
                 pass
 
         self._unwatch_node_lifetime(node)
-        
+
         # Tear down mirrors (Delegated to MirrorManagerMixin)
         if hasattr(self, '_tear_down_mirrors'):
             self._tear_down_mirrors()
 
         self._node = None
         self._pinned = False
-        
+
         # Reset Header UI
         self._header.set_title("")
         self._header.set_state_text("")
@@ -210,40 +210,40 @@ class NodeBindingMixin:
             node.destroyed.connect(self._on_linked_node_destroyed)
         except (RuntimeError, TypeError):
             pass
-            
+
         scene = None
         try:
             scene = node.scene()
         except RuntimeError:
             pass
-            
+
         if scene is not None and hasattr(scene, "node_removed"):
             try:
                 scene.node_removed.connect(self._on_scene_node_removed)
             except (RuntimeError, TypeError):
                 pass
-                
+
         self._watching_lifetime = True
 
     def _unwatch_node_lifetime(self, node: "Node") -> None:
         """Stop watching for node destruction."""
         if not self._watching_lifetime:
             return
-            
+
         self._watching_lifetime = False
-        
+
         if _cpp_is_valid(node):
             try:
                 node.destroyed.disconnect(self._on_linked_node_destroyed)
             except (RuntimeError, TypeError):
                 pass
-                
+
             scene = None
             try:
                 scene = node.scene()
             except RuntimeError:
                 pass
-                
+
             if scene is not None and hasattr(scene, "node_removed"):
                 try:
                     scene.node_removed.disconnect(self._on_scene_node_removed)
@@ -255,15 +255,15 @@ class NodeBindingMixin:
         """Handle pin toggle from header."""
         if self._node is None or self._static:
             return
-            
+
         self._pinned = pinned
-        
+
         if pinned:
             if not self._watching_lifetime:
                 self._watch_node_lifetime(self._node)
         else:
             self._unwatch_node_lifetime(self._node)
-            
+
         self.pin_changed.emit(pinned)
 
     @Slot()
@@ -273,20 +273,20 @@ class NodeBindingMixin:
             "Panel: linked node destroyed (static=%s, pinned=%s).",
             self._static, self._pinned,
         )
-        
+
         was_static = self._static
-        
+
         # Cleanup watching
         watching = self._watching_lifetime
         self._watching_lifetime = False
-        
+
         if watching and self._node is not None and _cpp_is_valid(self._node):
             scene = None
             try:
                 scene = self._node.scene()
             except RuntimeError:
                 pass
-                
+
             if scene is not None and hasattr(scene, "node_removed"):
                 try:
                     scene.node_removed.disconnect(self._on_scene_node_removed)
@@ -296,7 +296,7 @@ class NodeBindingMixin:
         # Disconnect signals from dying node
         node = self._node
         wc = getattr(node, "_widget_core", None) if node is not None else None
-        
+
         if wc is not None and _cpp_is_valid(node):
             for sig_name, slot in [
                 ("value_changed", self._on_node_value_changed),
@@ -311,7 +311,7 @@ class NodeBindingMixin:
                     getattr(wc, sig_name).disconnect(slot)
                 except (RuntimeError, TypeError):
                     pass
-                    
+
         if node is not None and _cpp_is_valid(node):
             if hasattr(node, "state_changed"):
                 try:
@@ -332,14 +332,14 @@ class NodeBindingMixin:
         # Tear down UI
         if hasattr(self, '_tear_down_mirrors'):
             self._tear_down_mirrors()
-            
+
         self._node = None
         self._static = False
         self._pinned = False
-        
+
         self._header.set_pin_visible(False)
         self._header.set_pin_checked(False)
-        
+
         if was_static:
             # Mirror panel: dock should close
             self._header.set_title("[deleted]")
@@ -381,9 +381,9 @@ class NodeBindingMixin:
             return node.header._title.toPlainText()
         except Exception:
             pass
-            
+
         name = getattr(node, "name", None)
         if name:
             return str(name)
-            
+
         return type(node).__name__

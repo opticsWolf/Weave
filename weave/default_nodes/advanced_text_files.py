@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtCore import Signal, QTimer
-from PySide6.QtWidgets import ( QComboBox, QCheckBox, 
+from PySide6.QtWidgets import ( QComboBox, QCheckBox,
                                QDoubleSpinBox, QFormLayout, QLabel )
-from weave.node.base import VerticalSizePolicy  
+from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode, ThreadedManualNode
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
@@ -28,7 +28,7 @@ log = get_logger("AdvancedTextLoader")
 @register_node
 class AdvancedTextLoaderNode(ThreadedNode):
     """
-    Advanced source node that loads text from a file. 
+    Advanced source node that loads text from a file.
     Can be driven manually, by an upstream filepath, or re-triggered dynamically.
     """
 
@@ -80,7 +80,7 @@ class AdvancedTextLoaderNode(ThreadedNode):
         form.addRow("Status:", self._label_status)
 
         # 7. Register Widgets
-        
+
         # CRITICAL: Binding the picker to the "filepath" port using PortRole.INPUT.
         # This tells the WidgetCore to auto-disable the widget and overwrite its text
         # visually when an edge is connected to the "filepath" graph port.
@@ -126,7 +126,7 @@ class AdvancedTextLoaderNode(ThreadedNode):
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
         self.on_ui_change()
-        
+
         # Thread sync state
         self._sync_status: str = "Ready"
         self._sync_filepath: Optional[str] = None
@@ -154,7 +154,7 @@ class AdvancedTextLoaderNode(ThreadedNode):
         # or the fallback PathPickerWidget (if disconnected).
         path_str = inputs.get("filepath")
         encoding = inputs.get("internal_encoding", "utf-8")
-        
+
         # Capture the incoming path to sync back to the main thread UI later
         self._sync_filepath = str(path_str) if path_str else ""
 
@@ -169,13 +169,13 @@ class AdvancedTextLoaderNode(ThreadedNode):
 
         try:
             content = path.read_text(encoding=encoding)
-            
+
             if self.is_compute_cancelled():
                 return {"text": "", "filepath_out": None}
-                
+
             self._sync_status = f"Loaded {len(content):,} chars."
             return {"text": content, "filepath_out": path}
-            
+
         except UnicodeDecodeError:
             self._sync_status = f"Decode Error ({encoding}). Try another."
             log.error(f"Failed to decode {path.name} using {encoding}")
@@ -229,13 +229,13 @@ class AdvancedTextLoaderNode(ThreadedNode):
         """Release resources safely."""
         self.cancel_compute()
         super().cleanup()
-      
+
 
 @register_node
 class AdvancedTextSaverNode(ThreadedManualNode):
     """
     Advanced destination node that saves text content.
-    Inherits from ThreadedManualNode to cleanly hijack the evaluation loop, 
+    Inherits from ThreadedManualNode to cleanly hijack the evaluation loop,
     allowing robust debouncing and manual triggers using native Weave APIs.
     """
 
@@ -339,7 +339,7 @@ class AdvancedTextSaverNode(ThreadedManualNode):
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
         self.on_ui_change()
-        
+
         # Cross-thread syncing states
         self._sync_status: str = "Ready"
         self._sync_filepath: Optional[str] = None
@@ -356,10 +356,10 @@ class AdvancedTextSaverNode(ThreadedManualNode):
         """Hijack the native execute sequence to flag this as a true disk write."""
         self._auto_save_timer.stop()
         self._intent_to_save = True  # Tell the worker to write to disk
-        
+
         if hasattr(self, "_widget_core"):
             self._widget_core.push_display("status", "Evaluating...")
-        
+
         # Native ThreadedManualNode execution (gathers inputs safely and starts worker)
         super().execute()
 
@@ -411,13 +411,13 @@ class AdvancedTextSaverNode(ThreadedManualNode):
 
         text = str(inputs.get("text", "") or "")
         path_str = str(inputs.get("filepath", "") or "")
-        
+
         # Capture exactly what we are evaluating for main-thread confirmation
         self._sync_filepath = path_str
         self._sync_text = text
 
         intent = getattr(self, "_intent_to_save", False)
-        
+
         # Determine the fallback dictionary so output cache is unaffected by dry runs
         prev_path = getattr(self, "_last_saved_filepath", "")
         safe_return = {"saved_path": Path(prev_path) if prev_path else None}
@@ -443,18 +443,18 @@ class AdvancedTextSaverNode(ThreadedManualNode):
             return {"saved_path": Path(path_str)}
 
         path = Path(path_str)
-        
+
         try:
             # Ensure parent directories exist
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
-            
+
             if self.is_compute_cancelled():
                 return {"saved_path": None}
-                
+
             self._sync_status = f"Saved {len(text):,} chars."
             return {"saved_path": path}
-            
+
         except Exception as exc:
             self._sync_status = f"Write Error: {str(exc)[:40]}"
             log.error(f"Error saving file {path}: {exc}")
@@ -482,11 +482,11 @@ class AdvancedTextSaverNode(ThreadedManualNode):
         if getattr(self, "_intent_to_save", False):
             val = self._get_cached_value("saved_path")
             if val is not None:
-                # Only update deduplication tracking memory on successful write 
+                # Only update deduplication tracking memory on successful write
                 if getattr(self, "_sync_status", "").startswith("Saved"):
                     self._last_saved_text = self._sync_text
                     self._last_saved_filepath = self._sync_filepath
-                
+
                 self.file_saved.emit(val)
                 # Pulse the execution port so downstream loaders know to reload
                 self.pulse("on_saved", payload=True)

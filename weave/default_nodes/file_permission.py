@@ -31,7 +31,7 @@ class FilePermissionNode(ThreadedNode):
 
         # 1. Ports
         self.add_input("in_files", datatype="list")
-        
+
         # Original structural output
         self.add_output("permissions_map", datatype="list")
         # NEW: Flat list output
@@ -47,16 +47,16 @@ class FilePermissionNode(ThreadedNode):
         layout.addWidget(self._list_widget)
 
         self._widget_core.register_widget(
-            "ui_state", 
-            self._list_widget, 
-            role=PortRole.INTERNAL, 
+            "ui_state",
+            self._list_widget,
+            role=PortRole.INTERNAL,
             datatype="list",
             default=[],
             add_to_layout=False
         )
 
         self.set_content_widget(self._widget_core)
-        
+
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
@@ -69,16 +69,16 @@ class FilePermissionNode(ThreadedNode):
 
         # 1. Capture the upstream list of files
         self._sync_in_files = inputs.get("in_files", [])
-        
+
         # 2. Extract UI state
         ui_state = inputs.get("ui_state", [])
 
         # 3. Clean up edge cases and separate data
         valid_paths = set(self._sync_in_files)
-        
+
         cleaned_map = []
         flat_paths = []
-        
+
         for item in ui_state:
             path = item.get("path")
             if path in valid_paths:
@@ -93,6 +93,6 @@ class FilePermissionNode(ThreadedNode):
     def on_evaluate_finished(self) -> None:
         """Runs on the Main Thread after compute() completes."""
         super().on_evaluate_finished()
-        
+
         if hasattr(self, "_sync_in_files"):
             self._list_widget.set_available_files(self._sync_in_files)

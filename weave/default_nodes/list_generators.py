@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -33,7 +33,7 @@ log = get_logger("AdvancedListGen")
 @register_node
 class IntRangeListNode(ThreadedNode):
     """Generates integer lists using Python's built-in range()."""
-    
+
     list_changed = Signal(list)
 
     # ── Registry metadata ────────────────────────────────────────────
@@ -58,7 +58,7 @@ class IntRangeListNode(ThreadedNode):
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
-        
+
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
@@ -99,7 +99,7 @@ class IntRangeListNode(ThreadedNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         # V6 FIX: Complete the initialization cycle
         self.on_ui_change()
 
@@ -149,7 +149,7 @@ class IntRangeListNode(ThreadedNode):
 @register_node
 class FloatRangeListNode(ThreadedNode):
     """Generates float lists using NumPy's arange()."""
-    
+
     list_changed = Signal(list)
 
     # ── Registry metadata ────────────────────────────────────────────
@@ -174,7 +174,7 @@ class FloatRangeListNode(ThreadedNode):
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
-        
+
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
@@ -218,7 +218,7 @@ class FloatRangeListNode(ThreadedNode):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         # V6 FIX: Complete the initialization cycle
         self.on_ui_change()
 

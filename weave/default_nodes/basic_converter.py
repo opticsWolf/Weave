@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -43,7 +43,7 @@ class FloatToIntConverterNode(ThreadedNode):
     Converts a float to an integer using a specified method.
     Threaded execution per V5 §1.
     """
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -57,18 +57,18 @@ class FloatToIntConverterNode(ThreadedNode):
 
     def __init__(self, title: str = "Float to Int", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
-        
+
         # 1. Graph ports
         self.add_input("val", datatype="float")
         self.add_output("result", datatype="int")
-        
+
         # 2. Layout + WidgetCore
         form = QFormLayout()
         form.setContentsMargins(5, 5, 5, 5)
         form.setSpacing(4)
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
-        
+
         # 3. Widgets & Registration
         # INTERNAL: Conversion method selector
         self._combo_method = QComboBox()
@@ -80,29 +80,29 @@ class FloatToIntConverterNode(ThreadedNode):
             role=PortRole.INTERNAL, datatype="string", default=_CONVERSION_METHODS[0][0],
             add_to_layout=False,
         )
-        
+
         form.addRow(SeparatorLine())
-        
+
         # DISPLAY: Status label (cosmetic, transient)
         self._label_status = QLabel("Waiting for input")
         self._label_status.setEnabled(False)
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
             "status", self._label_status,
             role=PortRole.DISPLAY, datatype="string", default="Waiting for input",
             add_to_layout=False,
         )
-        
+
         # 4. Mount & Patch
         self.set_content_widget(self._widget_core)
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
             self._widget_core.refresh_widget_palettes()
-            
+
         # 5. Cross-thread UI wiring
         self.status_updated.connect(self._on_status_updated)
         self.on_ui_change()  # Initial structural sync
@@ -128,29 +128,29 @@ class FloatToIntConverterNode(ThreadedNode):
             if val is None:
                 self.status_updated.emit("Waiting for input")
                 return {"result": _EMPTY}
-            
+
             method_name = inputs.get("method", _CONVERSION_METHODS[0][0])
             func = next((f for n, f in _CONVERSION_METHODS if n == method_name), None)
             if not func:
                 raise ValueError(f"Unknown method: {method_name}")
-            
+
             # Safe float conversion
             val_f = float(val)
-            
+
             # Execute conversion
             res = func(val_f)
-            
+
             if self.is_compute_cancelled():
                 return {"result": _EMPTY}
-            
+
             # Validate finite result before casting to int
             if not math.isfinite(res):
                 raise ValueError("Result is not finite (inf/nan)")
-            
+
             res_int = int(res)
             self.status_updated.emit(f"Converted: {res_int}")
             return {"result": res_int}
-            
+
         except Exception as exc:
             self.status_updated.emit(f"Error: {exc}")
             return {"result": _EMPTY}

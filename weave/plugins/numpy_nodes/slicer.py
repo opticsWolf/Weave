@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -73,10 +73,10 @@ class NumpyArraySlicerNode(ThreadedNode):
         self._label_status.setWordWrap(True)
         self._label_status.setMinimumWidth(160)
         form.addRow(self._label_status)
-        
+
         self._widget_core.register_widget(
-            "status", self._label_status, 
-            role=PortRole.DISPLAY, datatype="string", default="Idle", 
+            "status", self._label_status,
+            role=PortRole.DISPLAY, datatype="string", default="Idle",
             add_to_layout=False
         )
 
@@ -92,7 +92,7 @@ class NumpyArraySlicerNode(ThreadedNode):
 
         # Cross-thread wiring for V6 status updates
         self.status_updated.connect(self._on_status_updated)
-        
+
         self.on_ui_change()
 
     @Slot(str)
@@ -109,7 +109,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         """Adds, removes, and scales dim controls securely on the main thread."""
         if not new_shape:
             new_shape = ()
-            
+
         new_ndim = len(new_shape)
         old_ndim = len(self._current_shape)
 
@@ -127,7 +127,7 @@ class NumpyArraySlicerNode(ThreadedNode):
                 continue
 
             max_val = max(0, size - 1)
-            
+
             # SpinBoxes are given range bounds safely (-size to support negative indexing)
             widgets["idx"].setRange(-size, max_val)
             widgets["start"].setRange(-size, size)
@@ -144,10 +144,10 @@ class NumpyArraySlicerNode(ThreadedNode):
     def _add_dim(self, d: int) -> None:
         """Builds the 5 controls (Mode, Idx, Start, Stop, Step) for dimension d."""
         form: QFormLayout = self._widget_core.layout()
-        
+
         # Insert before the footer status row
         insertion_idx = form.rowCount() - 1
-        
+
         sep = SeparatorLine()
         form.insertRow(insertion_idx, sep); insertion_idx += 1
 
@@ -156,7 +156,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         combo_mode.addItems(["All (:)", "Index", "Slice"])
         form.insertRow(insertion_idx, f"Dim {d} Mode:", combo_mode); insertion_idx += 1
         self._widget_core.register_widget(
-            f"mode_{d}", combo_mode, role=PortRole.INTERNAL, 
+            f"mode_{d}", combo_mode, role=PortRole.INTERNAL,
             datatype="string", default="All (:)", add_to_layout=False
         )
 
@@ -166,7 +166,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         lbl_idx = QLabel(f"Dim {d} Index:")
         form.insertRow(insertion_idx, lbl_idx, spin_idx); insertion_idx += 1
         self._widget_core.register_widget(
-            f"idx_{d}", spin_idx, role=PortRole.BIDIRECTIONAL, 
+            f"idx_{d}", spin_idx, role=PortRole.BIDIRECTIONAL,
             datatype="int", default=0, add_to_layout=False
         )
 
@@ -176,7 +176,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         lbl_start = QLabel(f"Dim {d} Start:")
         form.insertRow(insertion_idx, lbl_start, spin_start); insertion_idx += 1
         self._widget_core.register_widget(
-            f"start_{d}", spin_start, role=PortRole.BIDIRECTIONAL, 
+            f"start_{d}", spin_start, role=PortRole.BIDIRECTIONAL,
             datatype="int", default=0, add_to_layout=False
         )
 
@@ -185,7 +185,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         lbl_stop = QLabel(f"Dim {d} Stop:")
         form.insertRow(insertion_idx, lbl_stop, spin_stop); insertion_idx += 1
         self._widget_core.register_widget(
-            f"stop_{d}", spin_stop, role=PortRole.BIDIRECTIONAL, 
+            f"stop_{d}", spin_stop, role=PortRole.BIDIRECTIONAL,
             datatype="int", default=1, add_to_layout=False
         )
 
@@ -194,7 +194,7 @@ class NumpyArraySlicerNode(ThreadedNode):
         lbl_step = QLabel(f"Dim {d} Step:")
         form.insertRow(insertion_idx, lbl_step, spin_step); insertion_idx += 1
         self._widget_core.register_widget(
-            f"step_{d}", spin_step, role=PortRole.BIDIRECTIONAL, 
+            f"step_{d}", spin_step, role=PortRole.BIDIRECTIONAL,
             datatype="int", default=1, add_to_layout=False
         )
 
@@ -211,7 +211,7 @@ class NumpyArraySlicerNode(ThreadedNode):
     def _remove_dims(self, from_idx: int, to_idx: int) -> None:
         """Tears down controls safely when array dimensions shrink."""
         form: QFormLayout = self._widget_core.layout()
-        
+
         for d in range(to_idx - 1, from_idx - 1, -1):
             w_dict = self._dim_widgets.pop(d, None)
             if w_dict:
@@ -249,7 +249,7 @@ class NumpyArraySlicerNode(ThreadedNode):
             if w:
                 w["idx"].setVisible(is_idx)
                 w["lbl_idx"].setVisible(is_idx)
-                
+
                 w["start"].setVisible(is_slice)
                 w["lbl_start"].setVisible(is_slice)
                 w["stop"].setVisible(is_slice)
@@ -288,15 +288,15 @@ class NumpyArraySlicerNode(ThreadedNode):
                 if mode == "Index":
                     idx = int(inputs.get(f"idx_{d}", 0))
                     slice_tuple.append(idx)
-                    
+
                 elif mode == "Slice":
                     start = int(inputs.get(f"start_{d}", 0))
                     stop = int(inputs.get(f"stop_{d}", shape[d]))
                     step = int(inputs.get(f"step_{d}", 1))
                     if step == 0:
-                        step = 1 
+                        step = 1
                     slice_tuple.append(slice(start, stop, step))
-                    
+
                 else:  # All (:)
                     slice_tuple.append(slice(None))
 
@@ -307,7 +307,7 @@ class NumpyArraySlicerNode(ThreadedNode):
 
             out_shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({out_shape_str})\nDtype: {arr.dtype}")
-            
+
             # Pass shape safely back to main-thread for UI reconciliation
             return {"result": arr, "_sync_shape": shape}
 

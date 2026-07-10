@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -84,7 +84,7 @@ class CanvasFormatter(logging.Formatter):
 # ==============================================================================
 
 # Lazy import — only used if connect_qt_handler() is called
-_qt_handler: Optional[logging.Handler] = None
+_qt_handler: Optional["_QtSignalHandler"] = None
 
 
 class _QtSignalHandler(logging.Handler):

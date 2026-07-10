@@ -166,7 +166,7 @@ JAVA_LANGUAGE = LanguageDefinition(
 
 RUBY_LANGUAGE = LanguageDefinition(
     name="ruby",
-    keywords=frozenset({"BEGIN", "END", "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield", "private", "protected", "public", "include", "extend", "prepend", "attr_reader", "attr_writer", "attr_accessor", "require", "require_relative", "load", "raise", "throw", "catch", "lambda", "proc", "block_given?", "loop", "open", "puts", "print", "p", "gets", "chomp", "gsub", "sub", "map", "select", "reject", "each", "inject", "reduce", "find", "detect", "collect", "sort", "split", "join", "strip", "length", "size", "empty?", "nil?", "is_a?", "kind_of?", "instance_of?", "respond_to?", "method_missing", "initialize", "new", "freeze", "dup", "clone", "tap", "then", "yield_self"}),
+    keywords=frozenset({"BEGIN", "END", "alias", "and", "begin", "break", "case", "class", "def", "defined?", "do", "else", "elsif", "end", "ensure", "false", "for", "if", "in", "module", "next", "nil", "not", "or", "redo", "rescue", "retry", "return", "self", "super", "then", "true", "undef", "unless", "until", "when", "while", "yield", "private", "protected", "public", "include", "extend", "prepend", "attr_reader", "attr_writer", "attr_accessor", "require", "require_relative", "load", "raise", "throw", "catch", "lambda", "proc", "block_given?", "loop", "open", "puts", "print", "p", "gets", "chomp", "gsub", "sub", "map", "select", "reject", "each", "inject", "reduce", "find", "detect", "collect", "sort", "split", "join", "strip", "length", "size", "empty?", "nil?", "is_a?", "kind_of?", "instance_of?", "respond_to?", "method_missing", "initialize", "new", "freeze", "dup", "clone", "tap", "yield_self"}),
     types=frozenset({"Integer", "Float", "String", "Symbol", "Array", "Hash", "Range", "Regexp", "Proc", "Lambda", "IO", "File", "Dir", "Time", "Date", "DateTime", "Struct", "Class", "Module", "Object", "BasicObject", "TrueClass", "FalseClass", "NilClass", "Exception", "StandardError", "ArgumentError", "NameError", "NoMethodError", "RuntimeError", "TypeError", "IndexError", "KeyError", "IOError", "EOFError", "SystemCallError", "Errno", "Thread", "Fiber", "Mutex", "Encoding", "Enumerator", "Comparable", "Kernel", "Binding", "Method", "UnboundMethod", "Data"}),
     constants=frozenset({"true", "false", "nil", "__LINE__", "__FILE__", "__ENCODING__", "__dir__"}),
     self_keywords=frozenset({"self"}),
@@ -236,7 +236,7 @@ SHELL_LANGUAGE = LanguageDefinition(
         "systemctl", "service", "init", "journalctl", "dmesg", "sysctl",
         # Network tools
         "curl", "wget", "ssh", "ssh-keygen", "ssh-copy-id", "ssh-agent",
-        "ssh-add", "scp", "rsync", "ping", "traceroute", "nslookup", "dig",
+        "ssh-add", "ping", "traceroute", "nslookup", "dig",
         "host", "whois", "netstat", "ss", "ip", "ifconfig", "route",
         "nc", "netcat", "nmap", "tcpdump", "iptables", "ufw",
         # Development & build tools
@@ -261,7 +261,7 @@ SHELL_LANGUAGE = LanguageDefinition(
         "modprobe", "lsmod", "insmod", "rmmod", "depmod", "mkinitramfs",
         "update-grub", "grub-install", "parted", "gparted",
         # Advanced I/O & concurrency
-        "dd", "ionice", "nice", "strace", "ltrace", "lsof", "fuser",
+        "ionice", "nice", "strace", "ltrace", "lsof", "fuser",
         "inotifywait", "inotifywatch",
     }),
     line_comment="#",

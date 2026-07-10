@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -50,7 +50,7 @@ from weave.node.enums import NodeState, VerticalSizePolicy, DisabledBehavior
 __all__ = [
     "ThreadedNode",
     "ThreadedManualNode",
-    
+
     # Re-exported structural enums for clean facade imports by node authors
     "NodeState",
     "VerticalSizePolicy",

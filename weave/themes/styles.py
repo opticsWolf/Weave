@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -343,17 +343,17 @@ def _create_default_schema(category: StyleCategory) -> Any:
 class StyleManager(QObject):
     """
     Central manager for all visual styles across the node graph system.
-    
+
     Storage invariant:
         Schemas always hold raw Python types (list, str, int, float, bool, dict).
         Qt types are produced at read-time and coerced away at write-time.
     """
-    
+
     style_changed = Signal(object, dict)
     theme_changed = Signal(str)
-    
+
     _instance: Optional['StyleManager'] = None
-    
+
     @classmethod
     def instance(cls) -> 'StyleManager':
         if cls._instance is None:
@@ -362,13 +362,13 @@ class StyleManager(QObject):
             # immediately so it is ready before any subscriber registers.
             cls._instance._boot()
         return cls._instance
-    
+
     @classmethod
     def reset_instance(cls) -> None:
         if cls._instance is not None:
             cls._instance.deleteLater()
         cls._instance = None
-    
+
     def __init__(self):
         super().__init__()
         if StyleManager._instance is not None:
@@ -412,11 +412,11 @@ class StyleManager(QObject):
                 self._dict_cache[_cat] = None
 
         self._initialized = False   # Set True after discover + restore in _boot()
-    
+
     # ==========================================================================
     # BATCH UPDATES
     # ==========================================================================
-    
+
     @contextmanager
     def batch_update(self):
         self._suppress_signals = True
@@ -431,14 +431,14 @@ class StyleManager(QObject):
             self._pending_changes = {
                 cat: {} for cat in iter_all_categories()
             }
-    
+
     # ==========================================================================
     # REGISTRATION
     # ==========================================================================
-    
+
     def register(self, subscriber: Any, category: StyleCategory) -> None:
         self._subscribers[category].add(subscriber)
-    
+
     def unregister(self, subscriber: Any, category: Optional[StyleCategory] = None) -> None:
         if category is not None:
             self._subscribers[category].discard(subscriber)
@@ -471,11 +471,11 @@ class StyleManager(QObject):
         self._subscribers.pop(category, None)
         self._dict_cache.pop(category, None)
         self._pending_changes.pop(category, None)
-    
+
     # ==========================================================================
     # ACCESS  (read-time: raw → Qt)
     # ==========================================================================
-    
+
     def get(self, category: StyleCategory, key: str, default: Any = None) -> Any:
         """Retrieve a single style value, auto-converted to its Qt type."""
         schema = self._schemas.get(category)
@@ -484,7 +484,7 @@ class StyleManager(QObject):
             enum_fields = _get_enum_fields(type(schema))
             return _convert_field_for_read(key, value, enum_fields)
         return default
-    
+
     def get_all(self, category: StyleCategory) -> Dict[str, Any]:
         """
         Return all style values for a category with Qt-type conversion.
@@ -499,15 +499,15 @@ class StyleManager(QObject):
                 for k, v in raw.items()
             }
         return dict(self._dict_cache[category])
-    
+
     def get_schema(self, category: StyleCategory) -> Any:
         """Return the raw schema object (raw Python types only)."""
         return self._schemas.get(category)
-    
+
     # ==========================================================================
     # UPDATES  (write-time: Qt → raw)
     # ==========================================================================
-    
+
     def update(self, category: StyleCategory, **kwargs) -> Set[str]:
         """
         Update style values. Accepts raw Python types or Qt types.
@@ -516,19 +516,19 @@ class StyleManager(QObject):
         schema = self._schemas.get(category)
         if not schema:
             return set()
-        
+
         changed = set()
         for key, value in kwargs.items():
             if not hasattr(schema, key):
                 continue
-            
+
             store_value = _deep_coerce_for_storage(value)
             current = getattr(schema, key)
-            
+
             if current != store_value:
                 setattr(schema, key, store_value)
                 changed.add(key)
-        
+
         if changed:
             self._dict_cache[category] = None
             # Build the notification payload with Qt-converted values so that
@@ -547,17 +547,17 @@ class StyleManager(QObject):
                 self._pending_changes[category].update(qt_changes)
             else:
                 self._notify_subscribers(category, qt_changes)
-        
+
         return changed
-    
+
     # ==========================================================================
     # THEMES
     # ==========================================================================
-    
+
     @property
     def current_theme(self) -> str:
         return self._current_theme
-    
+
     @property
     def default_theme(self) -> str:
         """
@@ -569,7 +569,7 @@ class StyleManager(QObject):
     @property
     def available_themes(self) -> List[str]:
         return list(THEMES.keys())
-    
+
     def apply_theme(self, theme_name: str, *, persist_workspace: bool = False) -> bool:
         """Apply *theme_name* and broadcast the result to all subscribers.
 
@@ -977,21 +977,21 @@ class StyleManager(QObject):
             s.sync()
         except Exception as exc:
             _debug_print(f"set_minimap_corner() failed: {exc}")
-    
+
     def register_theme(self, name: str, overrides: Dict[StyleCategory, Dict[str, Any]]) -> None:
         THEMES[name] = overrides
-    
+
     def _reset_to_defaults(self) -> None:
         self._schemas = {
             cat: _create_default_schema(cat) for cat in iter_all_categories()
         }
         for cat in iter_all_categories():
             self._dict_cache[cat] = None
-    
+
     # ==========================================================================
     # SERIALIZATION  (JSON-compatible)
     # ==========================================================================
-    
+
     @staticmethod
     def _serialize_value(obj: Any) -> Any:
         """
@@ -999,7 +999,7 @@ class StyleManager(QObject):
         a passthrough, but defensively handles any Qt objects that slip through.
         """
         return _deep_coerce_for_storage(obj) if obj is not None else None
-    
+
     @staticmethod
     def _deserialize_value(obj: Any) -> Any:
         """
@@ -1021,11 +1021,11 @@ class StyleManager(QObject):
         if isinstance(obj, list):
             return [StyleManager._deserialize_value(v) for v in obj]
         return obj
-    
+
     # ==========================================================================
     # EXPORT / IMPORT
     # ==========================================================================
-    
+
     def export_current(self) -> Dict[str, Any]:
         data = {
             "__meta__": {"version": "1.0", "base_theme": self._current_theme}
@@ -1034,7 +1034,7 @@ class StyleManager(QObject):
             raw = _schema_to_dict(self._schemas[cat])
             data[cat.name] = self._serialize_value(raw)
         return data
-    
+
     def export_theme(self, theme_name: str) -> Optional[Dict[str, Any]]:
         if theme_name not in THEMES:
             return None
@@ -1044,7 +1044,7 @@ class StyleManager(QObject):
         for cat, overrides in THEMES[theme_name].items():
             data[cat.name] = self._serialize_value(overrides)
         return data
-    
+
     def import_theme(self, name: str, data: Dict[str, Any], apply: bool = False) -> bool:
         overrides: Dict[StyleCategory, Dict[str, Any]] = {}
         for key, value in data.items():
@@ -1057,18 +1057,18 @@ class StyleManager(QObject):
                     overrides[category] = deserialized
             except KeyError:
                 pass
-        
+
         if overrides:
             self.register_theme(name, overrides)
             if apply:
                 self.apply_theme(name, persist_workspace=True)
             return True
         return False
-    
+
     # ==========================================================================
     # FILE I/O
     # ==========================================================================
-    
+
     def save_to_file(self, filepath: str, theme_name: Optional[str] = None, indent: int = 2) -> bool:
         try:
             data = self.export_theme(theme_name) if theme_name else self.export_current()
@@ -1080,22 +1080,22 @@ class StyleManager(QObject):
         except (IOError, OSError, TypeError) as e:
             _debug_print(f"save_to_file() failed: {e}")
             return False
-    
+
     def load_from_file(self, filepath: str, theme_name: Optional[str] = None, apply: bool = True) -> bool:
         try:
             with open(filepath, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            
+
             if theme_name is None:
                 meta = data.get("__meta__", {})
                 theme_name = meta.get("theme_name") or meta.get("base_theme")
                 if theme_name is None:
                     import os
                     theme_name = os.path.splitext(os.path.basename(filepath))[0]
-            
+
             meta = data.get("__meta__", {})
             is_full_state = "base_theme" in meta and "theme_name" not in meta
-            
+
             if is_full_state and apply:
                 with self.batch_update():
                     for cat in iter_all_categories():
@@ -1112,11 +1112,11 @@ class StyleManager(QObject):
                 return True
             else:
                 return self.import_theme(theme_name, data, apply=apply)
-                
+
         except (FileNotFoundError, json.JSONDecodeError, IOError, OSError) as e:
             _debug_print(f"load_from_file() failed: {e}")
             return False
-    
+
     def save_current_as_theme(self, theme_name: str, filepath: Optional[str] = None) -> bool:
         overrides: Dict[Any, Dict[str, Any]] = {}
         for cat in iter_all_categories():
@@ -1125,14 +1125,14 @@ class StyleManager(QObject):
             diff = {k: v for k, v in current_dict.items() if v != default_dict.get(k)}
             if diff:
                 overrides[cat] = diff
-        
+
         self.register_theme(theme_name, overrides)
         return self.save_to_file(filepath, theme_name=theme_name) if filepath else True
-    
+
     # ==========================================================================
     # NOTIFICATION
     # ==========================================================================
-    
+
     def _notify_subscribers(self, category, changes: Dict[str, Any]) -> None:
         try:
             self.style_changed.emit(category, changes)
@@ -1149,7 +1149,7 @@ class StyleManager(QObject):
                     _ = subscriber.objectName()
                 except RuntimeError:
                     continue
-            
+
             try:
                 if hasattr(subscriber, 'on_style_changed'):
                     subscriber.on_style_changed(category, changes)
@@ -1159,7 +1159,7 @@ class StyleManager(QObject):
                 _debug_print(f"Subscriber notification failed for {subscriber}: {e}")
 
 
-# ============================================================================ 
+# ============================================================================
 # CONVENIENCE FUNCTIONS
 # ============================================================================
 

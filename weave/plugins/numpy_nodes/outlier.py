@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -44,7 +44,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
     Filters or clips arrays based on standard deviation (Z-Score) thresholds.
     Threaded execution per V6 §1.
     """
-    
+
     result_changed = Signal(object) # Emits dict: {"filtered": ..., "outlier_mask": ...}
     status_updated = Signal(str)
 
@@ -127,7 +127,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
             self._widget_core.patch_proxy()
 
         self._current_shape: Tuple[int, ...] = ()
-        
+
         # Cross-thread wiring for UI updates
         self.status_updated.connect(self._on_status_updated)
         self.on_ui_change()
@@ -164,11 +164,11 @@ class NumpyZScoreFilterNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"filtered": _EMPTY, "outlier_mask": _EMPTY, "_sync_shape": ()}
-            
+
             A = np.asarray(A_raw)
             shape = A.shape
             axis_val = int(inputs.get("axis", -1))
-            
+
             axis = None if axis_val == -1 else min(axis_val, max(0, A.ndim - 1))
             threshold = float(inputs.get("threshold", 3.0))
             action = str(inputs.get("action", "Mask (Insert NaNs)"))
@@ -177,7 +177,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
             mean = np.nanmean(A, axis=axis, keepdims=True)
             std = np.nanstd(A, axis=axis, keepdims=True)
             std = np.where(std == 0, 1e-10, std) # Prevent ZeroDivision
-            
+
             z_scores = np.abs((A - mean) / std)
             outlier_mask = z_scores > threshold
 
@@ -199,7 +199,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
             outliers_found = np.count_nonzero(outlier_mask)
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nOutliers: {outliers_found}")
-            
+
             return {"filtered": arr, "outlier_mask": outlier_mask, "_sync_shape": shape}
 
         except Exception as exc:
@@ -208,12 +208,12 @@ class NumpyZScoreFilterNode(ThreadedNode):
 
     def on_evaluate_finished(self) -> None:
         """Main thread loop hook per V6 §8."""
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         filtered = self._get_cached_value("filtered")
         mask = self._get_cached_value("outlier_mask")
@@ -237,7 +237,7 @@ class NumpyZScoreFilterNode(ThreadedNode):
 @register_node
 class NumpyIQRFilterNode(ThreadedNode):
     """Filters or clips arrays based on Interquartile Range (IQR). Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -345,11 +345,11 @@ class NumpyIQRFilterNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"filtered": _EMPTY, "outlier_mask": _EMPTY, "_sync_shape": ()}
-            
+
             A = np.asarray(A_raw)
             shape = A.shape
             axis_val = int(inputs.get("axis", -1))
-            
+
             axis = None if axis_val == -1 else min(axis_val, max(0, A.ndim - 1))
             multiplier = float(inputs.get("multiplier", 1.5))
             action = str(inputs.get("action", "Mask (Insert NaNs)"))
@@ -358,10 +358,10 @@ class NumpyIQRFilterNode(ThreadedNode):
             q25 = np.nanpercentile(A, 25, axis=axis, keepdims=True)
             q75 = np.nanpercentile(A, 75, axis=axis, keepdims=True)
             iqr = q75 - q25
-            
+
             lower_bound = q25 - multiplier * iqr
             upper_bound = q75 + multiplier * iqr
-            
+
             outlier_mask = (A < lower_bound) | (A > upper_bound)
 
             if "Mask" in action:
@@ -380,7 +380,7 @@ class NumpyIQRFilterNode(ThreadedNode):
             outliers_found = np.count_nonzero(outlier_mask)
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nOutliers: {outliers_found}")
-            
+
             return {"filtered": arr, "outlier_mask": outlier_mask, "_sync_shape": shape}
 
         except Exception as exc:
@@ -388,12 +388,12 @@ class NumpyIQRFilterNode(ThreadedNode):
             return {"filtered": _EMPTY, "outlier_mask": _EMPTY, "_sync_shape": ()}
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         filtered = self._get_cached_value("filtered")
         mask = self._get_cached_value("outlier_mask")
@@ -416,7 +416,7 @@ class NumpyIQRFilterNode(ThreadedNode):
 @register_node
 class NumpyNaNHandlerNode(ThreadedNode):
     """Detects and replaces corrupted NaN and Inf values dynamically. Adheres to V6 rules."""
-    
+
     result_changed = Signal(object)
     status_updated = Signal(str)
 
@@ -515,7 +515,7 @@ class NumpyNaNHandlerNode(ThreadedNode):
         """Sync parameter visibility and limits."""
         strategy = self._widget_core.get_port_value("strategy")
         is_fixed = (strategy == "Fixed Scalar")
-        
+
         self._label_fill_val.setVisible(is_fixed)
         self._spin_fill_val.setVisible(is_fixed)
 
@@ -540,10 +540,10 @@ class NumpyNaNHandlerNode(ThreadedNode):
             if A_raw is None:
                 self.status_updated.emit("Waiting for A")
                 return {"cleaned": _EMPTY, "mask": _EMPTY, "_sync_shape": ()}
-            
+
             A = np.asarray(A_raw)
             shape = A.shape
-            
+
             target = str(inputs.get("target", "NaN Only"))
             strategy = str(inputs.get("strategy", "Mean"))
             axis_val = int(inputs.get("axis", -1))
@@ -577,7 +577,7 @@ class NumpyNaNHandlerNode(ThreadedNode):
 
             shape_str = "×".join(str(d) for d in arr.shape) or "scalar"
             self.status_updated.emit(f"Shape: ({shape_str})\nHandled: {corrupt_found}")
-            
+
             return {"cleaned": arr, "mask": mask, "_sync_shape": shape}
 
         except Exception as exc:
@@ -585,12 +585,12 @@ class NumpyNaNHandlerNode(ThreadedNode):
             return {"cleaned": _EMPTY, "mask": _EMPTY, "_sync_shape": ()}
 
     def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished() 
-        
+        super().on_evaluate_finished()
+
         sync_shape = self._get_cached_value("_sync_shape")
         if sync_shape is not None and sync_shape != self._current_shape:
             self._current_shape = sync_shape
-            self.on_ui_change() 
+            self.on_ui_change()
 
         cleaned = self._get_cached_value("cleaned")
         mask = self._get_cached_value("mask")

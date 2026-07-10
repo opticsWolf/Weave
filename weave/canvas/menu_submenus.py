@@ -232,7 +232,7 @@ class SubmenuBuildersMixin:
         """
         styles_menu = parent_menu.addMenu("Styles")
         if ic := _icon("themes"): styles_menu.setIcon(ic)
-        
+
         self._build_themes_submenu(styles_menu)
         self._build_grid_type_submenu(styles_menu)
         self._build_trace_style_submenu(styles_menu)

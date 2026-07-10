@@ -33,7 +33,7 @@ from weave.widgetcore import menus as widget_menus
 # ==========================================
 class CheckableFileSystemModel(QFileSystemModel):
     """
-    Extends QFileSystemModel to support checkboxes. 
+    Extends QFileSystemModel to support checkboxes.
     Maintains a set of checked paths independent of the UI state.
     """
     paths_changed = Signal()
@@ -53,14 +53,14 @@ class CheckableFileSystemModel(QFileSystemModel):
             path = Path(self.filePath(index)).as_posix()
             if path in self._checked_paths:
                 return Qt.CheckState.Checked
-            
+
             # Check if partially checked (if any child path is in _checked_paths)
             if self.isDir(index):
                 prefix = path + "/"
                 for cp in self._checked_paths:
                     if cp.startswith(prefix):
                         return Qt.CheckState.PartiallyChecked
-                        
+
             return Qt.CheckState.Unchecked
         return super().data(index, role)
 
@@ -68,7 +68,7 @@ class CheckableFileSystemModel(QFileSystemModel):
         if role == Qt.ItemDataRole.CheckStateRole and index.column() == 0:
             path_str = Path(self.filePath(index)).as_posix()
             is_checked = value in (Qt.CheckState.Checked.value, Qt.CheckState.Checked)
-            
+
             if is_checked:
                 self._checked_paths.add(path_str)
             else:
@@ -76,7 +76,7 @@ class CheckableFileSystemModel(QFileSystemModel):
                 # Uncheck parent folders to ensure they dynamically downgrade to PartiallyChecked
                 for parent in Path(path_str).parents:
                     self._checked_paths.discard(parent.as_posix())
-            
+
             if self.isDir(index):
                 root_path = Path(path_str)
                 try:
@@ -88,9 +88,9 @@ class CheckableFileSystemModel(QFileSystemModel):
                             self._checked_paths.discard(p)
                 except (PermissionError, OSError):
                     pass
-                
+
             self.dataChanged.emit(index, index, [role])
-            self.paths_changed.emit()  
+            self.paths_changed.emit()
             return True
         return super().setData(index, value, role)
 
@@ -108,26 +108,26 @@ class CheckableFileSystemModel(QFileSystemModel):
 # ==========================================
 class CheckableFileTreeWidget(CompositeValueWidget):
     """
-    The Weave integration layer. Translates the TreeView/Model logic 
+    The Weave integration layer. Translates the TreeView/Model logic
     into a single list of strings representing checked paths (files & folders).
     """
     def __init__(self, parent=None, root_path: str = ""):
         super().__init__(parent)
         self._root_path = root_path
-        
+
         self.setLayout(QVBoxLayout())
         self.layout().setContentsMargins(0, 0, 0, 0)
-        
+
         self._tree = QTreeView()
         self._model = CheckableFileSystemModel()
         self._tree.setModel(self._model)
         self._tree.setColumnWidth(0, 250)
         self._tree.setMinimumHeight(200)
-        
+
         # Local context menu for when used as a standalone widget
         self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._show_context_menu)
-        
+
         self.set_root_path(self._root_path)
         self.layout().addWidget(self._tree)
         self._model.paths_changed.connect(self._on_paths_changed)
@@ -153,27 +153,27 @@ class CheckableFileTreeWidget(CompositeValueWidget):
     def _create_base_menu(self) -> QMenu:
         """Helper to construct the shared menu logic."""
         menu = QMenu(self)
-        
+
         select_all_action = QAction("Select All", menu)
         if ic := widget_menus._icon("check-square"):
             select_all_action.setIcon(ic)
         select_all_action.triggered.connect(self.select_all)
         menu.addAction(select_all_action)
-        
+
         deselect_all_action = QAction("Deselect All", menu)
         if ic := widget_menus._icon("square"):
             deselect_all_action.setIcon(ic)
         deselect_all_action.triggered.connect(self.deselect_all)
         menu.addAction(deselect_all_action)
-        
+
         menu.addSeparator()
-        
+
         invert_action = QAction("Invert Selection", menu)
         if ic := widget_menus._icon("refresh-cw"):
             invert_action.setIcon(ic)
         invert_action.triggered.connect(self.invert_selection)
         menu.addAction(invert_action)
-        
+
         # Add "Copy Filepath" for the selected item at the end
         indexes = self._tree.selectedIndexes()
         if indexes:
@@ -184,7 +184,7 @@ class CheckableFileTreeWidget(CompositeValueWidget):
                 copy_action.setIcon(ic)
             copy_action.triggered.connect(lambda _, p=path: QApplication.clipboard().setText(p))
             menu.addAction(copy_action)
-            
+
         return menu
 
     def select_all(self, checked=False):
@@ -213,14 +213,14 @@ class CheckableFileTreeWidget(CompositeValueWidget):
                 all_items.add(item.as_posix())
         except (PermissionError, OSError):
             pass
-        
+
         new_checked = all_items - current
-        
+
         # If an item was inverted "out", its parent directories must not remain fully checked
         for missing in current:
             for parent in Path(missing).parents:
                 new_checked.discard(parent.as_posix())
-                
+
         self._model.set_checked_paths(list(new_checked))
 
     def set_root_path(self, path: Any) -> None:
@@ -257,7 +257,7 @@ class CheckableFileTreeWidget(CompositeValueWidget):
 def _build_file_tree_menu(widget: CheckableFileTreeWidget, binding, canvas) -> QMenu:
     """Builder function for the Weave canvas context menu system."""
     menu = widget._create_base_menu()
-    # Intentionally omitted `widget_menus._add_copy_paste` 
+    # Intentionally omitted `widget_menus._add_copy_paste`
     # to completely remove the default "Copy Value" and "Paste Value".
     return menu
 
@@ -289,9 +289,9 @@ class FileSelectorNode(ThreadedNode):
         self._root_input = PathPickerWidget(mode="folder")
         layout.addWidget(self._root_input)
 
-        self._tree_widget = CheckableFileTreeWidget(root_path="") 
+        self._tree_widget = CheckableFileTreeWidget(root_path="")
         layout.addWidget(self._tree_widget)
-        
+
         self._widget_core.register_widget(
             "root_path",
             self._root_input,
@@ -302,9 +302,9 @@ class FileSelectorNode(ThreadedNode):
         )
 
         self._widget_core.register_widget(
-            "file_paths", 
-            self._tree_widget, 
-            role=PortRole.INTERNAL, 
+            "file_paths",
+            self._tree_widget,
+            role=PortRole.INTERNAL,
             datatype="list",
             default=[],
             add_to_layout=False
@@ -312,7 +312,7 @@ class FileSelectorNode(ThreadedNode):
 
         self._root_input.value_changed.connect(self._tree_widget.set_root_path)
         self.set_content_widget(self._widget_core)
-        
+
         if hasattr(self._widget_core, 'patch_proxy'):
             self._widget_core.patch_proxy()
         if hasattr(self._widget_core, 'refresh_widget_palettes'):
@@ -326,7 +326,7 @@ class FileSelectorNode(ThreadedNode):
         path_val = inputs.get("root_path")
         self._sync_root_path = str(path_val).strip() if path_val else ""
         selected_paths = inputs.get("file_paths", [])
-        
+
         return {"selected_files": selected_paths}
 
     def on_evaluate_finished(self) -> None:

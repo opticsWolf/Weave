@@ -133,10 +133,10 @@ class SearchMenuController:
     via QWidgetAction, then dynamically adding/removing plain QActions as
     search results directly into the menu. No QListWidget is used.
     """
- 
+
     # Sentinel used as the data payload for the search separator and status actions
     _SEARCH_SENTINEL = "__search_result__"
- 
+
     def __init__(
         self,
         canvas: 'Canvas',
@@ -144,40 +144,40 @@ class SearchMenuController:
         menu: QMenu,
         insert_before: Optional[QAction] = None,
         ):
-                
+
         self._canvas = canvas
         self._scene_pos = scene_pos
         self._menu = menu
         self._insert_before = insert_before  # Actions are inserted before this action
- 
+
         # Keep track of dynamically added result actions so we can remove them
         self._result_actions: List[QAction] = []
         self._status_action: Optional[QAction] = None
         self._separator_action: Optional[QAction] = None
         self._current_index: int = -1  # Track keyboard-navigable highlight
- 
+
         self._search_timer: Optional[QTimer] = None
- 
+
         self._setup(insert_before)
- 
+
     # ------------------------------------------------------------------
     # Setup
     # ------------------------------------------------------------------
- 
+
     def _setup(self, insert_before: Optional[QAction]) -> None:
         """Create the search input widget-action and wire signals."""
- 
+
         # --- search input wrapped in a small widget for padding ---
         container = QWidget()
         outer = QVBoxLayout(container)
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(0)
- 
+
         # Inner row: icon (optional) + line edit side by side
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
- 
+
         # Search icon — uses the same provider as the rest of the menu
         _ic = _icon("input-search")
         if _ic is not None:
@@ -186,61 +186,61 @@ class SearchMenuController:
             icon_label.setFixedSize(16, 16)
             icon_label.setScaledContents(True)
             row.addWidget(icon_label)
- 
+
         self._search_input = QLineEdit()
         self._search_input.setPlaceholderText("Search nodes...")
         self._search_input.setMinimumWidth(250)
         self._search_input.setClearButtonEnabled(True)
         row.addWidget(self._search_input)
- 
+
         outer.addLayout(row)
- 
+
         container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
- 
+
         widget_action = QWidgetAction(self._menu)
         widget_action.setDefaultWidget(container)
- 
+
         if insert_before:
             self._menu.insertAction(insert_before, widget_action)
         else:
             self._menu.addAction(widget_action)
- 
+
         # Store so we know where to insert result actions (right after the search bar)
         self._search_action = widget_action
- 
+
         # --- debounce timer ---
         self._search_timer = QTimer()
         self._search_timer.setSingleShot(True)
         self._search_timer.timeout.connect(self._perform_search)
- 
+
         # --- signals ---
         self._search_input.textChanged.connect(self._on_text_changed)
         self._search_input.returnPressed.connect(self._on_return_pressed)
         self._search_input.installEventFilter(_SearchEventFilter(self, self._search_input))
- 
+
         # Give focus after the menu is shown
         QTimer.singleShot(0, self._search_input.setFocus)
- 
+
     # ------------------------------------------------------------------
     # Internal: dynamic action management
     # ------------------------------------------------------------------
- 
+
     def _clear_results(self) -> None:
         """Remove all previously injected search-result actions."""
         for action in self._result_actions:
             self._menu.removeAction(action)
         self._result_actions.clear()
- 
+
         if self._status_action:
             self._menu.removeAction(self._status_action)
             self._status_action = None
- 
+
         if self._separator_action:
             self._menu.removeAction(self._separator_action)
             self._separator_action = None
- 
+
         self._current_index = -1
- 
+
     def _insertion_point(self) -> Optional[QAction]:
         """Return the QAction before which new results should be inserted."""
         # We insert results right after the search widget action.
@@ -252,7 +252,7 @@ class SearchMenuController:
         except ValueError:
             pass
         return None  # append at end
- 
+
     def _insert_action(self, action: QAction) -> None:
         """Insert an action right after the last result (or after the search bar)."""
         # We always append result actions at the "insertion point" which is the
@@ -262,11 +262,11 @@ class SearchMenuController:
             self._menu.insertAction(self._insert_before, action)
         else:
             self._menu.addAction(action)
- 
+
     # ------------------------------------------------------------------
     # Search logic
     # ------------------------------------------------------------------
- 
+
     def _on_text_changed(self, text: str) -> None:
         if self._search_timer:
             self._search_timer.stop()
@@ -275,52 +275,52 @@ class SearchMenuController:
             self._clear_results()
             return
         self._search_timer.start(150)
- 
+
     def _perform_search(self) -> None:
         query = self._search_input.text().strip()
         self._clear_results()
- 
+
         if not query:
             return
- 
+
         if not HAS_REGISTRY or NODE_REGISTRY is None:
             self._add_status("Registry unavailable")
             return
- 
+
         # Primary search
         results: List = NODE_REGISTRY.search(query, limit=50)
         fuzzy = False
- 
+
         if not results:
             results = NODE_REGISTRY.fuzzy_search(query, threshold=0.5, limit=20)
             fuzzy = True
- 
+
         if not results:
             self._add_status("No results found")
             return
- 
+
         label = f"{len(results)} results" + (" (fuzzy)" if fuzzy else "")
         self._add_status(label)
- 
+
         # Add a separator between status and result items
         sep = QAction(self._menu)
         sep.setSeparator(True)
         self._insert_action(sep)
         self._separator_action = sep
- 
+
         # Populate result actions
         for result in results:
             display_name = self._get_node_display_name(result.node_cls)
             category_path = result.category
             if result.subcategory:
                 category_path += f" > {result.subcategory}"
- 
+
             action = QAction(display_name, self._menu)
-            
+
             # Set node icon via NodeIconProvider (theme-aware, tinted)
             if ic := _node_icon(result.node_cls):
                 action.setIcon(ic)
-            
+
             action.setToolTip(
                 f"Category: {category_path}\n"
                 f"Score: {result.score:.1f}\n"
@@ -331,23 +331,23 @@ class SearchMenuController:
             action.triggered.connect(partial(self._spawn_node, result.node_cls))
             self._insert_action(action)
             self._result_actions.append(action)
- 
+
         # Highlight the first result
         if self._result_actions:
             self._current_index = 0
             self._highlight_current()
- 
+
     def _add_status(self, text: str) -> None:
         """Add a disabled status action (e.g. '5 results')."""
         action = QAction(text, self._menu)
         action.setEnabled(False)
         self._insert_action(action)
         self._status_action = action
- 
+
     # ------------------------------------------------------------------
     # Navigation helpers
     # ------------------------------------------------------------------
- 
+
     def _highlight_current(self) -> None:
         """Visually highlight the current result action in the menu."""
         if not self._result_actions:
@@ -355,39 +355,39 @@ class SearchMenuController:
         # QMenu.setActiveAction sets the hover/highlight
         if 0 <= self._current_index < len(self._result_actions):
             self._menu.setActiveAction(self._result_actions[self._current_index])
- 
+
     def navigate_down(self) -> None:
         if not self._result_actions:
             return
         self._current_index = (self._current_index + 1) % len(self._result_actions)
         self._highlight_current()
- 
+
     def navigate_up(self) -> None:
         if not self._result_actions:
             return
         self._current_index = (self._current_index - 1) % len(self._result_actions)
         self._highlight_current()
- 
+
     # ------------------------------------------------------------------
     # Spawning
     # ------------------------------------------------------------------
- 
+
     def _on_return_pressed(self) -> None:
         """Spawn the currently highlighted node on Enter."""
         if self._result_actions and 0 <= self._current_index < len(self._result_actions):
             node_cls = self._result_actions[self._current_index].data()
             if node_cls:
                 self._spawn_node(node_cls)
- 
+
     def _spawn_node(self, node_cls) -> None:
         if node_cls and self._canvas:
             self._canvas.spawn_node(node_cls, self._scene_pos)
             self._menu.close()
- 
+
     # ------------------------------------------------------------------
     # Utility
     # ------------------------------------------------------------------
- 
+
     @staticmethod
     def _get_node_display_name(node_cls) -> str:
         if HAS_REGISTRY and NODE_REGISTRY is not None:
@@ -435,14 +435,14 @@ class _PortSignatureCache:
     """Lazy cache mapping each registered node class to its port signatures.
 
     Uses the "Template Node" pattern: instead of rapidly creating
-    and destroying dummy nodes (which corrupts PySide6's C++ style cache), 
+    and destroying dummy nodes (which corrupts PySide6's C++ style cache),
     it keeps one template instance of each node alive in a hidden background scene.
     """
 
     def __init__(self):
         self._signatures: Dict[type, List[Tuple[str, str, bool]]] = {}
         self._registry_size: int = 0
-        
+
         # Hidden scene to keep dummy nodes alive and safe from C++ deletion
         self._dummy_scene = None
         self._template_nodes = []
@@ -475,9 +475,9 @@ class _PortSignatureCache:
                 # 1. Instantiate the node and anchor it to the hidden scene
                 node = node_cls()
                 self._dummy_scene.addItem(node)
-                
+
                 # Prevent Python garbage collection from killing it
-                self._template_nodes.append(node) 
+                self._template_nodes.append(node)
 
                 # 2. Extract signatures
                 ports: List[Tuple[str, str, bool]] = []
@@ -494,7 +494,7 @@ class _PortSignatureCache:
                         True,
                     ))
                 self._signatures[node_cls] = ports
-                
+
                 # NOTE: We intentionally DO NOT teardown or destroy the node here.
                 # It lives peacefully in the background scene forever.
 

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -42,7 +42,7 @@ __all__ = [
     "BaseControlNode",
     "ActiveNode",
     "ManualNode",
-    
+
     # Re-exported structural enums for clean facade imports by node authors
     "NodeState",
     "VerticalSizePolicy",
@@ -104,7 +104,7 @@ class BaseControlNode(Node, NodeDataFlow):
         node_description:  Short one-liner describing what the node does.
                            Searched by the registry and shown in tooltips.
         node_tags:         List of keywords for search relevance.
-                           
+
         node_icon:         Icon name to be provided to Node Icon Provider
         node_class_icon:   Class-level icon name
         node_subclass_icon: Subclass-level icon name
@@ -123,9 +123,9 @@ class BaseControlNode(Node, NodeDataFlow):
                            ``VerticalSizePolicy.FIT`` — height always
                            matches the minimum required, so removing
                            a port or hiding a widget shrinks the node.
-    
+
     Example::
-    
+
         @register_node
         class ImageBlurNode(ThreadedNode):
             node_class       = "Image"
@@ -157,7 +157,7 @@ class BaseControlNode(Node, NodeDataFlow):
     node_icon_path: ClassVar[Optional[str]] = str(Path(__file__).parent / "resources" / "node_icons")
     dock_properties: ClassVar[Optional[DockProperties]] = None
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
-    
+
     data_updated = Signal()
 
     # ── Streaming + pulse public signals ───────────────────────────
@@ -211,7 +211,7 @@ class BaseControlNode(Node, NodeDataFlow):
 
     def _post_init_eval(self) -> None:
         if not self._is_scene_valid():
-            return       
+            return
         if not self._manual_mode:
             self.set_dirty("init")
 
@@ -540,10 +540,10 @@ class BaseControlNode(Node, NodeDataFlow):
                            formatter: Optional[Callable[[Any], str]] = None,
                            casts_to: Optional[Dict[Any, Callable[[Any], Any]]] = None) -> "PortType":
         """Register a custom port type with the global :class:`PortRegistry`.
-    
+
         Thin convenience wrapper so subclasses don't have to import
         ``PortRegistry`` directly.  All arguments are forwarded verbatim.
-    
+
         Args:
             name:         Unique human-readable type name (e.g. ``"Vector3"``).
             color_index:  Index into the active theme's
@@ -559,10 +559,10 @@ class BaseControlNode(Node, NodeDataFlow):
             formatter:    ``Callable[[Any], str]`` for UI display.
             casts_to:     ``{target_id_or_name: converter_fn}`` explicit
                           outbound casts from this type.
-    
+
         Returns:
             The newly registered :class:`PortType`.
-    
+
         Raises:
             ValueError: If ``name`` or ``type_id`` is already registered.
         """
@@ -906,7 +906,7 @@ class BaseControlNode(Node, NodeDataFlow):
 
     def get_state(self) -> Dict[str, Any]:
         '''Full node state: GUI (super) + widget data + dataflow metadata.
-        
+
         Serialisation boundary:
             Node.get_state()          → pos, size, colors, ports, minimized
             BaseControlNode.get_state() → above + widget_data + dataflow
@@ -918,26 +918,26 @@ class BaseControlNode(Node, NodeDataFlow):
             state["widget_data"] = self._widget_core.get_state()
         else:
             state["widget_data"] = {}
-        
+
         # Dataflow metadata
         state["dataflow"] = {
             "manual_mode": self._manual_mode,
             "disabled_behavior": self._disabled_behavior.name,
             "port_defaults": self._port_defaults.copy(),
         }
-        
+
         return state
 
     def restore_state(self, state: Dict[str, Any]) -> None:
         '''Restore full node state: GUI (super) + widget data + dataflow metadata.'''
         # 1. Restore GUI state (position, size, colors, ports, minimized)
         super().restore_state(state)
-        
+
         # 2. Restore widget state — exclusively via WeaveWidgetCore
         widget_data = state.get("widget_data")
         if widget_data and self._widget_core is not None:
             self._widget_core.set_state(widget_data)
-        
+
         # 3. Restore dataflow metadata
         df = state.get("dataflow", {})
         if "manual_mode" in df:
@@ -961,7 +961,7 @@ class ActiveNode(BaseControlNode):
     Uses ``FIT`` policy so the node shrinks when ports are removed.
     """
     vertical_size_policy = VerticalSizePolicy.FIT
-    
+
     def __init__(self, title: str = "Active Node", **kwargs):
         super().__init__(title, **kwargs)
         self._manual_mode = False
@@ -974,7 +974,7 @@ class ActiveNode(BaseControlNode):
 
 class ManualNode(BaseControlNode):
     """Requires explicit trigger to process."""
-    
+
     def __init__(self, title: str = "Manual Node", **kwargs):
         super().__init__(title, **kwargs)
         self._manual_mode = True
@@ -982,7 +982,7 @@ class ManualNode(BaseControlNode):
     def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Example compute for manual node."""
         return {"out": "Manual Result"}
-        
+
     def execute(self) -> None:
         """Public slot to trigger execution."""
         self.trigger()
@@ -1005,7 +1005,7 @@ class ManualNode(BaseControlNode):
 
 class PassthroughTestNode(BaseControlNode):
     """Node specifically designed to test passthrough behavior."""
-    
+
     def __init__(self, title: str = "Passthrough Test", **kwargs):
         super().__init__(title, **kwargs)
         self._manual_mode = False
@@ -1044,15 +1044,15 @@ if __name__ == "__main__":
 
     # Test state changes
     print("Testing state transitions...")
-    
+
     print(f"Initial state: {node_active._state}")
     node_active.set_state(NodeState.DISABLED)
     print(f"After disable: {node_active._state}")
     print(f"Last valid values preserved: {node_active._last_valid_values}")
-    
+
     node_active.set_state(NodeState.NORMAL)
     print(f"After re-enable: {node_active._state}")
-    
+
     node_active.set_state(NodeState.PASSTHROUGH)
     print(f"After passthrough: {node_active._state}")
 

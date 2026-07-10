@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -40,7 +40,7 @@ class CanvasOrchestrator:
         self._min_width = min_width
         self._min_height = min_height
         self._snap_radius = snap_radius
-        
+
         # Z-Order state
         self._base_z = base_z
         self._current_max_z = base_z
@@ -110,19 +110,19 @@ class CanvasOrchestrator:
             return
 
         snapped_items = []
-        
+
         for item in items:
             if item.flags() & QGraphicsItem.GraphicsItemFlag.ItemIsMovable:
                 old_pos = item.pos()
                 new_pos = self.snap_to_grid(old_pos, grid_spacing)
-                
+
                 if old_pos != new_pos:
                     item.setPos(new_pos)
                     snapped_items.append(item)
-        
+
         for item in snapped_items:
             self._update_node_traces(item)
-            
+
     def _update_node_traces(self, node: QGraphicsItem) -> None:
         """
         Update all traces connected to a node's ports.
@@ -140,7 +140,7 @@ class CanvasOrchestrator:
             # Fallback for lightweight/custom items utilizing generators to avoid allocation overhead
             inputs = getattr(node, 'inputs', ())
             outputs = getattr(node, 'outputs', ())
-            
+
             for port in itertools.chain(inputs, outputs):
                 for trace in getattr(port, 'connected_traces', []):
                     if hasattr(trace, 'update_path'):
@@ -159,15 +159,15 @@ class CanvasOrchestrator:
     def bring_items_to_front(self, items: List[QGraphicsItem]) -> None:
         """
         Batch lift multiple items to the top of the visual stack.
-        Sorts items by their current Z value first to maintain relative order 
+        Sorts items by their current Z value first to maintain relative order
         and updates the global depth counter efficiently.
         """
         if not items:
             return
-            
+
         # Maintain relative stacking order among the moved items
         sorted_items = sorted(items, key=lambda i: i.zValue())
-        
+
         for item in sorted_items:
             if item.zValue() < self._current_max_z:
                 self._current_max_z += 1
@@ -187,11 +187,11 @@ class CanvasOrchestrator:
 
     def scene(self) -> QGraphicsScene:
         return self._scene
-    
+
     @property
     def snap_radius(self) -> float:
         return self._snap_radius
-    
+
     @snap_radius.setter
     def snap_radius(self, value: float) -> None:
         self._snap_radius = max(1.0, value)
