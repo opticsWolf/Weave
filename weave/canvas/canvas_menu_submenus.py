@@ -40,7 +40,7 @@ from functools import partial
 from PySide6.QtWidgets import QMenu, QFileDialog
 from PySide6.QtGui import QAction
 
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.canvas.canvas_grid import GridType
 from weave.canvas.canvas_menu_controllers import _icon
 

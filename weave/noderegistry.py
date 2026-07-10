@@ -18,7 +18,7 @@ from collections import defaultdict
 
 # Use TYPE_CHECKING to avoid circular imports during runtime
 if TYPE_CHECKING:
-    from weave.basenode import ActiveNode, ManualNode
+    from weave.node.basenode import ActiveNode, ManualNode
 
 from weave.logger import get_logger
 log = get_logger("Registry")

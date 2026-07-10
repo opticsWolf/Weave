@@ -35,7 +35,7 @@ from PySide6.QtGui import (
 from weave.canvas.canvas_icon_provider import MinimapButton, get_minimap_icon_provider
 
 # Import StyleManager for centralized styling
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 
 from weave.logger import get_logger
 log = get_logger("Minimap")

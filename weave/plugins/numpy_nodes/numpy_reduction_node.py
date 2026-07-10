@@ -20,8 +20,8 @@ import numpy as np
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.default_widgets.seperator_line import SeparatorLine

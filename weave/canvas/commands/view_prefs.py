@@ -14,7 +14,7 @@ and persisted as workspace preferences.
 """
 
 from weave.canvas.canvas_grid import GridType
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 
 from weave.canvas.commands.base import CommandsBase, log
 

@@ -62,7 +62,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
 )
 
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.logger import get_logger
 
 log = get_logger("PanelHeader")

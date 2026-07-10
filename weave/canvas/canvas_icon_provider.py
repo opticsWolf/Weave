@@ -32,7 +32,7 @@ from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QPainter, QPixmap
 
 from weave.logger import get_logger
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.themes.icon_loader import (
     SvgIconLoader, get_or_create_loader, menu_icon_size,
 )

@@ -19,7 +19,7 @@ select = ["F", "E9"]
 
 [tool.ruff.lint.per-file-ignores]
 # NAME = PortType(...) registration style — assignments document the type.
-"weave/portregistry.py" = ["F841"]
+"weave/node/portregistry.py" = ["F841"]
 # QApplication keep-alive assignments in test bootstrap.
 "tests/*" = ["F841"]
 # theme_bridge keep-alive in the example app.

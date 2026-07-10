@@ -24,7 +24,7 @@ from weave.canvas.states.state_utils import (
     ItemResolver, OptimizedShakeRecognizer, StylableStateMixin, get_movable_nodes
 )
 from weave.canvas.commands_mixin import CanvasCommandsMixin
-from weave.portutils import ConnectionFactory
+from weave.node.portutils import ConnectionFactory
 from weave.node.node_port import NodePort
 from weave.node.node_trace import DragTrace, NodeTrace
 from weave.canvas.undo_commands import get_node_uid

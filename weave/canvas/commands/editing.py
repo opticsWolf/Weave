@@ -154,7 +154,7 @@ class EditCommandsMixin(CommandsBase):
 
         Returns the number of traces removed.
         """
-        from weave.portutils import ConnectionFactory
+        from weave.node.portutils import ConnectionFactory
         from weave.canvas.undo_commands import RemoveConnectionsCommand
 
         selected = self._canvas.selectedItems()

@@ -7,7 +7,7 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: Apache-2.0
 """
 
-from weave.portutils import ConnectionFactory
+from weave.node.portutils import ConnectionFactory
 from weave.canvas.states.state_utils import ItemResolver, get_movable_nodes
 from weave.logger import get_logger
 

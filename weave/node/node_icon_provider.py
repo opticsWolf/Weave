@@ -122,7 +122,7 @@ from weave.themes.themed_icons import (
     inject_stroke_width,
     resolve_theme_text_color,
 )
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.logger import get_logger
 
 if TYPE_CHECKING:

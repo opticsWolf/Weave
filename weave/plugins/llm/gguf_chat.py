@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from weave.widgetcore import WidgetCore, PortRole
-from weave.threadednodes import ThreadedManualNode
+from weave.node.threadednodes import ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.node import VerticalSizePolicy
 from weave.logger import get_logger

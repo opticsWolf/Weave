@@ -16,8 +16,8 @@ from PySide6.QtWidgets import QGraphicsItem, QStyleOptionGraphicsItem
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QPainter, QColor, QPainterPath, QFont, QBrush, QFontMetrics
 
-from weave.portregistry import PortRegistry
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.node.portregistry import PortRegistry
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.node.node_enums import highlight_colors
 from weave.node.uuid_mixin import UUIDMixin
 

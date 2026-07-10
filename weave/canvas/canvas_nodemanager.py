@@ -41,7 +41,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 # Import consolidated port utilities
-from weave.portutils import ConnectionFactory
+from weave.node.portutils import ConnectionFactory
 from weave.themes.core_theme import StyleCategory
 
 from weave.logger import get_logger

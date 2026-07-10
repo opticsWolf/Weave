@@ -10,7 +10,7 @@ from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtWidgets import QComboBox, QFormLayout
 
-from weave.basenode import ActiveNode, VerticalSizePolicy
+from weave.node.basenode import ActiveNode, VerticalSizePolicy
 from weave.widgetcore import WidgetCore, PortRole
 from weave.noderegistry import register_node
 from weave.logger import get_logger

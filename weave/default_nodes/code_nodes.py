@@ -39,11 +39,11 @@ from weave.default_widgets.code_syntax.code_syntax_languages import (
 )
 
 
-from weave.threadednodes import ThreadedNode
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
-from weave.basenode import VerticalSizePolicy
+from weave.node.basenode import VerticalSizePolicy
 
 
 def resolve_language(lang_hint: str, default: str) -> str:

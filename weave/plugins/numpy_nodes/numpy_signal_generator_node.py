@@ -124,8 +124,8 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.logger import get_logger

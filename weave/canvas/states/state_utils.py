@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QPointF, QElapsedTimer
 from PySide6.QtGui import QTransform
 
-from weave.basenode import BaseControlNode
+from weave.node.basenode import BaseControlNode
 from weave.node.node_port import NodePort
 from weave.node.node_trace import DragTrace, NodeTrace
 
@@ -38,7 +38,7 @@ log = get_logger("State Utils")
 # StyleManager availability (module-level, resolved once)
 # ---------------------------------------------------------------------------
 try:
-    from weave.stylemanager import StyleCategory, StyleManager
+    from weave.themes.stylemanager import StyleCategory, StyleManager
 
     STYLEMANAGER_AVAILABLE = True
 except ImportError:

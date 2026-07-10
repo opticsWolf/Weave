@@ -22,10 +22,10 @@ from PySide6.QtWidgets import (
     QLabel,
 )
 
-from weave.threadednodes import ThreadedManualNode
+from weave.node.threadednodes import ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
-from weave.basenode import VerticalSizePolicy
+from weave.node.basenode import VerticalSizePolicy
 from weave.widgetcore.binding_policy import debounced, STREAM_ONLY
 from weave.default_widgets.sync_button import SyncButton
 from weave.logger import get_logger

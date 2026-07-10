@@ -35,7 +35,7 @@ from PySide6.QtWidgets import QMenu, QGraphicsItem
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QAction, QPixmap, QIcon
 
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.canvas.commands_mixin import CanvasCommandsMixin, HAS_NODE_COMPONENTS, HAS_SERIALIZER
 from weave.node.node_trace import NodeTrace, DragTrace
 

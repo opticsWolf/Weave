@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
 from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QSize, QPointF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
 from weave.logger import get_logger
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.panel.mirror_contracts import resolve_mirror_contract
 from weave.widgetcore.interaction_contracts import InteractionPolicy
 from weave.widgetcore.widgetcore_port_models import PortRole, WidgetBinding, PortDefinition

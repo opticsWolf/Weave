@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QTextEdit, QWidget, QVBoxLayout,
 )
 
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette,
 )

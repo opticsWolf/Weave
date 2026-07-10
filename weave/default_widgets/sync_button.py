@@ -12,7 +12,7 @@ from PySide6.QtCore import Signal, QEvent
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QPushButton, QWidget
 
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.themes.core_theme import StyleCategory
 from weave.widgetcore.widget_icon_provider import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract

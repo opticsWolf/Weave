@@ -20,4 +20,5 @@ from weave._lazy import lazy_exports
 __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
     "Canvas": "weave.canvas.canvas_core:Canvas",
     "CanvasView": "weave.canvas.canvas_view:CanvasView",
+    "GraphSerializer": "weave.canvas.serializer:GraphSerializer",
 })

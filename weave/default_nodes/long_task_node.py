@@ -42,10 +42,10 @@ from PySide6.QtWidgets import (
     QProgressBar,
 )
 
-from weave.basenode import VerticalSizePolicy
+from weave.node.basenode import VerticalSizePolicy
 from weave.logger import get_logger
 from weave.noderegistry import register_node
-from weave.threadednodes import ThreadedNode
+from weave.node.threadednodes import ThreadedNode
 from weave.widgetcore import PortRole, WidgetCore
 from weave.widgetcore.binding_policy import STREAM_ONLY, debounced
 

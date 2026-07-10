@@ -11,7 +11,7 @@ DataFlowCore — the headless heart of the dataflow engine.
 Dirty-flag propagation, lazy pull evaluation with cycle detection,
 atomic cache swaps, DISABLED/PASSTHROUGH semantics, and compute-error
 recording — with **no Qt dependency**.  The Qt layer's
-``weave.basenode.NodeDataFlow`` is a thin subclass; headless graphs
+``weave.node.basenode.NodeDataFlow`` is a thin subclass; headless graphs
 use :class:`weave.engine.headless.HeadlessNode` on top of this same
 class, so node semantics are identical in both worlds by construction.
 

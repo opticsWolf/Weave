@@ -18,7 +18,7 @@ log = get_logger("ChatDisplayNode")
 
 from weave.default_widgets.markdown_widget import MarkdownWidget
 
-from weave.threadednodes import ThreadedNode
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.node import VerticalSizePolicy

@@ -16,8 +16,8 @@ from PySide6.QtWidgets import (
     QFormLayout, QLineEdit, QSpinBox, QLabel, QProgressBar
 )
 
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedManualNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import STREAM_ONLY

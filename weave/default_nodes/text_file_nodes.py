@@ -20,8 +20,8 @@ from typing import Any, ClassVar, Dict, List, Optional
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
 
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedNode, ThreadedManualNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedNode, ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import PASSIVE

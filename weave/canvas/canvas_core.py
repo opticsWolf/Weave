@@ -29,14 +29,14 @@ from weave.canvas.canvas_menu import ContextMenuProvider
 from weave.canvas.canvas_states import (
     CanvasInteractionState, create_state_factory, get_movable_nodes
 )
-from weave.portutils import PortUtils, ConnectionFactory
+from weave.node.portutils import PortUtils, ConnectionFactory
 from weave.node.node_port import NodePort
 from weave.node.node_trace import NodeTrace, DragTrace
 from weave.canvas.undo_commands import (
     get_node_uid, AddNodeCommand, capture_node_snapshot, AddConnectionCommand
 )
 from weave.canvas.undo_manager import UndoManager, default_registry_map
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 from weave.evalcontext import EvaluationContext
 from weave.engine.scene_scheduler import SceneScheduler
 from weave.logger import get_logger

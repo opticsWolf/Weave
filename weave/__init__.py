@@ -19,13 +19,13 @@ from weave.__about__ import __version__  # noqa: F401
 # access via __getattr__ below; nothing here is imported eagerly.
 _LAZY_EXPORTS: Dict[str, str] = {
     # Node base classes
-    "BaseControlNode": "weave.basenode:BaseControlNode",
-    "ActiveNode": "weave.basenode:ActiveNode",
-    "ManualNode": "weave.basenode:ManualNode",
-    "ThreadedNode": "weave.threadednodes:ThreadedNode",
-    "ThreadedManualNode": "weave.threadednodes:ThreadedManualNode",
-    "MultiprocessingNode": "weave.multiprocessingnodes:MultiprocessingNode",
-    "MultiprocessingManualNode": "weave.multiprocessingnodes:MultiprocessingManualNode",
+    "BaseControlNode": "weave.node.basenode:BaseControlNode",
+    "ActiveNode": "weave.node.basenode:ActiveNode",
+    "ManualNode": "weave.node.basenode:ManualNode",
+    "ThreadedNode": "weave.node.threadednodes:ThreadedNode",
+    "ThreadedManualNode": "weave.node.threadednodes:ThreadedManualNode",
+    "MultiprocessingNode": "weave.node.multiprocessingnodes:MultiprocessingNode",
+    "MultiprocessingManualNode": "weave.node.multiprocessingnodes:MultiprocessingManualNode",
     # Structural enums
     "NodeState": "weave.node.node_enums:NodeState",
     "VerticalSizePolicy": "weave.node.node_enums:VerticalSizePolicy",
@@ -34,15 +34,15 @@ _LAZY_EXPORTS: Dict[str, str] = {
     "NodeRegistry": "weave.noderegistry:NodeRegistry",
     "NODE_REGISTRY": "weave.noderegistry:NODE_REGISTRY",
     "register_node": "weave.noderegistry:register_node",
-    "PortRegistry": "weave.portregistry:PortRegistry",
+    "PortRegistry": "weave.node.portregistry:PortRegistry",
     # Canvas / view
     "Canvas": "weave.canvas.canvas_core:Canvas",
     "CanvasView": "weave.canvas.canvas_view:CanvasView",
     # Persistence
-    "GraphSerializer": "weave.serializer:GraphSerializer",
+    "GraphSerializer": "weave.canvas.serializer:GraphSerializer",
     # Theming
-    "StyleManager": "weave.stylemanager:StyleManager",
-    "StyleCategory": "weave.stylemanager:StyleCategory",
+    "StyleManager": "weave.themes.stylemanager:StyleManager",
+    "StyleCategory": "weave.themes.stylemanager:StyleCategory",
 }
 
 __all__ = sorted(_LAZY_EXPORTS) + ["__version__"]

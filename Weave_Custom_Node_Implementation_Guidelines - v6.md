@@ -54,11 +54,11 @@ from typing import Any, ClassVar, Dict, List, Optional
 from PySide6.QtCore import Signal, Slot
 from PySide6.QtWidgets import QFormLayout
 
-from weave.basenode import (
+from weave.node.basenode import (
     NodeState, VerticalSizePolicy, DisabledBehavior,
     ActiveNode, ManualNode,
 )
-from weave.threadednodes import ThreadedNode, ThreadedManualNode
+from weave.node.threadednodes import ThreadedNode, ThreadedManualNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import (
@@ -625,7 +625,7 @@ The `PortRegistry` is the central authority for port type definitions, color res
 Use `PortRegistry.register()` from anywhere in your node code or plugin initialization. The method is **idempotent** on `name` — re-imports and reloads are safe.
 
 ```python
-from weave.portregistry import PortRegistry
+from weave.node.portregistry import PortRegistry
 
 # Basic custom type
 vector3_type = PortRegistry.register(
@@ -759,7 +759,7 @@ PortRegistry.save_persistence("my_app_ports.json")
 Colors are resolved at render-time from the active theme's `trace_color_palette`:
 
 ```python
-from weave.portregistry import PortRegistry
+from weave.node.portregistry import PortRegistry
 
 port_type = PortRegistry.get("Float")
 color = PortRegistry.resolve_color(port_type.color_index)
@@ -787,8 +787,8 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Dict, Optional
 import numpy as np
 
-from weave.portregistry import PortRegistry
-from weave.threadednodes import ThreadedNode
+from weave.node.portregistry import PortRegistry
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 
@@ -861,8 +861,8 @@ from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QPushButton, QFrame
 )
 
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced

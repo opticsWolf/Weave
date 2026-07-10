@@ -26,7 +26,7 @@ log = get_logger("CanvasCommands")
 from weave.node import NodeTrace, DragTrace
 HAS_NODE_COMPONENTS = True
 
-from weave.serializer import GraphSerializer  # noqa: F401 — re-exported to file_ops
+from weave.canvas.serializer import GraphSerializer  # noqa: F401 — re-exported to file_ops
 HAS_SERIALIZER = True
 
 

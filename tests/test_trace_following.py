@@ -32,7 +32,7 @@ def pump(ms=50):
 from weave.canvas.canvas_core import Canvas
 from weave.default_nodes.basic_nodes import FloatInputNode
 from weave.default_nodes.generic_display_node import GenericDisplayNode
-from weave.portutils import ConnectionFactory
+from weave.node.portutils import ConnectionFactory
 
 
 def _make_graph():

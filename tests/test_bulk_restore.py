@@ -31,11 +31,11 @@ def test_bulk_delete_restore():
 
     app = QApplication.instance() or QApplication([])
 
-    from weave.basenode import BaseControlNode
+    from weave.node.basenode import BaseControlNode
     from weave.canvas.canvas_core import Canvas
     from weave.evalcontext import get_eval_context
     from weave.noderegistry import register_node
-    from weave.portutils import ConnectionFactory
+    from weave.node.portutils import ConnectionFactory
 
     @register_node
     class BulkAddOne(BaseControlNode):

@@ -36,7 +36,7 @@ from weave.canvas.states.state_utils import (              # noqa: F401
     build_connection_tuples,
 )
 from weave.canvas.commands_mixin import CanvasCommandsMixin  # noqa: F401
-from weave.portutils import ConnectionFactory
+from weave.node.portutils import ConnectionFactory
 
 
 # ============================================================================

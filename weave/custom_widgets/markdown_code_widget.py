@@ -16,7 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QTextEdit
 
 from weave.logger import get_logger
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.default_widgets.code_syntax.code_syntax_highlighter import (
     CODESYNTAX, get_language, _compile_rules, LanguageDefinition,
     _STATE_NONE, _STATE_TRIPLE_DOUBLE, _STATE_TRIPLE_SINGLE,

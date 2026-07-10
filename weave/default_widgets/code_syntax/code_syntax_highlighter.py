@@ -16,7 +16,7 @@ from PySide6.QtGui import (
 )
 
 from weave.logger import get_logger
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.default_widgets.code_syntax.code_syntax_styles import CODESYNTAX
 from weave.default_widgets.code_syntax.code_syntax_languages import (
     LanguageDefinition, get_language, PYTHON_LANGUAGE,

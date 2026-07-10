@@ -44,7 +44,7 @@ from weave.node.node_enums import (
 )
 
 # Import style manager for integration
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 
 # Import mixins
 from weave.node.node_config_mixin import NodeConfigMixin

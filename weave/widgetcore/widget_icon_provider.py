@@ -55,7 +55,7 @@ from typing import Any, Optional, Union
 from PySide6.QtGui import QIcon
 
 from weave.logger import get_logger
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.themes.themed_icons import (
     FALLBACK_ICON_COLOR, ThemedIconProvider, normalize_color,
 )

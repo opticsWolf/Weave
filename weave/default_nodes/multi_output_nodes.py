@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 
-from weave.basenode import ActiveNode, VerticalSizePolicy
+from weave.node.basenode import ActiveNode, VerticalSizePolicy
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced

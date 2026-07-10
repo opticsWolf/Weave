@@ -12,10 +12,10 @@ from PySide6.QtWidgets import (
 )
 
 from typing import ClassVar, Optional, Any, Dict
-from weave.threadednodes import ThreadedNode
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
-from weave.basenode import VerticalSizePolicy
+from weave.node.basenode import VerticalSizePolicy
 
 from weave.default_widgets.file_permission_list import FilePermissionListWidget
 

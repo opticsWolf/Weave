@@ -47,7 +47,7 @@ from PySide6.QtGui import QColor
 from weave.logger import get_logger
 
 if TYPE_CHECKING:
-    from weave.stylemanager import StyleCategory
+    from weave.themes.stylemanager import StyleCategory
 
 log = get_logger("ThemeMixin")
 
@@ -98,7 +98,7 @@ class ThemeMixin:
         changes: Dict[str, Any],
     ) -> None:
         """Called by ``StyleManager`` when the active theme changes."""
-        from weave.stylemanager import StyleCategory
+        from weave.themes.stylemanager import StyleCategory
         if category == StyleCategory.NODE:
             self._apply_container_background()
 

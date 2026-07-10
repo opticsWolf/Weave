@@ -13,7 +13,7 @@ from typing import Any, ClassVar, Dict, Optional
 
 from PySide6.QtWidgets import QFormLayout, QLabel, QFrame
 
-from weave.basenode import ManualNode, VerticalSizePolicy
+from weave.node.basenode import ManualNode, VerticalSizePolicy
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import PASSIVE

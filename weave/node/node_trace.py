@@ -15,8 +15,8 @@ from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath
 
 from weave.node.node_port import NodePort
-from weave.portutils import PortUtils, ConnectionFactory
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.node.portutils import PortUtils, ConnectionFactory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 
 
 class TracePathMixin:

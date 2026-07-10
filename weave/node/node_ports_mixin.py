@@ -26,7 +26,7 @@ from PySide6.QtGui import QColor
 
 from weave.node.node_enums import NodeState
 from weave.node.node_port import NodePort
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.stylemanager import StyleManager, StyleCategory
 
 from weave.logger import get_logger
 log = get_logger("NodePortsMixin")

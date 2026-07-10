@@ -35,10 +35,10 @@ def _make_app():
 def test_dataflow_engine():
     app = _make_app()
 
-    from weave.basenode import BaseControlNode
+    from weave.node.basenode import BaseControlNode
     from weave.canvas.canvas_core import Canvas
     from weave.evalcontext import get_eval_context
-    from weave.portutils import ConnectionFactory
+    from weave.node.portutils import ConnectionFactory
 
     canvas = Canvas()
     ctx = get_eval_context(canvas)

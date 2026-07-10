@@ -24,11 +24,11 @@ from PySide6.QtCore import Property, Signal
 from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 
-from weave.stylemanager import StyleManager
+from weave.themes.stylemanager import StyleManager
 from weave.themes.style_registry import register_style_category
 from weave.panel import MirrorContract
-from weave.basenode import VerticalSizePolicy
-from weave.threadednodes import ThreadedNode
+from weave.node.basenode import VerticalSizePolicy
+from weave.node.threadednodes import ThreadedNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import TRANSIENT

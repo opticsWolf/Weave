@@ -31,10 +31,10 @@ from PySide6.QtWidgets import (
     QLabel,
 )
 
-from weave.basenode import ActiveNode
+from weave.node.basenode import ActiveNode
 from weave.noderegistry import register_node
 from weave.widgetcore import WidgetCore
-from weave.basenode import VerticalSizePolicy
+from weave.node.basenode import VerticalSizePolicy
 from weave.logger import get_logger
 
 log = get_logger("DemoDynamicPorts")

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QEvent, QPointF, QTimer
 from PySide6.QtGui import QPainter, QMouseEvent, QColor
 
-from weave.stylemanager import get_style_manager, StyleCategory
+from weave.themes.stylemanager import get_style_manager, StyleCategory
 
 
 class CanvasView(QGraphicsView):
