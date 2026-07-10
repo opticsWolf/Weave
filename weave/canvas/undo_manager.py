@@ -99,6 +99,9 @@ class UndoManager:
         self._restore_check_scheduled: bool = False
         
         self._quiescence_pending: bool = False
+        # Structural commands pushed during a restore window; replayed
+        # once quiescence exits (see push()).
+        self._deferred_pushes: List[UndoCommand] = []
         self._pending_widget_signals: int = 0
 
         # BOUNDED FENCE WAIT: the fence being >0 usually means a worker
@@ -204,12 +207,21 @@ class UndoManager:
 
     def push(self, cmd: UndoCommand) -> None:
         """Record a command. Auto-opens a macro to capture cascades."""
-        if self._restoring:
-            _dbg(f"push BLOCKED (_restoring): {cmd.description}")
-            return
-        
-        if self._quiescence_pending:
-            _dbg(f"push BLOCKED (quiescence): {cmd.description}")
+        if self._restoring or self._quiescence_pending:
+            # WidgetValueCommands arriving here are restore-triggered
+            # signal cascades — dropping them is the point of the guard.
+            # Structural commands (node/connection add & remove, moves)
+            # are genuine user actions that happen to land inside a
+            # restore window — e.g. deleting a node while a previous
+            # undo still waits on a running compute's fence.  Dropping
+            # those loses the action from history (the classic symptom:
+            # a deleted running node that undo can't bring back), so
+            # they are deferred and replayed after quiescence exits.
+            if isinstance(cmd, WidgetValueCommand):
+                _dbg(f"push BLOCKED (restore/quiescence): {cmd.description}")
+                return
+            _dbg(f"push DEFERRED (restore/quiescence): {cmd.description}")
+            self._deferred_pushes.append(cmd)
             return
 
         prev_undo_len = len(self._undo_stack)
@@ -576,6 +588,16 @@ class UndoManager:
         _dbg("_exit_quiescence: _restoring=False, nodes re-wired, "
              "baselines refreshed, quiescence ended")
 
+        # Replay structural commands that arrived during the restore
+        # window (e.g. the user deleted a node while a previous undo
+        # was still waiting on a running compute's fence).
+        if self._deferred_pushes:
+            deferred = self._deferred_pushes
+            self._deferred_pushes = []
+            _dbg(f"replaying {len(deferred)} deferred push(es)")
+            for cmd in deferred:
+                self.push(cmd)
+
     @property
     def can_undo(self) -> bool:
         return bool(self._undo_stack)
@@ -596,6 +618,7 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset circuit breaker
         self._fence_wakeup_pending = False  # Reset event-driven wakeup state
+        self._deferred_pushes.clear()
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._disconnect_all_cores()

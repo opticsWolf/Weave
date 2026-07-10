@@ -342,6 +342,17 @@ def on_pulse(self, port_name: str, sender: BaseControlNode, payload: Any = None)
 - Change: `self.set_state(NodeState.NORMAL | DISABLED | PASSTHROUGH)`
 - **Never** call `self.set_state(NodeState.COMPUTING)`. It is reserved for `ThreadedNode` internals.
 
+### 10.1.1 State Change While a Worker Is Running (Recovery Contract)
+
+Switching a running `ThreadedNode` to `DISABLED` or `PASSTHROUGH` follows a defined recovery path:
+
+1. **The worker is cancelled** (cooperatively — a `compute()` that never polls `is_compute_cancelled()` runs to completion anyway).
+2. **Its result is discarded.** Whether the worker exits via the cancel path or runs to completion, a result produced under the old state never lands in the output cache.
+3. **Output semantics switch immediately:** `DISABLED` serves values per `DisabledBehavior` (the last-valid snapshot is taken at the transition); `PASSTHROUGH` clears the output cache and forwards inputs synchronously.
+4. **Returning to `NORMAL` marks the node dirty** → a full, fresh `compute()` runs; a successful run clears `last_error`.
+
+**Internal state (`self.*`) is the node author's responsibility.** The framework never touches instance attributes — whatever your `compute()` mutated before cancellation stays exactly as it was, including half-finished mutations. If your compute mutates `self`, either (a) mutate only at the very end (after the last cancel poll), (b) make the mutation idempotent so the fresh re-run repairs it, or (c) keep worker results in locals and commit them on the main thread in `on_evaluate_finished()`.
+
 ### 10.2 Eval Fence
 
 Use only if you dispatch custom async work that must block undo macro closure:
