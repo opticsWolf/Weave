@@ -270,7 +270,11 @@ class ThreadedNode(BaseControlNode):
         self._is_computing = True
         input_params = self._gather_inputs()
 
-        self._pre_compute_state = self._state
+        # A re-run from ERROR is a recovery attempt — never restore back
+        # into ERROR when the worker finishes successfully.
+        self._pre_compute_state = (
+            NodeState.NORMAL if self._state == NodeState.ERROR else self._state
+        )
         if _HAS_COMPUTING_STATE and self._state != NodeState.COMPUTING:
             try:
                 if hasattr(self, '_start_computing_pulse'):
@@ -410,8 +414,18 @@ class ThreadedNode(BaseControlNode):
             for entry in self._cached_values.values():
                 if isinstance(entry, CacheEntry):
                     entry.is_valid = False
-            self._restore_pre_compute_state()
+            self._enter_error_state()
             self.compute_error.emit(error_msg)
+            try:
+                self.node_error.emit(error_msg)
+            except RuntimeError:
+                pass
+            # A failed run must not auto-retry via _cleanup_after_worker's
+            # still-dirty reschedule — that loops a deterministic failure
+            # forever. Recovery is the next explicit set_dirty (input,
+            # widget, or state change).
+            self._is_dirty = False
+            self._pending_dirty = False
         self._cleanup_after_worker()
 
     @Slot()
@@ -454,6 +468,21 @@ class ThreadedNode(BaseControlNode):
                 super(BaseControlNode, self).set_state(target)
             except Exception as e:
                 log.exception(f"Failed to restore pre-compute state/pulse: {e}")
+
+    def _enter_error_state(self) -> None:
+        """Visual-only switch to ERROR after a failed worker run.
+
+        Uses the same visual-layer setter as ``_restore_pre_compute_state``
+        so no dataflow transition (re-eval scheduling) fires.  Cleared by
+        the next successful evaluation or a user state change.
+        """
+        self._pre_compute_state = None
+        try:
+            if hasattr(self, '_stop_computing_pulse'):
+                self._stop_computing_pulse()
+            super(BaseControlNode, self).set_state(NodeState.ERROR)
+        except Exception as e:
+            log.exception(f"Failed to enter ERROR state: {e}")
 
     # ══════════════════════════════════════════════════════════════
     # Synchronous evaluate (passthrough fallback)

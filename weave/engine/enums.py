@@ -19,11 +19,18 @@ __all__ = ["NodeState", "VerticalSizePolicy", "DisabledBehavior"]
 
 
 class NodeState(Enum):
-    """Logical execution state of a node in the workflow."""
+    """Logical execution state of a node in the workflow.
+
+    NORMAL / PASSTHROUGH / DISABLED are user-selectable; COMPUTING and
+    ERROR are transient, derived states (never persisted): COMPUTING
+    while a worker runs, ERROR after a failed ``compute()`` until the
+    next successful evaluation or a user state change.
+    """
     NORMAL      = 0
     PASSTHROUGH = 1
     DISABLED    = 2
     COMPUTING   = 3
+    ERROR       = 4
 
 
 class VerticalSizePolicy(IntEnum):

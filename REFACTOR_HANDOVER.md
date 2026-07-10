@@ -293,7 +293,6 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 
 | Item | Why deferred |
 |---|---|
-| Visual ERROR node state (enum member + slider + overlay) | needs GUI verification; serialization compat |
 | `widgetcore.py`'s `hasattr(node, '_increment_eval_fence')` guards | private-API probing; proper fix belongs to a widget→EvaluationContext migration |
 | Breaking the `canvas_menu ↔ widget_menus` import cycle at the root | layering work; lazy `__init__`s neutralize the symptom |
 | Executor abstraction for ThreadedNode worker plumbing | working Qt code; abstraction has no current consumer |
@@ -312,9 +311,7 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 2. **Install + triage ruff/mypy** — `pip install ruff mypy` in the dev env,
    then run `ruff check .` and `mypy` and burn down findings (config is in
    `pyproject.toml`; kept deliberately conservative).
-3. **Visual ERROR state** (deferred Phase 1.3) — good first GUI-verified task;
-   `node_error` signal + `last_error` already provide the data.
-4. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
+3. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
    the review's final structural recommendation; engine/ is done, the rest of
    the flat root (`basenode`, `threadednodes`, `serializer`, `portutils`,
    `portregistry`, `stylemanager`) still awaits sorting.

@@ -214,7 +214,11 @@ class _MultiprocessingMixin:
         # Bypass BaseControlNode.set_state so the full dataflow cascade
         # (``_handle_state_transition`` + ``_notify_downstream_state_change``)
         # does not run for a transient marker state.
-        self._pre_compute_state = self._state
+        # A re-run from ERROR is a recovery attempt — never restore back
+        # into ERROR when the worker finishes successfully.
+        self._pre_compute_state = (
+            NodeState.NORMAL if self._state == NodeState.ERROR else self._state
+        )
         if _HAS_COMPUTING_STATE and self._state != NodeState.COMPUTING:
             try:
                 if hasattr(self, "_start_computing_pulse"):

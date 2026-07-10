@@ -514,7 +514,15 @@ class NodePortsMixin:
         pre-compute state — otherwise cycling a running node would
         always land on NORMAL, which looks like the state change was
         ignored (no overlay) while the worker keeps running.
+
+        From ERROR, cycling always lands on NORMAL first: the click is
+        the user acknowledging/clearing the error, not a request for
+        PASSTHROUGH.
         """
+        if self._state == NodeState.ERROR:
+            self.set_state(NodeState.NORMAL)
+            return
+
         cycle = [NodeState.NORMAL, NodeState.PASSTHROUGH, NodeState.DISABLED]
         base = self._state
         if base not in cycle:  # COMPUTING or future transient states
@@ -542,6 +550,8 @@ class NodePortsMixin:
         }
         if hasattr(NodeState, 'COMPUTING'):
             state_map[NodeState.COMPUTING] = 'COMPUTING'
+        if hasattr(NodeState, 'ERROR'):
+            state_map[NodeState.ERROR] = 'ERROR'
 
         visuals = vis_conf.get(state_map.get(state, 'NORMAL'), default_vis)
 

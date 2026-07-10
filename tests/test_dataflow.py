@@ -114,6 +114,44 @@ def test_dataflow_engine():
     assert errors and "boom" in errors[0], "node_error signal must fire"
     assert ctx.is_idle, "fence must not leak on compute failure"
 
+    # ── Visual ERROR state ───────────────────────────────────────────
+    from weave.node.node_enums import NodeState
+    assert broken._state == NodeState.ERROR, "failed compute must enter ERROR"
+    assert broken._overlay_color.alpha() > 0, "ERROR must draw an overlay"
+
+    # ERROR is derived — never persisted in snapshots.
+    snap = broken.get_state()
+    assert snap["node_state"] == NodeState.NORMAL.value, \
+        "ERROR must not be persisted"
+
+    # Cycling from ERROR clears it to NORMAL (acknowledge, not PASSTHROUGH).
+    broken.cycle_state()
+    assert broken._state == NodeState.NORMAL
+    assert broken._overlay_color.alpha() == 0, "overlay must clear with ERROR"
+
+    # A successful evaluation clears a re-entered ERROR state.
+    class FlakyNode(BaseControlNode):
+        def __init__(self):
+            super().__init__("Flaky")
+            self.add_output("out", datatype="any")
+            self.fail = True
+
+        def compute(self, inputs):
+            if self.fail:
+                raise ValueError("flaky")
+            return {"out": 1}
+
+    flaky = FlakyNode()
+    canvas.add_node(flaky, (200, 200))
+    _process_events(app)
+    assert flaky._state == NodeState.ERROR
+    flaky.fail = False
+    flaky.set_dirty("retry")
+    _process_events(app)
+    assert flaky.request_data("out") == 1
+    assert flaky._state == NodeState.NORMAL, "success must clear ERROR"
+    assert ctx.is_idle
+
     # ── Fence accounting under explicit acquire/release ─────────────
     idle_fired = []
     ctx.idle.connect(lambda: idle_fired.append(True))

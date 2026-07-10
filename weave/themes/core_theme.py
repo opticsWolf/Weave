@@ -355,7 +355,10 @@ BASE_DEFAULTS: Dict[StyleCategory, Dict[str, Any]] = {
             'NORMAL': { "overlay": [0, 0, 0, 0], "opacity": 1.0, "icon_color": [100, 220, 100, 255] },
             'PASSTHROUGH': { "overlay": [128, 0, 164, 128], "opacity": 0.50, "icon_color": [255, 180, 50, 255] },
             'DISABLED': { "overlay": [225, 40, 0, 128], "opacity": 0.34, "icon_color": [220, 60, 60, 255] },
-            'COMPUTING': { "overlay": [0, 0, 0, 0], "opacity": 1.0, "icon_color": [80, 180, 255, 255] },        
+            'COMPUTING': { "overlay": [0, 0, 0, 0], "opacity": 1.0, "icon_color": [80, 180, 255, 255] },
+            # ERROR: full opacity (content stays readable) + red tint —
+            # distinct from DISABLED, which fades the whole node.
+            'ERROR': { "overlay": [255, 36, 36, 96], "opacity": 1.0, "icon_color": [255, 70, 70, 255] },
         },
     },
     StyleCategory.PORT: {

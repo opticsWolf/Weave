@@ -341,6 +341,7 @@ def on_pulse(self, port_name: str, sender: BaseControlNode, payload: Any = None)
 - Read: `self.state`
 - Change: `self.set_state(NodeState.NORMAL | DISABLED | PASSTHROUGH)`
 - **Never** call `self.set_state(NodeState.COMPUTING)`. It is reserved for `ThreadedNode` internals.
+- **`NodeState.ERROR` is derived — never set it manually.** The framework enters it automatically when `compute()` raises (red overlay; `last_error` holds `(exception, traceback)`), and leaves it on the next successful evaluation or when the user clicks the state slider (which clears ERROR to NORMAL instead of cycling). ERROR is never persisted to save files or undo snapshots, and a failed run does **not** auto-retry — recompute is triggered by the next input/widget/state change.
 
 ### 10.1.1 State Change While a Worker Is Running (Recovery Contract)
 

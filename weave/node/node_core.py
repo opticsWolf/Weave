@@ -310,14 +310,16 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # whose toolTip has not been populated yet.
         _full_title = self.header._title.toolTip() or self.header._title.toPlainText()
 
-        # COMPUTING is transient — a snapshot taken mid-compute (e.g.
-        # deleting a node while its worker runs) must not persist it,
-        # or the restored node replays the pulse animation with no
-        # worker behind it.  Persist the pre-compute state instead.
+        # COMPUTING and ERROR are transient/derived — a snapshot must not
+        # persist them: a restored COMPUTING node replays the pulse with
+        # no worker behind it, and ERROR describes a run that the loaded
+        # file never performed.  Persist the pre-compute state instead.
         persist_state = self._state
         if persist_state == NodeState.COMPUTING:
             persist_state = (getattr(self, '_pre_compute_state', None)
                              or NodeState.NORMAL)
+        elif persist_state == NodeState.ERROR:
+            persist_state = NodeState.NORMAL
 
         return {
             "id": self.unique_id,
@@ -451,9 +453,10 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         if "node_state" in state:
             try:
                 restored = NodeState(state["node_state"])
-                # Defensive for pre-fix snapshots/files: COMPUTING is
-                # transient and must never be re-entered via restore.
-                if restored == NodeState.COMPUTING:
+                # Defensive for pre-fix snapshots/files: COMPUTING and
+                # ERROR are transient/derived and must never be
+                # re-entered via restore.
+                if restored in (NodeState.COMPUTING, NodeState.ERROR):
                     restored = NodeState.NORMAL
                 self.set_state(restored)
             except (ValueError, TypeError):

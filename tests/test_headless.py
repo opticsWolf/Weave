@@ -115,6 +115,29 @@ def test_compute_error_recorded():
     assert node.last_error is not None
     assert isinstance(node.last_error[0], RuntimeError)
     assert "kaputt" in node.last_error[1]
+    assert node._state == NodeState.ERROR, "failed compute must enter ERROR"
+
+
+def test_error_state_recovers_on_success():
+    class Flaky(HeadlessNode):
+        def __init__(self):
+            super().__init__(outputs=["out"])
+            self.fail = True
+
+        def compute(self, inputs):
+            if self.fail:
+                raise RuntimeError("first run fails")
+            return {"out": 7}
+
+    node = Flaky()
+    node.request_data("out")
+    assert node._state == NodeState.ERROR
+
+    node.fail = False
+    node.set_dirty("retry")
+    assert node.request_data("out") == 7
+    assert node._state == NodeState.NORMAL, "success must clear ERROR"
+    assert node.last_error is None
 
 
 def test_disconnect():

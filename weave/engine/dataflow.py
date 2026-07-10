@@ -89,6 +89,17 @@ class DataFlowCore:
         # cleared on the next successful evaluation.
         self.last_error: Optional[tuple] = None
 
+    def _set_derived_state(self, state: NodeState) -> None:
+        """Switch to/from a derived state (ERROR) without dataflow cascades.
+
+        Derived states describe the outcome of a run, not a user choice —
+        entering or leaving them must not re-schedule evaluations or
+        notify downstream (the evaluate() failure path already handles
+        downstream semantics).  Plain assignment here; the Qt layer
+        (``BaseControlNode``) overrides this to run the visual pipeline.
+        """
+        self._state = state
+
     def set_port_default(self, port_name: str, default_value: Any) -> None:
         """Set a default value for an output port (used when disabled with USE_DEFAULT)."""
         self._port_defaults[port_name] = default_value
@@ -245,6 +256,11 @@ class DataFlowCore:
             # --- 5. NORMALIZE RESULTS ---
             results = self._normalize_results(results)
 
+            # A successful evaluation clears a previous ERROR state
+            # (before the cache is built so entries record NORMAL).
+            if self._state == NodeState.ERROR:
+                self._set_derived_state(NodeState.NORMAL)
+
             # --- 6. BUILD NEW CACHE (atomic update) ---
             timestamp = time.time()
             for port_name, value in results.items():
@@ -279,6 +295,9 @@ class DataFlowCore:
                 if isinstance(entry, CacheEntry):
                     entry.is_valid = False
             self.on_compute_error(e)
+            # Derived error state: cleared on the next successful
+            # evaluation or by a user state change.
+            self._set_derived_state(NodeState.ERROR)
 
         finally:
             self._is_computing = False

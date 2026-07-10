@@ -309,6 +309,20 @@ class BaseControlNode(Node, NodeDataFlow):
         # --- STEP 5: Notify downstream nodes ---
         self._notify_downstream_state_change(state)
 
+    def _set_derived_state(self, state: NodeState) -> None:
+        """Visual-only switch to/from a derived state (ERROR).
+
+        Runs the ``NodePortsMixin`` visual pipeline (overlay, slider,
+        ``state_changed``) but bypasses this class's dataflow cascade
+        (``_handle_state_transition`` / downstream notification) — a
+        derived state describes the last run's outcome, it must not
+        re-schedule evaluations.
+        """
+        if self._state == state:
+            return
+        # Bypass BaseControlNode.set_state — go straight to the visual layer.
+        super().set_state(state)
+
     def _handle_state_transition(self, old_state: NodeState, new_state: NodeState) -> None:
         """Handle specific state transition logic.
 
