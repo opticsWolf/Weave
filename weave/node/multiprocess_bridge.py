@@ -421,9 +421,12 @@ class MultiprocessingWorker(QRunnable):
                 result = async_result.get(timeout=5.0)
             except mp.TimeoutError:
                 if not self._token.is_cancelled():
-                    self.signals.error.emit(
-                        "Worker result not retrievable within 5s of ready()"
-                    )
+                    self.signals.error.emit((
+                        TimeoutError(
+                            "Worker result not retrievable within 5s of ready()"
+                        ),
+                        "",
+                    ))
                 return
 
             if self._token.is_cancelled():
@@ -434,7 +437,7 @@ class MultiprocessingWorker(QRunnable):
         except Exception as exc:
             if not self._token.is_cancelled():
                 tb = traceback.format_exc()
-                self.signals.error.emit(f"{exc}\n{tb}")
+                self.signals.error.emit((exc, tb))
         finally:
             self._cleanup()
     

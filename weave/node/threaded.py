@@ -78,7 +78,9 @@ from weave.engine.cancellation import CancellationToken  # noqa: F401
 
 class WorkerSignals(QObject):
     finished  = Signal(object)
-    error     = Signal(str)
+    #: payload is ``(exception, traceback_str)`` — same shape as the
+    #: sync path's ``last_error`` so the host node can store it verbatim.
+    error     = Signal(object)
     progress  = Signal(int)
     cancelled = Signal()
 
@@ -125,7 +127,7 @@ class ComputeWorker(QRunnable):
             self._safe_emit(lambda: self.signals.cancelled.emit())
         else:
             tb = traceback.format_exc()
-            self._safe_emit(lambda: self.signals.error.emit(f"{exc}\n{tb}"))
+            self._safe_emit(lambda: self.signals.error.emit((exc, tb)))
 
     @staticmethod
     def _safe_emit(emit_fn) -> None:
@@ -387,6 +389,7 @@ class ThreadedNode(BaseControlNode):
 
             self._cached_values = new_cache
             self._is_dirty = False
+            self.last_error = None  # parity with the sync path's success clear
             applied = True
 
             for port_name, entry in new_cache.items():
@@ -406,11 +409,16 @@ class ThreadedNode(BaseControlNode):
                 self._mark_downstream_dirty("upstream_threaded_result")
             self._cleanup_after_worker()
 
-    @Slot(str)
-    def _on_worker_error(self, error_msg: str) -> None:
+    @Slot(object)
+    def _on_worker_error(self, error: object) -> None:
         self._release_worker_fence()
         if not self._is_restoring():
-            log.info(f"Compute error in {self.__class__.__name__}: {error_msg}")
+            # Payload is (exception, traceback_str) — stored verbatim so
+            # last_error has the same shape as the sync path's.
+            exc, tb = error if isinstance(error, tuple) else (error, "")
+            error_msg = f"{exc}\n{tb}" if tb else str(exc)
+            self.last_error = (exc, tb)
+            log.error(f"Compute error in {self.__class__.__name__}: {error_msg}")
             for entry in self._cached_values.values():
                 if isinstance(entry, CacheEntry):
                     entry.is_valid = False

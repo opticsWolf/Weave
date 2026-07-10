@@ -132,6 +132,42 @@ def test_scheduler_diamond_and_threaded():
     assert tail.request_data("out") == 21, "10*2+1 must flow through worker chain"
     assert ctx.is_idle, "fence must settle after threaded chain"
 
+    # ── Threaded last_error parity: failure stores (exc, tb), success clears ──
+    from weave.node.enums import NodeState
+
+    class FlakyThreaded(ThreadedNode):
+        def __init__(self):
+            super().__init__("FlakyThreaded")
+            self.add_output("out", datatype="any")
+            self.fail = True
+
+        def compute(self, inputs):
+            if self.fail:
+                raise ValueError("threaded boom")
+            return {"out": 7}
+
+    flaky = FlakyThreaded()
+    canvas.add_node(flaky, (0, 450))
+    flaky.set_dirty("test")
+    for _ in range(30):
+        _process_events(50)
+        if flaky.last_error is not None and not flaky._is_computing:
+            break
+    assert flaky.last_error is not None, "worker failure must record last_error"
+    exc, tb = flaky.last_error
+    assert isinstance(exc, ValueError) and "threaded boom" in str(exc)
+    assert "Traceback" in tb, "last_error must carry the worker traceback"
+    assert flaky._state == NodeState.ERROR
+
+    flaky.fail = False
+    flaky.set_dirty("retry")
+    for _ in range(30):
+        _process_events(50)
+        if flaky.last_error is None and not flaky._is_computing:
+            break
+    assert flaky.last_error is None, "successful run must clear last_error"
+    assert flaky.request_data("out") == 7
+
     print("OK: scheduler tests passed")
 
 
