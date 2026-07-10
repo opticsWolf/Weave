@@ -4,7 +4,7 @@
 **Scope:** Architecture-review remediation, Phases 0–3 (complete), the visual
 ERROR state, ruff/mypy adoption at zero findings, plus three rounds of
 GUI-reported bug fixes.
-**State at handoff:** 27 commits on `main` (`1d41416` baseline → `7dee7d8`),
+**State at handoff:** 29 commits on `main` (`1d41416` baseline → `25288ef`),
 9 test suites, all green; `ruff check .` and `mypy` both clean.
 
 ---
@@ -258,6 +258,24 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   COMPUTING. A failed run now clears the dirty flag; recovery is the next
   explicit `set_dirty`.
 
+### Phase 4 — Layer repackaging
+
+- **4.1 Flat root repackaged by layer** (`25288ef`): `basenode`,
+  `threadednodes`, `multiprocessingnodes`, `multiprocessingbridge`,
+  `portutils`, `portregistry` → `weave/node/`; `serializer` →
+  `weave/canvas/`; `stylemanager` → `weave/themes/` (the location the
+  Phase-0 style_registry bug showed old code already expected). All
+  internal imports rewritten (~110 files). Each old path keeps a
+  **`sys.modules`-aliasing shim** — old and new paths resolve to the
+  *same* module object, so external user code keeps working and node
+  registration can't double-fire. Lazy maps updated: `weave.node` now
+  exports the control-layer base classes + `PortRegistry`;
+  `weave.canvas` exports `GraphSerializer`. Guideline MDs teach the new
+  canonical paths. Still at root deliberately: cross-cutting
+  infrastructure (`contracts`, `evalcontext`, `logger`, `_lazy`,
+  `_discovery`, `__about__`), app-shell UI (`dockadapter`, `logpane`),
+  and `noderegistry` (pending its own SRP split, §7).
+
 ---
 
 ## 3. Test Suite (all runnable standalone or via pytest)
@@ -360,10 +378,9 @@ evalcontext/weave_lint with `follow_imports = "silent"`).
      watch for leftover ghost pixels or frozen traces;
    - gguf_loader KV-cache fix (`7532308`): load a model with q8_0/q4_0
      KV cache — VRAM usage should now actually drop.
-2. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
-   the review's final structural recommendation; engine/ is done, the rest of
-   the flat root (`basenode`, `threadednodes`, `serializer`, `portutils`,
-   `portregistry`, `stylemanager`) still awaits sorting.
+2. ~~Repackage by layer~~ — **done** (`25288ef`, Phase 4.1). Remaining root
+   modules stay by design; `noderegistry` moves when it gets its SRP split
+   (next item).
 3. `noderegistry.py` still mixes registration, fuzzy search scoring, and
    display-metadata resolution (SRP finding from the review; untouched).
 4. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
@@ -389,6 +406,16 @@ weave/
   evalcontext.py          # EvaluationContext: fence + restore batch (owner: Canvas)
   _discovery.py           # loud node-package discovery
   _lazy.py                # PEP 562 lazy re-export helper
+  node/                   # node layer (Phase 4.1 additions)
+    basenode.py           # BaseControlNode / ActiveNode / ManualNode
+    threadednodes.py      # ThreadedNode + worker plumbing
+    multiprocessingnodes.py multiprocessingbridge.py
+    portregistry.py portutils.py
+  canvas/
+    serializer.py         # GraphSerializer (canvas graph save/load)
+  themes/
+    stylemanager.py       # StyleManager / StyleCategory
+  basenode.py threadednodes.py multiprocessingnodes.py ...  # sys.modules-aliasing deprecation shims
   engine/
     __init__.py           # full headless API (never imports scene_scheduler)
     enums.py              # NodeState & friends (Qt-free)
