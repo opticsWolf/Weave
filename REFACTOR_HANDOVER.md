@@ -1,8 +1,11 @@
 # Weave Refactor — Handover Document
 
 **Period:** 2026-07-10 (extended session + follow-up session)
-**Scope:** Architecture-review remediation, Phases 0–3 (complete), plus two rounds of GUI-reported bug fixes.
-**State at handoff:** 23 commits on `main` (`1d41416` baseline → `c211a0c`), 8 test suites, all green.
+**Scope:** Architecture-review remediation, Phases 0–3 (complete), the visual
+ERROR state, ruff/mypy adoption at zero findings, plus three rounds of
+GUI-reported bug fixes.
+**State at handoff:** 27 commits on `main` (`1d41416` baseline → `7dee7d8`),
+9 test suites, all green; `ruff check .` and `mypy` both clean.
 
 ---
 
@@ -216,6 +219,45 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
     three recommended patterns). Also earlier: **§11.0** (plain instance
     state is NOT serialized — by design; escape hatches documented).
 
+### Post-Phase-3 work (follow-up session)
+
+- **`c165214` — trace-following hardening** (user report: traces don't follow
+  ports when a drag starts on a body widget). Extensive synthetic repro
+  (scene- AND view-level event injection, per-move geometry assertions)
+  proved trace *geometry* always follows — the failure was structural:
+  1. `_update_all_connected_traces` had no per-trace fault isolation — ONE
+     stale trace (peer port torn down by a dynamic-port rebuild while still
+     registered on the other node's port) aborted the loop and froze every
+     healthy trace. Now isolated per trace; dead traces are pruned;
+     `_detach_port`'s failure path unregisters from the peer port too.
+  2. `NodeTrace.paint` drew outline + offset shadow OUTSIDE `boundingRect()`;
+     with the view's `BoundingRectViewportUpdate` that leaves ghost pixels
+     of the old trace on every move. `TracePathMixin.boundingRect` now
+     covers the overdraw. New suite: `tests/test_trace_following.py`.
+- **`7532308` — ruff + mypy burned down to zero** (user installed both).
+  216 ruff findings → 0; 16 mypy errors → 0. Real bugs found by F841:
+  **gguf_loader silently ignored the KV-cache quantization combos**
+  (`type_k`/`type_v` read but never passed to `Llama()`; now mapped to GGML
+  enums and forwarded when ≠ f16). Three intentional imports that the
+  autofix removed were restored with explicit noqa (example app's plugin
+  opt-ins — side-effect registration! — and `commands/base.py`'s
+  GraphSerializer re-export). 13 F821s fixed properly with TYPE_CHECKING
+  imports; intentional idioms (portregistry `NAME = PortType(...)`, test
+  QApplication keep-alives) are per-file-ignores in `pyproject.toml`.
+- **`7dee7d8` — visual ERROR node state** (deferred Phase 1.3, now shipped):
+  `NodeState.ERROR` — derived, transient; red full-opacity overlay
+  (distinct from DISABLED's faded red). Entered on `compute()` failure
+  (sync, threaded, multiprocessing), cleared by the next successful
+  evaluation or a state-slider click (which lands on NORMAL — acknowledge,
+  not cycle). Never persisted (save/undo snapshots coerce to NORMAL; loads
+  defend against it). Enter/leave uses a **visual-only path**
+  (`_set_derived_state`) so no dataflow cascades fire. Fixed in passing:
+  **a failed ThreadedNode run auto-retried forever** — the still-dirty
+  reschedule in `_cleanup_after_worker` (from the `cd3d197` mid-compute
+  fix) re-ran deterministic failures in a loop, pinning the node in
+  COMPUTING. A failed run now clears the dirty flag; recovery is the next
+  explicit `set_dirty`.
+
 ---
 
 ## 3. Test Suite (all runnable standalone or via pytest)
@@ -227,12 +269,17 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 |---|---|---|
 | `test_imports.py` | every module imports; only declared optional deps may be missing | yes |
 | `test_engine_graph.py` | topo order, dirty closure, cycles, GraphModel | **no** |
-| `test_headless.py` | chains/diamonds/disabled/passthrough/errors/run_graph; asserts no PySide6 | **no** |
+| `test_headless.py` | chains/diamonds/disabled/passthrough/errors + ERROR-state recovery/run_graph; asserts no PySide6 | **no** |
 | `test_engine_serializer.py` | headless save/load round-trips, cancellation | **no** |
-| `test_dataflow.py` | canvas dataflow: propagation, fence idle, restore suppression, error surfacing | yes |
+| `test_dataflow.py` | canvas dataflow: propagation, fence idle, restore suppression, error surfacing + visual ERROR state | yes |
 | `test_scheduler.py` | topo-ordered batch eval (diamond → join once), threaded chain | yes |
 | `test_undo_fence.py` | UI-only undo skips fence wait; dataflow undo waits and resumes | yes |
 | `test_bulk_restore.py` | 12-node chain + widget/threaded nodes (incl. mid-compute delete) delete/undo | yes |
+| `test_trace_following.py` | traces follow node moves; dead-trace fault isolation + pruning; overdraw bounds | yes |
+
+Also run `ruff check .` and `mypy` (both clean at handoff; config in
+`pyproject.toml` — ruff F+E9 only, mypy scoped to contracts/engine/
+evalcontext/weave_lint with `follow_imports = "silent"`).
 
 ---
 
@@ -243,10 +290,11 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
    cycle *depending on import order* (caught by the smoke test). PEP 562 lazy
    maps keep `from weave.canvas import Canvas` working without the init-time
    edge. The cycle itself still exists (see Open Items).
-2. **No visual ERROR NodeState** (Phase 1.3): adding an enum member touches the
-   state-slider pipeline and serialized state names and needs GUI verification.
-   Shipped the conservative version instead: ERROR-level logging + `last_error`
-   + `node_error` signal. The visual state remains open.
+2. **Visual ERROR NodeState was deferred from Phase 1.3, then shipped later**
+   (`7dee7d8`): the intermediate conservative version (ERROR-level logging +
+   `last_error` + `node_error` signal) went first; the enum member, overlay,
+   persistence coercion, and slider behaviour followed once the state
+   machinery had test coverage.
 3. **Scheduler kept the dependency barrier as a safety net** (Phase 2.2) rather
    than replacing it outright — the barrier now rarely fires (topo order means
    upstream ran first) but protects async (worker) edges.
@@ -304,26 +352,34 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 
 ## 7. Open Items / Next Steps (suggested order)
 
-1. **GUI verification pass by the user** — large behavioral surface changed
-   (scheduler, undo deferral, state-cycling, trace following, icon providers,
-   commands split, plugin extraction). The last GUI test round predates
-   commits `cd3d197`/`0f137d8` and everything after.
-2. **Install + triage ruff/mypy** — `pip install ruff mypy` in the dev env,
-   then run `ruff check .` and `mypy` and burn down findings (config is in
-   `pyproject.toml`; kept deliberately conservative).
-3. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
+1. **GUI verification pass by the user** for the newest work:
+   - visual ERROR state (`7dee7d8`): Long Running Task + "Fail at end" →
+     red overlay after the run; slider click clears it; untick + rerun
+     recovers; confirm no endless retry (pulse stops after one failed run);
+   - trace fixes (`c165214`): drag nodes after clicking body widgets,
+     watch for leftover ghost pixels or frozen traces;
+   - gguf_loader KV-cache fix (`7532308`): load a model with q8_0/q4_0
+     KV cache — VRAM usage should now actually drop.
+2. **Repackage by layer** (`weave/engine`, `weave/model`, `weave/view`, …) —
    the review's final structural recommendation; engine/ is done, the rest of
    the flat root (`basenode`, `threadednodes`, `serializer`, `portutils`,
    `portregistry`, `stylemanager`) still awaits sorting.
-5. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
+3. `noderegistry.py` still mixes registration, fuzzy search scoring, and
+   display-metadata resolution (SRP finding from the review; untouched).
+4. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
    if users report lost widget edits made in the instant after an undo — the
    current drop is correct for cascades but cannot distinguish a genuinely
    fast user edit.
-6. `noderegistry.py` still mixes registration, fuzzy search scoring, and
-   display-metadata resolution (SRP finding from the review; untouched).
-7. **Smoke tests for the merged linter** — the baseline-diff verification was
+5. **Smoke tests for the merged linter** — the baseline-diff verification was
    one-off; a small test that runs both domains over a fixture file would
    lock the behaviour in.
+6. **Widen lint/type coverage deliberately**: ruff is F+E9 only, mypy is
+   scoped to the typed core. Both are at zero — grow the net (e.g. ruff
+   `E,W,B`, more mypy `files`) one increment at a time, keeping zero.
+7. Optional: threaded `last_error` parity — worker failures carry only the
+   message string (`node_error`/`compute_error`); the sync path stores
+   `(exception, traceback)` on `last_error`. Unify if panels start showing
+   error details.
 
 ## 8. Key New Modules Map
 
@@ -358,11 +414,54 @@ weave_lint/               # merged linter (Phase 3.5)
   engine.py cli.py        # domain-parametrized engine + CLI
   node/  widget/          # WVxxx / WVWxxx: model + rules + fixers
 weave_widget_lint/        # deprecated shim -> weave_lint.widget
-pyproject.toml            # ruff + mypy config (tools not yet installed)
-tests/                    # 8 suites, see §3
+pyproject.toml            # ruff + mypy config (both installed and clean)
+tests/                    # 9 suites, see §3
 ```
 
 Ownership rules established this session: the **Canvas** owns `eval_context`,
 `scheduler`, and `undo_manager`. Nodes talk to them via
 `get_eval_context(scene)` / `get_scene_scheduler(scene)` /
 `canvas.undo_manager` — never via the context-menu provider.
+
+---
+
+## 9. Key Learnings (patterns worth reusing)
+
+1. **Derived vs. user states need separate setters.** COMPUTING and ERROR
+   describe outcomes, not choices. Routing them through the full
+   `set_state()` pipeline triggers dataflow cascades (re-eval scheduling,
+   downstream notification) that don't belong to them. The pattern:
+   `_set_derived_state()` — plain assignment in the Qt-free engine,
+   overridden in `BaseControlNode` to run only the visual pipeline.
+2. **Fault-isolate every fan-out loop over scene objects.** The trace bug,
+   the bulk-restore bug, and the discovery rewrite were all the same
+   failure shape: one broken element aborting a loop and silently starving
+   its healthy siblings. Per-element try/except + prune-on-sight +
+   a log line is the house style now.
+3. **"Reschedule if still dirty" needs a failure guard.** Any auto-retry
+   path must distinguish "work was dropped" (retry) from "work failed
+   deterministically" (don't — it loops forever). Cost us one infinite
+   COMPUTING loop before the ERROR work surfaced it.
+4. **Autofixers can't see side-effect imports.** `import weave.plugins.llm`
+   (registration by import) and re-export chains look dead to ruff. Every
+   intentional one now carries an explicit `# noqa` with a reason — and the
+   full test suite (with its import-walk smoke test) is the real safety net
+   after any autofix.
+5. **Baseline-diff verification makes big merges provable.** The lint-merge
+   was signed off by capturing pre-merge diagnostics and asserting
+   byte-identical output after (normalized for line shifts). Cheap, and it
+   converted a risky rewrite into a mechanical one.
+6. **Verify at the right layer.** For the trace report, geometry assertions
+   at scene level all passed — the user was seeing *paint* staleness
+   (bounding-rect overdraw) plus an update-loop abort. When a repro
+   "can't fail", question which layer the symptom actually lives in.
+7. **QGraphicsProxyWidget hit-testing is subtle**: labels (NoFocus) fall
+   through to node dragging, interactive widgets grab the press. The
+   synthetic-event harness in the scratchpad
+   (`QGraphicsSceneMouseEvent` with `setButtonDownScenePos`, sent straight
+   to the scene) is the reliable way to drive drags headlessly.
+8. **PowerShell 5.1 gotchas** (recurring): no `&&`, no here-string commit
+   messages containing quotes (use `git commit -F <file>`), cp1252 console
+   encoding crashes on Unicode glyphs (fixed in weave_lint via
+   `reconfigure(errors="replace")`), and `Select-Object -First` can
+   produce misleading exit codes.
