@@ -117,7 +117,14 @@ class ComputeWorker(QRunnable):
                 self._safe_emit(lambda: self.signals.finished.emit(results))
         except RuntimeError as exc:
             if "deleted" in str(exc).lower():
-                return  # Qt objects gone mid-compute (teardown)
+                # Qt objects gone mid-compute. Usually teardown — but if
+                # the node was merely deleted from the scene (undo-able
+                # delete keeps the host alive), returning silently would
+                # leak the worker's fence token forever. Emit cancelled so
+                # the host releases the fence; in true teardown the
+                # signals object is dead and _safe_emit drops it.
+                self._safe_emit(lambda: self.signals.cancelled.emit())
+                return
             self._emit_error(exc)
         except Exception as exc:
             self._emit_error(exc)

@@ -318,6 +318,8 @@ class UndoManager:
                     f"long-running compute is in flight. Closing the macro "
                     f"without waiting for it."
                 )
+                self._audit_fence_holders(fence, "_try_close_macro")
+                self._macro_fence_retry_count = 0
                 self._finalize_macro()
                 return
             _dbg(f"  → fence > 0, rescheduling in {_FENCE_WAIT_INTERVAL_MS}ms")
@@ -479,6 +481,42 @@ class UndoManager:
         _dbg("restore finish: UI-only command, skipping fence wait")
         self._enter_quiescence()
 
+    def _audit_fence_holders(self, fence: int, where: str) -> None:
+        """Check whether any live node actually accounts for the fence count.
+
+        Every fence token is acquired through
+        ``BaseControlNode._increment_eval_fence`` and mirrored in the
+        node's ``_fence_token`` counter (an undo-able delete releases a
+        node's tokens in its cleanup). So if the context reports a
+        positive count but **no node in the scene holds a token**, the
+        tokens are provably leaked — and without repair every future
+        restore degrades to a breaker timeout (~10 s each) during which
+        user widget edits are silently dropped. Repair via
+        ``force_reset`` (logs at error level so the leak stays visible).
+        """
+        from weave.evalcontext import get_eval_context
+        try:
+            ctx = get_eval_context(self._canvas)
+        except Exception:
+            return
+        if ctx is None or ctx.count <= 0:
+            return
+
+        held = 0
+        holders = []
+        for item in self._canvas.items():
+            tok = getattr(item, '_fence_token', 0)
+            if tok:
+                held += tok
+                holders.append(f"{type(item).__name__}(x{tok})")
+
+        if held == 0:
+            ctx.force_reset(f"{where}: {fence} token(s) with no live holder")
+        else:
+            log.warning(
+                f"UndoManager: fence={fence} legitimately held by "
+                f"{', '.join(holders)} — waiting out a live compute.")
+
     def _trip_fence_circuit_breaker(self, fence: int, where: str) -> bool:
         """Increment retry counter; if the wait budget is exhausted,
         finalize the restore without waiting further.
@@ -503,6 +541,7 @@ class UndoManager:
                 f"in {where} — a long-running compute is in flight. "
                 f"Finalizing restore without waiting for it."
             )
+            self._audit_fence_holders(fence, where)
             self._restore_retry_count = 0
             self._enter_quiescence()
             return True
