@@ -705,7 +705,15 @@ class BaseControlNode(Node, NodeDataFlow):
             if (now_ms - last) < interval:
                 return
             self._stream_throttle[port_name] = now_ms
-        self._stream_signaller.streamed.emit(port_name, value)
+        signaller = self._stream_signaller
+        if signaller is None:
+            return
+        try:
+            signaller.streamed.emit(port_name, value)
+        except RuntimeError:
+            # Signaller's C++ side deleted (teardown while a worker that
+            # ignores cancellation is still streaming) — drop the frame.
+            pass
 
     def pulse(self, port_name: str, payload: Any = None) -> None:
         """Fire an edge-trigger event on output *port_name*.
@@ -725,7 +733,14 @@ class BaseControlNode(Node, NodeDataFlow):
         :meth:`on_pulse` override.  Pass ``None`` (the default) for a
         purely void trigger.
         """
-        self._stream_signaller.pulsed.emit(port_name, payload)
+        signaller = self._stream_signaller
+        if signaller is None:
+            return
+        try:
+            signaller.pulsed.emit(port_name, payload)
+        except RuntimeError:
+            # Signaller's C++ side deleted during teardown — drop.
+            pass
 
     def on_pulse(
         self,

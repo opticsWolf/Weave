@@ -511,6 +511,17 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         """Handles item changes including selection and position handling."""
         if change == QGraphicsItem.GraphicsItemChange.ItemSelectedChange:
             self._handle_selection_change(bool(value))
+        elif change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+            # Position-driven trace following: covers every movement
+            # path (mouse drag in any interaction state, programmatic
+            # setPos, undo moves, grid snapping) — the interaction-state
+            # mouse-move update alone misses drags that start while a
+            # node widget holds focus (e.g. after interacting with an
+            # embedded pyqtgraph plot).
+            try:
+                self._update_all_connected_traces()
+            except AttributeError:
+                pass  # position set during construction; ports not built yet
         return super().itemChange(change, value)
 
     def hoverEnterEvent(self, event):

@@ -101,22 +101,39 @@ class ComputeWorker(QRunnable):
         self.signals = WorkerSignals()
 
     def run(self) -> None:
+        # All emits go through _safe_emit: during application teardown a
+        # worker whose compute ignores cancellation can outlive its
+        # signals' C++ side — the result has nowhere to go, drop it.
         if self._cancel_token.is_cancelled():
-            self.signals.cancelled.emit()
+            self._safe_emit(lambda: self.signals.cancelled.emit())
             return
 
         try:
             results = self._compute_fn(self._inputs)
             if self._cancel_token.is_cancelled():
-                self.signals.cancelled.emit()
+                self._safe_emit(lambda: self.signals.cancelled.emit())
             else:
-                self.signals.finished.emit(results)
+                self._safe_emit(lambda: self.signals.finished.emit(results))
+        except RuntimeError as exc:
+            if "deleted" in str(exc).lower():
+                return  # Qt objects gone mid-compute (teardown)
+            self._emit_error(exc)
         except Exception as exc:
-            if self._cancel_token.is_cancelled():
-                self.signals.cancelled.emit()
-            else:
-                tb = traceback.format_exc()
-                self.signals.error.emit(f"{exc}\n{tb}")
+            self._emit_error(exc)
+
+    def _emit_error(self, exc: Exception) -> None:
+        if self._cancel_token.is_cancelled():
+            self._safe_emit(lambda: self.signals.cancelled.emit())
+        else:
+            tb = traceback.format_exc()
+            self._safe_emit(lambda: self.signals.error.emit(f"{exc}\n{tb}"))
+
+    @staticmethod
+    def _safe_emit(emit_fn) -> None:
+        try:
+            emit_fn()
+        except RuntimeError:
+            pass  # signals object deleted during teardown
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -177,7 +194,12 @@ class ThreadedNode(BaseControlNode):
     def report_progress(self, percent: int) -> None:
         worker = self._current_worker
         if worker is not None:
-            worker.signals.progress.emit(max(0, min(100, percent)))
+            try:
+                worker.signals.progress.emit(max(0, min(100, percent)))
+            except RuntimeError:
+                # Signals object already deleted (teardown while a rude
+                # compute is still running) — nothing left to notify.
+                pass
 
     # ``emit_stream`` and ``pulse`` are inherited from BaseControlNode.
     # We only override the dispatch slot to add the ``_is_computing``
@@ -293,12 +315,26 @@ class ThreadedNode(BaseControlNode):
     # ══════════════════════════════════════════════════════════════
 
     def _handle_state_transition(self, old_state: NodeState, new_state: NodeState) -> None:
-        """Route state transitions through the correct evaluation path."""
+        """Route state transitions through the correct evaluation path.
+
+        Entering DISABLED or PASSTHROUGH while a worker is in flight
+        cancels it: its compute result belongs to the state the node
+        just left and must not land in the cache (and a disabled node
+        must not keep holding the eval fence).  Cancellation is
+        cooperative — a compute that never polls the token runs to
+        completion, but its results are discarded (see
+        ``_on_worker_finished``).
+        """
         if new_state == NodeState.DISABLED:
+            if self._is_computing:
+                self._pending_dirty = False   # disabled: no auto-recompute
+                self.cancel_compute()
             self._mark_downstream_dirty("upstream_disabled")
             return
 
         if new_state == NodeState.PASSTHROUGH:
+            if self._is_computing:
+                self.cancel_compute()
             if old_state != NodeState.DISABLED:
                 self._cached_values.clear()
             self._is_dirty = True
@@ -322,6 +358,14 @@ class ThreadedNode(BaseControlNode):
         self._release_worker_fence()
 
         if self._is_restoring() or not self._is_scene_valid():
+            self._cleanup_after_worker(skip_results=True)
+            return
+
+        # State changed to DISABLED/PASSTHROUGH mid-flight (rude compute
+        # that ignored cancellation): the result belongs to the state the
+        # node left — discard it so it can't mask disabled/passthrough
+        # semantics in the cache.
+        if self._state in (NodeState.DISABLED, NodeState.PASSTHROUGH):
             self._cleanup_after_worker(skip_results=True)
             return
 
@@ -390,6 +434,15 @@ class ThreadedNode(BaseControlNode):
             self._pending_dirty = False
             self._is_dirty = True
             self.set_dirty("pending_recompute")
+        elif (self._is_dirty and not self._manual_mode
+              and self._state != NodeState.DISABLED
+              and not self._is_restoring()):
+            # An evaluation request arrived while the worker was running
+            # and was dropped by evaluate()'s _is_computing guard (e.g. a
+            # PASSTHROUGH transition scheduled its forward pass mid-run).
+            # Re-schedule now that the worker has exited, or the node
+            # stays dirty and stale forever.
+            self._schedule_eval()
 
     def _restore_pre_compute_state(self) -> None:
         target = self._pre_compute_state or NodeState.NORMAL

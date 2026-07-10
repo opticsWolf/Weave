@@ -465,13 +465,20 @@ class NodePortsMixin:
         self.state_changed.emit(old_state, state)
 
     def cycle_state(self, reverse: bool = False) -> None:
-        """Cycle through NORMAL → PASSTHROUGH → DISABLED."""
+        """Cycle through NORMAL → PASSTHROUGH → DISABLED.
+
+        While COMPUTING (transient), the cycle continues from the
+        pre-compute state — otherwise cycling a running node would
+        always land on NORMAL, which looks like the state change was
+        ignored (no overlay) while the worker keeps running.
+        """
         cycle = [NodeState.NORMAL, NodeState.PASSTHROUGH, NodeState.DISABLED]
-        try:
-            idx = cycle.index(self._state)
-        except ValueError:
-            self.set_state(cycle[0])
-            return
+        base = self._state
+        if base not in cycle:  # COMPUTING or future transient states
+            base = getattr(self, '_pre_compute_state', None) or NodeState.NORMAL
+            if base not in cycle:
+                base = NodeState.NORMAL
+        idx = cycle.index(base)
 
         step = -1 if reverse else 1
         self.set_state(cycle[(idx + step) % len(cycle)])
