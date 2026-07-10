@@ -4,8 +4,9 @@
 **Scope:** Architecture-review remediation, Phases 0–3 (complete), the visual
 ERROR state, ruff/mypy adoption at zero findings, plus three rounds of
 GUI-reported bug fixes.
-**State at handoff:** 31 commits on `main` (`1d41416` baseline → `ad6366f`),
-9 test suites, all green; `ruff check .` and `mypy` both clean.
+**State at handoff:** 37 commits on `main` (`1d41416` baseline → `2daeb87`
++ docs), 10 test suites, all green; `ruff check .` (F,E9,W,B) and `mypy`
+both clean.
 
 ---
 
@@ -293,6 +294,27 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   never-existing `weave.node_icon_provider` inside `except Exception`
   — its menu-icon helper always silently returned `None`; now imports
   `weave.node.icons`.
+- **4.3 Registry SRP split** (`bac451f`): `weave/registry.py` (709 lines,
+  three concerns) → `weave/registry/` package: `core.py` (NodeRegistry,
+  singleton, `@register_node`), `search.py` (pure scoring functions),
+  `metadata.py` (display/icon attribute resolution). Same import path,
+  same `NODE_REGISTRY.*` method surface — zero consumer edits.
+
+### Remaining §7 items closed in the same session
+
+- **Threaded `last_error` parity** (`c376ed9`): worker error signals now
+  carry `(exception, traceback_str)`; ThreadedNode stores it verbatim on
+  `last_error` and clears it on the next successful result — identical
+  shape to the sync path. Threaded failures log at ERROR (was info).
+  Regression-covered in `test_scheduler.py`.
+- **Linter smoke tests** (`0a304e8`): `tests/test_weave_lint.py` (10th
+  suite, Qt-free) — fixture files trigger known WV/WVW codes, clean file
+  yields zero, noqa/select/ignore semantics, CLI dispatch + exit codes.
+- **Lint/type widening round 1** (`2daeb87`): ruff `F,E9` → `F,E9,W,B`
+  (~2000 whitespace autofixes; all 35 bugbear findings hand-triaged —
+  found a real bug: mirror_contracts' display-sync closure logged the
+  loop variable instead of its bound copy). mypy `files` grew by
+  `weave/registry` and `weave/logger.py`. Both tools at zero.
 
 ---
 
@@ -312,10 +334,11 @@ Run with: `& "C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe"
 | `test_undo_fence.py` | UI-only undo skips fence wait; dataflow undo waits and resumes | yes |
 | `test_bulk_restore.py` | 12-node chain + widget/threaded nodes (incl. mid-compute delete) delete/undo | yes |
 | `test_trace_following.py` | traces follow node moves; dead-trace fault isolation + pruning; overdraw bounds | yes |
+| `test_weave_lint.py` | merged linter: node+widget domains flag fixtures, clean file → zero, noqa/select/ignore, CLI dispatch | **no** |
 
 Also run `ruff check .` and `mypy` (both clean at handoff; config in
-`pyproject.toml` — ruff F+E9 only, mypy scoped to contracts/engine/
-evalcontext/weave_lint with `follow_imports = "silent"`).
+`pyproject.toml` — ruff F+E9+W+B, mypy scoped to contracts/engine/
+evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
 
 ---
 
@@ -396,25 +419,26 @@ evalcontext/weave_lint with `follow_imports = "silent"`).
      watch for leftover ghost pixels or frozen traces;
    - gguf_loader KV-cache fix (`7532308`): load a model with q8_0/q4_0
      KV cache — VRAM usage should now actually drop.
-2. ~~Repackage by layer~~ — **done** (`25288ef`, Phase 4.1). Remaining root
-   modules stay by design; `noderegistry` moves when it gets its SRP split
-   (next item).
-3. `noderegistry.py` still mixes registration, fuzzy search scoring, and
-   display-metadata resolution (SRP finding from the review; untouched).
+2. ~~Repackage by layer~~ — **done** (`25288ef` Phase 4.1 + `ad6366f`
+   Phase 4.2 concise renames, no compat shims).
+3. ~~noderegistry SRP split~~ — **done** (`bac451f`, Phase 4.3):
+   `weave/registry/` package = core (registration/lookup/categories) +
+   search (scoring) + metadata (display/icon resolution).
 4. Consider **queuing (not dropping) WidgetValueCommands during quiescence**
    if users report lost widget edits made in the instant after an undo — the
    current drop is correct for cascades but cannot distinguish a genuinely
    fast user edit.
-5. **Smoke tests for the merged linter** — the baseline-diff verification was
-   one-off; a small test that runs both domains over a fixture file would
-   lock the behaviour in.
-6. **Widen lint/type coverage deliberately**: ruff is F+E9 only, mypy is
-   scoped to the typed core. Both are at zero — grow the net (e.g. ruff
-   `E,W,B`, more mypy `files`) one increment at a time, keeping zero.
-7. Optional: threaded `last_error` parity — worker failures carry only the
-   message string (`node_error`/`compute_error`); the sync path stores
-   `(exception, traceback)` on `last_error`. Unify if panels start showing
-   error details.
+5. ~~Linter smoke tests~~ — **done** (`0a304e8`, `tests/test_weave_lint.py`,
+   10th suite).
+6. **Widen lint/type coverage further** (first increment done, `2daeb87`:
+   ruff F+E9 → +W+B with all 35 bugbear findings triaged; mypy grew by
+   `weave/registry` + `weave/logger.py`). Next candidates: the ruff E
+   series (~750 findings, mostly E501/E7xx style churn — decide whether
+   it's worth it), more mypy `files` (e.g. `weave/node/enums`,
+   `weave/canvas/serializer`).
+7. ~~Threaded last_error parity~~ — **done** (`c376ed9`): worker error
+   signals carry `(exception, traceback_str)`; ThreadedNode stores/clears
+   `last_error` exactly like the sync path.
 
 ## 8. Key New Modules Map
 
@@ -424,7 +448,7 @@ weave/
   evalcontext.py          # EvaluationContext: fence + restore batch (owner: Canvas)
   _discovery.py           # loud node-package discovery
   _lazy.py                # PEP 562 lazy re-export helper
-  registry.py             # NODE_REGISTRY / register_node (ex noderegistry)
+  registry/               # NODE_REGISTRY package: core / search / metadata (Phase 4.3)
   node/                   # node layer (concise names since Phase 4.2)
     base.py               # BaseControlNode / ActiveNode / ManualNode
     threaded.py           # ThreadedNode + worker plumbing
