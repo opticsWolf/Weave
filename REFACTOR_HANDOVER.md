@@ -4,7 +4,7 @@
 **Scope:** Architecture-review remediation, Phases 0–3 (complete), the visual
 ERROR state, ruff/mypy adoption at zero findings, plus three rounds of
 GUI-reported bug fixes.
-**State at handoff:** 29 commits on `main` (`1d41416` baseline → `25288ef`),
+**State at handoff:** 31 commits on `main` (`1d41416` baseline → `ad6366f`),
 9 test suites, all green; `ruff check .` and `mypy` both clean.
 
 ---
@@ -275,6 +275,24 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   infrastructure (`contracts`, `evalcontext`, `logger`, `_lazy`,
   `_discovery`, `__about__`), app-shell UI (`dockadapter`, `logpane`),
   and `noderegistry` (pending its own SRP split, §7).
+- **4.2 Concise file names, all shims dropped** (`ad6366f`, user
+  decision: no backwards compatibility). Package names carry the
+  context; ~85 files renamed via `git mv`, all imports rewritten, and
+  the 8 Phase-4.1 shims plus `weave/default_nodes/numpy` **deleted** —
+  old paths now fail loudly. Highlights: `noderegistry → registry`;
+  `node/`: `basenode→base`, `threadednodes→threaded`,
+  `multiprocessingnodes→multiprocess(+_bridge)`, `node_* →
+  core/port/trace/enums/…/icons/pulse_mixin`; `canvas/`: `canvas_* →
+  core/view/grid/minimap/menu*/node_manager/orchestrator/icons`;
+  `commands_mixin.py` folded into `commands/__init__.py` and
+  `canvas_states.py` into `states/__init__.py` (module/package name
+  twins gone); `widgetcore/`, `panel/`, `themes/`, `default_nodes/`,
+  `default_widgets/`, `plugins/numpy_nodes/`, `proxy_widgets/` all
+  de-prefixed/de-suffixed; `seperator_line → separator_line` typo
+  fixed. **Real bug found by the sweep**: `registry.py` imported the
+  never-existing `weave.node_icon_provider` inside `except Exception`
+  — its menu-icon helper always silently returned `None`; now imports
+  `weave.node.icons`.
 
 ---
 
@@ -406,16 +424,22 @@ weave/
   evalcontext.py          # EvaluationContext: fence + restore batch (owner: Canvas)
   _discovery.py           # loud node-package discovery
   _lazy.py                # PEP 562 lazy re-export helper
-  node/                   # node layer (Phase 4.1 additions)
-    basenode.py           # BaseControlNode / ActiveNode / ManualNode
-    threadednodes.py      # ThreadedNode + worker plumbing
-    multiprocessingnodes.py multiprocessingbridge.py
-    portregistry.py portutils.py
+  registry.py             # NODE_REGISTRY / register_node (ex noderegistry)
+  node/                   # node layer (concise names since Phase 4.2)
+    base.py               # BaseControlNode / ActiveNode / ManualNode
+    threaded.py           # ThreadedNode + worker plumbing
+    multiprocess.py multiprocess_bridge.py
+    port_registry.py port_utils.py
+    core.py port.py trace.py enums.py icons.py ...  # ex node_*
   canvas/
+    core.py view.py menu*.py node_manager.py ...    # ex canvas_*
     serializer.py         # GraphSerializer (canvas graph save/load)
+    commands/__init__.py  # CanvasCommandsMixin aggregator (ex commands_mixin.py)
+    states/__init__.py    # state factory + re-exports (ex canvas_states.py)
+  widgetcore/             # core.py adapter.py menus.py icons.py ... (ex widgetcore_*/widget_*)
+  panel/                  # core.py header.py icons.py ... (ex node_panel/panel_*)
   themes/
-    stylemanager.py       # StyleManager / StyleCategory
-  basenode.py threadednodes.py multiprocessingnodes.py ...  # sys.modules-aliasing deprecation shims
+    styles.py             # StyleManager / StyleCategory (ex stylemanager)
   engine/
     __init__.py           # full headless API (never imports scene_scheduler)
     enums.py              # NodeState & friends (Qt-free)
