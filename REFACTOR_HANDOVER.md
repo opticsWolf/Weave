@@ -315,6 +315,15 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   found a real bug: mirror_contracts' display-sync closure logged the
   loop variable instead of its bound copy). mypy `files` grew by
   `weave/registry` and `weave/logger.py`. Both tools at zero.
+- **Fence-leak fix from GUI testing** (`80c8e01`, user report: lost
+  widget states around delete/restore, fence pinned at 1): (a)
+  `ComputeWorker.run`'s "already deleted" RuntimeError branch returned
+  without emitting any signal → worker fence token leaked when a widget
+  node was deleted mid-compute; now emits `cancelled`. (b) UndoManager's
+  fence circuit breakers now audit holders: if the context counts tokens
+  but no scene node's `_fence_token` accounts for them, the leak is
+  proven and `force_reset` repairs it — otherwise it logs the live
+  holders and keeps waiting. Regression tests in `test_undo_fence.py`.
 
 ---
 
