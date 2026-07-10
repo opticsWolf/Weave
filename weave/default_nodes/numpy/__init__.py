@@ -6,12 +6,18 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-Numpy node library.  Importing this package registers every numpy
-node with the global ``NODE_REGISTRY`` (see ``weave._discovery``).
+Backward-compatibility shim.  The numpy node suite moved to
+``weave.plugins.numpy_nodes`` — import that package instead.
+Importing this module still registers all numpy nodes.
 """
 
-from weave._discovery import import_submodules
+from weave.logger import get_logger
 
-IMPORT_FAILURES = import_submodules(__name__)
+get_logger("Discovery").info(
+    "weave.default_nodes.numpy is deprecated; "
+    "import weave.plugins.numpy_nodes instead."
+)
+
+from weave.plugins.numpy_nodes import IMPORT_FAILURES  # noqa: F401,E402
 
 __all__: list = []

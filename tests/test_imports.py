@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # for one of these.
 OPTIONAL_DEPENDENCIES = {
     "pyqtgraph",   # default_nodes.pyqt_theme_plot
-    "llama_cpp",   # custom_nodes.gguf_*
+    "llama_cpp",   # plugins.llm.gguf_*
 }
 
 
