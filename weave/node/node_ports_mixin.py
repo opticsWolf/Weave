@@ -298,6 +298,23 @@ class NodePortsMixin:
                     f"_detach_port: failed to remove trace from port "
                     f"'{port.name}': {exc}"
                 )
+                # Fallback teardown: the trace must not stay registered on
+                # its PEER port — a stale registration there breaks the
+                # peer node's trace updates on every subsequent move.
+                for endpoint in (getattr(trace, 'source', None),
+                                 getattr(trace, 'target', None)):
+                    if endpoint is None or endpoint is port:
+                        continue
+                    try:
+                        endpoint.connected_traces.remove(trace)
+                    except (ValueError, RuntimeError, AttributeError):
+                        pass
+                try:
+                    scene = self.scene()
+                    if scene and trace.scene() is scene:
+                        scene.removeItem(trace)
+                except RuntimeError:
+                    pass
 
         # Safety belt — clear any stranded references.
         if port.connected_traces:
@@ -396,20 +413,46 @@ class NodePortsMixin:
     # ------------------------------------------------------------------
 
     def _update_all_connected_traces(self):
-        """Refresh bezier paths for all traces connected to this node."""
-        all_ports = (
-            self.inputs
-            + self.outputs
-            + [self._summary_input, self._summary_output]
-        )
+        """Refresh bezier paths for all traces connected to this node.
+
+        Fault-isolated per trace: a single stale trace (e.g. its peer
+        port was torn down by a dynamic-port rebuild while the trace was
+        still registered here) must not abort the update of the
+        remaining healthy traces — that is exactly the "traces stop
+        following the node" symptom.  Traces whose Qt object or peer
+        port is dead are pruned from the port registries on sight.
+        """
+        all_ports = [
+            p for p in (
+                self.inputs
+                + self.outputs
+                + [self._summary_input, self._summary_output]
+            )
+            if p is not None
+        ]
         traces = {
             t
             for p in all_ports
-            if p is not None
             for t in getattr(p, 'connected_traces', [])
         }
+        dead = []
         for trace in traces:
-            trace.update_path()
+            try:
+                trace.update_path()
+            except RuntimeError as exc:  # trace or peer port C++ object deleted
+                dead.append((trace, exc))
+            except AttributeError as exc:  # malformed endpoint mid-teardown
+                log.debug(f"_update_all_connected_traces: skipped trace: {exc}")
+        for trace, exc in dead:
+            log.warning(
+                f"_update_all_connected_traces: pruning dead trace on "
+                f"'{self._get_title_text()}': {exc}"
+            )
+            for p in all_ports:
+                try:
+                    p.connected_traces.remove(trace)
+                except (ValueError, RuntimeError):
+                    pass
 
     # ------------------------------------------------------------------
     # Helpers

@@ -11,7 +11,7 @@ import math
 import uuid
 from typing import Optional, Any, Dict
 from PySide6.QtWidgets import QGraphicsPathItem, QWidget, QStyleOptionGraphicsItem
-from PySide6.QtCore import Qt, QPointF
+from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath
 
 from weave.node.node_port import NodePort
@@ -21,7 +21,37 @@ from weave.stylemanager import StyleManager, StyleCategory
 
 class TracePathMixin:
     """Mixin providing shared path calculation logic for traces."""
-    
+
+    def boundingRect(self) -> QRectF:
+        """Path bounds extended by the outline / shadow overdraw margin.
+
+        ``paint()`` strokes an outline pen wider than the item pen and a
+        shadow translated by ``_shadow_offset`` — both paint OUTSIDE the
+        default ``QGraphicsPathItem`` bounds (path + item-pen half-width).
+        With the view's ``BoundingRectViewportUpdate`` mode that leaves
+        stale ghost pixels behind whenever the trace moves; the extended
+        rect makes Qt invalidate the full painted area.
+        """
+        rect = super().boundingRect()
+        main_pen = getattr(self, '_main_pen', None)
+        main_w = main_pen.widthF() if main_pen else 0.0
+        extra = 0.0
+        outline = getattr(self, '_outline_pen', None)
+        if outline is not None:
+            extra = max(extra, (outline.widthF() - main_w) / 2.0)
+        shadow = getattr(self, '_shadow_pen', None)
+        if shadow is not None:
+            off = self._shadow_offset
+            extra = max(
+                extra,
+                (shadow.widthF() - main_w) / 2.0
+                + max(abs(off.x()), abs(off.y())),
+            )
+        if extra > 0.0:
+            m = extra + 1.0
+            return rect.adjusted(-m, -m, m, m)
+        return rect
+
     def _calculate_path(
         self, 
         p_src: QPointF, 
