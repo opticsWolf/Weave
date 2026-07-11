@@ -18,10 +18,11 @@ core), so a synchronous cascade settles in one tick with each node
 computed exactly once.
 
 Async nodes (``ThreadedNode`` workers) are unchanged: their entrypoint
-starts a worker and returns; downstream nodes defer at the dependency
-barrier and re-enqueue.  Deferred re-enqueues tick at a small delay
-(rather than the old 0ms respin) — worker completion wakes downstream
-immediately through ``_mark_downstream_dirty`` regardless.
+starts a worker and returns; downstream nodes wait at the dependency
+barrier.  That wait is event-driven (the blocked node subscribes to each
+threaded upstream's ``compute_finished`` and re-enqueues here when it
+fires — see ``BaseControlNode._defer_at_barrier``), so a long worker no
+longer respins the scheduler every frame.
 
 The scheduler is per-scene and owned by ``Canvas``
 (``scene.scheduler``).  Nodes fall back to the legacy
@@ -39,11 +40,11 @@ from weave.logger import get_logger
 
 log = get_logger("SceneScheduler")
 
-#: Delay for re-ticks caused by barrier-deferred nodes (upstream still
-#: computing).  The old per-node respin used 0ms; a small delay avoids
-#: spinning the event loop at 100% while a worker runs.  Worker
-#: completion wakes downstream immediately via set_dirty in any case.
-_DEFER_RETICK_MS = 16
+#: Debounce for the re-tick that drains nodes re-enqueued *during* a tick
+#: (cascades discovered mid-batch).  A small delay avoids a tight re-tick
+#: loop; the common synchronous cascade already settles in one tick via the
+#: topological batch, so this rarely fires.
+_CASCADE_RETICK_MS = 16
 
 
 def _downstream_dataflow_nodes(node: Any) -> List[Any]:
@@ -82,17 +83,14 @@ class SceneScheduler(QObject):
 
     # ── Enqueue ──────────────────────────────────────────────────────
 
-    def request_eval(self, node: Any, *, deferred: bool = False) -> None:
-        """Queue *node*'s evaluation entrypoint for the next tick.
+    def request_eval(self, node: Any) -> None:
+        """Queue *node*'s evaluation entrypoint for the next (0ms) tick.
 
         Args:
             node: A dataflow node exposing ``_eval_entrypoint()``.
-            deferred: ``True`` when the node is waiting at the
-                dependency barrier (upstream still computing) — the
-                retry tick then uses a small delay instead of 0ms.
         """
         self._pending[id(node)] = node
-        self._schedule_tick(_DEFER_RETICK_MS if deferred else 0)
+        self._schedule_tick(0)
 
     def _schedule_tick(self, delay_ms: int) -> None:
         if self._tick_scheduled or self._in_tick:
@@ -126,7 +124,7 @@ class SceneScheduler(QObject):
         finally:
             self._in_tick = False
 
-        # Entrypoints may have re-enqueued nodes (barrier deferrals or
-        # cascades discovered during evaluation).
+        # Entrypoints may have re-enqueued nodes (cascades discovered
+        # during evaluation).
         if self._pending:
-            self._schedule_tick(_DEFER_RETICK_MS)
+            self._schedule_tick(_CASCADE_RETICK_MS)

@@ -479,11 +479,18 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    added `NoViewportUpdate` + a 30 fps repaint gate fed by `scene.changed`.
    B1 drag with a minimap 19.1 -> 3.6 ms/move (over budget -> under). See
    PERF_REFACTOR_PLAN section 8.
-   **Next: P4.1** (event-driven dependency barrier — a blocked node polls
-   `_are_inputs_ready` at 16 ms while a long upstream worker runs; subscribe
-   to the upstream's finished/error/cancelled instead, keep a 250 ms safety
-   respin), then P4.2 pickle-once mp dispatch. (P3.4/P3.5 remain optional
-   headroom items.)
+   **P4.1 (event-driven dependency barrier) done** (`node/base.py`
+   `_defer_at_barrier`): a node blocked on a computing upstream no longer
+   polls the scheduler at 16 ms; it subscribes to each threaded blocker's
+   `compute_finished` (fires on success/error/cancel) and wakes on it, with
+   a 250 ms per-node fallback timer for non-threaded blockers. Ticks during
+   a 300 ms worker wait 20 -> 2, wake latency 9.2 -> 0.1 ms. The scheduler's
+   dead `deferred` re-tick plumbing was removed. Regression test
+   `test_barrier_wait_is_event_driven`. See PERF_REFACTOR_PLAN section 8.
+   **Next: P4.2** (multiprocess dispatch — `node/multiprocess_bridge.py`
+   pickles compute_fn + inputs for validation, then apply_async pickles them
+   again; validate picklability once per class + pass pre-pickled bytes so
+   large ndarray inputs serialize once). (P3.4/P3.5 remain optional headroom.)
 
 ## 8. Key New Modules Map
 

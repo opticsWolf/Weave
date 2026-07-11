@@ -54,6 +54,13 @@ log = get_logger("BaseNode")
 
 _DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
 
+#: Dependency-barrier fallback re-check interval (P4.1).  A node waiting for
+#: upstream to finish wakes event-driven off the upstream's ``compute_finished``
+#: signal; this per-node timer is the safety net for non-threaded blockers and
+#: any missed signal, so a blocked node re-checks at most ~4×/s instead of the
+#: old ~60×/s poll.
+_BARRIER_FALLBACK_MS = 250
+
 def _dbg(msg: str) -> None:
     """Module-local debug printer for verbose evaluation tracking."""
     if _DEBUG:
@@ -190,6 +197,12 @@ class BaseControlNode(Node, NodeDataFlow):
         # Weak ref to the EvaluationContext we acquired from, so we can
         # release even after removal from the scene.
         self._fence_ctx_ref: Optional[weakref.ref] = None
+
+        # Dependency-barrier wait state (P4.1): upstream nodes whose
+        # ``compute_finished`` we are subscribed to while blocked, plus a
+        # lazily-created per-node fallback timer.  See _defer_at_barrier.
+        self._barrier_waits: List[Any] = []
+        self._barrier_timer: Optional[QTimer] = None
 
         # ── Streaming + pulse infrastructure ─────────────────────
         # Both channels share one QObject so cross-thread bouncing is
@@ -379,15 +392,15 @@ class BaseControlNode(Node, NodeDataFlow):
         """
         self._fenced_evaluate()
 
-    def _schedule_eval(self, deferred: bool = False) -> None:
+    def _schedule_eval(self) -> None:
         """Queue this node for evaluation.
 
         Routes through the scene's :class:`SceneScheduler` when one
         exists (topologically ordered batch evaluation); falls back to
-        a per-node 0ms timer on plain scenes.  ``deferred`` marks a
-        dependency-barrier retry (upstream still computing), which the
-        scheduler re-ticks at a small delay instead of respinning at
-        0ms.
+        a per-node 0ms timer on plain scenes.  Dependency-barrier waits
+        no longer schedule here — they wait event-driven in
+        :meth:`_defer_at_barrier` and re-enter through this method only
+        once an upstream has actually finished.
         """
         self._eval_pending = True
         try:
@@ -396,9 +409,9 @@ class BaseControlNode(Node, NodeDataFlow):
             return
         scheduler = get_scene_scheduler(scene)
         if scheduler is not None:
-            scheduler.request_eval(self, deferred=deferred)
+            scheduler.request_eval(self)
         else:
-            QTimer.singleShot(16 if deferred else 0, self._eval_entrypoint)
+            QTimer.singleShot(0, self._eval_entrypoint)
 
     # ==================================================================
     # Fence & Barrier Management
@@ -453,12 +466,14 @@ class BaseControlNode(Node, NodeDataFlow):
         if self._fence_token == 0:
             self._fence_ctx_ref = None
 
-    def _are_inputs_ready(self) -> bool:
-        """Dependency Synchronization Barrier.
+    def _barrier_blockers(self) -> List[Any]:
+        """Upstream nodes currently preventing this node from evaluating.
 
-        Ensures this node waits until ALL upstream dependencies have
-        finished evaluating before it attempts to compute.
+        An upstream blocks if it is computing, queued for evaluation, or
+        marked dirty (and will auto-evaluate).  Disabled upstreams never
+        compute, so they never block.
         """
+        blockers: List[Any] = []
         for port in self.inputs:
             for trace in port.connected_traces:
                 src_port = trace.source
@@ -470,13 +485,71 @@ class BaseControlNode(Node, NodeDataFlow):
                 # 1. Disabled nodes won't compute. Safe to proceed.
                 if src_node._state == NodeState.DISABLED:
                     continue
-                # 2. If upstream is currently running or queued, wait!
-                if src_node._is_computing or getattr(src_node, '_eval_pending', False):
-                    return False
-                # 3. If upstream is marked dirty, it's about to be queued.
-                if src_node._is_dirty and not src_node._manual_mode:
-                    return False
-        return True
+                # 2. Running / queued, or 3. dirty (about to be queued).
+                if (src_node._is_computing
+                        or getattr(src_node, '_eval_pending', False)
+                        or (src_node._is_dirty and not src_node._manual_mode)):
+                    blockers.append(src_node)
+        return blockers
+
+    def _are_inputs_ready(self) -> bool:
+        """Dependency Synchronization Barrier.
+
+        Ensures this node waits until ALL upstream dependencies have
+        finished evaluating before it attempts to compute.
+        """
+        return not self._barrier_blockers()
+
+    # ── Event-driven barrier wait (P4.1) ─────────────────────────────
+
+    def _defer_at_barrier(self) -> None:
+        """Wait for blocking upstreams to finish, event-driven.
+
+        Subscribes once to each *threaded* blocker's ``compute_finished``
+        (which fires on success, error, and cancel alike) so this node
+        wakes the instant an upstream worker exits — instead of re-ticking
+        the scheduler ~60×/s while a long worker runs.  A per-node fallback
+        timer re-checks at ``_BARRIER_FALLBACK_MS`` to cover non-threaded
+        blockers and any missed signal, guaranteeing forward progress.
+
+        Note: this node is left *not* ``_eval_pending`` while it waits, so a
+        normal ``set_dirty`` cascade (e.g. a sync upstream finishing and
+        marking us dirty) also wakes us promptly; duplicate wakes coalesce
+        in the scheduler's pending set.
+        """
+        self._clear_barrier_wait()
+        for up in self._barrier_blockers():
+            # Threaded upstreams expose compute_finished; sync ones don't
+            # (they resolve via the fallback / set_dirty cascade instead).
+            sig = getattr(up, 'compute_finished', None)
+            if sig is not None:
+                try:
+                    sig.connect(self._on_barrier_wake,
+                                Qt.ConnectionType.UniqueConnection)
+                    self._barrier_waits.append(up)
+                except (RuntimeError, TypeError):
+                    pass  # already connected, or C++ side gone
+        if self._barrier_timer is None:
+            self._barrier_timer = QTimer(self)
+            self._barrier_timer.setSingleShot(True)
+            self._barrier_timer.timeout.connect(self._on_barrier_wake)
+        self._barrier_timer.start(_BARRIER_FALLBACK_MS)
+
+    def _on_barrier_wake(self) -> None:
+        """A blocking upstream finished (or the fallback fired): re-check."""
+        self._clear_barrier_wait()
+        self._schedule_eval()
+
+    def _clear_barrier_wait(self) -> None:
+        """Drop active barrier subscriptions and stop the fallback timer."""
+        for up in self._barrier_waits:
+            try:
+                up.compute_finished.disconnect(self._on_barrier_wake)
+            except (RuntimeError, TypeError):
+                pass  # already disconnected, or C++ side gone
+        self._barrier_waits.clear()
+        if self._barrier_timer is not None:
+            self._barrier_timer.stop()
 
     def _fenced_evaluate(self) -> None:
         """Run evaluate with guaranteed fence cleanup and barrier synchronization.
@@ -489,16 +562,16 @@ class BaseControlNode(Node, NodeDataFlow):
         stuck showing stale cached data forever.
         """
         self._eval_pending = False
+        self._clear_barrier_wait()  # drop any stale wait from a prior defer
 
         if not self._is_dirty or self._state == NodeState.DISABLED:
             return
 
         # Synchronization Barrier: wait for upstream nodes to finish.
-        # If upstream is still busy, RESCHEDULE so we try again shortly
-        # instead of relying solely on upstream to wake us via
-        # _mark_downstream_dirty.
+        # If upstream is still busy, wait event-driven on their completion
+        # (with a slow fallback re-check) instead of polling every frame.
         if not self._are_inputs_ready():
-            self._schedule_eval(deferred=True)
+            self._defer_at_barrier()
             return
 
         self._increment_eval_fence()
@@ -884,6 +957,9 @@ class BaseControlNode(Node, NodeDataFlow):
                 pass
             self._stream_signaller = None
             self._stream_throttle.clear()
+
+        # 1c. Drop any dependency-barrier subscriptions + fallback timer
+        self._clear_barrier_wait()
 
         # 2. Release ALL held eval-fence tokens so UndoManager isn't stuck
         while self._fence_token > 0:

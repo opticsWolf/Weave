@@ -263,13 +263,15 @@ class ThreadedNode(BaseControlNode):
     def _start_worker_evaluation(self) -> None:
         """Start worker with proper fence acquisition + dependency barrier."""
         self._eval_pending = False
+        self._clear_barrier_wait()  # drop any stale wait from a prior defer
 
         if not self._is_dirty or self._state == NodeState.DISABLED:
             return
 
-        # Wait for upstream nodes to finish.  Reschedule shortly.
+        # Wait for upstream nodes to finish — event-driven (see
+        # BaseControlNode._defer_at_barrier), not a per-frame poll.
         if not self._are_inputs_ready():
-            self._schedule_eval(deferred=True)
+            self._defer_at_barrier()
             return
 
         # Acquire fence for this worker.

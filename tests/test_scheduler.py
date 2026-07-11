@@ -171,9 +171,114 @@ def test_scheduler_diamond_and_threaded():
     print("OK: scheduler tests passed")
 
 
+def test_barrier_wait_is_event_driven():
+    """A node blocked on a long threaded upstream must not poll the
+    scheduler every frame (P4.1).
+
+    Topology: Src → slow(threaded) → tail(sync).  A Src change cascades
+    dirty to both, so tail reaches the dependency barrier while slow's
+    worker is still running and must *wait*.  The wait is event-driven
+    (subscribe to slow.compute_finished), so only a couple of scheduler
+    ticks should occur during the whole worker — not ~1 per 16 ms.
+    """
+    app = _make_app()
+
+    from weave.node.base import BaseControlNode
+    from weave.canvas.core import Canvas
+    from weave.engine.scene_scheduler import get_scene_scheduler
+    from weave.evalcontext import get_eval_context
+    from weave.node.port_utils import ConnectionFactory
+    from weave.node.threaded import ThreadedNode
+
+    import time as _t
+
+    canvas = Canvas()
+    sched = get_scene_scheduler(canvas)
+    ctx = get_eval_context(canvas)
+
+    WORKER_S = 0.15
+
+    class Src(BaseControlNode):
+        def __init__(self):
+            super().__init__("Src")
+            self.add_output("out", datatype="any")
+            self.v = 1
+
+        def compute(self, inputs):
+            return {"out": self.v}
+
+    class Slow(ThreadedNode):
+        def __init__(self):
+            super().__init__("Slow")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            _t.sleep(WORKER_S)
+            return {"out": (inputs.get("in") or 0) * 10}
+
+    observed = {"tail_deferred": False}
+
+    class Tail(BaseControlNode):
+        def __init__(self):
+            super().__init__("Tail")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": (inputs.get("in") or 0) + 1}
+
+    src, slow, tail = Src(), Slow(), Tail()
+    for i, n in enumerate((src, slow, tail)):
+        canvas.add_node(n, (i * 200, 0))
+    assert ConnectionFactory.create(canvas, src.outputs[0], slow.inputs[0])
+    assert ConnectionFactory.create(canvas, slow.outputs[0], tail.inputs[0])
+
+    # Settle the init evaluation pass fully.
+    for _ in range(40):
+        _process_events(50)
+        if ctx.is_idle and not slow._is_computing and tail.request_data("out") is not None:
+            break
+    assert tail.request_data("out") == 11, "init: 1*10+1"
+
+    # Count scheduler ticks only during the worker wait.
+    ticks = {"n": 0}
+    orig_tick = sched._tick
+
+    def counting_tick():
+        ticks["n"] += 1
+        return orig_tick()
+
+    sched._tick = counting_tick
+
+    src.v = 5
+    src.set_dirty("go")
+    for _ in range(60):
+        _process_events(20)
+        # tail must reach the barrier while slow is still working
+        if slow._is_computing and tail._is_dirty:
+            observed["tail_deferred"] = True
+        if tail.request_data("out") == 51 and not slow._is_computing and ctx.is_idle:
+            break
+
+    sched._tick = orig_tick
+
+    assert observed["tail_deferred"], "tail must defer at the barrier while slow computes"
+    assert tail.request_data("out") == 51, "5*10+1 must flow through the worker"
+    assert ctx.is_idle, "fence must settle after the threaded wait"
+    # ~WORKER_S/0.016 ≈ 9 ticks if polling; event-driven should be ~2.
+    assert ticks["n"] < 5, (
+        f"blocked node polled the scheduler {ticks['n']}× during the wait "
+        f"(expected < 5 with event-driven barrier)")
+
+    print(f"OK: barrier wait is event-driven ({ticks['n']} ticks during a "
+          f"{int(WORKER_S * 1000)}ms worker)")
+
+
 if __name__ == "__main__":
     try:
         test_scheduler_diamond_and_threaded()
+        test_barrier_wait_is_event_driven()
     except AssertionError as e:
         print(f"FAIL: {e}", file=sys.stderr)
         sys.exit(1)

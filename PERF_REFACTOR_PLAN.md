@@ -521,3 +521,38 @@ Added minimap render instrumentation to the harness (commit before P3.3a).
 **GUI-verify:** the minimize/expand auto-hide animation and scroll/pan lens
 tracking render correctly under NoViewportUpdate (headless can't exercise
 the hover-driven animation).
+
+### 2026-07-11 — P4.1 event-driven dependency barrier (done)
+
+A node blocked at the dependency barrier (upstream still computing) used to
+re-tick the scheduler every `_DEFER_RETICK_MS` (16 ms) — i.e. ~60×/s of
+event-loop churn for the whole duration of a long upstream worker. The wake
+was actually that poll (a `mark_downstream_dirty` on an already-`_eval_pending`
+waiter is a no-op), so raising the interval alone would have regressed latency.
+
+Made the wait event-driven (`BaseControlNode._defer_at_barrier`): the blocked
+node subscribes once to each *threaded* blocker's `compute_finished` (which
+`_cleanup_after_worker` emits on success, error, and cancel alike), waking the
+instant the worker exits. A per-node `QTimer` re-checks at `_BARRIER_FALLBACK_MS`
+(250 ms) as the safety net for non-threaded blockers / missed signals. The
+waiter is left *not* `_eval_pending`, so a normal `set_dirty` cascade also wakes
+it; duplicate wakes coalesce in the scheduler's pending set. Subscriptions are
+dropped on every eval entry and in `cleanup()` (no signal leak). The scheduler's
+`deferred` re-tick plumbing is now dead and was removed (`request_eval` always
+enqueues a 0 ms tick; `_DEFER_RETICK_MS` → `_CASCADE_RETICK_MS`, kept only for
+the mid-batch cascade debounce).
+
+**Measured** (dev interpreter, `Src → slow(threaded, 300 ms) → tail(sync)`, the
+downstream genuinely deferring):
+
+| metric | before (16 ms poll) | after (event-driven) |
+|---|---|---|
+| scheduler ticks during wait | 20 | **2** |
+| wake latency (worker-end → downstream eval) | 9.2 ms | **0.1 ms** |
+| result / fence idle | 51 / idle | 51 / idle |
+
+Churn −90 %, and latency *improved* (event-driven beats the poll's ~8 ms
+average). Helps B7 (idle/battery while a worker runs) and B3. Regression test
+`test_barrier_wait_is_event_driven` in `test_scheduler.py` asserts < 5 ticks
+during the wait + correct result + fence settled. All 10 suites + ruff +
+mypy(scope, incl. engine) green.
