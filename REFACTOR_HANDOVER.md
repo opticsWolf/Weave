@@ -547,6 +547,7 @@ weave/
     scene_scheduler.py    # SceneScheduler (Qt) — topo batch eval for Canvas
   themes/
     themed_icons.py       # ThemedIconProvider + shared icon helpers
+    menu_icons.py         # MenuIconProvider (shared by canvas + widget menus; moved out of canvas/ to break the layer cycle)
   canvas/
     commands_mixin.py     # 56-line aggregator (Phase 3.3)
     commands/             # base / file_ops / editing / panels / view_prefs
