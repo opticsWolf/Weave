@@ -52,6 +52,12 @@ class MinimapCorner(Enum):
     BOTTOM_RIGHT = 3
 
 
+# Coalesce minimap repaints to ~30 fps (P3.3b). The minimap is a second live
+# view on the same scene; without this it repaints on every scene change (each
+# drag frame / pulse tick), rendering the whole scene twice per frame.
+_MINIMAP_REPAINT_MS = 33
+
+
 # ==============================================================================
 # MINIMAP CLASS
 # ==============================================================================
@@ -115,6 +121,15 @@ class CanvasMinimap(QGraphicsView):
         self._timer_hide = QTimer(self)
         self._timer_hide.setSingleShot(True)
         self._timer_hide.timeout.connect(self._perform_minimize)
+
+        # Coalescing repaint timer (P3.3b). With NoViewportUpdate the minimap
+        # no longer auto-repaints when the scene changes; repaints are driven
+        # manually through _request_update and capped at ~30 fps by this
+        # single-shot gate.
+        self._repaint_timer = QTimer(self)
+        self._repaint_timer.setSingleShot(True)
+        self._repaint_timer.setInterval(_MINIMAP_REPAINT_MS)
+        self._repaint_timer.timeout.connect(self._flush_repaint)
 
         # Animation Setup
         self._anim = QVariantAnimation(self)
@@ -203,7 +218,11 @@ class CanvasMinimap(QGraphicsView):
         # drawItems() is never called — the minimap was silently rendering full
         # Node.paint() for every node on every repaint (~50x the cost).
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.IndirectPainting, True)
-        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
+        # NoViewportUpdate: the minimap does not auto-repaint when the scene
+        # changes. Repaints are driven manually via the coalescing timer
+        # (_request_update → _flush_repaint), capping cost at ~30 fps instead
+        # of re-rendering the whole scene on every item update. (P3.3b)
+        self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.NoViewportUpdate)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet("background: transparent; border: none;")
@@ -214,9 +233,24 @@ class CanvasMinimap(QGraphicsView):
         self._target_view.horizontalScrollBar().valueChanged.connect(self._request_update)
         self._target_view.verticalScrollBar().valueChanged.connect(self._request_update)
         self._target_scene.sceneRectChanged.connect(self._on_scene_rect_changed)
+        # With NoViewportUpdate the minimap must be told when to repaint. The
+        # scene coalesces item changes and emits `changed` once per cycle; we
+        # further throttle that to ~30 fps in _request_update.
+        self._target_scene.changed.connect(self._request_update)
 
     def _request_update(self, _=None):
-        """Request viewport update."""
+        """Coalesce a repaint request to ~30 fps (P3.3b).
+
+        Starts the single-shot gate if it is idle; requests arriving while it
+        is pending are absorbed (the eventual _flush_repaint paints the latest
+        state). Accepts and ignores the signal payload (scrollbar int / scene
+        `changed` region list).
+        """
+        if not self._repaint_timer.isActive():
+            self._repaint_timer.start()
+
+    def _flush_repaint(self):
+        """Execute the coalesced minimap repaint (timer timeout)."""
         self.viewport().update()
 
     def _on_scene_rect_changed(self, rect: QRectF):
@@ -240,6 +274,10 @@ class CanvasMinimap(QGraphicsView):
         # so we get a smooth scaling down effect.
         if not self._is_minimized:
             self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        # Under NoViewportUpdate a resize (parent resize, or a minimize/expand
+        # animation frame) does not auto-repaint the content — request one so
+        # the map redraws at the new size.
+        self.viewport().update()
 
     # =========================================================================
     # GEOMETRY & ANIMATION
