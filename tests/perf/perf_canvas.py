@@ -56,6 +56,7 @@ app = QApplication.instance() or QApplication(sys.argv)
 
 from weave.canvas.core import Canvas  # noqa: E402
 from weave.canvas.view import CanvasView  # noqa: E402
+from weave.canvas.minimap import CanvasMinimap  # noqa: E402
 from weave.node.base import ActiveNode  # noqa: E402
 from weave.node.core import Node  # noqa: E402
 from weave.node.trace import NodeTrace  # noqa: E402
@@ -111,10 +112,26 @@ NodeTrace.paint = _counting_trace_paint
 Node.update = _counting_node_update
 NodeTrace.update = _counting_trace_update
 
+# Minimap full-render counter (P3.3). The minimap is a second live view on the
+# same scene; drawForeground runs once per viewport repaint, so it counts full
+# minimap re-renders. It draws its OWN simplified rects (overrides drawItems)
+# and never calls Node.paint, so it does not perturb the node/trace counts.
+MINIMAP: dict = {"renders": 0}
+_orig_minimap_fg = CanvasMinimap.drawForeground
+
+
+def _counting_minimap_fg(self, *a, **kw):
+    MINIMAP["renders"] += 1
+    return _orig_minimap_fg(self, *a, **kw)
+
+
+CanvasMinimap.drawForeground = _counting_minimap_fg
+
 
 def reset_counters():
     PAINTS["Node"] = PAINTS["NodeTrace"] = 0
     UPDATES["Node"] = UPDATES["NodeTrace"] = 0
+    MINIMAP["renders"] = 0
 
 
 # ── wakeup counter (event-loop churn, budget B7) ─────────────────────
@@ -166,6 +183,16 @@ def build_scene():
                                     nodes[i + GRID_COLS].inputs[0]):
             traces += 1
 
+    # Attach a live minimap (second view on the same scene) so its per-frame
+    # re-render cost is measured. Force it expanded + pinned so drawItems runs
+    # (a minimized minimap early-outs) and no auto-hide timer interferes.
+    minimap = CanvasMinimap(view, parent=view)
+    minimap._is_minimized = False
+    minimap._auto_hide_enabled = False
+    minimap.update_position()
+    minimap.show()
+    view._perf_minimap = minimap  # keep a ref alive
+
     pump(500)  # settle initial evaluation + geometry timers
     return canvas, view, nodes, traces
 
@@ -212,7 +239,8 @@ def scenario_drag(canvas, view, nodes):
     print(f"B1 drag   : {frames} moves in {elapsed * 1e3:7.1f} ms "
           f"({elapsed / frames * 1e3:5.2f} ms/move)")
     print(f"            paint  req Node={UPDATES['Node']:>5} Trace={UPDATES['NodeTrace']:>5} "
-          f"| exec Node={PAINTS['Node']:>5} Trace={PAINTS['NodeTrace']:>5}")
+          f"| exec Node={PAINTS['Node']:>5} Trace={PAINTS['NodeTrace']:>5} "
+          f"| minimap renders={MINIMAP['renders']:>4}")
 
 
 def scenario_pulse(canvas, view, nodes):
@@ -238,7 +266,8 @@ def scenario_pulse(canvas, view, nodes):
 
     print("B2 pulse  : 2 s, 1 node pulsing")
     print(f"            paint  req Node={UPDATES['Node']:>5} Trace={UPDATES['NodeTrace']:>5} "
-          f"| exec Node={PAINTS['Node']:>5} Trace={PAINTS['NodeTrace']:>5}")
+          f"| exec Node={PAINTS['Node']:>5} Trace={PAINTS['NodeTrace']:>5} "
+          f"| minimap renders={MINIMAP['renders']:>4}")
     print("            (budget B2: repaint requests should come from the "
           "1 pulsing node only; Trace ~ 0)")
 
@@ -252,7 +281,8 @@ def scenario_idle(canvas, view, nodes):
     elapsed = time.perf_counter() - t0
 
     print(f"B7 idle   : {elapsed:4.1f} s  paint req Node={UPDATES['Node']}, "
-          f"Trace={UPDATES['NodeTrace']}  event-loop wakeups={WAKEUPS['n']}")
+          f"Trace={UPDATES['NodeTrace']}  minimap renders={MINIMAP['renders']}  "
+          f"event-loop wakeups={WAKEUPS['n']}")
     print("            (budget B7: repaint requests and wakeups ~0 on a "
           "truly idle scene)")
 
