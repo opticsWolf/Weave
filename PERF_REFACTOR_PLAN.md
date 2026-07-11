@@ -589,3 +589,37 @@ zero-copy (stage 3) would remove the remaining copy. Regression tests in
 once, IPC re-attached in the child, not baked into the payload) and the
 per-class memo (compute pickle-probed once). All 11 suites + ruff +
 mypy(scope) green.
+
+### 2026-07-11 — P4.3 baseline/snapshot costs at scale (watch — measured)
+
+New harness `tests/perf/perf_undo.py` builds N-node chain scenes and times,
+at N = 100 / 500 / 1000: the `snapshot_widget_baselines()` walk (over N stub
+widget cores), the `RemoveNodesCommand` snapshot build (`get_state` × N),
+`redo` (delete), and `undo` (restore). Dev interpreter, offscreen:
+
+| N | baseline walk | snapshot | delete (redo) | restore (undo) |
+|---|---|---|---|---|
+| 100 | 0.19 ms | 1.86 ms | 32 ms | 583 ms |
+| 500 | 0.72 ms | 9.30 ms | 208 ms | 3530 ms |
+| 1000 | 2.56 ms | 20.8 ms | 432 ms | 9072 ms |
+
+Per-node: baseline ~1.5 µs, snapshot ~20 µs, delete ~0.4 ms, restore ~7 ms.
+
+**Finding — the audit's assumption was wrong.** The two costs it flagged
+(`snapshot_widget_baselines` and per-delete `get_state` serialization) are
+**linear and cheap** — a 1000-node baseline walk is 2.6 ms and the snapshot
+build 21 ms. They are *not* the cliff. The dominant cost is **undo/restore of
+a bulk delete** (~7 ms/node: node re-construction + `restore_state` +
+`add_node` + geometry refresh + name-based reconnection). B6's 12-node case
+is fine (~85 ms, well under the 250 ms budget), but undoing a 500-node delete
+takes ~3.5 s and a 1000-node delete ~9 s. There is a mild super-linear drift
+in restore (5.8 → 8.1 ms/node over 10× N), consistent with
+`resolve_node_by_uuid` scanning scene items per reconnection (O(n²) in
+connection count) — the first thing to profile if bulk-delete-undo at scale
+becomes a real workflow.
+
+**Still watch, not fix** (per the plan): the flagged linear costs are a
+non-issue; the real target, if a "fix" is ever justified, is restore (cache
+the uuid→node map during a restore batch, and/or build nodes without per-node
+geometry/layout thrash). A 500-node delete `redo` ceiling of 2.0 s in the
+harness acts as an O(n²)-regression tripwire (currently 208 ms).

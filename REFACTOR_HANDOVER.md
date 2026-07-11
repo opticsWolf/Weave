@@ -496,9 +496,16 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    (8 MB input: 6.17 -> 4.56 ms, -26%; zero-copy shared_memory = deferred
    stage 3). Unpicklable-input fence leak fixed in passing. Tests in
    `test_multiprocess.py`. See PERF_REFACTOR_PLAN section 8.
-   **Perf plan status: P1, P2, P3.1-P3.3, P4.1, P4.2 all done.** Remaining are
-   optional headroom (P3.4 interaction AA, P3.5 proxy-widget audit, P4.3
-   snapshot-at-scale watch, P4.4 except-log sweep) — none budget-critical.
+   **P4.3 (baseline/snapshot at scale — watch) done** (`tests/perf/perf_undo.py`):
+   measured at N=100/500/1000. The audit's flagged costs
+   (`snapshot_widget_baselines`, per-delete `get_state`) are linear and cheap
+   (~1.5 µs / ~20 µs per node). The real cliff is undo/RESTORE of a bulk delete
+   (~7 ms/node → ~3.5 s at 500 nodes); B6's 12-node case is fine (~85 ms). Left
+   unfixed per the plan; if ever tackled, target restore's reconnection
+   (`resolve_node_by_uuid` looks O(n²)). See PERF_REFACTOR_PLAN section 8.
+   **Perf plan status: P1, P2, P3.1-P3.3, P4.1-P4.3 all done.** Remaining are
+   optional headroom (P3.4 interaction AA, P3.5 proxy-widget audit, P4.4
+   except-log sweep) — none budget-critical.
 
 ## 8. Key New Modules Map
 
