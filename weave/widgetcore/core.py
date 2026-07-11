@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
 from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QSize, QPointF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
+from weave.contracts import EvalFenceHost
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.panel.mirror_contracts import resolve_mirror_contract
@@ -315,7 +316,12 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             return False
 
         node = self.node
-        if node is not None and hasattr(node, '_increment_eval_fence'):
+        # Optional capability: nodes that hold the eval fence during a widget
+        # write (BaseControlNode). Checked once via the structural protocol so
+        # the increment and both decrements agree — and the token stays counted
+        # on the node's _fence_token for the undo manager's leak audit.
+        holds_fence = isinstance(node, EvalFenceHost)
+        if holds_fence:
             node._increment_eval_fence()
 
         was_blocked = binding.widget.signalsBlocked()
@@ -324,7 +330,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             generic_set(binding.widget, value, block_signals=None)
         except (RuntimeError, AttributeError) as e:
             log.warning(f"Failed to apply value for port '{port_name}': {e}")
-            if node is not None and hasattr(node, '_decrement_eval_fence'):
+            if holds_fence:
                 node._decrement_eval_fence()
             return False
         finally:
@@ -342,7 +348,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
                 else:
                     self.port_value_written.emit(port_name, value)
             finally:
-                if node is not None and hasattr(node, '_decrement_eval_fence'):
+                if holds_fence:
                     node._decrement_eval_fence()
 
         QTimer.singleShot(0, _emit)

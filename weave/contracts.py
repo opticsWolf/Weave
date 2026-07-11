@@ -30,6 +30,7 @@ __all__ = [
     "StreamReceiver",
     "PulseReceiver",
     "WidgetCoreLike",
+    "EvalFenceHost",
 ]
 
 
@@ -80,6 +81,26 @@ class PulseReceiver(Protocol):
     """A node that accepts edge-trigger pulse events on an input port."""
 
     def on_pulse(self, port_name: str, sender: Any, payload: Any = ...) -> None: ...
+
+
+@runtime_checkable
+class EvalFenceHost(Protocol):
+    """A node that can hold the scene's evaluation fence around a widget write.
+
+    ``BaseControlNode`` satisfies this.  The widget layer holds the fence
+    while a programmatic value settles so undo waits for the resulting
+    evaluation.  It delegates to these node methods (rather than acquiring
+    the ``EvaluationContext`` directly) on purpose: the increment/decrement
+    keep the token counted on the node's ``_fence_token``, which the undo
+    manager's fence-leak audit walks to detect and force-reset a stranded
+    fence.  Formalizing that optional capability here lets the widget use a
+    single ``isinstance`` check instead of probing the private methods with
+    ``hasattr``.
+    """
+
+    def _increment_eval_fence(self) -> None: ...
+
+    def _decrement_eval_fence(self) -> None: ...
 
 
 @runtime_checkable
