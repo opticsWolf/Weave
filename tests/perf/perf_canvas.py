@@ -39,7 +39,10 @@ if os.environ.get("WEAVE_PERF_OFFSCREEN", "0") == "1":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QPointF, Qt, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QGraphicsSceneMouseEvent  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QGraphicsSceneMouseEvent, QStyleOptionGraphicsItem,
+)
+from PySide6.QtGui import QImage, QPainter  # noqa: E402
 from PySide6.QtCore import QEvent, QAbstractEventDispatcher  # noqa: E402
 
 # Windows cp1252 console crashes on non-latin1 glyphs when stdout is
@@ -254,6 +257,50 @@ def scenario_idle(canvas, view, nodes):
           "truly idle scene)")
 
 
+def scenario_paint_cost(iters: int = 3000) -> None:
+    """Micro-benchmark: wall-time of a single ``Node.paint()`` call.
+
+    Paints one node (mid-pulse: drop shadow + glow layers + border) into
+    an off-DOM ``QImage`` ``iters`` times and reports µs/paint. Unlike the
+    scene scenarios, painting into a QImage *always executes fully* (it is
+    not damage-driven), so this number is stable offscreen or on a real
+    display and isolates exactly the per-paint cost P3.1 targets — the
+    4-layer software drop shadow re-stroked on every drag frame / pulse
+    tick.
+    """
+    node = PerfNode("cost")
+    node._width = 220.0
+    node._total_height = 130.0
+    node.header.set_width(220.0)
+    node._recalculate_paths()
+    node._computing_pulse_phase = 0.6  # mid-pulse → shadow + glow + border
+
+    br = node.boundingRect()
+    img = QImage(max(1, int(br.width())), max(1, int(br.height())),
+                 QImage.Format.Format_ARGB32_Premultiplied)
+    opt = QStyleOptionGraphicsItem()
+
+    def _one():
+        img.fill(0)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.translate(-br.left(), -br.top())
+        node.paint(p, opt, None)
+        p.end()
+
+    for _ in range(50):  # warm up lazy caches
+        _one()
+
+    reset_counters()
+    t0 = time.perf_counter()
+    for _ in range(iters):
+        _one()
+    elapsed = time.perf_counter() - t0
+
+    print(f"PC paint  : {iters} paint() calls in {elapsed * 1e3:7.1f} ms "
+          f"({elapsed / iters * 1e6:6.1f} us/paint)  [1 node, mid-pulse]")
+
+
 def main():
     print(f"perf_canvas — {N_NODES} nodes, offscreen={os.environ.get('QT_QPA_PLATFORM')}")
     print("-" * 78)
@@ -262,6 +309,7 @@ def main():
     print(f"build     : {N_NODES} nodes / {traces} traces in "
           f"{(time.perf_counter() - t0) * 1e3:.0f} ms")
 
+    scenario_paint_cost()
     scenario_drag(canvas, view, nodes)
     scenario_pulse(canvas, view, nodes)
     scenario_idle(canvas, view, nodes)
