@@ -379,11 +379,19 @@ Two harness corrections (no product code):
    pulsing node was off-screen and its repaints were clipped (exec=0,
    which hid the cost).
 
-With the pulsing node in-viewport the real B2 signal appears (even
-offscreen): **~127 update requests from 1 node over 2 s → ~378 executed
-node-paints + ~630 executed trace-paints.** So one pulsing node repaints
-itself *and ~2 overlapping neighbours* every frame, and drags ~600 trace
-repaints along — each node-paint running the full 4-layer software shadow
-(`core.py:545`, `shadow_blur_layers=4`). **This is the concrete P3.1/P3.2
-target**: caching the static node chrome should collapse node-paints
-toward ~127 (the pulsing node only) and trace-paints toward ~0.
+With the pulsing node in-viewport the real B2 signal appears. Each
+node-paint runs the full 4-layer software shadow (`core.py:545`,
+`shadow_blur_layers=4`). **This is the concrete P3.1/P3.2 target**:
+caching the static node chrome should collapse node-paints toward ~126
+(the pulsing node only) and trace-paints toward ~0.
+
+**Confirmed baseline — real Windows display (`offscreen=None`), user run:**
+
+| scenario | ms/move | exec Node | exec Trace | note |
+|---|---|---|---|---|
+| B1 drag | 4.65 | 345 | 546 | drag 1 node → ~3.5 node + ~5.5 trace paints/move |
+| B2 pulse | — | **250** | **625** | 126 requests from 1 node → 250 node + 625 trace paints / 2 s |
+| B7 idle | — | 0 | 0 | 4 wakeups / 3 s — clean |
+
+These are the numbers P3.1 must beat: **B2 → node-paints ~126, trace ~0**;
+B1 drag node/trace paints down proportionally; B1 ms/move must stay ≤ 16.
