@@ -567,3 +567,10 @@ class NodePortsMixin:
             self._stop_computing_pulse()
 
         self.update()
+        # Header/body are separate child items and must repaint to pick up the
+        # new overlay tint (they blend it in paint()); self.update() alone only
+        # repaints the node's own layer.
+        if hasattr(self, 'header'):
+            self.header.update()
+        if hasattr(self, 'body'):
+            self.body.update()

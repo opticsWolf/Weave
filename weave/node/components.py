@@ -39,6 +39,25 @@ if TYPE_CHECKING:
 # ==============================================================================
 
 
+def _paint_state_overlay(painter: QPainter, node, shape_path: QPainterPath) -> None:
+    """Blend the node's state overlay over a child component's shape.
+
+    The node paints its state tint (ERROR red, PASSTHROUGH purple, DISABLED
+    red-orange) under these opaque header/body children, so on its own it only
+    colours the exposed port/edge area.  Re-applying it here makes the tint
+    cover the whole node.  Drawn over the background fill but before the icon
+    and title (a child text item), so content stays readable — which is the
+    point of the ERROR state (full opacity, still legible).
+    """
+    overlay = getattr(node, '_overlay_color', None)
+    if isinstance(overlay, QColor) and overlay.alpha() > 0:
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(overlay)
+        painter.drawPath(shape_path)
+        painter.restore()
+
+
 def shift_color(color: QColor, shift: int) -> QColor:
     """
     Shifts Saturation, Lightness, and Hue by a single value.
@@ -424,6 +443,8 @@ class NodeHeader(QGraphicsItem):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPath(self._shape_path)
 
+        _paint_state_overlay(painter, self._node, self._shape_path)
+
         pen = QPen(self._outline_color, cfg['border_width'])
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         if cfg.get('header_bottom_line_enabled', False) and not self._node.is_minimized:
@@ -757,6 +778,8 @@ class NodeBody(QGraphicsItem):
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPath(self._shape_path)
+
+        _paint_state_overlay(painter, self._node, self._shape_path)
 
         # Draw Port Areas if enabled
         if cfg.get('enable_port_area', False):
