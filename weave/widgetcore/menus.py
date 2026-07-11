@@ -95,7 +95,7 @@ from PySide6.QtWidgets import (
 )
 
 from weave.logger import get_logger
-from weave.canvas.icons import (
+from weave.themes.menu_icons import (
     MenuIconProvider,
     get_menu_icon_provider,
 )
@@ -237,7 +237,7 @@ def _icon_in(
     :class:`MenuIconProvider` instances — typically created at plugin
     import time and closed over by the builder::
 
-        from weave.canvas.icons import MenuIconProvider
+        from weave.themes.menu_icons import MenuIconProvider
         from weave.widgetcore.menus import register, _icon_in
 
         _MY_PRIMARY  = MenuIconProvider("/plugin/icons/primary")

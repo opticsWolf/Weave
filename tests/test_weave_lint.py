@@ -126,6 +126,21 @@ def hot(x):
 '''
 
 
+# WV901 (upward layer import) fixtures.
+WV901_TOPLEVEL = "from weave.canvas.core import Canvas\n"
+WV901_LAZY = '''\
+def build():
+    from weave.canvas.core import Canvas
+    return Canvas
+'''
+WV901_TYPING = '''\
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from weave.canvas.core import Canvas
+'''
+
+
 def _lint(domain, source: str, filename: str) -> list:
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, filename)
@@ -134,6 +149,18 @@ def _lint(domain, source: str, filename: str) -> list:
         diags, files_analyzed, _models = run_linter(
             domain, [path], STRICT, None, set())
         assert files_analyzed == 1, f"expected 1 file analyzed, got {files_analyzed}"
+        return diags
+
+
+def _lint_at(domain, source: str, relpath: str) -> list:
+    """Lint *source* written at a controlled repo-relative path (WV901 keys
+    off the file's layer, so the path — not just the content — matters)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        full = os.path.join(tmp, *relpath.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        diags, _, _ = run_linter(domain, [full], STRICT, None, set())
         return diags
 
 
@@ -181,6 +208,36 @@ def test_wv803_exempts_guarded_dbg():
     codes = {d.code for d in _lint(NODE_DOMAIN, DBG_GUARDED, "lib.py")}
     assert "WV803" not in codes, (
         f"_dbg(f'') under `if _DEBUG:` must be exempt; got {sorted(codes)}")
+
+
+def test_wv901_flags_lower_layer_toplevel_canvas_import():
+    codes = {d.code for d in _lint_at(NODE_DOMAIN, WV901_TOPLEVEL, "weave/widgetcore/menus.py")}
+    assert "WV901" in codes, (
+        f"a top-level weave.canvas import from widgetcore must flag WV901; got {sorted(codes)}")
+
+
+def test_wv901_allows_lazy_and_typing_imports():
+    for src in (WV901_LAZY, WV901_TYPING):
+        codes = {d.code for d in _lint_at(NODE_DOMAIN, src, "weave/widgetcore/menus.py")}
+        assert "WV901" not in codes, (
+            f"lazy / TYPE_CHECKING canvas imports must be allowed; got {sorted(codes)}")
+
+
+def test_wv901_ignores_non_lower_layers():
+    # The canvas layer importing weave.canvas is fine — it's not a lower layer.
+    codes = {d.code for d in _lint_at(NODE_DOMAIN, WV901_TOPLEVEL, "weave/canvas/menu.py")}
+    assert "WV901" not in codes, f"canvas→canvas must not flag WV901; got {sorted(codes)}"
+
+
+def test_wv901_real_tree_has_no_upward_imports():
+    """The actual layering tripwire: no lower-layer module in the shipped
+    tree may import weave.canvas at module level."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        NODE_DOMAIN, [os.path.join(root, "weave")], STRICT, {"WV901"}, set())
+    assert not diags, (
+        "WV901 layering violations in weave/: "
+        + ", ".join(f"{d.path}:{d.lineno}" for d in diags))
 
 
 def test_noqa_suppresses_single_code():
@@ -240,6 +297,10 @@ if __name__ == "__main__":
         test_wv802_exempts_debug_helper_and_main()
         test_wv803_flags_unguarded_dbg_fstring()
         test_wv803_exempts_guarded_dbg()
+        test_wv901_flags_lower_layer_toplevel_canvas_import()
+        test_wv901_allows_lazy_and_typing_imports()
+        test_wv901_ignores_non_lower_layers()
+        test_wv901_real_tree_has_no_upward_imports()
         test_noqa_suppresses_single_code()
         test_select_and_ignore_filters()
         test_cli_dispatcher_routes_domains()

@@ -1180,3 +1180,61 @@ def _refs_debug(expr: ast.expr) -> bool:
     return any(isinstance(n, ast.Name) and n.id == "_DEBUG"
                for n in ast.walk(expr))
 
+
+# ═══════════════════════════ WV9xx — layering ═════════════════════════════
+#
+# One-directional layer dependency: these lower layers must not *eagerly*
+# import the higher ``weave.canvas`` layer. A module-level import creates a
+# package import cycle (canvas → widget/theme → canvas) that only survives
+# today because of lazy ``__init__`` re-exports. Function-level (lazy) and
+# ``if TYPE_CHECKING:`` imports are allowed — they're the sanctioned escape
+# hatch when a lower layer genuinely needs a runtime call-up (e.g. a node
+# subcomponent pushing an undo command) and they don't cause a cycle.
+
+_LOWER_LAYER_PKGS = frozenset({
+    "engine", "node", "themes", "widgetcore", "registry",
+})
+_FORBIDDEN_UP = "weave.canvas"
+
+
+def _file_layer(path: str) -> Optional[str]:
+    """Return the lower-layer package a file belongs to, or None."""
+    parts = path.replace("\\", "/").split("/")
+    if "weave" in parts:
+        i = parts.index("weave")
+        if i + 1 < len(parts) and parts[i + 1] in _LOWER_LAYER_PKGS:
+            return parts[i + 1]
+    return None
+
+
+def _imports_forbidden_up(stmt: ast.stmt) -> bool:
+    """True if a top-level import statement targets ``weave.canvas``."""
+    if isinstance(stmt, ast.ImportFrom):
+        mod = stmt.module or ""
+        return mod == _FORBIDDEN_UP or mod.startswith(_FORBIDDEN_UP + ".")
+    if isinstance(stmt, ast.Import):
+        return any(a.name == _FORBIDDEN_UP or a.name.startswith(_FORBIDDEN_UP + ".")
+                   for a in stmt.names)
+    return False
+
+
+@rule("WV901", "upward layer import: lower layer imports weave.canvas",
+      "ARCH", E, W, IN)
+def wv901(fm, r):
+    """A lower layer (engine/node/themes/widgetcore/registry) must not import
+    ``weave.canvas`` at module level — that couples the layers into an import
+    cycle. Move the shared piece down to a neutral module (as the menu-icon
+    provider was moved to ``weave.themes.menu_icons``), or use a function-level
+    import if a genuine runtime call-up is unavoidable. Only *top-level*
+    imports are flagged; lazy and ``TYPE_CHECKING`` imports are allowed."""
+    layer = _file_layer(fm.path)
+    if layer is None:
+        return
+    for stmt in fm.tree.body:          # module level only — skips lazy / guarded
+        if _imports_forbidden_up(stmt):
+            r.emit(stmt.lineno, stmt.col_offset,
+                   f"'{layer}' layer imports '{_FORBIDDEN_UP}' at module level "
+                   f"— lower layers must not eagerly import the canvas layer "
+                   f"(import cycle). Relocate the shared piece down, or use a "
+                   f"function-level import for a genuine runtime call-up.")
+

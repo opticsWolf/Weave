@@ -410,7 +410,7 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
 | Item | Why deferred |
 |---|---|
 | ~~`widgetcore.py`'s `hasattr(node, '_increment_eval_fence')` guards~~ | **DONE** — formalized as the `EvalFenceHost` structural Protocol (`contracts.py`); WidgetCore uses one `isinstance` check (was 3 `hasattr`). Kept the node-delegation (not a direct EvaluationContext acquire) so the token stays counted on `_fence_token` for the leak audit. |
-| Breaking the `canvas_menu ↔ widget_menus` import cycle at the root | layering work; lazy `__init__`s neutralize the symptom |
+| ~~Breaking the `canvas_menu ↔ widget_menus` import cycle at the root~~ | **DONE** — moved the shared `MenuIconProvider` down to `weave/themes/menu_icons.py` so `widgetcore` no longer imports `weave.canvas`; dependency now points one way (canvas/widgetcore → themes). Enforced by weave_lint **WV901** (upward-layer import) + a real-tree guard test so it can't regress. |
 | Executor abstraction for ThreadedNode worker plumbing | working Qt code; abstraction has no current consumer |
 | Headless execution of **canvas** save files | node classes are QGraphics classes; needs per-node compute extraction or a headless twin registry |
 | `default_nodes/numpy` auto-registration from `default_nodes` | old discovery skipped subpackages; behavior preserved (import `weave.default_nodes.numpy` explicitly) |

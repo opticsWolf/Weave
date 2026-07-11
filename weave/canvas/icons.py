@@ -6,20 +6,19 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-canvas_icon_provider — Menu and minimap icon providers
-======================================================
-
-``MenuIconProvider`` returns theme-tinted ``QIcon`` objects for canvas
-menus, sized to the live OS menu metric (``PM_SmallIconSize``) so SVGs
-are rasterized at the exact target resolution — no bitmap resampling.
+canvas_icon_provider — Minimap icon provider
+=============================================
 
 ``MinimapIconProvider`` renders the minimap's button and minimized
 icons as ``QPixmap``s with config-driven tint and stroke weight.
 
-Both build on :mod:`weave.themes.themed_icons` (shared colour
+It builds on :mod:`weave.themes.themed_icons` (shared colour
 normalization, theme tint resolution, stroke-width injection, and
 theme-change cache flushing) and the shared ``SvgIconLoader`` registry
 (one directory scan per process).
+
+The menu icon provider (shared with the widget layer) lives in
+:mod:`weave.themes.menu_icons`, not here — see that module for why.
 """
 
 from __future__ import annotations
@@ -34,16 +33,15 @@ from PySide6.QtGui import QPainter, QPixmap
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager
 from weave.themes.icon_loader import (
-    SvgIconLoader, get_or_create_loader, menu_icon_size,
+    SvgIconLoader, get_or_create_loader,
 )
 from weave.themes.themed_icons import (
     FALLBACK_ICON_COLOR,
-    ThemedIconProvider,
     inject_stroke_width,
     normalize_color,
 )
 
-log = get_logger("MenuIconProvider")
+log = get_logger("MinimapIconProvider")
 
 
 # ==============================================================================
@@ -56,26 +54,6 @@ class MinimapButton(Enum):
     FIT   =  1
     PIN   =  2
     SNAP  =  3
-
-
-# ==============================================================================
-# MenuIconProvider
-# ==============================================================================
-
-class MenuIconProvider(ThemedIconProvider):
-    """Theme-aware icon provider for Weave menus.
-
-    Identical surface to :class:`ThemedIconProvider`
-    (``get`` / ``get_or_none`` / ``has`` / ``available``), with one
-    refinement: when no explicit ``size`` is passed, the live
-    ``menu_icon_size()`` (``QStyle.PM_SmallIconSize``) is queried per
-    call so icons are rasterized at the exact OS menu metric — crisp at
-    any DPI, consistent with menu text tinted from the same theme
-    colour.
-    """
-
-    def _target_size(self, size: Optional[int]) -> int:
-        return size if size is not None else menu_icon_size()
 
 
 # ==============================================================================
@@ -343,38 +321,7 @@ class MinimapIconProvider:
 # Module-level singleton helpers
 # ==============================================================================
 
-_menu_provider: Optional[MenuIconProvider] = None
 _minimap_provider: Optional[MinimapIconProvider] = None
-
-
-def get_menu_icon_provider(
-    directory: Union[str, Path, None] = None,
-    size:      int = 16,
-) -> Optional[MenuIconProvider]:
-    """Return the process-wide ``MenuIconProvider`` singleton.
-
-    First call **must** supply *directory*.  Subsequent calls may omit
-    it (the existing instance is returned unchanged).
-
-    Returns ``None`` — rather than raising — if the directory does not
-    exist or is not yet configured, so callers can treat icons as
-    optional without wrapping every call in try/except.
-    """
-    global _menu_provider
-
-    if _menu_provider is not None:
-        return _menu_provider
-
-    if directory is None:
-        return None
-
-    try:
-        _menu_provider = MenuIconProvider(directory=directory, size=size)
-    except FileNotFoundError as exc:
-        log.warning(f"get_menu_icon_provider: {exc} — icons disabled.")
-        _menu_provider = None
-
-    return _menu_provider
 
 
 def get_minimap_icon_provider(

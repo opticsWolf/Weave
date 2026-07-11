@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QPointF, Qt, QTimer, QEvent
 from PySide6.QtGui import QAction, QIcon
 
-from weave.canvas.icons import get_menu_icon_provider
+from weave.themes.menu_icons import get_menu_icon_provider
 from weave.node.port_registry import PortRegistry
 
 if TYPE_CHECKING:

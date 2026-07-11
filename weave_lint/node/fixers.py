@@ -275,4 +275,9 @@ RULE_DOCS: dict[str, str] = {
     "WV803": "_dbg(f\"…\") builds its f-string (and runs any calls inside it) "
              "even when _DEBUG is off. On hot paths wrap the call in "
              "`if _DEBUG:` so the formatting is skipped. Heuristic; INFO-only.",
+    "WV901": "A lower layer (engine/node/themes/widgetcore/registry) imports "
+             "weave.canvas at module level — that couples the layers into an "
+             "import cycle. Relocate the shared piece down to a neutral module, "
+             "or use a function-level / TYPE_CHECKING import for a genuine "
+             "runtime call-up (those are not flagged).",
 }
