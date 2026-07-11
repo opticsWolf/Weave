@@ -456,10 +456,17 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    `[set_value]`); hot-path fence `_dbg` guarded; new lint rules WV802
    (bare print) / WV803 (unguarded `_dbg` f-string); trace shadow-path
    cache; icon negative-cache. Harness also caught a recursive dirty
-   cascade that stack-overflowed at ~500-node depth — now iterative.
-   **Next: P3.1** (node chrome caching vs the 4-layer software shadow ×
-   NoCache — the harness shows the pulse drives ~60 fps full-node
-   repaints), then P3.2 pulse scope, P3.3 minimap, P4.1 barrier.
+   cascade that stack-overflowed at ~500-node depth, now iterative.
+   **P3.1 (node drop-shadow pixmap cache) done** (`_paint_shadow` /
+   `_build_shadow_pixmap` in `node/core.py`): the 4-layer software shadow
+   is rendered once into a per-node DPR-aware `QPixmap` and blitted,
+   invalidated in `_recalculate_paths` (the single method every geometry
+   + style change funnels through; a drag/pulse `update()` bypasses it, so
+   the cache survives the hot paths). Paint cost -38% (mid-pulse), B1 drag
+   -34%; visual parity max delta 2/255. See PERF_REFACTOR_PLAN section 8.
+   **Next: P3.2** (pulse invalidation scope: cut the 250 node / 625 trace
+   repaints one pulsing node still forces -- P3.1 made each cheap, P3.2
+   cuts the count), then P3.3 minimap, P4.1 barrier.
 
 ## 8. Key New Modules Map
 

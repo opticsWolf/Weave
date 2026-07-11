@@ -753,6 +753,15 @@ class NodeGeometryMixin:
             -exact_margin, -exact_margin, exact_margin, exact_margin
         )
 
+        # Invalidate the cached drop-shadow pixmap (P3.1). This method is the
+        # single chokepoint every geometry AND style mutation funnels through
+        # (auto_resize / apply_resize / minimize anim / restore, and
+        # on_style_changed / set_config), so clearing it here is sufficient —
+        # the pixmap is lazily rebuilt on the next paint().  A node *drag*
+        # (itemChange position) and a *pulse* tick both call update() without
+        # touching this method, so the cache survives exactly the hot paths.
+        self._shadow_pixmap = None
+
     # ------------------------------------------------------------------
     # Minimize / Maximize Animation
     # ------------------------------------------------------------------

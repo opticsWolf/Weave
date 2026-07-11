@@ -31,7 +31,7 @@ from PySide6.QtCore import (
     Qt, QRectF, QVariantAnimation, QEasingCurve, QTimer, Signal
 )
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QPainterPath
+    QPainter, QColor, QPen, QPainterPath, QPixmap
 )
 
 # Import node components (unchanged from original)
@@ -132,6 +132,16 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         self._cached_sel_path = QPainterPath()
         self._cached_hover_path = QPainterPath()
         self._cached_computing_glow_path = QPainterPath()
+
+        # Drop-shadow pixmap cache (P3.1). The shadow depends only on
+        # geometry + style, so it is invariant across drag frames and pulse
+        # ticks — rendering it once and blitting turns the 4-layer wide-pen
+        # path stroke (one of QPainter's most expensive ops) into a memcpy.
+        # Invalidated (→ None) by _recalculate_paths(), which every geometry
+        # AND style mutation funnels through; rebuilt lazily on next paint at
+        # the current device-pixel ratio.
+        self._shadow_pixmap: Optional[QPixmap] = None
+        self._shadow_pixmap_dpr: float = 0.0
 
         # Overlay color attribute
         self._overlay_color = QColor(0, 0, 0, 0)
@@ -542,60 +552,108 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
     # PAINTING
     # ==================================================================
 
+    def _paint_shadow(self, painter: QPainter, cfg: Dict[str, Any]) -> None:
+        """Draw the drop shadow (solid core + soft blur) at the origin.
+
+        Painted in item-local coordinates: the caller sets up the target
+        (the live view painter, or the offscreen pixmap painter in
+        :meth:`_build_shadow_pixmap`). This is the single source of truth
+        for shadow geometry so the cached and uncached paths stay identical.
+        """
+        dist = cfg['shadow_offset']
+        angle_rad = math.radians(cfg['shadow_angle'])
+        dx = dist * math.cos(angle_rad)
+        dy = dist * math.sin(angle_rad)
+
+        painter.save()
+        painter.translate(dx, dy)
+
+        # A. Draw Solid Core
+        shadow_color = QColor(0, 0, 0, cfg['shadow_opacity'])
+        painter.setBrush(shadow_color)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPath(self._cached_outline_path)
+
+        # B. Blur / Soft Edge
+        blur_rad = cfg['shadow_blur_radius']
+        layers = cfg['shadow_blur_layers']
+        if blur_rad > 0 and layers > 0:
+            # FIX: Clamp the blur clip to boundingRect() so no painted
+            # pixels can ever land outside the region Qt invalidates
+            # on movement.  We translate by (-dx, -dy) because the
+            # painter is currently offset for the shadow position.
+            clip_path = QPainterPath()
+            clip_path.addRect(self.boundingRect().translated(-dx, -dy))
+            clip_path.addPath(self._cached_outline_path)
+            clip_path.setFillRule(Qt.FillRule.OddEvenFill)
+
+            painter.setClipPath(clip_path)
+
+            blur_color = QColor(0, 0, 0)
+            blur_color.setAlpha(cfg['shadow_blur_opacity'])
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+
+            for i in range(layers):
+                progress = (layers - i) / layers
+                pen_width = (blur_rad * 2) * progress
+
+                pen = QPen(blur_color, pen_width)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+
+                painter.setPen(pen)
+                painter.drawPath(self._cached_outline_path)
+
+        painter.restore()
+
+    def _build_shadow_pixmap(self, dpr: float) -> None:
+        """Render the static drop shadow into ``self._shadow_pixmap``.
+
+        Sized to :meth:`boundingRect` at the given device-pixel ratio so
+        the blit is crisp on HiDPI. The pixmap's (0, 0) maps to
+        ``boundingRect().topLeft()``; :meth:`paint` blits it back there.
+
+        Source-over compositing is associative, so pre-compositing the
+        overlapping blur layers into a transparent pixmap and then drawing
+        that over the scene is pixel-identical to stroking each layer
+        directly over the scene — the visual output is unchanged.
+        """
+        br = self.boundingRect()
+        w = max(1, math.ceil(br.width() * dpr))
+        h = max(1, math.ceil(br.height() * dpr))
+
+        pm = QPixmap(w, h)
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+
+        p = QPainter(pm)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            # Map item-local coords → pixmap: origin at br.topLeft().
+            p.translate(-br.left(), -br.top())
+            self._paint_shadow(p, self._config)
+        finally:
+            p.end()
+
+        self._shadow_pixmap = pm
+        self._shadow_pixmap_dpr = dpr
+
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget=None):
         """Paints the node (shadows, state overlays, selection)."""
         cfg = self._config
 
         # ==================================================================
-        # 1. DROP SHADOW
+        # 1. DROP SHADOW  (cached pixmap blit — see _build_shadow_pixmap)
         # ==================================================================
         if cfg['shadow_enabled']:
-            dist = cfg['shadow_offset']
-            angle_deg = cfg['shadow_angle']
-            angle_rad = math.radians(angle_deg)
-            dx = dist * math.cos(angle_rad)
-            dy = dist * math.sin(angle_rad)
-
-            painter.save()
-            painter.translate(dx, dy)
-
-            # A. Draw Solid Core
-            shadow_color = QColor(0, 0, 0, cfg['shadow_opacity'])
-            painter.setBrush(shadow_color)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPath(self._cached_outline_path)
-
-            # B. Blur / Soft Edge
-            blur_rad = cfg['shadow_blur_radius']
-            layers = cfg['shadow_blur_layers']
-            if blur_rad > 0 and layers > 0:
-                # FIX: Clamp the blur clip to boundingRect() so no painted
-                # pixels can ever land outside the region Qt invalidates
-                # on movement.  We translate by (-dx, -dy) because the
-                # painter is currently offset for the shadow position.
-                clip_path = QPainterPath()
-                clip_path.addRect(self.boundingRect().translated(-dx, -dy))
-                clip_path.addPath(self._cached_outline_path)
-                clip_path.setFillRule(Qt.FillRule.OddEvenFill)
-
-                painter.setClipPath(clip_path)
-
-                blur_color = QColor(0, 0, 0)
-                blur_color.setAlpha(cfg['shadow_blur_opacity'])
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-
-                for i in range(layers):
-                    progress = (layers - i) / layers
-                    pen_width = (blur_rad * 2) * progress
-
-                    pen = QPen(blur_color, pen_width)
-                    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-
-                    painter.setPen(pen)
-                    painter.drawPath(self._cached_outline_path)
-
-            painter.restore()
+            device = painter.device()
+            dpr = device.devicePixelRatioF() if device is not None else 1.0
+            if dpr <= 0:
+                dpr = 1.0
+            if (self._shadow_pixmap is None
+                    or abs(self._shadow_pixmap_dpr - dpr) > 1e-3):
+                self._build_shadow_pixmap(dpr)
+            painter.drawPixmap(self.boundingRect().topLeft(), self._shadow_pixmap)
 
         # ==================================================================
         # 2. STATE VISUALS

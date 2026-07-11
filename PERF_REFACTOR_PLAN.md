@@ -395,3 +395,42 @@ caching the static node chrome should collapse node-paints toward ~126
 
 These are the numbers P3.1 must beat: **B2 → node-paints ~126, trace ~0**;
 B1 drag node/trace paints down proportionally; B1 ms/move must stay ≤ 16.
+
+### 2026-07-11 — P3.1 node drop-shadow pixmap cache (done)
+
+**What:** the drop shadow (`Node.paint` §1 — a solid core + 4 wide round-join
+pen strokes with a per-paint clip, `core.py`) is invariant across drag frames
+and pulse ticks, yet it was re-stroked on **every** `paint()`. Extracted the
+shadow drawing into `_paint_shadow()` (single source of truth) and render it
+once into a per-node `QPixmap` (`_build_shadow_pixmap`, DPR-aware for HiDPI);
+`paint()` now blits that pixmap. The cache is invalidated (`_shadow_pixmap =
+None`) in `_recalculate_paths()` — the single method every geometry **and**
+style mutation funnels through. A node *drag* (itemChange position) and a
+*pulse* tick both call `update()` without touching `_recalculate_paths`, so
+the cache survives exactly the two hot paths.
+
+**Harness (dev interpreter, offscreen — deterministic paint cost):**
+
+| metric | before | after | Δ |
+|---|---|---|---|
+| paint() cost (1 node, mid-pulse) | 1731.8 µs | 1075.7 µs | **−38 %** |
+| B1 drag (shadow-only paint path) | 6.33 ms/move | 4.15 ms/move | **−34 %** |
+
+The ~656 µs eliminated per paint *is* the shadow (now a blit). Paint *counts*
+are unchanged by design (250 node / 625 trace under pulse) — reducing the
+number of repaints is P3.2's job (pulse invalidation scope); P3.1 makes each
+of those repaints cheap. Both deltas clear the §0 rule-5 ≥20 % bar.
+
+**Visual parity:** `Node.paint()` shadow rendered to PNG before/after, pixel-
+diffed — **max per-channel delta 2/255** (sub-perceptual premultiplied-alpha
+rounding at the AA edges only; source-over is associative so pre-compositing
+the blur layers into a transparent pixmap is mathematically equivalent). No
+perceptible change.
+
+**Notes / follow-ups:** memory cost is one `w×h×4·dpr²` pixmap per node,
+rebuilt on resize (≈150 KB/node at dpr 1, ≈600 KB at dpr 2); acceptable for
+desktop, revisit with an LRU only if a many-hundred-node scene shows pressure.
+`NoCache` (core.py) was confirmed to trace to the pre-refactor baseline with
+no bug-fix behind it (it is Qt's default anyway), so no proxy artifact blocks
+this. All 10 suites + ruff + mypy(scope) green. Added `scenario_paint_cost`
+to the harness (commit before this one) so the per-paint win is measurable.
