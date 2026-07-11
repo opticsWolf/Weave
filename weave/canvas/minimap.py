@@ -197,6 +197,12 @@ class CanvasMinimap(QGraphicsView):
         )
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontSavePainterState, True)
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontAdjustForAntialiasing, True)
+        # IndirectPainting routes rendering through drawItems() (below) so the
+        # minimap draws its own cheap simplified rects instead of invoking each
+        # item's full paint(). Without this flag Qt paints items directly and
+        # drawItems() is never called — the minimap was silently rendering full
+        # Node.paint() for every node on every repaint (~50x the cost).
+        self.setOptimizationFlag(QGraphicsView.OptimizationFlag.IndirectPainting, True)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -438,8 +444,18 @@ class CanvasMinimap(QGraphicsView):
         painter.drawPath(path)
         painter.restore()
 
-    def drawItems(self, painter: QPainter, numItems: int, items: List[QGraphicsItem], options: QStyleOptionGraphicsItem) -> None:
-        """Draw items on minimap."""
+    def drawItems(self, painter: QPainter, items: List[QGraphicsItem],
+                  options: Optional[QStyleOptionGraphicsItem] = None) -> None:
+        """Draw a cheap simplified representation of the scene items.
+
+        Only invoked because IndirectPainting is set (see _setup_properties);
+        it replaces per-item paint() with one rounded rect per item, coloured
+        by the item's header/brush colour.
+
+        Signature note: Qt6/PySide6 calls this as
+        ``drawItems(painter, items, options)`` (the Qt5 ``numItems`` parameter
+        was dropped). ``options`` is defaulted so a 2-arg call is tolerated.
+        """
         # OPTIMIZATION: Do not draw items if minimized (Icon Mode)
         if self._is_minimized:
             return
@@ -454,13 +470,16 @@ class CanvasMinimap(QGraphicsView):
         default_color = self._config['node_color']
 
         for item in items:
-            color = default_color
-            if hasattr(item, '_custom_header_bg'):
-                color = item._custom_header_bg
-            elif hasattr(item, 'color'):
+            # _custom_header_bg exists on every Node but is None unless the
+            # user picked a per-node colour — so guard against None (and any
+            # None from the .color/.brush fallbacks) or QBrush(None) raises.
+            color = getattr(item, '_custom_header_bg', None)
+            if color is None and hasattr(item, 'color'):
                 color = item.color
-            elif hasattr(item, 'brush'):
+            if color is None and hasattr(item, 'brush'):
                 color = item.brush().color()
+            if color is None:
+                color = default_color
 
             painter.setBrush(QBrush(color))
             painter.drawRoundedRect(item.sceneBoundingRect(), visual_radius, visual_radius)
