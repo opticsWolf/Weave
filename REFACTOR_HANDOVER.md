@@ -450,10 +450,16 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    `last_error` exactly like the sync path.
 8. **Performance refactor** — audited 2026-07-11; full evidence-based plan
    with budgets, measurement harness, and ranked items lives in
-   `PERF_REFACTOR_PLAN.md`. Headlines: node shadow blur × NoCache repaints
-   (P3.1), pulse repaint scope (P3.2), unthrottled minimap (P3.3),
-   ungated prints incl. composite_value's per-write `[set_value]` (P2.1),
-   16 ms barrier respin (P4.1). Start with the harness (P1).
+   `PERF_REFACTOR_PLAN.md`. **P1 (harness) + P2 (hygiene) done**
+   (`f83a2c5`, `21a6b67`): `tests/perf/` engine+canvas benchmarks with
+   budgets; ungated prints removed (incl. composite_value's per-write
+   `[set_value]`); hot-path fence `_dbg` guarded; new lint rules WV802
+   (bare print) / WV803 (unguarded `_dbg` f-string); trace shadow-path
+   cache; icon negative-cache. Harness also caught a recursive dirty
+   cascade that stack-overflowed at ~500-node depth — now iterative.
+   **Next: P3.1** (node chrome caching vs the 4-layer software shadow ×
+   NoCache — the harness shows the pulse drives ~60 fps full-node
+   repaints), then P3.2 pulse scope, P3.3 minimap, P4.1 barrier.
 
 ## 8. Key New Modules Map
 
