@@ -487,10 +487,18 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    a 300 ms worker wait 20 -> 2, wake latency 9.2 -> 0.1 ms. The scheduler's
    dead `deferred` re-tick plumbing was removed. Regression test
    `test_barrier_wait_is_event_driven`. See PERF_REFACTOR_PLAN section 8.
-   **Next: P4.2** (multiprocess dispatch — `node/multiprocess_bridge.py`
-   pickles compute_fn + inputs for validation, then apply_async pickles them
-   again; validate picklability once per class + pass pre-pickled bytes so
-   large ndarray inputs serialize once). (P3.4/P3.5 remain optional headroom.)
+   **P4.2 (multiprocess dispatch: serialize inputs once) done**
+   (`node/multiprocess_bridge.py`, `node/multiprocess.py`): compute fn was
+   pickled 3×/dispatch and inputs 2×; now `_is_compute_picklable` is memoized
+   per class, the worker serializes inputs once into a bytes payload, and
+   `run()` ships them via a new `_run_pickled` subprocess entry so
+   `apply_async` copies a buffer instead of re-serializing the ndarray
+   (8 MB input: 6.17 -> 4.56 ms, -26%; zero-copy shared_memory = deferred
+   stage 3). Unpicklable-input fence leak fixed in passing. Tests in
+   `test_multiprocess.py`. See PERF_REFACTOR_PLAN section 8.
+   **Perf plan status: P1, P2, P3.1-P3.3, P4.1, P4.2 all done.** Remaining are
+   optional headroom (P3.4 interaction AA, P3.5 proxy-widget audit, P4.3
+   snapshot-at-scale watch, P4.4 except-log sweep) — none budget-critical.
 
 ## 8. Key New Modules Map
 

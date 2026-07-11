@@ -87,6 +87,11 @@ __all__ = [
 from weave.logger import get_logger
 log = get_logger("MultiprocessingNodes")
 
+#: Per-class memo for ``_is_compute_picklable`` (P4.2).  ``compute`` is a
+#: class-level ``@staticmethod``, so its picklability is invariant across
+#: instances and dispatches — pickle-probe it once per class, then O(1).
+_COMPUTE_PICKLABLE_CACHE: dict = {}
+
 
 # ══════════════════════════════════════════════════════════════════════
 # Mixin: process-based dispatch + intermediate result handling
@@ -122,22 +127,32 @@ class _MultiprocessingMixin:
     # ── Pickle gate ────────────────────────────────────────────────
 
     def _is_compute_picklable(self) -> bool:
-        """True if ``self.compute`` survives pickling.
+        """True if ``self.compute`` survives pickling (memoized per class).
 
         Required because the worker is dispatched into a fresh
         subprocess via :func:`mp.Pool.apply_async`, which pickles the
         function and its inputs.  Bound methods, lambdas, and closures
         over the node instance fail this check; ``@staticmethod`` is
         the canonical winning shape.
+
+        The result is cached per node class (``compute`` is class-level,
+        so the probe is invariant) — the pickle-probe runs once, not on
+        every dispatch (P4.2).
         """
+        cls = type(self)
+        cached = _COMPUTE_PICKLABLE_CACHE.get(cls)
+        if cached is not None:
+            return cached
         try:
             fn = self.compute
             if isinstance(fn, staticmethod):
                 fn = fn.__func__
             pickle.dumps(fn)
-            return True
+            result = True
         except Exception:
-            return False
+            result = False
+        _COMPUTE_PICKLABLE_CACHE[cls] = result
+        return result
 
     # ══════════════════════════════════════════════════════════════
     # Worker dispatch (mirrors ThreadedNode but uses MP worker)
@@ -234,11 +249,24 @@ class _MultiprocessingMixin:
         if isinstance(compute_fn, staticmethod):
             compute_fn = compute_fn.__func__
 
-        worker = MultiprocessingWorker(
-            compute_fn=compute_fn,
-            inputs=input_params,
-            cancel_token=self._cancel_token,
-        )
+        # Worker construction serializes the inputs once (the single
+        # dispatch-time pickle of the payload, P4.2).  If that fails the
+        # inputs are unpicklable — release the fence and restore state so an
+        # unpicklable input can't strand the node in COMPUTING with a held
+        # fence (which would stall undo).
+        try:
+            worker = MultiprocessingWorker(
+                compute_fn=compute_fn,
+                inputs=input_params,
+                cancel_token=self._cancel_token,
+            )
+        except Exception as e:
+            log.error(f"{type(self).__name__}: inputs not picklable for "
+                      f"subprocess dispatch: {e}")
+            self._is_computing = False
+            self._release_worker_fence()
+            self._restore_pre_compute_state()
+            return
 
         # Wire signals — inherited slots from ThreadedNode plus the
         # intermediate channel we own here.

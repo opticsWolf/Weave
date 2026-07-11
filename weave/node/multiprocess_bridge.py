@@ -307,6 +307,28 @@ def report_progress(inputs: Dict[str, Any], percent: int) -> bool:
     return emit_intermediate(inputs, {'_progress': max(0, min(100, percent))})
 
 
+def _run_pickled(
+    compute_fn: Callable[[Dict[str, Any]], Any],
+    inputs_payload: bytes,
+    cancel_event: Any,
+    intermediate_queue: Any,
+) -> Any:
+    """Subprocess entrypoint: reconstitute inputs from pre-pickled bytes.
+
+    The user inputs are serialized exactly once on the main thread (in
+    :meth:`MultiprocessingWorker.__init__`) and shipped here as ``bytes`` —
+    so ``pool.apply_async`` copies a buffer instead of running a second
+    structured pickle over large ndarray inputs.  The framework IPC objects
+    (cancel event + intermediate queue) are passed separately because they
+    rely on the spawn context's own object reduction and cannot be embedded
+    in the pre-pickled blob.
+    """
+    inputs = pickle.loads(inputs_payload)
+    inputs['_cancel_event'] = cancel_event
+    inputs['_intermediate_queue'] = intermediate_queue
+    return compute_fn(inputs)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # WORKER (with zombie tracking)
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -331,7 +353,6 @@ class MultiprocessingWorker(QRunnable):
         super().__init__()
         self.setAutoDelete(True)
         self._compute_fn = compute_fn
-        self._inputs = inputs
         self._token = cancel_token
         self.signals = MPWorkerSignals()
 
@@ -342,22 +363,17 @@ class MultiprocessingWorker(QRunnable):
         ctx = _PoolManager.get_context()
         self._intermediate_queue: mp.Queue = ctx.Queue(maxsize=100)
 
-        # Validate pickling of the compute function.  The node-side
-        # ``_is_compute_picklable`` gate is the first line of defence;
-        # this is belt-and-braces against direct worker construction.
+        # Serialize the user inputs exactly ONCE, here.  ``run()`` ships
+        # these bytes verbatim through ``_run_pickled`` so ``apply_async``
+        # copies a buffer rather than running a second structured pickle
+        # over large ndarray inputs (P4.2).  This also doubles as the early
+        # picklability check — it raises *before* dispatch, i.e. before the
+        # node commits to the COMPUTING state and the eval fence (which the
+        # caller releases on failure).  The compute function's picklability
+        # is gated once-per-class on the node side (``_is_compute_picklable``)
+        # and is not re-checked here.
         try:
-            pickle.dumps(compute_fn)
-        except (pickle.PicklingError, TypeError, AttributeError) as e:
-            raise RuntimeError(f"compute_fn must be picklable: {e}") from e
-
-        # Validate pickling of the user-provided inputs *before* we add
-        # framework-owned IPC objects (the mp.Event and mp.Queue, which
-        # are always picklable in a spawn context).  Without this,
-        # ``pool.apply_async`` would raise at dispatch time — after the
-        # node has already entered the COMPUTING visual state and
-        # acquired the eval fence.
-        try:
-            pickle.dumps(inputs)
+            self._inputs_payload: bytes = pickle.dumps(inputs)
         except (pickle.PicklingError, TypeError, AttributeError) as e:
             raise RuntimeError(
                 f"input data must be picklable for subprocess dispatch: {e}"
@@ -372,14 +388,17 @@ class MultiprocessingWorker(QRunnable):
 
         pool = get_multiprocessing_pool()
 
-        # Prepare IPC inputs
-        inputs_with_ipc = dict(self._inputs)
-        inputs_with_ipc['_cancel_event'] = self._token._event
-        inputs_with_ipc['_intermediate_queue'] = self._intermediate_queue
-
         async_result = None
         try:
-            async_result = pool.apply_async(self._compute_fn, (inputs_with_ipc,))
+            # Ship the pre-pickled user inputs + framework IPC objects to
+            # ``_run_pickled``.  ``apply_async`` re-pickles its args, but the
+            # bulky user payload is already ``bytes`` (a buffer copy) rather
+            # than a second structured serialize of the ndarray inputs.
+            async_result = pool.apply_async(
+                _run_pickled,
+                (self._compute_fn, self._inputs_payload,
+                 self._token._event, self._intermediate_queue),
+            )
 
             # Poll loop: check completion, cancellation, and intermediate queue
             poll_interval = 0.005

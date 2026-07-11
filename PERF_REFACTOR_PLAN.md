@@ -556,3 +556,36 @@ average). Helps B7 (idle/battery while a worker runs) and B3. Regression test
 `test_barrier_wait_is_event_driven` in `test_scheduler.py` asserts < 5 ticks
 during the wait + correct result + fence settled. All 10 suites + ruff +
 mypy(scope, incl. engine) green.
+
+### 2026-07-11 — P4.2 multiprocess dispatch: serialize inputs once (done)
+
+Every subprocess dispatch pickled the compute function **3×** (node gate +
+worker-side validation + `apply_async`) and the user inputs **2×**
+(worker-side validation + `apply_async`) — so large ndarray inputs paid two
+full structured serializations per run.
+
+Stage 1 (compute fn): memoize `_is_compute_picklable` per node class
+(`compute` is a class-level `@staticmethod`, invariant across dispatches) and
+drop the redundant `pickle.dumps(compute_fn)` in the worker — the node gate is
+authoritative. Compute is now probed once per class, not per dispatch.
+
+Stage 2 (inputs): the worker serializes the user inputs **once** into a bytes
+payload (this doubles as the early picklability check) and `run()` ships those
+bytes through a new module-level `_run_pickled(compute_fn, payload, cancel_evt,
+queue)` subprocess entrypoint. `apply_async` then copies a buffer instead of
+running a second structured pickle over the ndarray; the framework IPC objects
+(cancel event + queue) are passed alongside and re-attached in the child.
+Worker construction on the node side is now wrapped so an unpicklable input
+releases the fence + restores state instead of leaking (a latent stall fixed
+in passing). Stage 3 (zero-copy `shared_memory` for >1 MB float/complex
+arrays) remains deferred — it needs an ownership/cleanup protocol and is only
+worth it if the numpy workloads show it.
+
+**Measured** (dev interpreter, per-dispatch serialization work, 8 MB float64
+ndarray input): **6.17 → 4.56 ms (−26 %)** — the second full serialize
+becomes a buffer copy. Larger arrays and the compute-fn dedup widen the gap;
+zero-copy (stage 3) would remove the remaining copy. Regression tests in
+`test_multiprocess.py` lock `_run_pickled`'s round-trip (inputs serialized
+once, IPC re-attached in the child, not baked into the payload) and the
+per-class memo (compute pickle-probed once). All 11 suites + ruff +
+mypy(scope) green.
