@@ -39,6 +39,7 @@ Integration:
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Dict, TYPE_CHECKING
 
 from PySide6.QtCore import QVariantAnimation, QEasingCurve, QRectF
@@ -51,6 +52,18 @@ if TYPE_CHECKING:
     pass  # Node forward reference not needed; mixin binds at runtime
 
 log = get_logger("NodePulseAnimMixin")
+
+# Cap pulse repaints at 30 fps (P3.2). The animation phase keeps advancing on
+# every QVariantAnimation tick (so the wave stays smooth), but the actual
+# repaint — which invalidates the whole node boundingRect and therefore also
+# repaints any neighbours/traces it overlaps — is coalesced to this ceiling.
+# A glow is not a movie; the cap roughly halves B2's whole-scene churn and CPU
+# and makes the cost independent of the display refresh rate (a 144 Hz driver
+# would otherwise repaint 144×/s). The *effective* rate is ~20–30 fps: it is a
+# hard floor on the inter-repaint interval, so against Qt's ~16 ms animation
+# tick it lands on every 2nd–3rd tick. Both are plenty smooth for a glow.
+_PULSE_MAX_FPS = 30.0
+_PULSE_MIN_REPAINT_S = 1.0 / _PULSE_MAX_FPS
 
 
 # ======================================================================
@@ -166,6 +179,9 @@ class NodePulseAnimMixin:
         """
         self._computing_pulse_phase: float = 0.0
         self._pulse_active: bool = False
+        # Monotonic timestamp of the last pulse repaint, for the 30 fps gate
+        # in _on_pulse_tick. 0.0 forces the first tick of a run to paint.
+        self._pulse_last_repaint: float = 0.0
         self._active_waveform_key: str = self._config.get(
             'pulse_waveform', 'breathe'
         )
@@ -227,6 +243,7 @@ class NodePulseAnimMixin:
             self._apply_pulse_timing()
 
             self._pulse_active = True
+            self._pulse_last_repaint = 0.0  # first tick paints immediately
             self._computing_pulse_anim.start()
 
     def _stop_computing_pulse(self) -> None:
@@ -263,7 +280,15 @@ class NodePulseAnimMixin:
             self._active_waveform_key, _wave_breathe
         )
         self._computing_pulse_phase = waveform_fn(t)
-        self.update()
+
+        # 30 fps repaint gate (P3.2). The phase above advances every tick so
+        # the waveform stays smooth; only the repaint is coalesced. The final
+        # frame is not gated: _stop_computing_pulse() calls update() directly
+        # with phase 0, so the glow is always cleared cleanly on stop.
+        now = time.monotonic()
+        if (now - self._pulse_last_repaint) >= _PULSE_MIN_REPAINT_S:
+            self._pulse_last_repaint = now
+            self.update()
 
     # ------------------------------------------------------------------
     # Waveform selection at runtime

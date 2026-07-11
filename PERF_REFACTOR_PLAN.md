@@ -434,3 +434,44 @@ desktop, revisit with an LRU only if a many-hundred-node scene shows pressure.
 no bug-fix behind it (it is Qt's default anyway), so no proxy artifact blocks
 this. All 10 suites + ruff + mypy(scope) green. Added `scenario_paint_cost`
 to the harness (commit before this one) so the per-paint win is measurable.
+
+### 2026-07-11 — P3.2 pulse repaint-rate cap (done)
+
+**What:** the computing pulse is an infinite `QVariantAnimation` whose
+`valueChanged → self.update()` invalidated the whole node boundingRect on
+every tick (~60 fps). That damage rect also repaints any neighbours/traces it
+overlaps, so the pulse drove whole-scene churn at the display refresh rate.
+Capped the repaint at 30 fps (`_PULSE_MAX_FPS`, `pulse_mixin.py`): the phase
+still advances every animation tick (the wave stays smooth), but `update()` is
+gated to a 1/30 s minimum interval. The final frame is not gated —
+`_stop_computing_pulse()` calls `update()` directly with phase 0, so the glow
+always clears cleanly on stop.
+
+**Option (b) — restrict the invalidation region — was a no-op here** and
+deliberately skipped: the glow ring spans the full boundingRect (which is
+sized to include `computing_glow_width_max`), so `update(glow_rect) ==
+update()`. Frame-rate was the only real lever left after P3.1.
+
+**Harness (dev interpreter, offscreen), 1 node pulsing 2 s:**
+
+| metric | before (post-P3.1) | after | Δ |
+|---|---|---|---|
+| repaint requests | 125 | 43 | **−66 %** |
+| node paints (exec) | 375 | 129 | **−66 %** |
+| trace paints (exec) | 625 | 215 | **−66 %** |
+
+Node paints now land at ~129 — on the cited **~126** target. Trace paints
+drop proportionally (−66 %) but not to ~0: traces passing under/around the
+node genuinely occupy its damage rect, so they repaint whenever it does —
+the cap cuts the *frequency*, which is the achievable win without changing
+the glow's visual footprint. Effective rate is ~21 fps (43 repaints / 2 s):
+the 1/30 s floor lands on every 3rd of Qt's ~16 ms ticks — plenty smooth for
+a glow, and it *caps* rather than targets, so faster displays don't inflate
+the cost. B1/B7/paint-cost unchanged (drag path has no pulse). All 10 suites
++ ruff + mypy(scope) green.
+
+**Residual (not P3.2):** in the dense harness scene (spacing 260 vs node
+width ~220 + margins) the pulsing node's rect overlaps ~2 neighbours, so
+~3 nodes repaint per frame (129 / 43); a normally-spaced graph would not
+overlap. Eliminating overlap-driven neighbour repaints entirely is out of
+scope (would need spacing/clipping changes, not a pulse concern).

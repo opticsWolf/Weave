@@ -464,9 +464,15 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    + style change funnels through; a drag/pulse `update()` bypasses it, so
    the cache survives the hot paths). Paint cost -38% (mid-pulse), B1 drag
    -34%; visual parity max delta 2/255. See PERF_REFACTOR_PLAN section 8.
-   **Next: P3.2** (pulse invalidation scope: cut the 250 node / 625 trace
-   repaints one pulsing node still forces -- P3.1 made each cheap, P3.2
-   cuts the count), then P3.3 minimap, P4.1 barrier.
+   **P3.2 (pulse repaint-rate cap) done** (`pulse_mixin.py`): the pulse
+   `update()` is gated to 30 fps (`_PULSE_MAX_FPS`) while the phase still
+   advances every tick, so the wave stays smooth. Cut B2 by -66% across the
+   board (requests 125->43, node paints 375->129 = the ~126 target, trace
+   625->215). Region-restriction (option b) was a no-op — the glow spans the
+   full boundingRect — so frame-rate was the only lever left after P3.1.
+   **Next: P3.3** (minimap throttling — it is a 2nd live view repainting on
+   every scene change; coalesce to ~30 fps + NoViewportUpdate), then P4.1
+   event-driven barrier.
 
 ## 8. Key New Modules Map
 
