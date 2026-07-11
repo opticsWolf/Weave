@@ -306,6 +306,7 @@ class MinimapStyleSchema:
 
     node_color: Optional[List[int]] = None
     node_radius: float = 2.0
+    node_opacity: float = 0.6   # painter opacity for the node blocks (0..1)
 
     icon_size: int = 22
     icon_padding: int = 6
@@ -466,6 +467,7 @@ BASE_DEFAULTS: Dict[StyleCategory, Dict[str, Any]] = {
         "lens_fill_color": [225, 230, 255, 32],
         "lens_border_color": [200, 220, 245, 64],
         "node_color": [80, 80, 80, 255],
+        "node_opacity": 0.6,
         "icon_hover_color": [245, 248, 255, 30],
         "active_icon_color": [163, 166, 173, 255],
         "text_color": [163, 166, 173, 255],

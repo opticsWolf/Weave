@@ -506,6 +506,10 @@ class CanvasMinimap(QGraphicsView):
 
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
+        # Node blocks render at a configurable opacity (multiplied with each
+        # fill colour's own alpha); scoped by the save()/restore() around the
+        # loop. 0.6 by default so blocks read as a soft overview layer.
+        painter.setOpacity(float(self._config.get('node_opacity', 0.6)))
 
         default_color = self._config['node_color']
 
