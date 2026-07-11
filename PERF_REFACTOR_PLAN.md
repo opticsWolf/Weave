@@ -643,10 +643,37 @@ The super-linear drift is gone — per-node restore is now flat at ~5.9 ms
 restore/reconnection suites (`test_bulk_restore`, `test_undo_fence`,
 `test_trace_following`) + full battery green.
 
-**Step 2 documented, not done** (comment at the reconnection site): the flat
-~5.9 ms/node that remains is per-node geometry/layout thrash — each restored
-node runs a full `_post_scene_geometry_refresh` and `add_node` fires
-layout/eval scheduling one node at a time. Batching that (defer geometry to a
-single settle pass after the loop) is the medium-risk follow-up; worth doing
-only if bulk-delete undo at scale becomes a real workflow that still misses
-budget after step 1.
+### 2026-07-11 — P4.3 step 2: cache StyleManager.get() (done)
+
+Profiling the remaining ~5.9 ms/node restore (`restore_profile.py`) killed the
+documented assumption: geometry batching was a red herring
+(`_post_scene_geometry_refresh` + `add_node` = ~2.5 % combined). The real cost
+was **node construction (63 %) + `restore_state` (32 %)**, and within those a
+cProfile showed **83 % of construction was `NodePort.__init__ →
+PortRegistry.resolve_color`**, which fetched the full ~250-entry
+`trace_color_palette` via `StyleManager.get()` and **deep-converted the whole
+palette to `QColor` on every call — once per port** (308 k `to_qcolor` calls
+for 300 nodes).
+
+`get_all()` caches its converted dict in `_dict_cache` (rebuilt on every style
+change); single-key `get()` did not. Routed `get()` through that same cache
+(O(1) after first build per category, existing invalidation reused) and made
+`resolve_color` return an owned `QColor` copy (the palette element is now
+shared from the cache).
+
+| metric | before step 2 | after |
+|---|---|---|
+| node ctor | 4.40 ms/node | 2.25 ms/node |
+| restore_state | 2.26 ms/node | 1.20 ms/node |
+| restore 500 nodes | 2903 ms | **1934 ms** |
+| restore 1000 nodes | 5894 ms | **4086 ms** |
+
+Full P4.3 journey for a 500-node undo: **3530 → 2903 (step 1) → 1934 ms
+(step 2)** — 45 % faster and now linear. The fix helps **all** node/port
+creation (spawn, clone, load, paste), not just undo. Verified: `get()` matches
+`get_all()`, `resolve_color` is mutation-isolated, and the cache invalidates on
+`update()` (theme switches still reflect). All 11 suites + ruff green; no mypy
+scope touched.
+
+Residual restore cost (~3.9 ms/node) is now genuine per-node node-building
+(sub-item creation, port layout) — diminishing returns, left as-is.

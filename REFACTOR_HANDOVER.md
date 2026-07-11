@@ -500,9 +500,14 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    measured at N=100/500/1000. The audit's flagged costs
    (`snapshot_widget_baselines`, per-delete `get_state`) are linear and cheap
    (~1.5 µs / ~20 µs per node). The real cliff is undo/RESTORE of a bulk delete
-   (~7 ms/node → ~3.5 s at 500 nodes); B6's 12-node case is fine (~85 ms). Left
-   unfixed per the plan; if ever tackled, target restore's reconnection
-   (`resolve_node_by_uuid` looks O(n²)). See PERF_REFACTOR_PLAN section 8.
+   (~7 ms/node → ~3.5 s at 500 nodes); B6's 12-node case is fine (~85 ms).
+   **Then fixed** (steps 1+2): step 1 made reconnection O(n) via
+   `build_node_index` (`undo_commands.py`); step 2 — profiling showed the real
+   cost was `NodePort` construction re-converting the ~250-entry trace palette
+   per port — cached `StyleManager.get()` through `_dict_cache`
+   (`themes/styles.py`) + a `resolve_color` copy. 500-node undo 3530 → 1934 ms
+   (now linear); also speeds up all node/port creation. See PERF_REFACTOR_PLAN
+   section 8.
    **Perf plan status: P1, P2, P3.1-P3.3, P4.1-P4.3 all done.** Remaining are
    optional headroom (P3.4 interaction AA, P3.5 proxy-widget audit, P4.4
    except-log sweep) — none budget-critical.

@@ -477,13 +477,33 @@ class StyleManager(QObject):
     # ==========================================================================
 
     def get(self, category: StyleCategory, key: str, default: Any = None) -> Any:
-        """Retrieve a single style value, auto-converted to its Qt type."""
+        """Retrieve a single style value, auto-converted to its Qt type.
+
+        Reads from the same converted-and-cached dict ``get_all`` builds
+        (rebuilt on every style change) rather than re-running the recursive
+        colour conversion for this field on every call.  This matters on hot
+        paths like ``PortRegistry.resolve_color``, which fetched the full
+        ~250-entry ``trace_color_palette`` and deep-converted all of it once
+        *per port* just to index one colour.  Returned values are shared with
+        the cache (same contract as ``get_all``); callers that mutate must
+        copy first.
+        """
         schema = self._schemas.get(category)
-        if schema and hasattr(schema, key):
-            value = getattr(schema, key)
-            enum_fields = _get_enum_fields(type(schema))
-            return _convert_field_for_read(key, value, enum_fields)
-        return default
+        if schema is None or not hasattr(schema, key):
+            return default
+
+        cache = self._dict_cache.get(category)
+        if cache is None:
+            self.get_all(category)          # populates _dict_cache[category]
+            cache = self._dict_cache.get(category)
+        if cache is not None and key in cache:
+            return cache[key]
+
+        # Field exists on the schema but isn't in the flattened dict
+        # (rare) — convert just this one.
+        value = getattr(schema, key)
+        enum_fields = _get_enum_fields(type(schema))
+        return _convert_field_for_read(key, value, enum_fields)
 
     def get_all(self, category: StyleCategory) -> Dict[str, Any]:
         """

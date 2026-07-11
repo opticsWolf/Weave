@@ -316,14 +316,12 @@ class RemoveNodesCommand(UndoCommand):
             # scans every scene item, which made bulk-delete undo O(n²)
             # (PERF_REFACTOR_PLAN §8, P4.3 step 1).
             #
-            # STEP 2 (not done — see the same §8 note): the other half of the
-            # ~7 ms/node restore cost is per-node geometry/layout thrash —
-            # every re-created node runs a full _post_scene_geometry_refresh
-            # and add_node fires layout/eval scheduling one node at a time.
-            # Batching that (defer geometry to a single settle pass after the
-            # loop) is the medium-risk follow-up; do it only if step 1 alone
-            # doesn't bring bulk-delete undo under budget for the real
-            # workload.
+            # STEP 2 (done — §8): profiling the remaining ~5.9 ms/node showed
+            # it was NOT geometry batching (that is ~1.5%) but node
+            # construction — each NodePort re-converted the full ~250-entry
+            # trace-colour palette via StyleManager.get(). Fixed by caching
+            # get() through the same _dict_cache get_all() uses, halving ctor
+            # cost (and speeding up all node/port creation, not just undo).
             node_index = build_node_index(canvas)
             for src_uid, src_name, dst_uid, dst_name in self._connections:
                 src_node = node_index.get(src_uid)

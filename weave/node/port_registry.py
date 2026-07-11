@@ -209,7 +209,9 @@ class PortRegistry:
             )
             if palette and 0 <= color_index < len(palette):
                 c = palette[color_index]
-                return c if isinstance(c, QColor) else QColor(*c)
+                # Copy: the palette is now shared from the StyleManager cache,
+                # so hand back an owned QColor the caller may safely mutate.
+                return QColor(c) if isinstance(c, QColor) else QColor(*c)
             log.debug(
                 "resolve_color(%d): palette unavailable or index out of range "
                 "(palette_len=%s) — falling back to neutral gray",
