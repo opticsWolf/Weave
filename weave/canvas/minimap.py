@@ -484,11 +484,13 @@ class CanvasMinimap(QGraphicsView):
 
     def drawItems(self, painter: QPainter, items: List[QGraphicsItem],
                   options: Optional[QStyleOptionGraphicsItem] = None) -> None:
-        """Draw a cheap simplified representation of the scene items.
+        """Draw a cheap simplified representation of the scene's nodes.
 
         Only invoked because IndirectPainting is set (see _setup_properties);
-        it replaces per-item paint() with one rounded rect per item, coloured
-        by the item's header/brush colour.
+        it replaces per-item paint() with one lightly-rounded solid rectangle
+        per node, filled with that node's header colour.  Child items (header,
+        body, ports) and traces are skipped — only real nodes (which carry a
+        ``header``) are drawn — so the map reads as clean colour-coded blocks.
 
         Signature note: Qt6/PySide6 calls this as
         ``drawItems(painter, items, options)`` (the Qt5 ``numItems`` parameter
@@ -508,16 +510,17 @@ class CanvasMinimap(QGraphicsView):
         default_color = self._config['node_color']
 
         for item in items:
-            # _custom_header_bg exists on every Node but is None unless the
-            # user picked a per-node colour — so guard against None (and any
-            # None from the .color/.brush fallbacks) or QBrush(None) raises.
-            color = getattr(item, '_custom_header_bg', None)
-            if color is None and hasattr(item, 'color'):
-                color = item.color
-            if color is None and hasattr(item, 'brush'):
-                color = item.brush().color()
-            if color is None:
-                color = default_color
+            # Only real nodes carry a `header`; skip child items, ports and
+            # traces so each node is a single solid block.
+            header = getattr(item, 'header', None)
+            if header is None:
+                continue
+
+            # Fill by header colour: the per-node override if set, else the
+            # node's resolved header background, else the theme default.
+            color = (getattr(item, '_custom_header_bg', None)
+                     or getattr(header, '_bg_color', None)
+                     or default_color)
 
             painter.setBrush(QBrush(color))
             painter.drawRoundedRect(item.sceneBoundingRect(), visual_radius, visual_radius)

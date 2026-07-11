@@ -305,7 +305,7 @@ class MinimapStyleSchema:
     lens_corner_radius: int = 3
 
     node_color: Optional[List[int]] = None
-    node_radius: float = 4.0
+    node_radius: float = 2.0
 
     icon_size: int = 22
     icon_padding: int = 6
