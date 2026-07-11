@@ -282,19 +282,44 @@ and converts permanent failures into cached negatives (see P2.5).
 
 ## 7. Suggested execution order & effort
 
-| Order | Item | Effort | Risk | Budget it serves |
-|---|---|---|---|---|
-| 1 | P1 harness | 1 session | none | all |
-| 2 | P2.1–P2.5 hygiene | ½ session | none | B4, B5 |
-| 3 | P3.1 node chrome cache | 1–2 sessions | medium (visual parity, HiDPI) | B1, B2 |
-| 4 | P3.2 pulse scope | ½ session | low | B2, B7 |
-| 5 | P3.3 minimap throttle | ½ session | low | B1, B5 |
-| 6 | P4.1 event-driven barrier | 1 session | medium (scheduling edge cases) | B7, B3 |
-| 7 | P4.2 pickle once | ½ session | low | numpy/LLM workloads |
-| 8 | P3.4 / P3.5 / P4.3 | as needed | low | scaling headroom |
+| Order | Item | Effort | Risk | Budget it serves | Status |
+|---|---|---|---|---|---|
+| 1 | P1 harness | 1 session | none | all | ✅ done |
+| 2 | P2.1–P2.5 hygiene | ½ session | none | B4, B5 | ✅ done |
+| 3 | P3.1 node chrome cache | 1–2 sessions | medium | B1, B2 | ✅ done |
+| 4 | P3.2 pulse scope | ½ session | low | B2, B7 | ✅ done |
+| 5 | P3.3 minimap (render fix + throttle) | ½ session | low | B1, B5 | ✅ done |
+| 6 | P4.1 event-driven barrier | 1 session | medium | B7, B3 | ✅ done |
+| 7 | P4.2 pickle once | ½ session | low | numpy/LLM | ✅ done |
+| 8 | P4.3 undo/snapshot at scale (+steps 1–2) | ½ session | low | B6 scaling | ✅ done |
+| — | **P3.4 interaction-time AA drop** | ¼ session | low | B1 at scale | ⬜ open (optional) |
+| — | **P3.5 proxy-widget audit** | 1 session | medium | B1 many-widget scenes | ⬜ open (optional) |
+| — | **P4.4 except-Exception log sweep** | ½ session | low | diagnosability | ⬜ open (optional) |
+
+**Status: every budgeted item (P1–P4.3) is done.** All seven budgets (B1–B7)
+are met with harness evidence (§8). The three remaining items are optional
+headroom, none budget-critical:
+
+- **P3.4 — drop antialiasing during rubber-band/drag** (`view.py`): standard Qt
+  trick — clear `QPainter.Antialiasing` on the view during an active drag /
+  rubber-band and restore on release. *Impact:* smoother drags in large scenes
+  (fewer AA'd strokes per frame); no effect at rest. Only matters if dragging a
+  big multi-selection ever feels heavy — current B1 (3.6 ms/move with a
+  minimap) already clears the 16 ms budget, so this is pure polish.
+- **P3.5 — proxy-widget audit** (`widgetcore/proxy_mixin.py` consumers): replace
+  display-only proxied `QLabel`s with `QGraphicsSimpleTextItem` / direct
+  `Node.paint` text. *Impact:* lower per-node memory + event-routing overhead;
+  matters only for scenes with *many* widget-heavy nodes. Medium effort (touches
+  each widget node); defer until a stress scene with hundreds of widget nodes
+  actually misses B1.
+- **P4.4 — `except Exception` logging sweep** on per-item loops: ensure every
+  blanket handler logs at least once and caches permanent failures as negatives
+  (like P2.5's icon cache). *Impact:* diagnosability, not speed — turns silent
+  repeated-failure slow paths into a single logged line. Low risk, do
+  opportunistically.
 
 Re-run the full harness + all test suites after each row; record numbers
-in this file under a new "## Results log" section as work lands.
+in this file under the "## Results log" section (§8) as work lands.
 
 ---
 

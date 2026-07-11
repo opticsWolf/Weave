@@ -414,7 +414,7 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
 | Executor abstraction for ThreadedNode worker plumbing | working Qt code; abstraction has no current consumer |
 | Headless execution of **canvas** save files | node classes are QGraphics classes; needs per-node compute extraction or a headless twin registry |
 | `default_nodes/numpy` auto-registration from `default_nodes` | old discovery skipped subpackages; behavior preserved (import `weave.default_nodes.numpy` explicitly) |
-| Barrier deferral re-tick (16 ms) → fully event-driven wakeup | worker-finished wake already covers the common case; respin is bounded and rare |
+| ~~Barrier deferral re-tick (16 ms) → fully event-driven wakeup~~ | **DONE** — perf P4.1: blocked nodes now subscribe to each threaded upstream's `compute_finished`; 250 ms fallback only. Ticks-during-wait 20→2. |
 
 ---
 
