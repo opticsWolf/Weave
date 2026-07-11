@@ -475,3 +475,49 @@ width ~220 + margins) the pulsing node's rect overlaps ~2 neighbours, so
 ~3 nodes repaint per frame (129 / 43); a normally-spaced graph would not
 overlap. Eliminating overlap-driven neighbour repaints entirely is out of
 scope (would need spacing/clipping changes, not a pulse concern).
+
+### 2026-07-11 — P3.3 minimap render fix + repaint throttle (done)
+
+Building the harness minimap instrumentation surfaced a bug the audit
+missed: **the minimap was rendering full `Node.paint()` for every node on
+every repaint** — a second, ~50× more expensive live render of the whole
+scene. Its `drawItems()` override (which draws one cheap rounded rect per
+item) was dead code: QGraphicsView only calls `drawItems()` when the
+`IndirectPainting` optimization flag is set, and it never was. Enabling it
+also required fixing the override's Qt5 signature (`numItems` was dropped
+in Qt6/PySide6) — else it crashes on every paint — and guarding
+`QBrush(None)` for default-coloured nodes (`_custom_header_bg` is `None`
+unless the user picked a colour). This is the §2 "profile wins" case: the
+measurement re-ranked the item.
+
+Two commits:
+- **P3.3a — render fix.** `IndirectPainting` on + Qt6 signature + None
+  guard → the minimap draws colour-coded blocks (its intended design)
+  instead of full nodes. **User-approved visual change** (blocks are more
+  legible than the prior faint scaled-down nodes).
+- **P3.3b — throttle.** `NoViewportUpdate` + a single-shot 30 fps gate fed
+  by `scene.changed` and the main-view scrollbars, replacing per-frame
+  auto-repaints. A `resizeEvent` repaint keeps the minimize/expand
+  animation rendering under manual-update mode.
+
+**Harness (dev interpreter, offscreen), 100-node scene *with the minimap
+present*:**
+
+| scenario | before P3.3 | after P3.3a | after P3.3b | note |
+|---|---|---|---|---|
+| B1 drag ms/move | 19.1 | 11.0 | **3.6** | over 16 ms budget → back under |
+| B1 node paints (exec) | 5415 | 415 | 337 | ~5000 minimap full-node renders gone |
+| B1 minimap renders | 50 | 50 | **8** | throttle caps the count |
+| B2 node paints (exec) | 5775 | 215 | 203 | |
+| B2 minimap renders | 55 | 43 | 40 | already gated by P3.2's ~21 fps pulse |
+| B7 minimap renders | 0 | 0 | 0 | idle stays clean |
+
+The render fix is the dominant win (removes the ~50× amplification); the
+throttle caps the remaining render frequency (biggest effect on drags,
+which aren't rate-limited upstream). B1 drag with a minimap present is now
+~3.6 ms/move, matching the no-minimap baseline. All 10 suites + ruff green.
+Added minimap render instrumentation to the harness (commit before P3.3a).
+
+**GUI-verify:** the minimize/expand auto-hide animation and scroll/pan lens
+tracking render correctly under NoViewportUpdate (headless can't exercise
+the hover-driven animation).

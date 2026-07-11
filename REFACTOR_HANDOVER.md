@@ -470,9 +470,20 @@ evalcontext/registry/logger/weave_lint with `follow_imports = "silent"`).
    board (requests 125->43, node paints 375->129 = the ~126 target, trace
    625->215). Region-restriction (option b) was a no-op — the glow spans the
    full boundingRect — so frame-rate was the only lever left after P3.1.
-   **Next: P3.3** (minimap throttling — it is a 2nd live view repainting on
-   every scene change; coalesce to ~30 fps + NoViewportUpdate), then P4.1
-   event-driven barrier.
+   **P3.3 (minimap) done** (`canvas/minimap.py`): building the harness
+   minimap instrumentation revealed the minimap rendered full `Node.paint()`
+   for every node every repaint (its simplified `drawItems` was dead — the
+   `IndirectPainting` flag was off, and its signature was Qt5-broken). P3.3a
+   enabled `IndirectPainting` + fixed the Qt6 signature + guarded
+   `QBrush(None)` → colour-coded blocks (user-approved visual change); P3.3b
+   added `NoViewportUpdate` + a 30 fps repaint gate fed by `scene.changed`.
+   B1 drag with a minimap 19.1 -> 3.6 ms/move (over budget -> under). See
+   PERF_REFACTOR_PLAN section 8.
+   **Next: P4.1** (event-driven dependency barrier — a blocked node polls
+   `_are_inputs_ready` at 16 ms while a long upstream worker runs; subscribe
+   to the upstream's finished/error/cancelled instead, keep a 250 ms safety
+   respin), then P4.2 pickle-once mp dispatch. (P3.4/P3.5 remain optional
+   headroom items.)
 
 ## 8. Key New Modules Map
 
