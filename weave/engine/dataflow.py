@@ -157,7 +157,9 @@ class DataFlowCore:
             return  # the outer driver's worklist will reach our downstream
         DataFlowCore._cascade_active = True
         try:
-            stack = [self]
+            # _iter_downstream_nodes yields Any (trace targets); the
+            # isinstance gate narrows to the EvaluatableNode protocol.
+            stack: List[Any] = [self]
             seen = {id(self)}
             while stack:
                 node = stack.pop()

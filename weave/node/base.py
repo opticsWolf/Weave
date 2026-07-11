@@ -419,8 +419,9 @@ class BaseControlNode(Node, NodeDataFlow):
         # Weak ref lets us release later even if the node has been
         # removed from the scene in the meantime.
         self._fence_ctx_ref = weakref.ref(ctx)
-        _dbg(f"fence acquire: count={ctx.count} "
-             f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
+        if _DEBUG:  # hot path: skip the f-string + get_uuid_string() when off
+            _dbg(f"fence acquire: count={ctx.count} "
+                 f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
 
     def _decrement_eval_fence(self) -> None:
         """Release one token on the :class:`EvaluationContext` we acquired from."""
@@ -441,9 +442,10 @@ class BaseControlNode(Node, NodeDataFlow):
 
         if ctx is not None:
             ctx.release()
-            _dbg(f"fence release: count={ctx.count} "
-                 f"(node holds {self._fence_token})")
-        else:
+            if _DEBUG:
+                _dbg(f"fence release: count={ctx.count} "
+                     f"(node holds {self._fence_token})")
+        elif _DEBUG:
             _dbg(f"WARNING: Cannot release fence, context gone. "
                  f"Node held {self._fence_token + 1} -> {self._fence_token}")
 

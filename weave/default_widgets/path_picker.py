@@ -27,7 +27,10 @@ from PySide6.QtWidgets import (
 
 from weave.default_widgets.composite_value import CompositeValueWidget
 from weave.default_widgets.sync_button import SyncButton
+from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
+
+log = get_logger("PathPicker")
 
 
 class PathPickerWidget(CompositeValueWidget):
@@ -177,7 +180,7 @@ class PathPickerWidget(CompositeValueWidget):
                     p.mkdir(parents=True, exist_ok=True)
             return True
         except OSError as e:
-            print(f"[PathPickerWidget] Failed to create path '{target}': {e}")
+            log.warning("Failed to create path '%s': %s", target, e)
             return False
 
     # ── Mirror contract: clone constructor state only ──────────────

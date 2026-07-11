@@ -15,10 +15,20 @@ registry state — every function takes the node class to inspect.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional, Set
+
+from weave.logger import get_logger
 
 if TYPE_CHECKING:
     from weave.registry.core import NodeCls
+
+log = get_logger("Registry")
+
+# Node-class names whose icon lookup raised. A permanently broken icon
+# (missing SVG, bad tint) would otherwise re-run the failing work on
+# every menu open; we try once, log once, then short-circuit. Cleared by
+# clear_icon_cache() on theme change (a new theme might fix the tint).
+_icon_failures: Set[str] = set()
 
 
 def get_display_name(node_cls: "NodeCls") -> str:
@@ -124,10 +134,16 @@ def get_icon(node_cls: "NodeCls") -> Optional[Any]:
     colour.  Returns ``None`` if the node has no icon or the provider
     is not yet initialised.
     """
+    name = getattr(node_cls, '__name__', repr(node_cls))
+    if name in _icon_failures:
+        return None
     try:
         from weave.node.icons import get_node_icon_provider
         return get_node_icon_provider().for_menu(node_cls)
-    except Exception:
+    except Exception as e:
+        _icon_failures.add(name)
+        log.debug("icon load failed for %s (further attempts silenced "
+                  "until theme change): %s", name, e)
         return None
 
 
@@ -139,6 +155,7 @@ def clear_icon_cache() -> None:
     from disk.  Delegates to ``NodeIconProvider`` so the call is safe
     to make before the provider is initialised (it becomes a no-op).
     """
+    _icon_failures.clear()  # a new theme may fix a previously-failing tint
     try:
         from weave.node.icons import get_node_icon_provider
         provider = get_node_icon_provider()

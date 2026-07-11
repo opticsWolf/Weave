@@ -65,6 +65,66 @@ def helper(x):
     return x + 1
 '''
 
+# WV802 (bare print) fixtures.
+PRINT_IN_LIBRARY = '''\
+def do_work(x):
+    print("hot path", x)
+    return x
+'''
+
+PRINT_EXEMPT = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(f"[X] {msg}")
+
+
+def helper(x):
+    return x + 1
+
+
+if __name__ == "__main__":
+    print("self-test ok")
+'''
+
+# WV803 (unguarded _dbg f-string) fixtures.
+DBG_UNGUARDED = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(msg)
+
+
+def hot(x):
+    _dbg(f"value={x}")
+    return x
+'''
+
+DBG_GUARDED = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(msg)
+
+
+def hot(x):
+    if _DEBUG:
+        _dbg(f"value={x}")
+    return x
+'''
+
 
 def _lint(domain, source: str, filename: str) -> list:
     with tempfile.TemporaryDirectory() as tmp:
@@ -98,6 +158,29 @@ def test_widget_domain_flags_bad_widget():
 def test_clean_module_produces_no_diagnostics():
     assert _lint(NODE_DOMAIN, CLEAN_MODULE, "clean.py") == []
     assert _lint(WIDGET_DOMAIN, CLEAN_MODULE, "clean.py") == []
+
+
+def test_wv802_flags_bare_print():
+    codes = {d.code for d in _lint(NODE_DOMAIN, PRINT_IN_LIBRARY, "lib.py")}
+    assert "WV802" in codes, f"bare print must flag WV802; got {sorted(codes)}"
+
+
+def test_wv802_exempts_debug_helper_and_main():
+    codes = {d.code for d in _lint(NODE_DOMAIN, PRINT_EXEMPT, "lib.py")}
+    assert "WV802" not in codes, (
+        f"prints in _dbg helper / __main__ must be exempt; got {sorted(codes)}")
+
+
+def test_wv803_flags_unguarded_dbg_fstring():
+    codes = {d.code for d in _lint(NODE_DOMAIN, DBG_UNGUARDED, "lib.py")}
+    assert "WV803" in codes, (
+        f"unguarded _dbg(f'') must flag WV803; got {sorted(codes)}")
+
+
+def test_wv803_exempts_guarded_dbg():
+    codes = {d.code for d in _lint(NODE_DOMAIN, DBG_GUARDED, "lib.py")}
+    assert "WV803" not in codes, (
+        f"_dbg(f'') under `if _DEBUG:` must be exempt; got {sorted(codes)}")
 
 
 def test_noqa_suppresses_single_code():
@@ -153,6 +236,10 @@ if __name__ == "__main__":
         test_node_domain_flags_bad_node()
         test_widget_domain_flags_bad_widget()
         test_clean_module_produces_no_diagnostics()
+        test_wv802_flags_bare_print()
+        test_wv802_exempts_debug_helper_and_main()
+        test_wv803_flags_unguarded_dbg_fstring()
+        test_wv803_exempts_guarded_dbg()
         test_noqa_suppresses_single_code()
         test_select_and_ignore_filters()
         test_cli_dispatcher_routes_domains()

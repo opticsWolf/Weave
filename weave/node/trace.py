@@ -22,6 +22,15 @@ from weave.themes.styles import StyleManager, StyleCategory
 class TracePathMixin:
     """Mixin providing shared path calculation logic for traces."""
 
+    def _rebuild_shadow_path(self) -> None:
+        """Cache the shadow's translated path so ``paint`` doesn't allocate
+        a new ``QPainterPath`` every frame (P2.4). Call after ``setPath``
+        and whenever ``_shadow_pen`` / ``_shadow_offset`` change."""
+        if getattr(self, '_shadow_pen', None):
+            self._shadow_path = self.path().translated(self._shadow_offset)
+        else:
+            self._shadow_path = None
+
     def boundingRect(self) -> QRectF:
         """Path bounds extended by the outline / shadow overdraw margin.
 
@@ -106,6 +115,7 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
         '_last_src_pos', '_last_dst_pos',
         '_local_style', '_style_manager',
         '_main_pen', '_outline_pen', '_shadow_pen', '_shadow_offset',
+        '_shadow_path',
         '_source_uuid', '_target_uuid', '_connection_type',
         '_state_overlay_color',
     )
@@ -139,6 +149,7 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
         self._outline_pen = None
         self._shadow_pen = None
         self._shadow_offset = QPointF(0, 0)
+        self._shadow_path: Optional[QPainterPath] = None
         self._connection_type = "bezier" # Default type
         self._state_overlay_color = QColor(0, 0, 0, 0)
 
@@ -216,6 +227,9 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
             self._shadow_pen = None
 
         self.setPen(self._main_pen)
+        # Invalidate the cached shadow path; paint() rebuilds it lazily and
+        # the next update_path() refreshes it against the current geometry.
+        self._shadow_path = None
 
     def _register_connection(self) -> None:
         """Register this trace with its connected ports."""
@@ -300,6 +314,7 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
 
         path = self._calculate_path(p_src, p_dst, self._connection_type, start_sign, end_sign)
         self.setPath(path)
+        self._rebuild_shadow_path()
 
     def remove_from_scene(self, trigger_compute: bool = True) -> None:
         """Remove this trace from the scene and unregister from ports.
@@ -327,8 +342,12 @@ class NodeTrace(TracePathMixin, QGraphicsPathItem):
 
         # Shadow -> Outline -> Main
         if self._shadow_pen:
+            shadow_path = self._shadow_path
+            if shadow_path is None:  # style changed since last update_path
+                shadow_path = path.translated(self._shadow_offset)
+                self._shadow_path = shadow_path
             painter.setPen(self._shadow_pen)
-            painter.drawPath(path.translated(self._shadow_offset))
+            painter.drawPath(shadow_path)
 
         if self._outline_pen:
             painter.setPen(self._outline_pen)

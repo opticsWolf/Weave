@@ -146,9 +146,6 @@ class CompositeValueWidget(QWidget):
                 # Swallows ValueError from incompatible array shapes
                 is_equal = False
 
-        print(f"[set_value] {type(self).__name__} current={current!r} new={value!r} "
-              f"equal={is_equal}")
-
         if is_equal:
             return
 

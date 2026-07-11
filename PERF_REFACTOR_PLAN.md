@@ -336,3 +336,34 @@ caches the static chrome).
 Python stack at ~500-node chain depth. Rewritten worklist-driven (still
 O(edges), same early-out semantics); regression test
 `test_deep_chain_dirty_cascade_is_iterative` (depth 3000).
+
+### 2026-07-11 — P2 hygiene (done)
+
+- **P2.1** removed the production `print()` sites: `composite_value`'s
+  per-`set_value` `[set_value]` line (the streaming/undo-log spammer),
+  `type_adapter._dbg` (now `WEAVE_DEBUG`-gated), `path_picker` error path
+  (→ `log.warning`), `StyleManager`'s hardcoded `DEBUG_STYLE_MANAGER=True`
+  (→ `WEAVE_STYLE_DEBUG` env). `port_validator`'s self-test emoji dropped
+  (cp1252). `__main__` self-test prints left as-is.
+- **P2.2** guarded the three fence `_dbg(f"…")` calls in `node/base.py`
+  with `if _DEBUG:` — they were building the f-string *and calling
+  `get_uuid_string()`* on every fence acquire/release. No other hot-path
+  `_dbg(f)`/`log.debug(f)` remained in engine/trace/scheduler.
+- **P2.3** added weave_lint **WV802** (bare `print` in library code;
+  exempts `__main__` + `_dbg`/`_debug_print` helpers) and **WV803**
+  (heuristic: unguarded `_dbg(f"…")` where the module defines `_DEBUG`).
+  Both fixture-tested in `test_weave_lint.py`; `weave/` is clean under
+  both.
+- **P2.4** `NodeTrace` caches its translated shadow path (`_shadow_path`,
+  rebuilt in `update_path`, invalidated on style change) instead of
+  allocating a `QPainterPath` every `paint()`. DragTrace left as-is
+  (single transient item).
+- **P2.5** `registry.metadata.get_icon` now negative-caches per node-class
+  name on failure and logs once (cleared by `clear_icon_cache` on theme
+  change) — a broken icon no longer silently re-runs failing work on
+  every menu open.
+
+Harness after P2: engine B3 gate 3.3 ms, canvas B1 5.0 ms/move, B2 125
+requests / 1 node, B7 idle ~0 — unchanged (P2 is hygiene, not the paint
+pipeline; P3.1 is where the pulse/drag paint cost drops). All 10 suites +
+ruff + mypy green.

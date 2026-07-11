@@ -268,4 +268,11 @@ RULE_DOCS: dict[str, str] = {
     "WV801": "Leftover `[cite: N]` / TODO / FIXME authoring artifacts. The "
              "[cite:] form is auto-strippable with --fix; TODO/FIXME are left "
              "for you to triage.",
+    "WV802": "Bare print() in library code is synchronous console I/O (slow "
+             "on Windows, per-frame in hot paths) and bypasses the logging "
+             "config. Use a logger, or a _DEBUG-gated _dbg helper. Exempt: "
+             "__main__ self-tests and debug-helper function bodies.",
+    "WV803": "_dbg(f\"…\") builds its f-string (and runs any calls inside it) "
+             "even when _DEBUG is off. On hot paths wrap the call in "
+             "`if _DEBUG:` so the formatting is skipped. Heuristic; INFO-only.",
 }

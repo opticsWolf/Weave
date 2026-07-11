@@ -64,7 +64,7 @@ _WS_SNAPPING         = "workspace/snapping_enabled"
 _WS_MINIMAP_MIN      = "workspace/minimap_minimized"
 _WS_MINIMAP_CORNER   = "workspace/minimap_corner"
 
-DEBUG_STYLE_MANAGER = True
+DEBUG_STYLE_MANAGER = os.environ.get("WEAVE_STYLE_DEBUG", "0") == "1"
 
 def _debug_print(msg: str):
     if DEBUG_STYLE_MANAGER:

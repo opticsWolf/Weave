@@ -23,4 +23,4 @@ def test_binding_defaults():
 
 if __name__ == "__main__":
     test_binding_defaults()
-    print("✅ All validation checks passed.")
+    print("All validation checks passed.")

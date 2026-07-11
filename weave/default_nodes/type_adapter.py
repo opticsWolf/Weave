@@ -35,15 +35,20 @@ from weave.node.base import ActiveNode
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore
 from weave.node.base import VerticalSizePolicy
+import os
+
 from weave.logger import get_logger
 
 log = get_logger("DemoDynamicPorts")
 
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
 
 def _dbg(msg: str) -> None:
-    """Print + log.debug helper for maximum visibility during testing."""
-    print(f"[DemoDynamicPorts] {msg}", flush=True)
-    log.debug(msg)
+    """Debug helper (gated on WEAVE_DEBUG so it's free in normal runs)."""
+    if _DEBUG:
+        print(f"[DemoDynamicPorts] {msg}", flush=True)
+        log.debug(msg)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

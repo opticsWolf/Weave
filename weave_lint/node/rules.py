@@ -1078,3 +1078,105 @@ def wv801(fm, r):
             r.emit(idx, m.start(),
                    f"leftover authoring artifact: '{m.group(0).strip()}'")
 
+
+def _main_guard_ranges(tree: ast.Module) -> list[tuple[int, int]]:
+    """Line ranges of ``if __name__ == "__main__":`` blocks (self-tests).
+
+    Prints inside these are CLI/self-test output and are exempt.
+    """
+    ranges: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        if (isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name)
+                and test.left.id == "__name__"
+                and len(test.comparators) == 1
+                and isinstance(test.comparators[0], ast.Constant)
+                and test.comparators[0].value == "__main__"):
+            lo = node.lineno
+            hi = max((getattr(n, "lineno", lo) for n in ast.walk(node)),
+                     default=lo)
+            ranges.append((lo, hi))
+    return ranges
+
+
+# Debug-helper functions whose whole point is a (flag-gated) print.
+_DEBUG_HELPER_NAMES = {"_dbg", "_debug", "_debug_print", "_trace_print"}
+
+
+def _exempt_print_ranges(tree: ast.Module) -> list[tuple[int, int]]:
+    """Line ranges where a ``print`` is legitimate: ``__main__`` self-tests
+    and the bodies of debug-helper functions (``_dbg`` etc.)."""
+    ranges = _main_guard_ranges(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name in _DEBUG_HELPER_NAMES:
+            lo = node.lineno
+            hi = max((getattr(n, "lineno", lo) for n in ast.walk(node)),
+                     default=lo)
+            ranges.append((lo, hi))
+    return ranges
+
+
+@rule("WV802", "bare print() in library code (use logging; perf)",
+      "PERF", W, W, IN)
+def wv802(fm, r):
+    """P2.1: bare ``print`` is synchronous console I/O (slow on Windows)
+    and bypasses the logging config. Allowed in ``__main__`` self-tests and
+    inside gated debug-helper functions (``_dbg``/``_debug_print``)."""
+    exempt = _exempt_print_ranges(fm.tree)
+    for node in ast.walk(fm.tree):
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"):
+            if any(lo <= node.lineno <= hi for lo, hi in exempt):
+                continue
+            r.emit(node.lineno, node.col_offset,
+                   "bare print() in library code — use logging (a gated "
+                   "_dbg helper for debug output), not stdout")
+
+
+@rule("WV803", "unguarded _dbg(f\"...\") on a possibly-hot path (perf)",
+      "PERF", IN, X, X, heuristic=True)
+def wv803(fm, r):
+    """P2.2: an ``_dbg(f"…")`` call builds its f-string (and runs any calls
+    inside it) even when debugging is off. In a module that defines a
+    module-level ``_DEBUG`` flag, wrap hot-path calls in ``if _DEBUG:`` so
+    the formatting is skipped. Heuristic: only flags f-string args in
+    modules that declare ``_DEBUG``, not guarded by an enclosing
+    ``if _DEBUG``."""
+    defines_debug = any(
+        isinstance(n, ast.Name) and n.id == "_DEBUG"
+        for stmt in fm.tree.body if isinstance(stmt, ast.Assign)
+        for n in stmt.targets
+    )
+    if not defines_debug:
+        return
+
+    # Line ranges already inside an `if _DEBUG…` block are exempt.
+    guard_ranges: list[tuple[int, int]] = []
+    for node in ast.walk(fm.tree):
+        if isinstance(node, ast.If) and _refs_debug(node.test):
+            lo = node.lineno
+            hi = max((getattr(n, "lineno", lo) for n in ast.walk(node)),
+                     default=lo)
+            guard_ranges.append((lo, hi))
+
+    for node in ast.walk(fm.tree):
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "_dbg"
+                and node.args
+                and isinstance(node.args[0], ast.JoinedStr)):
+            if any(lo <= node.lineno <= hi for lo, hi in guard_ranges):
+                continue
+            r.emit(node.lineno, node.col_offset,
+                   "_dbg(f\"…\") builds its f-string even when _DEBUG is "
+                   "off — wrap hot-path calls in `if _DEBUG:`")
+
+
+def _refs_debug(expr: ast.expr) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == "_DEBUG"
+               for n in ast.walk(expr))
+
