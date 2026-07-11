@@ -65,7 +65,12 @@ def _post_scene_geometry_refresh(node) -> None:
 
 
 def resolve_node_by_uuid(canvas, node_uuid: Union[str, uuid.UUID]) -> Optional[QGraphicsItem]:
-    """Safely resolve a UUID string to a live node instance."""
+    """Safely resolve a UUID string to a live node instance.
+
+    O(nodes) — scans the scene.  For resolving *many* UUIDs in one pass
+    (e.g. rebuilding a batch of connections) build a
+    :func:`build_node_index` once instead, or the pass is O(nodes²).
+    """
     if not node_uuid:
         return None
 
@@ -77,6 +82,24 @@ def resolve_node_by_uuid(canvas, node_uuid: Union[str, uuid.UUID]) -> Optional[Q
             return item
 
     return None
+
+
+def build_node_index(canvas) -> Dict[str, QGraphicsItem]:
+    """Map ``uuid → node`` for every node currently on the canvas.
+
+    Built once so resolving a batch of UUIDs is O(nodes) total rather than
+    O(nodes) *per* lookup — see :func:`resolve_node_by_uuid`.  Keyed the same
+    way connection snapshots are captured (:func:`get_node_uid`), so lookups
+    match both freshly-restored nodes and surviving boundary endpoints.
+    """
+    nodes = (canvas._node_manager.nodes
+             if hasattr(canvas, '_node_manager') else canvas.items())
+    index: Dict[str, QGraphicsItem] = {}
+    for node in nodes:
+        uid = get_node_uid(node)
+        if uid:
+            index[uid] = node
+    return index
 
 # ======================================================================
 # Command Base Classes
@@ -286,10 +309,25 @@ class RemoveNodesCommand(UndoCommand):
                     log.error(f"RemoveNodesCommand: failed to restore "
                               f"{cls_name} ({uid[:8]}): {e}")
 
-            # 2. Re-create connections via ConnectionFactory (name-based)
+            # 2. Re-create connections via ConnectionFactory (name-based).
+            # Resolve endpoints through a single uuid→node index built now
+            # (all nodes are back in the scene) so a bulk restore is
+            # O(connections), not O(connections × nodes) — resolve_node_by_uuid
+            # scans every scene item, which made bulk-delete undo O(n²)
+            # (PERF_REFACTOR_PLAN §8, P4.3 step 1).
+            #
+            # STEP 2 (not done — see the same §8 note): the other half of the
+            # ~7 ms/node restore cost is per-node geometry/layout thrash —
+            # every re-created node runs a full _post_scene_geometry_refresh
+            # and add_node fires layout/eval scheduling one node at a time.
+            # Batching that (defer geometry to a single settle pass after the
+            # loop) is the medium-risk follow-up; do it only if step 1 alone
+            # doesn't bring bulk-delete undo under budget for the real
+            # workload.
+            node_index = build_node_index(canvas)
             for src_uid, src_name, dst_uid, dst_name in self._connections:
-                src_node = resolve_node_by_uuid(canvas, src_uid)
-                dst_node = resolve_node_by_uuid(canvas, dst_uid)
+                src_node = node_index.get(src_uid)
+                dst_node = node_index.get(dst_uid)
                 if src_node is None or dst_node is None:
                     continue
 

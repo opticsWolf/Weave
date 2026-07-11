@@ -623,3 +623,30 @@ non-issue; the real target, if a "fix" is ever justified, is restore (cache
 the uuid→node map during a restore batch, and/or build nodes without per-node
 geometry/layout thrash). A 500-node delete `redo` ceiling of 2.0 s in the
 harness acts as an O(n²)-regression tripwire (currently 208 ms).
+
+### 2026-07-11 — P4.3 step 1: O(n²) reconnection removed (done)
+
+`RemoveNodesCommand.undo` resolved every connection endpoint via
+`resolve_node_by_uuid`, which scans all scene items — O(connections × nodes)
+= O(n²) for a bulk-delete undo. Added `build_node_index(canvas)` (uuid→node,
+built once after the nodes are back in the scene) and resolve reconnection
+endpoints against it. Restore is now O(connections).
+
+| N | restore before | after | per-node |
+|---|---|---|---|
+| 100 | 583 ms | 556 ms | 5.8 → 5.6 ms |
+| 500 | 3530 ms | 2903 ms (−18 %) | 7.1 → 5.8 ms |
+| 1000 | 9072 ms | 5894 ms (−35 %) | 8.1 → 5.9 ms |
+
+The super-linear drift is gone — per-node restore is now flat at ~5.9 ms
+(bigger win at larger N, as expected for dropping an O(n²) term). All delete/
+restore/reconnection suites (`test_bulk_restore`, `test_undo_fence`,
+`test_trace_following`) + full battery green.
+
+**Step 2 documented, not done** (comment at the reconnection site): the flat
+~5.9 ms/node that remains is per-node geometry/layout thrash — each restored
+node runs a full `_post_scene_geometry_refresh` and `add_node` fires
+layout/eval scheduling one node at a time. Batching that (defer geometry to a
+single settle pass after the loop) is the medium-risk follow-up; worth doing
+only if bulk-delete undo at scale becomes a real workflow that still misses
+budget after step 1.
