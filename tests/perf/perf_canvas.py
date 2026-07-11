@@ -14,7 +14,14 @@ Numbers are REPORTED, not asserted (v1 establishes the baseline; add
 gates once P3 lands). Streamed-preview (B5) is deferred until the
 harness grows a threaded fixture.
 
-Run:  python tests/perf/perf_canvas.py          (offscreen-safe)
+Run:
+  python tests/perf/perf_canvas.py            # real display — REAL paint counts
+  WEAVE_PERF_OFFSCREEN=1 python …             # headless/CI — no executed paints
+
+By default this shows a real window (briefly) so damage-driven repaints
+actually execute and the `exec` paint counts are meaningful. Offscreen
+QPA coalesces those away (exec=0) — only the `req` (update-request)
+counts survive there — so offscreen is opt-in for CI, not the default.
 Not part of the default test battery.
 """
 
@@ -25,7 +32,11 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Offscreen is opt-in (CI/headless). A normal run uses the native platform
+# so a real window maps and executes paints — that's the whole point of the
+# `exec` counters.
+if os.environ.get("WEAVE_PERF_OFFSCREEN", "0") == "1":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEventLoop, QPointF, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QGraphicsSceneMouseEvent  # noqa: E402
@@ -202,9 +213,12 @@ def scenario_drag(canvas, view, nodes):
 
 
 def scenario_pulse(canvas, view, nodes):
-    node = nodes[0]
-    view.centerOn(nodes[N_NODES // 2])
-    pump(100)
+    # Pulse a node and center the view ON it, so it and its neighbours are
+    # inside the viewport — otherwise an off-screen node's repaints are
+    # clipped and never execute, hiding the very cost we want to measure.
+    node = nodes[N_NODES // 2]
+    view.centerOn(node)
+    pump(200)
 
     reset_counters()
     try:

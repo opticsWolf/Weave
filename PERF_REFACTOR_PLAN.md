@@ -367,3 +367,23 @@ Harness after P2: engine B3 gate 3.3 ms, canvas B1 5.0 ms/move, B2 125
 requests / 1 node, B7 idle ~0 — unchanged (P2 is hygiene, not the paint
 pipeline; P3.1 is where the pulse/drag paint cost drops). All 10 suites +
 ruff + mypy green.
+
+### 2026-07-11 — harness fix: real paint counts for the pulse
+
+Two harness corrections (no product code):
+1. Offscreen is now **opt-in** (`WEAVE_PERF_OFFSCREEN=1`); a normal run
+   uses the native platform so a real window maps and executed paints are
+   counted. (Offscreen QPA coalesces damage-driven paints to exec=0.)
+2. The pulse scenario now centers the view **on the pulsing node** — it
+   was pulsing node[0] at the scene origin while viewing node[50], so the
+   pulsing node was off-screen and its repaints were clipped (exec=0,
+   which hid the cost).
+
+With the pulsing node in-viewport the real B2 signal appears (even
+offscreen): **~127 update requests from 1 node over 2 s → ~378 executed
+node-paints + ~630 executed trace-paints.** So one pulsing node repaints
+itself *and ~2 overlapping neighbours* every frame, and drags ~600 trace
+repaints along — each node-paint running the full 4-layer software shadow
+(`core.py:545`, `shadow_blur_layers=4`). **This is the concrete P3.1/P3.2
+target**: caching the static node chrome should collapse node-paints
+toward ~127 (the pulsing node only) and trace-paints toward ~0.
