@@ -300,4 +300,39 @@ in this file under a new "## Results log" section as work lands.
 
 ## 8. Results log
 
-*(empty — append `date / item / scenario / before → after` entries here)*
+Append `date / item / scenario / before → after` entries here.
+
+### 2026-07-11 — P1 harness baseline (dev interpreter 3.13.14, offscreen)
+
+`perf_engine.py` (Qt-free):
+
+| topology | n | build | cold | warm | topo |
+|---|---|---|---|---|---|
+| chain | 500 | 5.4 ms | 3.5 ms | 3.4 ms | 0.60 ms |
+| chain | 2000 | 15.8 ms | 13.3 ms | 13.1 ms | 2.83 ms |
+| diamond | 1999 | 16.5 ms | 16.0 ms | 15.1 ms | 2.73 ms |
+| fanout | 2000 | 15.6 ms | 13.2 ms | 12.9 ms | 2.41 ms |
+
+B3 gate (500-node chain warm settle) = **3.3 ms** (ceiling 500 ms). Engine
+is nowhere near a budget — the scheduler/dirty machinery is not a concern.
+
+`perf_canvas.py` (100 nodes / 144 traces, offscreen):
+
+| scenario | result | note |
+|---|---|---|
+| B1 drag | **4.88 ms/move**; 411 node + 550 trace paints / 100 moves | under 16 ms budget; ~4 node + 5.5 trace *executed* paints per move (dragged node + neighbours). Real display will show more. |
+| B2 pulse | **125 repaint *requests* / 2 s from 1 node**, Trace=0 | confirms P3.2: the pulse drives ~60 fps full-node `update()`. Only the pulsing node requests — good — but each request repaints the whole node incl. the 4-layer shadow (P3.1). |
+| B7 idle | 0 repaint requests, 4 wakeups / 3 s | scene is genuinely idle at rest. Good. |
+
+**Caveat:** offscreen QPA coalesces damage-driven repaints, so `paint()`
+*execution* counts are only meaningful for the drag (geometry-driven).
+For pulse/idle the portable signal is `update()` *requests*. Re-run with
+`QT_QPA_PLATFORM` unset on a real display to get executed-paint counts for
+B2 (expected finding: neighbour nodes repaint when one pulses, until P3.1
+caches the static chrome).
+
+**Bug found while building the harness:** the dirty-cascade
+(`DataFlowCore._mark_downstream_dirty`) was recursive and overflowed the
+Python stack at ~500-node chain depth. Rewritten worklist-driven (still
+O(edges), same early-out semantics); regression test
+`test_deep_chain_dirty_cascade_is_iterative` (depth 3000).

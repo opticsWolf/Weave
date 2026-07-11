@@ -109,13 +109,14 @@ class DataFlowCore:
         self._disabled_behavior = behavior
 
     def set_dirty(self, reason: str = "value_change") -> None:
-        """Recursively marks this node and all downstream nodes as dirty.
+        """Marks this node and all downstream nodes as dirty.
 
         Args:
             reason: Why the node is being marked dirty (for debugging/logging).
 
         Optimization:
-            Stops recursion immediately if the node is already dirty.
+            Stops immediately if the node is already dirty (its downstream
+            closure was dirtied when it became dirty).
         """
         if self._is_dirty:
             return
@@ -131,11 +132,47 @@ class DataFlowCore:
                 if target is not None and target.node is not None:
                     yield target.node
 
+    # One cascade driver at a time. The dirty cascade runs on the main
+    # thread (Qt) or the caller's thread (headless scripts) — the flag
+    # only guards re-entrancy within one cascade, not cross-thread use.
+    _cascade_active: bool = False
+
     def _mark_downstream_dirty(self, reason: str = "upstream_change") -> None:
-        """Mark all downstream nodes as dirty with a reason."""
-        for downstream in self._iter_downstream_nodes():
-            if isinstance(downstream, EvaluatableNode):
-                downstream.set_dirty(reason)
+        """Mark the whole downstream closure dirty — iteratively.
+
+        Each node's own ``set_dirty`` still runs (subclasses hook it for
+        eval scheduling and restore guards), but the *walk* is driven by
+        an explicit worklist here: nested ``set_dirty`` calls see
+        ``_cascade_active`` and skip their own traversal.  A recursive
+        walk overflows the interpreter stack on deep graphs (~500-node
+        chains — found by the perf harness).
+
+        A node is expanded only when this cascade transitioned it from
+        clean to dirty, mirroring the old recursion's early-out: an
+        already-dirty node's downstream was dirtied earlier, and a node
+        that refuses the flag (e.g. while restoring) keeps its subtree
+        untouched.
+        """
+        if DataFlowCore._cascade_active:
+            return  # the outer driver's worklist will reach our downstream
+        DataFlowCore._cascade_active = True
+        try:
+            stack = [self]
+            seen = {id(self)}
+            while stack:
+                node = stack.pop()
+                for downstream in node._iter_downstream_nodes():
+                    if id(downstream) in seen:
+                        continue
+                    seen.add(id(downstream))
+                    if not isinstance(downstream, EvaluatableNode):
+                        continue
+                    was_dirty = getattr(downstream, '_is_dirty', False)
+                    downstream.set_dirty(reason)
+                    if not was_dirty and getattr(downstream, '_is_dirty', False):
+                        stack.append(downstream)
+        finally:
+            DataFlowCore._cascade_active = False
 
     def _notify_downstream_state_change(self, new_state: NodeState) -> None:
         """Notify downstream nodes that our state changed (more specific than dirty)."""

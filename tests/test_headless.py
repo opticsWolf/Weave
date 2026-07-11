@@ -167,6 +167,29 @@ def test_run_graph_side_effect_terminal():
     assert sink_values == [20], "terminal side-effect node must run exactly once"
 
 
+def test_deep_chain_dirty_cascade_is_iterative():
+    """A dirty cascade over a chain far deeper than Python's recursion
+    limit must not overflow the stack (found by the perf harness at
+    ~500 nodes; the walk is now worklist-driven)."""
+    depth = 3000
+    src = _source(0)
+    nodes = [src]
+    prev = src
+    for _ in range(depth):
+        nxt = Double()
+        connect(prev.output("out"), nxt.input("in"))
+        nodes.append(nxt)
+        prev = nxt
+
+    run_graph(nodes)
+    assert not prev._is_dirty
+
+    src.set_output("out", 1)  # set_dirty cascade over the full chain
+    assert prev._is_dirty, "cascade must reach the tail"
+    run_graph([src])
+    assert not prev._is_dirty
+
+
 def test_no_qt_imported():
     assert "PySide6" not in sys.modules, "headless engine must not pull in Qt"
 
