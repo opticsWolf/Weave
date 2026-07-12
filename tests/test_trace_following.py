@@ -30,8 +30,8 @@ def pump(ms=50):
 
 
 from weave.canvas.core import Canvas
-from weave.default_nodes.basic import FloatInputNode
-from weave.default_nodes.generic_display import GenericDisplayNode
+from weave.library.basic import FloatInputNode
+from weave.library.generic_display import GenericDisplayNode
 from weave.node.port_utils import ConnectionFactory
 
 

@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # be skipped if (and only if) importing it raises ModuleNotFoundError
 # for one of these.
 OPTIONAL_DEPENDENCIES = {
-    "pyqtgraph",   # default_nodes.pyqt_theme_plot
+    "pyqtgraph",   # library.pyqt_theme_plot
     "llama_cpp",   # plugins.llm.gguf_*
 }
 

@@ -8,13 +8,14 @@ SPDX-License-Identifier: Apache-2.0
 
 Submodule discovery for node plugin packages.
 
-Node packages (``weave.default_nodes``, ``weave.custom_nodes``, …) rely
-on the side effect of importing their modules: each module's
-``@register_node`` decorators populate the global ``NODE_REGISTRY``.
-``import_submodules`` imports every module in such a package and —
-unlike the old silent-swallow discovery loop — reports every failure
-loudly via the logger *and* ``warnings.warn`` so a broken node file
-never silently vanishes from the application.
+Node packages (``weave.library``, ``weave.plugins.*``, …) rely on the
+side effect of importing their modules: each module's ``@register_node``
+decorators populate the global ``NODE_REGISTRY``.  ``import_submodules``
+imports a package's direct modules; ``import_node_tree`` additionally
+recurses into ``<feature>/nodes/`` subpackages.  Both — unlike the old
+silent-swallow discovery loop — report every failure loudly via the
+logger *and* ``warnings.warn`` so a broken node file never silently
+vanishes from the application.
 """
 
 from __future__ import annotations
