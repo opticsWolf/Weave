@@ -261,9 +261,16 @@ correctness).
   is shared toolkit). Both wire `import_node_tree`. `default_widgets/` fully
   retired. `functions/` layer deferred (optional; no pure logic split out
   yet). 79 nodes still register.
-- **P4 — retire `custom_widgets` and document external extension.** Remove
-  the remaining vestigial folder; add a short "writing a plugin" doc pointing
-  at the same convention. (`custom_nodes` already deleted in P2.)
+- **P4 — retire `custom_widgets`; document external extension (DONE).**
+  Deleted the last vestigial folder (`custom_nodes` went in P2). Added
+  `WRITING_A_PLUGIN.md` (the suite layout, discovery wiring, WV902 guardrail,
+  and "user extension = author a package and import it"). Refreshed the
+  `REFACTOR_HANDOVER.md` module map + discovery notes to the new layout.
+
+**All phases complete.** The five diffracted buckets (`default_nodes`,
+`custom_nodes`, `default_widgets`, `custom_widgets`, `plugins/numpy_nodes`) are
+gone; every node lives in `library/` or `plugins/<suite>/`, every widget in the
+shared `weave/widgets/` toolkit or a feature/suite-private `widgets/`.
 
 Each phase is mechanical (moves + import rewrites + `__init__` wiring),
 verified by the import smoke test, the discovery test, the registry count,

@@ -40,8 +40,9 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
 - **All 12 discovery `__init__.py` files replaced.**
   - Top-level `weave/__init__.py`: PEP 562 lazy export map (public API resolves on
     first touch, nothing eager).
-  - `weave/_discovery.py`: node packages (`default_nodes`, `custom_nodes`, `numpy`)
-    import their modules eagerly for `@register_node` side effects; failures are
+  - `weave/_discovery.py`: node packages (`library`, `plugins/*`) import their
+    modules eagerly for `@register_node` side effects — `import_submodules`
+    (flat) or `import_node_tree` (recurses `<feature>/nodes/`); failures are
     logged **and** warned and exposed as `IMPORT_FAILURES` — broken node files no
     longer vanish silently.
   - `weave/_lazy.py`: shared PEP 562 helper; `canvas`/`node`/`panel`/`widgetcore`
@@ -149,9 +150,12 @@ Phase 2 (engine extraction — the strategic move), Phase 3 (consolidation).
   default_nodes/numpy). **No Plugin interface was invented**: a plugin is a
   plain package whose import registers its nodes via the existing
   `@register_node` side effects through `_discovery.import_submodules`
-  (loud failures, `IMPORT_FAILURES` dict). `weave.default_nodes.numpy`
-  remains as a deprecation shim; `weave.custom_nodes` is now the empty
-  user drop-in package. Saved graphs are unaffected (class-name lookup).
+  (loud failures, `IMPORT_FAILURES` dict). Saved graphs are unaffected
+  (class-name lookup).
+  > **Superseded by the Plugin-Structure restructure** (see
+  > `PLUGIN_STRUCTURE_PLAN.md`): `numpy_nodes` → `plugins/numpy/`,
+  > `default_nodes/numpy` deleted (no shim), `custom_nodes`/`custom_widgets`
+  > deleted (user extension = author a package and import it).
 - **3.5 Lint merge** (`c211a0c`): `weave_lint` + `weave_widget_lint` merged
   into one `weave_lint` package: `common.py` (shared data layer),
   `domain.py` (Domain descriptor), ONE `engine.py` + `cli.py` (domain-
@@ -534,6 +538,10 @@ weave/
     states/__init__.py    # state factory + re-exports (ex canvas_states.py)
   widgetcore/             # core.py adapter.py menus.py icons.py ... (ex widgetcore_*/widget_*)
   panel/                  # core.py header.py icons.py ... (ex node_panel/panel_*)
+  widgets/                # shared widget toolkit — reusable across features
+                          #   separator_line, sync_button, composite_value,
+                          #   path_picker, markdown_widget/_converter
+                          #   (Plugin-Structure P1; see PLUGIN_STRUCTURE_PLAN.md)
   themes/
     styles.py             # StyleManager / StyleCategory (ex stylemanager)
   engine/
@@ -551,12 +559,16 @@ weave/
   canvas/
     commands_mixin.py     # 56-line aggregator (Phase 3.3)
     commands/             # base / file_ops / editing / panels / view_prefs
-  plugins/                # optional node suites (import = registration)
-    llm/                  # GGUF loader/chat + chat display (needs llama_cpp)
-    numpy_nodes/          # the numpy suite (ex default_nodes/numpy)
-  default_nodes/
-    long_task_node.py     # diagnostic LongRunningTaskNode
-    numpy/                # deprecation shim -> weave.plugins.numpy_nodes
+  plugins/                # opt-in node suites (import = registration)
+    numpy/                # self-contained: nodes/*(21) + widgets/numpy_table
+    llm/                  # self-contained: nodes/* (GGUF loader/chat/display)
+  library/                # always-on built-in nodes (ex default_nodes)
+    basic.py paths.py ... # flat small features — recursive import_node_tree
+    code/ file_permission/ sync_tool_button/   # structured: nodes/ + widgets/
+  # Plugin-Structure restructure (PLUGIN_STRUCTURE_PLAN.md): default_nodes ->
+  # library; default_nodes/numpy folded into plugins/numpy; default_widgets,
+  # custom_nodes, custom_widgets all deleted. Zero-consumer widgets parked in
+  # the repo-root zero_consumers/ (outside the package).
 weave_lint/               # merged linter (Phase 3.5)
   common.py               # shared data layer   domain.py  # Domain descriptor
   engine.py cli.py        # domain-parametrized engine + CLI
