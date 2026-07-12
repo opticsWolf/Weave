@@ -280,4 +280,9 @@ RULE_DOCS: dict[str, str] = {
              "import cycle. Relocate the shared piece down to a neutral module, "
              "or use a function-level / TYPE_CHECKING import for a genuine "
              "runtime call-up (those are not flagged).",
+    "WV902": "A @register_node class lives under a suite's 'widgets/' or "
+             "'functions/' folder. Discovery only scans flat library/plugin "
+             "modules and 'nodes/' subpackages, so a node placed elsewhere "
+             "never registers and silently disappears from the palette. Move "
+             "the class into the suite's 'nodes/' package.",
 }

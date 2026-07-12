@@ -126,6 +126,23 @@ def hot(x):
 '''
 
 
+# WV902 (node registered in a non-discovered role folder) fixtures.
+WV902_NODE = '''\
+from weave.registry import register_node
+from weave.node.base import ActiveNode
+
+
+@register_node
+class Thing(ActiveNode):
+    NODE_TYPE = "thing"
+    CATEGORY = "x"
+    DESCRIPTION = "d"
+
+    def __init__(self):
+        super().__init__("Thing")
+'''
+
+
 # WV901 (upward layer import) fixtures.
 WV901_TOPLEVEL = "from weave.canvas.core import Canvas\n"
 WV901_LAZY = '''\
@@ -240,6 +257,40 @@ def test_wv901_real_tree_has_no_upward_imports():
         + ", ".join(f"{d.path}:{d.lineno}" for d in diags))
 
 
+def test_wv902_flags_node_under_widgets_folder():
+    codes = {d.code for d in _lint_at(
+        NODE_DOMAIN, WV902_NODE, "weave/plugins/foo/widgets/thing.py")}
+    assert "WV902" in codes, (
+        f"@register_node under widgets/ must flag WV902; got {sorted(codes)}")
+
+
+def test_wv902_flags_node_under_functions_folder():
+    codes = {d.code for d in _lint_at(
+        NODE_DOMAIN, WV902_NODE, "weave/plugins/foo/functions/thing.py")}
+    assert "WV902" in codes, (
+        f"@register_node under functions/ must flag WV902; got {sorted(codes)}")
+
+
+def test_wv902_allows_node_under_nodes_folder():
+    for rel in ("weave/plugins/foo/nodes/thing.py",
+                "weave/library/thing.py"):
+        codes = {d.code for d in _lint_at(NODE_DOMAIN, WV902_NODE, rel)}
+        assert "WV902" not in codes, (
+            f"a node under nodes/ or a flat library module must not flag "
+            f"WV902 ({rel}); got {sorted(codes)}")
+
+
+def test_wv902_real_tree_has_no_misplaced_nodes():
+    """No shipped module under a widgets/ or functions/ package may register
+    a node (it would silently never appear in the palette)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        NODE_DOMAIN, [os.path.join(root, "weave")], STRICT, {"WV902"}, set())
+    assert not diags, (
+        "WV902 misplaced-node violations in weave/: "
+        + ", ".join(f"{d.path}:{d.lineno}" for d in diags))
+
+
 def test_noqa_suppresses_single_code():
     suppressed = BAD_NODE.replace(
         "class BadNode(ActiveNode):",
@@ -301,6 +352,10 @@ if __name__ == "__main__":
         test_wv901_allows_lazy_and_typing_imports()
         test_wv901_ignores_non_lower_layers()
         test_wv901_real_tree_has_no_upward_imports()
+        test_wv902_flags_node_under_widgets_folder()
+        test_wv902_flags_node_under_functions_folder()
+        test_wv902_allows_node_under_nodes_folder()
+        test_wv902_real_tree_has_no_misplaced_nodes()
         test_noqa_suppresses_single_code()
         test_select_and_ignore_filters()
         test_cli_dispatcher_routes_domains()

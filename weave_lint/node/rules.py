@@ -1238,3 +1238,42 @@ def wv901(fm, r):
                    f"(import cycle). Relocate the shared piece down, or use a "
                    f"function-level import for a genuine runtime call-up.")
 
+
+# ── WV902: node registered in a non-discovered role folder ───────────────────
+# A role-structured suite splits into `nodes/` (auto-discovered), `widgets/`
+# and `functions/` (plain namespaces, imported only via the nodes that use
+# them). Discovery scans flat top-level modules and `nodes/` subpackages only,
+# so a `@register_node` class dropped into `widgets/` or `functions/` silently
+# never registers. This rule turns that silent footgun into a loud error.
+# It keys off the *new* convention dir names, so legacy `default_widgets/` etc.
+# don't match and the current tree stays green until a suite opts in.
+
+_NON_NODE_ROLE_DIRS = ("widgets", "functions")
+
+
+def _path_segments(path: str) -> list[str]:
+    return path.replace("\\", "/").split("/")
+
+
+@rule("WV902", "node registered outside a nodes/ package",
+      "ARCH", E, W, IN)
+def wv902(fm, r):
+    """A ``@register_node`` class must live in a discovered location — a flat
+    library/plugin module or a ``nodes/`` subpackage. Discovery never scans a
+    suite's ``widgets/`` or ``functions/`` folder (those hold plain, directly
+    imported modules), so a node placed there registers nowhere and vanishes
+    from the palette with no error. Move the class into the suite's ``nodes/``
+    package."""
+    parts = _path_segments(fm.path)
+    bad = next((d for d in _NON_NODE_ROLE_DIRS if d in parts), None)
+    if bad is None:
+        return
+    for c in nodes(fm):
+        if c.has_register_node:
+            r.emit(c.lineno, c.node.col_offset,
+                   f"@register_node in a '{bad}/' package — modules under "
+                   f"'{bad}/' are never scanned by discovery (only flat "
+                   f"library/plugin modules and 'nodes/' subpackages are), so "
+                   f"this node silently fails to register. Move it into the "
+                   f"suite's 'nodes/' package.")
+
