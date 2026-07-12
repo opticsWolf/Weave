@@ -41,13 +41,13 @@ from weave.themes.styles import StyleManager
 from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette,
 )
-from weave.default_widgets.code_syntax.styles import (
+from weave.library.code.widgets.code_syntax.styles import (
     CODESYNTAX,
 )
-from weave.default_widgets.code_syntax.languages import (
+from weave.library.code.widgets.code_syntax.languages import (
     LanguageDefinition, detect_language_from_filename,
 )
-from weave.default_widgets.code_syntax.highlighter import (
+from weave.library.code.widgets.code_syntax.highlighter import (
     CodeSyntaxHighlighter,
 )
 from weave.widgets.composite_value import CompositeValueWidget

@@ -18,7 +18,7 @@ from weave.widgetcore.binding_policy import PASSIVE
 from weave.panel.mirror_contracts import MirrorContract
 
 # Assuming SyncToolButton is in your local widgets path
-from weave.default_widgets.sync_tool_button import SyncToolButton
+from weave.library.sync_tool_button.widgets.sync_tool_button import SyncToolButton
 
 
 class SectionHeader(QLabel):

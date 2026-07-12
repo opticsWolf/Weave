@@ -33,8 +33,8 @@ from PySide6.QtWidgets import QFormLayout
 from weave.logger import get_logger
 log = get_logger("CodeNodes")
 
-from weave.default_widgets.code_widget import CodeWidget, make_unified_diff
-from weave.default_widgets.code_syntax.languages import (
+from weave.library.code.widgets.code_widget import CodeWidget, make_unified_diff
+from weave.library.code.widgets.code_syntax.languages import (
     get_language, detect_language_from_filename
 )
 

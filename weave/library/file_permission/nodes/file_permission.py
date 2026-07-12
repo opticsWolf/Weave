@@ -17,7 +17,7 @@ from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.node.base import VerticalSizePolicy
 
-from weave.default_widgets.file_permission_list import FilePermissionListWidget
+from weave.library.file_permission.widgets.file_permission_list import FilePermissionListWidget
 
 @register_node
 class FilePermissionNode(ThreadedNode):

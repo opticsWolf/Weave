@@ -3,7 +3,7 @@
 code_syntax_highlighter — Theme-aware QSyntaxHighlighter for code views.
 =======================================================================
 Provides a regex-driven ``QSyntaxHighlighter`` that pulls colours from
-:mod:`weave.default_widgets.code_syntax.styles`, resolves
+:mod:`weave.library.code.widgets.code_syntax.styles`, resolves
 multi-line constructs, supports diff mode, and auto-rebuilds on theme
 changes.
 """
@@ -17,8 +17,8 @@ from PySide6.QtGui import (
 
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager
-from weave.default_widgets.code_syntax.styles import CODESYNTAX
-from weave.default_widgets.code_syntax.languages import (
+from weave.library.code.widgets.code_syntax.styles import CODESYNTAX
+from weave.library.code.widgets.code_syntax.languages import (
     LanguageDefinition, get_language, PYTHON_LANGUAGE,
 )
 

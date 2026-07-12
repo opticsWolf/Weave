@@ -246,14 +246,19 @@ correctness).
 - **P0 — mechanism + guardrail (DONE).** `import_node_tree` in
   `_discovery.py`; WV902 in `weave_lint`; tests; this document. No file
   moves; behavior unchanged; all suites + ruff + mypy green.
-- **P1 — shared widget toolkit.** Create `weave/widgets/`, move the shared
-  widgets, rewrite importers. (Largest import churn; do first so features
-  can then point at stable paths.)
-- **P2 — library.** `default_nodes` → `library` with `import_node_tree`;
-  delete `custom_nodes`.
+- **P1 — shared widget toolkit (DONE).** Created `weave/widgets/`, moved the
+  six shared widgets, rewrote ~50 importers. Zero-consumer modules parked in
+  `zero_consumers/`.
+- **P2 — library (DONE).** `default_nodes` → `library` with
+  `import_node_tree`; deleted `custom_nodes`. Folded the single-feature
+  widgets into co-located feature packages — `library/code/`,
+  `library/file_permission/`, `library/sync_tool_button/` (each `nodes/` +
+  `widgets/`) — the first real users of the recursive scanner. 79 nodes still
+  register. `default_widgets/` now holds only `numpy_table` (→ P3).
 - **P3 — plugins.** Fold numpy and llm into self-contained
   `plugins/numpy/` and `plugins/llm/` (nodes/widgets/functions); relocate
-  their widgets out of `default_widgets`.
+  their widgets out of `default_widgets` (and retire the now-near-empty
+  `default_widgets`).
 - **P4 — retire `custom_*` and document external extension.** Remove the
   empty/vestigial folders; add a short "writing a plugin" doc pointing at
   the same convention.
