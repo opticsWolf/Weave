@@ -1,6 +1,6 @@
 # Weave Custom Node Implementation Guidelines -v6
 
-*Synthesized from framework source (`basenode`, `threadednodes`, `widgetcore`, `mirror_contracts`, `binding_policy`, `portregistry`) and V5/V6 specifications. This document supersedes all prior versions.*
+*Synthesized from framework source (`node/base`, `node/threaded`, `widgetcore`, `panel/mirror_contracts`, `widgetcore/binding_policy`, `node/port_registry`) and V5/V6 specifications. This document supersedes all prior versions.*
 
 ---
 
@@ -8,6 +8,7 @@
 
 1. [Base Class Selection](#1--base-class-selection)
 2. [Class Declaration & Registration](#2--class-declaration--registration)
+   - [2.1 Plugin & Library Architecture — where your node lives](#21--plugin--library-architecture--where-your-node-lives)
 3. [Construction Canonical Recipe](#3--construction-canonical-recipe)
 4. [Ports, Roles & Datatypes](#4--ports-roles--datatypes)
 5. [Binding Policies & Contract Resolution](#5--binding-policies--contract-resolution)
@@ -76,6 +77,65 @@ class MyNode(ThreadedNode):
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
     # FIT = shrinks when content removed; GROW_ONLY (default) = only expands
 ```
+
+### 2.1 — Plugin & Library Architecture — where your node lives
+
+Registration is a pure import side effect: importing a module runs its
+`@register_node` decorators, which populate the global `NODE_REGISTRY`. There
+is **no plugin base class or manifest**. What matters is *where the file lives*,
+because that decides whether discovery ever imports it. (Full reference:
+`WRITING_A_PLUGIN.md`; rationale: `PLUGIN_STRUCTURE_PLAN.md`.)
+
+**Three homes for a node:**
+
+| Home | When | Loaded |
+|---|---|---|
+| `weave/library/` | Built-in, ships always-on | Auto (importing `weave.library`) |
+| `weave/plugins/<suite>/` | Bundled but opt-in (e.g. `numpy`, `llm`) | On `import weave.plugins.<suite>` |
+| your own package | Third-party / app-specific | On you importing it at startup |
+
+All three use the identical layout — a **suite** is a package with up to three
+**role** subfolders:
+
+```
+my_suite/
+  __init__.py        # IMPORT_FAILURES = import_node_tree(__name__)
+  nodes/             # @register_node classes            — DISCOVERED
+    __init__.py      #   (empty; the central scan does the work)
+    my_node.py
+  widgets/           # this suite's PRIVATE widgets       — not discovered
+    my_view.py
+  functions/         # Qt-free compute/algorithm helpers  — not discovered
+    solver.py
+```
+
+**Rules that follow from this:**
+
+- **Only `nodes/` (and flat top-level modules) are discovered.** Discovery
+  exists solely to fire `@register_node`, which only node modules have.
+  `import_node_tree` recurses into any `nodes/` package and imports flat
+  modules; it deliberately skips `widgets/` and `functions/`.
+- **Widgets and functions load transitively** — the node module imports them
+  (`from ..widgets.my_view import MyView`). Unused UI never loads.
+- **A node with a private widget must sit under `nodes/`** (not the suite
+  root), with the widget under the sibling `widgets/`. Putting a
+  `@register_node` class under `widgets/`/`functions/` means it is never
+  scanned and silently fails to register — the linter flags this as **WV902**.
+- **Shared widgets** (used by more than one suite — `SyncButton`,
+  `SeparatorLine`, `CompositeValueWidget`, `PathPicker`, the markdown pair)
+  live in the framework toolkit **`weave.widgets`**, not in a suite's private
+  `widgets/`. Import those from `weave.widgets.<name>` (see §12–§14).
+- **Keep the node thin; put the algorithm in `functions/`** so it is unit-
+  testable without a `QApplication` (mirrors the Qt-free engine).
+- **Small suites stay flat** — a one- or two-node suite can skip the
+  subfolders and be `my_suite/my_node.py`; flat modules are discovered too.
+  Reach for the `nodes/ widgets/ functions/` split once a suite grows past
+  ~3 modules or gains a non-trivial private widget.
+
+**Registering a custom data type** (§16) or other one-time setup belongs at the
+top of a `nodes/` module or in the suite's `__init__.py` — i.e. it runs when
+the suite is imported, before any node instance is constructed. Do **not** do
+it inside a node's `__init__`.
 
 ---
 
@@ -432,7 +492,7 @@ Widgets declare their own I/O semantics via `MirrorContract`. Nodes declare inte
 Subclass for ~95% of custom value-bearing widgets:
 
 ```python
-from weave.default_widgets.composite_value import CompositeValueWidget
+from weave.widgets.composite_value import CompositeValueWidget
 from weave.panel.mirror_contracts import MirrorContract
 
 class TaggedInput(CompositeValueWidget):
@@ -475,7 +535,7 @@ Action widgets (buttons) use `ACTION` policy. Their "value" is a presentation la
 ### 13.1 Using SyncButton (Recommended)
 
 ```python
-from weave.default_widgets.sync_button import SyncButton
+from weave.widgets.sync_button import SyncButton
 
 self._btn = SyncButton(initial_text="Run")
 self._btn.clicked.connect(self.execute)
@@ -792,7 +852,8 @@ from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 
-# 1. Register custom type (do this in plugin init or module top-level)
+# 1. Register custom type (run at import time: a nodes/ module top-level or
+#    the suite __init__ — see §2.1 — never inside a node's __init__)
 PortRegistry.register(
     name="Quaternion",
     type_id=250,                    # explicit ID in custom range
@@ -842,7 +903,7 @@ class RotationNode(ThreadedNode):
 |---|---|---|
 | 1 | `ValueError: type_id 200 already registered` | Another type claimed the ID. Use auto-assignment (`type_id=None`) or check `_by_id` first. |
 | 2 | Custom type color clashes with built-in | Colors wrap mod 256 by design; duplicate usage is permitted. Use explicit `color_index` for distinctiveness. |
-| 3 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register in plugin init, not inside `__init__`. |
+| 3 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register at suite import time (nodes/ module top-level or suite `__init__`; see §2.1), not inside a node's `__init__`. |
 | 4 | Cast not working (e.g., `List` -> `MyType`) | Reverse cast missing from `_cast_registry`. Register explicitly: `_cast_registry[(source_id, target_id)] = fn`. |
 | 5 | Persistence file corrupted | `load_persistence()` handles this gracefully (logs + reset). Call `save_persistence()` atomically on clean shutdown. |
 | 6 | `can_connect_from()` returns False unexpectedly | Check `base_type_id` hierarchy. Child can connect to parent, not vice versa. |
@@ -978,7 +1039,7 @@ class NumpyMathNodeV6(ThreadedNode):
 | 16 | `remove_ports` throws | It is plural and takes a **list**: `self.remove_ports([name], is_output=False)`. |
 | 17 | `ValueError: type_id 200 already registered` | Another type claimed the ID. Use auto-assignment (`type_id=None`) or check `_by_id` first. |
 | 18 | Custom type color clashes with built-in | Colors wrap mod 256 by design; duplicate usage is permitted. Use explicit `color_index` for distinctiveness. |
-| 19 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register in plugin init, not inside `__init__`. |
+| 19 | `datatype="mytype"` not found in node | Type not registered before node class is imported. Register at suite import time (nodes/ module top-level or suite `__init__`; see §2.1), not inside a node's `__init__`. |
 | 20 | Cast not working (e.g., `List` -> `MyType`) | Reverse cast missing from `_cast_registry`. Register explicitly: `_cast_registry[(source_id, target_id)] = fn`. |
 
 ---

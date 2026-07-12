@@ -49,7 +49,55 @@ from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
 from weave.widgetcore import PortRole, TRANSIENT, PASSIVE, ACTION
+# Shared widgets come from the toolkit, e.g.:
+#   from weave.widgets.sync_button import SyncButton
+#   from weave.widgets.composite_value import CompositeValueWidget
 ```
+
+## §2.5 — Plugin Architecture (where the node lives)
+
+Registration is a pure import side effect — `@register_node` runs when the
+module is imported and populates `NODE_REGISTRY`. **There is no plugin base
+class.** What decides whether your node is ever found is *where the file lives*.
+(Full guide: `WRITING_A_PLUGIN.md`.)
+
+**R2.5.1 — Put the file in a discovered location.** A node module must be
+either a flat top-level module of a suite package **or** live under a `nodes/`
+subpackage. These are the only places discovery (`import_node_tree`) scans.
+
+**R2.5.2 — Suite layout.** Built-ins live in `weave/library/`, bundled opt-in
+suites in `weave/plugins/<suite>/`, third-party ones in your own package. All
+use the same shape:
+
+```
+my_suite/
+  __init__.py     # IMPORT_FAILURES = import_node_tree(__name__)
+  nodes/          # @register_node classes           — DISCOVERED
+    my_node.py
+  widgets/        # this suite's PRIVATE widgets      — NOT discovered
+  functions/      # Qt-free compute/algorithm helpers — NOT discovered
+```
+
+**R2.5.3 — Only `nodes/` is scanned.** `widgets/` and `functions/` load
+transitively via the node modules that import them (`from ..widgets.x import X`),
+so unused UI never loads. A `@register_node` class placed under `widgets/` or
+`functions/` **silently never registers** — the linter flags this as **WV902**.
+
+**R2.5.4 — Shared vs private widgets.** A widget used by 2+ suites belongs in
+the framework toolkit `weave.widgets` (import `from weave.widgets.<name>`). A
+widget used by only one suite lives in that suite's private `widgets/`.
+
+**R2.5.5 — Small suites stay flat.** One or two node modules can skip the
+subfolders (`my_suite/my_node.py`); reach for `nodes/ widgets/ functions/` once
+a suite grows past ~3 modules or gains a non-trivial private widget.
+
+**R2.5.6 — One-time setup at import.** Custom port-type registration and
+similar one-time setup run at the top of a `nodes/` module or in the suite
+`__init__` — never inside a node's `__init__`.
+
+**R2.5.7 — User extension = import a package.** There is no in-tree
+`custom_nodes`/`custom_widgets` folder. Author a normal package and
+`import` it at startup; that import registers its nodes.
 
 ## §3 — Initialization (`__init__`)
 
