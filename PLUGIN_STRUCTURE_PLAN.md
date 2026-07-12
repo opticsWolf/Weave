@@ -255,13 +255,15 @@ correctness).
   `library/file_permission/`, `library/sync_tool_button/` (each `nodes/` +
   `widgets/`) — the first real users of the recursive scanner. 79 nodes still
   register. `default_widgets/` now holds only `numpy_table` (→ P3).
-- **P3 — plugins.** Fold numpy and llm into self-contained
-  `plugins/numpy/` and `plugins/llm/` (nodes/widgets/functions); relocate
-  their widgets out of `default_widgets` (and retire the now-near-empty
-  `default_widgets`).
-- **P4 — retire `custom_*` and document external extension.** Remove the
-  empty/vestigial folders; add a short "writing a plugin" doc pointing at
-  the same convention.
+- **P3 — plugins (DONE).** Folded both suites into self-contained packages:
+  `plugins/numpy/{nodes,widgets}` (numpy_nodes/* → nodes/*, numpy_table →
+  widgets/) and `plugins/llm/nodes` (llm has no private widget — all its UI
+  is shared toolkit). Both wire `import_node_tree`. `default_widgets/` fully
+  retired. `functions/` layer deferred (optional; no pure logic split out
+  yet). 79 nodes still register.
+- **P4 — retire `custom_widgets` and document external extension.** Remove
+  the remaining vestigial folder; add a short "writing a plugin" doc pointing
+  at the same convention. (`custom_nodes` already deleted in P2.)
 
 Each phase is mechanical (moves + import rewrites + `__init__` wiring),
 verified by the import smoke test, the discovery test, the registry count,
