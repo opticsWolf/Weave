@@ -135,16 +135,33 @@ Placement rule for widgets: **imported by 2+ node modules → `weave/widgets/`
 classification below; the exact per-file map is produced and reviewed at
 execution time (§7).
 
-### Shared widget toolkit → `weave/widgets/`
-(imported across many features)
-- `default_widgets/separator_line.py`
-- `default_widgets/sync_button.py`, `sync_tool_button.py`
-- `default_widgets/composite_value.py`
-- `default_widgets/path_picker.py`
-- `default_widgets/code_syntax/`
-- `default_widgets/code_widget.py`
-- `default_widgets/markdown_widget.py`, `markdown_converter.py`
-- `custom_widgets/proxy_widgets/`  ← infra, not "custom"
+### Shared widget toolkit → `weave/widgets/`  (P1 — verified by importer count)
+Widgets imported by **2+ features** (evidence in parentheses):
+- `default_widgets/separator_line.py`  (5 library + ~20 numpy nodes)
+- `default_widgets/sync_button.py`     (5 library + 2 llm + path_picker)
+- `default_widgets/composite_value.py` (file_tree + 5 widgets; base class)
+- `default_widgets/path_picker.py`     (4 library + gguf_loader)
+- `default_widgets/markdown_converter.py` (markdown node + widget + chat_display)
+- `default_widgets/markdown_widget.py`    (markdown node + 2 llm nodes)
+
+Closed under its own deps: `path_picker → composite_value + sync_button`
+and `markdown_widget → composite_value + markdown_converter` are the only
+intra-set edges, all inside the set.
+
+**Correction to an earlier guess:** `code_widget.py` and `code_syntax/`
+have a *single* consumer (the `code` node) — they are **not** shared; they
+move with the code feature in P2. Likewise `sync_tool_button.py`
+(sync-tool-button test node) and `file_permission_list.py`
+(file-permission node) stay single-feature.
+
+### Zero-consumer modules → repo-root `zero_consumers/` (outside `weave`)
+Not imported anywhere in the shipped tree; parked as backup (likely
+not-yet-wired code), unreachable by import or discovery, for later review:
+- `default_widgets/file_search_engine.py`   (`FileSearchEngine`, 0 refs)
+- `default_widgets/llm_stream_viewer.py`     (`LLMCodeMarkdownViewer`, 0 refs)
+- `custom_widgets/markdown_code_widget.py`   (0 refs)
+- `custom_widgets/example_custom_widget.py`  (example, 0 refs)
+- `custom_widgets/proxy_widgets/`            (framework infra, 0 refs today)
 
 ### `default_nodes/` → `weave/library/`
 - Flat small nodes stay flat: `basic.py`, `paths.py`, `code.py`,

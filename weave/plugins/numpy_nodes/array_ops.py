@@ -23,7 +23,7 @@ from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
-from weave.default_widgets.separator_line import SeparatorLine
+from weave.widgets.separator_line import SeparatorLine
 
 _OPS = {
     # Structural Ops

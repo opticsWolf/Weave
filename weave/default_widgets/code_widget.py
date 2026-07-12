@@ -50,7 +50,7 @@ from weave.default_widgets.code_syntax.languages import (
 from weave.default_widgets.code_syntax.highlighter import (
     CodeSyntaxHighlighter,
 )
-from weave.default_widgets.composite_value import CompositeValueWidget
+from weave.widgets.composite_value import CompositeValueWidget
 from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
 

@@ -29,7 +29,7 @@ from weave.node.base import VerticalSizePolicy
 from weave.widgetcore import WidgetCore, PortRole
 from weave.registry import register_node
 from weave.logger import get_logger
-from weave.default_widgets.path_picker import PathPickerWidget
+from weave.widgets.path_picker import PathPickerWidget
 
 log = get_logger("PathInputNodes")
 

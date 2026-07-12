@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QSpinBox,
 )
-from weave.default_widgets.separator_line import SeparatorLine
+from weave.widgets.separator_line import SeparatorLine
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
 from weave.registry import register_node

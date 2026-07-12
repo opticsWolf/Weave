@@ -129,7 +129,7 @@ from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.logger import get_logger
-from weave.default_widgets.separator_line import SeparatorLine
+from weave.widgets.separator_line import SeparatorLine
 
 log = get_logger("NumpySignalGenerators")
 

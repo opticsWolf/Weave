@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QFormLayout
 from weave.logger import get_logger
 log = get_logger("MarkdownNodes")
 
-from weave.default_widgets.markdown_widget import MarkdownWidget
-from weave.default_widgets.markdown_converter import MarkDownConverter
+from weave.widgets.markdown_widget import MarkdownWidget
+from weave.widgets.markdown_converter import MarkDownConverter
 
 
 from weave.node.threaded import ThreadedNode

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QFileIconProvider, QHeaderView, QMenu
 )
 
-from weave.default_widgets.composite_value import CompositeValueWidget
+from weave.widgets.composite_value import CompositeValueWidget
 from weave.panel.mirror_contracts import MirrorContract
 
 class FilePermissionListWidget(CompositeValueWidget):

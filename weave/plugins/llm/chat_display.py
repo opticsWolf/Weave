@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QPushButton, QFormLayout
 from weave.logger import get_logger
 log = get_logger("ChatDisplayNode")
 
-from weave.default_widgets.markdown_widget import MarkdownWidget
+from weave.widgets.markdown_widget import MarkdownWidget
 
 from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
@@ -40,7 +40,7 @@ class ChatDisplayNode(ThreadedNode):
         super().__init__(title=title, **kwargs)
 
         # Initialize converter for off-thread processing (R9.3 compliance)
-        from weave.default_widgets.markdown_converter import MarkDownConverter
+        from weave.widgets.markdown_converter import MarkDownConverter
         self._converter = MarkDownConverter(safe_mode=True, hard_breaks=True)
 
         # Internal state for the continuous log

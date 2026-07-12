@@ -29,7 +29,7 @@ from weave.node.base import ActiveNode, VerticalSizePolicy
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
-from weave.default_widgets.separator_line import SeparatorLine
+from weave.widgets.separator_line import SeparatorLine
 from weave.logger import get_logger
 
 log = get_logger("DynamicMultiOutput")

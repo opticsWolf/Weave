@@ -26,9 +26,9 @@ from weave.registry import register_node
 from weave.node import VerticalSizePolicy
 from weave.logger import get_logger
 
-from weave.default_widgets.sync_button import SyncButton
+from weave.widgets.sync_button import SyncButton
 
-from weave.default_widgets.markdown_widget import MarkdownWidget
+from weave.widgets.markdown_widget import MarkdownWidget
 
 log = get_logger("GGUFChat")
 

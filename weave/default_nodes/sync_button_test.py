@@ -20,7 +20,7 @@ from weave.widgetcore.binding_policy import PASSIVE
 from weave.panel.mirror_contracts import MirrorContract
 
 # Assuming SyncButton is in the local weave.widgets path
-from weave.default_widgets.sync_button import SyncButton
+from weave.widgets.sync_button import SyncButton
 
 
 class SectionHeader(QLabel):

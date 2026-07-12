@@ -25,8 +25,8 @@ from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QLineEdit, QWidget,
 )
 
-from weave.default_widgets.composite_value import CompositeValueWidget
-from weave.default_widgets.sync_button import SyncButton
+from weave.widgets.composite_value import CompositeValueWidget
+from weave.widgets.sync_button import SyncButton
 from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
 

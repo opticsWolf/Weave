@@ -20,9 +20,9 @@ from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
 
 # Widgets and Contracts
-from weave.default_widgets.composite_value import CompositeValueWidget
+from weave.widgets.composite_value import CompositeValueWidget
 from weave.panel.mirror_contracts import MirrorContract
-from weave.default_widgets.path_picker import PathPickerWidget
+from weave.widgets.path_picker import PathPickerWidget
 
 # Menu Registration Imports
 from weave.widgetcore import menus as widget_menus

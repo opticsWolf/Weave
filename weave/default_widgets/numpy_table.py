@@ -18,7 +18,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex, QObject
 from PySide6.QtWidgets import QTableView, QVBoxLayout, QWidget, QHeaderView
 
-from weave.default_widgets.composite_value import CompositeValueWidget
+from weave.widgets.composite_value import CompositeValueWidget
 from weave.panel import MirrorContract
 
 

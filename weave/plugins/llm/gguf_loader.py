@@ -27,8 +27,8 @@ from weave.logger import get_logger
 from weave.node import VerticalSizePolicy
 from weave.panel.mirror_contracts import MirrorContract
 
-from weave.default_widgets.sync_button import SyncButton
-from weave.default_widgets.path_picker import PathPickerWidget
+from weave.widgets.sync_button import SyncButton
+from weave.widgets.path_picker import PathPickerWidget
 
 log = get_logger("GGUFLNode")
 

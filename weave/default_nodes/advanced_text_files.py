@@ -19,8 +19,8 @@ from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import ACTION
 from weave.logger import get_logger
-from weave.default_widgets.path_picker import PathPickerWidget
-from weave.default_widgets.sync_button import SyncButton
+from weave.widgets.path_picker import PathPickerWidget
+from weave.widgets.sync_button import SyncButton
 
 log = get_logger("AdvancedTextLoader")
 
