@@ -45,7 +45,7 @@ def import_submodules(package_name: str) -> Dict[str, BaseException]:
     """Import every direct submodule of *package_name*.
 
     Subpackages are skipped (import them explicitly if you want their
-    nodes registered — e.g. ``import weave.plugins.numpy_nodes``).  For a
+    nodes registered — e.g. ``import weave.plugins.numpy``).  For a
     package that fans out into ``<feature>/nodes/`` subpackages use
     :func:`import_node_tree` instead.
 

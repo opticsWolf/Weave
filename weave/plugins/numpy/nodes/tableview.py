@@ -24,7 +24,7 @@ from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import TRANSIENT
 
 # Import the separated custom widget
-from weave.default_widgets.numpy_table import NumpyTableWidget
+from weave.plugins.numpy.widgets.numpy_table import NumpyTableWidget
 
 
 @register_node

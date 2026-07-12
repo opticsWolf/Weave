@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 Optional node suites.  Nothing here is imported automatically —
 an application opts in per suite:
 
-    import weave.plugins.numpy_nodes   # numpy analysis nodes
+    import weave.plugins.numpy   # numpy analysis nodes
     import weave.plugins.llm           # GGUF loader/chat (needs llama_cpp)
 
 Importing a suite registers its nodes with the global ``NODE_REGISTRY``

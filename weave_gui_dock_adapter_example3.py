@@ -121,6 +121,6 @@ if __name__ == "__main__":
     import weave.library  # noqa: F401 — register built-in nodes
     # User nodes: author a package and import it here (the old in-tree
     # weave.custom_nodes folder was retired — see PLUGIN_STRUCTURE_PLAN.md).
-    import weave.plugins.numpy_nodes   # noqa: F401 — optional: numpy suite
+    import weave.plugins.numpy   # noqa: F401 — optional: numpy suite
     import weave.plugins.llm           # noqa: F401 — optional: GGUF/LLM suite
     main()
