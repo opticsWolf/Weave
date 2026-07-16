@@ -167,6 +167,30 @@ Every interactive widget must be registered with `WidgetCore` to participate in 
         self._widget_core.register_widget("val", self._val_spin, default=1.0)
 ```
 
+**R5.3** — **View-like widgets need an `InteractionPolicy`.** Standard widgets
+(spinbox/text/slider/combo/button/item-view) already have one. Register a
+policy only for a widget that drives its *own* mouse gestures — a
+`pyqtgraph.PlotWidget`, `QGraphicsView`, pan/zoom surface — otherwise its
+ignored press bubbles up and drags the node instead of panning. Register the
+gesture-owning class (the ancestor walk finds it from the leaf):
+
+```
+from weave.widgetcore.interaction_contracts import (
+    ContractRegistry, WidgetInteractionContract, InteractionPolicy)
+
+class MyViewContract(WidgetInteractionContract):
+    def __init__(self):
+        super().__init__(InteractionPolicy(
+            native_buttons={Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton},
+            suppresses_node_drag=True))     # keep RMB OUT -> weave's widget menu
+
+ContractRegistry.register(MyCustomView, MyViewContract())
+```
+
+Do **not** claim `RightButton` (it routes to your custom widget context menu);
+for pyqtgraph also call `plot.getPlotItem().setMenuEnabled(False)`. Full
+detail: guidelines §12.3.
+
 ## §6 — Declarative UI Visibility (NEW IN V6)
 
 V6 introduces a strictly declarative approach to dynamic UI layouts. You must never override `on_ui_change` to call `.setVisible()`.

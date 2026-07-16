@@ -19,6 +19,7 @@
 10. [State, Eval Fence & Undo](#10--state-eval-fence--undo)
 11. [Serialization & Lifecycle](#11--serialization--lifecycle)
 12. [Custom Widgets & MirrorContracts](#12--custom-widgets--mirrorcontracts)
+    - [12.3 Interaction Policies — Native Mouse for View-Like Widgets](#123-interaction-policies--native-mouse-for-view-like-widgets)
 13. [Action Widgets & Buttons](#13--action-widgets--buttons)
 14. [Decorative & Structural Widgets](#14--decorative--structural-widgets)
 15. [Dynamic Structure & Port Management](#15--dynamic-structure--port-management)
@@ -525,6 +526,78 @@ class TaggedInput(CompositeValueWidget):
 - Forgetting to connect inner signals to `_notify_value_changed` -> mirror appears dead.
 - Overriding `set_value` instead of `_write` -> breaks dedup and signal blocking.
 - Declaring `__mirror__` module-level instead of inside the class -> resolver never finds it.
+
+### 12.3 Interaction Policies — Native Mouse for View-Like Widgets
+
+Most embedded widgets need nothing here — spinboxes, text edits, sliders,
+combos, buttons, and item views already have interaction contracts, so
+clicking/typing/dragging them "just works" while the surrounding canvas keeps
+node-drag, rubber-band, and shortcuts.
+
+You must register an **`InteractionPolicy`** only when your widget is itself a
+*view / scroll-area* that drives its own mouse gestures — e.g. a
+`pyqtgraph.PlotWidget`, a `QGraphicsView`, a map/canvas widget, a custom
+zoom/pan surface. Such widgets typically **leave the mouse press `ignore()`d**
+(they pan from *move* events). Inside a node that ignored press bubbles up to
+the movable `Node`, which grabs the mouse and drags the node instead of
+letting your widget pan. The interaction contract is what tells weave "this
+button is mine".
+
+**How resolution works.** On a press, the canvas walks from the leaf widget
+under the cursor up to the proxy root and takes the first type with a
+registered policy (`PolicyRegistry.resolve_policy_at`). The leaf is usually
+*not* your widget — a `PlotWidget`'s leaf is its scroll-area viewport (a plain
+`QWidget`) — so register the policy against the **class that owns the
+gesture**, and the ancestor walk finds it.
+
+**Register once, at import** (module level, next to your widget):
+
+```python
+from PySide6.QtCore import Qt
+from weave.widgetcore.interaction_contracts import (
+    ContractRegistry, WidgetInteractionContract, InteractionPolicy,
+)
+
+class MyViewContract(WidgetInteractionContract):
+    def __init__(self):
+        super().__init__(InteractionPolicy(
+            # Buttons the widget owns natively. Anything listed here is claimed
+            # by the proxy when the widget ignores the press, so Qt forwards the
+            # following moves into the widget (pan/drag/select).
+            native_buttons={Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton},
+            captures_keyboard=False,     # True only if the widget needs arrow/typing keys
+            needs_focus=False,           # True to grab scene focus on click
+            suppresses_node_drag=True,   # lock node mobility during the gesture
+        ))
+
+ContractRegistry.register(MyCustomView, MyViewContract())
+```
+
+`ContractRegistry` matches by MRO, so registering a base class (e.g.
+`pyqtgraph.PlotWidget`) covers subclasses. A node-local override is also
+available via the `interaction_policy=` argument to
+`WidgetCore.register_widget`.
+
+**The right-mouse-button rule (important).** Do **not** put
+`Qt.MouseButton.RightButton` in `native_buttons` unless you truly want the
+widget to own right-click. Weave routes RMB to its scene-level widget
+context-menu pipeline (`Canvas.contextMenuEvent` → `get_binding_at` →
+`build_widget_menu`), which is how your custom per-widget menus (registered
+via `weave.widgetcore.menus.register`) appear. Claiming RMB as native
+suppresses that. For a plotting widget, also disable the library's own menu
+(`plot.getPlotItem().setMenuEnabled(False)`) so the ignored context event
+reaches weave. This is exactly how `PyQtPlotNode` is set up: LMB/MMB pan
+natively, RMB → weave menu.
+
+**Pitfalls:**
+- Registering the policy against the leaf/viewport class instead of the
+  gesture-owning widget class -> the ancestor walk still finds nothing.
+- `suppresses_node_drag=False` on a view widget -> the node can drift while
+  you pan (should almost always be `True`).
+- Putting RMB in `native_buttons` -> your custom widget context menu (and the
+  generic copy/paste-value menu) stops appearing over the widget.
+- Forgetting `setMenuEnabled(False)` on pyqtgraph -> pg's own menu shows
+  instead of weave's.
 
 ---
 

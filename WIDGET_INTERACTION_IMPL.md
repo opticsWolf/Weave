@@ -23,7 +23,11 @@ Interpreter: `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
 | 3 | F2 proxy press-claiming | §2 F2 | ✅ done |
 | 4 | F3 contract corrections | §2 F3 | ✅ done |
 | 5 | F4 default-state hardening | §2 F4 | ✅ done |
-| 6 | F5 docs | §2 F5 | in progress |
+| 6 | F5 docs | §2 F5 | ✅ done |
+
+**All six commits landed.** The reported bug is fixed: LMB/MMB-drag pans the
+embedded plot natively; node drag, ports, resize, rubber-band, shortcuts,
+custom widget context menus, and undo are all preserved (test-covered).
 
 ---
 
@@ -189,3 +193,54 @@ first, so there's no stale-state bleed within a press.
 - Full suite **8 passed / 0 failed / 0 skipped**.
 - Regression battery green: `trace_following`, `dataflow`, `scheduler`,
   `bulk_restore`, `undo_fence`, `engine_graph`, `headless`. ruff clean.
+
+---
+
+## Commit 6 — F5 docs
+
+**Plan:** node/widget-author guideline section on interaction policies — what
+they are, when a custom widget needs one, how to register, the RMB rule.
+
+**What landed:**
+
+- `Weave_Custom_Node_Implementation_Guidelines - v6.md` §12.3 "Interaction
+  Policies — Native Mouse for View-Like Widgets" (+ ToC entry): resolution
+  via the ancestor walk, the register-at-import recipe, the RMB-ownership
+  rule (keep RMB out → weave's widget menu; disable pg's own menu), and
+  pitfalls. `PyQtPlotNode` cited as the worked example.
+- `Weave Custom Node Rules Short (Contract-First Edition V6).md` R5.3: the
+  short-form rule with the minimal snippet and a pointer to §12.3.
+
+Docs only — no code/test change. Full suite still 8/8.
+
+---
+
+## Test coverage summary (final)
+
+`tests/test_widget_interaction.py` (12th suite) — all green, skips cleanly
+without pyqtgraph:
+
+| test | asserts |
+|---|---|
+| A1 | plot LMB-drag pans the view, node stays put, grab + mobility restored |
+| A2 | ancestor-walk policy resolution (plot viewport / spinbox QLineEdit / label / plain) |
+| A3 | proxy keeps the grab on a plot press; header press falls through to node |
+| B4 | header drag moves the node + exactly one MoveNodesCommand |
+| B7 | zig-zag plot drag pans but never fires the shake-disconnect gesture |
+| C10 | custom widget-menu builder dispatch (`register`→`build_for`) intact |
+| C11 | RMB over plot → weave menu (proxy doesn't claim RMB; create_menu runs) |
+| D13 | plot pan pushes zero undo commands; later header drag pushes exactly one |
+
+**Not covered by synthetic events (manual GUI checklist — plan §3E):** real
+axis-drag on pg axis items, wheel-zoom feel, combo popup z-order over a plot
+node, dock-panel mirror of a plot, minimap lens, `QTextBrowser` text-selection
+drag. These need a human at the app; recommend a pass before merge.
+
+## How to run
+
+```
+QT_QPA_PLATFORM=offscreen <devpython> tests/test_widget_interaction.py
+```
+
+Branch `fix/widget-native-interaction`; commits `0470fe9`(1) `4d773f4`(F1)
+`6459b16`(F2) `ce9ed27`(F3) `9e337ff`(F4) + F5.
