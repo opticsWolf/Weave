@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, ClassVar
 
 from PySide6.QtGui import QColor
-from PySide6.QtCore import Property, Signal
+from PySide6.QtCore import Property, Signal, Qt, QTimer
 from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 
@@ -101,6 +101,15 @@ class ThemeAwarePlotWidget(pg.PlotWidget):
     """Theme-aware ``pyqtgraph.PlotWidget`` with Weave contract support."""
 
     value_changed = Signal(object)
+    #: Emitted (with a global ``QPoint``) on a right-button *click* — not a
+    #: right-button drag (which zooms). The node connects this to raise the
+    #: weave widget context menu.
+    context_menu_requested = Signal(object)
+
+    #: Tells weave's scene-level contextMenuEvent to skip this widget: the plot
+    #: raises its own menu from sigMouseClicked so RMB-drag zooming never fires
+    #: a menu (see PlotWidgetContract and node guidelines §12.3).
+    handles_own_context_menu = True
 
     __mirror__ = MirrorContract(
         clone=lambda src, _b: ThemeAwarePlotWidget(),
@@ -128,11 +137,37 @@ class ThemeAwarePlotWidget(pg.PlotWidget):
 
         # Default UI tweaks
         self.showGrid(x=True, y=True, alpha=0.3)
+        # Disable pyqtgraph's own right-click menu; weave raises the widget
+        # menu instead, from an RMB *click* only (see _on_scene_clicked).
         self.getPlotItem().setMenuEnabled(False)
         self.enableAutoRange()
 
+        # pyqtgraph distinguishes an RMB click from an RMB drag (zoom) itself
+        # and emits sigMouseClicked only for the click. Route that to the
+        # weave context menu so a drag zooms with no menu, a click shows it.
+        scene = self.scene()
+        if scene is not None:
+            scene.sigMouseClicked.connect(self._on_scene_clicked)
+
         self._apply_theme()
         StyleManager.instance().register(self, PLOTSTYLE)
+
+    def _on_scene_clicked(self, ev) -> None:
+        """Raise the weave widget menu on a right-button click.
+
+        pyqtgraph only emits ``sigMouseClicked`` for a genuine click, never for
+        a dragged button — so an RMB drag (which scales/zooms the view) never
+        reaches here.  The menu request is deferred to the next event-loop turn
+        so it opens after pyqtgraph finishes processing the release rather than
+        re-entering from inside the event.
+        """
+        try:
+            if ev.button() != Qt.MouseButton.RightButton:
+                return
+            global_pos = ev.screenPos().toPoint()
+        except Exception:
+            return
+        QTimer.singleShot(0, lambda: self.context_menu_requested.emit(global_pos))
 
     def get_value(self) -> Any:
         return self._current_data
@@ -267,6 +302,7 @@ class PyQtPlotNode(ThreadedNode):
         self._plot_widget = ThemeAwarePlotWidget()
         # FIX 2: Set explicit minimum size to prevent 0x0 collapse in proxy
         self._plot_widget.setMinimumSize(280, 240)
+        self._plot_widget.context_menu_requested.connect(self._show_widget_context_menu)
         layout.addWidget(self._plot_widget)
 
         self._widget_core.register_widget(
@@ -328,6 +364,27 @@ class PyQtPlotNode(ThreadedNode):
         data = self._get_cached_value("plot_data")
         if data is not None:
             self._widget_core.push_display("plot_data", data)
+
+    def _show_widget_context_menu(self, global_pos) -> None:
+        """Raise the same weave widget menu the scene path would build.
+
+        Driven by the plot widget's right-*click* signal (RMB drag zooms and
+        never gets here).  Reuses ``build_for`` so any custom menu the user
+        registered for the plot widget type — or the default copy/paste-value
+        menu — appears, identical to a normal weave widget menu.
+        """
+        canvas = self.scene()
+        if canvas is None:
+            return
+        try:
+            from weave.widgetcore.menus import build_for
+            binding = self._widget_core.get_binding("plot_data")
+            menu = build_for(self._plot_widget, binding, canvas)
+        except Exception as e:
+            log.warning(f"Failed to build plot context menu: {e}")
+            return
+        if menu is not None:
+            menu.exec(global_pos)
 
     def cleanup(self) -> None:
         self.cancel_compute()

@@ -263,41 +263,53 @@ def test_C10_custom_widget_menu_dispatch_intact():
         "custom widget-menu builder was not dispatched"
 
 
-def test_C11_rmb_over_plot_uses_weave_menu():
-    """RMB over the plot routes to weave's scene menu, not pg's; the proxy
-    does not claim RMB (so it stays available to the context-menu pipeline)."""
+def test_C11_rmb_click_shows_menu_drag_zooms():
+    """RMB drag zooms the plot with no menu; RMB click requests exactly one
+    weave menu; weave's scene menu is suppressed for the plot."""
     _require_pyqtgraph()
-    from PySide6.QtCore import QEvent
-    from PySide6.QtWidgets import QGraphicsSceneContextMenuEvent
-
     from interaction_harness import press, release
 
     canvas, view, node = _plot_scene()
+    # The node's real handler opens a modal menu (blocks headless); observe the
+    # request signal instead.
+    try:
+        node._plot_widget.context_menu_requested.disconnect(
+            node._show_widget_context_menu)
+    except (RuntimeError, TypeError):
+        pass
+    reqs = []
+    node._plot_widget.context_menu_requested.connect(lambda gp: reqs.append(gp))
+
     center = widget_center_scenepos(node)
 
-    # 1. RMB is NOT a native button of the plot contract → proxy doesn't claim
-    #    the press (it stays available to weave's menu pipeline).
-    proxy = node._widget_core.get_proxy()
+    # 1. RMB drag → pyqtgraph zoom, and NO menu request (pg emits no click).
+    vr0 = viewrange(node)
+    drag(canvas, center, center + QPointF(60, 40), steps=8,
+         button=Qt.MouseButton.RightButton)
+    pump(20)
+    assert viewrange(node) != vr0, "RMB drag did not zoom the plot"
+    assert len(reqs) == 0, "RMB drag (zoom) wrongly requested a context menu"
+
+    # 2. RMB click → exactly one menu request, no zoom.
+    reqs.clear()
+    vr1 = viewrange(node)
     press(canvas, center, button=Qt.MouseButton.RightButton)
-    pump(10)
-    assert grabber(canvas) is not proxy, "proxy must not claim the RMB press"
+    pump(5)
     release(canvas, center, center, button=Qt.MouseButton.RightButton)
-    pump(10)
+    pump(40)
+    assert viewrange(node) == vr1, "RMB click should not zoom"
+    assert len(reqs) == 1, f"RMB click should request one menu, got {len(reqs)}"
 
-    # 2. weave can resolve the plot's widget binding for its menu, and the
-    #    scene context-menu handler invokes create_menu at that position.
-    binding = node._widget_core.get_binding_at(center)
-    assert binding is not None and binding.widget is node._plot_widget, \
-        "weave could not resolve the plot's binding for its context menu"
+    # 3. weave's scene-level menu is suppressed for the plot (it shows its own).
+    m = canvas._context_menu_provider.create_menu(
+        center, node._widget_core.get_proxy())
+    assert m is None, "weave scene menu must be suppressed for the plot"
 
-    calls = []
-    canvas._context_menu_provider.create_menu = \
-        lambda sp, item: calls.append((sp, item)) or None
-    ev = QGraphicsSceneContextMenuEvent(QEvent.Type.GraphicsSceneContextMenu)
-    ev.setScenePos(center)
-    ev.setReason(QGraphicsSceneContextMenuEvent.Reason.Mouse)
-    canvas.contextMenuEvent(ev)
-    assert len(calls) == 1, "weave scene context-menu handler was not invoked over the plot"
+    # 4. the menu the widget would raise is a real weave widget menu.
+    from weave.widgetcore.menus import build_for
+    binding = node._widget_core.get_binding("plot_data")
+    built = build_for(node._plot_widget, binding, canvas)
+    assert built is not None, "the plot's own weave widget menu built empty"
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -337,7 +349,7 @@ _TESTS = [
     test_B4_node_drag_still_works,
     test_B7_no_shake_during_plot_drag,
     test_C10_custom_widget_menu_dispatch_intact,
-    test_C11_rmb_over_plot_uses_weave_menu,
+    test_C11_rmb_click_shows_menu_drag_zooms,
     test_D13_no_undo_pollution_from_plot_drag,
 ]
 

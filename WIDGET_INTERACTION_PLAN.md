@@ -302,15 +302,15 @@ commit; no behavior change outside the audited paths.
 
 ## 5. Open decisions (your call before commit 4)
 
-1. **RMB over plots — DECIDED: weave menu wins.** RMB is dropped from the
-   plot's `native_buttons` (F3), so right-click over the plot canvas routes
-   through weave's scene-level context-menu pipeline (`canvas/core.py:271` →
-   `canvas/menu.py:108` → `get_binding_at` → `build_widget_menu`) exactly as
-   for every other widget. pg's native RMB-zoom-drag is given up
-   deliberately; wheel zoom + LMB pan remain the plot's direct-manipulation
-   gestures. pg's own context menu stays disabled (`setMenuEnabled(False)`)
-   so its ignored `QContextMenuEvent` propagates to the scene handler.
-   Revisit only if the pg RMB-zoom is actually missed in use.
+1. **RMB over plots — DECIDED, then REFINED (see F6 below).** Original F3
+   call: drop RMB from `native_buttons` so right-click routes to weave's
+   scene menu (pg RMB-zoom given up). **Superseded by user request:** keep
+   pg's RMB-*drag* zoom AND the weave menu on RMB-*click*. F6 re-adds RMB as
+   native and disambiguates drag-from-click via pyqtgraph's own
+   `sigMouseClicked` (fires on click, never on drag); the plot raises the
+   weave menu itself and sets `handles_own_context_menu` so the scene-level
+   path skips it. pg's own menu stays disabled. Net: LMB/MMB pan, wheel +
+   RMB-drag zoom, RMB-click → weave menu, no menu during a zoom.
 2. **Modifier escape hatch — DECIDED: deferred (skip `Shift+LMB` for
    commit 4 and V1).** With LMB owned by the plot, moving the node happens
    via the header/margins. Rationale: the risk of introducing state-machine

@@ -578,16 +578,29 @@ ContractRegistry.register(MyCustomView, MyViewContract())
 available via the `interaction_policy=` argument to
 `WidgetCore.register_widget`.
 
-**The right-mouse-button rule (important).** Do **not** put
-`Qt.MouseButton.RightButton` in `native_buttons` unless you truly want the
-widget to own right-click. Weave routes RMB to its scene-level widget
-context-menu pipeline (`Canvas.contextMenuEvent` → `get_binding_at` →
-`build_widget_menu`), which is how your custom per-widget menus (registered
-via `weave.widgetcore.menus.register`) appear. Claiming RMB as native
-suppresses that. For a plotting widget, also disable the library's own menu
-(`plot.getPlotItem().setMenuEnabled(False)`) so the ignored context event
-reaches weave. This is exactly how `PyQtPlotNode` is set up: LMB/MMB pan
-natively, RMB → weave menu.
+**The right-mouse-button rule (important).** RMB is special because weave
+routes it to its scene-level widget context-menu pipeline
+(`Canvas.contextMenuEvent` → `get_binding_at` → `build_widget_menu`), which is
+how your custom per-widget menus (registered via
+`weave.widgetcore.menus.register`) appear. There are two patterns:
+
+- **Simple (menu only):** leave RMB **out** of `native_buttons`. A right-click
+  shows the weave menu; the widget never sees RMB gestures. Correct for most
+  widgets.
+- **Gesture + menu (advanced):** a widget that needs an RMB *drag* gesture
+  (e.g. pyqtgraph's right-drag zoom) **and** the weave menu on an RMB *click*.
+  Put `RightButton` in `native_buttons` (so the drag reaches the widget), then:
+  1. disable the library's own menu (`plot.getPlotItem().setMenuEnabled(False)`);
+  2. raise the weave menu yourself from a signal the library fires **only on a
+     click, not a drag** — pyqtgraph emits `plot.scene().sigMouseClicked` for
+     exactly that. Build the menu with the same `build_for(widget, binding,
+     canvas)` weave uses, so custom menus still work;
+  3. set `handles_own_context_menu = True` on the widget class, so weave's
+     scene-level `contextMenuEvent` skips it (otherwise the OS context-menu
+     event fires a *second* menu — and would fire it on a zoom drag too).
+
+  `PyQtPlotNode` / `ThemeAwarePlotWidget` implement this: LMB pan, MMB pan,
+  wheel + RMB-drag zoom, RMB-click → weave menu, no menu during a zoom.
 
 **Pitfalls:**
 - Registering the policy against the leaf/viewport class instead of the

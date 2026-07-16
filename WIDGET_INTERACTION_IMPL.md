@@ -274,6 +274,56 @@ override with a `CanvasMinimap.paintEvent` that renders the pipeline directly �
 Committed separately (it fixes a pre-existing P3.3a issue, not part of the
 widget-interaction fix proper).
 
+## Follow-up — F6: full pyqtgraph interaction + RMB-click menu
+
+**User request:** "make the majority of interactions work for the pyqt graph
+in the node … keep my right click menu, but be able to [right] mouse button
+press for zooming action without a menu call firing off." I.e. re-enable
+pyqtgraph's **right-drag zoom** while keeping the weave menu on a right-*click*,
+with no menu during the zoom. This refines Open Decision #1 (was: "weave menu
+wins, drop RMB").
+
+**Studied pyqtgraph source (as asked):**
+- `ViewBox.mouseDragEvent` — LMB/MMB drag = pan, **RMB drag = scale/zoom**.
+- `ViewBox.mouseClickEvent` — RMB click raises the pg menu **only if
+  `menuEnabled()`**; disabled → does nothing.
+- `GraphicsScene` does its own click/drag disambiguation (`moveDistance=5px`)
+  and emits `sigMouseClicked` **only for a click, never a dragged button**, via
+  `sendClickEvent`. This is the deterministic seam.
+
+**Verified through the proxy** (probe): RMB drag → `viewRange` changes,
+`sigMouseClicked` silent; RMB click → `sigMouseClicked` fires once with
+RightButton, no zoom. LMB drag still pans without moving the node.
+
+**Implementation:**
+- `PlotWidgetContract.native_buttons` → `{L, M, R}` (RMB re-added) so the proxy
+  forwards RMB to pg → RMB-drag zoom works. `suppresses_node_drag=True`.
+- `ThemeAwarePlotWidget`: keeps `setMenuEnabled(False)`; connects
+  `scene().sigMouseClicked` → on an RMB *click*, defers (`QTimer.singleShot(0)`,
+  avoids re-entrancy) and emits `context_menu_requested(global_pos)`. Declares
+  `handles_own_context_menu = True`.
+- `PyQtPlotNode._show_widget_context_menu` builds the menu with the same
+  `build_for(widget, binding, canvas)` weave uses (custom menus intact) and
+  `exec`s it at the click position.
+- `canvas/menu.py create_menu`: returns `None` when the resolved widget has
+  `handles_own_context_menu` → weave's scene-level menu is suppressed for the
+  plot (so the OS context-menu event can't fire a second menu, nor any menu on
+  a zoom drag).
+
+**Net behavior:** LMB pan · MMB pan · wheel zoom · **RMB-drag zoom** ·
+**RMB-click → weave menu** · no menu during a zoom · pg's own menu gone · node
+drag/ports/resize/other widgets unaffected.
+
+**Tests:** `test_C11` rewritten — RMB drag zooms with **0** menu requests; RMB
+click → **exactly 1** request; `create_menu` over the plot returns `None`
+(suppressed); `build_for` yields a real menu. Full suite **8/8**;
+trace_following / dataflow / scheduler green; ruff clean. Docs: guidelines
+§12.3 rewritten with the two RMB patterns (simple vs gesture+menu), short-rules
+R5.3 updated.
+
+**Test note:** the node's real handler opens a modal `menu.exec` that blocks
+headless — tests disconnect it and observe `context_menu_requested` instead.
+
 ## How to run
 
 ```

@@ -131,22 +131,34 @@ class PlotWidgetContract(WidgetInteractionContract):
     """
     Contract for pyqtgraph's PlotWidget.
 
-    Claims LMB + MMB as native so the plot pans/interacts directly, and
-    suppresses canvas node dragging while a plot gesture is active (so a drag
-    that starts on the plot can't also move the node).
+    Claims **all three** buttons as native so every pyqtgraph mouse gesture
+    works directly inside the node: LMB drag pans, RMB drag scales/zooms, MMB
+    drags, wheel zooms.  Node dragging is suppressed while a plot gesture is
+    active (a drag that starts on the plot can't also move the node).
 
-    RMB is deliberately **not** claimed: right-click routes to weave's
-    scene-level widget context-menu pipeline
-    (``Canvas.contextMenuEvent`` → ``get_binding_at`` → ``build_widget_menu``)
-    so custom widget menus keep working over plots.  pg's own context menu is
-    disabled on the widget (``setMenuEnabled(False)``); pg's RMB drag-zoom is
-    given up in exchange (wheel zoom + LMB/MMB pan remain).
+    RMB is intentionally native so pyqtgraph's **right-drag zoom** works — but
+    the *right-click menu* is handled specially so the user's custom widget
+    menu still appears:
+
+    * pyqtgraph's own menu stays disabled (``setMenuEnabled(False)`` on the
+      widget), so a plain RMB click does nothing inside pyqtgraph.
+    * pyqtgraph distinguishes an RMB *click* from an RMB *drag* itself and
+      emits ``scene().sigMouseClicked`` only for the click.  The plot widget
+      listens for that and raises weave's widget menu — so a **drag zooms with
+      no menu**, a **click shows the menu**.
+    * The widget sets ``handles_own_context_menu = True`` so weave's
+      scene-level ``contextMenuEvent`` skips it (otherwise the OS-generated
+      context-menu event would fire a second menu, including on a zoom drag).
+
+    See :class:`weave.library.pyqt_theme_plot.ThemeAwarePlotWidget` and node
+    guidelines §12.3 for the pattern.
     """
     def __init__(self):
         super().__init__(InteractionPolicy(
             native_buttons={
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.MiddleButton,
+                Qt.MouseButton.RightButton,
             },
             captures_keyboard=False,
             needs_focus=False,

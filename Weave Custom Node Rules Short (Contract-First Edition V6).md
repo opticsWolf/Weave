@@ -187,9 +187,13 @@ class MyViewContract(WidgetInteractionContract):
 ContractRegistry.register(MyCustomView, MyViewContract())
 ```
 
-Do **not** claim `RightButton` (it routes to your custom widget context menu);
-for pyqtgraph also call `plot.getPlotItem().setMenuEnabled(False)`. Full
-detail: guidelines §12.3.
+By default leave `RightButton` **out** (it routes to your custom widget context
+menu). If the widget needs an RMB *drag* gesture (e.g. pyqtgraph right-drag
+zoom), claim RMB too, disable the library menu
+(`plot.getPlotItem().setMenuEnabled(False)`), raise the weave menu yourself from
+a click-only signal (`plot.scene().sigMouseClicked`), and set
+`handles_own_context_menu = True` on the widget so weave's scene menu skips it.
+Full detail: guidelines §12.3.
 
 ## §6 — Declarative UI Visibility (NEW IN V6)
 

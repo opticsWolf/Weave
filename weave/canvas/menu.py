@@ -108,6 +108,14 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             if core is not None and hasattr(core, "get_binding_at"):
                 binding = core.get_binding_at(scene_pos)
                 if binding is not None:
+                    # Some view-like widgets raise their own context menu from
+                    # a native gesture signal (e.g. a pyqtgraph plot shows the
+                    # widget menu from scene().sigMouseClicked so RMB-drag
+                    # zooming doesn't fire a menu). They opt out of the
+                    # scene-level path so the OS context-menu event doesn't
+                    # produce a second menu.
+                    if getattr(binding.widget, "handles_own_context_menu", False):
+                        return None
                     return build_widget_menu(binding.widget, binding, self._canvas)
 
         # 2. Get the view for proper menu parenting
