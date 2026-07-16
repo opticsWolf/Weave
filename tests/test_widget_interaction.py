@@ -138,12 +138,35 @@ def test_A2_policy_resolution_ancestor_walk():
 
 
 def test_A3_proxy_press_claiming():
-    """F2: proxy keeps the grab when the embedded widget ignores a claimed press.
-
-    Filled in with commit 3 (F2).
-    """
+    """F2: proxy keeps the grab when the embedded widget ignores a claimed press."""
     _require_pyqtgraph()
-    raise _Skip("pending F2 (commit 3)")
+    from interaction_harness import press, release
+
+    canvas, view, node = _plot_scene()
+    proxy = node._widget_core.get_proxy()
+
+    # Press on the plot background: the embedded pg widget ignores it, but the
+    # PlotWidget contract claims LMB, so the proxy keeps the grab — the Node
+    # never becomes the grabber (Defect B blocked).
+    center = widget_center_scenepos(node)
+    press(canvas, center)
+    pump(10)
+    g = grabber(canvas)
+    assert g is proxy, f"proxy did not keep the grab (grabber={type(g).__name__ if g else None})"
+    assert g is not node, "the node must not be the grabber during a plot press"
+    release(canvas, center, center)
+    pump(10)
+    assert grabber(canvas) is None, "grab leaked after release"
+
+    # Press on the node header (outside the proxy) falls through normally —
+    # the node (a movable item) becomes the grabber.
+    header_pos = node.scenePos() + QPointF(40, 8)
+    press(canvas, header_pos)
+    pump(10)
+    g2 = grabber(canvas)
+    assert g2 is not proxy, "header press must not be claimed by the proxy"
+    release(canvas, header_pos, header_pos)
+    pump(10)
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -151,7 +174,24 @@ def test_A3_proxy_press_claiming():
 # ══════════════════════════════════════════════════════════════════════════
 
 def test_B4_node_drag_still_works():
-    raise _Skip("pending (commit 3+)")
+    """Dragging a plot node by its header still moves the node + records undo."""
+    _require_pyqtgraph()
+    canvas, view, node = _plot_scene()
+    node.setSelected(True)
+
+    um = canvas.undo_manager
+    n_before = len(um._undo_stack)
+    pos0 = node.pos()
+
+    header_start = node.scenePos() + QPointF(40, 8)
+    drag(canvas, header_start, header_start + QPointF(120, 90), steps=8)
+
+    assert node.pos() != pos0, "node did not move when dragged by the header"
+    assert len(um._undo_stack) == n_before + 1, \
+        "header drag should push exactly one undo command"
+    from weave.canvas.undo_commands import MoveNodesCommand
+    assert isinstance(um._undo_stack[-1], MoveNodesCommand), \
+        f"expected MoveNodesCommand, got {type(um._undo_stack[-1]).__name__}"
 
 
 def test_B7_rubberband_and_shake_unaffected():

@@ -525,6 +525,36 @@ class NodeProxyWidget(QGraphicsProxyWidget):
 
         return super().itemChange(change, value)
 
+    def mousePressEvent(self, event):
+        """Keep the mouse grab when the embedded widget ignores a press it
+        should own.
+
+        View-like widgets (pyqtgraph ``PlotWidget`` etc.) drive panning from
+        *move* events and leave the press **ignored**.  Inside a proxy an
+        ignored press propagates up to the movable ``Node``, which grabs the
+        mouse and drags the node instead of letting the widget pan.  If the
+        widget's interaction contract claims this button as native, accept the
+        press here so the proxy stays the scene's mouse grabber and Qt forwards
+        the following moves into the widget (F2, WIDGET_INTERACTION_PLAN).
+
+        Passive widgets (empty ``native_buttons``) still fall through to node
+        dragging exactly as designed.
+        """
+        super().mousePressEvent(event)
+        if event.isAccepted():
+            return
+
+        scene = self.scene()
+        router = getattr(scene, "interaction_router", None) if scene else None
+        root = self.widget()
+        if router is None or root is None:
+            return
+
+        leaf = root.childAt(event.pos().toPoint()) or root
+        policy, _owner = router.registry.resolve_policy_at(leaf, root)
+        if policy and event.button() in policy.native_buttons:
+            event.accept()
+
 
 class NodeWidgetHost(QGraphicsItem):
     """Transparent host for the ``QGraphicsProxyWidget`` that contains the

@@ -20,7 +20,7 @@ Interpreter: `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
 |---|--------|----------|--------|
 | 1 | test harness + red repro | §4 | ✅ done (`0470fe9`) |
 | 2 | F1 ancestor-walk policy resolution | §2 F1 | ✅ done |
-| 3 | F2 proxy press-claiming | §2 F2 | not started |
+| 3 | F2 proxy press-claiming | §2 F2 | ✅ done |
 | 4 | F3 contract corrections | §2 F3 | not started |
 | 5 | F4 default-state hardening | §2 F4 | not started |
 | 6 | F5 docs | §2 F5 | not started |
@@ -82,3 +82,39 @@ three sites that misresolve the leaf widget.
 **Note:** A1 stays red after F1 because (a) Defect B (node steals the grab) is
 untouched, and (b) `PlotWidgetContract.suppresses_node_drag` is still `False`
 (fixed in F3), so node mobility isn't even locked yet. Both are expected.
+
+---
+
+## Commit 3 — F2 proxy press-claiming
+
+**Plan:** override `NodeProxyWidget.mousePressEvent` to accept an ignored
+press when the resolved contract claims that button, keeping the proxy as the
+scene grabber so moves forward to the embedded widget.
+
+**What landed:** `NodeProxyWidget.mousePressEvent` (`node/components.py`) —
+`super()` first; if the event comes back **not** accepted (the embedded
+widget ignored it), resolve the policy via F1's `resolve_policy_at(leaf,
+root)` and `event.accept()` when the button is in `native_buttons`.
+
+**THE RISK IS RETIRED.** The plan's central hypothesis (§2 F2, §6 risk #1) —
+that a proxy grab-claim forwards subsequent moves into a widget that
+`ignore()`d the press — is **proven true**:
+
+- Direct probe: LMB-drag the plot centre → `viewRange` shifts
+  `[[0,10],[0,10]] -> [[-2.81,7.19],[2.06,12.06]]`, node stays at `(0,0)`.
+- `grabber(canvas)` after the press is the `NodeProxyWidget` (not the Node).
+
+**Fallback F2b (widget-level accept) is NOT needed** and was not implemented.
+
+**Evidence:** `test_A1` (the original bug) now **PASS**, plus `test_A3`
+(proxy keeps grab on plot press; header press falls through to node) and
+`test_B4` (header drag moves node + pushes exactly one `MoveNodesCommand`).
+Suite: 4 passed / 0 failed / 3 skipped. Regressions green
+(`trace_following`, `dataflow`, `bulk_restore`, `undo_fence`); ruff clean.
+
+**Observation:** A1 goes green at F2 *without* F3's `suppresses_node_drag`
+lock — because the proxy claiming the grab means the node never receives the
+press at all (Defect B blocked at the source), so mobility-locking is
+belt-and-suspenders. F3 still matters for correctness (docstring parity, and
+locking guards the state-machine drag path for any edge where the grab isn't
+claimed) and lands next.
