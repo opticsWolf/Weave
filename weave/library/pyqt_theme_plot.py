@@ -105,13 +105,43 @@ class ZoomBoxViewBox(pg.ViewBox):
     zooms.  Holding Ctrl while left-dragging temporarily switches the box to
     pyqtgraph's ``RectMode`` for that one drag, so releasing zooms the view to
     the drawn rectangle.  The persistent ``mouseMode`` is left untouched.
+
+    The rubber-band rectangle is themed rather than pyqtgraph's default yellow:
+    set :attr:`box_color_provider` to a callable returning a ``QColor`` (the
+    node points it at its header colour) and the box is restyled to that colour
+    at the start of each box-zoom drag — read live, so it always tracks the
+    current theme / per-node colour with no change bookkeeping.
     """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.box_color_provider = None
+
+    def _style_scale_box(self) -> None:
+        provider = self.box_color_provider
+        if provider is None:
+            return
+        try:
+            color = provider()
+        except Exception:
+            return
+        if color is None:
+            return
+        box = self.rbScaleBox  # lazily created + added to the pg scene
+        pen_color = QColor(color)
+        pen_color.setAlpha(255)
+        fill = QColor(color)
+        fill.setAlpha(60)
+        box.setPen(pg.mkPen(pen_color, width=1))
+        box.setBrush(pg.mkBrush(fill))
 
     def mouseDragEvent(self, ev, axis=None):
         if ev.button() == Qt.MouseButton.LeftButton:
             if ev.isStart():
                 self._ctrl_box_zoom = bool(
                     ev.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                if self._ctrl_box_zoom:
+                    self._style_scale_box()
             if getattr(self, "_ctrl_box_zoom", False):
                 saved = self.state["mouseMode"]
                 self.state["mouseMode"] = pg.ViewBox.RectMode
@@ -332,6 +362,11 @@ class PyQtPlotNode(ThreadedNode):
         # FIX 2: Set explicit minimum size to prevent 0x0 collapse in proxy
         self._plot_widget.setMinimumSize(280, 240)
         self._plot_widget.context_menu_requested.connect(self._show_widget_context_menu)
+        # Theme the Ctrl+LMB zoom box to this node's header colour (read live at
+        # drag time, so theme switches / colour overrides are reflected).
+        vb = self._plot_widget.getPlotItem().getViewBox()
+        if hasattr(vb, "box_color_provider"):
+            vb.box_color_provider = self._zoom_box_color
         layout.addWidget(self._plot_widget)
 
         self._widget_core.register_widget(
@@ -393,6 +428,21 @@ class PyQtPlotNode(ThreadedNode):
         data = self._get_cached_value("plot_data")
         if data is not None:
             self._widget_core.push_display("plot_data", data)
+
+    def _zoom_box_color(self) -> Optional[QColor]:
+        """Colour for the Ctrl+LMB zoom box — this node's header colour.
+
+        Read live by ``ZoomBoxViewBox`` at the start of each box drag, so it
+        follows theme changes and per-node colour overrides.  Falls back to the
+        plot's theme accent (``primary_line_color``) if the header colour is
+        unavailable, so the box is never pyqtgraph's default yellow.
+        """
+        header = getattr(self, "header", None)
+        col = getattr(header, "_bg_color", None) if header is not None else None
+        if col is not None:
+            return QColor(col)
+        return _to_qcolor(
+            StyleManager.instance().get(PLOTSTYLE, "primary_line_color"), "gray")
 
     def _show_widget_context_menu(self, global_pos) -> None:
         """Raise the same weave widget menu the scene path would build.

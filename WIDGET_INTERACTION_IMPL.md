@@ -349,6 +349,25 @@ Guidelines §12.3 gained a "Rubber-band zoom box" note.
 wheel zoom · RMB-drag scale zoom · RMB-click weave menu · no menu during a
 zoom · pg's own menu off.
 
+## Follow-up — F8: theme the rubber-band box
+
+**User report:** the zoom box drew in pyqtgraph's default yellow instead of a
+node/theme colour.
+
+**Cause:** pyqtgraph hardcodes `rbScaleBox`'s pen/brush to yellow
+(`ViewBox.rbScaleBox` property, `mkPen((255,255,100))` / `mkBrush(255,255,0,100)`).
+
+**Fix:** `ZoomBoxViewBox` gained a `box_color_provider` callable; at the start
+of a box-zoom drag it restyles `rbScaleBox` to `provider()` (opaque pen, alpha-60
+fill). `PyQtPlotNode` points it at `self.header._bg_color` (falls back to the
+plot's `primary_line_color` accent). Read **live** at drag start, so it tracks
+theme switches, per-node colour overrides, and even the selection-highlight
+brightening with no change bookkeeping.
+
+**Verified:** box pen is the node's live header colour, never `#ffff64`/`#ffff00`.
+`test_ctrl_lmb_box_zoom_coexists_with_pan` now also asserts the box isn't yellow.
+Suite 9/9; ruff clean.
+
 ## How to run
 
 ```
