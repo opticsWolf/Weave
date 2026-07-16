@@ -16,10 +16,10 @@ StyleManager Integration:
 - Registers with StyleManager for MINIMAP category
 """
 from enum import Enum
-from typing import Optional, Tuple, List, Dict, Any
+from typing import Optional, Tuple, Dict, Any
 
 from PySide6.QtWidgets import (
-    QGraphicsView, QGraphicsItem, QWidget, QStyleOptionGraphicsItem, QToolTip
+    QGraphicsView, QWidget, QToolTip
 )
 from PySide6.QtCore import (
     Qt, QEvent, QObject, QRectF, QPointF, QTimer,
@@ -212,12 +212,12 @@ class CanvasMinimap(QGraphicsView):
         )
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontSavePainterState, True)
         self.setOptimizationFlag(QGraphicsView.OptimizationFlag.DontAdjustForAntialiasing, True)
-        # IndirectPainting routes rendering through drawItems() (below) so the
-        # minimap draws its own cheap simplified rects instead of invoking each
-        # item's full paint(). Without this flag Qt paints items directly and
-        # drawItems() is never called — the minimap was silently rendering full
-        # Node.paint() for every node on every repaint (~50x the cost).
-        self.setOptimizationFlag(QGraphicsView.OptimizationFlag.IndirectPainting, True)
+        # The minimap renders its own cheap simplified rects (see paintEvent /
+        # _draw_blocks) instead of invoking each item's full paint(), which
+        # would be ~50x the cost. paintEvent takes over the whole pipeline, so
+        # IndirectPainting (which routed through a drawItems() override) is not
+        # used — that override forced a QStyleOptionGraphicsItem array marshal
+        # PySide6 has no converter for, warning on every repaint.
         # NoViewportUpdate: the minimap does not auto-repaint when the scene
         # changes. Repaints are driven manually via the coalescing timer
         # (_request_update → _flush_repaint), capping cost at ~30 fps instead
@@ -460,6 +460,41 @@ class CanvasMinimap(QGraphicsView):
     # RENDER PIPELINE
     # =========================================================================
 
+    def paintEvent(self, event) -> None:
+        """Render the minimap directly, bypassing QGraphicsView's item pass.
+
+        We take over the whole paint pipeline instead of overriding
+        ``drawItems`` under ``IndirectPainting``.  That override forced PySide6
+        to marshal ``drawItems``' ``QStyleOptionGraphicsItem[]`` argument, a
+        value type with no C++→Python copy converter — Shiboken emitted
+        ``CopyCppToPython(): SbkConverter::copyToPython is null`` on every
+        minimap repaint (and the body never even used ``options``).  Painting
+        the background, the simplified node blocks, and the foreground ourselves
+        — under the same scene→viewport transform Qt sets before
+        ``drawBackground``/``drawItems``/``drawForeground`` — reproduces the
+        P3.3a output with no options marshaling and no per-repaint failed
+        conversion.
+
+        Deliberately does **not** call ``super().paintEvent`` — that would
+        re-enter QGraphicsView's own scene rendering and double-paint.
+        """
+        painter = QPainter(self.viewport())
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        # The transform Qt would have applied for the draw* stages: scene
+        # coordinates map to the viewport through the view's viewport transform.
+        painter.setWorldTransform(self.viewportTransform())
+
+        scene_rect = self.sceneRect()
+        self.drawBackground(painter, scene_rect)
+        if not self._is_minimized:
+            self._draw_blocks(painter)
+        self.drawForeground(painter, scene_rect)
+        painter.end()
+
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         """Draw minimap background."""
         painter.save()
@@ -482,24 +517,19 @@ class CanvasMinimap(QGraphicsView):
         painter.drawPath(path)
         painter.restore()
 
-    def drawItems(self, painter: QPainter, items: List[QGraphicsItem],
-                  options: Optional[QStyleOptionGraphicsItem] = None) -> None:
+    def _draw_blocks(self, painter: QPainter) -> None:
         """Draw a cheap simplified representation of the scene's nodes.
 
-        Only invoked because IndirectPainting is set (see _setup_properties);
-        it replaces per-item paint() with one lightly-rounded solid rectangle
-        per node, filled with that node's header colour.  Child items (header,
-        body, ports) and traces are skipped — only real nodes (which carry a
-        ``header``) are drawn — so the map reads as clean colour-coded blocks.
+        Called from :meth:`paintEvent` (was the ``drawItems`` override before
+        the QStyleOptionGraphicsItem marshaling warning was eliminated).  Draws
+        one lightly-rounded solid rectangle per node, filled with that node's
+        header colour.  Child items (header, body, ports) and traces are
+        skipped — only real nodes (which carry a ``header``) are drawn — so the
+        map reads as clean colour-coded blocks.
 
-        Signature note: Qt6/PySide6 calls this as
-        ``drawItems(painter, items, options)`` (the Qt5 ``numItems`` parameter
-        was dropped). ``options`` is defaulted so a 2-arg call is tolerated.
+        The caller sets the scene→viewport transform and guards ``_is_minimized``;
+        this method assumes it is only invoked when the map is expanded.
         """
-        # OPTIMIZATION: Do not draw items if minimized (Icon Mode)
-        if self._is_minimized:
-            return
-
         current_scale = self.transform().m11()
         safe_scale = current_scale if current_scale > 0.001 else 1.0
         visual_radius = self._config['node_radius'] / safe_scale
@@ -513,6 +543,8 @@ class CanvasMinimap(QGraphicsView):
 
         default_color = self._config['node_color']
 
+        scene = self.scene()
+        items = scene.items() if scene is not None else []
         for item in items:
             # Only real nodes carry a `header`; skip child items, ports and
             # traces so each node is a single solid block.

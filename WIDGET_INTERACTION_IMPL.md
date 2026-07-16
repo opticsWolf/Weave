@@ -236,6 +236,44 @@ axis-drag on pg axis items, wheel-zoom feel, combo popup z-order over a plot
 node, dock-panel mirror of a plot, minimap lens, `QTextBrowser` text-selection
 drag. These need a human at the app; recommend a pass before merge.
 
+## Follow-up — minimap `QStyleOptionGraphicsItem` warning (pre-existing)
+
+**Reported during GUI testing:** `CopyCppToPython(): SbkConverter::copyToPython
+is null for "PySide6.QtWidgets.QStyleOptionGraphicsItem"` at
+`weave_gui_dock_adapter_example3.py:111` (`app.exec()`) and `core.py:283`
+(`menu.exec()`).
+
+**Diagnosis:** those `exec()` frames are just where the event loop sat when a
+minimap repaint fired — not the source. Root cause was `CanvasMinimap`
+overriding `drawItems` under `IndirectPainting` (introduced by commit `0f33e2c`,
+perf P3.3a — **not** this branch; `minimap.py` was untouched by F1–F5). PySide6
+must marshal `drawItems`' `QStyleOptionGraphicsItem[]` argument, a value type
+with no C++→Python copy converter, so Shiboken warned on every repaint. The
+override never read `options`. Confirmed by turning the warning into an error
+and catching the stack: `drawForeground → drawItems`.
+
+**Fix (user chose the proper fix over silencing):** replaced the `drawItems`
+override with a `CanvasMinimap.paintEvent` that renders the pipeline directly —
+`drawBackground` → `_draw_blocks` (the old `drawItems` body, now fetching
+`self.scene().items()` itself) → `drawForeground`, under
+`painter.setWorldTransform(self.viewportTransform())` — and removed the
+`IndirectPainting` flag + the now-unused `QStyleOptionGraphicsItem`/`List`/
+`QGraphicsItem` imports. No `super().paintEvent` (would double-paint).
+
+**Verified:**
+- Warning eliminated (repro with `filterwarnings("error")` no longer raises;
+  0 `copyToPython` warnings across the suites).
+- Blocks still render (node blocks drawn per repaint).
+- **Perf parity** (`perf_canvas.py`, offscreen) vs the P3.3b baseline: B1 drag
+  3.13 ms/move (was 3.6), exec Node paints **337 (identical** — minimap still
+  never calls `Node.paint`), minimap renders 8/drag · 42/pulse · 0/idle
+  (identical), B7 idle unchanged. Slight improvement, no regression.
+- `test_widget_interaction`, `test_trace_following`, `test_dataflow` green;
+  ruff clean.
+
+Committed separately (it fixes a pre-existing P3.3a issue, not part of the
+widget-interaction fix proper).
+
 ## How to run
 
 ```
