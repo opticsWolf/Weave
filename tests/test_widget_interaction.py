@@ -236,6 +236,39 @@ def test_B7_rubberband_and_shake_unaffected():
     test_B7_no_shake_during_plot_drag()
 
 
+def test_ctrl_lmb_box_zoom_coexists_with_pan():
+    """Ctrl+LMB draws a rubber-band zoom box; plain LMB still pans; RMB still
+    scales. The node never moves."""
+    _require_pyqtgraph()
+    canvas, view, node = _plot_scene()
+    vb = plot_viewbox(node)
+
+    def width():
+        a = vb.viewRange()[0]
+        return a[1] - a[0]
+
+    center = widget_center_scenepos(node)
+
+    # plain LMB drag → pan (width unchanged, origin shifts)
+    vb.setRange(xRange=(0, 100), yRange=(0, 100), padding=0)
+    pump(20)
+    w0, x0 = width(), vb.viewRange()[0][0]
+    drag(canvas, center, center + QPointF(40, 0), steps=8)
+    pump(20)
+    assert abs(width() - w0) < 1.0, "plain LMB drag should pan, not zoom"
+    assert abs(vb.viewRange()[0][0] - x0) > 1.0, "plain LMB drag should move the view"
+
+    # Ctrl+LMB drag → zoom to the drawn box (width shrinks sharply)
+    vb.setRange(xRange=(0, 100), yRange=(0, 100), padding=0)
+    pump(20)
+    w1 = width()
+    drag(canvas, center, center + QPointF(45, 35), steps=10,
+         modifiers=Qt.KeyboardModifier.ControlModifier)
+    pump(30)
+    assert width() < w1 - 5, "Ctrl+LMB drag should zoom to the box"
+    assert node.pos() == QPointF(0, 0), "node must not move during box zoom"
+
+
 # ══════════════════════════════════════════════════════════════════════════
 # C. Context menus
 # ══════════════════════════════════════════════════════════════════════════
@@ -348,6 +381,7 @@ _TESTS = [
     test_A3_proxy_press_claiming,
     test_B4_node_drag_still_works,
     test_B7_no_shake_during_plot_drag,
+    test_ctrl_lmb_box_zoom_coexists_with_pan,
     test_C10_custom_widget_menu_dispatch_intact,
     test_C11_rmb_click_shows_menu_drag_zooms,
     test_D13_no_undo_pollution_from_plot_drag,

@@ -97,6 +97,32 @@ def _to_qcolor(val: Any, default: str) -> QColor:
 
 # --- 2. Custom Widget Logic ---
 
+class ZoomBoxViewBox(pg.ViewBox):
+    """ViewBox that adds a **Ctrl+LeftButton** rubber-band zoom rectangle.
+
+    Coexists with the normal gestures instead of replacing them: a plain
+    left-drag still pans, a right-drag still scales/zooms, the wheel still
+    zooms.  Holding Ctrl while left-dragging temporarily switches the box to
+    pyqtgraph's ``RectMode`` for that one drag, so releasing zooms the view to
+    the drawn rectangle.  The persistent ``mouseMode`` is left untouched.
+    """
+
+    def mouseDragEvent(self, ev, axis=None):
+        if ev.button() == Qt.MouseButton.LeftButton:
+            if ev.isStart():
+                self._ctrl_box_zoom = bool(
+                    ev.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            if getattr(self, "_ctrl_box_zoom", False):
+                saved = self.state["mouseMode"]
+                self.state["mouseMode"] = pg.ViewBox.RectMode
+                try:
+                    super().mouseDragEvent(ev, axis)
+                finally:
+                    self.state["mouseMode"] = saved
+                return
+        super().mouseDragEvent(ev, axis)
+
+
 class ThemeAwarePlotWidget(pg.PlotWidget):
     """Theme-aware ``pyqtgraph.PlotWidget`` with Weave contract support."""
 
@@ -121,6 +147,9 @@ class ThemeAwarePlotWidget(pg.PlotWidget):
     )
 
     def __init__(self, parent=None, background='default', plotItem=None, **kargs):
+        # Use the Ctrl+drag zoom-box ViewBox unless the caller supplied one.
+        if plotItem is None and 'viewBox' not in kargs:
+            kargs['viewBox'] = ZoomBoxViewBox()
         super().__init__(parent=parent, background=background, plotItem=plotItem, **kargs)
 
         # FIX 1: Removed FullViewportUpdate to prevent repaint storms.

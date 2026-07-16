@@ -602,6 +602,14 @@ how your custom per-widget menus (registered via
   `PyQtPlotNode` / `ThemeAwarePlotWidget` implement this: LMB pan, MMB pan,
   wheel + RMB-drag zoom, RMB-click → weave menu, no menu during a zoom.
 
+**Rubber-band zoom box.** pyqtgraph's `RectMode` makes a left-drag draw a
+zoom rectangle, but it *replaces* left-drag pan. To keep both, subclass
+`pg.ViewBox` and switch to `RectMode` only for the duration of a modified drag
+(e.g. Ctrl+LeftButton), restoring the persistent mode after — see
+`ZoomBoxViewBox` in `pyqt_theme_plot.py`. Pass it via
+`PlotWidget(viewBox=ZoomBoxViewBox())`. Result: plain LMB pans, **Ctrl+LMB
+draws a zoom box**, RMB scales, wheel zooms — all at once.
+
 **Pitfalls:**
 - Registering the policy against the leaf/viewport class instead of the
   gesture-owning widget class -> the ancestor walk still finds nothing.

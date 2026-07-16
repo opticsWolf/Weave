@@ -324,6 +324,31 @@ R5.3 updated.
 **Test note:** the node's real handler opens a modal `menu.exec` that blocks
 headless — tests disconnect it and observe `context_menu_requested` instead.
 
+## Follow-up — F7: rubber-band zoom box (Ctrl+LMB)
+
+**User request:** get pyqtgraph's zoom-selection rectangle working in the node.
+
+**Finding:** pyqtgraph's `RectMode` makes a left-drag draw a zoom box, but it
+*replaces* left-drag pan (there's no free button for both). Verified RectMode
+zooms correctly through the proxy (LMB box drag 100→~24 units wide, node
+unmoved, `rbScaleBox` renders).
+
+**Implementation (coexists — no gesture lost):** `ZoomBoxViewBox(pg.ViewBox)`
+overrides `mouseDragEvent` — on a left-drag it checks Ctrl at `isStart()`; if
+held, it flips `mouseMode` to `RectMode` for that one drag (restoring after
+each event so the persistent mode is untouched). `ThemeAwarePlotWidget` passes
+`viewBox=ZoomBoxViewBox()` to `PlotWidget`. Plain LMB still pans, RMB still
+scales, wheel still zooms.
+
+**Verified:** plain LMB → pan (width 100 unchanged, origin shifts); Ctrl+LMB →
+box zoom (100→21.5); RMB → scale (100→37.2); node never moves. Test
+`test_ctrl_lmb_box_zoom_coexists_with_pan`. Suite **9/9**; ruff clean.
+Guidelines §12.3 gained a "Rubber-band zoom box" note.
+
+**Full plot gesture set now:** LMB pan · **Ctrl+LMB zoom box** · MMB pan ·
+wheel zoom · RMB-drag scale zoom · RMB-click weave menu · no menu during a
+zoom · pg's own menu off.
+
 ## How to run
 
 ```
