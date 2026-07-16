@@ -21,7 +21,7 @@ Interpreter: `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
 | 1 | test harness + red repro | §4 | ✅ done (`0470fe9`) |
 | 2 | F1 ancestor-walk policy resolution | §2 F1 | ✅ done |
 | 3 | F2 proxy press-claiming | §2 F2 | ✅ done |
-| 4 | F3 contract corrections | §2 F3 | not started |
+| 4 | F3 contract corrections | §2 F3 | ✅ done |
 | 5 | F4 default-state hardening | §2 F4 | not started |
 | 6 | F5 docs | §2 F5 | not started |
 
@@ -118,3 +118,42 @@ press at all (Defect B blocked at the source), so mobility-locking is
 belt-and-suspenders. F3 still matters for correctness (docstring parity, and
 locking guards the state-machine drag path for any edge where the grab isn't
 claimed) and lands next.
+
+---
+
+## Commit 4 — F3 contract corrections
+
+**Plan / decisions:** `suppresses_node_drag=True`; drop RMB from the plot's
+`native_buttons` (Open Decision #1: **weave menu wins**); delete the dead
+`modifier_map` entries.
+
+**What landed** (`PlotWidgetContract`, `widgetcore/interaction_contracts.py`):
+
+- `suppresses_node_drag` `False → True` (now matches the docstring; locks node
+  mobility during a plot gesture — the state-machine drag safety net).
+- `native_buttons` `{L, M, R} → {L, M}`. RMB no longer claimed by the proxy
+  (F2), so right-click stays with weave's scene-level menu pipeline.
+- `modifier_map` entries removed (they were type-broken — OR'ing a
+  `KeyboardModifier` with a `MouseButton` — and read by nothing). The
+  `modifier_map` **field** and the `Action` enum stay as unused vocabulary
+  (deferred `Shift+LMB` may implement them later).
+
+**Evidence — the RMB / context-menu path (the user's explicit constraint):**
+
+- RMB press over the plot: `grabber` is *not* the proxy (RMB not native), so
+  the press stays available to the menu pipeline.
+- `get_binding_at(plot_center)` resolves to `ThemeAwarePlotWidget`; the scene
+  `contextMenuEvent` handler invokes `create_menu` at that position (proxy is
+  the resolved item). → **weave's widget menu wins over the plot.**
+- `test_C10` proves the custom-menu *dispatch* mechanism
+  (`widget_menus.register` → `build_for`) is structurally untouched by F3 —
+  F3 only changed press-claiming (`native_buttons`), which is a separate axis
+  from context-menu routing (`contextMenuEvent`).
+
+`test_C10`, `test_C11` **PASS**; full suite 6 passed / 0 failed / 2 skipped
+(B7, D13 pending F4). trace_following green; ruff clean.
+
+**pytest/PySide note:** `QGraphicsSceneContextMenuEvent` must be constructed
+with a `QEvent.Type` (`GraphicsSceneContextMenu`), not a `Reason`; dispatch
+by calling `canvas.contextMenuEvent(ev)` directly (a default-typed event sent
+via `sendEvent` doesn't route to the handler). Captured in the harness usage.

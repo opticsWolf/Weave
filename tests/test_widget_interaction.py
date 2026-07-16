@@ -202,8 +202,64 @@ def test_B7_rubberband_and_shake_unaffected():
 # C. Context menus
 # ══════════════════════════════════════════════════════════════════════════
 
+def test_C10_custom_widget_menu_dispatch_intact():
+    """A registered custom widget-menu builder still wins (F3 doesn't touch
+    the context-menu pipeline — only press-claiming)."""
+    from PySide6.QtWidgets import QMenu, QWidget
+
+    from weave.widgetcore import menus as widget_menus
+
+    class _MenuProbeWidget(QWidget):
+        pass
+
+    seen = []
+
+    def _builder(widget, binding, canvas):
+        seen.append(widget)
+        return QMenu()
+
+    widget_menus.register(_MenuProbeWidget, _builder)
+    w = _MenuProbeWidget()
+    result = widget_menus.build_for(w, binding=None, canvas=None)
+    assert result is not None and seen == [w], \
+        "custom widget-menu builder was not dispatched"
+
+
 def test_C11_rmb_over_plot_uses_weave_menu():
-    raise _Skip("pending F3 (commit 4)")
+    """RMB over the plot routes to weave's scene menu, not pg's; the proxy
+    does not claim RMB (so it stays available to the context-menu pipeline)."""
+    _require_pyqtgraph()
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QGraphicsSceneContextMenuEvent
+
+    from interaction_harness import press, release
+
+    canvas, view, node = _plot_scene()
+    center = widget_center_scenepos(node)
+
+    # 1. RMB is NOT a native button of the plot contract → proxy doesn't claim
+    #    the press (it stays available to weave's menu pipeline).
+    proxy = node._widget_core.get_proxy()
+    press(canvas, center, button=Qt.MouseButton.RightButton)
+    pump(10)
+    assert grabber(canvas) is not proxy, "proxy must not claim the RMB press"
+    release(canvas, center, center, button=Qt.MouseButton.RightButton)
+    pump(10)
+
+    # 2. weave can resolve the plot's widget binding for its menu, and the
+    #    scene context-menu handler invokes create_menu at that position.
+    binding = node._widget_core.get_binding_at(center)
+    assert binding is not None and binding.widget is node._plot_widget, \
+        "weave could not resolve the plot's binding for its context menu"
+
+    calls = []
+    canvas._context_menu_provider.create_menu = \
+        lambda sp, item: calls.append((sp, item)) or None
+    ev = QGraphicsSceneContextMenuEvent(QEvent.Type.GraphicsSceneContextMenu)
+    ev.setScenePos(center)
+    ev.setReason(QGraphicsSceneContextMenuEvent.Reason.Mouse)
+    canvas.contextMenuEvent(ev)
+    assert len(calls) == 1, "weave scene context-menu handler was not invoked over the plot"
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -222,6 +278,7 @@ _TESTS = [
     test_A3_proxy_press_claiming,
     test_B4_node_drag_still_works,
     test_B7_rubberband_and_shake_unaffected,
+    test_C10_custom_widget_menu_dispatch_intact,
     test_C11_rmb_over_plot_uses_weave_menu,
     test_D13_no_undo_pollution_from_plot_drag,
 ]

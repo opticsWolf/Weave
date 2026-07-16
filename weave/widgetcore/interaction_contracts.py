@@ -130,23 +130,27 @@ class ItemViewContract(WidgetInteractionContract):
 class PlotWidgetContract(WidgetInteractionContract):
     """
     Contract for pyqtgraph's PlotWidget.
-    Preserves MMB for native panning and suppresses canvas node dragging
-    so that plot interactions can safely be captured.
+
+    Claims LMB + MMB as native so the plot pans/interacts directly, and
+    suppresses canvas node dragging while a plot gesture is active (so a drag
+    that starts on the plot can't also move the node).
+
+    RMB is deliberately **not** claimed: right-click routes to weave's
+    scene-level widget context-menu pipeline
+    (``Canvas.contextMenuEvent`` → ``get_binding_at`` → ``build_widget_menu``)
+    so custom widget menus keep working over plots.  pg's own context menu is
+    disabled on the widget (``setMenuEnabled(False)``); pg's RMB drag-zoom is
+    given up in exchange (wheel zoom + LMB/MMB pan remain).
     """
     def __init__(self):
         super().__init__(InteractionPolicy(
             native_buttons={
                 Qt.MouseButton.LeftButton,
                 Qt.MouseButton.MiddleButton,
-                Qt.MouseButton.RightButton
-            },
-            modifier_map={
-                Qt.KeyboardModifier.ShiftModifier | Qt.MouseButton.MiddleButton: Action.CANVAS_PAN,
-                Qt.KeyboardModifier.ControlModifier | Qt.MouseButton.MiddleButton: Action.CANVAS_ZOOM,
             },
             captures_keyboard=False,
             needs_focus=False,
-            suppresses_node_drag=False,
+            suppresses_node_drag=True,
         ))
 
 
