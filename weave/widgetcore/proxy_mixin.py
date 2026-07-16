@@ -272,7 +272,11 @@ class ProxyMixin:
                             scene = proxy.scene()
                             router = getattr(scene, "interaction_router", None) if scene else None
                             if router:
-                                policy = router.registry.get_policy(type(obj))
+                                # Walk the focused leaf up to the proxy root so
+                                # view-like widgets resolve their ancestor's
+                                # keyboard-capture contract, not the leaf's.
+                                root = proxy.widget()
+                                policy, _ = router.registry.resolve_policy_at(obj, root)
 
                     if policy and policy.captures_keyboard:
                         return False

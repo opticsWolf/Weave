@@ -95,16 +95,46 @@ def test_A1_plot_pan_does_not_move_node():
 
 
 def test_A2_policy_resolution_ancestor_walk():
-    """F1: policy resolves for the *contracted ancestor*, not just the leaf.
-
-    Filled in with commit 2 (F1). Skeleton asserts the current shape so the
-    suite imports; the real assertions land when resolve_policy_at exists.
-    """
+    """F1: policy resolves for the *contracted ancestor*, not just the leaf."""
     _require_pyqtgraph()
-    # TODO(commit 2 / F1): plot viewport leaf -> PlotWidgetContract;
-    # spinbox internal QLineEdit -> LMB-native; QLabel -> passive;
-    # unregistered plain widget -> None.
-    raise _Skip("pending F1 (commit 2)")
+    from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
+
+    from weave.library.basic import FloatInputNode
+
+    canvas, view = make_canvas_and_view()
+    reg = canvas.interaction_router.registry
+
+    # 1. Plot viewport leaf resolves to the PlotWidget ancestor (LMB pan).
+    plot = add_plot_node(canvas, (0, 0))
+    proxy_root = plot._widget_core.get_proxy().widget()
+    viewport = plot._plot_widget.viewport()
+    pol, owner = reg.resolve_policy_at(viewport, proxy_root)
+    assert pol is not None and owner is plot._plot_widget, \
+        f"plot viewport did not resolve to the PlotWidget (got {owner!r})"
+    assert Qt.MouseButton.LeftButton in pol.native_buttons, \
+        "plot contract must claim LMB for panning"
+
+    # 2. Spinbox's internal QLineEdit resolves to an LMB-native contract.
+    spin = FloatInputNode()
+    canvas.add_node(spin, (400, 0))
+    pump(50)
+    spin_root = spin._widget_core.get_proxy().widget()
+    line = spin_root.findChild(QLineEdit)
+    assert line is not None, "spinbox internal QLineEdit not found"
+    pol2, _ = reg.resolve_policy_at(line, spin_root)
+    assert pol2 is not None and Qt.MouseButton.LeftButton in pol2.native_buttons, \
+        "spinbox leaf did not resolve to an LMB-native contract"
+
+    # 3. Passive widget (QLabel): a policy with no native buttons (falls through).
+    label = QLabel("x")
+    pol3, _ = reg.resolve_policy_at(label, label)
+    assert pol3 is not None and not pol3.native_buttons, \
+        "QLabel should resolve to a passive (no-native-button) contract"
+
+    # 4. Unregistered plain widget resolves to nothing.
+    pol4, owner4 = reg.resolve_policy_at(QWidget(), None)
+    assert pol4 is None and owner4 is None, \
+        "a plain unregistered QWidget must resolve to (None, None)"
 
 
 def test_A3_proxy_press_claiming():

@@ -55,6 +55,39 @@ class PolicyRegistry:
                 return policy
         return None
 
+    def resolve_policy_at(
+        self,
+        leaf: Optional[QWidget],
+        stop_at: Optional[QWidget],
+    ) -> "tuple[Optional[InteractionPolicy], Optional[QWidget]]":
+        """Resolve the interaction policy for the widget actually under the cursor.
+
+        Walk ``leaf`` → ``parentWidget()`` up to (and including) ``stop_at``
+        (the proxy root container); the first widget whose *type* resolves via
+        :meth:`get_policy` wins.  Returns ``(policy, owner)`` — the owner is the
+        ancestor the policy came from — or ``(None, None)``.
+
+        This mirrors ``WidgetCore.binding_for_widget``: the leaf under the
+        cursor is rarely the widget that carries the contract (e.g. a
+        ``pyqtgraph.PlotWidget``'s leaf is its scroll-area *viewport*, a plain
+        ``QWidget`` that matches no contract; the contract lives on the
+        ``PlotWidget`` ancestor).  Without the walk, composite / view-like
+        widgets misresolve to ``None`` and the whole policy system is bypassed.
+
+        Boundary check: the walk MUST strictly terminate at ``stop_at`` so it
+        can never bubble past the proxy into the canvas/scene background and
+        accidentally resolve a canvas-level policy.
+        """
+        widget = leaf
+        while widget is not None:
+            policy = self.get_policy(type(widget))
+            if policy is not None:
+                return policy, widget
+            if widget is stop_at:
+                break
+            widget = widget.parentWidget()
+        return None, None
+
 class InteractionRouter:
     """
     Centralized event router handling policy-driven focus and interaction.
@@ -145,17 +178,21 @@ class InteractionRouter:
             focus_item.clearFocus()
 
     def process_mouse_press(self, event, node: QGraphicsItem, widget: QWidget) -> bool:
-        policy = self.registry.get_policy(type(widget))
+        # Resolve the policy from the leaf up to the proxy root, so composite /
+        # view-like widgets (whose leaf is a contract-less viewport) engage
+        # their ancestor's contract instead of being silently bypassed.
+        proxy = self.get_proxy_for_node(node)
+        stop_at = proxy.widget() if proxy is not None else None
+        policy, owner = self.registry.resolve_policy_at(widget, stop_at)
         if not policy:
             return False
 
         if event.button() in policy.native_buttons:
-            self._active_widget = widget  # Mark as actively interacting
+            self._active_widget = owner  # Mark as actively interacting
 
             if policy.suppresses_node_drag:
                 self.lock_node_mobility(node, LockReason.WIDGET_FOCUS)
             if policy.needs_focus:
-                proxy = self.get_proxy_for_node(node)
                 if proxy:
                     proxy.setFocus(Qt.FocusReason.MouseFocusReason)
             return False

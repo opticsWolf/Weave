@@ -158,13 +158,21 @@ class CanvasView(QGraphicsView):
 
         # MMB policy check BEFORE scene dispatch
         if event.button() == Qt.MouseButton.MiddleButton:
+            scene_pos = self.mapToScene(event.position().toPoint())
             item = self.itemAt(event.position().toPoint())
             while item is not None:
                 if isinstance(item, QGraphicsProxyWidget):
-                    widget = item.widget()
-                    if widget:
+                    root = item.widget()
+                    if root:
                         router = getattr(self.scene(), "interaction_router", None)
-                        policy = router.registry.get_policy(type(widget)) if router else None
+                        # Resolve from the leaf under the cursor up to the proxy
+                        # root, so view-like widgets (plot viewport) resolve their
+                        # ancestor's contract, not the contract-less root.
+                        local = item.mapFromScene(scene_pos).toPoint()
+                        leaf = root.childAt(local) or root
+                        policy = None
+                        if router:
+                            policy, _ = router.registry.resolve_policy_at(leaf, root)
                         if policy and Qt.MouseButton.MiddleButton in policy.native_buttons:
                             super().mousePressEvent(event)  # Widget handles it natively
                             return
