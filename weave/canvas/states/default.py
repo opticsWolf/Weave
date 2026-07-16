@@ -264,9 +264,10 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             if handler.try_handle(event, self):
                 return True
 
+        router = getattr(self.canvas, "interaction_router", None)
+
         # Only clear router tracking & focus if clicking canvas/background/node body
         if not is_widget_click:
-            router = getattr(self.canvas, "interaction_router", None)
             if router:
                 router.unlock_all()
 
@@ -280,6 +281,17 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         self._last_mouse_pos = None
 
         if event.button() != Qt.MouseButton.LeftButton:
+            return False
+
+        # If an embedded widget claimed this press via its interaction policy
+        # (a native-button gesture — plot pan, slider, …), the widget owns the
+        # drag. Don't arm node-drag bookkeeping or shake tracking: the node
+        # must not move, and no zero-distance "drag" may produce a
+        # MoveNodesCommand. The proxy grab / mobility lock already stops motion;
+        # this keeps the state machine's own drag path out of the way too.
+        # Non-widget clicks (canvas background, node body/header) are untouched,
+        # so click-to-deselect and rubber-band still work.
+        if is_widget_click and router is not None and router.is_widget_active():
             return False
 
         self._is_dragging = True

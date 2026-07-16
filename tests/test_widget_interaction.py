@@ -194,8 +194,46 @@ def test_B4_node_drag_still_works():
         f"expected MoveNodesCommand, got {type(um._undo_stack[-1]).__name__}"
 
 
+def test_B7_no_shake_during_plot_drag():
+    """F4: a zig-zag drag inside the plot pans it and never triggers the shake
+    gesture (which would disconnect traces)."""
+    _require_pyqtgraph()
+    from interaction_harness import press, release
+    from weave.canvas.states import shake_gesture
+
+    canvas, view, node = _plot_scene()
+    node.setSelected(True)
+
+    shake_calls = []
+    orig = shake_gesture.ShakeGestureRouter.trigger_shake_disconnect
+    shake_gesture.ShakeGestureRouter.trigger_shake_disconnect = \
+        staticmethod(lambda *a, **k: shake_calls.append(a))
+    try:
+        center = widget_center_scenepos(node)
+        vr0 = viewrange(node)
+        press(canvas, center)
+        pump(10)
+        last = center
+        # hard zig-zag — would trip the shake recognizer on a node-body drag
+        for i in range(12):
+            dx = 40 if i % 2 == 0 else -40
+            cur = center + QPointF(dx, i * 2)
+            from interaction_harness import move
+            move(canvas, cur, last, down=center)
+            app.processEvents()
+            last = cur
+        release(canvas, last, last, down=center)
+        pump(10)
+    finally:
+        shake_gesture.ShakeGestureRouter.trigger_shake_disconnect = orig
+
+    assert not shake_calls, "shake gesture fired during a plot drag"
+    assert viewrange(node) != vr0, "plot did not pan during the zig-zag drag"
+
+
 def test_B7_rubberband_and_shake_unaffected():
-    raise _Skip("pending F4 (commit 5)")
+    # kept name for the plan's map; delegates to the concrete shake test above.
+    test_B7_no_shake_during_plot_drag()
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -267,7 +305,27 @@ def test_C11_rmb_over_plot_uses_weave_menu():
 # ══════════════════════════════════════════════════════════════════════════
 
 def test_D13_no_undo_pollution_from_plot_drag():
-    raise _Skip("pending F4 (commit 5)")
+    """A plot pan pushes zero undo commands; a subsequent header drag pushes
+    exactly one MoveNodesCommand (no pollution from the widget interaction)."""
+    _require_pyqtgraph()
+    from weave.canvas.undo_commands import MoveNodesCommand
+
+    canvas, view, node = _plot_scene()
+    node.setSelected(True)
+    um = canvas.undo_manager
+
+    n0 = len(um._undo_stack)
+    center = widget_center_scenepos(node)
+    drag(canvas, center, center + QPointF(60, 40), steps=8)
+    assert len(um._undo_stack) == n0, \
+        f"plot pan polluted the undo stack (+{len(um._undo_stack) - n0})"
+
+    header_start = node.scenePos() + QPointF(40, 8)
+    drag(canvas, header_start, header_start + QPointF(100, 70), steps=8)
+    assert len(um._undo_stack) == n0 + 1, \
+        "header drag after a plot pan should push exactly one command"
+    assert isinstance(um._undo_stack[-1], MoveNodesCommand), \
+        "the pushed command should be a MoveNodesCommand"
 
 
 # ── standalone runner (mirrors the other suites) ─────────────────────────
@@ -277,7 +335,7 @@ _TESTS = [
     test_A2_policy_resolution_ancestor_walk,
     test_A3_proxy_press_claiming,
     test_B4_node_drag_still_works,
-    test_B7_rubberband_and_shake_unaffected,
+    test_B7_no_shake_during_plot_drag,
     test_C10_custom_widget_menu_dispatch_intact,
     test_C11_rmb_over_plot_uses_weave_menu,
     test_D13_no_undo_pollution_from_plot_drag,

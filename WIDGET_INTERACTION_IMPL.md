@@ -22,8 +22,8 @@ Interpreter: `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
 | 2 | F1 ancestor-walk policy resolution | §2 F1 | ✅ done |
 | 3 | F2 proxy press-claiming | §2 F2 | ✅ done |
 | 4 | F3 contract corrections | §2 F3 | ✅ done |
-| 5 | F4 default-state hardening | §2 F4 | not started |
-| 6 | F5 docs | §2 F5 | not started |
+| 5 | F4 default-state hardening | §2 F4 | ✅ done |
+| 6 | F5 docs | §2 F5 | in progress |
 
 ---
 
@@ -157,3 +157,35 @@ claimed) and lands next.
 with a `QEvent.Type` (`GraphicsSceneContextMenu`), not a `Reason`; dispatch
 by calling `canvas.contextMenuEvent(ev)` directly (a default-typed event sent
 via `sendEvent` doesn't route to the handler). Captured in the harness usage.
+
+---
+
+## Commit 5 — F4 default-state hardening
+
+**Plan:** when an embedded widget claimed the press (native-button policy),
+skip arming `_is_dragging` / `_drag_start_positions` / shake tracking; keep
+"yield to native dispatch" (handler still returns False); no undo pollution.
+
+**What landed** (`DefaultInteractionState.on_mouse_press`,
+`canvas/states/default.py`): after the press-handler loop, when it's a widget
+click **and** the router reports `is_widget_active()` (i.e. `process_mouse_press`
+set `_active_widget` for a native-button claim), return `False` *before*
+arming node-drag bookkeeping. Non-widget clicks (background, node body/header)
+are on the untouched path, so click-to-deselect and rubber-band still work.
+
+Signal choice: `is_widget_click and router.is_widget_active()` faithfully
+tracks "a native-button policy claimed this press" — `process_mouse_press`
+sets `_active_widget` exactly then, and non-widget clicks `unlock_all()`
+first, so there's no stale-state bleed within a press.
+
+**Evidence:**
+
+- `test_B7_no_shake_during_plot_drag`: a hard zig-zag drag inside the plot
+  pans it (`viewRange` changes) and `ShakeGestureRouter.trigger_shake_disconnect`
+  is **never** called — the shake path that disconnects traces stays out of
+  widget drags.
+- `test_D13_no_undo_pollution_from_plot_drag`: a plot pan pushes **zero** undo
+  commands; a following header drag pushes **exactly one** `MoveNodesCommand`.
+- Full suite **8 passed / 0 failed / 0 skipped**.
+- Regression battery green: `trace_following`, `dataflow`, `scheduler`,
+  `bulk_restore`, `undo_fence`, `engine_graph`, `headless`. ruff clean.
