@@ -394,6 +394,42 @@ equals the theme-resolved header colour. Suite 9/9; ruff clean.
 rather than the selection-brightened variant the private `_bg_color` exposed —
 more predictable, and arguably the correct semantic.
 
+## Performance verification (no regression)
+
+Ran the full harness (`tests/perf/`, offscreen) on the branch head.
+
+**`perf_engine`** — B3 gate (500-node chain warm settle) **3.3 ms**, identical
+to the documented baseline. All topologies at baseline.
+
+**`perf_canvas`** — the meaningful comparison is **branch vs `main` measured in
+the same session** (see the caveat below), 2 runs each:
+
+| metric | main | branch head |
+|---|---|---|
+| B1 drag ms/move | 4.73 · 5.74 | 4.79 · 4.19 |
+| B1 exec Node paints | 451 · 446 | 442 · 449 |
+| minimap renders | 11 · 13 | 11 · 10 |
+| PC paint µs | 982 · 1131 | 1078 · 1023 |
+
+Statistically identical → **no regression**. B1 stays far under the 16 ms
+budget; B7 idle unchanged (0 repaints, 4 wakeups).
+
+**`perf_undo`** — at or better than the documented P4.3 baselines:
+
+| N | baseline walk | snapshot | delete | restore (doc) |
+|---|---|---|---|---|
+| 100 | 0.18 ms | 2.03 ms | 33.0 ms | 306 ms (556) |
+| 500 | 0.74 ms | 12.12 ms | 221 ms (gate 2000) | 1766 ms (1934) |
+| 1000 | 1.56 ms | 18.89 ms | 395 ms | 3286 ms (4086) |
+
+**Caveat for future readers — the documented B1 baseline does not reproduce on
+this machine today.** `PERF_REFACTOR_PLAN` §8 records B1 as 3.6 ms/move with 337
+node paints; this session measures ~4.7–5.7 ms with ~448 paints **on `main`
+itself**. Verified by checking out the pre-minimap commit (`837f8c3`), which
+also gives ~4.6 ms / ~440. So this is environmental drift (machine state), not
+code — do not read it as a regression, and always re-baseline against `main` in
+the same session rather than against the numbers in the plan.
+
 ## How to run
 
 ```
