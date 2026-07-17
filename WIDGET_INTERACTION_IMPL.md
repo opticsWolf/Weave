@@ -364,9 +364,35 @@ plot's `primary_line_color` accent). Read **live** at drag start, so it tracks
 theme switches, per-node colour overrides, and even the selection-highlight
 brightening with no change bookkeeping.
 
-**Verified:** box pen is the node's live header colour, never `#ffff64`/`#ffff00`.
-`test_ctrl_lmb_box_zoom_coexists_with_pan` now also asserts the box isn't yellow.
-Suite 9/9; ruff clean.
+**Colour source — corrected (user review).** The first cut read
+`self.header._bg_color`: a **private attribute of another component**, i.e. the
+cross-component private reach the refactor set out to remove. The right chain
+(user's call) is the existing **public** API + the theming engine:
+
+```python
+index = self.get_header_color_index()          # public; None = theme default
+if index is not None:
+    palette = sm.get(StyleCategory.NODE, "header_color_palette")
+    return palette[index]                       # current theme's palette
+return sm.get(StyleCategory.NODE, "header_bg")  # theme default header colour
+```
+
+`StyleCategory.NODE` owns both `header_color_palette` and the default
+`header_bg`, so the index resolves against **whatever theme is active now**.
+Combined with the live read at drag start, this needs no caching and no
+change-subscription: per-node overrides *and* theme switches are both picked up
+for free — the same index→palette contract `_reapply_header_color_from_index`
+uses internally.
+
+**Verified** (index / box / expected): `None` → `#3651d9` = theme `header_bg`;
+`3` → `#3bde71` = `palette[3]`; after switching theme, `3` → `#208030` =
+**new** theme's `palette[3]`. Never `#ffff64`/`#ffff00`.
+`test_ctrl_lmb_box_zoom_coexists_with_pan` asserts the box is not yellow **and**
+equals the theme-resolved header colour. Suite 9/9; ruff clean.
+
+**Note:** resolving via the palette yields the node's *assigned* header colour
+rather than the selection-brightened variant the private `_bg_color` exposed —
+more predictable, and arguably the correct semantic.
 
 ## How to run
 

@@ -268,10 +268,13 @@ def test_ctrl_lmb_box_zoom_coexists_with_pan():
     assert width() < w1 - 5, "Ctrl+LMB drag should zoom to the box"
     assert node.pos() == QPointF(0, 0), "node must not move during box zoom"
 
-    # the rubber-band box is themed to the node's colour, not pyqtgraph yellow
+    # the rubber-band box is themed to the node's header colour (resolved via
+    # the theming engine), not pyqtgraph's default yellow
     pen_name = vb.rbScaleBox.pen().color().name()
     assert pen_name not in ("#ffff64", "#ffff00"), \
         f"zoom box still using pyqtgraph's default yellow ({pen_name})"
+    assert pen_name == node._zoom_box_color().name(), \
+        "zoom box colour should match the node's theme-resolved header colour"
 
 
 # ══════════════════════════════════════════════════════════════════════════

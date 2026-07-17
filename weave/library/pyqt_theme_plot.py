@@ -24,7 +24,7 @@ from PySide6.QtCore import Property, Signal, Qt, QTimer
 from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 
-from weave.themes.styles import StyleManager
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.style_registry import register_style_category
 from weave.panel import MirrorContract
 from weave.node.base import VerticalSizePolicy
@@ -429,20 +429,24 @@ class PyQtPlotNode(ThreadedNode):
         if data is not None:
             self._widget_core.push_display("plot_data", data)
 
-    def _zoom_box_color(self) -> Optional[QColor]:
-        """Colour for the Ctrl+LMB zoom box — this node's header colour.
+    def _zoom_box_color(self) -> QColor:
+        """Colour for the Ctrl+LMB zoom box — this node's header colour,
+        resolved through the theming engine.
 
-        Read live by ``ZoomBoxViewBox`` at the start of each box drag, so it
-        follows theme changes and per-node colour overrides.  Falls back to the
-        plot's theme accent (``primary_line_color``) if the header colour is
-        unavailable, so the box is never pyqtgraph's default yellow.
+        Uses the public :meth:`Node.get_header_color_index` and resolves that
+        index against the **current** theme's ``header_color_palette``; a
+        ``None`` index means the node uses the theme's default ``header_bg``.
+        Nothing is cached and no node-chrome internals are touched —
+        ``ZoomBoxViewBox`` calls this at the start of each box drag, so the box
+        always reflects the live theme and any per-node colour override.
         """
-        header = getattr(self, "header", None)
-        col = getattr(header, "_bg_color", None) if header is not None else None
-        if col is not None:
-            return QColor(col)
-        return _to_qcolor(
-            StyleManager.instance().get(PLOTSTYLE, "primary_line_color"), "gray")
+        sm = StyleManager.instance()
+        index = self.get_header_color_index()
+        if index is not None:
+            palette = sm.get(StyleCategory.NODE, "header_color_palette") or []
+            if 0 <= index < len(palette):
+                return QColor(_to_qcolor(palette[index], "gray"))
+        return QColor(_to_qcolor(sm.get(StyleCategory.NODE, "header_bg"), "gray"))
 
     def _show_widget_context_menu(self, global_pos) -> None:
         """Raise the same weave widget menu the scene path would build.
