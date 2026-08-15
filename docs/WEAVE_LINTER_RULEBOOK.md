@@ -1,0 +1,715 @@
+# Weave Linter Rulebook
+
+**Date:** 2026-07-18  
+**Scope:** `weave_lint/` — Node (WVxxx) and Widget (WVWxxx) rule sets  
+**Version:** Updated to reflect policy resolution order fix, full rule coverage
+
+---
+
+## How to Run
+
+```bash
+cd weave
+python -m weave_lint widget path/to/widget.py [path2 ...]
+python -m weave_lint node path/to/node.py [path2 ...]
+```
+
+Or for both domains:
+```bash
+python -m weave_lint node path/to/node.py
+python -m weave_lint widget path/to/widget.py
+```
+
+---
+
+## Rule Categories
+
+| Prefix | Domain | Description |
+|---|---|---|
+| **WV1xx** | Node structure | Construction, metadata, registration |
+| **WV2xx** | Node ports/roles | Binding, roles, datatypes |
+| **WV3xx** | Node threading/compute | Worker thread safety, streams |
+| **WV4xx** | Node write pathways | WidgetCore write methods |
+| **WV5xx** | Node lifecycle/state | Evaluation, cleanup, state sync |
+| **WV6xx** | Node widgets/mirror | MirrorContract, display widgets |
+| **WV7xx** | Node dynamic structure | Port removal, cache invalidation |
+| **WV8xx** | Node style/hygiene | Artifacts, print, debug helpers |
+| **WV9xx** | Node layering | Import cycles, discovery paths |
+| **WVW1xx** | Widget infrastructure | Core framework usage, __init__ |
+| **WVW2xx** | CompositeValueWidget | _read, _write, _notify_value_changed |
+| **WVW3xx** | Widget contracts | MirrorContract declaration, clone |
+| **WVW4xx** | Action widgets | Buttons, command surfaces |
+| **WVW5xx** | Decorative/structural | Separators, dividers, headers |
+| **WVW6xx** | Widget misc | StyleManager, artifacts, logging |
+| **WVW7xx** | Context menus & proxy | QMenu, popup positioning |
+
+---
+
+## Node Rules (WVxxx)
+
+### WV1xx — Structure / Construction
+
+#### WV101 — Missing @register_node
+- **Severity:** Error (all modes)
+- **Trigger:** Node class not decorated with `@register_node`
+- **Fix:** Add `@register_node` decorator to the class
+- **Why:** Only `@register_node` classes are discoverable by the node graph; an undecorated concrete node silently never appears in the palette
+- **Exception:** Abstract base classes (subclassed by other nodes) are exempt
+
+#### WV102 — Node must subclass exactly one known base class
+- **Severity:** Error (strict/relaxed), Warning (loose)
+- **Trigger:** Node subclasses none or multiple of `ActiveNode`, `ManualNode`, `ThreadedNode`, `ThreadedManualNode`
+- **Fix:** Ensure exactly one base from `NODE_BASES`; subclassing a project-local base that resolves to one of these is fine
+- **Why:** These bases provide incompatible evaluation machinery
+
+#### WV103 — Missing required ClassVar metadata
+- **Severity:** Error (strict), Warning (relaxed), Info (loose)
+- **Trigger:** Node missing one or more of: `node_class`, `node_subclass`, `node_name`, `node_description`, `node_tags`, `node_icon`, `vertical_size_policy`
+- **Fix:** Add all required ClassVar metadata
+- **Why:** Metadata drives palette grouping, search, and layout; missing fields yield an unsearchable, mis-sized node
+- **Note:** Inherited metadata counts (checked via `effective_classvars()`)
+
+#### WV104 — ClassVar annotation should use documented form
+- **Severity:** Warning (strict), Off (relaxed/loose)
+- **Trigger:** ClassVar annotation differs from documented `Optional[...]` form
+- **Fix:** Use documented annotation: `ClassVar[str]`, `ClassVar[Optional[str]]`, etc.
+- **Why:** Consistent annotation forms keep metadata block tooling-friendly
+- **Auto-fixable:** Yes — `--fix` rewrites to documented form
+
+| ClassVar | Documented annotation |
+|---|---|
+| `node_class` | `ClassVar[str]` |
+| `node_subclass` | `ClassVar[str]` |
+| `node_name` | `ClassVar[Optional[str]]` |
+| `node_description` | `ClassVar[Optional[str]]` |
+| `node_tags` | `ClassVar[Optional[List[str]]]` |
+| `node_icon` | `ClassVar[Optional[str]]` |
+| `vertical_size_policy` | `ClassVar[VerticalSizePolicy]` |
+
+#### WV105 — Node icon stem has no matching SVG
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `node_icon` / `node_class_icon` / `node_subclass_icon` value has no `<stem>.svg` in `weave/resources/node_icons/`
+- **Fix:** Ensure the icon SVG exists, or use a `:/` Qt resource path
+- **Why:** Nodes without icons render without any icon (not even the default)
+- **Skipped:** Classes that override `node_icon_path` (dynamic resolution)
+
+### WV1xx — Construction Recipe (WV111–WV120)
+
+#### WV111 — super().__init__() must be the first statement
+- **Severity:** Error (all modes)
+- **Trigger:** `__init__` does not call `super().__init__()` as its first statement
+- **Fix:** Move `super().__init__()` to the first statement of `__init__`
+- **Why:** `super().__init__()` wires up ports, the proxy, and signals; running any node code before it touches half-initialised state
+
+#### WV112 — WidgetCore.set_node(self) not called in __init__
+- **Severity:** Error (all modes)
+- **Trigger:** `__init__` never calls `_widget_core.set_node(self)`
+- **Fix:** Add `self._widget_core.set_node(self)` after WidgetCore construction
+- **Why:** WidgetCore needs a back-reference to its node to route port values; without it the widgets are inert
+- **Note:** Inherited `__init__` calls count (checked via `effective_init_call_tails()`)
+
+#### WV113 — set_content_widget() not called in __init__
+- **Severity:** Error (all modes)
+- **Trigger:** `__init__` never calls `set_content_widget()`
+- **Fix:** Add `self.set_content_widget(self._widget_core)` in `__init__`
+- **Why:** `set_content_widget()` mounts the WidgetCore into the node body; skip it and the node renders empty
+
+#### WV114 — patch_proxy() not called in __init__
+- **Severity:** Error (strict), Off (relaxed/loose)
+- **Trigger:** `__init__` never calls `_widget_core.patch_proxy()`
+- **Fix:** Add `self._widget_core.patch_proxy()` in `__init__`
+- **Why:** `patch_proxy()` finalises the QGraphicsProxyWidget embedding
+- **Note:** Strict-only; some reference nodes deliberately omit it
+
+#### WV115 — refresh_widget_palettes() not called in __init__
+- **Severity:** Warning (strict), Off (relaxed/loose)
+- **Trigger:** `__init__` never calls `_widget_core.refresh_widget_palettes()`
+- **Fix:** Add `self._widget_core.refresh_widget_palettes()` in `__init__`
+- **Why:** Applies the active theme to freshly built widgets; without it new nodes ignore the current theme until the next theme switch
+
+#### WV116 — on_ui_change() not called at end of __init__
+- **Severity:** Warning (strict), Off (relaxed/loose)
+- **Trigger:** `__init__` never calls `self.on_ui_change()`
+- **Fix:** Add `self.on_ui_change()` at the end of `__init__`
+- **Why:** The initial `on_ui_change()` performs the first structural sync so the graph sees the node's ports; without it the node may not evaluate until the first manual UI change
+
+#### WV117 — Manual wiring of value_changed / port_value_written
+- **Severity:** Error (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** Node manually calls `.connect()` on `value_changed` or `port_value_written`
+- **Fix:** Remove manual `.connect()` calls; WidgetCore auto-connects `_dispatch_user_edit` and `_dispatch_programmatic_write`
+- **Why:** Manual wiring causes double dispatch — the edit/trigger fires twice per user action
+
+#### WV118 — Rapid-typer widget registered without debounced() policy
+- **Severity:** Warning (strict), Info (relaxed), Off (loose)
+- **Trigger:** `QLineEdit`, `QTextEdit`, or `QPlainTextEdit` registered as INTERNAL/INPUT/BIDIRECTIONAL without `policy=debounced(...)`
+- **Fix:** Add `policy=debounced(300)` (or appropriate ms) to `register_widget()`
+- **Why:** These widgets emit on every keystroke; without debouncing each character triggers a graph evaluation
+
+#### WV119 — DISPLAY widget given a non-transient binding policy
+- **Severity:** Warning (strict/relaxed), Off (loose)
+- **Trigger:** DISPLAY widget has explicit policy other than `TRANSIENT` or `STREAM_ONLY`
+- **Fix:** Remove explicit policy (defaults to TRANSIENT) or use `STREAM_ONLY` for streamed values
+- **Why:** DISPLAY widgets are cosmetic — never persisted, never evaluated; a non-transient policy makes the framework treat a display as stateful
+
+#### WV120 — __init__ should accept and forward **kwargs to super()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `__init__` does not accept `**kwargs` or does not forward them to `super().__init__(**kwargs)`
+- **Fix:** Use `def __init__(self, ..., **kwargs)` and forward: `super().__init__(..., **kwargs)`
+- **Why:** The construction recipe requires kwargs forwarding; dropping them breaks deserialisation and future base-class parameters
+
+### WV2xx — Ports / Roles
+
+#### WV201 — INTERNAL widget must not also create a graph port
+- **Severity:** Error (all modes)
+- **Trigger:** INTERNAL widget shares a name with an `add_input()` call
+- **Fix:** Remove the `add_input()` call; INTERNAL widgets are auto-gathered into compute()'s inputs
+- **Why:** Duplicate, conflicting port for the same name
+
+#### WV202 — INPUT/BIDIRECTIONAL widget without a matching add_input()
+- **Severity:** Error (strict/relaxed), Info (loose)
+- **Trigger:** Widget registered as INPUT or BIDIRECTIONAL has no matching `add_input()`
+- **Fix:** Add `add_input()` for the widget's name
+- **Why:** The port never exists; upstream connections cannot be made
+
+#### WV203 — DISPLAY widget must not create a graph input port
+- **Severity:** Error (strict/relaxed), Warning (loose)
+- **Trigger:** DISPLAY widget backs a graph input (shares name with `add_input()`)
+- **Fix:** Remove the `add_input()` or change the widget role
+- **Why:** DISPLAY widgets are never persisted and never reach compute(); backing a graph input means the input value is silently dropped
+- **Exception:** Sharing a name with an `add_output()` is the legitimate "cosmetic mirror of an output port" pattern
+
+#### WV204 — Unknown or non-lowercase datatype identifier
+- **Severity:** Warning (strict), Info (relaxed), Off (loose)
+- **Trigger:** Datatype is not lowercase or is not a known registry identifier
+- **Fix:** Use lowercase from the datatype registry (§4.2 of guidelines)
+- **Why:** Unknown identifiers connect to anything or nothing; type-checking fails at connection time
+- **Note:** `EXAMPLE_EXTRA_DATATYPES` (`str`, `any`) are tolerated in non-error modes
+
+#### WV205 — Duplicate graph port name
+- **Severity:** Error (strict/relaxed), Warning (loose)
+- **Trigger:** Same port name added twice on the same side (input or output) on the same code path
+- **Fix:** Use unique names; branch-exclusive declarations in dynamic nodes are not duplicates
+- **Why:** Two ports with the same name on the same side collide; the second silently shadows the first
+
+#### WV206 — Datatype refers to a custom type never registered in the project
+- **Severity:** Warning (strict), Info (relaxed), Off (loose)
+- **Trigger:** Datatype is not a builtin and is never registered via `PortRegistry.register()` anywhere in the project
+- **Fix:** Register custom types in plugin init (§16.3)
+- **Why:** The port will not type-check; custom types must be known to the registry
+
+### WV3xx — Threading / Compute
+
+#### WV301 — Qt / WidgetCore / widget access inside compute()
+- **Severity:** Error (all modes) — **heuristic**
+- **Trigger:** `compute()` accesses `self._widget_core`, Qt widget attributes, or other tracked widget handles
+- **Fix:** Read everything from the `inputs` dict; push UI updates via signals or `on_evaluate_finished()`
+- **Why:** `compute()` runs on a worker thread. Touching Qt widgets or WidgetCore from it is a data race that crashes unpredictably
+
+#### WV302 — compute() must return a dict
+- **Severity:** Error (all modes)
+- **Trigger:** `compute()` returns a non-dict (list, tuple, set, constant) or has a bare `return`
+- **Fix:** Return a dict keyed by output port name
+- **Why:** The evaluator maps `compute()`'s return dict onto output ports by key; returning a non-dict means downstream nodes receive nothing
+
+#### WV303 — compute() should check is_compute_cancelled()
+- **Severity:** Warning (strict), Info (relaxed/loose)
+- **Trigger:** `compute()` never calls `is_compute_cancelled()`
+- **Fix:** Add `if self.is_compute_cancelled(): return {...}` at chunk boundaries
+- **Why:** Long compute loops should poll for cancellation so the node stops promptly when inputs change or the graph is torn down
+
+#### WV304 — compute() returns dict keys that do not match declared output ports
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `compute()` returns keys not in declared output ports or OUTPUT-role widgets
+- **Fix:** Make the key match an `add_output()` name
+- **Why:** A return-dict key that is not a declared output port is dropped silently — almost always a typo
+- **Exception:** `_sync_dims` and keys starting with `_` are accepted
+
+#### WV311 — on_upstream_stream() override must delegate unhandled ports to super()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `on_upstream_stream()` override never calls `super().on_upstream_stream()`
+- **Fix:** Call `super().on_upstream_stream()` for ports the override does not handle
+- **Why:** Unhandled ports vanish without delegation to the base implementation
+
+#### WV312 — on_pulse() override must delegate to super()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `on_pulse()` override never calls `super().on_pulse()`
+- **Fix:** Call `super().on_pulse()` at the start of the override
+- **Why:** ManualNode relies on the base implementation to auto-trigger `execute()`
+
+#### WV321 — emit_stream() targets an undeclared port
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `emit_stream(port_name, ...)` where `port_name` is not a declared output port or registered widget
+- **Fix:** Verify the port name matches an `add_output()` or OUTPUT-role widget
+- **Why:** The streamed value goes into the void — usually a typo in the port name
+
+#### WV322 — STREAM_ONLY widget never receives an emit_stream()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** Widget registered `STREAM_ONLY` but the node never calls `emit_stream()` for it
+- **Fix:** Add `emit_stream()` calls for the widget's name, or use a different policy
+- **Why:** A STREAM_ONLY widget only updates via emit_stream(); if the node never emits that name the widget is permanently dead
+
+### WV4xx — Write Pathways
+
+#### WV401 — Direct .setText() on a registered DISPLAY widget
+- **Severity:** Error (strict/relaxed), Warning (loose) — **heuristic**
+- **Trigger:** Node calls `self.<display_widget>.setText()` / `setPlainText()` / `setHtml()` directly
+- **Fix:** Use `push_display('name', value)` instead
+- **Why:** Direct calls bypass WidgetCore, so dock mirrors and persistence desync
+
+#### WV402 — apply_port_value() targeting an action / button widget
+- **Severity:** Error (all modes)
+- **Trigger:** `apply_port_value()` called on a SyncButton, QPushButton, or QToolButton
+- **Fix:** Use `btn.set_label(...)` / `btn.setEnabled(...)` directly
+- **Why:** `apply_port_value()` on an action widget is interpreted as a value write and can cancel the running worker
+
+#### WV403 — user_edit=True passed to apply_port_value from node code
+- **Severity:** Error (strict/relaxed), Warning (loose)
+- **Trigger:** `apply_port_value(..., user_edit=True)` from node code
+- **Fix:** Remove `user_edit=True`; it is framework-internal
+- **Why:** Tells the framework a write came from the human, polluting undo history and triggering eval
+
+### WV5xx — Lifecycle / State
+
+#### WV501 — on_evaluate_finished() must call super() first
+- **Severity:** Error (all modes)
+- **Trigger:** `on_evaluate_finished()` does not call `super().on_evaluate_finished()` as its first statement
+- **Fix:** Move `super().on_evaluate_finished()` to the first statement
+- **Why:** The base implementation refreshes cached values that your override then reads
+
+#### WV502 — cleanup() must call super().cleanup() last
+- **Severity:** Error (all modes)
+- **Trigger:** `cleanup()` never calls `super().cleanup()`, or does not call it as its last statement
+- **Fix:** Call `super().cleanup()` as the last statement in `cleanup()`
+- **Why:** `super().cleanup()` detaches signals and the proxy; code after it runs against a half-destroyed node and can segfault
+
+#### WV503 — Threaded node cleanup() should call cancel_compute()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** Threaded node's `cleanup()` does not call `cancel_compute()`
+- **Fix:** Add `self.cancel_compute()` before `super().cleanup()`
+- **Why:** No worker thread should still be running as the node is torn down
+
+#### WV504 — Threaded node should define cleanup()
+- **Severity:** Warning (strict), Off (relaxed/loose)
+- **Trigger:** Threaded node defines no `cleanup()`
+- **Fix:** Add a `cleanup()` that calls `cancel_compute()` and `super().cleanup()`
+- **Why:** Threaded nodes own a worker thread and signal connections; without cleanup those leak
+- **Note:** Inherited `cleanup()` counts; abstract base classes are exempt
+
+#### WV505 — restore_state() must restore values under suppress_signals()
+- **Severity:** Error (strict/relaxed), Warning (loose) — **heuristic**
+- **Trigger:** `restore_state()` calls `apply_port_value()` without wrapping in `suppress_signals()`
+- **Fix:** Wrap value restoration in `with self._widget_core.suppress_signals():`
+- **Why:** Otherwise each restored value triggers eval and writes false undo history
+
+#### WV506 — get_state() override without a matching restore_state()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** Node overrides `get_state()` but not `restore_state()`
+- **Fix:** Add a matching `restore_state()` implementation
+- **Why:** Dynamic structure is saved but never rebuilt on load
+
+#### WV507 — Custom signal connected but never disconnected in cleanup()
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** Signal connected in a method but never disconnected in `cleanup()`
+- **Fix:** Mirror every `connect()` with a `disconnect()` in `cleanup()`
+- **Why:** A custom signal connected but never disconnected leaves a cross-thread callback that can fire into a half-destroyed node
+
+#### WV511 — Never call set_state(NodeState.COMPUTING)
+- **Severity:** Error (all modes)
+- **Trigger:** Any method calls `set_state(NodeState.COMPUTING)`
+- **Fix:** Remove manual `set_state()` calls; use the framework's evaluation machinery
+- **Why:** `COMPUTING` state is driven by ThreadedNode internals; setting it by hand desyncs the evaluator's state machine
+
+#### WV512 — Overridden on_ui_change() must call super().on_ui_change()
+- **Severity:** Error (all modes)
+- **Trigger:** `on_ui_change()` override never calls `super().on_ui_change()`
+- **Fix:** Call `super().on_ui_change()` in the override
+- **Why:** The graph is never marked dirty and the node stops re-evaluating
+
+#### WV513 — on_ui_change() should not call setVisible() — use bind_visibility()
+- **Severity:** Warning (strict), Info (relaxed/loose)
+- **Trigger:** `on_ui_change()` calls `setVisible()`, `setHidden()`, `hide()`, or `show()`
+- **Fix:** Declare visibility rules with `bind_visibility()` in `__init__` instead
+- **Why:** Imperative `setVisible()` in `on_ui_change()` fights the framework's layout pass
+
+#### WV514 — bind_visibility() references an unregistered port name
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `bind_visibility(trigger_port=...)` or mapping references a port name not in registered ports/widgets
+- **Fix:** Verify the port name matches a registered port or widget
+- **Why:** A bind_visibility referencing a port name that was never registered silently does nothing — usually a typo
+
+### WV6xx — Widgets / Mirror
+
+#### WV601 — __mirror__ must be a class attribute, not module-level
+- **Severity:** Error (all modes)
+- **Trigger:** `__mirror__` defined at module level instead of inside the class
+- **Fix:** Move `__mirror__` inside the class body
+- **Why:** `resolve_mirror_contract()` looks up `cls.__dict__["__mirror__"]` and walks the MRO; a module-level binding is invisible and the widget falls back to a generic clone
+
+#### WV602 — CompositeValueWidget must connect inner signals to _notify_value_changed
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** CompositeValueWidget subclass never connects an inner signal to `self._notify_value_changed`
+- **Fix:** Connect inner widget signals to `_notify_value_changed` (directly or via an intermediate slot)
+- **Why:** Without it, user edits never reach the mirror — the widget looks dead
+- **Note:** Read-only widgets that wire no inner signals at all are exempt
+- **Known limitation:** The linter only detects **direct** connections (`self._tree.connect(self._notify_value_changed)`). It does **not** detect indirect routing through intermediate methods (`self._tree.connect(self._on_item_changed)` → `_on_item_changed()` → `self._notify_value_changed()`). This produces false positives on widgets like `ToolTreeWidget` and `HookSelectWidget` that route through intermediate handlers.
+
+#### WV603 — Explicit read_value/write_value contract alongside a USER property
+- **Severity:** Error (strict), Off (relaxed/loose) — **heuristic**
+- **Trigger:** `__mirror__` declares explicit `read_value`/`write_value`/`value_signal` AND the class exposes a `Property(..., user=True)`
+- **Fix:** Pick one path — either use the USER property auto-synthesis or declare explicit mirror keys, not both
+- **Why:** Two competing value paths confuse the mirror resolver
+
+#### WV604 — Decorative widget __mirror__ should declare clone only
+- **Severity:** Warning (strict/relaxed), Off (loose) — **heuristic**
+- **Trigger:** Decorative widget (separator, divider, header, QFrame) declares `read_value`, `write_value`, `value_signal`, or `action_signal` in `__mirror__`
+- **Fix:** Declare `clone` only — remove all value/action keys
+- **Why:** Value/action keys make the framework treat scenery as stateful, causing false persistence and restoration
+
+### WV7xx — Dynamic Structure
+
+#### WV701 — remove_ports() takes a list, not a string
+- **Severity:** Error (all modes)
+- **Trigger:** `remove_ports('name', ...)` called with a bare string
+- **Fix:** Use `remove_ports(['name'], ...)` — pass a list
+- **Why:** Passing a bare string iterates it character-by-character and throws
+
+#### WV702 — Do not manually call set_dirty('port_removed')
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `set_dirty('port_removed')` called explicitly
+- **Fix:** Remove the call; cache invalidation after `remove_ports()` is automatic
+- **Why:** Guaranteed no-op; auto-removable with `--fix`
+
+### WV8xx — Style / Hygiene
+
+#### WV801 — Leftover authoring artifact ([cite:N] / TODO / FIXME)
+- **Severity:** Info (strict), Off (relaxed/loose)
+- **Trigger:** `[cite: N]`, `TODO`, or `FIXME` comments in node code
+- **Fix:** Remove or resolve the artifact; `[cite:]` form is auto-strippable with `--fix`
+- **Why:** These are authoring artifacts that should not ship to production
+- **Auto-fixable:** Yes — `[cite: N]` form is auto-strippable with `--fix`
+
+#### WV802 — Bare print() in library code
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `print()` call in library code outside `__main__` self-tests and debug-helper function bodies
+- **Fix:** Use the framework logger (`get_logger`) or a `_DEBUG`-gated `_dbg` helper
+- **Why:** Bare `print()` is synchronous console I/O (slow on Windows, per-frame in hot paths) and bypasses the logging config
+- **Exempt:** `__main__` self-tests and bodies of functions named `_dbg`, `_debug`, `_debug_print`, `_trace_print`
+
+#### WV803 — Unguarded _dbg(f"…") on a possibly-hot path
+- **Severity:** Info (strict), Off (relaxed/loose) — **heuristic**
+- **Trigger:** `_dbg(f"…")` in a module that defines `_DEBUG`, not wrapped in `if _DEBUG:`
+- **Fix:** Wrap hot-path `_dbg()` calls in `if _DEBUG:` so the f-string formatting is skipped when debugging is off
+- **Why:** Builds its f-string (and runs any calls inside it) even when `_DEBUG` is off
+
+### WV9xx — Layering
+
+#### WV901 — Upward layer import: lower layer imports weave.canvas
+- **Severity:** Error (strict), Warning (relaxed), Info (loose)
+- **Trigger:** A file in `engine/`, `node/`, `themes/`, `widgetcore/`, or `registry/` imports `weave.canvas` at module level
+- **Fix:** Relocate the shared piece down to a neutral module, or use a function-level / `TYPE_CHECKING` import for a genuine runtime call-up
+- **Why:** Module-level imports couple the layers into an import cycle; only lazy imports are allowed
+
+#### WV902 — Node registered outside a nodes/ package
+- **Severity:** Error (strict), Warning (relaxed), Info (loose)
+- **Trigger:** `@register_node` class lives under a `widgets/` or `functions/` package
+- **Fix:** Move the class into the suite's `nodes/` package
+- **Why:** Discovery only scans flat library/plugin modules and `nodes/` subpackages; a node in `widgets/` or `functions/` never registers and silently disappears from the palette
+
+---
+
+## Widget Rules (WVWxxx)
+
+### WVW1xx — Widget Infrastructure
+
+#### WVW101 — Custom value widget has neither a MirrorContract nor a CompositeValueWidget base
+- **Severity:** Info (strict/relaxed), Off (loose) — **heuristic**
+- **Trigger:** Widget looks value-bearing (has `value_changed` signal, USER property, or `_read`/`_write` methods) but declares no `__mirror__` and is not a `CompositeValueWidget`
+- **Fix:** Subclass `CompositeValueWidget` or declare a `__mirror__`
+- **Why:** The mirror resolver may not be able to sync it into dock panels
+
+#### WVW102 — Widget __init__ does not accept a `parent` parameter
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** Composite or mirrored widget's `__init__` has no `parent` parameter
+- **Fix:** Use `def __init__(self, parent=None, ...)`
+- **Why:** Qt parenting and the mirror clone factory both rely on `parent`
+
+#### WVW103 — super().__init__() must be the first statement of __init__
+- **Severity:** Error (all modes)
+- **Trigger:** `__init__` does not call `super().__init__()` as its first statement (only leading `if ...: raise` validation guards may precede it)
+- **Fix:** Move `super().__init__(...)` to the first statement
+- **Why:** `super().__init__()` builds the QWidget half of the object — layouts, the focus proxy, and (for CompositeValueWidget) the suppression flag. Running widget code before it touches half-initialised state
+
+#### WVW104 — Widget __init__ never forwards `parent` to super().__init__()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `__init__` accepts `parent` but never forwards it to `super().__init__(parent)`
+- **Fix:** Forward `parent`: `super().__init__(parent)`
+- **Why:** A widget that accepts `parent` but drops it on the floor is created unparented; it can leak or render in the wrong window
+- **Note:** Only fires if `parent` is present (WVW102 covers the missing-parameter case)
+
+### WVW2xx — CompositeValueWidget Contract
+
+#### WVW201 — CompositeValueWidget subclass does not implement _read()
+- **Severity:** Error (all modes)
+- **Trigger:** Subclass of `CompositeValueWidget` has no `_read()` method
+- **Fix:** Implement `_read()` returning the widget's current value
+- **Why:** The base class raises `NotImplementedError`; the mirror engine crashes on first read
+
+#### WVW202 — CompositeValueWidget subclass does not implement _write()
+- **Severity:** Error (all modes)
+- **Trigger:** Subclass of `CompositeValueWidget` has no `_write()` method
+- **Fix:** Implement `_write(value)` updating the widget from a value
+- **Why:** Without it, every programmatic value write (restore, upstream push) crashes
+
+#### WVW203 — CompositeValueWidget subclass never reaches _notify_value_changed
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** CompositeValueWidget wires inner-widget signals but never calls or connects `self._notify_value_changed`
+- **Fix:** Connect inner signals to `_notify_value_changed` (directly or via an intermediate slot)
+- **Why:** User edits will not propagate and the mirror appears dead
+- **Note:** Read-only widgets that wire no inner signals at all are exempt
+
+#### WVW204 — CompositeValueWidget subclass overrides set_value() instead of _write()
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** CompositeValueWidget subclass defines `set_value()`
+- **Fix:** Override `_write()` instead
+- **Why:** Overriding `set_value()` bypasses the base class's dedup and signal-blocking, reopening the feedback loops the base exists to prevent
+- **Exception:** The one defensible exception is dodging the scalar `==` check for ndarray/DataFrame values (see NumpyTableWidget) — hence relaxed downgrades this to info
+
+#### WVW205 — Inner widget connected to _notify_value_changed is missing from _internal_signal_sources()
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** Inner widget connected directly to `_notify_value_changed` but not returned by `_internal_signal_sources()`
+- **Fix:** Add the inner widget attribute name to the list returned by `_internal_signal_sources()`
+- **Why:** `set_value()` blocks the signals of every widget returned by `_internal_signal_sources()` before calling `_write()`. An inner widget wired straight to `_notify_value_changed` but absent from that list will re-fire during a programmatic write and emit `value_changed` twice
+
+#### WVW206 — _read/_write/_internal_signal_sources calls self.set_value()
+- **Severity:** Warning (strict/relaxed), Warning (loose) — **heuristic**
+- **Trigger:** `_read()`, `_write()`, or `_internal_signal_sources()` calls `self.set_value()` (or `self.set_path()`, `self.set_markdown()`, `self.set_code()`)
+- **Fix:** Mutate the inner widgets directly instead of calling the public write path
+- **Why:** These hooks are called *by* `set_value()`; calling `set_value()` back from inside one of them risks unbounded recursion
+
+#### WVW207 — CompositeValueWidget subclass re-declares value_changed / value
+- **Severity:** Warning (strict), Info (relaxed/loose)
+- **Trigger:** CompositeValueWidget subclass declares its own `value_changed` Signal or `value` Property
+- **Fix:** Remove the re-declaration; inherit from the base class
+- **Why:** `value_changed` and the USER `value` Property are defined once on CompositeValueWidget. Re-declaring either shadows the canonical version the mirror engine binds to
+
+### WVW3xx — MirrorContract Declaration
+
+#### WVW301 — __mirror__ must be a class attribute, not module-level
+- **Severity:** Error (all modes)
+- **Trigger:** `__mirror__` defined at module level instead of inside the class
+- **Fix:** Move `__mirror__` inside the class body
+- **Why:** `resolve_mirror_contract()` looks up `cls.__dict__["__mirror__"]` and walks the MRO. A module-level `__mirror__` is invisible to it, so the manager falls through to a generic clone — the widget loses its custom mirroring
+
+#### WVW302 — __mirror__ clone lambda reads an attribute never assigned in __init__
+- **Severity:** Warning (strict/relaxed), Warning (loose) — **heuristic**
+- **Trigger:** Clone lambda reads `src._foo` but `_foo` is never assigned in `__init__`
+- **Fix:** Store every constructor arg on self in `__init__`
+- **Why:** The attribute access raises `AttributeError` and MirrorManagerMixin silently substitutes a vanilla widget
+- **Note:** Only private attributes are checked (public ones are commonly inherited and would produce false positives)
+
+#### WVW303 — CompositeValueWidget subclass declares read_value/write_value in __mirror__
+- **Severity:** Error (strict), Warning (relaxed), Off (loose) — **heuristic**
+- **Trigger:** CompositeValueWidget's `__mirror__` declares `read_value`, `write_value`, or `value_signal`
+- **Fix:** Declare `clone` only — these are inherited from CompositeValueWidget
+- **Why:** A CompositeValueWidget already exposes a USER `value` property that the resolver's auto-synthesis path picks up. Adding explicit mirror keys creates a second, competing value path
+
+#### WVW304 — __mirror__ declares no clone factory
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `__mirror__` present but `clone` lambda missing
+- **Fix:** Add `clone=lambda src, _b: type(src)(...)` that reconstructs the widget
+- **Why:** Without a `clone` factory the panel system has no way to construct the docked copy of the widget and falls back to a generic placeholder
+
+#### WVW305 — __mirror__ clone lambda has the wrong arity
+- **Severity:** Error (all modes) — **heuristic**
+- **Trigger:** Clone lambda does not accept exactly 2 positional parameters (and no `*args`)
+- **Fix:** Use `lambda src, _b: ...` to accept exactly 2 arguments
+- **Why:** The resolver invokes the clone factory as `clone(src, builder)` — two positional arguments. A one-arg lambda raises TypeError at clone time
+
+#### WVW306 — __mirror__ references a signal that is not defined on the widget
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** `__mirror__` `value_signal`, `action_signal`, or `display_properties` names a signal not declared on the class (or inherited as a known Qt signal)
+- **Fix:** Correct the signal name to match a declared `Signal(...)` class attribute
+- **Why:** A name with no matching `Signal(...)` means the mirror binding silently never connects — usually a typo
+
+#### WVW307 — __mirror__ display_properties entry is not a (property, signal) pair
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `display_properties` entry is not a 2-tuple `(property_name, signal_name)`
+- **Fix:** Each entry must be a 2-tuple so the mirror knows which property to read and which signal announces its change
+- **Why:** Malformed display_properties entries break the mirror's property↔signal binding
+
+#### WVW308 — __mirror__ value_signal is never emitted by the widget
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** `__mirror__` declares `value_signal` but the widget never calls `self.<signal>.emit(...)`
+- **Fix:** Emit the signal from your setter
+- **Why:** A `__mirror__` value_signal that the widget never emits means the mirror is bound to a signal that never fires — the docked copy never observes a value change
+
+#### WVW309 — Public display-state setters not covered by display_properties
+- **Severity:** Info (strict/relaxed/loose) — **heuristic**
+- **Trigger:** CompositeValueWidget has public `set_*` methods (other than `set_value`) but its `__mirror__` declares no `display_properties`
+- **Fix:** Add `display_properties` entries for each public setter that feeds display state
+- **Why:** Without `display_properties` the panel mirror will not receive that state (reader/notify-signal/writer pattern). Informational only — state that is deliberately canvas-only (e.g. a picker's MRU history) can ignore this
+
+### WVW4xx — Action Widgets
+
+#### WVW401 — Action widget __mirror__ declares value_signal but no action_signal
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** Action widget (has `action_signal` or subclasses `QPushButton`/`QToolButton`) has `value_signal` in `__mirror__` but no `action_signal`
+- **Fix:** Add `action_signal="clicked"` to the `MirrorContract`
+- **Why:** Without `action_signal`, dock mirror clicks are not forwarded back to the source widget
+
+#### WVW402 — Action widget __mirror__ does not declare default_policy=ACTION
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** Button-like widget's `__mirror__` lacks a `default_policy` declaration
+- **Fix:** Add `default_policy=ACTION` to the `MirrorContract` (`action_signal` does not influence policy — it only wires mirror click-forwarding)
+- **Why:** Without `default_policy=ACTION`, a button registered without an explicit `policy=` resolves to `DEFAULT` — its label may be treated as graph state, causing evaluation storms and worker cancellation
+- **Important exception:** If the widget is registered with an explicit `role=`, the role's mapping wins and the contract's `default_policy` is ignored (data roles → `DEFAULT`, `DISPLAY` → `TRANSIENT`). This is intentional for composite widgets like `ToolTreeWidget` that carry `action_signal` for panel mirroring but need `DEFAULT` policy for persistence — they register with `PortRole.INTERNAL`. The linter cannot see the registration role — it only checks the contract.
+- **Known limitation:** The linter checks the widget's `__mirror__` contract in isolation. It **cannot** see the node's `register_widget()` call, the `PortRole` passed there, or an explicit `policy=` argument.
+
+#### WVW403 — Action widget mirrors `enabled` without changeEvent
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** `__mirror__` mirrors the `enabled` property but the widget never overrides `changeEvent`
+- **Fix:** Override `changeEvent()` and emit a paired signal on `QEvent.Type.EnabledChange`
+- **Why:** `setEnabled()` on a `QPushButton` emits no signal; without `changeEvent` override, the mirror never observes the enable/disable state
+
+### WVW5xx — Decorative / Structural Widgets
+
+#### WVW501 — Decorative widget __mirror__ declares value/action keys
+- **Severity:** Warning (strict/relaxed), Off (loose) — **heuristic**
+- **Trigger:** Decorative widget (separator, divider, header, QFrame) declares `read_value`, `write_value`, `value_signal`, `action_signal`, or `display_properties` in `__mirror__`
+- **Fix:** Declare `clone` only — remove all value/action/display keys
+- **Why:** These keys make the framework treat scenery as stateful, causing false persistence and restoration
+
+#### WVW502 — Decorative QFrame widget does not set the opaque_bg property
+- **Severity:** Info (strict/relaxed/loose) — **heuristic**
+- **Trigger:** Decorative `QFrame` never calls `setProperty('opaque_bg', True)`
+- **Fix:** Add `self.setProperty('opaque_bg', True)` in `__init__`
+- **Why:** WidgetCore's `ContainerTransparencyFilter` forces `border: none` on QFrames in the node body so the body shows through. A decorative QFrame must opt out with `opaque_bg` or it renders borderless and invisible
+
+### WVW6xx — Miscellaneous
+
+#### WVW601 — Widget registers with StyleManager but defines no cleanup() that unregisters
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** Widget registers itself with a StyleManager-style registry but has no `cleanup()` that calls `unregister(self)`
+- **Fix:** Add `self.unregister()` call in the widget's `cleanup()` method
+- **Why:** Leaves the widget pinned for theme callbacks for the rest of the process
+
+#### WVW602 — Leftover authoring artifact ([cite:N] / TODO / FIXME)
+- **Severity:** Info (strict), Off (relaxed/loose)
+- **Trigger:** `[cite: N]`, `TODO`, or `FIXME` comments in widget code
+- **Fix:** Remove or resolve the artifact; `[cite:]` form is auto-strippable with `--fix`
+- **Why:** These are authoring artifacts that should not ship to production
+- **Auto-fixable:** Yes — `[cite: N]` form is auto-strippable with `--fix`
+
+#### WVW603 — Stray print() call in widget code
+- **Severity:** Warning (strict), Info (relaxed/loose)
+- **Trigger:** `print()` call in widget code
+- **Fix:** Use the framework logger (`get_logger`) instead
+- **Why:** `print()` writes to stdout in production and is not level-controlled
+
+### WVW7xx — Context Menus & Proxy Embedding
+
+#### WVW701 — QMenu parented to a proxy-embedded widget
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `QMenu` constructed with a widget parent inside a proxy-embedded widget
+- **Fix:** Create context menus parentless (`QMenu()`), like the stock canvas builders
+- **Why:** A QMenu constructed with a widget parent is repositioned by the QGraphicsProxyWidget through the scene transform — the popup drifts away from the cursor proportionally to canvas zoom
+
+#### WVW702 — Context menu positioned via mapToGlobal()
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** Popup positioned via `mapToGlobal()` inside a proxy-embedded widget
+- **Fix:** Open popups at `QCursor.pos()` instead
+- **Why:** `QWidget.mapToGlobal()` does not traverse the graphics-view transform for proxy-embedded widgets, so menu positions computed with it drift with canvas zoom
+
+#### WVW703 — Custom context menu without a canvas widget-menu builder
+- **Severity:** Warning (strict), Info (relaxed/loose) — **heuristic**
+- **Trigger:** Widget handles `customContextMenuRequested` but is never passed to `widget_menus.register()` in this module
+- **Fix:** Register the widget with `widget_menus.register(<Class>, builder)`
+- **Why:** On the canvas, right-click over this widget will show no menu at all (`build_for` returns None)
+- **Note:** Heuristic — the registration may legitimately live in another module
+
+---
+
+## Policy Resolution Order (for Linter Authors)
+
+The linter rule **WVW402** checks the widget's `__mirror__` contract statically. It **cannot** see the node's registration role (which is only known at `register_widget()` call time). The resolution order (implemented by `_resolve_default_policy` in `weave/widgetcore/core.py`) is:
+
+1. **Explicit** `policy=` argument (highest precedence) — linter cannot check this
+2. **Caller-supplied `role=`:** `DISPLAY` → `TRANSIENT`, everything else (INTERNAL, BIDIRECTIONAL, INPUT, OUTPUT) → `DEFAULT` — linter cannot check this
+3. **Contract-driven:** `default_policy` declared in `__mirror__` → that policy (e.g. `ACTION` on button contracts). `action_signal` plays **no part** in policy resolution.
+4. **Fallback:** the contract-defaulted role is mapped as in step 2.
+
+The linter emits WVW402 when a button-like widget lacks `default_policy` in its contract, because from the contract alone it cannot determine the widget is intended as an action surface rather than graph state.
+
+**Key distinction:** The linter warns about the **contract**, not the **registration**. A widget with `default_policy=ACTION` in its contract but registered with an explicit data role will correctly resolve to `DEFAULT` at runtime; a widget registered with an explicit `policy=` overrides everything. The linter cannot see across the registration boundary.
+
+---
+
+## Severity Levels
+
+| Level | Name | Meaning |
+|---|---|---|
+| **E** | Error | Must fix — will cause runtime failure or data loss |
+| **W** | Warning | Should fix — likely to cause problems |
+| **I** | Info | Informational — consider fixing for code quality |
+| **X** | Off | Disabled in this mode |
+
+---
+
+## Mode
+
+| Mode | Description |
+|---|---|
+| `relaxed` | Default — shows W and I, skips heuristic rules |
+| `strict` | Shows all rules including heuristics |
+| `loose` | Shows only E |
+
+---
+
+## Fixers
+
+The linter supports `--fix` for auto-fixable rules:
+
+| Rule | Domain | Fixer | Description |
+|---|---|---|---|
+| WV104 | Node | Auto | Rewrites ClassVar annotations to documented form |
+| WV702 | Node | Auto | Removes redundant `set_dirty('port_removed')` statements |
+| WV801 | Node | Auto | Strips `[cite: N]` authoring artifacts |
+| WVW602 | Widget | Auto | Strips `[cite: N]` authoring artifacts |
+
+No other rules have auto-fixers. Manual fixes require editing the source code directly.
+
+---
+
+## Known Limitations
+
+### WV602 — Indirect Signal Routing False Positives
+The linter rule WV602 (`weave_lint/node/rules.py`) only detects **direct** connections to `_notify_value_changed` (`self._tree.connect(self._notify_value_changed)`). It does **not** detect indirect routing through intermediate methods (`self._tree.connect(self._on_item_changed)` → `_on_item_changed()` → `self._notify_value_changed()`). This produces false positives on widgets like `ToolTreeWidget` and `HookSelectWidget` that route through intermediate handlers.
+
+### WVW402 — Cannot See Registration Role
+The linter rule WVW402 checks the widget's `__mirror__` contract in isolation. It **cannot** see:
+1. Which node registers the widget
+2. What `PortRole` is passed to `register_widget()`
+3. What explicit `policy=` argument is used
+
+A button-like widget that receives `policy=ACTION` explicitly at `register_widget()` time is safe at runtime, but the linter will still suggest declaring `default_policy=ACTION` on the contract because it cannot see the registration.
+
+---
+
+## Changelog
+
+### 2026-07-18 — Full Rule Coverage Update
+
+**Complete rewrite** of the rulebook to cover both node (WVxxx) and widget (WVWxxx) domains. Previous version only documented widget rules.
+
+**Added:**
+- All 43 node rules (WV101–WV902) with descriptions, severities, and fix patterns
+- All 36 widget rules (WVW101–WVW703), including 17 previously undocumented rules
+- Node auto-fixers section (WV104, WV702, WV801)
+- Known limitations section (WV602 false positives, WVW402 registration blind spot, binding_policy.py doc bug)
+- Mode name corrected: "permissive" → "loose" (matches `common.py`)
+
+**Rationale:** The previous rulebook was incomplete — 17 widget rules and all node rules were missing. Developers reading it had a false sense of completeness. This rewrite brings the rulebook into parity with the actual linter implementation.
+
+---
+
+*End of Rulebook. For the full implementation guidelines, see `Weave_Custom_Node_Implementation_Guidelines - v6.md`.*

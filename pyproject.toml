@@ -1,34 +1,62 @@
-[build-system]
-requires = ["setuptools>=61.0", "wheel"]
-build-backend = "setuptools.build_meta"
+# Tooling configuration for the weave repository.
+# The repo is run in place (no build system); this file only configures
+# dev tools. Install them with:  pip install ruff mypy
+#
+# - ruff: picked up automatically by `ruff check` and by the weave_lint
+#   ruff pass (python -m weave_lint <paths>).
+# - mypy: scoped to the typed core (contracts + Qt-free engine) so the
+#   output is actionable; widen `files` as more modules gain types.
 
-[project]
-name = "optics-weave"
-version = "0.1.0"
-authors = [
-  { name="opticsWolf", email="opticswolf@protonmail.com" },
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["__pycache__", "*.bak"]
+
+[tool.ruff.lint]
+# Grown deliberately from the initial ["F", "E9"]: W (whitespace/style
+# warnings, auto-fixable) and B (bugbear — likely-bug patterns) added
+# once the codebase was clean under them. Next candidate: the E series
+# (E501/E7xx are ~750 style findings — churn, low value; decide later).
+select = ["F", "E9", "W", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# NAME = PortType(...) registration style — assignments document the type.
+"weave/node/port_registry.py" = ["F841"]
+# QApplication keep-alive assignments in test bootstrap.
+"tests/*" = ["F841"]
+# theme_bridge keep-alive in the example app.
+"weave_gui_dock_adapter_example3.py" = ["F841"]
+# CanvasInteractionState's empty methods are optional hooks by design,
+# not forgotten abstract methods.
+"weave/canvas/states/base.py" = ["B027"]
+# Silk capability/toolset lifecycle methods are optional hooks by design
+# (ported from silk-playground), not forgotten abstract methods.
+"weave/plugins/silk/functions/capabilities.py" = ["B027"]
+"weave/plugins/silk/functions/toolset.py" = ["B027"]
+
+[tool.mypy]
+python_version = "3.12"
+# Scoped adoption: only the modules in `files` report; imports of the
+# not-yet-typed rest of the codebase are followed silently.
+follow_imports = "silent"
+files = [
+    "weave/contracts.py",
+    "weave/evalcontext.py",
+    "weave/engine",
+    "weave/_lazy.py",
+    "weave/_discovery.py",
+    "weave/registry",
+    "weave/logger.py",
+    "weave_lint",
 ]
-description = "A modular PySide6 framework for visual synthesis of high-concurrency simulation workflows."
-readme = "README.md"
-requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: Apache Software License",
-    "Operating System :: OS Independent",
-    "Topic :: Scientific/Engineering :: Physics",
-    "Intended Audience :: Science/Research",
-]
-dependencies = [
-    "PySide6>=6.4.0",
-]
+ignore_missing_imports = true
+warn_unused_ignores = true
+no_implicit_optional = true
 
-[project.scripts]
-weave-gui = "weave.main:main"
+[tool.weave_lint]
+# Domain-specific lint config (python -m weave_lint [node|widget]).
+# mode = "relaxed"
+# ignore = []
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.black]
-line-length = 88
-target-version = ['py310']
+[tool.weave_widget_lint]
+# mode = "relaxed"

@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""Orchestrator / Agent-Spec nodes + Agent inbox-outbox (real Qt, subprocess).
+
+Subprocess-isolated (real Qt nodes) like test_signoff_node / test_plan_viewer.
+Covers: the Agent Spec node accumulates a worker chain; the Orchestrator node
+mounts the delegation tools on its toolset and runs an end-to-end delegation with
+scripted fake models; and the Agent node turns an inbound message into the task
+and emits a threaded outbox reply.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+class FakeModel:
+    def __init__(self, responses):
+        self._responses = list(responses)
+
+    def create_chat_completion(self, messages, stream=False, **kw):
+        text = self._responses.pop(0) if self._responses else "(exhausted)"
+        if not stream:
+            return {"choices": [{"message": {"content": text}}]}
+
+        def gen():
+            yield {"choices": [{"delta": {"content": text}}]}
+            yield {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+
+        return gen()
+
+    def tokenize(self, b):
+        return [0] * max(1, len(b) // 4)
+
+
+def _handle(responses):
+    return {"backend": "gguf", "model": FakeModel(responses)}
+
+
+def _fence(name, **args):
+    return "```tool_call\n" + json.dumps({"name": name, "arguments": args}) + "\n```"
+
+
+def _run_checks() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+
+    import weave.plugins.silk  # noqa: F401  (registers nodes)
+    from weave.registry import NODE_REGISTRY
+    from weave.plugins.silk.functions.role import DEFAULT_ROLE
+    from weave.plugins.silk.functions.subagent import AgentSpec
+    from weave.plugins.silk.functions.tool_box import ToolBox
+    from weave.plugins.silk.functions.messaging import AgentMessage
+
+    def node(cls):
+        n = NODE_REGISTRY.instantiate(cls)
+        assert n is not None, cls
+        return n
+
+    # ── Agent Spec node: accumulates a chain, skips an invalid model ──
+    spec_node = node("SilkAgentSpecNode")
+    out = spec_node.compute({"model_obj": _handle(["x"]),
+                             "worker_name": "researcher",
+                             "description": "web research", "agents_in": []})
+    chain = out["agents"]
+    assert len(chain) == 1 and chain[0].name == "researcher"
+    assert chain[0].description == "web research"
+    out2 = spec_node.compute({"model_obj": _handle(["x"]),
+                              "worker_name": "writer", "agents_in": chain})
+    assert [s.name for s in out2["agents"]] == ["researcher", "writer"]
+    # An invalid model does not add a worker (chain passes through).
+    out3 = spec_node.compute({"model_obj": {"backend": "no"}, "agents_in": chain})
+    assert out3["agents"] == chain
+    spec_node.cleanup()
+    print("PASS agent spec chain")
+
+    # ── Orchestrator node: attaches delegate tools + runs a delegation ──
+    orch = node("SilkOrchestratorNode")
+    orch.emit_stream = lambda *a, **k: None  # detach from graph plumbing
+    orch_toolset = ToolBox(db_pool=None, user_session={"agent_id": "orchestrator"})
+    worker = AgentSpec(model_handle=_handle(["the worker's finding"]),
+                       role=DEFAULT_ROLE, name="researcher", description="research")
+    result = orch.compute({
+        "model_obj": _handle([_fence("delegate", worker="researcher",
+                                     task="find X"), "done: integrated finding"]),
+        "toolset": orch_toolset, "role": DEFAULT_ROLE,
+        "user_prompt": "coordinate the work", "workers": [worker],
+    })
+    assert "delegate" in orch_toolset.tools, "delegation tools mounted on toolset"
+    assert result["response"].strip() == "done: integrated finding"
+    orch.cleanup()
+    print("PASS orchestrator delegates end-to-end")
+
+    # ── Orchestrator with workers but no toolset: runs as a plain agent ──
+    orch2 = node("SilkOrchestratorNode")
+    orch2.emit_stream = lambda *a, **k: None
+    r2 = orch2.compute({
+        "model_obj": _handle(["just answering directly"]),
+        "toolset": None, "role": DEFAULT_ROLE,
+        "user_prompt": "hi", "workers": [worker],
+    })
+    assert r2["response"].strip() == "just answering directly"
+    orch2.cleanup()
+    print("PASS orchestrator degrades without toolset")
+
+    # ── Agent node: inbox becomes the task, outbox threads the reply ──
+    agent = node("SilkAgentNode")
+    agent.emit_stream = lambda *a, **k: None
+    inbox = AgentMessage(content="please summarise", sender="boss",
+                         recipient="agent", kind="task")
+    res = agent.compute({
+        "model_obj": _handle(["here is the summary"]),
+        "user_prompt": "", "inbox": inbox.to_dict(),
+    })
+    assert res["response"].strip() == "here is the summary"
+    ob = res["outbox"]
+    assert ob["kind"] == "result" and ob["content"].strip() == "here is the summary"
+    assert ob["correlation_id"] == inbox.correlation_id, "reply threads the inbox"
+    assert ob["recipient"] == "boss", "reply goes back to the sender"
+    agent.cleanup()
+    print("PASS agent inbox->task, outbox reply")
+
+
+def test_orchestrator_nodes():
+    proc = subprocess.run(
+        [sys.executable, os.path.abspath(__file__)],
+        capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, (
+        f"orchestrator node check failed (exit {proc.returncode}):\n"
+        f"{proc.stdout}\n{proc.stderr}"
+    )
+
+
+if __name__ == "__main__":
+    _run_checks()
+    print("PASS test_orchestrator_nodes")
