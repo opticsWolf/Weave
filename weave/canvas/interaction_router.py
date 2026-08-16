@@ -122,9 +122,27 @@ class InteractionRouter:
         for node in list(self._locked_nodes.keys()):
             self.unlock_node_mobility(node)
 
+    def owns_mouse_gesture(self) -> bool:
+        """True if an embedded widget owns the *current mouse gesture*.
+
+        Only the explicit trackers count: a widget claimed the press via its
+        interaction policy (``_active_widget``) or the node's mobility was
+        locked for it (``_locked_nodes``).  Both are armed on press and cleared
+        on release, so this is strictly per-gesture.
+
+        Deliberately **not** ``is_widget_active()``: that one also reports the
+        scene's focus item, and ``QGraphicsScene`` hands focus to the topmost
+        *focusable* item under a press — which is the node's proxy for any
+        click over the widget area, even a passive label that ignored the
+        press and let the node take the drag.  Gating drag-time canvas
+        behaviour (grid snapping, shake) on focus therefore disables it for
+        perfectly ordinary node drags.
+        """
+        return self._active_widget is not None or bool(self._locked_nodes)
+
     def is_widget_active(self) -> bool:
         # Primary: Explicit interaction trackers (mouse/drags)
-        if self._active_widget is not None or bool(self._locked_nodes):
+        if self.owns_mouse_gesture():
             return True
 
         # Fallback: Native scene focus (covers Tab traversal & programmatic focus)

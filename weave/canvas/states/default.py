@@ -326,11 +326,14 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             self._last_mouse_pos = None
             return False
 
-        # 3. If a widget is actively focused, yield idle mouse moves to Qt.
+        # 3. If a widget owns this gesture, yield idle mouse moves to Qt.
         # This prevents the canvas from processing shakes or background drags
-        # while the user is editing text/interacting with a widget.
+        # while the user is editing text/interacting with a widget.  Ownership
+        # (not focus) is the test: the scene focuses the node's proxy for any
+        # press over the widget area, so focus would also disable the shake for
+        # ordinary node drags started on a passive widget.
         router = getattr(self.canvas, "interaction_router", None)
-        if router and router.is_widget_active():
+        if router and router.owns_mouse_gesture():
             return False
 
         # 4. Shake gesture detection (only active when dragging & no widget focused)

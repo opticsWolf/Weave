@@ -150,6 +150,13 @@ class CanvasView(QGraphicsView):
         event.accept()
 
     def mousePressEvent(self, event: QMouseEvent):
+        # A new gesture while we still believe we are panning means the
+        # middle-button release never arrived (focus change, cursor left the
+        # view, a modal opened). Close the pan out before anything else so the
+        # view is not left hand-scrolling and non-interactive.
+        if self._is_panning and event.button() != Qt.MouseButton.MiddleButton:
+            self._stop_panning(event)
+
         # Prevent right-click from starting a rubber band selection drag
         if event.button() == Qt.MouseButton.RightButton:
             self.setDragMode(QGraphicsView.DragMode.NoDrag)
@@ -195,7 +202,21 @@ class CanvasView(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def _start_panning(self, event: QMouseEvent):
+        """Drive ``ScrollHandDrag`` from the middle button.
+
+        Qt only hand-scrolls on the **left** button, so the middle-button press
+        is replayed as a synthetic left press.  The view is put in
+        non-interactive mode for the duration: hand-scrolling still works (Qt
+        handles it above the interaction check), but the synthetic press and
+        its release are kept out of the scene.  Without that the scene sees a
+        left-button press it never sees released if the real middle-button
+        release goes missing — leaving an implicit mouse grab on the node under
+        the cursor, which then teleports on the next click (see
+        ``Canvas._drop_stale_grab``).  It also silently selected that node and
+        armed the state machine's node-drag bookkeeping.
+        """
         self._is_panning = True
+        self.setInteractive(False)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         fake = QMouseEvent(
             QEvent.Type.MouseButtonPress,
@@ -215,6 +236,7 @@ class CanvasView(QGraphicsView):
         )
         super().mouseReleaseEvent(fake)
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        self.setInteractive(True)
 
     def mouseDoubleClickEvent(self, event):
         if (event.modifiers() & Qt.KeyboardModifier.ControlModifier and

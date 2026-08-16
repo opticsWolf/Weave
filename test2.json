@@ -1,0 +1,303 @@
+{
+  "meta": {
+    "version": "4.0",
+    "exported_at": "2026-07-18T15:53:10.934764+00:00"
+  },
+  "canvas": {},
+  "nodes": [
+    {
+      "id": "299b3008-43b6-4708-b056-ad91bbb94c78",
+      "class": "SilkRoleNode",
+      "state": {
+        "id": "299b3008-43b6-4708-b056-ad91bbb94c78",
+        "title": "Silk Role",
+        "width": 340,
+        "height": 466,
+        "pos": [
+          -179.0,
+          -636.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "instructions",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "role",
+            "datatype": "silk_role",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "role_id": "",
+          "instructions": "",
+          "allow_all": true,
+          "checked_tools": [
+            "append_file",
+            "copy_file",
+            "create_directory",
+            "delete_file",
+            "diff_files",
+            "directory_tree",
+            "edit_file",
+            "file_info",
+            "find_files",
+            "insert_text",
+            "list_directory",
+            "move_file",
+            "read_file",
+            "search_files",
+            "view_file",
+            "write_file"
+          ],
+          "max_risk": "",
+          "max_rounds": 16,
+          "hooks_config": {
+            "names": [
+              "log_tool_calls"
+            ],
+            "configs": {}
+          }
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "6e8dec74-5234-4573-a529-f82e1ad4916d",
+      "class": "FolderListNode",
+      "state": {
+        "id": "6e8dec74-5234-4573-a529-f82e1ad4916d",
+        "title": "Folder List",
+        "width": 200,
+        "height": 209,
+        "pos": [
+          -1420.0,
+          -640.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "folders",
+            "datatype": "dirpath_list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "folder_paths": [
+            "D:/User/Documents/Python/test"
+          ]
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "3a433346-1305-48cc-8856-34a28c07e75d",
+      "class": "SilkToolBoxNode",
+      "state": {
+        "id": "3a433346-1305-48cc-8856-34a28c07e75d",
+        "title": "Silk ToolBox",
+        "width": 340,
+        "height": 678.0,
+        "pos": [
+          -1087.0949999999996,
+          -651.9924999999998
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "sandbox_roots",
+            "datatype": "dirpath_list",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "toolchains",
+            "datatype": "toolchains",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "toolbox",
+            "datatype": "silk_toolbox",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "root_paths",
+            "datatype": "dirpath_list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "sandbox_root": "",
+          "enable_read": true,
+          "enable_write": true,
+          "enable_manipulate": true,
+          "enable_ripgrep": true,
+          "max_read_kib": 512,
+          "hooks_config": {
+            "names": [
+              "log_tool_calls",
+              "timing"
+            ],
+            "configs": {}
+          },
+          "category_filter": "All categories"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "root_history": []
+      }
+    },
+    {
+      "id": "012961ad-a8c1-4989-a760-adc86eea7f1a",
+      "class": "SilkToolSetNode",
+      "state": {
+        "id": "012961ad-a8c1-4989-a760-adc86eea7f1a",
+        "title": "Silk ToolSet",
+        "width": 440,
+        "height": 449.0,
+        "pos": [
+          -700.0,
+          -600.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "toolbox",
+            "datatype": "silk_toolbox",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "permissions",
+            "datatype": "file_permissions",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "checked_tools": [
+            "append_file",
+            "copy_file",
+            "create_directory",
+            "delete_file",
+            "diff_files",
+            "directory_tree",
+            "edit_file",
+            "file_info",
+            "find_files",
+            "insert_text",
+            "list_directory",
+            "move_file",
+            "read_file",
+            "search_files",
+            "view_file",
+            "write_file"
+          ]
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "source_node_id": "012961ad-a8c1-4989-a760-adc86eea7f1a",
+      "target_node_id": "299b3008-43b6-4708-b056-ad91bbb94c78",
+      "source_port_name": "toolset",
+      "target_port_name": "toolset",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "6e8dec74-5234-4573-a529-f82e1ad4916d",
+      "target_node_id": "3a433346-1305-48cc-8856-34a28c07e75d",
+      "source_port_name": "folders",
+      "target_port_name": "sandbox_roots",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "3a433346-1305-48cc-8856-34a28c07e75d",
+      "target_node_id": "012961ad-a8c1-4989-a760-adc86eea7f1a",
+      "source_port_name": "toolbox",
+      "target_port_name": "toolbox",
+      "type": "NodeTrace"
+    }
+  ],
+  "view": {}
+}

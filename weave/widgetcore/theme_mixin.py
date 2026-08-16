@@ -64,8 +64,19 @@ _fusion_style = None
 
 
 def get_proxy_style():
-    """Return a cached QStyle instance for use inside proxy widgets."""
+    """Return a cached QStyle instance for use inside proxy widgets.
+
+    Self-healing: ``QWidget.setStyle()`` transfers C++ ownership of the
+    style to the widget in PySide6, so destroying any styled widget
+    (e.g. deleting a node) can delete the shared C++ object out from
+    under this cache. Detect that with ``shiboken6.isValid`` and
+    recreate instead of handing out a dead wrapper.
+    """
     global _fusion_style
+    if _fusion_style is not None:
+        import shiboken6
+        if not shiboken6.isValid(_fusion_style):
+            _fusion_style = None
     if _fusion_style is None:
         _fusion_style = QStyleFactory.create(PROXY_WIDGET_STYLE)
         if _fusion_style is None:

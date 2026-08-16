@@ -10,6 +10,7 @@ imported.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -191,7 +192,26 @@ def test_deep_chain_dirty_cascade_is_iterative():
 
 
 def test_no_qt_imported():
-    assert "PySide6" not in sys.modules, "headless engine must not pull in Qt"
+    """The headless engine must import without pulling in Qt.
+
+    Checked in a fresh interpreter: an in-process assertion on
+    ``sys.modules`` is order-dependent under pytest — any earlier
+    Qt-importing test in the shared session pollutes it.
+    """
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = (
+        f"import sys; sys.path.insert(0, {repo_root!r}); "
+        "from weave.engine import ("
+        "DisabledBehavior, HeadlessNode, NodeState, connect, disconnect, run_graph); "
+        "sys.exit(1 if 'PySide6' in sys.modules else 0)"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, (
+        f"headless engine must not pull in Qt "
+        f"(exit {proc.returncode}): {proc.stderr.strip()}"
+    )
 
 
 def main() -> int:

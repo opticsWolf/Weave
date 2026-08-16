@@ -244,3 +244,21 @@ class MarkdownWidget(CompositeValueWidget):
         default_datatype="string",
         suppress_on_write=True,
     )
+
+
+# ── Canvas Context Menu Registration ──
+#
+# The canvas resolves the *registered* widget at the click position —
+# this composite, not its inner QTextEdit — so without an explicit
+# builder the standard text menu never appears (build_for finds no
+# match and returns None, which also suppresses the node menu). Delegate
+# to the stock textedit builder against the inner editor.
+
+from weave.widgetcore import menus as _widget_menus  # noqa: E402
+
+
+def _build_markdown_menu(widget: "MarkdownWidget", binding, canvas):
+    return _widget_menus._build_textedit_menu(widget._text_edit, binding, canvas)
+
+
+_widget_menus.register(MarkdownWidget, _build_markdown_menu)

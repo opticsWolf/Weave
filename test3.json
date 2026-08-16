@@ -1,0 +1,782 @@
+{
+  "meta": {
+    "version": "4.0",
+    "exported_at": "2026-07-19T19:00:36.320741+00:00"
+  },
+  "canvas": {},
+  "nodes": [
+    {
+      "id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "class": "SilkAgentNode",
+      "state": {
+        "id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+        "title": "Silk Agent",
+        "width": 273.0,
+        "height": 778.0,
+        "pos": [
+          -20.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "model_obj",
+            "datatype": "gguf_model",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "role",
+            "datatype": "silk_role",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "system_prompt",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "user_prompt",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "run",
+            "datatype": "exec",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "inference_settings",
+            "datatype": "dict",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "response",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "chat_turn",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "tool_events",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "plan_events",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "done",
+            "datatype": "exec",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "user_prompt": "",
+          "btn_clear": "Clear Context",
+          "btn_run": "Run Agent"
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "silk_agent": {
+          "history": [
+            {
+              "role": "user",
+              "content": "you are named agent A, wait for further instructions"
+            },
+            {
+              "role": "assistant",
+              "content": "The user wants me to acknowledge my name as \"agent A\" and wait for further instructions. I should confirm this and stop.\n</think>\n\nI am agent A, and I am ready for your instructions.",
+              "stats": {
+                "input_tokens": 0,
+                "output_tokens": 42,
+                "tps": 11.553960057289448,
+                "finish_reason": "stop"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e3c6012c-8094-46ca-a200-2a85306437e2",
+      "class": "GGUFLNode",
+      "state": {
+        "id": "e3c6012c-8094-46ca-a200-2a85306437e2",
+        "title": "GGUF Loader",
+        "width": 351,
+        "height": 761.0,
+        "pos": [
+          -562.1553749999998,
+          -631.7624999999998
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "model_path",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "prompt_cache",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "model_obj",
+            "datatype": "gguf_model",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "pool_info",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "model_path": "..\\..\\..\\..\\AI-Software\\Hugging_Face_Models\\tminh\\Qwen3.6-28B-REAP-MTP-GGUF\\reap28b-iQ4_K_M-MTP.gguf",
+          "mode": "advanced",
+          "gpu_layers": -1,
+          "n_ctx": 44096,
+          "pool_size": 2,
+          "n_threads": -1,
+          "seed": -1,
+          "n_batch": 512,
+          "flash_attn": false,
+          "use_mmap": true,
+          "type_k": "f16",
+          "type_v": "f16",
+          "prompt_cache": "",
+          "prompt_cache_all": false,
+          "prompt_cache_ro": false,
+          "clear_on_return": true,
+          "cram": 0,
+          "btn_load": "Eject Model"
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "543fd012-5cdb-456b-b4c0-19022426affa",
+      "class": "GenericDisplayNode",
+      "state": {
+        "id": "543fd012-5cdb-456b-b4c0-19022426affa",
+        "title": "Generic Display",
+        "width": 380,
+        "height": 400,
+        "pos": [
+          140.0,
+          -420.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "data",
+            "datatype": "any",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "class": "SilkAgentNode",
+      "state": {
+        "id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+        "title": "Silk Agent",
+        "width": 273.0,
+        "height": 778.0,
+        "pos": [
+          320.0,
+          20.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "model_obj",
+            "datatype": "gguf_model",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "role",
+            "datatype": "silk_role",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "system_prompt",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "user_prompt",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "run",
+            "datatype": "exec",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "inference_settings",
+            "datatype": "dict",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "response",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "chat_turn",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "tool_events",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "plan_events",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "done",
+            "datatype": "exec",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "user_prompt": "",
+          "btn_clear": "Clear Context",
+          "btn_run": "Run Agent"
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "silk_agent": {
+          "history": [
+            {
+              "role": "user",
+              "content": "what is your name"
+            },
+            {
+              "role": "assistant",
+              "content": "The user is asking for my name. I should answer this question directly.\n</think>\n\nMy name is Qwen. I'm a large language model developed by Qwen. How can I help you today?",
+              "stats": {
+                "input_tokens": 0,
+                "output_tokens": 42,
+                "tps": 14.90942941974084,
+                "finish_reason": "stop"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4780c8cd-b3ac-405b-9e73-9aa12b95a9cf",
+      "class": "FolderListNode",
+      "state": {
+        "id": "4780c8cd-b3ac-405b-9e73-9aa12b95a9cf",
+        "title": "Folder List",
+        "width": 200,
+        "height": 209,
+        "pos": [
+          -1380.0,
+          100.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "folders",
+            "datatype": "dirpath_list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "folder_paths": [
+            "D:/User/Documents/Python/test"
+          ]
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "78c92503-8764-48c2-8065-11304aa7945c",
+      "class": "SilkToolSetNode",
+      "state": {
+        "id": "78c92503-8764-48c2-8065-11304aa7945c",
+        "title": "Silk ToolSet",
+        "width": 291.0,
+        "height": 449.0,
+        "pos": [
+          -720.0,
+          160.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "toolbox",
+            "datatype": "silk_toolbox",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "permissions",
+            "datatype": "file_permissions",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "checked_tools": [
+            "directory_tree",
+            "file_info",
+            "find_files",
+            "list_directory",
+            "read_file",
+            "search_files",
+            "view_file"
+          ]
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "14947a24-75cd-49e2-8961-5bc1c38d3764",
+      "class": "SilkRoleNode",
+      "state": {
+        "id": "14947a24-75cd-49e2-8961-5bc1c38d3764",
+        "title": "Silk Role",
+        "width": 293,
+        "height": 641,
+        "pos": [
+          -400.0,
+          160.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "toolset",
+            "datatype": "silk_toolset",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "instructions",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "role",
+            "datatype": "silk_role",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "role_id": "",
+          "instructions": "",
+          "allow_all": false,
+          "checked_tools": [
+            "directory_tree",
+            "file_info",
+            "find_files",
+            "list_directory",
+            "read_file",
+            "search_files",
+            "view_file"
+          ],
+          "max_risk": "",
+          "max_rounds": 16,
+          "hooks_config": {
+            "names": [],
+            "configs": {}
+          }
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    },
+    {
+      "id": "059931ac-30b5-460a-8b58-e2dbfb01542a",
+      "class": "SilkToolBoxNode",
+      "state": {
+        "id": "059931ac-30b5-460a-8b58-e2dbfb01542a",
+        "title": "Silk ToolBox",
+        "width": 360,
+        "height": 701.0,
+        "pos": [
+          -1060.0,
+          140.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "sandbox_roots",
+            "datatype": "dirpath_list",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "toolchains",
+            "datatype": "toolchains",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "toolbox",
+            "datatype": "silk_toolbox",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "root_paths",
+            "datatype": "dirpath_list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "sandbox_root": "",
+          "enable_read": true,
+          "enable_write": false,
+          "enable_manipulate": false,
+          "enable_ripgrep": true,
+          "enable_planning": false,
+          "max_read_kib": 512,
+          "hooks_config": {
+            "names": [
+              "log_tool_calls",
+              "timing",
+              "usage_meter"
+            ],
+            "configs": {}
+          },
+          "category_filter": "All categories"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "root_history": []
+      }
+    },
+    {
+      "id": "ce2fe5c5-900c-4e2e-9d93-ecc3d6e8cb89",
+      "class": "AgentInferenceSettingsNode",
+      "state": {
+        "id": "ce2fe5c5-900c-4e2e-9d93-ecc3d6e8cb89",
+        "title": "Inference Settings",
+        "width": 300,
+        "height": 523,
+        "pos": [
+          -380.0,
+          840.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "gen_params",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "temperature": 0.6,
+          "use_max_tokens": true,
+          "max_tokens": 4024,
+          "stop_strings": "",
+          "top_k": 40,
+          "use_top_p": true,
+          "top_p": 0.95,
+          "use_min_p": true,
+          "min_p": 0.0,
+          "use_repeat_penalty": true,
+          "repeat_penalty": 1.0,
+          "use_presence_penalty": true,
+          "presence_penalty": 0.05,
+          "use_frequency_penalty": true,
+          "frequency_penalty": 0.1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "source_node_id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "target_node_id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "source_port_name": "done",
+      "target_port_name": "run",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "e3c6012c-8094-46ca-a200-2a85306437e2",
+      "target_node_id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "source_port_name": "model_obj",
+      "target_port_name": "model_obj",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "e3c6012c-8094-46ca-a200-2a85306437e2",
+      "target_node_id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "source_port_name": "model_obj",
+      "target_port_name": "model_obj",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "e3c6012c-8094-46ca-a200-2a85306437e2",
+      "target_node_id": "543fd012-5cdb-456b-b4c0-19022426affa",
+      "source_port_name": "pool_info",
+      "target_port_name": "data",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "78c92503-8764-48c2-8065-11304aa7945c",
+      "target_node_id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "source_port_name": "toolset",
+      "target_port_name": "toolset",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "78c92503-8764-48c2-8065-11304aa7945c",
+      "target_node_id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "source_port_name": "toolset",
+      "target_port_name": "toolset",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "78c92503-8764-48c2-8065-11304aa7945c",
+      "target_node_id": "14947a24-75cd-49e2-8961-5bc1c38d3764",
+      "source_port_name": "toolset",
+      "target_port_name": "toolset",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "14947a24-75cd-49e2-8961-5bc1c38d3764",
+      "target_node_id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "source_port_name": "role",
+      "target_port_name": "role",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "14947a24-75cd-49e2-8961-5bc1c38d3764",
+      "target_node_id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "source_port_name": "role",
+      "target_port_name": "role",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "059931ac-30b5-460a-8b58-e2dbfb01542a",
+      "target_node_id": "78c92503-8764-48c2-8065-11304aa7945c",
+      "source_port_name": "toolbox",
+      "target_port_name": "toolbox",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "4780c8cd-b3ac-405b-9e73-9aa12b95a9cf",
+      "target_node_id": "059931ac-30b5-460a-8b58-e2dbfb01542a",
+      "source_port_name": "folders",
+      "target_port_name": "sandbox_roots",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "ce2fe5c5-900c-4e2e-9d93-ecc3d6e8cb89",
+      "target_node_id": "7ae22c9b-56e0-449e-91ce-9b97ab83fe8c",
+      "source_port_name": "gen_params",
+      "target_port_name": "inference_settings",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "ce2fe5c5-900c-4e2e-9d93-ecc3d6e8cb89",
+      "target_node_id": "a75a3cfc-3e50-463f-aa76-f971bb3d88a1",
+      "source_port_name": "gen_params",
+      "target_port_name": "inference_settings",
+      "type": "NodeTrace"
+    }
+  ],
+  "view": {}
+}

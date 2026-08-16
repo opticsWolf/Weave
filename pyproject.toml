@@ -29,6 +29,10 @@ select = ["F", "E9", "W", "B"]
 # CanvasInteractionState's empty methods are optional hooks by design,
 # not forgotten abstract methods.
 "weave/canvas/states/base.py" = ["B027"]
+# Silk capability/toolset lifecycle methods are optional hooks by design
+# (ported from silk-playground), not forgotten abstract methods.
+"weave/plugins/silk/functions/capabilities.py" = ["B027"]
+"weave/plugins/silk/functions/toolset.py" = ["B027"]
 
 [tool.mypy]
 python_version = "3.12"

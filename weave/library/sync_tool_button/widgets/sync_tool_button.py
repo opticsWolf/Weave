@@ -16,8 +16,11 @@ from weave.themes.styles import StyleManager
 from weave.themes.core_theme import StyleCategory
 from weave.widgetcore.icons import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract
+from weave.widgetcore.binding_policy import ACTION
 
-_ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
+# Shared icon set under weave/resources — this library package ships no
+# icons of its own (parents[3] = the top-level ``weave`` package dir).
+_ICON_DIR: Path = Path(__file__).resolve().parents[3] / "resources" / "widget_icons"
 
 
 class SyncToolButton(QToolButton):
@@ -387,5 +390,6 @@ class SyncToolButton(QToolButton):
         ),
         default_role       = "internal",
         default_datatype   = "str",
+        default_policy     = ACTION,
         suppress_on_write  = True
     )

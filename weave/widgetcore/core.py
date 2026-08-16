@@ -31,7 +31,7 @@ from weave.themes.styles import StyleManager, StyleCategory
 from weave.panel.mirror_contracts import resolve_mirror_contract
 from weave.widgetcore.interaction_contracts import InteractionPolicy
 from weave.widgetcore.port_models import PortRole, WidgetBinding, PortDefinition
-from weave.widgetcore.binding_policy import BindingPolicy, DEFAULT, TRANSIENT, ACTION
+from weave.widgetcore.binding_policy import BindingPolicy, DEFAULT, TRANSIENT
 from weave.widgetcore.adapter import (
     generic_get, generic_set,
     connect_change_signal, disconnect_change_signal,
@@ -49,27 +49,36 @@ __all__ = ["WidgetCore"]
 # Roles whose persisted value is recomputed on load — never restored from disk.
 _TRANSIENT_ROLES = (PortRole.DISPLAY,)
 
+def _role_policy(role: PortRole) -> BindingPolicy:
+    """Map a concrete role to its policy: DISPLAY → TRANSIENT, else DEFAULT."""
+    return TRANSIENT if role in _TRANSIENT_ROLES else DEFAULT
 
-def _default_policy_for_role(
+
+def _resolve_default_policy(
+    caller_role: Optional[PortRole],
     role: PortRole,
     contract: Optional["MirrorContract"] = None,
 ) -> BindingPolicy:
-    """Resolve the default :class:`BindingPolicy` for a port role.
-    Resolution order:
+    """Resolve the default :class:`BindingPolicy` for a binding.
+    Resolution order (explicit ``policy=`` is handled by the caller):
 
-    1. If the widget's resolved :class:`MirrorContract` declares an
-       action_signal, return :data:`ACTION` regardless of role.
-       Buttons and other action widgets must never propagate label
-       changes as graph edits — doing so cancels in-flight workers
+    1. Caller-supplied role wins: DISPLAY → :data:`TRANSIENT`, everything
+       else → :data:`DEFAULT`.  An explicit role identifies the widget as
+       graph state (or a display surface), so the contract's fallback
+       policy must not override it.
+    2. Contract's ``default_policy`` (e.g. :data:`ACTION` on button
+       contracts).  Buttons and other action widgets must never propagate
+       label changes as graph edits — doing so cancels in-flight workers
        on :class:`ThreadedManualNode` and creates feedback storms.
-    2. DISPLAY role → :data:`TRANSIENT`.
-    3. Everything else (including INTERNAL) → :data:`DEFAULT`.
+    3. Contract-defaulted role: DISPLAY → :data:`TRANSIENT`,
+       everything else → :data:`DEFAULT`.
     """
-    if contract is not None and getattr(contract, "action_signal", None):
-        return ACTION
-    if role in _TRANSIENT_ROLES:
-        return TRANSIENT
-    return DEFAULT
+    if caller_role is not None:
+        return _role_policy(caller_role)
+    default_policy = getattr(contract, "default_policy", None) if contract else None
+    if default_policy is not None:
+        return default_policy
+    return _role_policy(role)
 
 
 class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
@@ -185,20 +194,26 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         # ── Contract auto-resolution ────────────────────────────────
         spec = resolve_mirror_contract(widget)
 
+        def _coerce_role(r: Optional[Union[str, PortRole]]) -> Optional[PortRole]:
+            if isinstance(r, str):
+                try:
+                    return PortRole[r.upper()]
+                except KeyError as e:
+                    raise ValueError(f"Invalid role '{r}'") from e
+            return r
+
+        # An explicit caller role is a statement of intent — it wins over the
+        # contract's default_policy during policy resolution below.
+        caller_role = _coerce_role(role)
+        role = caller_role
         if role is None:
-            role = spec.default_role if (spec and spec.default_role) else PortRole.OUTPUT
+            role = _coerce_role(spec.default_role) if (spec and spec.default_role) else PortRole.OUTPUT
         if datatype is None:
             datatype = spec.default_datatype if (spec and spec.default_datatype) else "any"
 
-        if isinstance(role, str):
-            try:
-                role = PortRole[role.upper()]
-            except KeyError as e:
-                raise ValueError(f"Invalid role '{role}'") from e
-
         # ── Policy resolution ───────────────────────────────────────
         if policy is None:
-            policy = _default_policy_for_role(role, contract=spec)
+            policy = _resolve_default_policy(caller_role, role, contract=spec)
 
         binding = WidgetBinding(
             port_name=port_name,
@@ -440,6 +455,14 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
                 self._set_widget_visible(port_name, False)
         finally:
             self.resume_content_notify(True)
+
+        # The synchronous flush above can race the layout: the proxy-root's
+        # size hint refreshes one event-loop tick after setVisible(), so the
+        # node may have re-fitted against the stale hint. Re-arm the
+        # LayoutRequest firewall and flush once more next tick so auto_resize
+        # runs against the settled hint (no-op if the first pass was right).
+        self._last_size_hint = None
+        QTimer.singleShot(0, self._flush_content_change)
 
     def _set_widget_visible(self, port_name: str, visible: bool) -> None:
         """Toggle visibility of a widget and its QFormLayout label (if any)."""

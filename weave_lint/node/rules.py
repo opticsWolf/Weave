@@ -168,6 +168,43 @@ def wv104(fm, r):
                        f"'{expected}'")
 
 
+@rule("WV105", "node_icon stem has no matching SVG in the icon directory",
+      "§2", W, W, IN)
+def wv105(fm, r):
+    """The icon stems (``node_icon`` / ``node_class_icon`` /
+    ``node_subclass_icon``) must resolve to ``<stem>.svg`` in the node icon
+    directory, or the node renders without any icon — including the
+    default. Checked against ``weave/resources/node_icons`` unless the
+    class overrides ``node_icon_path`` (then resolution is dynamic and
+    skipped)."""
+    from pathlib import Path as _Path
+
+    icon_dir = (_Path(__file__).resolve().parents[2]
+                / "weave" / "resources" / "node_icons")
+    if not icon_dir.is_dir():
+        return  # linter running outside the repo — nothing to check against
+
+    for c in nodes(fm):
+        if "node_icon_path" in c.classvars:
+            continue  # custom directory — resolved at runtime
+        for cv in ("node_icon", "node_class_icon", "node_subclass_icon"):
+            stmt = c.classvars.get(cv)
+            if stmt is None:
+                continue
+            value = getattr(stmt, "value", None)
+            if not (isinstance(value, ast.Constant)
+                    and isinstance(value.value, str)):
+                continue
+            stem = value.value
+            if not stem or stem.startswith(":/"):
+                continue
+            if not (icon_dir / f"{stem}.svg").exists():
+                r.emit(stmt.lineno, stmt.col_offset,
+                       f"'{c.name}.{cv}' = '{stem}' has no "
+                       f"'{stem}.svg' in {icon_dir.name}/ — the node will "
+                       f"render without an icon (not even the default)")
+
+
 def _init_calls(c: ClassInfo) -> set[str]:
     init = c.method("__init__")
     return init.call_tails if init else set()

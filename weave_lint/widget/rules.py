@@ -580,9 +580,8 @@ def wvw308(fm, r):
 # ═══════════════════════ WVW4xx — action widgets ══════════════════════════
 
 
-def _is_action_widget(c: WidgetInfo) -> bool:
-    if c.mirror is not None and c.mirror.has("action_signal"):
-        return True
+def _is_button_widget(c: WidgetInfo) -> bool:
+    """Subclasses a Qt button base — a genuine command surface."""
     for b in c.bases:
         if (last_segment(b) or b) in ACTION_Q_BASES:
             return True
@@ -591,6 +590,15 @@ def _is_action_widget(c: WidgetInfo) -> bool:
             if (last_segment(b) or b) in ACTION_Q_BASES:
                 return True
     return False
+
+
+def _is_action_widget(c: WidgetInfo) -> bool:
+    # action_signal alone does NOT make a widget an action surface for
+    # policy purposes (composites use it for mirror click-forwarding),
+    # but for mirror-wiring rules (WVW401/403) it is a fine signal.
+    if c.mirror is not None and c.mirror.has("action_signal"):
+        return True
+    return _is_button_widget(c)
 
 
 @rule("WVW401", "action widget __mirror__ declares value_signal but no "
@@ -606,25 +614,24 @@ def wvw401(fm, r):
                    f"are not forwarded back to the source (§18.9)")
 
 
-@rule("WVW402", "action widget __mirror__ does not resolve to ACTION policy",
+@rule("WVW402", "action widget __mirror__ does not declare default_policy=ACTION",
       "§5.2 / §13", IN, IN, X, heuristic=True)
 def wvw402(fm, r):
     for c in widgets(fm):
         if c.mirror is None or c.mirror.module_level:
             continue
-        if not _is_action_widget(c):
+        # Button bases only: composites carry action_signal for mirror
+        # click-forwarding without being action surfaces.
+        if not _is_button_widget(c):
             continue
-        # ACTION is contract-driven (action_signal) or explicit default_role.
-        role = str_const(c.mirror.keywords.get("default_role"))
-        if c.mirror.has("action_signal"):
-            continue
-        if role and role.lower() == "action":
+        # ACTION is contract-driven: the contract must state it explicitly.
+        if c.mirror.has("default_policy"):
             continue
         r.emit(c.mirror.lineno, c.mirror.col,
                f"'{c.name}' looks like an action/button widget but its "
-               f"__mirror__ neither declares action_signal nor "
-               f"default_role='action' — it will resolve to DEFAULT policy "
-               f"and a click can be treated as a value write")
+               f"__mirror__ does not declare default_policy=ACTION — "
+               f"registered without an explicit policy it will resolve to "
+               f"DEFAULT and a label change can be treated as a value write")
 
 
 @rule("WVW403", "action widget mirrors `enabled` but never overrides "
@@ -747,3 +754,114 @@ def wvw603(fm, r):
                            f"'{c.name}.{m.name}' contains a bare print() — use "
                            f"the framework logger (get_logger) instead of "
                            f"writing to stdout from widget code")
+
+
+# ═══════════ WVW3xx (cont.) — mirror display-state coverage ═════════════════
+
+
+@rule("WVW309", "public display-state setters not covered by "
+                "display_properties", "§15 / §20", IN, IN, X, heuristic=True)
+def wvw309(fm, r):
+    """A CompositeValueWidget whose content is (partly) fed by public
+    ``set_*`` methods carries display state OUTSIDE its value. Without
+    ``display_properties`` in the MirrorContract that state never reaches a
+    panel mirror — the clone shows checks/decisions on an empty view.
+    Heuristic: informational only; state that is deliberately canvas-only
+    (e.g. a picker's MRU history) can ignore this."""
+    _CONTRACT_SETTERS = {"set_value"}
+    for c in widgets(fm):
+        if not c.is_composite or c.mirror is None:
+            continue
+        if c.mirror.has("display_properties"):
+            continue
+        setters = [
+            m for name, m in c.methods.items()
+            if name.startswith("set_") and name not in _CONTRACT_SETTERS
+            and not name.startswith("set__")
+        ]
+        if setters:
+            names = ", ".join(sorted(m.name for m in setters))
+            r.emit(setters[0].lineno, 0,
+                   f"'{c.name}' feeds display state through public setters "
+                   f"({names}) but its __mirror__ declares no "
+                   f"display_properties — panel mirrors will not receive "
+                   f"that state (reader/notify-signal/writer pattern, §20)")
+
+
+# ═══════════ WVW7xx — context menus & proxy embedding ═══════════════════════
+
+
+def _dotted_calls(node: "ast.AST"):
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call):
+            yield n, (dotted_name(n.func) or "")
+
+
+@rule("WVW701", "QMenu parented to a proxy-embedded widget", "§20.2", W, W, IN)
+def wvw701(fm, r):
+    """A QMenu constructed with a widget parent is repositioned by the
+    QGraphicsProxyWidget through the scene transform — the popup drifts
+    away from the cursor proportionally to canvas zoom. Create context
+    menus parentless (``QMenu()``), like the stock canvas builders."""
+    for c in fm.classes:
+        for m in c.methods.values():
+            for call, fn in _dotted_calls(m.node):
+                if last_segment(fn) != "QMenu" or not call.args:
+                    continue
+                first = call.args[0]
+                is_self = isinstance(first, ast.Name) and first.id == "self"
+                is_self_attr = _self_attr(first) is not None
+                if is_self or is_self_attr:
+                    r.emit(call.lineno, call.col_offset,
+                           f"'{c.name}.{m.name}' parents a QMenu to a widget "
+                           f"— inside a QGraphicsProxyWidget the popup is "
+                           f"repositioned through the scene transform (zoom "
+                           f"drift). Use a parentless QMenu().")
+
+
+@rule("WVW702", "context menu positioned via mapToGlobal()", "§20.2", W, W, IN)
+def wvw702(fm, r):
+    """``QWidget.mapToGlobal()`` does not traverse the graphics-view
+    transform for proxy-embedded widgets, so menu positions computed with
+    it drift with canvas zoom. Open popups at ``QCursor.pos()`` instead."""
+    for c in fm.classes:
+        for m in c.methods.values():
+            for call, fn in _dotted_calls(m.node):
+                if last_segment(fn) not in ("exec", "exec_", "popup"):
+                    continue
+                for arg in call.args:
+                    for _inner, inner_fn in _dotted_calls(arg):
+                        if last_segment(inner_fn) == "mapToGlobal":
+                            r.emit(call.lineno, call.col_offset,
+                                   f"'{c.name}.{m.name}' positions a popup "
+                                   f"via mapToGlobal() — zoom-dependent "
+                                   f"inside a proxy. Use QCursor.pos().")
+
+
+@rule("WVW703", "custom context menu without a canvas widget-menu builder",
+      "§20.1", W, IN, X, heuristic=True)
+def wvw703(fm, r):
+    """A widget that owns its right-click via ``customContextMenuRequested``
+    also needs a ``widget_menus.register(<Class>, builder)`` so the canvas
+    path shows the same menu (the canvas resolves the *registered binding
+    widget*; without a builder, ``build_for`` yields None). Heuristic: the
+    registration may legitimately live in another module."""
+    registered: set[str] = set()
+    for n in ast.walk(fm.tree):
+        if (isinstance(n, ast.Call)
+                and last_segment(dotted_name(n.func) or "") == "register"
+                and n.args and isinstance(n.args[0], ast.Name)):
+            registered.add(n.args[0].id)
+
+    for c in widgets(fm):
+        connects_ctx = any(
+            "customContextMenuRequested" in (dotted_name(call.func) or "")
+            for m in c.methods.values()
+            for call, _fn in _dotted_calls(m.node)
+        )
+        if connects_ctx and c.name not in registered:
+            r.emit(c.lineno, 0,
+                   f"'{c.name}' handles customContextMenuRequested but is "
+                   f"never passed to widget_menus.register() in this module "
+                   f"— on the canvas, right-click over this widget will "
+                   f"show no menu at all (build_for returns None)")

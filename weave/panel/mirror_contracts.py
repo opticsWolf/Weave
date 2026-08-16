@@ -31,6 +31,10 @@ from PySide6.QtWidgets import (
     QTableView, QTreeView, QTableWidget, QTreeWidget, QListView, QListWidget
 )
 
+# Safe at runtime: weave.widgetcore's __init__ is lazy and binding_policy
+# has no Qt / panel dependencies, so no import cycle is possible here.
+from weave.widgetcore.binding_policy import ACTION, BindingPolicy
+
 if TYPE_CHECKING:
     from weave.widgetcore.port_models import WidgetBinding
 
@@ -71,6 +75,9 @@ class MirrorContract:
     action_invoker: Optional callable to handle action invocations.
     display_properties: Sequence of (property_name, signal_name) tuples for visual sync.
     default_role / default_datatype: Fallback semantic role and type hints.
+    default_policy: Fallback BindingPolicy applied when register_widget is called
+        without an explicit ``role`` or ``policy`` (e.g. ACTION for buttons).
+        A caller-supplied role or policy always wins over this.
     suppress_on_write: If True, blocks Qt signals during programmatic writes to prevent loops.
     """
     clone: Callable[[QWidget, Optional["WidgetBinding"]], QWidget]
@@ -89,6 +96,8 @@ class MirrorContract:
     display_properties: Tuple[Tuple[str, str], ...] = field(default_factory=tuple)
     default_role: Optional[str] = None
     default_datatype: Optional[str] = None
+    # --- Binding Policy ---
+    default_policy: Optional[BindingPolicy] = None
     suppress_on_write: bool = True
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -346,8 +355,8 @@ _BUILTIN_CONTRACTS: List[Tuple[type, MirrorContract]] = [
     (QTextEdit,      MirrorContract(clone=_clone_textedit,       value_signal="textChanged", default_datatype="str")),
     (QPlainTextEdit, MirrorContract(clone=_clone_plaintextedit,  value_signal="textChanged", default_datatype="str")),
     (QLabel,         MirrorContract(clone=_clone_label,          default_role="display")),
-    (QToolButton,    MirrorContract(clone=_clone_toolbutton,     action_signal="clicked", default_role="internal", default_datatype="str")),
-    (QPushButton,    MirrorContract(clone=_clone_pushbutton,     action_signal="clicked", default_role="internal", default_datatype="str")),
+    (QToolButton,    MirrorContract(clone=_clone_toolbutton,     action_signal="clicked", default_role="internal", default_datatype="str", default_policy=ACTION)),
+    (QPushButton,    MirrorContract(clone=_clone_pushbutton,     action_signal="clicked", default_role="internal", default_datatype="str", default_policy=ACTION)),
     (QProgressBar,   MirrorContract(clone=_clone_progressbar,    value_signal="valueChanged", default_role="display", default_datatype="int")),
 ]
 

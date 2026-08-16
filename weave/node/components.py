@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsProxyWidget, QWidget, QVBoxLayout,
     QStyleOptionGraphicsItem
 )
-from PySide6.QtCore import Qt, QRectF, QPointF
+from PySide6.QtCore import Qt, QRectF, QPointF, QSizeF
 from PySide6.QtGui import (
     QPainter, QColor, QPen, QPainterPath, QFontMetrics,
     QLinearGradient
@@ -613,12 +613,25 @@ class NodeWidgetHost(QGraphicsItem):
             body_width: Full width of the body.
         """
         new_rect = QRectF(10, widget_y, max(0, body_width - 20), max(0, widget_h))
+        target = QSizeF(new_rect.width(), new_rect.height())
 
         # CRITICAL PERFORMANCE FIX:
         # Prevents an infinite layout-invalidation loop. PyQtGraph axes continuously
         # push QEvent.LayoutRequests during mouse drag. If we unconditionally call
         # prepareGeometryChange() here, we destroy the Qt rendering pipeline.
-        if self._rect == new_rect:
+        #
+        # The proxy-size term keeps the guard honest across a two-phase
+        # shrink: QGraphicsProxyWidget clamps resize() to its *cached*
+        # minimum-size hint, which only refreshes one event-loop tick after
+        # child widgets are hidden (e.g. bind_visibility). The synchronous
+        # resize below is therefore clamped to the old (larger) height and
+        # _rect is stored at the new (smaller) target. Without the size
+        # term, the deferred update_geometry that follows would early-return
+        # on the matching _rect and the proxy would stay latched at the old
+        # height — the embedded widget then overflows the node body. Once
+        # the hint settles, the follow-up call finds proxy.size() != target
+        # and completes the shrink.
+        if self._rect == new_rect and self._sizes_match(self._proxy.size(), target):
             return
 
         if self.scene():
@@ -626,7 +639,11 @@ class NodeWidgetHost(QGraphicsItem):
 
         self._rect = new_rect
         self._proxy.setPos(10, widget_y)
-        self._proxy.resize(max(0, body_width - 20), max(0, widget_h))
+        self._proxy.resize(target)
+
+    @staticmethod
+    def _sizes_match(a: QSizeF, b: QSizeF) -> bool:
+        return abs(a.width() - b.width()) < 0.5 and abs(a.height() - b.height()) < 0.5
 
     def get_content_min_size(self) -> Tuple[float, float]:
         """Minimum size required by the content widget (with padding)."""

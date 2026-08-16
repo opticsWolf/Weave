@@ -25,11 +25,11 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 
 from interaction_harness import (  # noqa: E402
     add_plot_node, app, drag, grabber, is_movable, make_canvas_and_view,
-    plot_viewbox, pump, viewrange, widget_center_scenepos,
+    plot_viewbox, pump, view_mouse, viewrange, widget_center_scenepos,
 )
 
 try:
@@ -381,6 +381,195 @@ def test_D13_no_undo_pollution_from_plot_drag():
         "the pushed command should be a MoveNodesCommand"
 
 
+# ══════════════════════════════════════════════════════════════════════════
+# E. Node-movement regressions
+# ══════════════════════════════════════════════════════════════════════════
+
+def _passive_widget_node():
+    """A minimal node whose only widget is a passive QLabel.
+
+    Deliberately local: the point is a node the user can grab *through* its
+    widget area, with no pyqtgraph dependency.
+    """
+    from PySide6.QtWidgets import QFormLayout, QLabel
+
+    from weave.node.base import ActiveNode
+    from weave.widgetcore import PortRole, WidgetCore
+
+    class _LabelNode(ActiveNode):
+        node_class = "Test"
+        node_subclass = "Test"
+        node_name = "Label Node"
+
+        def __init__(self, title="Label Node", **kw):
+            super().__init__(title=title, **kw)
+            self.add_output("out", datatype="string")
+            form = QFormLayout()
+            self._widget_core = WidgetCore(layout=form)
+            self._widget_core.set_node(self)
+            self._label = QLabel("passive")
+            form.addRow("Info:", self._label)
+            self._widget_core.register_widget(
+                "status", self._label, role=PortRole.DISPLAY,
+                datatype="str", add_to_layout=False,
+            )
+            self.set_content_widget(self._widget_core)
+            if hasattr(self._widget_core, "patch_proxy"):
+                self._widget_core.patch_proxy()
+
+        def compute(self, inputs):
+            return {"out": ""}
+
+    return _LabelNode()
+
+
+def _header_pt(node) -> QPointF:
+    return node.scenePos() + QPointF(node._width / 2.0, 8.0)
+
+
+def test_E1_drag_from_widget_area_still_snaps_to_grid():
+    """A node drag that *starts on an embedded widget* honours grid snapping.
+
+    The scene focuses the node's proxy on any press over the widget area — even
+    a passive label that ignored the press and let the node take the drag. When
+    snapping was gated on ``is_widget_active()`` (which reports that focus),
+    those drags moved by the raw mouse delta and landed off-grid.
+    """
+    canvas, view = make_canvas_and_view()
+    canvas.set_config(snapping_enabled=True, grid_spacing=20)
+    grid = canvas.grid_spacing
+
+    node = _passive_widget_node()
+    canvas.add_node(node, (100.0, 100.0))
+    pump(100)
+    node.setSelected(True)
+
+    def on_grid(p):
+        return abs(p.x() % grid) < 1e-6 and abs(p.y() % grid) < 1e-6
+
+    # deliberately un-round deltas: only snapping can land these on the grid
+    header = _header_pt(node)
+    drag(canvas, header, header + QPointF(107, 63))
+    assert on_grid(node.pos()), f"header drag landed off-grid at {node.pos()}"
+
+    proxy = node._widget_core.get_proxy()
+    widget_pt = proxy.mapToScene(proxy.boundingRect().center())
+    drag(canvas, widget_pt, widget_pt + QPointF(107, 63))
+    assert on_grid(node.pos()), \
+        f"drag started on the widget area landed off-grid at {node.pos()}"
+
+    # the proxy does hold focus — the point is that snapping no longer cares
+    router = canvas.interaction_router
+    assert router.is_widget_active(), "expected the proxy to hold scene focus"
+    assert not router.owns_mouse_gesture(), \
+        "a passive widget must not own the gesture (the node took the drag)"
+
+
+def test_E2_stale_mouse_grab_cannot_teleport_a_node():
+    """A grab that outlived its release must not hijack the next press.
+
+    Qt delivers a press straight to an existing mouse grabber without
+    re-storing its button-down position, so a leaked grab made that item jump
+    by the distance between the old and new press points — while the node the
+    user actually clicked stayed put.
+    """
+    from interaction_harness import move, press, release
+
+    canvas, view = make_canvas_and_view()
+    canvas.set_config(snapping_enabled=False, grid_spacing=20)
+
+    node = _passive_widget_node()
+    canvas.add_node(node, (200.0, 200.0))
+    pump(100)
+    node.setSelected(True)
+
+    # Leak a grab: press the node, then let the release go missing.
+    header = _header_pt(node)
+    press(canvas, header)
+    pump(10)
+    assert grabber(canvas) is node, "expected the node to hold the implicit grab"
+
+    # A fresh press far away must not be routed to the stale grabber.
+    far = QPointF(1200.0, 1100.0)
+    pos_before = node.pos()
+    press(canvas, far)
+    pump(10)
+    assert grabber(canvas) is not node, "stale grab survived a fresh press"
+
+    move(canvas, far + QPointF(30, 0), far, down=far)
+    pump(10)
+    delta = node.pos() - pos_before
+    assert abs(delta.x()) < 1 and abs(delta.y()) < 1, \
+        f"stale grabber teleported the node by ({delta.x():.0f}, {delta.y():.0f})"
+    release(canvas, far + QPointF(30, 0), far, down=far)
+    pump(10)
+
+    # A second button pressed mid-gesture is a genuine grab — leave it alone.
+    press(canvas, _header_pt(node))
+    pump(10)
+    live = grabber(canvas)
+    from interaction_harness import scene_mouse
+    scene_mouse(
+        canvas, QEvent.Type.GraphicsSceneMousePress, _header_pt(node),
+        button=Qt.MouseButton.RightButton,
+        buttons=Qt.MouseButton.LeftButton | Qt.MouseButton.RightButton,
+    )
+    pump(10)
+    assert grabber(canvas) is live, \
+        "a second button press dropped a live multi-button grab"
+    release(canvas, _header_pt(node), _header_pt(node))
+    pump(10)
+
+
+def test_E3_mmb_pan_stays_out_of_the_scene():
+    """Middle-button panning scrolls the view without touching the scene.
+
+    The pan is driven by replaying the middle press as a synthetic *left*
+    press (Qt only hand-scrolls on LMB). That press used to reach the scene:
+    it grabbed and selected the node under the cursor, and if the real middle
+    release went missing the grab leaked (see E2). The view now goes
+    non-interactive for the duration, and recovers on the next press.
+    """
+    canvas, view = make_canvas_and_view()
+    node = _passive_widget_node()
+    canvas.add_node(node, (200.0, 200.0))
+    pump(100)
+    canvas.clearSelection()
+
+    start = _header_pt(node)
+    h0, v0 = view.horizontalScrollBar().value(), view.verticalScrollBar().value()
+    pos0 = node.pos()
+
+    view_mouse(view, QEvent.Type.MouseButtonPress, start,
+               button=Qt.MouseButton.MiddleButton,
+               buttons=Qt.MouseButton.MiddleButton)
+    pump(10)
+    assert view._is_panning, "middle press did not start panning"
+    assert grabber(canvas) is None, "MMB pan leaked a scene mouse grab"
+    assert not node.isSelected(), "MMB pan selected the node under the cursor"
+
+    for i in range(1, 6):
+        view_mouse(view, QEvent.Type.MouseMove, start + QPointF(-20 * i, -10 * i),
+                   button=Qt.MouseButton.NoButton,
+                   buttons=Qt.MouseButton.MiddleButton)
+    pump(10)
+    assert (view.horizontalScrollBar().value() != h0
+            or view.verticalScrollBar().value() != v0), "the pan did not scroll"
+    assert node.pos() == pos0, "the node moved during a pan"
+
+    # Release goes missing; the next press must recover the view.
+    view_mouse(view, QEvent.Type.MouseButtonPress, start,
+               button=Qt.MouseButton.LeftButton,
+               buttons=Qt.MouseButton.LeftButton)
+    pump(10)
+    assert not view._is_panning, "a lost middle release left the view panning"
+    assert view.isInteractive(), "view left non-interactive after a lost release"
+    view_mouse(view, QEvent.Type.MouseButtonRelease, start,
+               button=Qt.MouseButton.LeftButton,
+               buttons=Qt.MouseButton.NoButton)
+    pump(10)
+
+
 # ── standalone runner (mirrors the other suites) ─────────────────────────
 
 _TESTS = [
@@ -393,6 +582,9 @@ _TESTS = [
     test_C10_custom_widget_menu_dispatch_intact,
     test_C11_rmb_click_shows_menu_drag_zooms,
     test_D13_no_undo_pollution_from_plot_drag,
+    test_E1_drag_from_widget_area_still_snaps_to_grid,
+    test_E2_stale_mouse_grab_cannot_teleport_a_node,
+    test_E3_mmb_pan_stays_out_of_the_scene,
 ]
 
 

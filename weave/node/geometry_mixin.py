@@ -439,13 +439,19 @@ class NodeGeometryMixin:
         changes its size hint).  Manual calls are therefore only needed
         when the content widget is *not* a ``WidgetCore``.
 
-        Skipped silently while the node is minimised or animating.
+        Deferred (not dropped) while the node is minimised or animating:
+        the notification is queued and replayed by ``_on_anim_finished``
+        once the node is expanded again, so content changes made while
+        minimised still re-fit the node.
         """
         if self.is_minimized:
+            self._pending_content_notify = True
             return
         anim = getattr(self, '_anim', None)
         if anim is not None and anim.state() == QVariantAnimation.State.Running:
+            self._pending_content_notify = True
             return
+        self._pending_content_notify = False
         if self.scene():
             self.prepareGeometryChange()
         self.auto_resize()
@@ -874,6 +880,13 @@ class NodeGeometryMixin:
             self.update()
 
         self._update_all_connected_traces()
+
+        # Replay a content-change notification that arrived while the node
+        # was minimised or animating (e.g. bind_visibility fired during a
+        # minimize) — otherwise the node keeps its stale pre-change height.
+        if not self.is_minimized and getattr(self, '_pending_content_notify', False):
+            self._pending_content_notify = False
+            self.notify_content_changed()
 
     # ------------------------------------------------------------------
     # Computing Pulse Animation

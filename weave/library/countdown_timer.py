@@ -115,9 +115,11 @@ class CountdownTimerNode(ThreadedManualNode):
         self._btn_start_pause.setMinimumWidth(90)
         self._btn_start_pause.clicked.connect(self._on_start_pause)
         form.addRow(self._btn_start_pause)
+        # No role/policy: SyncButton's contract supplies INTERNAL + ACTION,
+        # so set_label("Pause") cannot be misread as a graph edit.
         self._widget_core.register_widget(
             "btn_start_pause", self._btn_start_pause,
-            role=PortRole.INTERNAL, add_to_layout=False,
+            add_to_layout=False,
         )
 
         self._btn_stop = SyncButton(initial_text="Stop")
@@ -127,7 +129,7 @@ class CountdownTimerNode(ThreadedManualNode):
         form.addRow(self._btn_stop)
         self._widget_core.register_widget(
             "btn_stop", self._btn_stop,
-            role=PortRole.INTERNAL, add_to_layout=False,
+            add_to_layout=False,
         )
 
         # 7. Mount & Patch

@@ -136,6 +136,12 @@ _LIST_DIALECT = csv.excel
 #: :func:`register_icon_directory`.
 _icon_providers: List[MenuIconProvider] = []
 
+#: The shared widget icon set (weave/resources/widget_icons — the full
+#: Tabler pack SyncButton et al. draw from) doubles as a menu-icon
+#: source, registered lazily below so builders can reference any of its
+#: stems ("eye", "settings", "trash", …) without per-plugin setup.
+_WIDGET_ICON_DIR = Path(__file__).parent.parent / "resources" / "widget_icons"
+
 
 def register_icon_directory(directory: Union[str, Path]) -> bool:
     """Add an SVG icon directory to the widget-menu icon search path.
@@ -223,7 +229,30 @@ def _icon(name: str, color: Optional[str] = None) -> Optional[QIcon]:
         except Exception as exc:
             log.debug(f"default icon provider failed for '{name}': {exc}")
 
+    # 3. Shared widget icon set — true last resort, so the curated
+    #    menu_icons and any plugin directories always win for shared stems.
+    fallback = _widget_icon_fallback()
+    if fallback is not None and fallback.has(name):
+        try:
+            return fallback.get_or_none(name, color=color)
+        except Exception as exc:
+            log.debug(f"widget icon provider failed for '{name}': {exc}")
+
     return None
+
+
+_widget_icon_provider: Optional[MenuIconProvider] = None
+
+
+def _widget_icon_fallback() -> Optional[MenuIconProvider]:
+    """Lazily create the widget-icon fallback provider (or None)."""
+    global _widget_icon_provider
+    if _widget_icon_provider is None and _WIDGET_ICON_DIR.is_dir():
+        try:
+            _widget_icon_provider = MenuIconProvider(directory=_WIDGET_ICON_DIR)
+        except FileNotFoundError as exc:
+            log.debug(f"widget icon fallback unavailable: {exc}")
+    return _widget_icon_provider
 
 
 def _icon_in(

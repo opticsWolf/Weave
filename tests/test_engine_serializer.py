@@ -11,6 +11,7 @@ cancellation surface on HeadlessNode.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -122,7 +123,25 @@ def test_headless_cancellation():
 
 
 def test_no_qt_imported():
-    assert "PySide6" not in sys.modules, "engine serializer must not pull in Qt"
+    """weave.engine.serializer must import without pulling in Qt.
+
+    Checked in a fresh interpreter: an in-process assertion on
+    ``sys.modules`` is order-dependent under pytest — any earlier
+    Qt-importing test in the shared session pollutes it.
+    """
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = (
+        f"import sys; sys.path.insert(0, {repo_root!r}); "
+        "from weave.engine import HeadlessNode, connect, serializer; "
+        "sys.exit(1 if 'PySide6' in sys.modules else 0)"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 0, (
+        f"engine serializer must not pull in Qt "
+        f"(exit {proc.returncode}): {proc.stderr.strip()}"
+    )
 
 
 def main() -> int:

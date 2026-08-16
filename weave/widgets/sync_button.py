@@ -16,6 +16,7 @@ from weave.themes.styles import StyleManager
 from weave.themes.core_theme import StyleCategory
 from weave.widgetcore.icons import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract
+from weave.widgetcore.binding_policy import ACTION
 
 _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 
@@ -250,5 +251,6 @@ class SyncButton(QPushButton):
         ),
         default_role       = "internal",
         default_datatype   = "str",
+        default_policy     = ACTION,
         suppress_on_write  = True
     )

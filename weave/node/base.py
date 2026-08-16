@@ -161,7 +161,10 @@ class BaseControlNode(Node, NodeDataFlow):
     node_icon: ClassVar[Optional[str]] = "node"
     node_class_icon: ClassVar[Optional[str]] = "node"
     node_subclass_icon: ClassVar[Optional[str]] = "node"
-    node_icon_path: ClassVar[Optional[str]] = str(Path(__file__).parent / "resources" / "node_icons")
+    # parent.parent → the top-level ``weave`` package dir; this module moved
+    # from the flat root into weave/node/ (25288ef) and the single ``.parent``
+    # silently pointed at the nonexistent weave/node/resources ever since.
+    node_icon_path: ClassVar[Optional[str]] = str(Path(__file__).parent.parent / "resources" / "node_icons")
     dock_properties: ClassVar[Optional[DockProperties]] = None
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
 

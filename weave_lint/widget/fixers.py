@@ -103,11 +103,16 @@ RULE_DOCS: dict[str, str] = {
               "\"clicked\") so the dock mirror can forward clicks back to the "
               "source. value_signal alone mirrors the label but drops the "
               "click (§18.9).",
-    "WVW402": "ACTION policy is contract-driven: it is forced when __mirror__ "
-              "declares action_signal (or you set default_role='action'). A "
-              "button whose contract does neither resolves to DEFAULT policy, "
-              "and a click can be misread as a value write that cancels a "
-              "running worker.",
+    "WVW402": "ACTION policy is contract-driven: declare default_policy=ACTION "
+              "in the widget's __mirror__ (action_signal only wires mirror "
+              "click-forwarding and plays no part in policy resolution). The "
+              "contract's default_policy applies only when register_widget "
+              "receives neither policy= nor role= — a caller-supplied data "
+              "role (INTERNAL, BIDIRECTIONAL, INPUT, OUTPUT) forces DEFAULT "
+              "because it marks the widget as graph state. A button contract "
+              "without default_policy=ACTION resolves to DEFAULT, and a label "
+              "change can be misread as a value write that cancels a running "
+              "worker.",
     "WVW403": "QPushButton emits no signal on enable/disable. To mirror the "
               "`enabled` property a custom action widget must override "
               "changeEvent() and emit its paired signal on "

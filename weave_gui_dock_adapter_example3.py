@@ -122,5 +122,5 @@ if __name__ == "__main__":
     # User nodes: author a package and import it here (the old in-tree
     # weave.custom_nodes folder was retired — see PLUGIN_STRUCTURE_PLAN.md).
     import weave.plugins.numpy   # noqa: F401 — optional: numpy suite
-    import weave.plugins.llm           # noqa: F401 — optional: GGUF/LLM suite
+    import weave.plugins.silk          # noqa: F401 — optional: Silk agent suite
     main()

@@ -287,6 +287,8 @@ class Canvas(QGraphicsScene):
             event.accept()
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:
+        self._drop_stale_grab(event)
+
         if self._current_state.on_mouse_press(event):
             event.accept()
             return
@@ -296,6 +298,36 @@ class Canvas(QGraphicsScene):
             super().mousePressEvent(event)
         finally:
             self._in_press_dispatch = False
+
+    def _drop_stale_grab(self, event: QGraphicsSceneMouseEvent) -> None:
+        """Release a mouse grab left over from an earlier gesture.
+
+        A press with no other button already held must start a *fresh* grab.
+        Qt, however, delivers a press straight to an existing mouse grabber
+        **without** re-storing that grabber's button-down positions, so a grab
+        that outlived its release (a gesture whose release never reached the
+        scene — window focus loss, the cursor leaving the view, a synthetic
+        press/release pair that lost its second half) makes the stale item
+        teleport by the distance between the old and new press points on the
+        first move, while the item actually clicked stays put.
+
+        Weave never grabs the mouse explicitly, so any grabber here is Qt's
+        implicit press grab and is safe to drop.  Multi-button gestures (a
+        second button pressed while the first is held) legitimately have a
+        live grab and are left alone.
+        """
+        if event.buttons() != event.button():
+            return  # another button is already down — the grab is genuine
+
+        grabber = self.mouseGrabberItem()
+        if grabber is None:
+            return
+
+        try:
+            grabber.ungrabMouse()
+        except RuntimeError:
+            pass  # item already destroyed; the grab dies with it
+        log.debug("Dropped a stale mouse grab before a fresh press.")
 
     def mouseDoubleClickEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         if self._current_state.on_mouse_double_click(event):
@@ -330,11 +362,17 @@ class Canvas(QGraphicsScene):
 
             super().mouseMoveEvent(event)
 
-            if self.interaction_router.is_widget_active():
-                self.interaction_router.request_update()
-                return
+            router = self.interaction_router
+            if router.is_widget_active():
+                router.request_update()
 
-            self._current_state.apply_grid_snapping(event)
+            # Snapping is gated on gesture *ownership*, not on widget focus:
+            # the scene focuses the node's proxy on any press over the widget
+            # area (even a passive label that let the node take the drag), so
+            # gating on is_widget_active() silently dropped snapping for those
+            # node drags.
+            if not router.owns_mouse_gesture():
+                self._current_state.apply_grid_snapping(event)
         finally:
             self._in_move_dispatch = False
 

@@ -26,6 +26,7 @@ from typing import Optional, Tuple
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QEvent, QEventLoop, QPointF, Qt, QTimer
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QGraphicsSceneMouseEvent
 
 # Windows cp1252 console crashes on non-latin1 glyphs when stdout is
@@ -116,6 +117,28 @@ def drag(canvas, start: QPointF, end: QPointF, *, steps: int = 8,
         last = cur
     release(canvas, end, last, button=button, down=start, modifiers=modifiers)
     pump(10)
+
+
+def view_mouse(
+    view,
+    etype: QEvent.Type,
+    scene_pos: QPointF,
+    *,
+    button: Qt.MouseButton = Qt.MouseButton.LeftButton,
+    buttons: Qt.MouseButton = Qt.MouseButton.LeftButton,
+    modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+) -> QMouseEvent:
+    """Dispatch one real ``QMouseEvent`` to *view*'s viewport.
+
+    Scene-level events (``scene_mouse``) bypass ``CanvasView``; use this for
+    gestures the *view* owns — middle-button panning, rubber band, wheel —
+    so the view's own handlers and Qt's view→scene forwarding both run.
+    *scene_pos* is mapped to viewport coordinates for you.
+    """
+    pos = QPointF(view.mapFromScene(scene_pos))
+    ev = QMouseEvent(etype, pos, pos, button, buttons, modifiers)
+    QApplication.sendEvent(view.viewport(), ev)
+    return ev
 
 
 # ── scene builders ───────────────────────────────────────────────────────

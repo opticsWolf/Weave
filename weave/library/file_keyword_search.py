@@ -111,9 +111,9 @@ class FileKeywordSearchNode(ThreadedManualNode):
         self._search_btn = SyncButton(initial_text="Search Files")
         self._search_btn.clicked.connect(self.execute)
         form.addRow(self._search_btn)
+        # No role/policy: the QPushButton contract supplies INTERNAL + ACTION.
         self._widget_core.register_widget(
             "search_btn", self._search_btn,
-            role=PortRole.INTERNAL,
             add_to_layout=False
         )
 
