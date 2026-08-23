@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: LGPL-3.0-only
 
 Built-in node library.  Importing this package registers every built-in
 node so its ``@register_node`` decorator populates the global

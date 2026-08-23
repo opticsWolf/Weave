@@ -3,7 +3,7 @@
 Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
-SPDX-License-Identifier: Apache-2.0
+SPDX-License-Identifier: LGPL-3.0-only
 
 Folder List node — defines an ordered list of directories and outputs it
 as a ``dirpath_list``. Primary use: feeding multiple sandbox roots into

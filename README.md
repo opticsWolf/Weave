@@ -138,4 +138,4 @@ pytest tests/
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[GNU Lesser General Public License v3.0 (LGPL-3.0-only)](LICENSE)
