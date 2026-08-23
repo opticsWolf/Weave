@@ -31,11 +31,10 @@ pip install PySide6 numpy
 
 ## Quick start
 
-Two runnable examples live at the repo root:
+A runnable example app lives at the repo root:
 
 ```bash
-python weave_gui_example.py                 # bare canvas: node graph + minimap + theming
-python weave_gui_dock_adapter_example3.py   # full app: canvas in a dock + live log pane
+python weave_gui_example_app.py   # full app: canvas in a dock + live log pane
 ```
 
 ## Repository layout
