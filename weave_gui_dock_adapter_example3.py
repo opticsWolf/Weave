@@ -16,7 +16,7 @@ Demonstrates a **fully-docked** layout (Pattern 2):
 
 import sys
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMainWindow, QDockWidget, QWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QDockWidget
 import os
 os.environ["WEAVE_UNDO_DEBUG"] = "1"
 
@@ -35,17 +35,22 @@ def main():
     view = CanvasView(scene)
 
     minimap = CanvasMinimap(view, parent=view)
-    minimap.set_config(width=220, height=160)
+    #minimap.set_config(width=220, height=160)
     minimap.show()
 
     # ── Main window ──────────────────────────────────────────────────
     win = QMainWindow()
     win.setWindowTitle("Weave — Dock Adapter Demo")
 
+    win.setDockOptions(
+        QMainWindow.AllowNestedDocks |
+        QMainWindow.AllowTabbedDocks |
+        QMainWindow.AnimatedDocks
+    )
+
     # Pattern 2: zero-size hidden placeholder as central widget.
-    _placeholder = QWidget()
-    _placeholder.setFixedSize(0, 0)
-    win.setCentralWidget(_placeholder)
+    #_placeholder = QWidget()
+    #_placeholder.setFixedSize(0, 0)
 
     # ── Canvas dock — main view ──────────────────────────────────────
     canvas_dock = QDockWidget("Canvas", win)
@@ -55,10 +60,12 @@ def main():
         | QDockWidget.DockWidgetFeature.DockWidgetFloatable
     )
     canvas_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-    win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, canvas_dock)
+    #win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, canvas_dock)
+    win.setCentralWidget(canvas_dock)
 
     # ── Logger dock — bottom ─────────────────────────────────────────
     log_dock = QDockWidget("Log", win)
+    log_dock.setMinimumHeight(0)
     log_dock.setWidget(LogPane())
     log_dock.setFeatures(
         QDockWidget.DockWidgetFeature.DockWidgetMovable
@@ -68,7 +75,7 @@ def main():
         Qt.DockWidgetArea.TopDockWidgetArea
         | Qt.DockWidgetArea.BottomDockWidgetArea
     )
-    win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, log_dock)
+    win.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
 
     win.resize(1400, 900)
 
@@ -107,12 +114,13 @@ def main():
 if __name__ == "__main__":
     # ── Weave imports ────────────────────────────────────────────────
     from weave.canvas import Canvas
-    from weave.canvas.canvas_view import CanvasView
-    from weave.canvas.canvas_minimap import CanvasMinimap
-    from weave.dockadapter import NodeDockAdapter, DockMode
+    from weave.canvas.view import CanvasView
+    from weave.canvas.minimap import CanvasMinimap
     from weave.logpane import LogPane
 
-    from weave.default_nodes import *  # register nodes
-    from weave.default_nodes.numpy import *  # register nodes
-    from weave.custom_nodes import *  # register nodes
+    import weave.library  # noqa: F401 — register built-in nodes
+    # User nodes: author a package and import it here (the old in-tree
+    # weave.custom_nodes folder was retired — see PLUGIN_STRUCTURE_PLAN.md).
+    import weave.plugins.numpy   # noqa: F401 — optional: numpy suite
+    import weave.plugins.silk          # noqa: F401 — optional: Silk agent suite
     main()

@@ -1,0 +1,365 @@
+# -*- coding: utf-8 -*-
+"""
+Smoke tests for the merged weave_lint package (node + widget domains).
+
+The Phase-3.5 merge was verified once by baseline-diffing the two old
+linters' output; this suite locks the behaviour in permanently:
+
+* the node domain (WVxxx) flags a rule-breaking node class,
+* the widget domain (WVWxxx) flags a rule-breaking value widget,
+* a module without node/widget classes produces no diagnostics,
+* ``# noqa: <code>`` suppresses exactly that code,
+* the CLI dispatcher routes ``node`` / ``widget`` and exits non-zero
+  on findings.
+
+No Qt required — the linter is pure AST analysis.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from weave_lint.common import MODE_BY_NAME  # noqa: E402
+from weave_lint.engine import run_linter  # noqa: E402
+from weave_lint.node import DOMAIN as NODE_DOMAIN  # noqa: E402
+from weave_lint.widget import DOMAIN as WIDGET_DOMAIN  # noqa: E402
+
+STRICT = MODE_BY_NAME["strict"]
+
+BAD_NODE = '''\
+from weave.node.base import ActiveNode
+
+
+class BadNode(ActiveNode):
+    def __init__(self):
+        self.x = 1
+        super().__init__("Bad")
+'''
+
+BAD_WIDGET = '''\
+from PySide6.QtWidgets import QWidget
+
+
+class BadValueWidget(QWidget):
+    def __init__(self):
+        self.thing = 1
+        super().__init__()
+
+    def get_value(self):
+        return self.thing
+
+    def set_value(self, v):
+        self.thing = v
+'''
+
+CLEAN_MODULE = '''\
+"""A module with no node or widget classes at all."""
+
+
+def helper(x):
+    return x + 1
+'''
+
+# WV802 (bare print) fixtures.
+PRINT_IN_LIBRARY = '''\
+def do_work(x):
+    print("hot path", x)
+    return x
+'''
+
+PRINT_EXEMPT = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(f"[X] {msg}")
+
+
+def helper(x):
+    return x + 1
+
+
+if __name__ == "__main__":
+    print("self-test ok")
+'''
+
+# WV803 (unguarded _dbg f-string) fixtures.
+DBG_UNGUARDED = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(msg)
+
+
+def hot(x):
+    _dbg(f"value={x}")
+    return x
+'''
+
+DBG_GUARDED = '''\
+import os
+
+_DEBUG = os.environ.get("WEAVE_DEBUG", "0") == "1"
+
+
+def _dbg(msg):
+    if _DEBUG:
+        print(msg)
+
+
+def hot(x):
+    if _DEBUG:
+        _dbg(f"value={x}")
+    return x
+'''
+
+
+# WV902 (node registered in a non-discovered role folder) fixtures.
+WV902_NODE = '''\
+from weave.registry import register_node
+from weave.node.base import ActiveNode
+
+
+@register_node
+class Thing(ActiveNode):
+    NODE_TYPE = "thing"
+    CATEGORY = "x"
+    DESCRIPTION = "d"
+
+    def __init__(self):
+        super().__init__("Thing")
+'''
+
+
+# WV901 (upward layer import) fixtures.
+WV901_TOPLEVEL = "from weave.canvas.core import Canvas\n"
+WV901_LAZY = '''\
+def build():
+    from weave.canvas.core import Canvas
+    return Canvas
+'''
+WV901_TYPING = '''\
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from weave.canvas.core import Canvas
+'''
+
+
+def _lint(domain, source: str, filename: str) -> list:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, filename)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        diags, files_analyzed, _models = run_linter(
+            domain, [path], STRICT, None, set())
+        assert files_analyzed == 1, f"expected 1 file analyzed, got {files_analyzed}"
+        return diags
+
+
+def _lint_at(domain, source: str, relpath: str) -> list:
+    """Lint *source* written at a controlled repo-relative path (WV901 keys
+    off the file's layer, so the path — not just the content — matters)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        full = os.path.join(tmp, *relpath.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        diags, _, _ = run_linter(domain, [full], STRICT, None, set())
+        return diags
+
+
+def test_node_domain_flags_bad_node():
+    diags = _lint(NODE_DOMAIN, BAD_NODE, "bad_node.py")
+    codes = {d.code for d in diags}
+    # The stable core findings for this fixture; further rules may fire
+    # too, but these must never silently disappear.
+    for expected in ("WV101", "WV103", "WV111"):
+        assert expected in codes, f"{expected} missing from {sorted(codes)}"
+    assert all(c.startswith("WV") and not c.startswith("WVW") for c in codes), codes
+
+
+def test_widget_domain_flags_bad_widget():
+    diags = _lint(WIDGET_DOMAIN, BAD_WIDGET, "bad_widget.py")
+    codes = {d.code for d in diags}
+    for expected in ("WVW101", "WVW103"):
+        assert expected in codes, f"{expected} missing from {sorted(codes)}"
+    assert all(c.startswith("WVW") for c in codes), codes
+
+
+def test_clean_module_produces_no_diagnostics():
+    assert _lint(NODE_DOMAIN, CLEAN_MODULE, "clean.py") == []
+    assert _lint(WIDGET_DOMAIN, CLEAN_MODULE, "clean.py") == []
+
+
+def test_wv802_flags_bare_print():
+    codes = {d.code for d in _lint(NODE_DOMAIN, PRINT_IN_LIBRARY, "lib.py")}
+    assert "WV802" in codes, f"bare print must flag WV802; got {sorted(codes)}"
+
+
+def test_wv802_exempts_debug_helper_and_main():
+    codes = {d.code for d in _lint(NODE_DOMAIN, PRINT_EXEMPT, "lib.py")}
+    assert "WV802" not in codes, (
+        f"prints in _dbg helper / __main__ must be exempt; got {sorted(codes)}")
+
+
+def test_wv803_flags_unguarded_dbg_fstring():
+    codes = {d.code for d in _lint(NODE_DOMAIN, DBG_UNGUARDED, "lib.py")}
+    assert "WV803" in codes, (
+        f"unguarded _dbg(f'') must flag WV803; got {sorted(codes)}")
+
+
+def test_wv803_exempts_guarded_dbg():
+    codes = {d.code for d in _lint(NODE_DOMAIN, DBG_GUARDED, "lib.py")}
+    assert "WV803" not in codes, (
+        f"_dbg(f'') under `if _DEBUG:` must be exempt; got {sorted(codes)}")
+
+
+def test_wv901_flags_lower_layer_toplevel_canvas_import():
+    codes = {d.code for d in _lint_at(NODE_DOMAIN, WV901_TOPLEVEL, "weave/widgetcore/menus.py")}
+    assert "WV901" in codes, (
+        f"a top-level weave.canvas import from widgetcore must flag WV901; got {sorted(codes)}")
+
+
+def test_wv901_allows_lazy_and_typing_imports():
+    for src in (WV901_LAZY, WV901_TYPING):
+        codes = {d.code for d in _lint_at(NODE_DOMAIN, src, "weave/widgetcore/menus.py")}
+        assert "WV901" not in codes, (
+            f"lazy / TYPE_CHECKING canvas imports must be allowed; got {sorted(codes)}")
+
+
+def test_wv901_ignores_non_lower_layers():
+    # The canvas layer importing weave.canvas is fine — it's not a lower layer.
+    codes = {d.code for d in _lint_at(NODE_DOMAIN, WV901_TOPLEVEL, "weave/canvas/menu.py")}
+    assert "WV901" not in codes, f"canvas→canvas must not flag WV901; got {sorted(codes)}"
+
+
+def test_wv901_real_tree_has_no_upward_imports():
+    """The actual layering tripwire: no lower-layer module in the shipped
+    tree may import weave.canvas at module level."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        NODE_DOMAIN, [os.path.join(root, "weave")], STRICT, {"WV901"}, set())
+    assert not diags, (
+        "WV901 layering violations in weave/: "
+        + ", ".join(f"{d.path}:{d.lineno}" for d in diags))
+
+
+def test_wv902_flags_node_under_widgets_folder():
+    codes = {d.code for d in _lint_at(
+        NODE_DOMAIN, WV902_NODE, "weave/plugins/foo/widgets/thing.py")}
+    assert "WV902" in codes, (
+        f"@register_node under widgets/ must flag WV902; got {sorted(codes)}")
+
+
+def test_wv902_flags_node_under_functions_folder():
+    codes = {d.code for d in _lint_at(
+        NODE_DOMAIN, WV902_NODE, "weave/plugins/foo/functions/thing.py")}
+    assert "WV902" in codes, (
+        f"@register_node under functions/ must flag WV902; got {sorted(codes)}")
+
+
+def test_wv902_allows_node_under_nodes_folder():
+    for rel in ("weave/plugins/foo/nodes/thing.py",
+                "weave/library/thing.py"):
+        codes = {d.code for d in _lint_at(NODE_DOMAIN, WV902_NODE, rel)}
+        assert "WV902" not in codes, (
+            f"a node under nodes/ or a flat library module must not flag "
+            f"WV902 ({rel}); got {sorted(codes)}")
+
+
+def test_wv902_real_tree_has_no_misplaced_nodes():
+    """No shipped module under a widgets/ or functions/ package may register
+    a node (it would silently never appear in the palette)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        NODE_DOMAIN, [os.path.join(root, "weave")], STRICT, {"WV902"}, set())
+    assert not diags, (
+        "WV902 misplaced-node violations in weave/: "
+        + ", ".join(f"{d.path}:{d.lineno}" for d in diags))
+
+
+def test_noqa_suppresses_single_code():
+    suppressed = BAD_NODE.replace(
+        "class BadNode(ActiveNode):",
+        "class BadNode(ActiveNode):  # noqa: WV101",
+    )
+    codes = {d.code for d in _lint(NODE_DOMAIN, suppressed, "bad_node.py")}
+    assert "WV101" not in codes, "noqa: WV101 must suppress WV101"
+    assert "WV103" in codes, "noqa: WV101 must not suppress other codes"
+
+
+def test_select_and_ignore_filters():
+    diags = _lint(NODE_DOMAIN, BAD_NODE, "bad_node.py")
+    assert "WV101" in {d.code for d in diags}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "bad_node.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        only, _, _ = run_linter(NODE_DOMAIN, [path], STRICT, {"WV101"}, set())
+        assert {d.code for d in only} == {"WV101"}
+        without, _, _ = run_linter(NODE_DOMAIN, [path], STRICT, None, {"WV101"})
+        assert "WV101" not in {d.code for d in without}
+
+
+def test_cli_dispatcher_routes_domains():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        node_path = os.path.join(tmp, "bad_node.py")
+        with open(node_path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        widget_path = os.path.join(tmp, "bad_widget.py")
+        with open(widget_path, "w", encoding="utf-8") as fh:
+            fh.write(BAD_WIDGET)
+
+        env = dict(os.environ, PYTHONPATH=root)
+        node_run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "node", node_path],
+            capture_output=True, text=True, env=env, cwd=root)
+        assert node_run.returncode != 0, "findings must exit non-zero"
+        assert "WV101" in node_run.stdout
+
+        widget_run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "widget", widget_path],
+            capture_output=True, text=True, env=env, cwd=root)
+        assert widget_run.returncode != 0
+        assert "WVW101" in widget_run.stdout
+
+
+if __name__ == "__main__":
+    try:
+        test_node_domain_flags_bad_node()
+        test_widget_domain_flags_bad_widget()
+        test_clean_module_produces_no_diagnostics()
+        test_wv802_flags_bare_print()
+        test_wv802_exempts_debug_helper_and_main()
+        test_wv803_flags_unguarded_dbg_fstring()
+        test_wv803_exempts_guarded_dbg()
+        test_wv901_flags_lower_layer_toplevel_canvas_import()
+        test_wv901_allows_lazy_and_typing_imports()
+        test_wv901_ignores_non_lower_layers()
+        test_wv901_real_tree_has_no_upward_imports()
+        test_wv902_flags_node_under_widgets_folder()
+        test_wv902_flags_node_under_functions_folder()
+        test_wv902_allows_node_under_nodes_folder()
+        test_wv902_real_tree_has_no_misplaced_nodes()
+        test_noqa_suppresses_single_code()
+        test_select_and_ignore_filters()
+        test_cli_dispatcher_routes_domains()
+    except AssertionError as e:
+        print(f"FAIL: {e}", file=sys.stderr)
+        sys.exit(1)
+    print("OK: weave_lint smoke tests passed")
