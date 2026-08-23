@@ -1,120 +1,139 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
+
+Canvas interaction states (state-machine pattern).
+
+Public API re-exports and the ``create_state_factory()`` helper that
+wires up the state machine without mutual imports between states.
 """
 
-import sys
-import importlib
-import pkgutil
-from pathlib import Path
-from threading import Lock
-from typing import Dict, Any, List
-
-# ---------------------------------------------------------------------------
-# Global State
-# ---------------------------------------------------------------------------
-
-_MODEL_REGISTRY: Dict[str, Any] = {}
-_IS_INITIALIZED: bool = False
-_DISCOVERY_LOCK = Lock()
+from __future__ import annotations
 
 
-# ---------------------------------------------------------------------------
-# Internal Discovery Logic
-# ---------------------------------------------------------------------------
 
-def _discover_models() -> None:
-    """Discover and register public callables defined in package modules.
+from weave.logger import get_logger
 
-    This function:
-    - Iterates over modules in this package directory.
-    - Avoids reloading, thanks to an initialization guard.
-    - Imports modules using relative imports.
-    - Registers public callables that originate from the module itself.
+log = get_logger("Canvas")
 
-    Discovery is idempotent and thread-safe.
+# ── Re-exports (public API for the package) ───────────────────────────
+from weave.canvas.states.base import (        # noqa: F401
+    CanvasInteractionState,
+    InteractionHandler,
+    StateFactory,
+)
+from weave.canvas.states.default import DefaultInteractionState       # noqa: F401
+from weave.canvas.states.connection_drag import ConnectionDragState   # noqa: F401
+from weave.canvas.states.utils import (              # noqa: F401
+    OptimizedShakeRecognizer,
+    ItemResolver,
+    StylableStateMixin,
+    get_movable_nodes,
+    build_connection_tuples,
+)
+from weave.canvas.commands import CanvasCommandsMixin  # noqa: F401
+from weave.node.port_utils import ConnectionFactory
+
+
+# ============================================================================
+# STATE FACTORY SETUP  (Review §4)
+# ============================================================================
+
+def create_state_factory() -> StateFactory:
+    """Build and return a :class:`StateFactory` with all known states.
+
+    Call once during canvas initialisation::
+
+        canvas.state_factory = create_state_factory()
     """
-    global _IS_INITIALIZED
-
-    if _IS_INITIALIZED:
-        return
-
-    with _DISCOVERY_LOCK:
-        if _IS_INITIALIZED:
-            return
-
-        package_path = [str(Path(__file__).parent)]
-
-        # Deterministic ordering: sort module names before importing
-        discovered = sorted(pkgutil.iter_modules(package_path), key=lambda t: t[1])
-
-        for finder, mod_name, is_pkg in discovered:
-            if is_pkg:
-                continue
-
-            if mod_name in ("loader", "__init__"):
-                continue
-
-            try:
-                module = importlib.import_module(f".{mod_name}", package=__name__)
-            except ImportError as exc:
-                print(f"Weave Canvas Warning: Failed to import '{mod_name}': {exc}", file=sys.stderr)
-                continue
-
-            for name, obj in vars(module).items():
-                if (
-                    callable(obj)
-                    and not name.startswith("_")
-                    and getattr(obj, "__module__", None) == module.__name__
-                ):
-                    _MODEL_REGISTRY[name] = obj
-
-        _IS_INITIALIZED = True
+    factory = StateFactory()
+    factory.register("default", DefaultInteractionState)
+    factory.register("connection_drag", ConnectionDragState)
+    return factory
 
 
-# ---------------------------------------------------------------------------
-# Lazy Loading (PEP 562)
-# ---------------------------------------------------------------------------
+# ============================================================================
+# UTILITY FUNCTIONS
+# ============================================================================
 
-def __getattr__(name: str) -> Any:
-    """Lazy attribute access hook.
+def disconnect_selected_nodes(canvas, undo_manager=None) -> int:
+    """Disconnect all traces from selected movable nodes.
 
-    Trigger discovery on first attribute lookup,
-    then resolve the symbol from the registry.
+    Uses deferred compute triggers and wraps the operation in an
+    explicit macro (if *undo_manager* is provided) so all downstream
+    state changes are bundled into one undo step.
+
+    Returns the number of traces removed.
     """
-    if not _IS_INITIALIZED:
-        _discover_models()
+    selected = canvas.selectedItems()
+    if not selected:
+        return 0
 
-    if name in _MODEL_REGISTRY:
-        return _MODEL_REGISTRY[name]
+    nodes = get_movable_nodes(selected)
+    if not nodes:
+        return 0
 
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    traces_to_remove: set = set()
+    affected_input_ports: list = []
+    for node in nodes:
+        for attr in ("inputs", "outputs"):
+            for port in getattr(node, attr, []):
+                for trace in list(getattr(port, "connected_traces", [])):
+                    if trace not in traces_to_remove:
+                        traces_to_remove.add(trace)
+                        target = getattr(trace, "target", None)
+                        if target is not None:
+                            affected_input_ports.append(target)
 
+    if not traces_to_remove:
+        return 0
 
-def __dir__() -> List[str]:
-    """Extended dir() to include lazily-discovered names."""
-    if not _IS_INITIALIZED:
-        _discover_models()
+    # Capture name-based trace tuples BEFORE removing them — once the
+    # trace is deleted its port/node references become invalid.
+    from weave.canvas.undo_commands import RemoveConnectionsCommand, get_node_uid
+    trace_tuples = []
+    for t in traces_to_remove:
+        src, dst = getattr(t, 'source', None), getattr(t, 'target', None)
+        if src and dst and getattr(src, 'node', None) and getattr(dst, 'node', None):
+            trace_tuples.append((
+                get_node_uid(src.node), getattr(src, 'name', ''),
+                get_node_uid(dst.node), getattr(dst, 'name', '')
+            ))
 
-    base = list(globals().keys())
-    dynamic = list(_MODEL_REGISTRY.keys())
-    return sorted(set(base + dynamic))
+    if undo_manager:
+        undo_manager.begin_macro(
+            f"Disconnect {len(traces_to_remove)} traces")
+        # Push the command so the macro actually records the operation
+        if trace_tuples:
+            undo_manager.push(RemoveConnectionsCommand(trace_tuples))
 
+    removed = 0
+    for trace in traces_to_remove:
+        try:
+            ConnectionFactory.remove(trace, trigger_compute=False)
+            removed += 1
+        except RuntimeError as exc:
+            log.debug(f"Trace already removed: {exc}")
+        except Exception as exc:
+            log.warning(f"Unexpected error disconnecting trace: {exc}")
 
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
+    # Single batch recompute per downstream node
+    if removed:
+        seen: set = set()
+        for port in affected_input_ports:
+            node = getattr(port, "node", None)
+            if node is not None and id(node) not in seen:
+                seen.add(id(node))
+                if hasattr(node, "set_dirty"):
+                    node.set_dirty("disconnect")
+                elif hasattr(node, "evaluate"):
+                    node.evaluate()
 
-def get_model_registry() -> Dict[str, Any]:
-    """Return the dictionary of discovered model callables.
+    if undo_manager:
+        undo_manager.end_macro()
 
-    Returns:
-        Dict[str, Any]: Mapping of public model names to model objects.
-    """
-    if not _IS_INITIALIZED:
-        _discover_models()
-    return _MODEL_REGISTRY
+    return removed

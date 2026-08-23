@@ -316,7 +316,7 @@ def register_style_category(
 
         # Wire into module-level dicts so that the existing schema-resolution
         # logic in stylemanager.py works uniformly for built-in and custom.
-        from weave import stylemanager as _sm
+        from weave.themes import styles as _sm
         _sm._SCHEMA_MAP[category] = schema_cls
         BASE_DEFAULTS[category] = dict(defaults)
 
@@ -352,7 +352,7 @@ def unregister_style_category(
 
         category = entry.category
 
-        from weave.themes import stylemanager as _sm
+        from weave.themes import styles as _sm
         _sm._SCHEMA_MAP.pop(category, None)
         BASE_DEFAULTS.pop(category, None)
 

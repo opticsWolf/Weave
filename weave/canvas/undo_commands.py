@@ -1,25 +1,24 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
 Undo Commands - Command pattern implementation for undo/redo operations.
-Architecturally corrected to enforce NodeManager routing, robust trace 
+Architecturally corrected to enforce NodeManager routing, robust trace
 serialization, and accurate widget state restoration.
 """
 
 import uuid
 from typing import Optional, List, Dict, Set, Tuple, Union, Any
-from enum import Enum
 
-from PySide6.QtCore import QObject, Signal, QPointF
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
+from PySide6.QtCore import QPointF
+from PySide6.QtWidgets import QGraphicsItem
 from PySide6.QtGui import QUndoCommand
 
-from weave.portutils import PortUtils, ConnectionFactory
+from weave.node.port_utils import PortUtils, ConnectionFactory
 from weave.logger import get_logger
 
 log = get_logger("UndoCommands")
@@ -66,18 +65,41 @@ def _post_scene_geometry_refresh(node) -> None:
 
 
 def resolve_node_by_uuid(canvas, node_uuid: Union[str, uuid.UUID]) -> Optional[QGraphicsItem]:
-    """Safely resolve a UUID string to a live node instance."""
+    """Safely resolve a UUID string to a live node instance.
+
+    O(nodes) — scans the scene.  For resolving *many* UUIDs in one pass
+    (e.g. rebuilding a batch of connections) build a
+    :func:`build_node_index` once instead, or the pass is O(nodes²).
+    """
     if not node_uuid:
         return None
-    
+
     # Fast path via NodeManager
     search_items = canvas._node_manager.nodes if hasattr(canvas, '_node_manager') else canvas.items()
-    
+
     for item in search_items:
         if PortUtils.node_matches_uuid(item, node_uuid):
             return item
-            
+
     return None
+
+
+def build_node_index(canvas) -> Dict[str, QGraphicsItem]:
+    """Map ``uuid → node`` for every node currently on the canvas.
+
+    Built once so resolving a batch of UUIDs is O(nodes) total rather than
+    O(nodes) *per* lookup — see :func:`resolve_node_by_uuid`.  Keyed the same
+    way connection snapshots are captured (:func:`get_node_uid`), so lookups
+    match both freshly-restored nodes and surviving boundary endpoints.
+    """
+    nodes = (canvas._node_manager.nodes
+             if hasattr(canvas, '_node_manager') else canvas.items())
+    index: Dict[str, QGraphicsItem] = {}
+    for node in nodes:
+        uid = get_node_uid(node)
+        if uid:
+            index[uid] = node
+    return index
 
 # ======================================================================
 # Command Base Classes
@@ -85,6 +107,14 @@ def resolve_node_by_uuid(canvas, node_uuid: Union[str, uuid.UUID]) -> Optional[Q
 
 class UndoCommand(QUndoCommand):
     """Abstract base class for all undo commands with unified hierarchical support."""
+
+    #: Whether executing this command can trigger node evaluation
+    #: (connections, node add/remove, widget values, state changes).
+    #: Pure UI commands (move, resize, minimize, rename) set this False
+    #: so the UndoManager skips the compute-fence wait after undo/redo —
+    #: otherwise an unrelated long-running worker (fence > 0) would
+    #: stall the restore and drop user input for its whole runtime.
+    affects_dataflow: bool = True
 
     def __init__(self, parent: Optional[QUndoCommand] = None) -> None:
         super().__init__(parent)
@@ -97,7 +127,7 @@ class UndoCommand(QUndoCommand):
 
     def mergeWith(self, other: QUndoCommand) -> bool:
         return False
-        
+
     def try_merge(self, other: 'UndoCommand') -> bool:
         """Alias for custom merge logic utilized by the UndoManager."""
         return self.mergeWith(other)
@@ -105,7 +135,7 @@ class UndoCommand(QUndoCommand):
     @property
     def description(self) -> str:
         return type(self).__name__
-    
+
     def get_affected_node_uuids(self) -> Set[str]:
         return set()
 
@@ -150,6 +180,13 @@ class CompoundCommand(UndoCommand):
     def children(self) -> List[UndoCommand]:
         return self._children
 
+    @property
+    def affects_dataflow(self) -> bool:  # type: ignore[override]
+        """A compound affects dataflow iff any child does."""
+        return any(
+            getattr(cmd, "affects_dataflow", True) for cmd in self._children
+        )
+
 
 # ======================================================================
 # Nodes: Add / Remove / Move / Resize / Properties
@@ -181,16 +218,16 @@ class AddNodeCommand(UndoCommand):
         if not cls:
             log.warning(f"AddNodeCommand: Class '{self._cls_name}' not in registry.")
             return
-            
+
         node = cls()
         node.unique_id = self._uid
-        
+
         if hasattr(node, '_eval_pending'):
             node._eval_pending = True
-            
+
         if hasattr(node, 'restore_state'):
             node.restore_state(self._state)
-            
+
         if hasattr(canvas, 'add_node'):
             canvas.add_node(node, self._pos)
         else:
@@ -201,7 +238,7 @@ class AddNodeCommand(UndoCommand):
 
         if hasattr(node, '_eval_pending'):
             node._eval_pending = False
-            
+
         self._created_node = node
 
         # ── FULL CANVAS REFRESH ──
@@ -227,46 +264,82 @@ class RemoveNodesCommand(UndoCommand):
         self._registry = registry_map
 
     def undo(self, canvas) -> None:
-        # 1. Re-create nodes
-        for uid, cls_name, state, pos in self._nodes:
-            cls = self._registry.get(cls_name)
-            if cls is None:
-                log.warning(f"RemoveNodesCommand: '{cls_name}' not in registry")
-                continue
-                
-            node = cls()
-            node.unique_id = uid
-            
-            if hasattr(node, '_eval_pending'):
-                node._eval_pending = True
-                
-            if hasattr(node, 'restore_state'):
-                node.restore_state(state)
-            
-            # CRITICAL FIX: Ensure Canvas tracks the newly recreated node
-            if hasattr(canvas, 'add_node'):
-                canvas.add_node(node, pos)
-            else:
-                canvas.addItem(node)
-                node.setPos(pos[0], pos[1])
+        # The whole batch runs inside the scene's restore_batch() (same
+        # suppression the serializer and clone paths use) so re-created
+        # nodes don't fire evaluation storms before their connections
+        # are rebuilt.  Their _post_init_eval timers fire after the
+        # batch exits and kick a coherent evaluation pass.
+        from contextlib import nullcontext
+        from weave.evalcontext import ensure_eval_context
 
-            _post_scene_geometry_refresh(node)
+        batch = (ensure_eval_context(canvas).restore_batch()
+                 if hasattr(canvas, 'addItem') else nullcontext())
 
-            if hasattr(node, '_eval_pending'):
-                node._eval_pending = False
+        with batch:
+            # 1. Re-create nodes.  Per-node fault isolation: one node
+            # failing to restore must not abort the rest of the batch.
+            for uid, cls_name, state, pos in self._nodes:
+                cls = self._registry.get(cls_name)
+                if cls is None:
+                    log.warning(f"RemoveNodesCommand: '{cls_name}' not in registry")
+                    continue
 
-        # 2. Re-create connections via ConnectionFactory (name-based)
-        for src_uid, src_name, dst_uid, dst_name in self._connections:
-            src_node = resolve_node_by_uuid(canvas, src_uid)
-            dst_node = resolve_node_by_uuid(canvas, dst_uid)
-            if src_node is None or dst_node is None:
-                continue
+                try:
+                    node = cls()
+                    node.unique_id = uid
 
-            src_port = next((p for p in getattr(src_node, 'outputs', []) if p.name == src_name), None)
-            dst_port = next((p for p in getattr(dst_node, 'inputs', []) if p.name == dst_name), None)
+                    if hasattr(node, '_eval_pending'):
+                        node._eval_pending = True
 
-            if src_port and dst_port:
-                ConnectionFactory.create(canvas, src_port, dst_port, validate=False, trigger_compute=True)
+                    if hasattr(node, 'restore_state'):
+                        node.restore_state(state)
+
+                    # Register through add_node so the Canvas tracks the node
+                    if hasattr(canvas, 'add_node'):
+                        canvas.add_node(node, pos)
+                    else:
+                        canvas.addItem(node)
+                        node.setPos(pos[0], pos[1])
+
+                    _post_scene_geometry_refresh(node)
+
+                    if hasattr(node, '_eval_pending'):
+                        node._eval_pending = False
+                except Exception as e:
+                    log.error(f"RemoveNodesCommand: failed to restore "
+                              f"{cls_name} ({uid[:8]}): {e}")
+
+            # 2. Re-create connections via ConnectionFactory (name-based).
+            # Resolve endpoints through a single uuid→node index built now
+            # (all nodes are back in the scene) so a bulk restore is
+            # O(connections), not O(connections × nodes) — resolve_node_by_uuid
+            # scans every scene item, which made bulk-delete undo O(n²)
+            # (PERF_REFACTOR_PLAN §8, P4.3 step 1).
+            #
+            # STEP 2 (done — §8): profiling the remaining ~5.9 ms/node showed
+            # it was NOT geometry batching (that is ~1.5%) but node
+            # construction — each NodePort re-converted the full ~250-entry
+            # trace-colour palette via StyleManager.get(). Fixed by caching
+            # get() through the same _dict_cache get_all() uses, halving ctor
+            # cost (and speeding up all node/port creation, not just undo).
+            node_index = build_node_index(canvas)
+            for src_uid, src_name, dst_uid, dst_name in self._connections:
+                src_node = node_index.get(src_uid)
+                dst_node = node_index.get(dst_uid)
+                if src_node is None or dst_node is None:
+                    continue
+
+                src_port = next((p for p in getattr(src_node, 'outputs', []) if p.name == src_name), None)
+                dst_port = next((p for p in getattr(dst_node, 'inputs', []) if p.name == dst_name), None)
+
+                if src_port and dst_port:
+                    try:
+                        ConnectionFactory.create(canvas, src_port, dst_port,
+                                                 validate=False, trigger_compute=True)
+                    except Exception as e:
+                        log.error(f"RemoveNodesCommand: failed to reconnect "
+                                  f"{src_uid[:8]}.{src_name} -> "
+                                  f"{dst_uid[:8]}.{dst_name}: {e}")
 
         # ── FULL CANVAS REFRESH ──
         if hasattr(canvas, 'update'):
@@ -288,6 +361,8 @@ class RemoveNodesCommand(UndoCommand):
 
 class MoveNodesCommand(UndoCommand):
     """Translate nodes between old and new positions."""
+
+    affects_dataflow = False  # pure geometry
 
     def __init__(self, moves: Dict[str, Tuple[QPointF, QPointF]]) -> None:
         super().__init__()
@@ -321,6 +396,8 @@ class MoveNodesCommand(UndoCommand):
 class ResizeNodeCommand(UndoCommand):
     """Handle node scale adjustments."""
 
+    affects_dataflow = False  # pure geometry
+
     def __init__(self, uid: str, old_w: float, old_h: float, new_w: float, new_h: float):
         super().__init__()
         self._uid = uid
@@ -342,17 +419,19 @@ class ResizeNodeCommand(UndoCommand):
 class ToggleMinimizeCommand(UndoCommand):
     """Toggle a node's minimized geometry state."""
 
+    affects_dataflow = False  # visual collapse only
+
     def __init__(self, toggles: List[Tuple[str, bool]]):
         super().__init__()
         self._toggles = toggles
 
     def undo(self, canvas):
-        for uid, was_min in self._toggles:
+        for uid, _was_min in self._toggles:
             node = resolve_node_by_uuid(canvas, uid)
             if node: node.toggle_minimize()
 
     def redo(self, canvas):
-        for uid, was_min in self._toggles:
+        for uid, _was_min in self._toggles:
             node = resolve_node_by_uuid(canvas, uid)
             if node: node.toggle_minimize()
 
@@ -367,11 +446,11 @@ class NodePropertyCommand(UndoCommand):
         self._desc = desc
 
     @property
-    def description(self): 
+    def description(self):
         return self._desc
 
     def undo(self, canvas):
-        for uid, old_val, new_val in self._changes:
+        for uid, old_val, _new_val in self._changes:
             node = resolve_node_by_uuid(canvas, uid)
             if node:
                 if self._method == 'set_state':
@@ -380,7 +459,7 @@ class NodePropertyCommand(UndoCommand):
                     node.set_config(header_bg=old_val)
 
     def redo(self, canvas):
-        for uid, old_val, new_val in self._changes:
+        for uid, _old_val, new_val in self._changes:
             node = resolve_node_by_uuid(canvas, uid)
             if node:
                 if self._method == 'set_state':
@@ -402,14 +481,14 @@ class WidgetValueCommand(UndoCommand):
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if node:
-            wc = getattr(node, '_widget_core', None) or getattr(node, '_weave_core', None)
+            wc = getattr(node, '_widget_core', None)
             if wc and hasattr(wc, 'apply_port_value'):
                 wc.apply_port_value(self._port_name, self._old_value)
 
     def redo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if node:
-            wc = getattr(node, '_widget_core', None) or getattr(node, '_weave_core', None)
+            wc = getattr(node, '_widget_core', None)
             if wc and hasattr(wc, 'apply_port_value'):
                 wc.apply_port_value(self._port_name, self._new_value)
 
@@ -483,12 +562,12 @@ class RemovePortCommand(UndoCommand):
         self._node_uuid = get_node_uid(node)
         self._port_name = getattr(port, 'name', None) or port if isinstance(port, str) else None
         self._is_output = getattr(port, 'is_output', False)
-        
+
         self._port_state = {}
         if hasattr(port, 'get_state'):
             try: self._port_state = port.get_state()
             except Exception: pass
-            
+
         # Store connections cleanly by Port Name (defends against index shifts!)
         self._saved_connections = []
         if not isinstance(port, str):
@@ -499,7 +578,7 @@ class RemovePortCommand(UndoCommand):
                 src_node = getattr(src, 'node', None)
                 dst_node = getattr(dst, 'node', None)
                 if not src_node or not dst_node: continue
-                
+
                 self._saved_connections.append((
                     get_node_uid(src_node), src.name,
                     get_node_uid(dst_node), dst.name
@@ -508,16 +587,16 @@ class RemovePortCommand(UndoCommand):
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if not node or not self._port_state: return
-        
+
         is_output = self._port_state.get('is_output', self._is_output)
         func = getattr(node, 'add_output' if is_output else 'add_input')
         func(self._port_name, self._port_state.get('datatype', 'flow'), self._port_state.get('description', ''))
-        
+
         for src_uid, src_name, dst_uid, dst_name in self._saved_connections:
             src_node = resolve_node_by_uuid(canvas, src_uid)
             dst_node = resolve_node_by_uuid(canvas, dst_uid)
             if not src_node or not dst_node: continue
-            
+
             src_port = next((p for p in getattr(src_node, 'outputs', []) if p.name == src_name), None)
             dst_port = next((p for p in getattr(dst_node, 'inputs', []) if p.name == dst_name), None)
             if src_port and dst_port:
@@ -536,7 +615,7 @@ class AddPortsCommand(UndoCommand):
         super().__init__()
         self._node_uuid = get_node_uid(node)
         self._port_configs = port_configs
-        
+
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if node:
@@ -622,7 +701,7 @@ class RemoveConnectionsCommand(UndoCommand):
 
 class NodeTitleCommand(UndoCommand):
     """Command to track and revert manual node title edits."""
-    
+
     def __init__(self, node_uuid: str, old_title: str, new_title: str):
         self.node_uuid = node_uuid
         self.old_title = old_title
@@ -683,25 +762,25 @@ def capture_node_connections(canvas, node) -> List[Tuple[str, str, str, str]]:
     """Generates name-based connection tuples for recreating connections."""
     seen = set()
     result = []
-    
+
     for port_attr in ('inputs', 'outputs'):
         for port in getattr(node, port_attr, []):
             for trace in list(getattr(port, 'connected_traces', [])):
                 if id(trace) in seen: continue
                 seen.add(id(trace))
-                
+
                 src = trace.source
                 dst = trace.target
                 if not src or not dst: continue
-                
+
                 src_node = getattr(src, 'node', None)
                 dst_node = getattr(dst, 'node', None)
                 if not src_node or not dst_node: continue
-                
+
                 # Use names instead of indices for total stability
                 result.append((
                     get_node_uid(src_node), getattr(src, 'name', ''),
                     get_node_uid(dst_node), getattr(dst, 'name', '')
                 ))
-                
+
     return result

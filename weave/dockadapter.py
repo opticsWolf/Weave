@@ -109,18 +109,18 @@ from __future__ import annotations
 from enum import Enum, auto
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal, Slot, QTimer, QByteArray, QPoint, QSize
+from PySide6.QtCore import Qt, Signal, Slot, QTimer, QByteArray
 from PySide6.QtWidgets import (
     QWidget, QDockWidget, QGraphicsScene, QMainWindow,
 )
 
 if TYPE_CHECKING:
-    from weave.node.node_core import Node
+    from weave.node.core import Node
 
 from weave.logger import get_logger
 from weave.panel.dock_properties import DockProperties
 from weave.panel.mirror_contracts import MirrorContract
-from weave.panel.node_panel import NodePanel
+from weave.panel.core import NodePanel
 
 log = get_logger("NodeDockAdapter")
 
@@ -353,26 +353,26 @@ class NodeDockAdapter(QDockWidget):
         # Title bar visibility
         if props.title_bar_visible is False:
             self.setTitleBarWidget(QWidget())  # empty widget hides the bar
-            
+
         # 2. Apply QMainWindow dock options (tabbed and nested)
         # We must get the top-level main window to set these flags
         main_window = self.window()
-        
+
         if isinstance(main_window, QMainWindow):
             options = main_window.dockOptions()
-            
+
             # Handle Tabbed Docks
             if props.tabbed_dock is False:
                 options &= ~QMainWindow.AllowTabbedDocks
-            elif props.tabbed_dock is True: 
+            elif props.tabbed_dock is True:
                 options |= QMainWindow.AllowTabbedDocks
-                
+
             # Handle Nested Docks
             if props.nested_dock is False:
                 options &= ~QMainWindow.AllowNestedDocks
-            elif props.nested_dock is True: 
+            elif props.nested_dock is True:
                 options |= QMainWindow.AllowNestedDocks
-                
+
             main_window.setDockOptions(options)
 
     # ──────────────────────────────────────────────────────────────────────
@@ -730,7 +730,7 @@ class NodeDockAdapter(QDockWidget):
 
         selected = self._selection_scene.selectedItems()
 
-        from weave.node.node_core import Node
+        from weave.node.core import Node
         nodes = [item for item in selected if isinstance(item, Node)]
 
         if len(nodes) == 1:
@@ -766,12 +766,12 @@ class NodeDockAdapter(QDockWidget):
     @Slot()
     def _on_node_unbound(self) -> None:
         """The panel's node was unbound.
-    
+
         For dynamic docks this can happen when a pinned node is deleted.
         The panel has already cleared itself and reset ``is_pinned`` to
         False, so we re-sync to whatever is currently selected on the
         canvas — the dock stays open and resumes following selection.
-    
+
         Static docks never reach this path because node deletion
         triggers ``linked_node_lost`` → ``_on_linked_node_lost`` instead.
         """
@@ -783,7 +783,7 @@ class NodeDockAdapter(QDockWidget):
             # synchronous _sync_to_current_selection in the middle of the
             # outer bind, causing _build_mirrors to run twice).
             QTimer.singleShot(0, self._sync_to_current_selection)
-            
+
     # ──────────────────────────────────────────────────────────────────────
     # Title sync — static dock title follows node name (change #1)
     # ──────────────────────────────────────────────────────────────────────

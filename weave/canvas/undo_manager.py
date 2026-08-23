@@ -6,26 +6,14 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: Apache-2.0
 
-UndoManager — Command-pattern undo/redo with compute-fence tracking
-FIXED VERSION: 
-1. Added missing _merge_open initialization in __init__
-2. Added quiescence period after restore before accepting new commands
-3. Widget slot checks for pending restore state more aggressively
-4. Deferred baseline snapshot to ensure all signals are processed
-5. CIRCUIT BREAKER: Detects stuck fence and forces completion
-6. Added descriptions for UI and fixed encapsulation leak
-7. Initialized _last_macro_size in __init__ and clear() (no more lazy getattr)
-8. Circuit breaker now resets the leaked fence on trip, so a single leak
-   doesn't cascade into every subsequent undo/redo operation
-9. Circuit breaker now also covers fence oscillation (0 → >0 → 0 → ...)
-   via a shared _trip_fence_circuit_breaker helper used by both
-   _try_finish_restore and _restore_final_check; retry counter now
-   accumulates across all reschedules within a single restore
-10. Event-driven fence wakeup (Option A: canvas.eval_fence_idle signal,
-    Option B: per-node compute_finished signal) replaces 0ms busy-poll
-    while waiting for long-running computes. Polling is retained as a
-    250ms safety-net fallback. _max_fence_retries bumped to 480 so the
-    circuit breaker is now a meaningful 120s wall-clock timeout.
+UndoManager — Command-pattern undo/redo with compute-fence tracking.
+
+Waits for the canvas eval fence to settle before closing macros or
+finishing a restore.  Fence wakeup is event-driven (canvas
+``eval_fence_idle`` / per-node ``compute_finished``) with a 250ms
+slow-poll safety net, a post-restore quiescence period, and a circuit
+breaker (~120s) that resets a stuck or oscillating fence so a single
+leak cannot cascade into every subsequent undo/redo operation.
 """
 
 from __future__ import annotations
@@ -38,7 +26,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QGraphicsItem
 
 from weave.canvas.undo_commands import (
-    UndoCommand, WidgetValueCommand, CompoundCommand, 
+    UndoCommand, WidgetValueCommand, CompoundCommand,
     AddNodeCommand, RemoveNodesCommand, get_node_uid,
 )
 from weave.logger import get_logger
@@ -46,6 +34,16 @@ from weave.logger import get_logger
 log = get_logger("UndoManager")
 
 _DEBUG = os.environ.get("WEAVE_UNDO_DEBUG", "0") == "1"
+
+
+def default_registry_map() -> Dict[str, type]:
+    """Return ``{class_name: cls}`` for node re-instantiation by undo
+    commands, sourced from the global ``NODE_REGISTRY``."""
+    try:
+        from weave.registry import NODE_REGISTRY
+        return {cls.__name__: cls for cls in NODE_REGISTRY.get_all_nodes()}
+    except ImportError:
+        return {}
 
 # Slow-poll fallback interval used when waiting for the canvas eval_fence to
 # drop. Event-driven wakeups (Option A: canvas.eval_fence_idle, Option B:
@@ -62,10 +60,7 @@ def _dbg(msg: str) -> None:
 
 
 class UndoManager:
-    """Command-stack undo/redo with compute-fence-based macro support.
-    
-    FIXED: Added circuit breaker for stuck fence detection.
-    """
+    """Command-stack undo/redo with compute-fence-based macro support."""
 
     def __init__(
         self,
@@ -81,7 +76,6 @@ class UndoManager:
         self._redo_stack: deque[UndoCommand] = deque(maxlen=max_steps)
         self._restoring: bool = False
 
-        # FIXED: Initialize _merge_open (was missing!)
         self._merge_open: bool = False
 
         self._merge_window_ms = merge_window_ms
@@ -91,7 +85,7 @@ class UndoManager:
 
         self._connected_cores: Dict[int, Tuple[Any, Any]] = {}
         self._port_slots: Dict[int, Tuple[Any, Any, Any]] = {}
-        
+
         self._active_node_uuids: Set[str] = set()
         self._widget_baselines: Dict[Tuple[str, str], Any] = {}
 
@@ -103,19 +97,24 @@ class UndoManager:
         self._last_macro_size: int = 0
 
         self._restore_check_scheduled: bool = False
-        
+
         self._quiescence_pending: bool = False
+        # Structural commands pushed during a restore window; replayed
+        # once quiescence exits (see push()).
+        self._deferred_pushes: List[UndoCommand] = []
         self._pending_widget_signals: int = 0
 
-        # CIRCUIT BREAKER: Track retry counts for stuck fence detection.
-        # With _FENCE_WAIT_INTERVAL_MS=250 and event-driven wakeups as the
-        # primary mechanism, the breaker is now a wall-clock timeout: 480
-        # retries × 250ms = 120s budget. This must outlast the worst-case
-        # cancellation latency of any in-flight worker during restore (NOT
-        # the worst-case compute time — workers are cancelled by undo via
-        # set_dirty before the restore-finish wait begins).
+        # BOUNDED FENCE WAIT: the fence being >0 usually means a worker
+        # is legitimately computing — possibly one this undo/redo did
+        # not even touch (e.g. an LLM node mid-generation).  We wait a
+        # short budget (~10s: 20 retries × 500ms) for cascades from the
+        # restore itself to settle, then finalize anyway with a warning
+        # instead of stalling the undo pipeline (and dropping user
+        # input) for the worker's whole runtime.  The fence is NEVER
+        # force-reset here — it is owned by whoever acquired it.
         self._restore_retry_count: int = 0
-        self._max_fence_retries: int = 480
+        self._max_fence_retries: int = 20
+        self._macro_fence_retry_count: int = 0
 
         # Event-driven fence wakeup (Options A + B).
         # _fence_wakeup_pending dedupes the case where many nodes finish
@@ -143,7 +142,9 @@ class UndoManager:
 
     def _eval_fence(self) -> int:
         """Read the scene-level pending-evaluation counter."""
-        return getattr(self._canvas, '_eval_fence', 0)
+        from weave.evalcontext import get_eval_context
+        ctx = get_eval_context(self._canvas)
+        return ctx.count if ctx is not None else 0
 
     # ── Event-driven fence wakeup (Options A + B) ─────────────────────
     #
@@ -206,16 +207,25 @@ class UndoManager:
 
     def push(self, cmd: UndoCommand) -> None:
         """Record a command. Auto-opens a macro to capture cascades."""
-        if self._restoring:
-            _dbg(f"push BLOCKED (_restoring): {cmd.description}")
-            return
-        
-        if self._quiescence_pending:
-            _dbg(f"push BLOCKED (quiescence): {cmd.description}")
+        if self._restoring or self._quiescence_pending:
+            # WidgetValueCommands arriving here are restore-triggered
+            # signal cascades — dropping them is the point of the guard.
+            # Structural commands (node/connection add & remove, moves)
+            # are genuine user actions that happen to land inside a
+            # restore window — e.g. deleting a node while a previous
+            # undo still waits on a running compute's fence.  Dropping
+            # those loses the action from history (the classic symptom:
+            # a deleted running node that undo can't bring back), so
+            # they are deferred and replayed after quiescence exits.
+            if isinstance(cmd, WidgetValueCommand):
+                _dbg(f"push BLOCKED (restore/quiescence): {cmd.description}")
+                return
+            _dbg(f"push DEFERRED (restore/quiescence): {cmd.description}")
+            self._deferred_pushes.append(cmd)
             return
 
         prev_undo_len = len(self._undo_stack)
-        
+
         _dbg(f"push: {cmd.description}  macro={self._in_macro}  "
              f"fence={self._eval_fence()}")
 
@@ -234,11 +244,11 @@ class UndoManager:
 
         self._macro_stack.append(cmd)
         _dbg(f"  → macro stack (depth={len(self._macro_stack)})")
-        
+
         self._macro_stability_counter = 0
         self._schedule_macro_check()
 
-        if (len(self._undo_stack) == self._undo_stack.maxlen and 
+        if (len(self._undo_stack) == self._undo_stack.maxlen and
             prev_undo_len == self._undo_stack.maxlen and
             len(self._widget_baselines) > len(self._connected_cores) * 2):
             _dbg("  → undo stack full, triggering baseline GC")
@@ -255,6 +265,7 @@ class UndoManager:
         self._macro_stack = []
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         _dbg(f"begin_macro: '{label}'")
 
     def end_macro(self) -> None:
@@ -274,6 +285,7 @@ class UndoManager:
         self._macro_stack = []
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         _dbg(f"auto_macro OPEN: '{label}'")
 
     def _schedule_macro_check(self) -> None:
@@ -296,6 +308,20 @@ class UndoManager:
 
         if fence > 0:
             self._macro_stability_counter = 0
+            self._macro_fence_retry_count += 1
+            if self._macro_fence_retry_count > self._max_fence_retries:
+                waited_s = (self._macro_fence_retry_count
+                            * _FENCE_WAIT_INTERVAL_MS / 1000.0)
+                log.warning(
+                    f"UndoManager: fence still {fence} after ~{waited_s:.0f}s "
+                    f"while closing macro '{self._macro_label}' — a "
+                    f"long-running compute is in flight. Closing the macro "
+                    f"without waiting for it."
+                )
+                self._audit_fence_holders(fence, "_try_close_macro")
+                self._macro_fence_retry_count = 0
+                self._finalize_macro()
+                return
             _dbg(f"  → fence > 0, rescheduling in {_FENCE_WAIT_INTERVAL_MS}ms")
             # Slow-poll fallback. Event-driven wakeup via compute_finished /
             # eval_fence_idle will fire the check sooner if it can.
@@ -303,8 +329,9 @@ class UndoManager:
             QTimer.singleShot(_FENCE_WAIT_INTERVAL_MS, self._try_close_macro)
             return
 
+        self._macro_fence_retry_count = 0
         self._macro_stability_counter += 1
-        
+
         if self._macro_stability_counter < 2:
             _dbg(f"  → fence=0, stability={self._macro_stability_counter}, need 2")
             self._schedule_macro_check()
@@ -325,8 +352,9 @@ class UndoManager:
         self._in_macro = False
         self._macro_check_scheduled = False
         self._macro_stability_counter = 0
+        self._macro_fence_retry_count = 0
         self._last_macro_size = 0
-        
+
         children = self._macro_stack
         self._macro_stack = []
         label = self._macro_label
@@ -378,9 +406,9 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset retry counter
         _dbg(f"undo START: {cmd.description}")
-        
+
         self._refresh_baselines_for_command(cmd)
-        
+
         try:
             cmd.undo(self._canvas)
             self._redo_stack.append(cmd)
@@ -391,7 +419,8 @@ class UndoManager:
             _dbg(f"undo FAILED: {e}")
             return False
         finally:
-            self._schedule_restore_check()
+            self._schedule_restore_check(
+                wait_for_fence=getattr(cmd, "affects_dataflow", True))
 
     def redo(self) -> bool:
         self._close_merge_window()
@@ -407,9 +436,9 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset retry counter
         _dbg(f"redo START: {cmd.description}")
-        
+
         self._refresh_baselines_for_command(cmd)
-        
+
         try:
             cmd.redo(self._canvas)
             self._undo_stack.append(cmd)
@@ -420,45 +449,99 @@ class UndoManager:
             _dbg(f"redo FAILED: {e}")
             return False
         finally:
-            self._schedule_restore_check()
+            self._schedule_restore_check(
+                wait_for_fence=getattr(cmd, "affects_dataflow", True))
 
-    def _schedule_restore_check(self) -> None:
+    def _schedule_restore_check(self, wait_for_fence: bool = True) -> None:
         """Schedule a fence check for restore completion.
+
+        Pure UI commands (``affects_dataflow = False``) skip the fence
+        wait entirely: their undo/redo cannot start a compute, so an
+        unrelated in-flight worker holding the fence must not stall
+        them (or drop the user's next inputs behind ``_restoring``).
 
         Note: the retry counter is reset by undo()/redo() at restore start
         (once per restore operation). It must NOT be reset here — it must
-        accumulate across reschedules so the circuit breaker can detect
-        fence oscillation (0 → >0 → 0 → ...), not just a stuck-high fence.
+        accumulate across reschedules so the wait budget covers fence
+        oscillation (0 → >0 → 0 → ...), not just a stuck-high fence.
         """
-        if not self._restore_check_scheduled:
-            self._restore_check_scheduled = True
+        if self._restore_check_scheduled:
+            return
+        self._restore_check_scheduled = True
+        if wait_for_fence:
             QTimer.singleShot(0, self._try_finish_restore)
+        else:
+            QTimer.singleShot(0, self._finish_restore_ui_only)
+
+    def _finish_restore_ui_only(self) -> None:
+        """Finalize a UI-only restore without consulting the fence."""
+        self._restore_check_scheduled = False
+        if not self._restoring:
+            return
+        _dbg("restore finish: UI-only command, skipping fence wait")
+        self._enter_quiescence()
+
+    def _audit_fence_holders(self, fence: int, where: str) -> None:
+        """Check whether any live node actually accounts for the fence count.
+
+        Every fence token is acquired through
+        ``BaseControlNode._increment_eval_fence`` and mirrored in the
+        node's ``_fence_token`` counter (an undo-able delete releases a
+        node's tokens in its cleanup). So if the context reports a
+        positive count but **no node in the scene holds a token**, the
+        tokens are provably leaked — and without repair every future
+        restore degrades to a breaker timeout (~10 s each) during which
+        user widget edits are silently dropped. Repair via
+        ``force_reset`` (logs at error level so the leak stays visible).
+        """
+        from weave.evalcontext import get_eval_context
+        try:
+            ctx = get_eval_context(self._canvas)
+        except Exception:
+            return
+        if ctx is None or ctx.count <= 0:
+            return
+
+        held = 0
+        holders = []
+        for item in self._canvas.items():
+            tok = getattr(item, '_fence_token', 0)
+            if tok:
+                held += tok
+                holders.append(f"{type(item).__name__}(x{tok})")
+
+        if held == 0:
+            ctx.force_reset(f"{where}: {fence} token(s) with no live holder")
+        else:
+            log.warning(
+                f"UndoManager: fence={fence} legitimately held by "
+                f"{', '.join(holders)} — waiting out a live compute.")
 
     def _trip_fence_circuit_breaker(self, fence: int, where: str) -> bool:
-        """Increment retry counter; if exceeded, force completion.
+        """Increment retry counter; if the wait budget is exhausted,
+        finalize the restore without waiting further.
 
-        Returns True if the breaker tripped (caller MUST return immediately).
-        Returns False if the caller should continue with its normal path.
+        Returns True if the budget tripped (caller MUST return
+        immediately).  Returns False to continue the normal wait path.
 
-        When the breaker trips, the leaked fence is reset to 0 so subsequent
-        undo/redo operations don't immediately re-trip on the same leak. The
-        underlying caller bug is NOT masked: the loud log.error above remains
-        the diagnostic, and points at the actual root cause.
+        The fence is deliberately NOT reset: a fence > 0 here almost
+        always belongs to a legitimately running worker (long compute,
+        possibly unrelated to this undo).  Its results will land
+        through the normal evaluation path after quiescence — the same
+        thing that happens when a compute finishes during ordinary
+        editing.  A genuine fence leak stays visible through this
+        warning recurring on every restore plus EvaluationContext's
+        own imbalance warnings.
         """
         self._restore_retry_count += 1
         if self._restore_retry_count > self._max_fence_retries:
-            log.error(
-                f"UndoManager: FENCE STUCK at {fence} for "
-                f"{self._restore_retry_count} ticks in {where}. "
-                f"Forcing completion and resetting fence to break the leak. "
-                f"This indicates a fence leak in node add/remove. "
-                f"Check that _decrement_eval_fence is called even when "
-                f"scene is None."
+            waited_s = self._restore_retry_count * _FENCE_WAIT_INTERVAL_MS / 1000.0
+            log.warning(
+                f"UndoManager: fence still {fence} after ~{waited_s:.0f}s "
+                f"in {where} — a long-running compute is in flight. "
+                f"Finalizing restore without waiting for it."
             )
-            try:
-                setattr(self._canvas, '_eval_fence', 0)
-            except (AttributeError, RuntimeError):
-                pass
+            self._audit_fence_holders(fence, where)
             self._restore_retry_count = 0
             self._enter_quiescence()
             return True
@@ -525,7 +608,7 @@ class UndoManager:
     def _exit_quiescence(self) -> None:
         """Exit quiescence and finalize the restore operation.
 
-        FIXED: Re-wire any nodes that were restored while ``_restoring``
+        Re-wires any nodes that were restored while ``_restoring``
         was True.  ``_on_node_added`` skips wiring during restore to
         avoid capturing transient signal emissions as undo commands.
         Once the restore is complete we must reconnect the WidgetCore
@@ -543,6 +626,16 @@ class UndoManager:
         self.snapshot_widget_baselines()
         _dbg("_exit_quiescence: _restoring=False, nodes re-wired, "
              "baselines refreshed, quiescence ended")
+
+        # Replay structural commands that arrived during the restore
+        # window (e.g. the user deleted a node while a previous undo
+        # was still waiting on a running compute's fence).
+        if self._deferred_pushes:
+            deferred = self._deferred_pushes
+            self._deferred_pushes = []
+            _dbg(f"replaying {len(deferred)} deferred push(es)")
+            for cmd in deferred:
+                self.push(cmd)
 
     @property
     def can_undo(self) -> bool:
@@ -564,6 +657,7 @@ class UndoManager:
         self._quiescence_pending = False
         self._restore_retry_count = 0  # Reset circuit breaker
         self._fence_wakeup_pending = False  # Reset event-driven wakeup state
+        self._deferred_pushes.clear()
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._disconnect_all_cores()
@@ -591,16 +685,16 @@ class UndoManager:
                         self._active_node_uuids.add(uid)
                 except (RuntimeError, AttributeError):
                     pass
-        
+
         dead_keys = [
-            key for key in self._widget_baselines 
+            key for key in self._widget_baselines
             if key[0] not in self._active_node_uuids
         ]
-        
+
         for key in dead_keys:
             del self._widget_baselines[key]
             _dbg(f"GC baseline: {key[0][:8]}:{key[1]}")
-        
+
         if dead_keys:
             _dbg(f"GC complete: removed {len(dead_keys)} orphaned baselines, "
                  f"remaining {len(self._widget_baselines)}")
@@ -610,11 +704,11 @@ class UndoManager:
         if isinstance(cmd, WidgetValueCommand):
             key = (cmd.node_uuid, cmd.port_name)
             self._widget_baselines[key] = cmd.old_value
-            
+
         elif isinstance(cmd, CompoundCommand):
             for child in cmd.children:
                 self._refresh_baselines_for_command(child)
-                
+
         elif isinstance(cmd, (AddNodeCommand, RemoveNodesCommand)):
             self._gc_widget_baselines()
 
@@ -644,16 +738,16 @@ class UndoManager:
         self._wire_node(node)
 
     def _wire_node(self, node) -> None:
-        wc = getattr(node, '_widget_core', None) or getattr(node, '_weave_core', None)
+        wc = getattr(node, '_widget_core', None)
         if wc is None or not hasattr(wc, 'value_changed'):
             return
         try:
             node_uuid = get_node_uid(node)
             if not node_uuid:
                 return
-            
+
             self._active_node_uuids.add(node_uuid)
-            
+
             for port_name in wc.bindings():
                 try:
                     val = wc.get_port_value(port_name)
@@ -677,7 +771,7 @@ class UndoManager:
                     self._compute_finished_slots[id(node)] = (
                         node, self._on_compute_finished
                     )
-                    _dbg(f"  → connected compute_finished (Option B)")
+                    _dbg("  → connected compute_finished (Option B)")
                 except (RuntimeError, TypeError):
                     pass
 
@@ -702,18 +796,18 @@ class UndoManager:
         def _on_value_changed(port_name: str = ""):
             if not port_name:
                 return
-            
-            # --- ADD THIS PRINT ---
+
+            # DISPLAY-role widgets are computed read-only outputs
+            # (progress bars, status labels).  Their value changes are
+            # engine-driven, not user edits — recording them would fill
+            # the undo stack with one command per streamed frame.
             try:
-                live_val = wc.get_port_value(port_name)
-                print(f"[UNDO SLOT] fired for {port_name}. restoring={self._restoring}, "
-                      f"quiescence={self._quiescence_pending}, "
-                      f"baseline={repr(self._widget_baselines.get((node_uuid, port_name)))}, "
-                      f"live={repr(live_val)}")
-            except Exception as e:
-                print(f"[UNDO SLOT] Error reading live val: {e}")
-            # ----------------------
-            
+                binding = wc.get_binding(port_name)
+                if getattr(getattr(binding, 'role', None), 'name', '') == 'DISPLAY':
+                    return
+            except Exception:
+                pass
+
             if self._restoring or self._quiescence_pending:
                 _dbg(f"value_changed during restore/quiescence: {node_uuid[:8]}:{port_name} "
                      f"— baseline updated, no command")
@@ -732,7 +826,7 @@ class UndoManager:
                 return
 
             old_value = self._widget_baselines.get(key)
-            
+
             if old_value is None:
                 self._widget_baselines[key] = new_value
                 _dbg(f"value_changed: {node_uuid[:8]}:{port_name} "
@@ -828,7 +922,7 @@ class UndoManager:
                 wc.value_changed.disconnect(slot)
             except (RuntimeError, TypeError):
                 pass
-            
+
             try:
                 node_uuid = get_node_uid(node)
                 dead_keys = [k for k in self._widget_baselines if k[0] == node_uuid]
@@ -847,7 +941,7 @@ class UndoManager:
                 node.compute_finished.disconnect(cf_slot)
             except (RuntimeError, TypeError):
                 pass
-                
+
         port_entry = self._port_slots.pop(id(node), None)
         if port_entry is not None:
             _node_ref, pa_slot, pr_slot = port_entry
@@ -866,7 +960,7 @@ class UndoManager:
         """Full refresh of all widget baselines."""
         self._widget_baselines.clear()
         self._active_node_uuids.clear()
-        
+
         for wc, _slot in self._connected_cores.values():
             node_ref = getattr(wc, '_node_ref', None)
             if node_ref is None:
@@ -884,6 +978,6 @@ class UndoManager:
                         pass
             except (RuntimeError, AttributeError):
                 pass
-                
+
         _dbg(f"snapshot_baselines: {len(self._widget_baselines)} entries "
              f"for {len(self._active_node_uuids)} nodes")

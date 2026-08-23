@@ -36,7 +36,7 @@ Usage
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 from PySide6.QtCore import Qt
@@ -101,4 +101,3 @@ class DockProperties:
     movable: Optional[bool] = None
     floatable: Optional[bool] = None
     title_bar_visible: Optional[bool] = None
-    

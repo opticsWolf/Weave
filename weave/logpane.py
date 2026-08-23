@@ -35,12 +35,11 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QTextCharFormat
-from PySide6.QtWidgets import QWidget, QPlainTextEdit, QVBoxLayout
+from PySide6.QtWidgets import QWidget, QPlainTextEdit, QVBoxLayout, QSizePolicy
 
 from weave.logger import add_log_callback, remove_log_callback, get_logger
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.palette_bridge import (
     resolve_theme_colors, build_theme_palette, ThemeColors,
 )
@@ -75,6 +74,14 @@ class LogPane(QWidget):
         self._text.setReadOnly(True)
         self._text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self._text.setMaximumBlockCount(self._max_lines)
+
+        #self.setMinimumHeight(0)
+        #self._text.setMinimumHeight(0)
+
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored
+            )
 
         font = QFont("Consolas", 9)
         font.setStyleHint(QFont.StyleHint.Monospace)
@@ -138,14 +145,14 @@ class LogPane(QWidget):
 
         The mapping is intentionally simple:
 
-        - **DEBUG** — body text dimmed to 60 % alpha (quiet)
+        - **DEBUG** — body text dimmed to 75% alpha (quiet)
         - **INFO** — body text at full strength (default)
         - **WARNING** — header/accent colour brightened (warm attention)
         - **ERROR** — red tinted, raised brightness (alarm)
         - **CRITICAL** — stronger red, bold (urgent)
         """
         dim = QColor(colors.body_text)
-        dim.setAlpha(max(0, int(dim.alpha() * 0.6)))
+        dim.setAlpha(max(0, int(dim.alpha() * 0.75)))
 
         warn = QColor(colors.header_bg).lighter(160)
         # Push towards amber if the header colour is too cold

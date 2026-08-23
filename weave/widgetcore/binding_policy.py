@@ -30,18 +30,24 @@ Resolution
 ``WidgetCore.register_widget`` resolves the binding's policy as:
 
 1. Explicit ``policy=`` argument (highest precedence).
-2. Contract-driven — if the widget's :class:`MirrorContract` declares
-   an ``action_signal``, the binding is treated as an action button
-   and assigned :data:`ACTION` (no eval triggering, no persistence).
-   This auto-recognises ``QPushButton`` and any custom widget whose
-   "value" is a presentation label rather than dataflow state.
-3. Role-based default — ``DISPLAY`` → :data:`TRANSIENT`,
+2. Caller-supplied ``role=`` argument — ``DISPLAY`` → :data:`TRANSIENT`,
    everything else (including ``INTERNAL``) → :data:`DEFAULT`.
+   An explicit role identifies the widget as graph state (or a display
+   surface), so the contract's fallback policy never overrides it.
 
    ``INTERNAL`` widgets are node-local config that *must* persist and
    *must* trigger evaluation when edited (think: a mode-selector
    ``QComboBox`` whose value is read by ``compute()``).  Mapping them
    to :data:`TRANSIENT` would silently drop both behaviours.
+3. Contract-driven — if no role was passed and the widget's
+   :class:`MirrorContract` declares a ``default_policy``, that policy
+   applies.  The built-in ``QPushButton`` / ``QToolButton`` contracts
+   declare :data:`ACTION` (no eval triggering, no persistence): their
+   "value" is a presentation label rather than dataflow state.
+   (``action_signal`` plays no part in policy resolution — it only
+   describes how dock mirrors forward clicks back to the source.)
+4. Role-based fallback on the contract-defaulted role —
+   ``DISPLAY`` → :data:`TRANSIENT`, everything else → :data:`DEFAULT`.
 
 Presets
 -------
@@ -66,7 +72,9 @@ Presets
     on a ``ThreadedManualNode`` that would cancel the in-flight
     worker.  Also non-persistent because labels are recomputed from
     node state on load.  Auto-applied when the widget's
-    :class:`MirrorContract` declares an ``action_signal``.
+    :class:`MirrorContract` declares ``default_policy=ACTION`` and
+    ``register_widget`` receives neither ``policy=`` nor ``role=``
+    (a caller-supplied data role forces :data:`DEFAULT` instead).
 
 Use :func:`debounced` for typing-storm-prone widgets:
 
@@ -161,7 +169,9 @@ STREAM_ONLY: BindingPolicy = BindingPolicy(
 # because labels are recomputed from node state on load.
 #
 # Auto-selected by WidgetCore.register_widget when the widget's
-# MirrorContract declares an ``action_signal``.
+# MirrorContract declares ``default_policy=ACTION`` and the caller
+# passes neither ``policy=`` nor ``role=`` — an explicit data role
+# (INTERNAL, BIDIRECTIONAL, INPUT, OUTPUT) forces DEFAULT instead.
 ACTION: BindingPolicy = BindingPolicy(
     persist=False,
     restore=False,

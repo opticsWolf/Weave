@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Weave: A modular PySide6 framework for the visual synthesis 
+Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
@@ -24,7 +24,7 @@ Usage
 -----
 ::
 
-    from weave.app_theme_bridge import AppThemeBridge
+    from weave.themes.theme_bridge import AppThemeBridge
 
     app = QApplication(sys.argv)
     bridge = AppThemeBridge()       # applies Fusion + skins the whole app
@@ -61,7 +61,7 @@ from typing import Any, Dict, Optional, Union
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QApplication, QWidget, QStyleFactory
 
-from weave.stylemanager import StyleManager, StyleCategory
+from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.palette_bridge import resolve_theme_colors, build_theme_palette
 
 from weave.logger import get_logger

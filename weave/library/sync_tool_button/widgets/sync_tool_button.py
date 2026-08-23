@@ -1,0 +1,395 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Optional, Dict, Tuple, Union, Iterable
+
+from PySide6.QtCore import Signal, QEvent, Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QToolButton, QWidget
+
+from weave.themes.styles import StyleManager
+from weave.themes.core_theme import StyleCategory
+from weave.widgetcore.icons import WidgetIconProvider
+from weave.panel.mirror_contracts import MirrorContract
+from weave.widgetcore.binding_policy import ACTION
+
+# Shared icon set under weave/resources — this library package ships no
+# icons of its own (parents[3] = the top-level ``weave`` package dir).
+_ICON_DIR: Path = Path(__file__).resolve().parents[3] / "resources" / "widget_icons"
+
+
+class SyncToolButton(QToolButton):
+    """
+    A QToolButton that mirrors its label, tooltip, icon, and enabled state.
+
+    Features:
+    - Toolbar Optimized: Defaults to Auto-Raise for a flat toolbar appearance.
+    - Flexible Geometry: Can be forced to square or rectangular dimensions via the
+      'dimensions' parameter (int or Iterable[int, int]).
+    - Native Styles: Uses QToolButton's native setToolButtonStyle for toggling text/icons.
+    - Semantic Mapping: Automatically assigns icons and specific colors (Green/Red)
+      based on the label text.
+    - Theme Awareness: Neutral actions follow the StyleManager's label_color.
+    - Mirroring: Implements MirrorContract for two-way state synchronization.
+    """
+
+    # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
+    SEMANTIC_MAP: Dict[str, Tuple[str, Optional[str]]] = {
+        # --- File & System Ops ---
+        "New":      ("file-plus", "#4CAF50"),
+        "Open":     ("folder-open", None),
+        "Save":     ("device-floppy", "#4CAF50"),
+        "Save As":  ("device-floppy", None),
+        "Close":    ("cancel", None),
+        "Print":    ("printer", None),
+        "Export":   ("file-export", None),
+        "Import":   ("file-import", None),
+        "Exit":     ("logout", "#F44336"),
+
+        # --- Advanced File Ops ---
+        "Markdown":    ("markdown", None),
+        "PDF":         ("file-type-pdf", None),
+        "Archive":     ("archive", None),
+        "Compress":    ("file-type-zip", None),
+        "Permissions": ("key", None),
+        "Read Only":   ("lock", None),
+
+        # --- Edit & Clipboard ---
+        "Undo":     ("arrow-back-up", None),
+        "Redo":     ("arrow-forward-up", None),
+        "Cut":      ("cut", None),
+        "Copy":     ("copy", None),
+        "Paste":    ("clipboard", None),
+        "Find":     ("search", None),
+        "Search":   ("search", None),
+        "Replace":  ("replace", None),
+        "Clear":    ("eraser", None),
+        "History":  ("history", None),
+
+        # --- Text & Formatting ---
+        "Bold":         ("bold", None),
+        "Italic":       ("italic", None),
+        "Underline":    ("underline", None),
+        "Strike":       ("strikethrough", None),
+        "Align Left":   ("align-left", None),
+        "Align Center": ("align-center", None),
+        "Align Right":  ("align-right", None),
+        "Justify":      ("align-justified", None),
+        "List":         ("list", None),
+        "Code":         ("code", None),
+        "Link":         ("link", None),
+        "Attach":       ("paperclip", None),
+
+        # --- View & Layout ---
+        "Zoom In":    ("zoom-in", None),
+        "Zoom Out":   ("zoom-out", None),
+        "Fit":        ("arrows-maximize", None),
+        "Fullscreen": ("maximize", None),
+        "Refresh":    ("refresh", None),
+        "Reload":     ("reload", None),
+        "Settings":   ("settings", None),
+        "Preferences":("adjustments", None),
+        "Layers":     ("layers-intersect", None),
+        "Layout":     ("layout-grid", None),
+
+        # --- Data & Operations ---
+        "Add":      ("plus", "#4CAF50"),
+        "Remove":   ("minus", "#F44336"),
+        "Delete":   ("trash", "#F44336"),
+        "Filter":   ("filter", None),
+        "Sort":     ("sort-ascending", None),
+        "Sync":     ("refresh-dot", "#2196F3"),
+        "Upload":   ("upload", None),
+        "Download": ("download", None),
+        "Cloud":    ("cloud", None),
+        "Database": ("database", None),
+        "Connect":  ("plug", "#4CAF50"),
+        "Disconnect":("plug-off", "#F44336"),
+
+        # --- Expanded Database ---
+        "Query":     ("database-search", None),
+        "Table":     ("table", None),
+        "Schema":    ("hierarchy-2", None),
+        "Migration": ("database-export", None),
+        "Backup":    ("database-export", None),
+        "Restore":   ("database-import", None),
+
+        # --- Cloud & Devops ---
+        "Deploy": ("rocket", "#9C27B0"),
+        "Push":   ("arrow-move-up", None),
+        "Pull":   ("arrow-move-down", None),
+        "Branch": ("git-branch", None),
+        "Commit": ("git-commit", None),
+        "Merge":  ("git-merge", None),
+        "Server": ("server-2", None),
+        "API":    ("api", None),
+
+        # --- Action & Execution ---
+        "Start":    ("player-play", "#4CAF50"),
+        "Stop":     ("player-stop", "#F44336"),
+        "Play":     ("player-play", None),
+        "Pause":    ("player-pause", None),
+        "Restart":  ("rotate-clockwise", None),
+        "Run":      ("terminal", None),
+        "Execute":  ("bolt", None),
+        "Apply":    ("check", "#4CAF50"),
+        "Submit":   ("send", "#4CAF50"),
+        "Send":     ("send", None),
+        "Build":    ("hammer", None),
+        "Bug":      ("bug", None),
+
+        # --- Expanded Coding/Debug ---
+        "Breakpoint": ("circle-dot", "#F44336"),
+        "Step Over":  ("player-skip-forward", None),
+        "Step Into":  ("arrow-down-right", None),
+        "Step Out":   ("arrow-up-left", None),
+        "Log":        ("list-details", None),
+        "Terminal":   ("terminal-2", None),
+        "Variable":   ("variable", None),
+        "Function":   ("math-function", None),
+
+        # --- Media & Playback ---
+        "Mute":     ("volume-off", None),
+        "Volume":   ("volume", None),
+        "Next":     ("player-skip-forward", None),
+        "Prev":     ("player-skip-back", None),
+        "Repeat":   ("repeat", None),
+        "Shuffle":  ("arrows-shuffle", None),
+
+        # --- Security & User ---
+        "Lock":     ("lock", None),
+        "Unlock":   ("lock-open", None),
+        "Key":      ("key", None),
+        "User":     ("user", None),
+        "Users":    ("users", None),
+        "Login":    ("login", None),
+        "Logout":   ("logout", None),
+        "Shield":   ("shield", None),
+
+        # --- Communication ---
+        "Mail":     ("mail", None),
+        "Message":  ("message", None),
+        "Phone":    ("phone", None),
+        "Share":    ("share", None),
+        "Heart":    ("heart", "#F44336"),
+        "Star":     ("star", "#FFC107"),
+
+        # --- Navigation & Flow ---
+        "Up":       ("arrow-up", None),
+        "Down":     ("arrow-down", None),
+        "Left":     ("arrow-left", None),
+        "Right":    ("arrow-right", None),
+        "Home":     ("home", None),
+        "Menu":     ("menu-2", None),
+        "Done":     ("check", "#4CAF50"),
+        "View":     ("eye", None),
+        "Help":     ("help", None),
+        "Details":  ("info-circle", None),
+        "Warning":  ("alert-triangle", "#FFC107")
+    }
+
+    label_changed   = Signal(str)
+    tooltip_changed = Signal(str)
+    icon_changed    = Signal()
+    enabled_changed = Signal(bool)
+
+    def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button",
+                 initial_icon: Optional[str] = None, show_label: bool = True,
+                 show_icon: bool = True,
+                 dimensions: Optional[Union[int, Iterable[int]]] = None) -> None:
+        super().__init__(parent)
+
+        self._show_label = show_label
+        self._show_icon = show_icon
+        self._label_text = initial_text
+        self._dimensions = dimensions
+
+        # QToolButton specific defaults
+        self.setAutoRaise(True)
+        self.setText(initial_text)
+        self._update_tool_style()
+
+        # Handle Dimension Logic
+        self._apply_dimensions(dimensions)
+
+        self._sm = StyleManager.instance()
+        self._sm.register(self, StyleCategory.NODE)
+
+        self._icons = None
+        try:
+            self._icons = WidgetIconProvider(
+                directory=_ICON_DIR,
+                category=StyleCategory.NODE,
+                color_field="body_text_color",
+                default_size=16
+            )
+        except FileNotFoundError:
+            pass
+
+        # If an icon isn't explicitly provided, check if the text matches a semantic action
+        self._icon_name: Optional[str] = initial_icon
+        if not self._icon_name and initial_text in self.SEMANTIC_MAP:
+            self._icon_name = self.SEMANTIC_MAP[initial_text][0]
+
+        self._refresh_style()
+
+    def _apply_dimensions(self, dims: Optional[Union[int, Iterable[int]]]) -> None:
+        """Parses and applies fixed dimensions if provided."""
+        if dims is None:
+            return
+
+        if isinstance(dims, int):
+            # Single int = Square
+            self.setFixedSize(dims, dims)
+        elif isinstance(dims, Iterable):
+            # List/Tuple/Set = Rectangular (Order: W, H)
+            d_list = list(dims)
+            if len(d_list) == 1:
+                self.setFixedSize(d_list[0], d_list[0])
+            elif len(d_list) >= 2:
+                self.setFixedSize(d_list[0], d_list[1])
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            self.enabled_changed.emit(self.isEnabled())
+
+    def _update_tool_style(self) -> None:
+        """Uses native QToolButton styles instead of clearing text manually."""
+        if self._show_label and self._show_icon:
+            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        elif self._show_label:
+            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        else:
+            self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+    def set_show_label(self, show: bool) -> None:
+        """Dynamically toggle the text label visibility."""
+        if self._show_label != show:
+            self._show_label = show
+            self._update_tool_style()
+
+    def set_show_icon(self, show: bool) -> None:
+        """Dynamically toggle the icon visibility."""
+        if self._show_icon != show:
+            self._show_icon = show
+            self._update_tool_style()
+            self._apply_icon()
+
+    def set_label(self, text: Any) -> None:
+        new = "" if text is None else str(text)
+        if self._label_text != new:
+            self._label_text = new
+            self.setText(new)
+
+            # Auto-update icon and color if label is in semantic map
+            if new in self.SEMANTIC_MAP:
+                icon_name, _ = self.SEMANTIC_MAP[new]
+                self.set_icon_name(icon_name)
+            else:
+                self._apply_icon()
+            self.label_changed.emit(new)
+
+    def label(self) -> str:
+        return self._label_text
+
+    def set_tooltip(self, text: Any) -> None:
+        new = "" if text is None else str(text)
+        if self.toolTip() != new:
+            self.setToolTip(new)
+            self.tooltip_changed.emit(new)
+
+    def set_icon_name(self, name: Optional[str]) -> None:
+        normalised = name or None
+        if normalised == self._icon_name:
+            return
+        self._icon_name = normalised
+        self._apply_icon()
+
+    def icon_name(self) -> Optional[str]:
+        return self._icon_name
+
+    def on_style_changed(self, category, _changes) -> None:
+        if category == StyleCategory.NODE:
+            self._refresh_style()
+
+    def _refresh_style(self) -> None:
+        s = self._sm.get_all(StyleCategory.NODE)
+        if not s:
+            return
+
+        # Pull default icon name from schema if none currently set
+        if self._icon_name is None:
+            schema_default = s.get("icon_name") or None
+            if schema_default:
+                self._icon_name = schema_default
+
+        if self._icons is not None:
+            # Base size from theme
+            base_size = int(s.get("icon_size", 16))
+
+            # If we have fixed dimensions, scale icon to roughly 60% of the smallest side
+            if self._dimensions is not None:
+                if isinstance(self._dimensions, int):
+                    base_size = int(self._dimensions * 0.8)
+                else:
+                    d_list = list(self._dimensions)
+                    if d_list:
+                        base_size = int(min(d_list) * 0.8)
+
+            self._icons.set_default_size(base_size)
+
+        self._apply_icon()
+
+    def _apply_icon(self) -> None:
+        if self._icons is None or not self._icon_name or not self._show_icon:
+            self.setIcon(QIcon())
+            self.icon_changed.emit()
+            return
+
+        explicit_color = None
+        current_text = self._label_text
+
+        if current_text in self.SEMANTIC_MAP:
+            mapped_icon, mapped_color = self.SEMANTIC_MAP[current_text]
+            if mapped_icon == self._icon_name:
+                explicit_color = mapped_color
+
+        icon = self._icons.get_or_none(self._icon_name, color=explicit_color)
+        self.setIcon(icon if icon is not None else QIcon())
+        self.icon_changed.emit()
+
+    def cleanup(self) -> None:
+        try:
+            self._sm.unregister(self)
+        except Exception:
+            pass
+
+    # ── Single Source of Truth Contract ──
+    __mirror__ = MirrorContract(
+        clone              = lambda src, _b: type(src)(
+            initial_text=src.label(),
+            initial_icon=src.icon_name(),
+            show_label=src._show_label,
+            show_icon=src._show_icon,
+            dimensions=src._dimensions
+        ),
+        read_value         = lambda w: w.label(),
+        write_value        = lambda w, v: w.set_label(v),
+        value_signal       = "label_changed",
+        action_signal      = "clicked",
+        display_properties = (
+            ("toolTip", "tooltip_changed"),
+            ("icon", "icon_changed"),
+            ("enabled", "enabled_changed")
+        ),
+        default_role       = "internal",
+        default_datatype   = "str",
+        default_policy     = ACTION,
+        suppress_on_write  = True
+    )
