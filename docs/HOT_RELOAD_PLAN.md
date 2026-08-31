@@ -12,7 +12,9 @@ working an item — the code moves.
 
 ## 0. Goal & non-goals
 
-Three user stories, which turn out to be **one mechanism** (§2):
+Five user stories. The first three are **one mechanism** (§2); the last two
+are what it takes for something other than a human hand to drive it
+(§3.10–§3.11).
 
 1. *"I just wrote a new node / widget / plugin. Show it in this running session
    without restarting."* — **hot load**.
@@ -21,13 +23,29 @@ Three user stories, which turn out to be **one mechanism** (§2):
 3. *"I'm opening a workflow from three months ago. Some nodes have changed or
    disappeared. Tell me exactly what happened, don't silently mangle it."* —
    **versioning / compatibility**.
+4. *"Code just wrote a node — a script, a generator, an agent (`plugins/silk`)
+   — and it needs to load it, be told precisely why if it can't, and try
+   again."* — **the programmatic surface** (§3.10).
+5. *"The change is one no reload can absorb. Restart the app and give me my
+   session back."* — **relaunch** (§3.11).
+
+Stories 4 and 5 are not extras. A reload facility that only a menu item can
+reach is unusable by the thing most likely to need it, and §0's non-goals
+guarantee that some changes will always require a restart — so an unsupported
+restart is a permanent hole in the story, not an edge case.
 
 **Non-goals of this plan.** Reloading Weave *core* (`engine/`, `node/base`,
 `canvas/`, `widgetcore/`) — the reload boundary is a plugin/library **suite**,
 never the framework. Live-patching a node *while its `compute()` runs*.
-Cross-process reload. Hot-swapping port **types** already in use by live traces
-(§3.9). Rolling a node *back* to an older class version (files record what they
-need; the app ships one version of each class).
+Reloading code *into* another process. Hot-swapping port **types** already in
+use by live traces (§3.9). Rolling a node *back* to an older class version
+(files record what they need; the app ships one version of each class).
+
+Note the shape of the first non-goal: core changes, port-type changes and the
+`Enum`/dataclass identity hazards of §3.6 are permanently outside reload. That
+is exactly why §3.11 exists. **Relaunch is not a stronger reload — it is the
+fallback that makes reload's limits acceptable**, and it works by replacing
+the process, never by reaching into one.
 
 **Non-negotiable across all three:** a load never silently loses a node, a
 connection, or user-entered widget data. Today it does — see §1.4.
@@ -353,6 +371,133 @@ stable (`node/port_registry.py` persistence section); a suite that renames a
 port type must ship a `node_supersedes`-style migration for it, and until that
 exists, a changed port type is a restart.
 
+### 3.10 The programmatic surface — reload as an API, not a button
+
+Everything above reads as though a human clicks. The moment a *caller* wants
+to load code — a build script, a test, or an agent that just wrote a node
+(`plugins/silk`, its spec §19) — three properties stop being optional.
+
+**1. The report is the return value.** `load_suite(name)`, `reload_suite(name)`
+and `list_suites()` each return a `SuiteReport` dataclass, JSON-serialisable:
+per-outcome counts, the per-node records the §3.8 summary already renders, and
+on failure the module that failed plus its traceback text. The panel renders
+it; a tool serialises it. A caller that has to scrape the log has no error
+handling, and §1.4 is the standing proof that log-only failure reporting is
+how defects survive for years.
+
+**2. Main-thread affinity is declared and checked.** The swap touches
+`QGraphicsScene`; callers on worker threads must marshal (Silk generalises
+D49's seam into a `MainThreadCall` for exactly this). Weave's obligation is to
+**assert** the affinity — `QThread.currentThread() == qApp.thread()`, raise
+otherwise — so a wrong-thread call from a plugin fails at the seam, loudly,
+instead of corrupting the scene somewhere later.
+
+**3. Failure leaves the session untouched, contractually.** §3.6's dry run
+already makes reload all-or-nothing; the API states it as a guarantee, because
+it is the property that makes an automated *write → verify → load* loop safe
+to run at all: **the worst outcome of bad generated code is a failed call
+carrying a traceback**, which is also the feedback the generator needs.
+
+**Validation belongs in a subprocess.** An uncomfortable fact §3.6 states but
+does not act on: a dry-run import still *executes* the candidate's top-level
+code in this process. For a human reloading their own plugin that is fine. For
+machine-authored code it is not — top-level code can segfault Qt, hang, spawn
+threads, or hold handles, and a "validation" step that can kill the session is
+not validation. So the machine path validates out-of-process:
+`python -m weave.tools.validate_suite <name> --json` under a `spawn` context
+with a timeout, returning the same `SuiteReport`. One interpreter start buys
+crash isolation, and the same entry point serves the pre-relaunch check
+(§3.11) and the CI job (§5.4). The in-process dry run stays for the human path.
+
+**Reload is a capability, not ambient authority.** A suite must not be able to
+reload another suite by importing the registry. `reload_suite` takes a
+capability handle issued by the host; a suite receives one for itself and for
+suites under the user plugin dir, never for core (§0) and never for another
+vendor's plugin. Without this, "hot reload" quietly becomes "any plugin can
+replace any other plugin's classes at runtime".
+
+### 3.11 Relaunching Weave from inside Weave
+
+Today the remedy for a core change is "quit, and start it again by hand",
+which silently costs the session: open graph, unsaved edits, window layout,
+which panels were open. Relaunch makes that a supported operation — **the app
+restarts itself and comes back with the same session** — and by being process
+*replacement* it is the one mechanism with no reload hazards at all: a clean
+interpreter has no mixed generations, no stale `Enum` identities, no leaked
+handles.
+
+**The sequence is the design; each ordering rule prevents a specific failure.**
+
+| # | Step | Rule |
+|---|---|---|
+| 1 | Request | menu item, or programmatic; carries a `reason` string shown to the user |
+| 2 | Quiesce | refused while any node is COMPUTING or an interaction is in flight — the §3.8 rule, unchanged |
+| 3 | Snapshot | serialize the **in-memory** graph to a handoff file: nodes, edges, unsaved edits, the dirty flag, the original file path, window/dock layout |
+| 4 | Validate | if the relaunch exists *because* new code was installed, run §3.10's subprocess validator first; a suite that fails is **quarantined in the handoff** rather than allowed to block the restart |
+| 5 | Release | every registered participant releases exclusive resources (protocol below) |
+| 6 | Spawn | `subprocess.Popen([sys.executable, *sys.orig_argv[1:]])`, detached, `WEAVE_RELAUNCH_HANDOFF=<path>` in the environment (`sys.orig_argv` is 3.10+; the project targets py312, `pyproject.toml:11`) |
+| 7 | Handshake | the parent waits, bounded, for the child to report *ready* |
+| 8 | Exit | only then `QApplication.quit()` — the normal `aboutToQuit` path |
+
+- **Release before spawn.** `_PoolManager` holds a `spawn` multiprocessing pool
+  (`node/multiprocess_bridge.py`), and Silk's `GGUFModelPool` runs
+  `python -m llama_cpp.server` as a child process holding model weights and a
+  port (`plugins/silk/functions/model_pool.py:180-235`). Overlapping processes
+  mean double VRAM, orphaned servers, and — with the Macrame ledger — two
+  writers on a file whose entire concurrency model is one write actor per
+  process.
+- **Handshake before exit.** A child that dies on startup (bad plugin, missing
+  dependency) must leave the old session **alive**, with an error. Fail-closed,
+  the same default the rest of the system uses.
+- **The handoff is not the user's file.** Relaunch never auto-saves over
+  `whatever.weave`. Unsaved edits travel *inside* the handoff and the dirty
+  marker travels with them: a restart preserves "you have unsaved changes", it
+  does not resolve it on the user's behalf.
+- **Phase 1 is a hard prerequisite.** Every relaunch is a save→load round trip
+  through the same serializer, so §1.4's silent node-and-connection loss would
+  fire on *every restart*. Relaunch shipped before Phase 1 is a data-loss
+  feature.
+
+**The release protocol generalises something that already works.**
+`setup_multiprocessing_cleanup(app)` wires `_PoolManager.shutdown(graceful=True)`
+to `aboutToQuit` with an `atexit` emergency tier
+(`node/multiprocess_bridge.py:251-263`) — a two-tier strategy, already proven
+against Qt teardown. Generalise it into a `ShutdownRegistry` of participants
+exposing `release(timeout) -> bool`, called in reverse registration order with
+the same graceful→forceful escalation. Relaunch calls it explicitly before
+spawn; ordinary quit calls it from `aboutToQuit`. **One protocol, two
+triggers** — and a resource that is wrong to leak on relaunch is equally wrong
+to leak on quit, so the work is shared rather than duplicated.
+
+**The loop guard is not optional.** The handoff records `relaunch_count` and
+`spawned_at`. If a child relaunches within N seconds and the count exceeds a
+small k, the next process starts **clean**: no auto-load of any suite named in
+the handoff's `quarantine` list, and a visible report saying which and why.
+Without it, auto-load plus one crashing plugin equals an application that
+cannot boot, whose only remedy is hand-editing JSON — and machine-authored
+plugins make that outcome ordinary rather than exotic.
+
+**Who may trigger it.** A human, always. A programmatic caller *requests*:
+`request_relaunch(reason)` returns **queued** and never blocks, because a
+relaunch destroys the calling thread and a mid-run relaunch has no coherent
+semantics. Weave owns the queue and the human confirmation; the caller's own
+turn-boundary discipline is its business (Silk states its side at spec §19
+D79).
+
+**Model-server handover — an option, deliberately deferred.** Silk's GGUF
+server is a *separate* process behind an HTTP endpoint, so the handoff could
+carry its base URL and let the child adopt it instead of reloading weights,
+turning a 30-second restart into a 3-second one. It requires the server to
+survive the parent (its own process group, skipped `cleanup()`) and the child
+to health-check with a fallback. Not in the first build: an orphaned server
+holding VRAM after a *failed* relaunch is worse than a slow start (open
+question 9).
+
+**Non-goals of relaunch.** Preserving live Python object state — it is a new
+process, and the graph plus the ledger are the continuity. Restarting into a
+different interpreter or virtualenv. Becoming a supervisor or daemon (open
+question 8).
+
 ---
 
 ## 4. Phases
@@ -391,6 +536,17 @@ state.
 scoped) driving Phase 3; reload button per suite in the Plugin Manager; a CI
 job running `weave_lint` so §5's manifest rules are enforced rather than
 merely available; docs in `WRITING_A_PLUGIN.md`.
+
+**Phase 5 — programmatic surface & relaunch** *(§3.10, §3.11; the machine-facing
+half)*. `SuiteReport` as the return value of every load verb; the
+`validate_suite` subprocess entry point; the capability handle; the
+main-thread assertion. Then `ShutdownRegistry` generalising
+`multiprocess_bridge`'s two-tier cleanup, the handoff file, spawn +
+handshake + loop guard, and a "Restart Weave" menu item carrying its reason.
+Acceptance: edit something in `engine/` (a deliberate non-goal of reload),
+click Restart, and come back to the same graph with unsaved edits intact and
+the dirty marker still set; separately, a child that fails to start leaves the
+parent alive, reports why, and discards nothing.
 
 ---
 
@@ -590,6 +746,20 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    reformat, and changes on a port rename, a datatype change, a new persisted
    widget binding, and a real edit inside a custom `get_state`; a DISPLAY-role
    binding never affects it.
+8. Handoff fidelity (§3.11): write→read preserves unsaved edits, the dirty
+   flag, the original path and the layout — reusing the *same* fixture that
+   proves save→load losslessness, because relaunch is that path with a
+   process boundary in the middle.
+9. Handshake failure: a child that exits non-zero leaves the parent alive,
+   reports the reason, and deletes no handoff — asserted by a stub child that
+   fails on purpose, so the test needs no second GUI.
+10. Loop guard: three synthetic fast relaunches produce a clean start with the
+    offending suite quarantined **and named** in the report.
+11. Programmatic surface (§3.10): `reload_suite` on a suite with a syntax
+    error returns a report containing the traceback and changes nothing
+    observable — registry generation, tree contents and live instances all
+    identical before and after; a wrong-thread call raises rather than
+    mutating the scene.
 
 ---
 
@@ -621,3 +791,19 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    widgets their own `widget_state_api`, or accept the gap and document that
    widget payload changes need a manual node bump. No decision yet; the gap is
    pre-existing and §5 only makes it visible.
+7. **Is the relaunch handoff the same artefact as crash recovery / autosave?**
+   They want the identical payload — the in-memory graph plus its provenance
+   and dirty state. If they are one mechanism, autosave writes it
+   continuously, relaunch simply reuses the newest, and crash recovery falls
+   out for free. If they are two, Weave grows two near-identical serialisers.
+   Worth settling *before* either is built; the recommendation is one.
+8. **A supervisor process instead of spawn-and-handshake?** A thin launcher
+   that owns restart makes relaunch trivially reliable — no handshake, no
+   orphan window, and a crash loop is handled by the thing that is still
+   running. It also changes how Weave is started, packaged and attached to by
+   a debugger, which is why §3.11 does not propose it. Revisit if relaunch
+   becomes routine rather than occasional.
+9. **Model-server handover across a relaunch** (§3.11). Adopting the running
+   GGUF server saves the weight reload but risks an orphan holding VRAM when
+   the relaunch fails. Decide with a measurement: if a cold model load is
+   under a few seconds for the models actually used, the question is moot.
