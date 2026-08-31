@@ -363,9 +363,12 @@ duplicate-append fix, `generation`, change listeners; menus subscribe.
 twice leaves exactly one tree entry; menu rebuilds on notification.
 
 **Phase 1 — versioning & lossless load** *(ships alone; highest value)*.
-`node_version` / `node_state_api` / `node_supersedes` / `migrate_state`;
+`node_version` / `node_state_api` / `node_supersedes` / `migrate_state`, with
+`= 1` defaults on `BaseControlNode` so no existing node file is touched;
 `resolve_node`; serializer writes and reads the two new keys; `GhostNode`;
 the five-outcome ladder; the load summary; protected re-save.
+**Plus the lint rules and the state manifest (§5)** — WV520, WV522, then
+WV521, because an unenforced version field manufactures confidence (§5.4).
 Acceptance: a graph referencing an unknown class round-trips save→load→save
 byte-identically in its unknown parts, with every connection intact — the
 current failure (§1.4) reproduced first as a regression test.
@@ -385,13 +388,187 @@ connections while running the new code; Ctrl+Z restores the previous session
 state.
 
 **Phase 4 — developer ergonomics.** Opt-in file watcher (debounced, suite-
-scoped) driving Phase 3; reload button per suite in the Plugin Manager;
-`node_version` bump reminder in `weave_lint` when a node's `get_state` shape
-changes; docs in `WRITING_A_PLUGIN.md`.
+scoped) driving Phase 3; reload button per suite in the Plugin Manager; a CI
+job running `weave_lint` so §5's manifest rules are enforced rather than
+merely available; docs in `WRITING_A_PLUGIN.md`.
 
 ---
 
-## 5. Testing
+## 5. Linter enforcement (`weave_lint`)
+
+**There is no version check today, general or otherwise — the concept does not
+exist in the codebase.** Verified: `REQUIRED_CLASSVARS`
+(`weave_lint/node/model.py:51`) is exactly seven entries — `node_class`,
+`node_subclass`, `node_name`, `node_description`, `node_tags`, `node_icon`,
+`vertical_size_policy` — and WV103 checks that list and nothing else. No rule,
+model field, or runtime path reads a version attribute anywhere.
+
+The closest existing rules are the right neighbours, which is where the new
+ones belong: **WV505** (`restore_state()` must restore under
+`suppress_signals()`) and **WV506** (`get_state()` override without a matching
+`restore_state()`) — §5 *lifecycle / state*, `weave_lint/node/rules.py:878-900`.
+WV506 in particular already encodes the principle the version rules extend:
+*the two halves of persisted state must be maintained together.*
+
+**Yes, both are needed — but they are two different kinds of rule**, and only
+one of them is cheap. A declaration rule reads one file. "The state shape
+changed without a version bump" is a claim about **two revisions**, and a
+linter sees one. That is the whole design problem of §5.2.
+
+### 5.1 What the linter can already see
+
+The node model captures every input a state fingerprint needs, so no model
+work is required (`weave_lint/node/model.py`):
+
+| Model field | Carries | Used for |
+|---|---|---|
+| `ClassInfo.inputs` / `.outputs` (`GraphPort`) | port `name`, `datatype`, lineno | graph port shape |
+| `ClassInfo.registered` (`RegisteredPort`) | `name`, `role`, `datatype`, `policy` | the `widget_data` keys |
+| `ClassInfo.classvars` | every `X: T = v` / `X = v` as its AST node | reading `node_version` / `node_state_api` and checking their types |
+| `ClassInfo.methods` | `MethodInfo` incl. the `ast` node | detecting and hashing `get_state` / `restore_state` overrides |
+| `ClassInfo.bases_resolved` + `effective_classvars()` | own + inherited classvars | inherited defaults count as declared |
+| `ProjectIndex.class_infos` | every node class project-wide | `node_supersedes` collision checks |
+
+Adding rules is a one-function change by design — `@rule(code, name, section,
+strict, relaxed, loose)` appends to `RULES` and "no other module in the package
+needs to change" (`weave_lint/node/rules.py` module doc).
+
+### 5.2 The three rules
+
+**WV520 — version metadata is coherent** *(static, single file, cheap)*.
+Severity E / W / INFO, matching WV103.
+
+Deliberately **not** "every node must declare a version": Phase 1 puts
+`node_version = 1` / `node_state_api = 1` on `BaseControlNode`, so
+`effective_classvars()` satisfies a presence check for all 100 registered
+node classes without a single file being edited — which would make a presence
+rule fire everywhere on day one and then never say anything useful again.
+What WV520 checks instead:
+
+- Both attributes, where declared, are **`ClassVar[int]`, literal, `>= 1`**.
+  A string version (`"1.2"`) is the likely mistake and is an error, because
+  the loader compares integers.
+- **A node that overrides `get_state` or `restore_state` must declare
+  `node_state_api` explicitly on its own class.** Those are the nodes whose
+  persisted shape is *not* derivable from the framework, so their author is
+  the only person who can own the number. Measured: **16 of 100** node classes
+  (19 files declare `restore_state`) — a targeted requirement, not a
+  codebase-wide edit.
+- `node_state_api > 1` requires a `migrate_state` classmethod; a
+  `migrate_state` with `node_state_api == 1` is dead code (warning).
+- `node_supersedes` entries must not name a **currently registered** class
+  (`ProjectIndex.class_infos`) — that is a rename colliding with a live node,
+  and it silently hijacks the other node's saved graphs.
+
+**WV521 — the state shape changed but `node_state_api` did not** *(the rule
+that actually protects users; needs a manifest — §5.3)*. Severity **E / E / W**:
+a missed bump is silent data corruption in someone's saved workflow, not a
+style issue, so even loose mode keeps it visible.
+
+The **state signature** is a hash over a canonical, sorted tuple built from the
+model:
+
+```
+("in",  name, datatype) for each graph input
+("out", name, datatype) for each graph output
+("wdg", port_name, role, datatype) for each registered widget whose role
+        persists — INPUT / OUTPUT / BIDIRECTIONAL / INTERNAL
+("custom", ast_fingerprint(get_state), ast_fingerprint(restore_state))
+        when either is overridden
+```
+
+Two precision points that keep false positives down. **`PortRole.DISPLAY`
+bindings are excluded**: they are documented as "computed/read-only; not
+persisted and not exposed as a graph port"
+(`weave/widgetcore/port_models.py`), so they cannot change the state shape —
+including them would flag every cosmetic UI edit. And the custom arm hashes
+**`ast.dump` of the normalised body**, not the source text, so comments,
+docstrings, whitespace and formatting changes do not trip it.
+
+*The blind spot, stated plainly:* a custom `get_state` can put anything in the
+dict, and no static analysis can diff its contents. So the custom arm is
+deliberately **conservative** — any real code change inside `get_state` /
+`restore_state` counts as a shape change and demands either a bump or an
+explicit `# noqa: WV521`. It over-reports by design, on the ~1/5 of nodes that
+override those methods; the other ~4/5 get an exact signature. Mark the rule
+`heuristic=True` (the flag exists) so this is visible in `--list-rules`.
+
+**WV522 — a class in the manifest has disappeared from the source**
+*(warning; the "you just orphaned everyone's saved graphs" rule)*. If a node
+class is in the manifest and no longer registered anywhere, every saved graph
+containing it now loads as a MISSING ghost (§3.2). That may be intended — but
+the fix, when it isn't, is `node_supersedes` on the replacement, and this is
+the only moment anyone will think of it.
+
+### 5.3 The manifest — where the second revision comes from
+
+The engine already persists a file across runs: `write_baseline` /
+`load_baseline` / `apply_baseline` (`weave_lint/engine.py:229-258`), keyed by
+path+code+message, with `--baseline` / `--write-baseline` CLI flags
+(`cli.py:253-256`). That is **precedent, not reuse** — a baseline suppresses
+*findings*; it records no shape. WV521 needs a sibling artifact:
+
+```jsonc
+// weave_lint/node_state_manifest.json   — committed to the repo
+{
+  "SilkAgentNode": {
+    "suite": "weave.plugins.silk",
+    "state_api": 1,
+    "signature": "sha256:9f2c…"
+  }
+}
+```
+
+- `--write-state-manifest` mirrors `--write-baseline`. The file is
+  **committed**, and regenerating it is part of the change that bumps a
+  version — the same discipline as a lockfile.
+- Decision table: *signature differs + `state_api` bumped* → OK, entry
+  rewritten. *Signature differs + `state_api` unchanged* → **WV521**.
+  *Class absent from the manifest* → new node, recorded silently. *Class in
+  the manifest but gone from source* → **WV522**.
+- **The manifest pays for itself twice.** Beyond lint, it is a table of retired
+  classes and the suites they came from, which turns the `GhostNode`'s message
+  from "unknown class `FooNode`" into "`FooNode` was part of
+  `weave.plugins.foo` and was removed — the graph kept its data" (§3.3, and
+  open question 2 about recording the suite in the graph file).
+
+*Dependency worth naming:* the linter has **no CI step today** —
+`.github/workflows` does not exist and `[tool.weave_lint]` in `pyproject.toml`
+is entirely commented out, so `python -m weave_lint node <paths>` is a manual
+invocation. A manifest rule is only as good as its consistency, so WV521
+effectively asks for the CI job that does not exist yet. Until it does, the
+manifest still works — it just relies on developers running the linter, which
+is what the committed-file discipline is for.
+
+### 5.4 Where this lands in the phases
+
+**All three rules belong in Phase 1, with the manifest**, not in Phase 4 as
+the earlier draft of §4 suggested. The argument is short: Phase 1 introduces
+`node_state_api`, and *a version field nobody enforces is worse than no
+version field*, because it manufactures confidence — a loader that trusts
+`state_api` to mean "the shape is unchanged" is more dangerous than one that
+knows it has no information. The manifest is roughly a day of work
+(`_signature()`, two CLI flags, one JSON read/write) against a rule set that
+is otherwise trivial to add.
+
+WV520 and WV522 are cheap enough to land first, in that order; WV521 arrives
+with the manifest.
+
+### 5.5 What this does **not** cover
+
+Widget-domain versioning (`WVWxxx`). A widget's serialized value shape travels
+inside `widget_data` keyed by the node's binding name, so the node signature
+sees a widget's *binding* (`name`, `role`, `datatype`) but **not** the internal
+shape of the value the widget reads and writes. A widget that changes its
+`CompositeValueWidget` payload from a 2-tuple to a dict, with the node
+untouched, is invisible to WV521. Recorded as open question 6 rather than
+solved here — the honest first step is that widgets have no versioning story
+at all, and the node-side signature is what makes that gap *visible* instead
+of theoretical.
+
+---
+
+## 6. Testing
 
 Headless-first, because `HeadlessNode` runs the same `DataFlowCore` as canvas
 nodes (`engine/headless.py`) — so §3.5's semantics are testable with no Qt and
@@ -409,14 +586,20 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
 5. Reload under load: swap while a *different* node computes; refusal while the
    target computes; undo of a whole reload.
 6. Failure isolation: a suite with one broken module never partially registers.
+7. Lint (§5): the state signature is stable across a comment-only edit and a
+   reformat, and changes on a port rename, a datatype change, a new persisted
+   widget binding, and a real edit inside a custom `get_state`; a DISPLAY-role
+   binding never affects it.
 
 ---
 
-## 6. Open questions
+## 7. Open questions
 
-1. **`node_version` on every existing node, or defaults only?** Defaults (`1`)
-   make the change zero-touch, but then the first real bump is invisible in
-   diffs. Recommendation: defaults now; `weave_lint` rule from Phase 4.
+1. **`node_version` on every existing node, or defaults only?** *Settled by
+   §5.2:* defaults on `BaseControlNode` (zero-touch for all 100 node classes),
+   with WV520 requiring an **explicit** `node_state_api` only on the 16 classes
+   that override `get_state` / `restore_state` — the ones whose shape the
+   framework cannot derive. Kept here because it is the question §5 answers.
 2. **Does the graph file record the *suite* a class came from?** It would let a
    ghost say "install `weave.plugins.foo`" instead of "class unknown", and let
    Phase 2 offer the install. Cheap to add now, impossible to backfill later —
@@ -431,3 +614,10 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
 5. **User plugin directory** — `~/.weave/plugins` as a `sys.path` entry, or an
    explicit registration file? Interacts with `PLUGIN_STRUCTURE_PLAN.md`'s
    load-policy axis and should be settled there.
+6. **Widget versioning** (§5.5). A widget can change the shape of the value it
+   stores under an unchanged binding, and nothing in the node-side signature
+   sees it. Options: extend the signature with a per-widget-class fingerprint
+   from the widget domain's own model (`weave_lint/widget/model.py`), give
+   widgets their own `widget_state_api`, or accept the gap and document that
+   widget payload changes need a manual node bump. No decision yet; the gap is
+   pre-existing and §5 only makes it visible.
