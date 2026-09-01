@@ -51,6 +51,20 @@ from weave.logger import get_logger
 log = get_logger("Serializer")
 
 from weave.node.core import Node
+from weave.engine.migration import (
+    DEFAULT_NODE_VERSION,
+    DEFAULT_STATE_API,
+    LoadReport,
+    Outcome,
+    build_supersedes_index,
+    resolve_node,
+    suggest_degraded_state,
+)
+
+#: Attribute stashed on a node whose class could not restore the saved
+#: state (DEGRADED).  Holds the original record so a re-save is lossless
+#: even though the live node never absorbed it.
+DEGRADED_RECORD_ATTR = "_weave_degraded_record"
 
 
 def _get_node_id(node) -> str:
@@ -102,6 +116,10 @@ class GraphSerializer:
                           e.g. ``{'FloatNode': FloatNode, 'IntNode': IntNode}``
         """
         self.node_registry = registry_map
+        #: Report of the most recent deserialize — outcome counts, the
+        #: nodes needing attention and any dropped connections.  Read by
+        #: the load summary dialog and by the protected-save check.
+        self.last_report: LoadReport = LoadReport()
 
     # =======================================================================
     # SERIALIZE (Save)
@@ -170,6 +188,43 @@ class GraphSerializer:
         # Placeholder. Add specific canvas state here if needed.
         return {}
 
+    def _node_identity(self, node) -> Dict[str, Any]:
+        """Class name, suite and version metadata for one node record.
+
+        A node may answer for a class other than its own: a GhostNode
+        stands in for an absent class and must write *that* name, or the
+        first re-save makes the loss permanent.  Everything else reports
+        itself.
+
+        ``suite`` is derived from ``__module__``, never authored — it is
+        what turns "class TextNode unknown" into "install
+        weave.plugins.foo" (§3.3).  It cannot be backfilled into files
+        already written, which is why it goes in now.
+        """
+        identity_fn = getattr(node, "get_record_identity", None)
+        if callable(identity_fn):
+            try:
+                identity = dict(identity_fn())
+                if identity.get("class"):
+                    return identity
+            except Exception as e:
+                log.warning(f"get_record_identity failed on {node}: {e}")
+
+        degraded = getattr(node, DEGRADED_RECORD_ATTR, None)
+        if isinstance(degraded, dict) and degraded.get("identity"):
+            return dict(degraded["identity"])
+
+        cls = node.__class__
+        identity = {"class": cls.__name__}
+        module = getattr(cls, "__module__", "") or ""
+        if module:
+            identity["suite"] = module
+        identity["version"] = int(
+            getattr(cls, "node_version", DEFAULT_NODE_VERSION))
+        identity["state_api"] = int(
+            getattr(cls, "node_state_api", DEFAULT_STATE_API))
+        return identity
+
     def _serialize_node(self, node) -> Dict[str, Any]:
         """Serialize a single node using unified UUID handling.
 
@@ -178,10 +233,22 @@ class GraphSerializer:
         position + ports + ``widget_data`` (via WidgetCore) + dataflow
         metadata in a single call.
         """
-        node_data = {
-            "id": _get_node_id(node),
-            "class": node.__class__.__name__,
-        }
+        node_data = {"id": _get_node_id(node)}
+        node_data.update(self._node_identity(node))
+
+        degraded = getattr(node, DEGRADED_RECORD_ATTR, None)
+        if isinstance(degraded, dict) and "state" in degraded:
+            # The live node never absorbed this state — it could not.
+            # Emit what the file said, with only the geometry the user
+            # can actually have changed refreshed, so the data survives
+            # until the plugin that understands it is back.
+            state = dict(degraded["state"])
+            try:
+                state["pos"] = (node.pos().x(), node.pos().y())
+            except Exception:
+                pass
+            node_data["state"] = state
+            return node_data
 
         try:
             if hasattr(node, 'get_state'):
@@ -262,9 +329,15 @@ class GraphSerializer:
         data: str,
         canvas,
         view=None,
-    ) -> None:
+    ) -> LoadReport:
         """
         Restore the graph state from a JSON string.
+
+        Returns a :class:`~weave.engine.migration.LoadReport` describing
+        how every node resolved against the running code (§3.2) — also
+        available afterwards as ``self.last_report``.  Callers that
+        ignore it behave exactly as before, which is what keeps this
+        additive.
 
         The whole batch (nodes + connections + view) is wrapped in the
         scene's ``EvaluationContext.restore_batch()``.  Every
@@ -306,11 +379,13 @@ class GraphSerializer:
             view: Optional QGraphicsView for viewport restoration.
         """
         import json
+        report = LoadReport()
+        self.last_report = report
         try:
             parsed_data = json.loads(data)
         except Exception as e:
             log.error(f"Failed to parse JSON data: {e}")
-            return
+            return report
 
         # Mark the whole batch as a restore on the scene's evaluation
         # context; restore_batch() is re-entrant so nested restores are
@@ -323,34 +398,74 @@ class GraphSerializer:
         batch = (ensure_eval_context(canvas).restore_batch()
                  if canvas is not None else nullcontext())
 
+        # Built once per load rather than rescanned per node: a rename
+        # is resolved through this map, so a 500-node graph costs one
+        # pass over the registry instead of 500.
+        supersedes = build_supersedes_index(self.node_registry)
+
         with batch:
             # Deserialize nodes first (in dependency-agnostic order;
             # the dependency barrier handles eval ordering after).
             node_map: Dict[str, Any] = {}
             for n_data in parsed_data.get("nodes", []):
-                node = self._restore_node(canvas, n_data)
+                node = self._restore_node(
+                    canvas, n_data, report=report, supersedes=supersedes)
                 if node is not None:
                     node_map[n_data["id"]] = node
 
             # Restore connections using the mapping
             self._restore_connections(
                 parsed_data.get("connections", []), canvas, node_map,
+                report=report,
             )
 
             # Restore view state if provided
             if "view" in parsed_data and view is not None:
                 self._restore_view(view, parsed_data["view"])
 
-    def _restore_node(self, canvas, n_data: Dict[str, Any]) -> Optional[Any]:
-        """Restore a single node ensuring UUID consistency."""
+        for line in report.summary_lines():
+            log.warning(line)
+
+        return report
+
+    def _restore_node(
+        self,
+        canvas,
+        n_data: Dict[str, Any],
+        report: Optional[LoadReport] = None,
+        supersedes: Optional[Dict[str, type]] = None,
+    ) -> Optional[Any]:
+        """Restore a single node ensuring UUID consistency.
+
+        Every record resolves to exactly one of the five outcomes
+        (§3.2) and **every outcome produces a node**.  An unknown class
+        becomes a ghost, an unmigratable state becomes an inert node
+        holding its data verbatim; neither is dropped, because a dropped
+        node silently takes its connections with it and the next save
+        makes that permanent.
+        """
         cls_name = n_data.get("class")
+        state = n_data.get("state", {})
 
-        # Get the class from registry
-        node_class = self.node_registry.get(cls_name)
-        if not node_class:
-            log.warning(f"Unknown node class '{cls_name}' in saved data")
-            return None
+        resolution = resolve_node(
+            cls_name,
+            n_data.get("version"),
+            n_data.get("state_api"),
+            state,
+            self.node_registry,
+            supersedes_index=supersedes,
+            suite=n_data.get("suite"),
+        )
+        if report is not None:
+            report.add(resolution)
 
+        if resolution.outcome is Outcome.MISSING:
+            node = self._build_ghost(canvas, n_data, resolution)
+            if node is None:
+                log.warning(f"Unknown node class '{cls_name}' in saved data")
+            return node
+
+        node_class = resolution.target_cls
         try:
             # Create instance (title restored via state)
             node = node_class()
@@ -370,8 +485,10 @@ class GraphSerializer:
 
         # Restore state from saved data, with R14.2-compliant signal
         # suppression on the WidgetCore side.
-        state = n_data.get("state", {})
-        self._restore_node_state(node, state, cls_name)
+        if resolution.outcome is Outcome.DEGRADED:
+            self._apply_degraded(node, n_data, resolution)
+        else:
+            self._restore_node_state(node, resolution.state, cls_name)
 
         if canvas is not None:
             try:
@@ -415,6 +532,96 @@ class GraphSerializer:
 
         return node
 
+    def _build_ghost(self, canvas, n_data: Dict[str, Any], resolution) -> Optional[Any]:
+        """Create the placeholder for a class this session does not have.
+
+        The ghost rebuilds the saved ports, so ``_restore_connections``
+        finds every port by name and the wires survive; it holds the
+        record verbatim, so a re-save loses nothing.
+        """
+        try:
+            from weave.node.ghost import GhostNode
+        except Exception as e:
+            log.error(f"GhostNode unavailable, node dropped: {e}")
+            return None
+
+        try:
+            ghost = GhostNode()
+            ghost.adopt(
+                resolution.cls_name,
+                resolution.original_state,
+                suite=resolution.suite,
+                version=resolution.from_version,
+                state_api=resolution.from_state_api,
+                note=resolution.note,
+            )
+        except Exception as e:
+            log.error(f"Failed to build ghost for '{resolution.cls_name}': {e}")
+            return None
+
+        node_id = n_data.get("id")
+        if node_id:
+            try:
+                ghost.unique_id = node_id
+            except Exception as e:
+                log.warning(f"Failed to set unique_id on ghost: {e}")
+
+        if canvas is not None:
+            try:
+                pos_qpf = ghost.pos()
+                if hasattr(canvas, 'add_node'):
+                    canvas.add_node(ghost, (pos_qpf.x(), pos_qpf.y()))
+                else:
+                    canvas.addItem(ghost)
+            except Exception as e:
+                log.warning(f"Failed to add ghost to scene: {e}")
+
+        return ghost
+
+    def _apply_degraded(self, node, n_data: Dict[str, Any], resolution) -> None:
+        """Give a node its shape back without letting it absorb state it
+        cannot read.
+
+        Only the GUI half of restore runs — geometry, colours and the
+        saved port list — because the port list is what keeps the
+        connections.  The record is stashed for a lossless re-save and
+        the node is parked in PASSTHROUGH or DISABLED depending on
+        whether passing data through would be honest (§3.2).
+        """
+        try:
+            Node.restore_state(node, resolution.original_state)
+        except Exception as e:
+            log.warning(
+                f"Degraded node '{resolution.cls_name}' could not rebuild "
+                f"its shape: {e}")
+
+        identity = {"class": resolution.cls_name}
+        if resolution.suite:
+            identity["suite"] = resolution.suite
+        identity["version"] = resolution.from_version
+        identity["state_api"] = resolution.from_state_api
+        setattr(node, DEGRADED_RECORD_ATTR, {
+            "identity": identity,
+            "state": resolution.original_state,
+            "note": resolution.note,
+        })
+
+        placement = suggest_degraded_state(resolution.original_state)
+        try:
+            from weave.node.enums import NodeState
+            node.set_state(NodeState[placement])
+        except Exception as e:
+            log.warning(f"Failed to park degraded node: {e}")
+
+        try:
+            node.setToolTip(
+                f"{resolution.note}\n"
+                f"Saved data is preserved and will be written back "
+                f"unchanged on save."
+            )
+        except Exception:
+            pass
+
     def _restore_node_state(self, node, state: Dict[str, Any], cls_name: str) -> None:
         """Call ``node.restore_state(state)`` under WidgetCore signal
         suppression where available.
@@ -446,8 +653,14 @@ class GraphSerializer:
         connections_data: List[Dict[str, Any]],
         canvas,
         node_map: Dict[str, Any],
+        report: Optional[LoadReport] = None,
     ) -> None:
-        """Restore all connections using the node mapping."""
+        """Restore all connections using the node mapping.
+
+        A connection that cannot be rebuilt is **named** in the report
+        rather than silently skipped: an edge disappearing without a
+        word is the same class of bug as a node disappearing.
+        """
         try:
             from weave.node.trace import NodeTrace  # noqa: F401
         except ImportError:
@@ -459,6 +672,12 @@ class GraphSerializer:
             tgt_id = conn_data.get("target_node_id")
 
             if src_id not in node_map or tgt_id not in node_map:
+                if report is not None:
+                    report.dropped_connections.append(
+                        f"{conn_data.get('source_port_name', src_id)} → "
+                        f"{conn_data.get('target_port_name', tgt_id)}: "
+                        f"one end could not be restored"
+                    )
                 continue
 
             src_node = node_map[src_id]
@@ -504,6 +723,14 @@ class GraphSerializer:
                         src_port = out_list[src_idx]
                     if 0 <= tgt_idx < len(in_list):
                         tgt_port = in_list[tgt_idx]
+
+                if report is not None and not (src_port and tgt_port):
+                    missing = "source" if not src_port else "target"
+                    report.dropped_connections.append(
+                        f"{conn_data.get('source_port_name', '?')} → "
+                        f"{conn_data.get('target_port_name', '?')}: "
+                        f"{missing} port no longer exists"
+                    )
 
                 # Only create trace if both ports exist
                 if src_port and tgt_port:

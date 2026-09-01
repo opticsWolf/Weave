@@ -15,7 +15,7 @@ Document lifecycle: new / save / open, the recent-file history
 import os
 from typing import Optional, List, Any
 
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from PySide6.QtCore import QSettings
 
 from weave.canvas.commands.base import (
@@ -33,6 +33,13 @@ class FileCommandsMixin(CommandsBase):
         """Initialise file-management state. Called by ``_init_commands``."""
         self._current_filepath: Optional[str] = None
         self._serializer: Optional[Any] = None
+
+        #: Report from the most recent load.  A load that degraded or
+        #: ghosted anything leaves the document *protected*: saving it
+        #: over the original needs an explicit confirmation, because a
+        #: silent re-save is exactly how a temporary loss becomes a
+        #: permanent one (HOT_RELOAD_PLAN §3.2).
+        self._load_report: Optional[Any] = None
 
         # File history
         self._file_history: List[str] = []
@@ -175,6 +182,10 @@ class FileCommandsMixin(CommandsBase):
             log.warning("Cannot save: serializer unavailable.")
             return
 
+        if not self._confirm_protected_save(filepath):
+            log.info("Save cancelled by the user (protected load).")
+            return
+
         success = serializer.save_to_file(
             filepath,
             self._canvas,
@@ -200,6 +211,8 @@ class FileCommandsMixin(CommandsBase):
             view=self._get_view(),
         )
 
+        self._load_report = getattr(serializer, "last_report", None)
+
         if success:
             self._current_filepath = filepath
             self._add_to_file_history(filepath)
@@ -207,8 +220,79 @@ class FileCommandsMixin(CommandsBase):
             self._undo_manager.wire_existing_nodes()
             self._undo_manager.snapshot_widget_baselines()
             log.info(f"Graph loaded from: {filepath}")
+            self._show_load_summary()
         else:
             log.error(f"Load failed: {filepath}")
+
+    # ── Load reporting & protected save ──────────────────────────────────────
+
+    def _show_load_summary(self) -> None:
+        """Tell the user, once, what the load could not do exactly.
+
+        One summary rather than one log line per node: in a 200-node
+        graph the per-node form is invisible, which is how the current
+        bug goes unnoticed.  A clean load says nothing at all.
+        """
+        report = self._load_report
+        if report is None or getattr(report, "is_clean", True):
+            return
+
+        counts = report.counts
+        headline = ", ".join(
+            f"{n} {name}" for name, n in counts.items()
+            if name not in ("exact", "compatible")
+        )
+        box = QMessageBox(self._get_parent_widget())
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Graph loaded with changes")
+        box.setText(
+            f"This graph did not match the installed nodes exactly "
+            f"({headline}).\n\n"
+            f"Nothing was lost: affected nodes keep their data and their "
+            f"connections, and are marked on the canvas."
+        )
+        box.setDetailedText("\n".join(report.summary_lines()))
+        box.exec()
+
+    def _confirm_protected_save(self, filepath: str) -> bool:
+        """Ask before writing a graph that did not fully load.
+
+        The data of a ghosted or degraded node survives a re-save
+        (§3.3), so this is not about loss of content — it is about the
+        user knowingly writing a file whose nodes this session could not
+        run.  Saving to a *different* path is not a destructive act and
+        is not gated.
+        """
+        report = self._load_report
+        if report is None or getattr(report, "is_clean", True):
+            return True
+        if filepath != self._current_filepath:
+            return True
+
+        affected = getattr(report, "needs_attention", [])
+        names = ", ".join(sorted({r.cls_name for r in affected})) or "unknown"
+        box = QMessageBox(self._get_parent_widget())
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Overwrite a graph that loaded with changes?")
+        box.setText(
+            f"This graph contains nodes this session could not fully "
+            f"restore: {names}.\n\n"
+            f"Their data and connections are written back unchanged, but "
+            f"the file will be re-saved by a session that cannot run them."
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        return box.exec() == QMessageBox.StandardButton.Save
+
+    def _get_parent_widget(self):
+        """Best-effort parent for modal dialogs; None is acceptable."""
+        try:
+            view = self._get_view()
+            return view.window() if view is not None else None
+        except Exception:
+            return None
 
     def _clear_canvas_silent(self) -> None:
         """Remove all managed nodes and close all panels."""

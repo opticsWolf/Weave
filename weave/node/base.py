@@ -16,7 +16,7 @@ import os
 import sys
 import time
 import weakref
-from typing import Any, Dict, List, Optional, ClassVar, Callable, Type, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, ClassVar, Callable, Tuple, Type, TYPE_CHECKING
 
 from pathlib import Path
 
@@ -167,6 +167,25 @@ class BaseControlNode(Node, NodeDataFlow):
     node_icon_path: ClassVar[Optional[str]] = str(Path(__file__).parent.parent / "resources" / "node_icons")
     dock_properties: ClassVar[Optional[DockProperties]] = None
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
+
+    # ── Version metadata (docs/HOT_RELOAD_PLAN.md §3.1) ─────────────
+    # Defaults describe today's behaviour, so every existing node class
+    # stays valid without being touched and every pre-versioning file
+    # loads EXACT.  Override in a subclass only when its state changes.
+    #
+    #   node_version    monotonic int, bumped on ANY change worth naming
+    #                   (behaviour, layout, docs).  Never parsed, only
+    #                   compared: older, same, or newer.
+    #   node_state_api  the *compatibility* number, bumped ONLY when
+    #                   previously saved state can no longer be restored
+    #                   as-is.  A file is compatible iff its state_api
+    #                   equals the class's; anything else routes through
+    #                   migrate_state().
+    #   node_supersedes old class names this class adopts, so a rename is
+    #                   a migration rather than a disappearance.
+    node_version: ClassVar[int] = 1
+    node_state_api: ClassVar[int] = 1
+    node_supersedes: ClassVar[Tuple[str, ...]] = ()
 
     data_updated = Signal()
 
