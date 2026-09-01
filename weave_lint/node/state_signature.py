@@ -13,10 +13,20 @@ same discipline as a lockfile.
 The signature is built from the model, not the source text
 (``docs/HOT_RELOAD_PLAN.md`` §5.2):
 
-    ("in",  name, datatype)              per graph input
-    ("out", name, datatype)              per graph output
-    ("wdg", port_name, role, datatype)   per persisted widget binding
+    ("in",  name, datatype)                   per graph input
+    ("out", name, datatype)                   per graph output
+    ("wdg", port_name, role, datatype, ctor)  per persisted widget binding
     ("custom", <ast hash of get_state>, <ast hash of restore_state>)
+
+The binding records the *widget class* bound to it, and the manifest
+carries a second section keyed by widget class (§5.5).  A widget's
+serialized value travels inside ``widget_data`` under the node's binding
+name, so a widget that changes its payload from a 2-tuple to a dict, with
+the node file untouched, would otherwise be invisible — and the node is
+the thing carrying the version number.  The widget's own signature comes
+from its ``MirrorContract``: ``default_datatype`` plus the structure of
+``read_value`` / ``write_value``, the three declarations that decide the
+payload shape, so a refactor elsewhere in the widget does not fire.
 
 Two deliberate precision choices keep false positives down.  ``DISPLAY``
 bindings are excluded — they are computed and never persisted, so
@@ -33,6 +43,8 @@ import os
 from pathlib import Path
 from typing import Any, Optional
 
+from ..common import keyword_map, str_const
+
 #: Widget binding roles whose value is persisted in ``widget_data``.
 #: DISPLAY is excluded on purpose: it is documented as computed /
 #: read-only, not persisted and not exposed as a graph port.
@@ -41,7 +53,15 @@ PERSISTED_ROLES = {"INPUT", "OUTPUT", "BIDIRECTIONAL", "INTERNAL"}
 #: Default location of the committed manifest, relative to the repo root.
 MANIFEST_RELPATH = os.path.join("weave_lint", "node_state_manifest.json")
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
+
+#: The class-level ``__mirror__ = MirrorContract(...)`` declaration.
+MIRROR_ATTR = "__mirror__"
+
+#: The contract members that decide the *payload* shape.  Anything else
+#: on the contract is presentation or wiring, and changing it does not
+#: change what lands in ``widget_data``.
+MIRROR_PAYLOAD_KEYS = ("read_value", "write_value")
 
 
 # ───────────────────────────── signature ──────────────────────────────────
@@ -85,7 +105,8 @@ def signature_parts(ci) -> list[tuple]:
         role = _norm_role(rp.role)
         if role and role not in PERSISTED_ROLES:
             continue
-        parts.append(("wdg", rp.name or "", role, (rp.datatype or "").lower()))
+        parts.append(("wdg", rp.name or "", role, (rp.datatype or "").lower(),
+                      rp.ctor or ""))
     parts.sort()
 
     get_state = ci.methods.get("get_state")
@@ -95,6 +116,55 @@ def signature_parts(ci) -> list[tuple]:
                       _ast_fingerprint(get_state),
                       _ast_fingerprint(restore_state)))
     return parts
+
+
+def _expr_fingerprint(expr) -> str:
+    """Stable hash of one expression's structure (or ``""`` when absent)."""
+    if expr is None:
+        return ""
+    try:
+        dumped = ast.dump(expr, annotate_fields=True)
+    except Exception:
+        dumped = repr(expr)
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
+
+
+def mirror_contract_call(ci) -> Optional[ast.Call]:
+    """The ``MirrorContract(...)`` call in this class's ``__mirror__``."""
+    assign = getattr(ci, "classvars", {}).get(MIRROR_ATTR)
+    value = getattr(assign, "value", None)
+    return value if isinstance(value, ast.Call) else None
+
+
+def widget_signature(ci) -> Optional[str]:
+    """A widget's payload signature, or ``None`` if it declares no contract.
+
+    ``None`` is the honest answer for a widget with no ``__mirror__``:
+    it has not told anyone what it persists, so there is nothing to
+    compare and nothing to claim.
+    """
+    call = mirror_contract_call(ci)
+    if call is None:
+        return None
+    kw = keyword_map(call)
+    parts = [
+        ("datatype", (str_const(kw.get("default_datatype")) or "").lower()),
+        *[(key, _expr_fingerprint(kw.get(key))) for key in MIRROR_PAYLOAD_KEYS],
+    ]
+    payload = json.dumps(parts, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def bound_widgets(ci) -> list[str]:
+    """Widget class names bound to this node's *persisted* bindings."""
+    names: list[str] = []
+    for rp in ci.registered:
+        role = _norm_role(rp.role)
+        if role and role not in PERSISTED_ROLES:
+            continue
+        if rp.ctor and rp.ctor not in names:
+            names.append(rp.ctor)
+    return names
 
 
 def state_signature(ci) -> str:
@@ -172,18 +242,32 @@ def entry_for(fm, ci) -> dict[str, Any]:
     }
 
 
+def widget_entry_for(fm, ci, signature: str) -> dict[str, Any]:
+    return {"file": rel_file(fm), "signature": signature}
+
+
 def build_manifest(models) -> dict[str, Any]:
-    """Manifest payload for every node class in the analysed files."""
+    """Manifest payload for every node class in the analysed files.
+
+    Widgets travel in their own section: they carry no version number of
+    their own — deliberately, §5.5 — so what is recorded here is the
+    payload shape a node's ``node_state_api`` is implicitly promising.
+    """
     entries: dict[str, Any] = {}
+    widgets: dict[str, Any] = {}
     for fm in models:
         for ci in getattr(fm, "classes", []):
+            signature = widget_signature(ci)
+            if signature is not None:
+                widgets[ci.name] = widget_entry_for(fm, ci, signature)
             if getattr(ci, "kind", "") != "node":
                 continue
             if getattr(ci, "is_abstract_base", False):
                 continue
             entries[ci.name] = entry_for(fm, ci)
     return {"version": MANIFEST_VERSION,
-            "classes": dict(sorted(entries.items()))}
+            "classes": dict(sorted(entries.items())),
+            "widgets": dict(sorted(widgets.items()))}
 
 
 def write_manifest(models, path: str) -> int:
@@ -203,13 +287,19 @@ def load_manifest(path: str) -> Optional[dict[str, Any]]:
     second revision to compare against and stay silent, which is the
     correct behaviour before anyone has written one.
     """
+    data = load_manifest_full(path)
+    classes = data.get("classes") if isinstance(data, dict) else None
+    return classes if isinstance(classes, dict) else None
+
+
+def load_manifest_full(path: str) -> Optional[dict[str, Any]]:
+    """The whole manifest document, cached per path."""
     key = str(path)
     if key in _MANIFEST_CACHE:
         return _MANIFEST_CACHE[key]
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        classes = data.get("classes")
-        result = classes if isinstance(classes, dict) else None
+        result = data if isinstance(data, dict) else None
     except (OSError, json.JSONDecodeError, AttributeError):
         result = None
     _MANIFEST_CACHE[key] = result
@@ -220,6 +310,14 @@ def manifest_for(fm) -> Optional[dict[str, Any]]:
     """The manifest governing this file, if one is committed."""
     path = manifest_path_for(fm.path)
     return load_manifest(str(path)) if path else None
+
+
+def widget_manifest_for(fm) -> dict[str, Any]:
+    """The widget section of the manifest governing this file."""
+    path = manifest_path_for(fm.path)
+    data = load_manifest_full(str(path)) if path else None
+    widgets = data.get("widgets") if isinstance(data, dict) else None
+    return widgets if isinstance(widgets, dict) else {}
 
 
 def clear_cache() -> None:

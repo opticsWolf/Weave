@@ -140,7 +140,11 @@ RULE_DOCS: dict[str, str] = {
              "regenerate it with --write-state-manifest as part of the change "
              "that bumps a version. Heuristic on the ~1/5 of nodes with a "
              "custom get_state(): any real edit there counts as a shape "
-             "change, because no static analysis can diff what it stores.",
+             "change, because no static analysis can diff what it stores. "
+             "A bound widget that changes its MirrorContract payload "
+             "(read_value / write_value / default_datatype) fires here too, "
+             "on every node that binds it: the widget has no version number "
+             "of its own, and the node is the thing carrying one.",
     "WV522": "A class recorded in the manifest no longer exists, so every "
              "saved graph containing it loads a missing-node placeholder. If "
              "it was replaced, node_supersedes on the replacement turns the "

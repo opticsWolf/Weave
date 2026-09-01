@@ -1070,22 +1070,57 @@ def wv520(fm, r):
                            f"hand that node's saved state to this one")
 
 
+def _changed_widgets(fm, c, widget_manifest):
+    """Bound widgets whose *payload* shape moved since the manifest.
+
+    A widget carries no version number of its own (§5.5, deliberately),
+    so the change surfaces here — on the nodes that bind it, which is
+    where the node_state_api bump has to happen anyway.
+    """
+    if not widget_manifest:
+        return []
+    index = getattr(getattr(fm, "project", None), "class_infos", {})
+    changed = []
+    for name in state_signature.bound_widgets(c):
+        recorded = widget_manifest.get(name)
+        widget_ci = index.get(name)
+        if not recorded or widget_ci is None:
+            continue                # unknown widget: no claim to make
+        current = state_signature.widget_signature(widget_ci)
+        if current is not None and current != recorded.get("signature"):
+            changed.append(name)
+    return changed
+
+
 @rule("WV521", "state shape changed without a node_state_api bump",
       "§3.1 / hot-reload", E, E, W, heuristic=True)
 def wv521(fm, r):
     manifest = state_signature.manifest_for(fm)
     if not manifest:
         return                      # nothing to compare against yet
+    widget_manifest = state_signature.widget_manifest_for(fm)
     for c in nodes(fm):
         if c.is_abstract_base:
             continue
         recorded = manifest.get(c.name)
         if not recorded:
             continue                # new class — recorded on the next write
-        if recorded.get("signature") == state_signature.state_signature(c):
+        changed_widgets = _changed_widgets(fm, c, widget_manifest)
+        if recorded.get("signature") == state_signature.state_signature(c) \
+                and not changed_widgets:
             continue
         if state_signature.effective_state_api(c) != recorded.get("state_api"):
             continue                # shape changed AND the api was bumped: fine
+        if changed_widgets:
+            r.emit(c.lineno, c.node.col_offset,
+                   f"'{c.name}' binds {', '.join(changed_widgets)}, whose "
+                   f"mirror contract changed the shape of the value it "
+                   f"persists, but node_state_api is still "
+                   f"{recorded.get('state_api')} — the widget carries no "
+                   f"version of its own, so the bump belongs here. Bump "
+                   f"node_state_api (and add migrate_state), or regenerate "
+                   f"the manifest if the payload did not actually change")
+            continue
         r.emit(c.lineno, c.node.col_offset,
                f"'{c.name}': the shape of its persisted state changed since "
                f"the manifest was written, but node_state_api is still "

@@ -340,10 +340,17 @@ python -m weave_lint widget path/to/widget.py
 - **Why:** Every saved graph will restore the old shape into the new class. An
   unenforced version field is worse than none: it manufactures confidence
 - **Signature:** graph ports (`name`, `datatype`), persisted widget bindings
-  (`name`, `role`, `datatype`), and an `ast.dump` hash of `get_state()` /
-  `restore_state()` when overridden. `PortRole.DISPLAY` bindings are excluded
-  (computed, never persisted), and comments, docstrings and reformatting do
-  not change the hash
+  (`name`, `role`, `datatype`, bound widget class), and an `ast.dump` hash of
+  `get_state()` / `restore_state()` when overridden. `PortRole.DISPLAY`
+  bindings are excluded (computed, never persisted), and comments, docstrings
+  and reformatting do not change the hash
+- **Widgets:** the manifest carries a second section keyed by widget class,
+  holding `default_datatype` and the structure of the `MirrorContract`'s
+  `read_value` / `write_value`. A widget that changes its payload shape with
+  the node file untouched fires WV521 **on every node that binds it** — the
+  widget carries no version number of its own (deliberately: a second
+  hand-maintained number is what §5 exists to avoid), so the bump belongs on
+  the node that persists its value
 - **Note:** The custom arm is conservative by design — no static analysis can
   diff what a hand-written `get_state()` puts in the dict, so any real change
   inside it counts as a shape change. Silence one with `# noqa: WV521`

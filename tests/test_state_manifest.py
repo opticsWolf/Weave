@@ -23,7 +23,19 @@ from weave_lint.node import state_signature as ss  # noqa: E402
 HEADER = '''
 from typing import ClassVar
 from weave.node.threaded import ThreadedNode
+from weave.panel.mirror_contracts import MirrorContract
 from weave.registry import register_node
+'''
+
+
+WIDGET = '''
+class PayloadWidget(QWidget):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: PayloadWidget(),
+        read_value=lambda w: w.text(),
+        write_value=lambda w, v: w.setText(v),
+        default_datatype="string",
+    )
 '''
 
 
@@ -105,6 +117,59 @@ def test_display_bindings_never_affect_the_signature():
     assert all(part[0] != "wdg" for part in persisted)
     assert ss._norm_role("PortRole.DISPLAY") == "DISPLAY"
     assert "DISPLAY" not in ss.PERSISTED_ROLES
+
+
+# ── the widget half (§5.5) ────────────────────────────────────────────────
+
+def test_a_widget_declares_a_signature_from_its_contract():
+    ci = _class_info(WIDGET, name="PayloadWidget")
+    assert ss.widget_signature(ci).startswith("sha256:")
+
+
+def test_a_class_without_a_mirror_contract_has_no_widget_signature():
+    """None is the honest answer: it has not said what it persists."""
+    assert ss.widget_signature(_class_info(BASE)) is None
+
+
+def test_changing_the_payload_changes_the_widget_signature():
+    before = ss.widget_signature(_class_info(WIDGET, name="PayloadWidget"))
+    changed = WIDGET.replace("lambda w: w.text()",
+                             "lambda w: (w.text(), w.language())")
+    after = ss.widget_signature(_class_info(changed, name="PayloadWidget"))
+    assert before != after
+
+
+def test_changing_the_datatype_changes_the_widget_signature():
+    before = ss.widget_signature(_class_info(WIDGET, name="PayloadWidget"))
+    changed = WIDGET.replace('default_datatype="string"',
+                             'default_datatype="json"')
+    assert ss.widget_signature(_class_info(changed, name="PayloadWidget")) \
+        != before
+
+
+def test_presentation_only_contract_edits_do_not_change_it():
+    """Only read_value / write_value / default_datatype decide what lands
+    in widget_data — everything else is wiring."""
+    before = ss.widget_signature(_class_info(WIDGET, name="PayloadWidget"))
+    changed = WIDGET.replace("        default_datatype=",
+                             "        suppress_on_write=False,\n"
+                             "        default_datatype=")
+    assert ss.widget_signature(_class_info(changed, name="PayloadWidget")) \
+        == before
+
+
+def test_the_committed_manifest_records_widgets():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(root, ss.MANIFEST_RELPATH)
+    ss.clear_cache()
+    document = ss.load_manifest_full(path)
+    assert document["version"] == ss.MANIFEST_VERSION
+    widgets = document["widgets"]
+    assert "CodeWidget" in widgets
+    for name, entry in widgets.items():
+        assert entry["signature"].startswith("sha256:"), name
+        assert entry["file"].endswith(".py"), name
+    ss.clear_cache()
 
 
 def test_effective_state_api_defaults_to_one():
