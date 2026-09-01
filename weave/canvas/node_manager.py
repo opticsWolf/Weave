@@ -41,6 +41,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 # Import consolidated port utilities
+from weave.engine.scene_scheduler import get_scene_scheduler
 from weave.node.port_utils import ConnectionFactory
 from weave.themes.core_theme import StyleCategory
 
@@ -120,11 +121,42 @@ class NodeManager:
             except Exception as e:
                 log.error(f"Error during node cleanup: {e}")
 
+        # A node still queued for evaluation keeps the scheduler — and so
+        # the scene — pointing at an item that is on its way out.
+        scheduler = get_scene_scheduler(self._scene)
+        if scheduler is not None:
+            scheduler.cancel(node)
+
         if node in self._managed_nodes:
             self._managed_nodes.remove(node)
 
         if node.scene() == self._scene:
             self._scene.removeItem(node)
+            self._release_binding_refs(node)
+
+    def _release_binding_refs(self, node: QGraphicsItem) -> None:
+        """Drop the scene's Python references to *node*'s child items.
+
+        ``addItem`` makes the binding hold a reference to every item that
+        entered the scene, children included; ``removeItem`` gives back
+        only the one it was handed.  The children keep pointing at their
+        node, so the scene keeps the whole detached subtree alive and the
+        two are freed together as one cycle -- and whichever half the
+        collector clears first leaves the other deleting an object that
+        is already gone.  Handing each child back individually is a no-op
+        for Qt (they left with their parent) but releases the reference.
+
+        The subtree itself is untouched: parents, children and widgets
+        all survive, which is what undo needs to put the node back.
+        """
+        pending = list(node.childItems())
+        while pending:
+            child = pending.pop()
+            pending.extend(child.childItems())
+            try:
+                self._scene.removeItem(child)
+            except RuntimeError:      # already gone; nothing to release
+                pass
 
     def bring_to_front(self, node: QGraphicsItem) -> None:
         """

@@ -33,6 +33,7 @@ from weave.logger import get_logger
 
 log = get_logger("Rehydrate")
 
+
 __all__ = ["RehydrationReport", "is_placeholder", "rehydrate_placeholders"]
 
 

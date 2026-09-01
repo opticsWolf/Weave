@@ -54,19 +54,48 @@ def _app():
 
 @pytest.fixture
 def dropped_in(tmp_path, monkeypatch):
-    """A brand-new plugin folder, exactly as a user would drop one in."""
+    """A brand-new plugin folder, exactly as a user would drop one in.
+
+    The suite keeps its modules after the test, on purpose.  Unloading a
+    module whose classes still have live instances — a node the test
+    holds, a Qt object queued for deletion — leaves those instances with
+    a cleared globals dict, and the crash lands in an unrelated test
+    much later.  The application never does that either; suites are
+    loaded, not unloaded.  A per-test directory name keeps the runs
+    independent instead.
+    """
+    name = f"dropped_{abs(hash(tmp_path)) % 10 ** 8}"
     root = tmp_path / "plugins"
-    suite = root / "dropped"
+    suite = root / name
     (suite / "nodes").mkdir(parents=True)
     (suite / "__init__.py").write_text("", encoding="utf-8")
     (suite / "nodes" / "__init__.py").write_text("", encoding="utf-8")
     (suite / "nodes" / "dropped.py").write_text(SUITE_NODE, encoding="utf-8")
     monkeypatch.setenv(suite_loader.USER_DIR_ENV, str(root))
-    yield root
-    for name in [m for m in sys.modules
-                 if m == suite_loader.USER_PACKAGE_PREFIX
-                 or m.startswith(suite_loader.USER_PACKAGE_PREFIX + ".")]:
-        del sys.modules[name]
+    return name
+
+
+@pytest.fixture
+def canvas():
+    """A canvas that is torn down *before* any suite is unloaded.
+
+    Nodes queue a post-init evaluation timer, so a canvas left alive
+    holding instances of a class whose module has been removed crashes
+    the next test that pumps the event loop.  The application never
+    unloads a suite under a live canvas; the test has to be as careful.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    _app()                       # a scene without an application crashes Qt
+
+    from weave.canvas.core import Canvas
+    scene = Canvas()
+    yield scene
+    try:
+        scene._node_manager.clear_all()
+    except Exception:  # noqa: BLE001 — teardown is best effort
+        pass
+    QApplication.processEvents()
 
 
 def _graph_needing(cls_name="DroppedInNode"):
@@ -89,17 +118,15 @@ def _graph_needing(cls_name="DroppedInNode"):
     }
 
 
-def test_the_phase_2_acceptance_criterion(dropped_in):
+def test_the_phase_2_acceptance_criterion(dropped_in, canvas):
     """Drop a folder in, load it, place its node, and the ghost comes back."""
     app = _app()  # noqa: F841
 
-    from weave.canvas.core import Canvas
     from weave.canvas.plugin_manager import load_suite_into_session
     from weave.canvas.serializer import GraphSerializer
     from weave.registry.core import NodeRegistry
 
     registry = NodeRegistry()
-    canvas = Canvas()
     serializer = GraphSerializer(registry)
 
     # The file arrives before the plugin does.
@@ -107,7 +134,7 @@ def test_the_phase_2_acceptance_criterion(dropped_in):
     ghosts = [i for i in canvas.items() if getattr(i, "is_ghost", False)]
     assert len(ghosts) == 1
 
-    report = load_suite_into_session("dropped", canvas, registry)
+    report = load_suite_into_session(dropped_in, canvas, registry)
 
     assert report.ok and report.committed
     assert report.classes == ("DroppedInNode",)
@@ -127,7 +154,7 @@ def test_the_phase_2_acceptance_criterion(dropped_in):
     assert written["class"] == "DroppedInNode"
 
 
-def test_a_failed_load_leaves_the_canvas_alone(tmp_path, monkeypatch):
+def test_a_failed_load_leaves_the_canvas_alone(tmp_path, monkeypatch, canvas):
     """The session must be exactly as it was — placeholders included."""
     app = _app()  # noqa: F841
 
@@ -140,13 +167,11 @@ def test_a_failed_load_leaves_the_canvas_alone(tmp_path, monkeypatch):
         "raise RuntimeError('not today')\n", encoding="utf-8")
     monkeypatch.setenv(suite_loader.USER_DIR_ENV, str(root))
 
-    from weave.canvas.core import Canvas
     from weave.canvas.plugin_manager import load_suite_into_session
     from weave.canvas.serializer import GraphSerializer
     from weave.registry.core import NodeRegistry
 
     registry = NodeRegistry()
-    canvas = Canvas()
     serializer = GraphSerializer(registry)
     serializer.deserialize(json.dumps(_graph_needing()), canvas)
 
@@ -166,13 +191,15 @@ def test_the_dialog_lists_suites_without_importing_them(dropped_in):
     try:
         rows = {dialog._tree.topLevelItem(i).text(0): dialog._tree.topLevelItem(i)
                 for i in range(dialog._tree.topLevelItemCount())}
-        assert "dropped" in rows
-        assert rows["dropped"].text(1) == "user"
-        assert rows["dropped"].text(2) == "available"
-        assert "weave_user_plugins.dropped" not in sys.modules, \
+        assert dropped_in in rows
+        assert rows[dropped_in].text(1) == "user"
+        assert rows[dropped_in].text(2) == "available"
+        assert f"weave_user_plugins.{dropped_in}" not in sys.modules, \
             "opening the window must not execute a user directory"
     finally:
+        from PySide6.QtWidgets import QApplication
         dialog.deleteLater()
+        QApplication.processEvents()
 
 
 if __name__ == "__main__":

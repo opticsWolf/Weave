@@ -92,6 +92,23 @@ class SceneScheduler(QObject):
         self._pending[id(node)] = node
         self._schedule_tick(0)
 
+    def cancel(self, node: Any) -> None:
+        """Drop *node* from the pending queue.
+
+        Called when a node leaves the scene.  The queue is keyed by
+        ``id()`` and holds a strong reference, so a node removed while
+        still pending would otherwise outlive the scene it belonged to
+        and be freed in the same cycle collection as that scene —
+        whichever half the collector clears first leaves the other with
+        a dangling C++ object.  A stale key is also a correctness
+        hazard: the next object allocated at that address inherits the
+        entry.
+
+        Args:
+            node: The node being removed.  Not being queued is normal.
+        """
+        self._pending.pop(id(node), None)
+
     def _schedule_tick(self, delay_ms: int) -> None:
         if self._tick_scheduled or self._in_tick:
             return

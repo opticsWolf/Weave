@@ -384,9 +384,19 @@ class NodeGeometryMixin:
     # ------------------------------------------------------------------
 
     def _sync_to_widget_size(self) -> None:
-        """Force geometry recalculation and flush proxy widget cache on spawn."""
-        if not self.scene():
-            return
+        """Force geometry recalculation and flush proxy widget cache on spawn.
+
+        Armed 25 ms after construction, so the node may already be gone:
+        a placeholder replaced by a hot-loaded class, an undone paste, a
+        load that is cleared straight away.  Asking a deleted item for
+        its scene raises out of the event loop, so the dead case exits
+        the same way the sceneless one does.
+        """
+        try:
+            if not self.scene():
+                return
+        except RuntimeError:
+            return          # the C++ half went away before the timer fired
 
         # Only run auto_resize if dimensions actually need updating
         min_w, min_h = self._calculate_expanded_min_size()
@@ -406,20 +416,31 @@ class NodeGeometryMixin:
             QTimer.singleShot(0, self._flush_proxy_cache)
 
     def _flush_proxy_cache(self) -> None:
-        """Safely rebuild the QGraphicsProxyWidget backing store without flicker."""
-        if not self.scene() or not hasattr(self, 'widget_host') or not self.widget_host:
-            return
+        """Safely rebuild the QGraphicsProxyWidget backing store without flicker.
 
-        proxy = self.widget_host._proxy
-        if proxy:
-            # Toggle visibility on the PROXY, not the Node.
-            # This is ~4x faster and avoids repainting the entire node tree.
-            was_visible = proxy.isVisible()
-            proxy.setVisible(False)
-            proxy.setVisible(was_visible)
+        Armed with ``QTimer.singleShot(0, ...)``, so the node can be gone
+        by the time it fires: a node created and removed within the same
+        tick (hot-load rehydration, an undone paste, a load that is
+        immediately cleared) leaves a queued call holding a bound method
+        whose C++ half has been deleted.  Touching it raises out of the
+        event loop, and there is nothing to flush anyway.
+        """
+        try:
+            if not self.scene() or not hasattr(self, 'widget_host')                     or not self.widget_host:
+                return
 
-            # Force scene invalidation only for the host area
-            self.scene().update(self.widget_host.sceneBoundingRect())
+            proxy = self.widget_host._proxy
+            if proxy:
+                # Toggle visibility on the PROXY, not the Node.
+                # This is ~4x faster and avoids repainting the entire node tree.
+                was_visible = proxy.isVisible()
+                proxy.setVisible(False)
+                proxy.setVisible(was_visible)
+
+                # Force scene invalidation only for the host area
+                self.scene().update(self.widget_host.sceneBoundingRect())
+        except RuntimeError:
+            return          # the node (or its host) was deleted meanwhile
 
 
     # ------------------------------------------------------------------

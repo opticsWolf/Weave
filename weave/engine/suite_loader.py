@@ -59,12 +59,6 @@ USER_PACKAGE_PREFIX = "weave_user_plugins"
 #: Overridable so tests (and a portable install) do not touch ``$HOME``.
 USER_DIR_ENV = "WEAVE_USER_PLUGIN_DIR"
 
-#: Dry-run instances are kept alive rather than destroyed — creating and
-#: immediately dropping QGraphicsItems churns PySide6's C++ style cache,
-#: which is why the port-signature cache keeps templates too.
-_CONSTRUCTED: List[object] = []
-
-
 # ---------------------------------------------------------------------------
 # Discovery
 # ---------------------------------------------------------------------------
@@ -261,6 +255,12 @@ def _construct_once(registry: NodeRegistry) -> Dict[str, str]:
     Skipped without a ``QApplication`` — a node is a ``QGraphicsItem``
     and there is nothing to construct it into — which is why this is a
     gate on the interactive session, not on the headless path.
+
+    Each probe is released as soon as it has proved it can be built.
+    Holding them would outlive the very thing this loader exists to
+    change: a module can be unloaded or (Phase 3) replaced, and an
+    instance of a class whose module is gone is a crash waiting for the
+    next garbage collection.
     """
     try:
         from PySide6.QtWidgets import QApplication
@@ -271,11 +271,33 @@ def _construct_once(registry: NodeRegistry) -> Dict[str, str]:
 
     failures: Dict[str, str] = {}
     for cls in registry.get_all_nodes():
+        probe = None
         try:
-            _CONSTRUCTED.append(cls())
+            probe = cls()
         except Exception as exc:  # noqa: BLE001 — plugin isolation boundary
             failures[cls.__name__] = repr(exc)
+        finally:
+            _release(probe)
     return failures
+
+
+def _release(probe: Optional[object]) -> None:
+    """Tear a dry-run probe down the way the canvas would.
+
+    cleanup() only.  A node is a QGraphicsObject that nothing owns
+    here, so PySide6 frees it when the last Python reference goes;
+    calling deleteLater() as well schedules a second delete of an
+    object Python still owns, which corrupts the heap and surfaces as a
+    crash in an unrelated garbage collection much later.
+    """
+    if probe is None:
+        return
+    handler = getattr(probe, "cleanup", None)
+    if callable(handler):
+        try:
+            handler()
+        except Exception:  # noqa: BLE001 — a probe, not a live node
+            log.debug("Dry-run probe cleanup() failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
