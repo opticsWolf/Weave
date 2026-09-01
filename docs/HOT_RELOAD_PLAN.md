@@ -242,6 +242,22 @@ from menus) that stands in for an unresolvable class:
 - Refuses to compute and is excluded from evaluation, which `DISABLED` already
   arranges.
 
+**The file records the suite, not just the class name** *(settles §7 q2)*.
+`_serialize_node` writes `id` and `class` only (`canvas/serializer.py:173-190`),
+and the registry is keyed by the bare `cls.__name__` with a warning-only
+overwrite on collision (`registry/core.py:76-80`). Inside one repo a collision
+is unlikely; with a user plugin directory (Phase 2) and machine-authored
+suites (Phase 5) two suites defining `TextNode` is the expected case, not the
+exotic one. So Phase 1 writes `"suite"` alongside `"class"`, derived at save
+time from `cls.__module__` — never authored, never a new thing for a node
+author to maintain. Old files stay loadable because `_restore_node` reads
+`class` and ignores unknown keys (`canvas/serializer.py:344-350`), and new
+files stay loadable by old builds for the same reason. Resolution remains
+name-first with the suite as **disambiguator and diagnostic**: it turns
+"class `TextNode` unknown" into "install `weave.plugins.foo`", which is the
+sentence Phase 2 can act on. Cheap now, impossible to backfill later — every
+file saved without it is permanently ambiguous.
+
 Ghosts are also the **hot-load payoff**: install the plugin, hot-load it, and
 Phase 2's "rehydrate ghosts" pass turns every matching ghost into the real
 node in one undoable command.
@@ -331,6 +347,19 @@ through `canvas.remove_node` / `add_node` (which emit `node_removed` /
   `unregister_mirror_contract(old)` + `register_mirror_contract(new,
   force=True)`; module-level singletons and caches in the suite are reborn
   empty, which is correct but must be documented for plugin authors.
+- **User suites are loaded explicitly, never by `sys.path`** *(settles §7
+  q5)*. `import_node_tree(pkg)` (`PLUGIN_STRUCTURE_PLAN.md` §4) needs an
+  importable package, and the cheap way to give `~/.weave/plugins/<name>` one
+  is a `sys.path` entry — which is the wrong way. A path entry makes *every*
+  file in a user-writable directory ambiently importable and able to shadow a
+  stdlib or `weave` module name by accident; it also hands every future
+  `import` in the process authority over a directory a Silk agent can write
+  (§3.10, and Silk `OPEN_TOPICS` G21). Instead each suite is loaded by
+  `importlib.util.spec_from_file_location` under a reserved package prefix
+  (`weave_user_plugins.<name>`), registered in `sys.modules` under that name
+  and nothing else. Explicit loading is also exactly what the §3.10
+  subprocess validator needs — import *one* named suite from *one* path — so
+  the loader is written once and both callers use it.
 - **Hard limits, stated up front.** Reloading a module that defines an `Enum`
   or a dataclass used in `isinstance` checks elsewhere produces two
   incompatible types with the same name — the classic reload hazard. Weave's
@@ -453,6 +482,17 @@ handles.
   `whatever.weave`. Unsaved edits travel *inside* the handoff and the dirty
   marker travels with them: a restart preserves "you have unsaved changes", it
   does not resolve it on the user's behalf.
+- **The handoff is the session-snapshot artefact, not a relaunch-only file**
+  *(settles §7 q7)*. There is no autosave and no crash recovery in the
+  codebase today — verified: the only `auto_save` is a node-level feature in
+  `library/advanced_text_files.py`, unrelated — so there is nothing to
+  retrofit against, only a shape to get right once. All three want the
+  identical payload: the in-memory graph plus its provenance (original path)
+  and its dirty flag. Build that as one writer/reader pair, and autosave is
+  "write it on a timer", crash recovery is "offer the newest one at startup",
+  and relaunch is "write one and name it in the environment". Two
+  near-identical serialisers is the failure mode to avoid; only relaunch is in
+  Phase 5's scope, but its file format is chosen as if the other two exist.
 - **Phase 1 is a hard prerequisite.** Every relaunch is a save→load round trip
   through the same serializer, so §1.4's silent node-and-connection loss would
   fire on *every restart*. Relaunch shipped before Phase 1 is a data-loss
@@ -511,7 +551,8 @@ twice leaves exactly one tree entry; menu rebuilds on notification.
 `node_version` / `node_state_api` / `node_supersedes` / `migrate_state`, with
 `= 1` defaults on `BaseControlNode` so no existing node file is touched;
 `resolve_node`; serializer writes and reads the two new keys; `GhostNode`;
-the five-outcome ladder; the load summary; protected re-save.
+the five-outcome ladder; the load summary; protected re-save. **Plus the
+`"suite"` key** (§3.3) — trivial to write, impossible to backfill.
 **Plus the lint rules and the state manifest (§5)** — WV520, WV522, then
 WV521, because an unenforced version field manufactures confidence (§5.4).
 Acceptance: a graph referencing an unknown class round-trips save→load→save
@@ -521,7 +562,8 @@ current failure (§1.4) reproduced first as a regression test.
 **Phase 2 — hot load.** `NodeRegistry.load_suite(name)` performing the dry-run
 import and commit; a Plugin Manager panel listing discovered-but-unloaded
 suites (scan `weave/plugins/*` plus a user plugin dir, e.g.
-`~/.weave/plugins`); ghost rehydration pass after a successful load.
+`~/.weave/plugins`, loaded explicitly per §3.6 rather than via `sys.path`);
+ghost rehydration pass after a successful load.
 Acceptance: drop a new plugin folder in, click Load, place its node, and
 rehydrate a ghost from a previously-degraded file — no restart.
 
@@ -710,17 +752,48 @@ is otherwise trivial to add.
 WV520 and WV522 are cheap enough to land first, in that order; WV521 arrives
 with the manifest.
 
-### 5.5 What this does **not** cover
+### 5.5 Widget payload changes — the second half of the signature
 
-Widget-domain versioning (`WVWxxx`). A widget's serialized value shape travels
-inside `widget_data` keyed by the node's binding name, so the node signature
-sees a widget's *binding* (`name`, `role`, `datatype`) but **not** the internal
-shape of the value the widget reads and writes. A widget that changes its
-`CompositeValueWidget` payload from a 2-tuple to a dict, with the node
-untouched, is invisible to WV521. Recorded as open question 6 rather than
-solved here — the honest first step is that widgets have no versioning story
-at all, and the node-side signature is what makes that gap *visible* instead
-of theoretical.
+A widget's serialized value travels inside `widget_data` keyed by the node's
+binding name, so the node signature sees a widget's *binding* (`name`, `role`,
+`datatype`) but not the shape of the value the widget reads and writes. A
+widget that changes its `CompositeValueWidget` payload from a 2-tuple to a
+dict, with the node untouched, would be invisible to WV521 — a real hole,
+because the node is the thing carrying the version number and the widget is
+the thing that changed.
+
+**Decided *(settles §7 q6)*: the widget contributes a signature of its own,
+derived from its `MirrorContract`.** The payload shape is not spread across
+the widget class — it is produced by `read_value` and consumed by
+`write_value`, with `default_datatype` declaring what it is
+(`panel/mirror_contracts.py:83-99`), and the widget linter already names that
+exact subset: `MIRROR_VALUE_KEYS = {"read_value", "write_value",
+"value_signal"}` (`weave_lint/widget/model.py:83`). So:
+
+- The manifest (§5.3) gains a `widgets` section keyed by widget class name,
+  holding `default_datatype` plus an `ast.dump` hash of the contract's
+  `read_value` / `write_value` expressions — the same technique as the node
+  signature, over three declarations rather than a whole class, so a refactor
+  inside an unrelated method does not fire.
+- The node signature records, per persisted binding, the **widget class bound
+  to it**; the node domain's `ProjectIndex` already carries `widget_classes`
+  (`weave_lint/node/model.py:154`), so the cross-domain link exists in shallow
+  form and needs deepening, not inventing.
+- A changed widget signature therefore surfaces as a WV521 finding **on every
+  node that binds that widget** — which is where the `node_state_api` bump
+  has to happen anyway.
+
+Explicitly rejected: a `widget_state_api` classvar on the widget. A second
+hand-maintained number is the thing §5 exists to avoid; a number nobody bumps
+manufactures confidence exactly as an unenforced `node_state_api` would
+(§5.4). The widget declares its contract, as it already does, and the linter
+does the arithmetic.
+
+Still not covered: a widget whose payload shape depends on runtime
+configuration rather than its contract — the same class storing a tuple or a
+dict depending on a constructor argument. That is a widget-design smell the
+signature cannot see and the rule should not pretend to; it is now the *only*
+residue of this gap rather than the whole of it.
 
 ---
 
@@ -761,6 +834,15 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     identical before and after; a wrong-thread call raises rather than
     mutating the scene.
 
+12. Explicit user-suite loading (§3.6): a suite in the user plugin directory
+    loads and registers its nodes, while a module of the same name in that
+    directory is **not** importable by a bare `import` — the assertion that
+    `sys.path` stayed clean.
+13. Widget signature (§5.5): changing `default_datatype`, `read_value` or
+    `write_value` on a `MirrorContract` produces a finding on every node that
+    binds that widget; a comment-only edit elsewhere in the widget produces
+    none.
+
 ---
 
 ## 7. Open questions
@@ -770,10 +852,12 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    with WV520 requiring an **explicit** `node_state_api` only on the 16 classes
    that override `get_state` / `restore_state` — the ones whose shape the
    framework cannot derive. Kept here because it is the question §5 answers.
-2. **Does the graph file record the *suite* a class came from?** It would let a
-   ghost say "install `weave.plugins.foo`" instead of "class unknown", and let
-   Phase 2 offer the install. Cheap to add now, impossible to backfill later —
-   recommendation: add `"suite"` alongside `"class"` in Phase 1.
+2. **Does the graph file record the *suite* a class came from?** *Settled by
+   §3.3:* yes — `"suite"` alongside `"class"` in Phase 1, derived from
+   `cls.__module__`, name-first resolution with the suite as disambiguator and
+   diagnostic. Forced by the registry being keyed on the bare class name, which
+   makes cross-suite collision expected once user and machine-authored suites
+   exist.
 3. **Per-node `migrate_state` vs. a suite-level migration module.** Per-node is
    proposed (§3.1); a suite-level table would centralise cross-node renames.
    Both can coexist — decide when the first real migration is written.
@@ -781,22 +865,23 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    heuristic (§3.2) is a guess about intent. The conservative alternative is
    "always DISABLED, user promotes to passthrough". Decide with one real
    example in hand.
-5. **User plugin directory** — `~/.weave/plugins` as a `sys.path` entry, or an
-   explicit registration file? Interacts with `PLUGIN_STRUCTURE_PLAN.md`'s
-   load-policy axis and should be settled there.
-6. **Widget versioning** (§5.5). A widget can change the shape of the value it
-   stores under an unchanged binding, and nothing in the node-side signature
-   sees it. Options: extend the signature with a per-widget-class fingerprint
-   from the widget domain's own model (`weave_lint/widget/model.py`), give
-   widgets their own `widget_state_api`, or accept the gap and document that
-   widget payload changes need a manual node bump. No decision yet; the gap is
-   pre-existing and §5 only makes it visible.
+5. **User plugin directory** — `~/.weave/plugins` as a `sys.path` entry, or
+   explicit loading? *Settled by §3.6:* explicit, via
+   `spec_from_file_location` under a `weave_user_plugins.<name>` prefix. A path
+   entry would make a user-writable directory ambiently importable and
+   shadowing-capable, and §3.10's validator needs single-suite loading anyway.
+   What remains for `PLUGIN_STRUCTURE_PLAN.md` is only *discovery* policy —
+   which directories are scanned and whether a suite auto-loads — not the
+   import mechanism.
+6. **Widget versioning** — *Settled by §5.5:* a manifest `widgets` section
+   fingerprinting each `MirrorContract`'s `read_value` / `write_value` /
+   `default_datatype`, linked from the node signature so the finding lands on
+   the nodes that bind the widget. `widget_state_api` rejected. Residue: a
+   widget whose payload shape varies with constructor arguments.
 7. **Is the relaunch handoff the same artefact as crash recovery / autosave?**
-   They want the identical payload — the in-memory graph plus its provenance
-   and dirty state. If they are one mechanism, autosave writes it
-   continuously, relaunch simply reuses the newest, and crash recovery falls
-   out for free. If they are two, Weave grows two near-identical serialisers.
-   Worth settling *before* either is built; the recommendation is one.
+   *Settled by §3.11:* one artefact. Neither autosave nor crash recovery
+   exists yet, so the only decision available is the shape of the first one,
+   and it is chosen to serve all three. Only relaunch is in Phase 5's scope.
 8. **A supervisor process instead of spawn-and-handshake?** A thin launcher
    that owns restart makes relaunch trivially reliable — no handshake, no
    orphan window, and a crash loop is handled by the thing that is still
