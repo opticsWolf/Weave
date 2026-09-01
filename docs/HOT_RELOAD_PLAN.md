@@ -623,6 +623,17 @@ version control and are not a backup of the user's file.
 
 ## 4. Phases
 
+> **Status.** Phases 0, 1 and 2 have shipped.  Phase 0:
+> `weave/registry/core.py` (`unregister`/`replace`, `generation`,
+> listeners, the maintained supersedes index).  Phase 1:
+> `weave/engine/migration.py`, `weave/node/ghost.py`, the serializer's
+> version/suite keys, the load summary and protected re-save, and
+> WV520-WV522 with `weave_lint/node_state_manifest.json`.  Phase 2:
+> `weave/engine/suite_loader.py` (discovery, dry run, commit),
+> `weave/canvas/rehydrate.py`, `weave/canvas/plugin_manager.py` and
+> `cmd_manage_plugins` / `cmd_load_suite`.
+
+
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree
 duplicate-append fix, `generation`, change listeners; menus subscribe.
 *No user-visible behaviour change.* Acceptance: registering a same-named class

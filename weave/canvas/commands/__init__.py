@@ -12,6 +12,7 @@ Canvas command mixins, one per concern:
 * :mod:`file_ops`   — new / save / open, recent-file history, serializer
 * :mod:`editing`    — select / duplicate / delete / disconnect, undo/redo
 * :mod:`panels`     — dynamic inspectors and static per-node docks
+* :mod:`plugins`    — the Plugin Manager and the hot-load verb
 * :mod:`view_prefs` — grid type, trace style, snapping
 
 :class:`CanvasCommandsMixin` (defined here) aggregates them.
@@ -23,6 +24,7 @@ from weave.canvas.commands.base import (
 from weave.canvas.commands.file_ops import FileCommandsMixin
 from weave.canvas.commands.editing import EditCommandsMixin
 from weave.canvas.commands.panels import PanelCommandsMixin
+from weave.canvas.commands.plugins import PluginCommandsMixin
 from weave.canvas.commands.view_prefs import ViewCommandsMixin
 
 __all__ = [
@@ -31,6 +33,7 @@ __all__ = [
     "FileCommandsMixin",
     "EditCommandsMixin",
     "PanelCommandsMixin",
+    "PluginCommandsMixin",
     "ViewCommandsMixin",
     "HAS_NODE_COMPONENTS",
     "HAS_SERIALIZER",
@@ -41,6 +44,7 @@ class CanvasCommandsMixin(
     FileCommandsMixin,
     EditCommandsMixin,
     PanelCommandsMixin,
+    PluginCommandsMixin,
     ViewCommandsMixin,
 ):
     """

@@ -286,14 +286,6 @@ class FileCommandsMixin(CommandsBase):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         return box.exec() == QMessageBox.StandardButton.Save
 
-    def _get_parent_widget(self):
-        """Best-effort parent for modal dialogs; None is acceptable."""
-        try:
-            view = self._get_view()
-            return view.window() if view is not None else None
-        except Exception:
-            return None
-
     def _clear_canvas_silent(self) -> None:
         """Remove all managed nodes and close all panels."""
         self.cmd_close_all_panels()

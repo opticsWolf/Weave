@@ -53,6 +53,14 @@ class CommandsBase:
         views = self._canvas.views()
         return views[0] if views else None
 
+    def _get_parent_widget(self):
+        """Best-effort parent for modal dialogs; None is acceptable."""
+        try:
+            view = self._get_view()
+            return view.window() if view is not None else None
+        except Exception:
+            return None
+
     def _get_registry_map(self) -> Dict[str, type]:
         """Return ``{class_name: cls}`` for node instantiation by undo commands."""
         try:

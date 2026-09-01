@@ -434,6 +434,12 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
             if ic := _icon("list-tree"): browse_menu.setIcon(ic)
             self._populate_browse_menu(browse_menu, tree, scene_pos)
 
+        # --- Plugins: the way in to hot load (HOT_RELOAD_PLAN §3.6) ---
+        plugins_action = QAction("Plugins...", menu)
+        plugins_action.triggered.connect(self.cmd_manage_plugins)
+        if ic := _icon("matrix"): plugins_action.setIcon(ic)
+        menu.addAction(plugins_action)
+
         menu.addSeparator()
 
         # --- Search: injected as plain actions into the menu ---

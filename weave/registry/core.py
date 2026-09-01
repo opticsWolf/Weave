@@ -15,8 +15,9 @@ keeps thin delegate methods for both so the established call sites
 stay valid.
 """
 
-from typing import (Callable, Dict, List, Tuple, Type, Union, Optional,
-                    Any, TYPE_CHECKING)
+from contextlib import contextmanager
+from typing import (Callable, Dict, Iterator, List, Tuple, Type, Union,
+                    Optional, Any, TYPE_CHECKING)
 from collections import defaultdict
 
 # Use TYPE_CHECKING to avoid circular imports during runtime
@@ -257,6 +258,25 @@ class NodeRegistry:
     def get_supersedes_index(self) -> Dict[str, NodeCls]:
         """Copy of the rename map, for the loader (see ``engine.migration``)."""
         return dict(self._supersedes_index)
+
+    # ==========================================================================
+    # HOT LOAD
+    # ==========================================================================
+
+    def load_suite(self, name: str):
+        """Import the node suite *name* into this registry (§3.6).
+
+        Delegates to :mod:`weave.engine.suite_loader`, imported lazily so
+        the registry itself stays free of import machinery and of any
+        dependency on the plugin layout.
+        """
+        from weave.engine.suite_loader import load_suite
+        return load_suite(name, self)
+
+    def discover_suites(self):
+        """Suites that could be loaded (see :mod:`weave.engine.suite_loader`)."""
+        from weave.engine.suite_loader import discover_suites
+        return discover_suites()
 
     def get_tree(self) -> Dict[str, Dict[Optional[str], List[NodeCls]]]:
         """
@@ -580,6 +600,35 @@ class NodeRegistry:
 # --- Global Singleton ---
 NODE_REGISTRY = NodeRegistry()
 
+# Registries that ``@register_node`` writes to instead of the singleton.
+# Only the hot loader pushes here, and only around a dry-run import.
+_REGISTRY_STACK: List[NodeRegistry] = []
+
+
+def active_registry() -> NodeRegistry:
+    """The registry ``@register_node`` currently writes to."""
+    return _REGISTRY_STACK[-1] if _REGISTRY_STACK else NODE_REGISTRY
+
+
+@contextmanager
+def using_registry(registry: NodeRegistry) -> Iterator[NodeRegistry]:
+    """Redirect ``@register_node`` to *registry* for the duration.
+
+    This is how a suite is imported into a throwaway registry before it
+    is allowed near the session's (§3.6): a plugin whose third module
+    raises must not leave two of its node types registered and one
+    missing.
+
+    Deliberately **not** thread-safe — module import is a global side
+    effect, so a dry run has to be the only thing importing node modules
+    while it runs.  The loader asserts the main thread (§3.10).
+    """
+    _REGISTRY_STACK.append(registry)
+    try:
+        yield registry
+    finally:
+        _REGISTRY_STACK.pop()
+
 
 def register_node(cls: NodeCls) -> NodeCls:
     """
@@ -594,4 +643,4 @@ def register_node(cls: NodeCls) -> NodeCls:
             node_tags = ["sin", "cos", "tan"]  # Optional
             ...
     """
-    return NODE_REGISTRY.register(cls)
+    return active_registry().register(cls)

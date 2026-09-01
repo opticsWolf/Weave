@@ -20,7 +20,9 @@ from weave.registry.core import (
     NODE_REGISTRY,
     NodeCls,
     NodeRegistry,
+    active_registry,
     register_node,
+    using_registry,
 )
 from weave.registry.search import FIELD_WEIGHTS, SearchResult  # noqa: F401 — public API
 
@@ -29,6 +31,8 @@ __all__ = [
     "NodeCls",
     "NodeRegistry",
     "register_node",
+    "active_registry",
+    "using_registry",
     "SearchResult",
     "FIELD_WEIGHTS",
 ]
