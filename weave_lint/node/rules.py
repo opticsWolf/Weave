@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
+from . import state_signature
 from .model import (
     # constants
     NODE_BASES,
@@ -980,6 +981,140 @@ def wv514(fm, r):
                                            f"references '{nm}' — not a "
                                            f"registered port/widget")
 
+
+
+
+# ── version metadata (docs/HOT_RELOAD_PLAN.md §5.2) ───────────────────────
+# A version field nobody enforces is worse than no version field: it
+# manufactures confidence.  A loader that trusts node_state_api to mean
+# "the shape is unchanged" is more dangerous than one that knows it has
+# no information — which is why these ship with the field itself.
+
+
+def _int_classvar(ci, name):
+    """(value, ast_node) for a literal int classvar declared on this class.
+
+    Returns (None, node) when declared but not an int literal — the case
+    WV520 reports, because the loader compares integers and a string
+    version silently compares as unequal to everything.
+    """
+    node = ci.classvars.get(name)
+    if node is None:
+        return None, None
+    value = getattr(node, "value", None)
+    if isinstance(value, ast.Constant) and isinstance(value.value, int) \
+            and not isinstance(value.value, bool):
+        return value.value, node
+    return None, node
+
+
+@rule("WV520", "node version metadata is coherent", "§3.1 / hot-reload",
+      E, W, IN)
+def wv520(fm, r):
+    for c in nodes(fm):
+        # 1. declared numbers must be literal ints >= 1
+        for attr in ("node_version", "node_state_api"):
+            value, node = _int_classvar(c, attr)
+            if node is None:
+                continue
+            if value is None:
+                r.emit(node.lineno, getattr(node, "col_offset", 0),
+                       f"'{c.name}.{attr}' must be a literal int — the loader "
+                       f"compares integers, so a string or an expression "
+                       f"never matches anything")
+            elif value < 1:
+                r.emit(node.lineno, getattr(node, "col_offset", 0),
+                       f"'{c.name}.{attr}' is {value}; versions start at 1")
+
+        if c.is_abstract_base:
+            continue
+
+        api_value, api_node = _int_classvar(c, "node_state_api")
+        has_migrate = c.method("migrate_state") is not None
+
+        # 2. a class that owns its state shape must own its number
+        custom_state = c.method("get_state") or c.method("restore_state")
+        if custom_state is not None and "node_state_api" not in c.classvars:
+            r.emit(custom_state.lineno, 0,
+                   f"'{c.name}' overrides {custom_state.name}() but does not "
+                   f"declare node_state_api — the framework cannot derive the "
+                   f"shape of a hand-written state dict, so its author has to "
+                   f"own the number")
+
+        # 3. a bumped api needs somewhere for old files to go
+        if api_value is not None and api_value > 1 and not has_migrate:
+            r.emit(api_node.lineno, getattr(api_node, "col_offset", 0),
+                   f"'{c.name}.node_state_api' is {api_value} but the class "
+                   f"defines no migrate_state() — every older file degrades "
+                   f"instead of migrating")
+
+        # 4. …and a migration with nothing to migrate from is dead code
+        if has_migrate and (api_value is None or api_value == 1) \
+                and "node_state_api" in c.classvars:
+            r.emit(c.method("migrate_state").lineno, 0,
+                   f"'{c.name}.migrate_state' is never called: node_state_api "
+                   f"is 1, so no saved file can be at an older api")
+
+        # 5. a rename must not hijack a live class's saved graphs
+        supersedes = c.classvars.get("node_supersedes")
+        value = getattr(supersedes, "value", None)
+        if isinstance(value, (ast.Tuple, ast.List)):
+            known = getattr(getattr(fm, "project", None), "node_classes", set())
+            for el in value.elts:
+                name = str_const(el)
+                if name and name in known:
+                    r.emit(getattr(el, "lineno", c.lineno),
+                           getattr(el, "col_offset", 0),
+                           f"'{c.name}.node_supersedes' names '{name}', which "
+                           f"is a registered class — loading a graph would "
+                           f"hand that node's saved state to this one")
+
+
+@rule("WV521", "state shape changed without a node_state_api bump",
+      "§3.1 / hot-reload", E, E, W, heuristic=True)
+def wv521(fm, r):
+    manifest = state_signature.manifest_for(fm)
+    if not manifest:
+        return                      # nothing to compare against yet
+    for c in nodes(fm):
+        if c.is_abstract_base:
+            continue
+        recorded = manifest.get(c.name)
+        if not recorded:
+            continue                # new class — recorded on the next write
+        if recorded.get("signature") == state_signature.state_signature(c):
+            continue
+        if state_signature.effective_state_api(c) != recorded.get("state_api"):
+            continue                # shape changed AND the api was bumped: fine
+        r.emit(c.lineno, c.node.col_offset,
+               f"'{c.name}': the shape of its persisted state changed since "
+               f"the manifest was written, but node_state_api is still "
+               f"{recorded.get('state_api')} — every saved graph will restore "
+               f"the old shape into the new class. Bump node_state_api (and "
+               f"add migrate_state), or regenerate the manifest if the change "
+               f"does not affect what is persisted")
+
+
+@rule("WV522", "a class in the state manifest has vanished from its file",
+      "§3.1 / hot-reload", W, W, IN)
+def wv522(fm, r):
+    manifest = state_signature.manifest_for(fm)
+    if not manifest:
+        return
+    here = state_signature.rel_file(fm)
+    present = {c.name for c in fm.classes}
+    project = getattr(getattr(fm, "project", None), "class_infos", {})
+    for name, entry in manifest.items():
+        if entry.get("file") != here or name in present:
+            continue
+        if name in project:
+            continue                # moved to another module, not removed
+        r.emit(1, 0,
+               f"'{name}' is recorded in the state manifest as living here but "
+               f"no longer exists — every saved graph containing it now loads "
+               f"it as a missing-node placeholder. If it was replaced, add "
+               f"node_supersedes = (\'{name}\',) to the replacement; this is "
+               f"the only moment anyone will think of it")
 
 # ═══════════════════════════ WV6xx — widgets/mirror ═══════════════════════
 

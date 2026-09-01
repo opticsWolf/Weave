@@ -41,6 +41,7 @@ class NumpyArraySlicerNode(ThreadedNode):
     Dynamically scales slicing controls to match the incoming array's dimensions.
     Threaded execution per V6 §1.
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     result_changed = Signal(object)
     status_updated = Signal(str)

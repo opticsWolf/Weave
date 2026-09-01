@@ -313,6 +313,54 @@ python -m weave_lint widget path/to/widget.py
 - **Fix:** Mirror every `connect()` with a `disconnect()` in `cleanup()`
 - **Why:** A custom signal connected but never disconnected leaves a cross-thread callback that can fire into a half-destroyed node
 
+#### WV520 — Node version metadata is coherent
+- **Severity:** Error (strict), Warning (relaxed), Info (loose)
+- **Trigger:** `node_version` / `node_state_api` declared as a non-int or `< 1`;
+  a class overriding `get_state()` / `restore_state()` that does not declare
+  `node_state_api` on itself; `node_state_api > 1` with no `migrate_state()`;
+  a `migrate_state()` that can never be called; `node_supersedes` naming a
+  class that is still registered
+- **Fix:** Declare `node_state_api` on the class that owns a hand-written state
+  dict; add `migrate_state()` alongside a bump; drop the collision
+- **Why:** The loader compares integers, so a string version matches nothing.
+  Only the author of a custom `get_state()` knows its shape, so only they can
+  own the number — the framework cannot derive it. And a `node_supersedes`
+  entry naming a live class hands that node's saved graphs to a different one
+- **Note:** Deliberately *not* "every node must declare a version":
+  `BaseControlNode` defaults both to `1`, so a presence rule would fire on all
+  100 node classes on day one and then never say anything useful
+
+#### WV521 — State shape changed without a node_state_api bump
+- **Severity:** Error (strict/relaxed), Warning (loose) — **heuristic**
+- **Trigger:** A class's persisted-state signature differs from
+  `weave_lint/node_state_manifest.json` while `node_state_api` is unchanged
+- **Fix:** Bump `node_state_api` and add `migrate_state()`, or — if the change
+  does not affect what is persisted — regenerate the manifest with
+  `--write-state-manifest`
+- **Why:** Every saved graph will restore the old shape into the new class. An
+  unenforced version field is worse than none: it manufactures confidence
+- **Signature:** graph ports (`name`, `datatype`), persisted widget bindings
+  (`name`, `role`, `datatype`), and an `ast.dump` hash of `get_state()` /
+  `restore_state()` when overridden. `PortRole.DISPLAY` bindings are excluded
+  (computed, never persisted), and comments, docstrings and reformatting do
+  not change the hash
+- **Note:** The custom arm is conservative by design — no static analysis can
+  diff what a hand-written `get_state()` puts in the dict, so any real change
+  inside it counts as a shape change. Silence one with `# noqa: WV521`
+- **Requires:** the committed manifest. Without one the rule stays silent,
+  which is correct before anyone has written one
+
+#### WV522 — A class in the state manifest has vanished from its file
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** The manifest records a class as living in this file, and neither
+  this file nor any other analysed file defines it
+- **Fix:** If it was replaced, add `node_supersedes = ('OldName',)` to the
+  replacement; if it is genuinely retired, regenerate the manifest
+- **Why:** Every saved graph containing it now loads it as a missing-node
+  placeholder. That may be intended — but this is the only moment anyone will
+  think of `node_supersedes`
+- **Note:** A class that moved to another module does not trigger the rule
+
 #### WV511 — Never call set_state(NodeState.COMPUTING)
 - **Severity:** Error (all modes)
 - **Trigger:** Any method calls `set_state(NodeState.COMPUTING)`

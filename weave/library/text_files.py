@@ -40,6 +40,7 @@ log = get_logger("FileLoaderNodes")
 @register_node
 class TextFileLoaderNode(ThreadedNode):
     """Source node that loads text from a file (TXT, PY, CSV, MD, etc.)."""
+    node_state_api = 1   # owns a hand-written state dict
 
     text_loaded = Signal(str)
 
@@ -204,6 +205,7 @@ class TextFileLoaderNode(ThreadedNode):
 @register_node
 class TextFileSaveNode(ThreadedManualNode):
     """Destination node that saves text content only when the Save button is clicked."""
+    node_state_api = 1   # owns a hand-written state dict
 
     file_saved = Signal(Path)
 

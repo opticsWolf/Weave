@@ -31,6 +31,7 @@ class AdvancedPathNode(ActiveNode):
     node_tags:            ClassVar[Optional[List[str]]] = ["path", "join", "split", "resolve", "dynamic"]
     node_icon:            ClassVar[str]                 = "switch-2"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
+    node_state_api = 1   # owns a hand-written state dict
 
     def __init__(self, title: str = "Path Operations", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)

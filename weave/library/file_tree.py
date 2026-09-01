@@ -646,6 +646,7 @@ class FileSelectorNode(ThreadedNode):
     ]
     node_icon:            ClassVar[Optional[str]] = "folder-open"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
+    node_state_api = 1   # owns a hand-written state dict
 
     def __init__(self, title: str = "Select Files", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)

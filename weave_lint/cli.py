@@ -254,6 +254,13 @@ def build_arg_parser(domain: Domain) -> argparse.ArgumentParser:
                    help="suppress diagnostics recorded in this baseline file")
     p.add_argument("--write-baseline", metavar="FILE",
                    help="write current diagnostics to a baseline file and exit 0")
+    p.add_argument("--write-state-manifest", metavar="FILE", nargs="?",
+                   const="", default=None,
+                   help="record the persisted-state shape of every node class "
+                        "(default: weave_lint/node_state_manifest.json) and "
+                        "exit 0 — the second revision WV521 compares against; "
+                        "commit it, and regenerate it as part of the change "
+                        "that bumps node_state_api")
     p.add_argument("--fix", action="store_true",
                    help=f"apply auto-fixers ({fixer_codes}) in place, then lint")
     p.add_argument("--diff", action="store_true",
@@ -353,6 +360,31 @@ def main(domain: Domain, argv: Optional[list[str]] = None) -> int:
         print(f"\n{C.BOLD}=== {domain.display_name} ({mode_name}) ==={C.RESET}")
     diags, files, _models = run_linter(
         domain, args.paths, mode, select, ignore, overrides, exclude)
+
+    # ── state manifest (WV521/WV522) ─────────────────────────────────────
+    if getattr(args, "write_state_manifest", None) is not None \
+            and domain.key == "node":
+        from weave_lint.node import state_signature
+
+        target = args.write_state_manifest
+        if not target:
+            root = None
+            for path in args.paths:
+                root = state_signature.repo_root_for(path)
+                if root:
+                    break
+            if root is None:
+                print(f"{C.YELLOW}could not locate the repo root "
+                      f"(no weave_lint/ above the given paths){C.RESET}",
+                      file=sys.stderr)
+                return 2
+            target = str(root / state_signature.MANIFEST_RELPATH)
+
+        n = state_signature.write_manifest(_models, target)
+        state_signature.clear_cache()
+        print(f"{C.GREEN}wrote state manifest{C.RESET} {target} "
+              f"({n} class{'' if n == 1 else 'es'})")
+        return 0
 
     # ── baseline handling ────────────────────────────────────────────────
     if args.write_baseline:

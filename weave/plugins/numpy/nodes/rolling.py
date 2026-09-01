@@ -59,6 +59,7 @@ _ROLLING_OPS = [
 @register_node
 class NumpyMovingAverageNode(ThreadedNode):
     """Computes Simple and Exponential Moving Averages using sliding windows and SciPy IIR filters."""
+    node_state_api = 1   # owns a hand-written state dict
 
     result_changed = Signal(object)
     status_updated = Signal(str)

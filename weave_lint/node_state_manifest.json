@@ -1,0 +1,575 @@
+{
+  "version": 1,
+  "classes": {
+    "AdvancedPathNode": {
+      "suite": "weave.library.advanced_paths",
+      "file": "weave/library/advanced_paths.py",
+      "state_api": 1,
+      "signature": "sha256:e46be2b052adcbb48bc0d9a170788d1630320d9279a788329c608d1ba446ea14"
+    },
+    "AdvancedTextLoaderNode": {
+      "suite": "weave.library.advanced_text_files",
+      "file": "weave/library/advanced_text_files.py",
+      "state_api": 1,
+      "signature": "sha256:acda4b09b772673ad5f5dcf2809285ef4e602cb568d06ea89ddd3f79c31fca82"
+    },
+    "AdvancedTextSaverNode": {
+      "suite": "weave.library.advanced_text_files",
+      "file": "weave/library/advanced_text_files.py",
+      "state_api": 1,
+      "signature": "sha256:77045422a26e12fa42872077ef62c542b58d9abcb058289f75165b9041d66469"
+    },
+    "AgentInferenceSettingsNode": {
+      "suite": "weave.plugins.silk.nodes.inference_settings",
+      "file": "weave/plugins/silk/nodes/inference_settings.py",
+      "state_api": 1,
+      "signature": "sha256:a8e3c17b97cac84593cdd7969d1db4b4a0071c074c93ddc07a9165b62517e553"
+    },
+    "BoolInputNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:9241c19e626a984ed066daf4cb4b1d5eda43f8c6ea5b40c422f8bd313e29f806"
+    },
+    "ChatDisplayNode": {
+      "suite": "weave.plugins.silk.nodes.chat_display",
+      "file": "weave/plugins/silk/nodes/chat_display.py",
+      "state_api": 1,
+      "signature": "sha256:1c871f4c51d382783558bb05c0000cdf0a53970ffea251a1de867c7bde2b7967"
+    },
+    "CodeDiffNode": {
+      "suite": "weave.library.code.nodes.code",
+      "file": "weave/library/code/nodes/code.py",
+      "state_api": 1,
+      "signature": "sha256:54fc99bb0cce67d8a0cfabfbfd93ac129a9cf75ab05d13b80e194dc8fd924346"
+    },
+    "CodeDisplayNode": {
+      "suite": "weave.library.code.nodes.code",
+      "file": "weave/library/code/nodes/code.py",
+      "state_api": 1,
+      "signature": "sha256:3c02330c13fbd5ab993b249c483a1edf892bb18c164bf3d627af9439b9c2e43f"
+    },
+    "CodeEditInputNode": {
+      "suite": "weave.library.code.nodes.code",
+      "file": "weave/library/code/nodes/code.py",
+      "state_api": 1,
+      "signature": "sha256:7679243aa1bd1b85650ec4f57dcff0903dbefd22cae4fa681b14f16ebd5e0154"
+    },
+    "CodeInputNode": {
+      "suite": "weave.library.code.nodes.code",
+      "file": "weave/library/code/nodes/code.py",
+      "state_api": 1,
+      "signature": "sha256:123a186815671ca432bb1d97001bbff73602d922fd288f32cfb0ef1ffa875db8"
+    },
+    "CountdownTimerNode": {
+      "suite": "weave.library.countdown_timer",
+      "file": "weave/library/countdown_timer.py",
+      "state_api": 1,
+      "signature": "sha256:1795ab8755e3303ff0ba8c98e282b5567e83dabb8f86943acfb365115088e00f"
+    },
+    "FileKeywordSearchNode": {
+      "suite": "weave.library.file_keyword_search",
+      "file": "weave/library/file_keyword_search.py",
+      "state_api": 1,
+      "signature": "sha256:47cbc5006ea8ae811270b711294f569f1950b1589c18a4606c7b724a7594e14c"
+    },
+    "FileNameResolverNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:cd1e6a08e9d14008ccc67c3c546a03506fe5a3d561ab8beefbeef6cdbc265f5b"
+    },
+    "FilePathInputNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:ed51e691e3719732a8d765a32e74cc1ce07b50ca01ee272d0c9d8ea3edeea498"
+    },
+    "FilePermissionNode": {
+      "suite": "weave.library.file_permission.nodes.file_permission",
+      "file": "weave/library/file_permission/nodes/file_permission.py",
+      "state_api": 1,
+      "signature": "sha256:647c3473bebafeb3eda9fda636fd2b3fee06252ee8cce5abd128ea1cb59fe022"
+    },
+    "FileSelectorNode": {
+      "suite": "weave.library.file_tree",
+      "file": "weave/library/file_tree.py",
+      "state_api": 1,
+      "signature": "sha256:9fbf7317bbe7da9eeaaaa16a14cb3d4889acfac15a5e924cecf2c7d21738ca4c"
+    },
+    "FloatInputNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:be4e3d1da2b8f111ed76c64e161bacaad6f131d00a3c15f8d3f1fe36a02a1600"
+    },
+    "FloatRangeListNode": {
+      "suite": "weave.library.list_generators",
+      "file": "weave/library/list_generators.py",
+      "state_api": 1,
+      "signature": "sha256:08ad87f6cac27272aa1e4ba03a0faef54817eb48e48260103fbd068f630168b9"
+    },
+    "FloatToIntConverterNode": {
+      "suite": "weave.library.basic_converter",
+      "file": "weave/library/basic_converter.py",
+      "state_api": 1,
+      "signature": "sha256:e47888d312947e4c268e9a48f2b0ae30f6f8d9c2457d30193c438b2e5b888181"
+    },
+    "FolderListNode": {
+      "suite": "weave.library.folder_list",
+      "file": "weave/library/folder_list.py",
+      "state_api": 1,
+      "signature": "sha256:fa5dd78b2e47dc97b47c5c16d4fe412fb39782f43e4c8ea88bb1736577abc618"
+    },
+    "FolderPathInputNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:7f54f38998a5bd3eee658dd019eccc6f316e602f1bfc138aad980515073d0a78"
+    },
+    "GGUFLNode": {
+      "suite": "weave.plugins.silk.nodes.gguf_loader",
+      "file": "weave/plugins/silk/nodes/gguf_loader.py",
+      "state_api": 1,
+      "signature": "sha256:84117da681dd1ae136c858556d5413b5650e27325b1b17ebdcd686584606bec2"
+    },
+    "GenericDisplayNode": {
+      "suite": "weave.library.generic_display",
+      "file": "weave/library/generic_display.py",
+      "state_api": 1,
+      "signature": "sha256:f218d6cadf2aa94f6c254f76d3881dd3d86089b8e8ec96d9be23fe9a7db9b378"
+    },
+    "IntInputNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:7d120d37a1f692cd1af01e744411d71edcc53d27ea6699d6dbb721fc8fa3730c"
+    },
+    "IntRangeListNode": {
+      "suite": "weave.library.list_generators",
+      "file": "weave/library/list_generators.py",
+      "state_api": 1,
+      "signature": "sha256:2c45dc1cbd9a4a772bc2018876d461d01df61192fbfd68ffcb27a27ba0195606"
+    },
+    "ListToArrayNode": {
+      "suite": "weave.plugins.numpy.nodes.list_to_array",
+      "file": "weave/plugins/numpy/nodes/list_to_array.py",
+      "state_api": 1,
+      "signature": "sha256:e53b459148f24993d53aba5c10dcb5fff5336768001641f1e166b21d51d353ea"
+    },
+    "LongRunningTaskNode": {
+      "suite": "weave.library.long_task",
+      "file": "weave/library/long_task.py",
+      "state_api": 1,
+      "signature": "sha256:d4d03d91e55a08fc6a66d604b2ebbf3144e38029e2b26abe3f34aa29ab8ee353"
+    },
+    "MarkdownDisplayNode": {
+      "suite": "weave.library.markdown",
+      "file": "weave/library/markdown.py",
+      "state_api": 1,
+      "signature": "sha256:668470a758953019692cb5fbc20c91777c1903f52336e3de8741e92a6a8f40cb"
+    },
+    "MarkdownEditInputNode": {
+      "suite": "weave.library.markdown",
+      "file": "weave/library/markdown.py",
+      "state_api": 1,
+      "signature": "sha256:9e28306dd317a2b96453ab90f6eddd2c0523c619d70d67a90b52a88bcd285409"
+    },
+    "MarkdownInputNode": {
+      "suite": "weave.library.markdown",
+      "file": "weave/library/markdown.py",
+      "state_api": 1,
+      "signature": "sha256:e6d004bbff624029623aa73f191380478e908243f44d7dcff5b9b70a7b7f47f4"
+    },
+    "MathConstantNode": {
+      "suite": "weave.plugins.numpy.nodes.constant",
+      "file": "weave/plugins/numpy/nodes/constant.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiBoolOutputNode": {
+      "suite": "weave.library.multi_output",
+      "file": "weave/library/multi_output.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiFloatOutputNode": {
+      "suite": "weave.library.multi_output",
+      "file": "weave/library/multi_output.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiIntOutputNode": {
+      "suite": "weave.library.multi_output",
+      "file": "weave/library/multi_output.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiTextOutputNode": {
+      "suite": "weave.library.multi_output",
+      "file": "weave/library/multi_output.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiprocessingManualNode": {
+      "suite": "weave.node.multiprocess",
+      "file": "weave/node/multiprocess.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "MultiprocessingNode": {
+      "suite": "weave.node.multiprocess",
+      "file": "weave/node/multiprocess.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "NumpyANOVANode": {
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "file": "weave/plugins/numpy/nodes/hypothesis.py",
+      "state_api": 1,
+      "signature": "sha256:6ba79d08aea4f32c9fe0b1098d5af5f83d4852b1273cc553c3ccf9a8a61cf1a5"
+    },
+    "NumpyAdvancedStatisticsNode": {
+      "suite": "weave.plugins.numpy.nodes.statistics",
+      "file": "weave/plugins/numpy/nodes/statistics.py",
+      "state_api": 1,
+      "signature": "sha256:92881351faf6a360f2e18be36bc76ab2e6f1adfaaf0b6c3eed3b9419a3e8dd3b"
+    },
+    "NumpyArithmeticNode": {
+      "suite": "weave.plugins.numpy.nodes.arithmetic",
+      "file": "weave/plugins/numpy/nodes/arithmetic.py",
+      "state_api": 1,
+      "signature": "sha256:acc666c44a1528a35de4ad092916746c6a5bcc11472e21d60c84d0750b6c8224"
+    },
+    "NumpyArrayNode": {
+      "suite": "weave.plugins.numpy.nodes.array",
+      "file": "weave/plugins/numpy/nodes/array.py",
+      "state_api": 1,
+      "signature": "sha256:0c5a53e19da1ff6bfc72a3656e17b24a9896f3b903e2b70de83d6b474ea6c8b3"
+    },
+    "NumpyArrayOpsNode": {
+      "suite": "weave.plugins.numpy.nodes.array_ops",
+      "file": "weave/plugins/numpy/nodes/array_ops.py",
+      "state_api": 1,
+      "signature": "sha256:a72e6c90c514dc5943e4470f44d4bbbc3cd022df1d32415315f81c698eb0c3da"
+    },
+    "NumpyArraySlicerNode": {
+      "suite": "weave.plugins.numpy.nodes.slicer",
+      "file": "weave/plugins/numpy/nodes/slicer.py",
+      "state_api": 1,
+      "signature": "sha256:adcab4fce37943d427ec16a6e527619793946a6887095a32d0eab830ab233890"
+    },
+    "NumpyBasicStatisticsNode": {
+      "suite": "weave.plugins.numpy.nodes.statistics",
+      "file": "weave/plugins/numpy/nodes/statistics.py",
+      "state_api": 1,
+      "signature": "sha256:0a79feb807e26437f534d5d692c934adfccc6dc19496f5a3901ad5a6466bb474"
+    },
+    "NumpyComplexCombinerNode": {
+      "suite": "weave.plugins.numpy.nodes.complex_combiner",
+      "file": "weave/plugins/numpy/nodes/complex_combiner.py",
+      "state_api": 1,
+      "signature": "sha256:502da313fb14bf5be3f518dea89e6078053cdadb488e5b974e2248019c6f636b"
+    },
+    "NumpyCorrelationNode": {
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "file": "weave/plugins/numpy/nodes/correlation.py",
+      "state_api": 1,
+      "signature": "sha256:61afcf18ffd9c26546f4573c4648103be7bd2fa63a28d21e9008880f8d90d667"
+    },
+    "NumpyCovarianceNode": {
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "file": "weave/plugins/numpy/nodes/correlation.py",
+      "state_api": 1,
+      "signature": "sha256:b01b41ced604ac98047b93b4ef616ea6ada314c33172f34ac41e97038d1e4ef2"
+    },
+    "NumpyCrossCorrelationNode": {
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "file": "weave/plugins/numpy/nodes/correlation.py",
+      "state_api": 1,
+      "signature": "sha256:b6e8c1e650c61b13a55e5633905af30d5ea749b6a124f68c29a915bd9a7a015d"
+    },
+    "NumpyHistogramNode": {
+      "suite": "weave.plugins.numpy.nodes.histogram",
+      "file": "weave/plugins/numpy/nodes/histogram.py",
+      "state_api": 1,
+      "signature": "sha256:f56fef6ee2ae680d4fdef679b1d6a14a13aab24463db15f53414e3bf92c17d53"
+    },
+    "NumpyIQRFilterNode": {
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "file": "weave/plugins/numpy/nodes/outlier.py",
+      "state_api": 1,
+      "signature": "sha256:1c607440349be2cf33921f18aecef78b7e0930eb0fa5390c9f92ea6d8550120a"
+    },
+    "NumpyLinalgNode": {
+      "suite": "weave.plugins.numpy.nodes.linalg",
+      "file": "weave/plugins/numpy/nodes/linalg.py",
+      "state_api": 1,
+      "signature": "sha256:9ace1f6c7f9b18854160396348eb20e09d1ffdd0be91caf88f8b68c52ed08ba0"
+    },
+    "NumpyLogicNode": {
+      "suite": "weave.plugins.numpy.nodes.logic",
+      "file": "weave/plugins/numpy/nodes/logic.py",
+      "state_api": 1,
+      "signature": "sha256:26b0c28879e48126907bd09af0215dbbbea75c55ab8ff6375d11bacbb8926327"
+    },
+    "NumpyMovingAverageNode": {
+      "suite": "weave.plugins.numpy.nodes.rolling",
+      "file": "weave/plugins/numpy/nodes/rolling.py",
+      "state_api": 1,
+      "signature": "sha256:22b4408459b39ee17f4fff9845cdc39278f493a606b70ae56a642b9249452766"
+    },
+    "NumpyNaNHandlerNode": {
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "file": "weave/plugins/numpy/nodes/outlier.py",
+      "state_api": 1,
+      "signature": "sha256:10b229968d382eaed835d2c5e697d25b3caca793d40e6ffd302989fd0e9947df"
+    },
+    "NumpyNormalityTestNode": {
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "file": "weave/plugins/numpy/nodes/hypothesis.py",
+      "state_api": 1,
+      "signature": "sha256:86ed2826dce764ff870130b51f6efb819aecd8c4db2bcf6eb540bebbdb73b78e"
+    },
+    "NumpyRange1DNode": {
+      "suite": "weave.plugins.numpy.nodes.range",
+      "file": "weave/plugins/numpy/nodes/range.py",
+      "state_api": 1,
+      "signature": "sha256:efa95e5d6c0c4fc44797040e1cc1db24a61e8a5badb5356d9908dd1f379249a3"
+    },
+    "NumpyRange2DNode": {
+      "suite": "weave.plugins.numpy.nodes.range",
+      "file": "weave/plugins/numpy/nodes/range.py",
+      "state_api": 1,
+      "signature": "sha256:72638829571f0370bdc7822ef33c2650d028d7c41cf709d05c4daee8d2530f3e"
+    },
+    "NumpyRangeNDNode": {
+      "suite": "weave.plugins.numpy.nodes.range_nd",
+      "file": "weave/plugins/numpy/nodes/range_nd.py",
+      "state_api": 1,
+      "signature": "sha256:96e96fa38b5acf0765f887376e9b599687622ea4a4371f4771aa9b2d5316447f"
+    },
+    "NumpyReductionNode": {
+      "suite": "weave.plugins.numpy.nodes.reduction",
+      "file": "weave/plugins/numpy/nodes/reduction.py",
+      "state_api": 1,
+      "signature": "sha256:a72e6c90c514dc5943e4470f44d4bbbc3cd022df1d32415315f81c698eb0c3da"
+    },
+    "NumpyRollingAggregationNode": {
+      "suite": "weave.plugins.numpy.nodes.rolling",
+      "file": "weave/plugins/numpy/nodes/rolling.py",
+      "state_api": 1,
+      "signature": "sha256:b17e1931ecd82f5f61c1b20b81695fe64e74c766ee909a788821205a3feec8d6"
+    },
+    "NumpySignalGenerator2DNode": {
+      "suite": "weave.plugins.numpy.nodes.signal_generator",
+      "file": "weave/plugins/numpy/nodes/signal_generator.py",
+      "state_api": 1,
+      "signature": "sha256:b1d63fb7f169829e9f38d45baa8ee5613e98ed7572e48d93e789088c1dd88507"
+    },
+    "NumpySignalGeneratorNode": {
+      "suite": "weave.plugins.numpy.nodes.signal_generator",
+      "file": "weave/plugins/numpy/nodes/signal_generator.py",
+      "state_api": 1,
+      "signature": "sha256:0703eac90f3cd73c0ab15ec949c5b63851488be765a9ab5fa4a1fe2717b1cb42"
+    },
+    "NumpyTTestNode": {
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "file": "weave/plugins/numpy/nodes/hypothesis.py",
+      "state_api": 1,
+      "signature": "sha256:7928f799abc8fd8888136f211e93c11048f2b1fd5bf07b2726aeab96d153c24a"
+    },
+    "NumpyTableViewNode": {
+      "suite": "weave.plugins.numpy.nodes.tableview",
+      "file": "weave/plugins/numpy/nodes/tableview.py",
+      "state_api": 1,
+      "signature": "sha256:64f0e5199c3e79ce31f3b53b3fd12702008be9520228d5f380c600e9fcdbebdb"
+    },
+    "NumpyUnaryMathNode": {
+      "suite": "weave.plugins.numpy.nodes.unary_math",
+      "file": "weave/plugins/numpy/nodes/unary_math.py",
+      "state_api": 1,
+      "signature": "sha256:a72e6c90c514dc5943e4470f44d4bbbc3cd022df1d32415315f81c698eb0c3da"
+    },
+    "NumpyUniqueNode": {
+      "suite": "weave.plugins.numpy.nodes.histogram",
+      "file": "weave/plugins/numpy/nodes/histogram.py",
+      "state_api": 1,
+      "signature": "sha256:c3799209122caa88cb24f01c8ca79e72545df171a150deae5b1626651d9ce6d7"
+    },
+    "NumpyZScoreFilterNode": {
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "file": "weave/plugins/numpy/nodes/outlier.py",
+      "state_api": 1,
+      "signature": "sha256:2a86149a13c398bce431f5404742150cfd7f5e677ac919ed5b1989c828104aca"
+    },
+    "PanelReportNode": {
+      "suite": "weave.library.example_simple_panel",
+      "file": "weave/library/example_simple_panel.py",
+      "state_api": 1,
+      "signature": "sha256:b31e98b5de42d53774a901e832d9de1bca891b80757ca100e8f2971fa005236b"
+    },
+    "PathJoinNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:b9a0eeae06dd528eb57e4ea0c08e2edd4db77b4b9b06109601b30524da04f54f"
+    },
+    "PathResolverNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:37215973be178132faffeaf8128c38130fbfb7ddd859f52820becc3fa8eedb60"
+    },
+    "PathSplitNode": {
+      "suite": "weave.library.paths",
+      "file": "weave/library/paths.py",
+      "state_api": 1,
+      "signature": "sha256:273858393bcc48fc39508dea9713c058335e5a97c0362010609ceb2e52f39478"
+    },
+    "PoolMonitorNode": {
+      "suite": "weave.plugins.silk.nodes.pool_monitor",
+      "file": "weave/plugins/silk/nodes/pool_monitor.py",
+      "state_api": 1,
+      "signature": "sha256:77ba2e227ee7a26ead554af012d9235fb26922887cb537f4874be4201fee846e"
+    },
+    "PyQtPlotNode": {
+      "suite": "weave.library.pyqt_theme_plot",
+      "file": "weave/library/pyqt_theme_plot.py",
+      "state_api": 1,
+      "signature": "sha256:b8b9af7ddc16b439b14dd498fd61e777eaeb1098fc4befeceab9fc52d657d845"
+    },
+    "PythonArithmeticNode": {
+      "suite": "weave.library.python_math",
+      "file": "weave/library/python_math.py",
+      "state_api": 1,
+      "signature": "sha256:4e9f0af043039018cb0ccf2e8daa7caf57c9407f67cef91a450c9767bbd7e6e0"
+    },
+    "PythonUnaryMathNode": {
+      "suite": "weave.library.python_math",
+      "file": "weave/library/python_math.py",
+      "state_api": 1,
+      "signature": "sha256:4426347a2e8d0b44351fa55084b63bc2794926e9a75a55a211666239035f4283"
+    },
+    "ScientificConstantNode": {
+      "suite": "weave.plugins.numpy.nodes.constant",
+      "file": "weave/plugins/numpy/nodes/constant.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "SilkAgentNode": {
+      "suite": "weave.plugins.silk.nodes.agent",
+      "file": "weave/plugins/silk/nodes/agent.py",
+      "state_api": 1,
+      "signature": "sha256:2e97f67ec3e9ccd38e4aaebc1435be0e5f9b2acd1b1572a3ef94a2668547eddc"
+    },
+    "SilkAgentSpecNode": {
+      "suite": "weave.plugins.silk.nodes.agent_spec",
+      "file": "weave/plugins/silk/nodes/agent_spec.py",
+      "state_api": 1,
+      "signature": "sha256:b513ec0ff5376f3bfdacfaa8bb71fd17d9d308ea5b63a5f6b0f78586ad9fb052"
+    },
+    "SilkHookMonitorNode": {
+      "suite": "weave.plugins.silk.nodes.hook_monitor",
+      "file": "weave/plugins/silk/nodes/hook_monitor.py",
+      "state_api": 1,
+      "signature": "sha256:a9cc65fbcccc6ab7357787ed735dfb428d79e821341f097fe9791ce5f4d39e0d"
+    },
+    "SilkOrchestratorNode": {
+      "suite": "weave.plugins.silk.nodes.orchestrator",
+      "file": "weave/plugins/silk/nodes/orchestrator.py",
+      "state_api": 1,
+      "signature": "sha256:8dfa32efd0c3164f8b2fd56695dfa594fcc6453b4437fe37c4796cd3ded5e669"
+    },
+    "SilkPlanViewerNode": {
+      "suite": "weave.plugins.silk.nodes.plan_viewer",
+      "file": "weave/plugins/silk/nodes/plan_viewer.py",
+      "state_api": 1,
+      "signature": "sha256:7f2ea562184f9939cd65500bf7b616a6fdc3c2d6ca30743a3220cf85ba02fade"
+    },
+    "SilkRoleNode": {
+      "suite": "weave.plugins.silk.nodes.role",
+      "file": "weave/plugins/silk/nodes/role.py",
+      "state_api": 1,
+      "signature": "sha256:959071f133a284b1fdc15f26822246d63d6e26bb9de75c3950a1dfddcf289a01"
+    },
+    "SilkSignOffNode": {
+      "suite": "weave.plugins.silk.nodes.signoff_node",
+      "file": "weave/plugins/silk/nodes/signoff_node.py",
+      "state_api": 1,
+      "signature": "sha256:6c8f3d4f520f39fa3b2a0f2b6fe0f6e54b211fd1eb8817a24b0510006f5ff678"
+    },
+    "SilkToolBoxNode": {
+      "suite": "weave.plugins.silk.nodes.toolbox",
+      "file": "weave/plugins/silk/nodes/toolbox.py",
+      "state_api": 1,
+      "signature": "sha256:42b5d2bcdf6d43032474442e1036f49d38e10f8e7c733b9027b182ff79976b89"
+    },
+    "SilkToolSetNode": {
+      "suite": "weave.plugins.silk.nodes.toolset",
+      "file": "weave/plugins/silk/nodes/toolset.py",
+      "state_api": 1,
+      "signature": "sha256:f529f983d9afb2cda276ce3457d3e60248dfe1177f4ddf97d43d4180e00b5bc5"
+    },
+    "StatusBadgeNode": {
+      "suite": "weave.library.example_status_badge",
+      "file": "weave/library/example_status_badge.py",
+      "state_api": 1,
+      "signature": "sha256:d0dcccd9f0bf0226fa33281f828d7bb05a92a0669a96511bbb84a6cc757228c2"
+    },
+    "StringInputNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:2058974c19a45d478465169ffd860f4650841700d36c60212cb5f112ef0ee569"
+    },
+    "SyncButtonGalleryNode": {
+      "suite": "weave.library.sync_button_test",
+      "file": "weave/library/sync_button_test.py",
+      "state_api": 1,
+      "signature": "sha256:ebba6ed4c8aa68bf0f41db64e6e11dc5cc19ad4606ec9bd1ff9cf17941749c89"
+    },
+    "SyncToolButtonGalleryNode": {
+      "suite": "weave.library.sync_tool_button.nodes.sync_tool_button_test",
+      "file": "weave/library/sync_tool_button/nodes/sync_tool_button_test.py",
+      "state_api": 1,
+      "signature": "sha256:ebba6ed4c8aa68bf0f41db64e6e11dc5cc19ad4606ec9bd1ff9cf17941749c89"
+    },
+    "TextBoxInputNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:2058974c19a45d478465169ffd860f4650841700d36c60212cb5f112ef0ee569"
+    },
+    "TextFileLoaderNode": {
+      "suite": "weave.library.text_files",
+      "file": "weave/library/text_files.py",
+      "state_api": 1,
+      "signature": "sha256:1527464ef796e089dc444090853065bcdfa3eba277c89788d1ebb471d31e6b30"
+    },
+    "TextFileSaveNode": {
+      "suite": "weave.library.text_files",
+      "file": "weave/library/text_files.py",
+      "state_api": 1,
+      "signature": "sha256:db0e0c73f2fce5bd34dcca76900f5eb7b218d196e9a018a8f9beb0de0148caac"
+    },
+    "TextListNode": {
+      "suite": "weave.library.basic",
+      "file": "weave/library/basic.py",
+      "state_api": 1,
+      "signature": "sha256:f930406ba57501328c22d7174ba01b6f567162342cc3975b0000e728c9309dd1"
+    },
+    "ToolchainNode": {
+      "suite": "weave.plugins.silk.nodes.toolchain",
+      "file": "weave/plugins/silk/nodes/toolchain.py",
+      "state_api": 1,
+      "signature": "sha256:c84f1ee033f755447eed4b12376f2a3ed67403c6b7f6709bc7c9d5b5f0dcaeee"
+    },
+    "TypeAdapterNode": {
+      "suite": "weave.library.type_adapter",
+      "file": "weave/library/type_adapter.py",
+      "state_api": 1,
+      "signature": "sha256:a76d869b94dad9ab2ad4be43476a72c86f82e4c06c21d576d9665e08d2795e51"
+    }
+  }
+}

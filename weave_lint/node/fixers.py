@@ -125,6 +125,27 @@ FIXERS: dict[str, Callable[[str], tuple[str, int]]] = {
 # Short rationale per rule: the failure mode it prevents and the fix pattern.
 # Rules absent here fall back to their catalog row + emit-message wording.
 RULE_DOCS: dict[str, str] = {
+    "WV520": "node_version and node_state_api are compared as integers by "
+             "the loader, so a string or an expression matches nothing. A "
+             "class that overrides get_state()/restore_state() owns a state "
+             "shape the framework cannot derive, so it must declare "
+             "node_state_api itself. A bumped api needs migrate_state() for "
+             "older files to travel through, and node_supersedes must not "
+             "name a class that is still registered — that would hand its "
+             "saved graphs to a different node.",
+    "WV521": "The rule that actually protects users: the persisted-state "
+             "shape changed but the compatibility number did not, so every "
+             "saved graph restores the old shape into the new class. Compares "
+             "against weave_lint/node_state_manifest.json — commit it, and "
+             "regenerate it with --write-state-manifest as part of the change "
+             "that bumps a version. Heuristic on the ~1/5 of nodes with a "
+             "custom get_state(): any real edit there counts as a shape "
+             "change, because no static analysis can diff what it stores.",
+    "WV522": "A class recorded in the manifest no longer exists, so every "
+             "saved graph containing it loads a missing-node placeholder. If "
+             "it was replaced, node_supersedes on the replacement turns the "
+             "disappearance into a rename — and this is the only moment "
+             "anyone will think of it.",
     "WV101": "Only @register_node classes are discoverable by the node graph. "
              "An undecorated concrete node silently never appears in the "
              "palette. Fix: decorate the class. (Abstract base classes that "

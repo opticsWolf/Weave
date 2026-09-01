@@ -40,6 +40,7 @@ log = get_logger("PathInputNodes")
 @register_node
 class FilePathInputNode(ThreadedNode):
     """Source node emitting a file path via :class:`PathPickerWidget`."""
+    node_state_api = 1   # owns a hand-written state dict
 
     path_changed = Signal(Path)
 
@@ -127,6 +128,7 @@ class FilePathInputNode(ThreadedNode):
 @register_node
 class FolderPathInputNode(ThreadedNode):
     """Source node emitting a directory path via :class:`PathPickerWidget`."""
+    node_state_api = 1   # owns a hand-written state dict
 
     path_changed = Signal(Path)
 

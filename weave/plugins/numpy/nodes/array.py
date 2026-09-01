@@ -61,6 +61,7 @@ _DTYPE_OPTIONS: Tuple[Tuple[str, str], ...] = (
 @register_node
 class NumpyArrayNode(ThreadedNode):
     """Threaded multidimensional NumPy array generator with dynamic per-dimension controls."""
+    node_state_api = 1   # owns a hand-written state dict
 
     MAX_DIMS: ClassVar[int] = 8
     _DEFAULT_DIM_SIZE: ClassVar[int] = 3

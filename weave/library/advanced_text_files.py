@@ -31,6 +31,7 @@ class AdvancedTextLoaderNode(ThreadedNode):
     Advanced source node that loads text from a file.
     Can be driven manually, by an upstream filepath, or re-triggered dynamically.
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     text_loaded = Signal(str)
 
@@ -238,6 +239,7 @@ class AdvancedTextSaverNode(ThreadedManualNode):
     Inherits from ThreadedManualNode to cleanly hijack the evaluation loop,
     allowing robust debouncing and manual triggers using native Weave APIs.
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     file_saved = Signal(Path)
 

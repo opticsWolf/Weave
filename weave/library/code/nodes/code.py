@@ -184,6 +184,7 @@ class CodeInputNode(ThreadedNode):
     Debouncing is declared on the binding (``debounced(100)``) — the
     framework handles typing-storm coalescing.  No local QTimer.
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     edit_changed = Signal(str)
 
@@ -343,6 +344,7 @@ class CodeInputNode(ThreadedNode):
 @register_node
 class CodeEditInputNode(ThreadedNode):
     """Editable code that lets upstream overwrite local content."""
+    node_state_api = 1   # owns a hand-written state dict
 
     edit_changed = Signal(str)
 
@@ -545,6 +547,7 @@ class CodeDiffNode(ThreadedNode):
       ``tofile``         — labels written into the diff header
     * ``context_lines``  — number of context lines (``n=`` in difflib)
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     diff_updated = Signal(str)
 

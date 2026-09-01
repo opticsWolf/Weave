@@ -66,6 +66,7 @@ _RESULT_MODES: Tuple[Tuple[str, str], ...] = (
 @register_node
 class NumpyRangeNDNode(ThreadedNode):
     """Generalized N-dimensional range array generator with dynamic UI."""
+    node_state_api = 1   # owns a hand-written state dict
 
     MAX_DIMS: ClassVar[int] = 8
     _DEFAULT_SIZE: ClassVar[int] = 10

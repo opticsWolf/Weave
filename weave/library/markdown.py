@@ -142,6 +142,7 @@ class MarkdownInputNode(ThreadedNode):
     Debouncing is declared on the binding (``debounced(300)``) — the
     framework handles typing-storm coalescing.  No local QTimer.
     """
+    node_state_api = 1   # owns a hand-written state dict
 
     edit_changed = Signal(str)
 
@@ -273,6 +274,7 @@ class MarkdownInputNode(ThreadedNode):
 @register_node
 class MarkdownEditInputNode(ThreadedNode):
     """Editable Markdown that lets upstream overwrite local content."""
+    node_state_api = 1   # owns a hand-written state dict
 
     edit_changed = Signal(str)
 
