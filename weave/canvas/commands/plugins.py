@@ -8,8 +8,8 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 PluginCommandsMixin
 -------------------
-Opening the Plugin Manager, and loading a suite by name
-(``docs/HOT_RELOAD_PLAN.md`` §3.6, Phase 2).
+Opening the Plugin Manager, and loading or reloading a suite by name
+(``docs/HOT_RELOAD_PLAN.md`` §3.6, Phases 2 and 3).
 
 ``cmd_load_suite`` is the headless-friendly half — it takes a name and
 returns a ``SuiteReport`` — so a caller that already knows which suite it
@@ -59,6 +59,24 @@ class PluginCommandsMixin(CommandsBase):
         from weave.canvas.plugin_manager import load_suite_into_session
 
         report = load_suite_into_session(name, self._canvas)
+        for line in report.summary_lines():
+            log.info(line)
+        return report
+
+    def cmd_reload_suite(self, name: str) -> Any:
+        """Reload the node suite *name*, bringing the canvas with it.
+
+        Every live node of the suite is swapped onto the new class with
+        its position, widget values and connections kept, as one undo
+        step.  A failed import changes nothing — the session keeps
+        running the code it was running (§3.5).
+
+        Returns the ``SuiteReport``.
+        """
+        from weave.canvas.hot_reload import reload_suite_into_session
+
+        report = reload_suite_into_session(name, self._canvas,
+                                           undo_manager=self._undo_manager)
         for line in report.summary_lines():
             log.info(line)
         return report

@@ -108,6 +108,14 @@ class PluginManagerDialog(QDialog):
         self._load_button.clicked.connect(self._load_selected)
         buttons.addWidget(self._load_button)
 
+        self._reload_button = QPushButton("Reload", self)
+        self._reload_button.setToolTip(
+            "Re-import the suite and swap every node on the canvas onto the "
+            "new code, keeping position, values and connections.  One Ctrl+Z "
+            "puts the session back.")
+        self._reload_button.clicked.connect(self._reload_selected)
+        buttons.addWidget(self._reload_button)
+
         refresh = QPushButton("Refresh", self)
         refresh.clicked.connect(self.refresh)
         buttons.addWidget(refresh)
@@ -134,8 +142,8 @@ class PluginManagerDialog(QDialog):
             item.setData(0, Qt.ItemDataRole.UserRole, info)
             if info.loaded:
                 item.setDisabled(False)
-                item.setToolTip(2, "Already imported this session; "
-                                   "reloading arrives in Phase 3.")
+                item.setToolTip(2, "Imported this session — Reload picks "
+                                   "up edits without a restart.")
             self._tree.addTopLevelItem(item)
 
         self._hint.setText(
@@ -153,6 +161,7 @@ class PluginManagerDialog(QDialog):
     def _sync_buttons(self) -> None:
         info = self._selected()
         self._load_button.setEnabled(bool(info) and not info.loaded)
+        self._reload_button.setEnabled(bool(info) and info.loaded)
 
     # ── the verb ──────────────────────────────────────────────────────────
 
@@ -165,11 +174,53 @@ class PluginManagerDialog(QDialog):
         self.refresh()
         self._report(report)
 
+    def _reload_selected(self) -> None:
+        info = self._selected()
+        if info is None or not info.loaded:
+            return
+
+        from weave.canvas.hot_reload import reload_suite_into_session
+
+        report = reload_suite_into_session(
+            info.name, self._canvas, self._registry,
+            undo_manager=self._undo_manager())
+        self.refresh()
+        self._report(report)
+
+    def _undo_manager(self):
+        """The canvas's undo manager, if this dialog has a canvas.
+
+        Without one the reload still happens; it is simply not undoable,
+        which is the honest behaviour for a scripted or headless caller.
+        """
+        for attr in ("undo_manager", "_undo_manager"):
+            manager = getattr(self._canvas, attr, None)
+            if manager is not None:
+                return manager
+        return None
+
     def _report(self, report: SuiteReport) -> None:
         """Say what happened, once, whether or not it worked."""
         box = QMessageBox(self)
         detail = "\n".join(report.summary_lines())
-        if report.ok:
+        if report.ok and report.is_reload:
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setWindowTitle("Plugin reloaded")
+            headline = (f"'{report.name}': {len(report.replaced)} node type"
+                        f"{'' if len(report.replaced) == 1 else 's'} replaced, "
+                        f"{len(report.added)} new, {len(report.removed)} gone.")
+            if report.swapped:
+                headline += (f'\n\n{report.swapped} node'
+                             f"{'' if report.swapped == 1 else 's'} on the "
+                             f"canvas now run the new code, with position, "
+                             f"values and connections kept.  Ctrl+Z undoes it.")
+            if report.dropped_connections:
+                count = len(report.dropped_connections)
+                headline += (f'\n\n{count} connection'
+                             f"{'' if count == 1 else 's'} could not be "
+                             f"reattached — see the details.")
+            box.setText(headline)
+        elif report.ok:
             box.setIcon(QMessageBox.Icon.Information)
             box.setWindowTitle("Plugin loaded")
             headline = (f"'{report.name}' added {len(report.classes)} node "
@@ -182,6 +233,14 @@ class PluginManagerDialog(QDialog):
                              f"on the canvas came back with their data and "
                              f"connections intact.")
             box.setText(headline)
+        elif report.is_reload:
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Plugin could not be reloaded")
+            box.setText(
+                f"'{report.name}' was not reloaded: "
+                f'{report.note or "the import failed"}.\n\nThe '
+                f"session is still running the code it was running."
+            )
         else:
             box.setIcon(QMessageBox.Icon.Warning)
             box.setWindowTitle("Plugin could not be loaded")

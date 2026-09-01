@@ -623,7 +623,7 @@ version control and are not a backup of the user's file.
 
 ## 4. Phases
 
-> **Status.** Phases 0, 1 and 2 have shipped.  Phase 0:
+> **Status.** Phases 0 to 3 have shipped.  Phase 0:
 > `weave/registry/core.py` (`unregister`/`replace`, `generation`,
 > listeners, the maintained supersedes index).  Phase 1:
 > `weave/engine/migration.py`, `weave/node/ghost.py`, the serializer's
@@ -631,7 +631,11 @@ version control and are not a backup of the user's file.
 > WV520-WV522 with `weave_lint/node_state_manifest.json`.  Phase 2:
 > `weave/engine/suite_loader.py` (discovery, dry run, commit),
 > `weave/canvas/rehydrate.py`, `weave/canvas/plugin_manager.py` and
-> `cmd_manage_plugins` / `cmd_load_suite`.
+> `cmd_manage_plugins` / `cmd_load_suite`.  Phase 3:
+> `suite_loader.reload_suite` (module stash-and-restore, mirror-contract
+> cleanup), `weave/canvas/hot_reload.py` (quiesce, the swap, port
+> reconciliation, the one undo step) and the Plugin Manager's Reload
+> button / `cmd_reload_suite`.
 
 
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree

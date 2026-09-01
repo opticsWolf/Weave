@@ -166,9 +166,33 @@ class SuiteReport:
     failures: Dict[str, str] = field(default_factory=dict)
     note: str = ""
     rehydrated: Tuple[str, ...] = ()
+    #: Reload only.  Names of classes that already existed and were
+    #: replaced, that are new since the previous load, and that the
+    #: suite no longer declares.
+    replaced: Tuple[str, ...] = ()
+    added: Tuple[str, ...] = ()
+    removed: Tuple[str, ...] = ()
+    #: Reload only: live instances swapped onto the new classes, and the
+    #: connections that the new port sets could not accept, by name.
+    swapped: int = 0
+    dropped_connections: Tuple[str, ...] = ()
+    _reload: bool = False
 
     def summary_lines(self) -> List[str]:
         lines: List[str] = []
+        if self.ok and self.committed and self.is_reload:
+            lines.append(f"Reloaded '{self.name}': "
+                         f"{len(self.replaced)} replaced, "
+                         f"{len(self.added)} new, "
+                         f"{len(self.removed)} gone")
+            if self.swapped:
+                lines.append(f"  swapped {self.swapped} live node"
+                             f"{'' if self.swapped == 1 else 's'}")
+            for dropped in self.dropped_connections:
+                lines.append(f"  dropped connection: {dropped}")
+            for module, error in sorted(self.failures.items()):
+                lines.append(f"  {module}: {error}")
+            return lines
         if self.ok and self.committed:
             lines.append(f"Loaded '{self.name}': "
                          f"{len(self.classes)} node type"
@@ -176,7 +200,8 @@ class SuiteReport:
         elif self.ok:
             lines.append(f"'{self.name}': {self.note or 'nothing to do'}")
         else:
-            lines.append(f"Could not load '{self.name}': "
+            verb = "reload" if self.is_reload else "load"
+            lines.append(f"Could not {verb} '{self.name}': "
                          f"{self.note or 'import failed'}")
         for module, error in sorted(self.failures.items()):
             lines.append(f"  {module}: {error}")
@@ -185,6 +210,16 @@ class SuiteReport:
                          f"{'' if len(self.rehydrated) == 1 else 's'}: "
                          + ", ".join(sorted(set(self.rehydrated))))
         return lines
+
+    @property
+    def is_reload(self) -> bool:
+        """Whether this report came from :func:`reload_suite`.
+
+        A reload that changed nothing still has something to say, so the
+        flag is carried explicitly rather than inferred from empty
+        tuples.
+        """
+        return self._reload
 
 
 # ---------------------------------------------------------------------------
@@ -301,6 +336,69 @@ def _release(probe: Optional[object]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Reload mechanics
+# ---------------------------------------------------------------------------
+
+def _suite_module_names(module_prefix: str) -> List[str]:
+    """Every entry of ``sys.modules`` belonging to *module_prefix*."""
+    return [name for name in sys.modules
+            if name == module_prefix or name.startswith(module_prefix + ".")]
+
+
+def _dry_run(info: SuiteInfo) -> Tuple[NodeRegistry, Dict[str, str]]:
+    """Import the suite into a throwaway registry.
+
+    The gate both verbs share: classes reach the session only after
+    every module of the suite imported and every declared class
+    constructed once.
+    """
+    scratch = NodeRegistry()
+    failures: Dict[str, str] = {}
+    importlib.invalidate_caches()
+    try:
+        with using_registry(scratch):
+            _import_suite_package(info)
+            failures = {module: repr(exc)
+                        for module, exc in import_node_tree(info.module).items()}
+            if not failures:
+                failures = _construct_once(scratch)
+    except BaseException as exc:  # noqa: BLE001 — plugin isolation boundary
+        failures = {info.module: repr(exc)}
+    return scratch, failures
+
+
+def _forget_mirror_contracts(module_prefix: str) -> None:
+    """Drop custom mirror contracts registered by the outgoing suite.
+
+    Contracts are keyed by widget *type*.  A reloaded widget class is a
+    new object, so the old entry can never match again — it would only
+    keep the dead class, and its module, alive.  The `__mirror__` class
+    attribute needs none of this: it travels with the class.
+    """
+    try:
+        from weave.panel.mirror_contracts import (_CUSTOM_CONTRACTS,
+                                                  unregister_mirror_contract)
+    except Exception:  # noqa: BLE001 — headless, or no panel layer
+        return
+    stale = [widget_type for widget_type in list(_CUSTOM_CONTRACTS)
+             if belongs_to_suite(getattr(widget_type, "__module__", ""), module_prefix)]
+    for widget_type in stale:
+        unregister_mirror_contract(widget_type)
+    if stale:
+        log.debug("Dropped %d stale mirror contract(s) from '%s'",
+                  len(stale), module_prefix)
+
+
+def belongs_to_suite(module_name: str, prefix: str) -> bool:
+    """Whether *module_name* is the suite package *prefix* or inside it.
+
+    A plain ``startswith`` would claim ``weave.plugins.silkscreen`` for
+    ``weave.plugins.silk``.
+    """
+    return module_name == prefix or module_name.startswith(prefix + ".")
+
+
+# ---------------------------------------------------------------------------
 # The verb
 # ---------------------------------------------------------------------------
 
@@ -320,22 +418,10 @@ def load_suite(name: str,
         # more honest than reporting a load that did not happen.  Phase 3
         # is what makes a second load mean something.
         return SuiteReport(name=name, ok=True, committed=False,
-                           note="already loaded — reload arrives in Phase 3")
+                           note="already loaded — use Reload to pick up edits")
 
-    scratch = NodeRegistry()
     before = frozenset(sys.modules)
-    failures: Dict[str, str] = {}
-
-    importlib.invalidate_caches()
-    try:
-        with using_registry(scratch):
-            _import_suite_package(info)
-            failures = {module: repr(exc)
-                        for module, exc in import_node_tree(info.module).items()}
-            if not failures:
-                failures = _construct_once(scratch)
-    except BaseException as exc:  # noqa: BLE001 — plugin isolation boundary
-        failures = {info.module: repr(exc)}
+    scratch, failures = _dry_run(info)
 
     if failures:
         _purge(info.module, before)
@@ -357,4 +443,98 @@ def load_suite(name: str,
     return SuiteReport(
         name=name, ok=True, committed=True,
         classes=tuple(sorted(cls.__name__ for cls in classes)),
+    )
+
+
+def reload_suite(name: str,
+                 registry: Optional[NodeRegistry] = None) -> SuiteReport:
+    """Re-import the suite called *name*, replacing its classes in place.
+
+    The unit of reload is the suite, never a single file: a suite's
+    ``nodes/`` modules import its ``functions/`` and ``widgets/``, and
+    reloading one module of the three leaves mixed generations behind.
+    The suite's modules are dropped from ``sys.modules`` and imported
+    afresh rather than passed to :func:`importlib.reload`, because a
+    package reload does not re-scan the package — a *new* file would
+    never appear.
+
+    Failure is not partial.  The outgoing modules are held aside, and if
+    anything raises on the way in they go back exactly as they were: the
+    session keeps running the code it was running, which is the whole
+    reason for the dry run.
+
+    Registry-level only.  Live nodes on a canvas still hold instances of
+    the old classes; swapping those is the Qt half, in
+    ``weave.canvas.hot_reload``.
+
+    Args:
+        name: Suite name as :func:`discover_suites` reports it.
+        registry: Registry to update; the session registry by default.
+
+    Returns:
+        A :class:`SuiteReport` naming what was replaced, added and
+        removed.
+    """
+    target = registry if registry is not None else NODE_REGISTRY
+    info = find_suite(name)
+    if info is None:
+        return SuiteReport(name=name, _reload=True,
+                           note="no suite by that name was found")
+    if not info.loaded:
+        # Reloading something that was never loaded is a load, and
+        # saying so beats silently doing one under a different name.
+        return SuiteReport(name=name, _reload=True,
+                           note="not loaded — use Load first")
+
+    # Hold the outgoing modules aside rather than dropping them: this is
+    # the undo for a failed import.
+    stash = {module: sys.modules[module]
+             for module in _suite_module_names(info.module)}
+    for module in stash:
+        del sys.modules[module]
+
+    scratch, failures = _dry_run(info)
+
+    if failures:
+        _purge(info.module, frozenset())
+        sys.modules.update(stash)
+        log.error("Reload of suite '%s' failed; kept the running code: %s",
+                  name, failures)
+        return SuiteReport(name=name, _reload=True, failures=failures,
+                           note="the session still runs the previous code")
+
+    # Committed from here: the new modules are in sys.modules and the
+    # old ones are only reachable through the instances that still use
+    # them (and through the undo command the Qt half records).
+    _forget_mirror_contracts(info.module)
+
+    incoming = {cls.__name__: cls for cls in scratch.get_all_nodes()}
+    outgoing = {cls.__name__: cls for cls in target.get_all_nodes()
+                if belongs_to_suite(getattr(cls, "__module__", ""), info.module)}
+
+    replaced, added = [], []
+    for cls_name, cls in incoming.items():
+        previous = outgoing.get(cls_name)
+        if previous is None:
+            target.register(cls)
+            added.append(cls_name)
+        else:
+            target.replace(previous, cls)
+            replaced.append(cls_name)
+
+    removed = sorted(set(outgoing) - set(incoming))
+    for cls_name in removed:
+        # A class the suite no longer declares must leave the menu, but
+        # instances of it stay on the canvas: they become unresolvable
+        # on the next save/load, which is exactly the ghost path.
+        target.unregister(cls_name)
+
+    log.info("Reloaded suite '%s': %d replaced, %d added, %d removed",
+             name, len(replaced), len(added), len(removed))
+    return SuiteReport(
+        name=name, ok=True, committed=True, _reload=True,
+        classes=tuple(sorted(incoming)),
+        replaced=tuple(sorted(replaced)),
+        added=tuple(sorted(added)),
+        removed=tuple(removed),
     )

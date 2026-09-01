@@ -273,6 +273,15 @@ class NodeRegistry:
         from weave.engine.suite_loader import load_suite
         return load_suite(name, self)
 
+    def reload_suite(self, name: str):
+        """Re-import the node suite *name*, replacing its classes (§3.6).
+
+        Registry-level only: live nodes keep their old classes until the
+        Qt half (``weave.canvas.hot_reload``) swaps them.
+        """
+        from weave.engine.suite_loader import reload_suite
+        return reload_suite(name, self)
+
     def discover_suites(self):
         """Suites that could be loaded (see :mod:`weave.engine.suite_loader`)."""
         from weave.engine.suite_loader import discover_suites
