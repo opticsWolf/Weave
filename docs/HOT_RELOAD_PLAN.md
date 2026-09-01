@@ -12,9 +12,10 @@ working an item — the code moves.
 
 ## 0. Goal & non-goals
 
-Five user stories. The first three are **one mechanism** (§2); the last two
+Six user stories. The first three are **one mechanism** (§2); stories 4 and 5
 are what it takes for something other than a human hand to drive it
-(§3.10–§3.11).
+(§3.10–§3.11); story 6 is the substrate story 5 turned out to need
+(§3.12).
 
 1. *"I just wrote a new node / widget / plugin. Show it in this running session
    without restarting."* — **hot load**.
@@ -28,6 +29,16 @@ are what it takes for something other than a human hand to drive it
    again."* — **the programmatic surface** (§3.10).
 5. *"The change is one no reload can absorb. Restart the app and give me my
    session back."* — **relaunch** (§3.11).
+6. *"Weave died — crash, power cut, a plugin taking the process down. Give me
+   back what I had, and don't make me remember to save in the first place."*
+   — **autosave & crash recovery** (§3.12).
+
+Story 6 arrived as relaunch's substrate: relaunch has to snapshot a live
+session to a file and restore it in a new process, which is precisely what
+autosave writes and crash recovery reads. Having built the artefact, shipping
+only the restart button would be a choice to leave the more valuable feature
+unbuilt — so it is scope, not a footnote, and it ships *before* relaunch
+(§4, Phase 5).
 
 Stories 4 and 5 are not extras. A reload facility that only a menu item can
 reach is unusable by the thing most likely to need it, and §0's non-goals
@@ -247,7 +258,7 @@ from menus) that stands in for an unresolvable class:
 and the registry is keyed by the bare `cls.__name__` with a warning-only
 overwrite on collision (`registry/core.py:76-80`). Inside one repo a collision
 is unlikely; with a user plugin directory (Phase 2) and machine-authored
-suites (Phase 5) two suites defining `TextNode` is the expected case, not the
+suites (Phase 6) two suites defining `TextNode` is the expected case, not the
 exotic one. So Phase 1 writes `"suite"` alongside `"class"`, derived at save
 time from `cls.__module__` — never authored, never a new thing for a node
 author to maintain. Old files stay loadable because `_restore_node` reads
@@ -461,7 +472,7 @@ handles.
 |---|---|---|
 | 1 | Request | menu item, or programmatic; carries a `reason` string shown to the user |
 | 2 | Quiesce | refused while any node is COMPUTING or an interaction is in flight — the §3.8 rule, unchanged |
-| 3 | Snapshot | serialize the **in-memory** graph to a handoff file: nodes, edges, unsaved edits, the dirty flag, the original file path, window/dock layout |
+| 3 | Snapshot | write a session snapshot (§3.12) — nodes, edges, unsaved edits, the dirty flag, the original file path, window/dock layout — with `reason: "relaunch"` |
 | 4 | Validate | if the relaunch exists *because* new code was installed, run §3.10's subprocess validator first; a suite that fails is **quarantined in the handoff** rather than allowed to block the restart |
 | 5 | Release | every registered participant releases exclusive resources (protocol below) |
 | 6 | Spawn | `subprocess.Popen([sys.executable, *sys.orig_argv[1:]])`, detached, `WEAVE_RELAUNCH_HANDOFF=<path>` in the environment (`sys.orig_argv` is 3.10+; the project targets py312, `pyproject.toml:11`) |
@@ -482,17 +493,11 @@ handles.
   `whatever.weave`. Unsaved edits travel *inside* the handoff and the dirty
   marker travels with them: a restart preserves "you have unsaved changes", it
   does not resolve it on the user's behalf.
-- **The handoff is the session-snapshot artefact, not a relaunch-only file**
-  *(settles §7 q7)*. There is no autosave and no crash recovery in the
-  codebase today — verified: the only `auto_save` is a node-level feature in
-  `library/advanced_text_files.py`, unrelated — so there is nothing to
-  retrofit against, only a shape to get right once. All three want the
-  identical payload: the in-memory graph plus its provenance (original path)
-  and its dirty flag. Build that as one writer/reader pair, and autosave is
-  "write it on a timer", crash recovery is "offer the newest one at startup",
-  and relaunch is "write one and name it in the environment". Two
-  near-identical serialisers is the failure mode to avoid; only relaunch is in
-  Phase 5's scope, but its file format is chosen as if the other two exist.
+- **The handoff is a session snapshot, not a relaunch-only file** *(settles
+  §7 q7)*. All three consumers want the identical payload, so there is one
+  writer/reader pair and three triggers — specified in §3.12, which ships
+  first. Relaunch's only additions are `reason: "relaunch"` and naming the
+  file in the child's environment.
 - **Phase 1 is a hard prerequisite.** Every relaunch is a save→load round trip
   through the same serializer, so §1.4's silent node-and-connection loss would
   fire on *every restart*. Relaunch shipped before Phase 1 is a data-loss
@@ -538,6 +543,82 @@ process, and the graph plus the ledger are the continuity. Restarting into a
 different interpreter or virtualenv. Becoming a supervisor or daemon (open
 question 8).
 
+### 3.12 Session snapshots — autosave, crash recovery, and the handoff
+
+One artefact, one writer, one reader, three triggers. Autosave writes it on a
+timer, relaunch writes one and names it in the child's environment (§3.11),
+and startup reads any snapshot whose owning process died.
+
+**First, the thing that does not exist yet: a dirty flag.** Verified — there
+is no modified/dirty/unsaved tracking anywhere in the app; no
+`setWindowModified`, no flag on the canvas, no check in
+`canvas/commands/file_ops.py`. Weave will currently let you close a window
+with an hour of unsaved work in it and say nothing. Every part of this section
+depends on knowing whether the session differs from what is on disk, so the
+flag is built here rather than assumed. It is derived, not maintained by hand:
+the `UndoManager` already has the single funnel every graph mutation passes
+through (`push()`, `canvas/undo_manager.py:208`), so **dirty = (current undo
+depth ≠ the depth at the last save/open)** — the `QUndoStack` clean-index
+idea, which has the property that undoing back to the saved state correctly
+reports *clean* again. Save and open set the mark; nothing else has to
+remember anything.
+
+**The payload.** A single JSON object:
+
+| Field | Why |
+|---|---|
+| `graph` | the `GraphSerializer` output, verbatim — the same bytes a save would write |
+| `origin_path` | the user's file, or `null` for a never-saved session |
+| `dirty` | whether `graph` differs from `origin_path`'s contents |
+| `view` | viewport, window geometry, dock layout — already serialised for `view` (§`_serialize_view`) |
+| `reason` | `"autosave"` / `"relaunch"` / `"quarantine"` — what wrote it, shown in the recovery prompt |
+| `pid`, `written_at`, `weave_version` | ownership and staleness |
+| `quarantine` | suites the next start must not load (§3.11's loop guard) |
+
+**Where it lives.** `~/.weave/sessions/<session-id>.json`, never beside the
+user's file: a sibling `.weave.autosave` pollutes the user's directory, breaks
+on read-only or synced folders, and turns "recover" into a question about a
+file the user can see and did not create. The `<session-id>` is per *window*,
+so two open Weave windows never fight over one file.
+
+**Writing.** Atomic, by the pattern the codebase already uses — write `.tmp`,
+`Path.replace()` (`node/port_registry.py:153-169`) — because the whole point
+is surviving a process that stops mid-write. Autosave is debounced off the
+dirty signal (idle-triggered, with a ceiling — e.g. 2 s idle or 30 s elapsed)
+rather than periodic, so a session nobody is touching writes nothing. It runs
+on the main thread and never during an open undo macro (`begin_macro` /
+`end_macro`) — a snapshot of a half-applied compound edit is worse than no
+snapshot. It does **not** wait for compute: workers mutate node *values*, not
+graph structure, and a snapshot taken mid-compute restores a graph that simply
+recomputes.
+
+**Detecting a crash.** Clean shutdown deletes the snapshot — registered as a
+`ShutdownRegistry` participant (§3.11), so quit, relaunch and crash all go
+through the one teardown path. Therefore **a snapshot that still exists at
+startup means the process that owned it did not shut down cleanly**, which is
+the whole test: no heartbeat file, no lock, no timer. `pid` and `written_at`
+only sharpen the message ("from 14:32, 40 minutes ago"), and a snapshot whose
+`pid` is still alive belongs to a *running* second window and is skipped.
+
+**Recovery is offered, never performed.** At startup, present each recoverable
+session with its `origin_path`, its age and its `reason`, and three choices:
+**Recover** (load the snapshot, restore the dirty mark, leave `origin_path`
+untouched on disk), **Open the saved file instead** (the last clean state),
+**Discard**. Fail-closed and never surprising: recovery never writes to the
+user's file, and declining costs nothing but the snapshot. Recovery after a
+relaunch is the same path with the prompt suppressed — the user asked for it
+and the answer is implicit.
+
+**Prerequisites and limits.** Phase 1 is load-bearing here for the same reason
+as in §3.11: every snapshot is a save→load round trip, so §1.4's silent node
+loss would fire on every recovery, and a snapshot containing ghosts must
+recover *ghosts* rather than silence. Not preserved, and said plainly: the
+**undo history** (the snapshot restores a state, not a past), live Python
+object state inside nodes, and in-flight computes — all of which recovery
+restarts rather than resumes. Retention is the newest snapshot per session
+plus a small ring of previous ones, pruned on clean exit; snapshots are not
+version control and are not a backup of the user's file.
+
 ---
 
 ## 4. Phases
@@ -579,12 +660,25 @@ scoped) driving Phase 3; reload button per suite in the Plugin Manager; a CI
 job running `weave_lint` so §5's manifest rules are enforced rather than
 merely available; docs in `WRITING_A_PLUGIN.md`.
 
-**Phase 5 — programmatic surface & relaunch** *(§3.10, §3.11; the machine-facing
+**Phase 5 — session snapshots: autosave & crash recovery** *(§3.12)*. The
+derived dirty flag off `UndoManager`'s clean index and the window-title
+marker; the snapshot payload, its atomic writer and its reader; debounced
+autosave; deletion on clean shutdown via the `ShutdownRegistry` (built here,
+used by Phase 6); the startup recovery prompt. Ships without any part of
+relaunch and is worth more than it — it is the difference between a crash
+costing an hour and costing nothing. Acceptance: kill the process with the
+task manager mid-edit, restart, and be offered the session back with the
+dirty mark intact and the user's file untouched; close a modified session and
+be *asked*, which today does not happen at all.
+
+**Phase 6 — programmatic surface & relaunch** *(§3.10, §3.11; the machine-facing
 half)*. `SuiteReport` as the return value of every load verb; the
 `validate_suite` subprocess entry point; the capability handle; the
-main-thread assertion. Then `ShutdownRegistry` generalising
-`multiprocess_bridge`'s two-tier cleanup, the handoff file, spawn +
+main-thread assertion. Then the release protocol — Phase 5's
+`ShutdownRegistry` grown to generalise `multiprocess_bridge`'s two-tier
+cleanup over pools, model servers and ledger handles — plus spawn +
 handshake + loop guard, and a "Restart Weave" menu item carrying its reason.
+Relaunch's snapshot is Phase 5's, unchanged but for its `reason`.
 Acceptance: edit something in `engine/` (a deliberate non-goal of reload),
 click Restart, and come back to the same graph with unsaved edits intact and
 the dirty marker still set; separately, a child that fails to start leaves the
@@ -834,11 +928,21 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     identical before and after; a wrong-thread call raises rather than
     mutating the scene.
 
-12. Explicit user-suite loading (§3.6): a suite in the user plugin directory
+12. Snapshot round trip (§3.12): the payload survives write→read with unsaved
+    edits, dirty flag, origin path and layout intact — the *same* fixture as
+    test 8, because the handoff and the autosave file are one artefact.
+13. Dirty flag (§3.12): clean after open; dirty after one edit; **clean again
+    after undoing back to the save mark**; clean after save — the property a
+    hand-maintained boolean gets wrong.
+14. Crash detection (§3.12): a snapshot left behind by a dead pid is offered;
+    one owned by a live pid is skipped; a clean shutdown leaves none.
+15. Recovery is non-destructive (§3.12): recovering, then discarding, leaves
+    the user's file byte-identical throughout — asserted on disk, not in the UI.
+16. Explicit user-suite loading (§3.6): a suite in the user plugin directory
     loads and registers its nodes, while a module of the same name in that
     directory is **not** importable by a bare `import` — the assertion that
     `sys.path` stayed clean.
-13. Widget signature (§5.5): changing `default_datatype`, `read_value` or
+17. Widget signature (§5.5): changing `default_datatype`, `read_value` or
     `write_value` on a `MirrorContract` produces a finding on every node that
     binds that widget; a comment-only edit elsewhere in the widget produces
     none.
@@ -879,9 +983,10 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    the nodes that bind the widget. `widget_state_api` rejected. Residue: a
    widget whose payload shape varies with constructor arguments.
 7. **Is the relaunch handoff the same artefact as crash recovery / autosave?**
-   *Settled by §3.11:* one artefact. Neither autosave nor crash recovery
-   exists yet, so the only decision available is the shape of the first one,
-   and it is chosen to serve all three. Only relaunch is in Phase 5's scope.
+   *Settled by §3.12:* one artefact, one writer, three triggers — and all
+   three are now in scope, autosave and crash recovery in Phase 5 and relaunch
+   in Phase 6. Neither of the first two existed in any form, so nothing is
+   being retrofitted; the shape is simply chosen once.
 8. **A supervisor process instead of spawn-and-handshake?** A thin launcher
    that owns restart makes relaunch trivially reliable — no handshake, no
    orphan window, and a crash loop is handled by the thing that is still
@@ -892,3 +997,15 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    GGUF server saves the weight reload but risks an orphan holding VRAM when
    the relaunch fails. Decide with a measurement: if a cold model load is
    under a few seconds for the models actually used, the question is moot.
+10. **Autosave cadence and retention** (§3.12). Idle-debounced with an
+    elapsed ceiling is proposed; the numbers (2 s / 30 s, and how many previous
+    snapshots to keep) are guesses until someone runs a large graph and
+    measures what `GraphSerializer.serialize` costs on the main thread. If it
+    is expensive enough to be felt, the answer is not a longer timer but
+    serialising off-thread from an already-built dict.
+11. **Should closing a modified session block on a prompt at all, given
+    autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
+    is arguably ceremony inherited from applications without a snapshot. The
+    conservative answer — and the one Phase 5 implements — is to ask, because
+    the snapshot is recovery, not a save, and the user's file is still the
+    only durable artefact they own.
