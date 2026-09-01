@@ -6,11 +6,12 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: LGPL-3.0-only
 
-The Plugin Manager — the user-facing half of hot load
-(``docs/HOT_RELOAD_PLAN.md`` §3.6, Phase 2).
+The Plugin Manager — the user-facing half of hot load and hot reload
+(``docs/HOT_RELOAD_PLAN.md`` §3.6, Phases 2 to 4).
 
 Lists every suite the session can see, shipped and user-supplied, and
-loads one on request.  Three things it deliberately does *not* do:
+loads, reloads or watches one on request.  Three things it deliberately
+does *not* do:
 
 * **It does not load anything on its own.**  Discovery reads the
   filesystem; import happens when a person clicks Load.  A directory a
@@ -19,9 +20,9 @@ loads one on request.  Three things it deliberately does *not* do:
 * **It does not hide a failure.**  A suite that will not import stays
   listed, with its error, because being listed is how anyone finds out
   it is broken.
-* **It does not reload.**  A suite that is already imported says so;
-  making a second load *mean* something is Phase 3, and pretending
-  otherwise would be the more confusing answer.
+* **It does not watch by default.**  Reload-on-save is opt-in and per
+  suite: a reload rebuilds every live node of that suite, which is not
+  something to do to a suite nobody is editing.
 
 Loading also rehydrates: any placeholder on the canvas whose class the
 new suite provides comes back as the real node, in place, with its data
@@ -34,9 +35,9 @@ from typing import Any, Optional
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView,
-    QLabel, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem,
-    QVBoxLayout,
+    QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout,
+    QHeaderView, QLabel, QMessageBox, QPushButton, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout,
 )
 
 from weave.engine.suite_loader import (
@@ -80,6 +81,7 @@ class PluginManagerDialog(QDialog):
         super().__init__(parent)
         self._canvas = canvas
         self._registry = registry
+        self._watcher = None          # built on demand; see _toggle_watch
 
         self.setWindowTitle("Plugins")
         self.setMinimumSize(560, 340)
@@ -119,6 +121,15 @@ class PluginManagerDialog(QDialog):
         refresh = QPushButton("Refresh", self)
         refresh.clicked.connect(self.refresh)
         buttons.addWidget(refresh)
+
+        self._watch_box = QCheckBox("Reload on save", self)
+        self._watch_box.setToolTip(
+            "Developer mode for the selected suite: every save of one of "
+            "its files reloads it.  Off by default, and per suite — a "
+            "reload rebuilds live nodes, which is not something to do to "
+            "a suite nobody is editing.")
+        self._watch_box.toggled.connect(self._toggle_watch)
+        buttons.addWidget(self._watch_box)
         buttons.addStretch(1)
 
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -134,10 +145,13 @@ class PluginManagerDialog(QDialog):
         """Re-scan the filesystem.  Imports nothing."""
         self._tree.clear()
         for info in discover_suites():
+            watching = (self._watcher is not None
+                        and self._watcher.is_watching(info.name))
             item = QTreeWidgetItem([
                 info.name,
                 info.origin,
-                "loaded" if info.loaded else "available",
+                "watching" if watching else
+                ("loaded" if info.loaded else "available"),
             ])
             item.setData(0, Qt.ItemDataRole.UserRole, info)
             if info.loaded:
@@ -163,6 +177,16 @@ class PluginManagerDialog(QDialog):
         self._load_button.setEnabled(bool(info) and not info.loaded)
         self._reload_button.setEnabled(bool(info) and info.loaded)
 
+        watchable = bool(info) and info.loaded and self._canvas is not None
+        self._watch_box.setEnabled(watchable)
+        # The box reports the selected suite, so moving the selection
+        # must not be read as the user unticking it.
+        blocked = self._watch_box.blockSignals(True)
+        self._watch_box.setChecked(
+            watchable and self._watcher is not None
+            and self._watcher.is_watching(info.name))
+        self._watch_box.blockSignals(blocked)
+
     # ── the verb ──────────────────────────────────────────────────────────
 
     def _load_selected(self) -> None:
@@ -186,6 +210,55 @@ class PluginManagerDialog(QDialog):
             undo_manager=self._undo_manager())
         self.refresh()
         self._report(report)
+
+    # ── developer mode: reload on save ────────────────────────────────────
+
+    def _toggle_watch(self, on: bool) -> None:
+        info = self._selected()
+        if info is None:
+            return
+
+        if not on:
+            if self._watcher is not None:
+                self._watcher.unwatch(info.name)
+            self.refresh()
+            return
+
+        if self._watcher is None:
+            from weave.canvas.suite_watcher import SuiteWatcher, connect_to_reload
+
+            self._watcher = SuiteWatcher(self)
+            connect_to_reload(self._watcher, self._canvas, self._registry,
+                              undo_manager=self._undo_manager(),
+                              on_report=self._watched_reload_finished)
+
+        if not self._watcher.watch(info.name, info.path):
+            # Nothing to watch — untick rather than claim otherwise.
+            blocked = self._watch_box.blockSignals(True)
+            self._watch_box.setChecked(False)
+            self._watch_box.blockSignals(blocked)
+        self.refresh()
+
+    def _watched_reload_finished(self, report) -> None:
+        """A reload the user did not click deserves a line, not a dialog.
+
+        A modal box on every save would make developer mode unusable —
+        the point is to save the file and look at the canvas.
+        """
+        lines = report.summary_lines()
+        self.refresh()          # resets the hint, so say it afterwards
+        if lines:
+            self._hint.setText(lines[0])
+
+    def closeEvent(self, event) -> None:
+        """Stop watching when the window goes.
+
+        A watcher outliving its dialog would keep reloading suites for a
+        window nobody can see, with no way to turn it off.
+        """
+        if self._watcher is not None:
+            self._watcher.stop()
+        super().closeEvent(event)
 
     def _undo_manager(self):
         """The canvas's undo manager, if this dialog has a canvas.

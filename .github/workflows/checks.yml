@@ -1,0 +1,73 @@
+# Weave CI (HOT_RELOAD_PLAN §4, Phase 4).
+#
+# The point of this job is the node linter.  §5's manifest rules —
+# WV520/WV521/WV522 — only mean anything if something runs them: a
+# version field nobody enforces manufactures confidence, which is the
+# failure mode the plan set out to avoid.
+#
+# The linter runs against a committed baseline (weave_lint/baseline.json)
+# so the gate is "no *new* findings", not "fix 138 pre-existing ones
+# first".  Regenerate it deliberately, never to silence a fresh finding:
+#     python -m weave_lint node weave/ --write-baseline weave_lint/baseline.json
+
+name: checks
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Nodes are QGraphicsItems, so even the headless tests need a Qt
+  # platform plugin; offscreen is the one that needs no display server.
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # weave/plugins/silk is a submodule, and the silk tests do not
+          # collect without it.
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install PySide6 numpy scipy pillow markupsafe jinja2
+          pip install ruff pytest pytest-asyncio pytest-timeout
+
+      - name: Install Qt's runtime libraries
+        # PySide6's wheels link against system libs the bare runner image
+        # does not ship; without these the import fails before any test.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: ruff
+        # weave/plugins/silk is a submodule with its own repo and its own
+        # CI; findings there belong on that side of the boundary.
+        run: |
+          ruff check weave/ weave_lint/ tests/ --exclude weave/plugins/silk
+
+      - name: Weave node linter
+        run: |
+          python -m weave_lint node weave/ \
+            --baseline weave_lint/baseline.json \
+            --format github
+
+      - name: pytest
+        run: python -m pytest tests/ -q --timeout=300

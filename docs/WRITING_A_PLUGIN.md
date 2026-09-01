@@ -82,3 +82,96 @@ The linter enforces the one correctness footgun: a `@register_node` class under
 a `widgets/` or `functions/` folder is **never discovered** and would silently
 fail to register. `weave_lint node` flags this as **WV902**. Keep nodes under
 `nodes/` (or flat at the suite root) and you'll never hit it.
+
+## Loading without a restart
+
+The "import it at startup" story above is still the one an *application*
+uses. A person using Weave has a second one: drop the suite folder into
+the user plugin directory and load it from **Plugins…** in the canvas
+menu.
+
+```
+~/.weave/plugins/            # or $WEAVE_USER_PLUGIN_DIR
+  my_suite/
+    __init__.py
+    nodes/
+      __init__.py
+      thing.py
+```
+
+The Plugin Manager lists what it finds there, and next to the suites
+shipped with Weave, without importing any of it — discovery reads the
+filesystem, and a directory you can write to is only executed when you
+click **Load**. Loading is all-or-nothing: the suite is imported into a
+throwaway registry and every declared class constructed once, and only
+then do the classes reach the session. A syntax error in one module
+leaves the session exactly as it was, and says so.
+
+User suites are **not** put on `sys.path`. Each is imported by file
+location under the reserved `weave_user_plugins.<name>` prefix, so a
+module in your suite cannot shadow a stdlib or `weave` name by accident,
+and nothing else in the process gains the ability to import from that
+directory.
+
+If the graph you have open was saved with nodes from a suite that was
+not loaded, those nodes are on the canvas as placeholders holding their
+data and their wires. Loading the suite rebuilds them in place.
+
+## Reloading while you work
+
+**Reload** re-imports a loaded suite and swaps every node of it that is
+already on the canvas onto the new code — same position, same widget
+values, same connections — as one undo step. Ctrl+Z puts the previous
+session back. Tick **Reload on save** and every save of one of the
+suite's files does it for you (debounced, so one save is one reload).
+
+Things worth knowing before you rely on it:
+
+- **The unit is the suite, never one file.** Your `nodes/` import your
+  `functions/` and `widgets/`, and reloading one of the three would
+  leave mixed generations behind. The whole suite's modules are dropped
+  from `sys.modules` and imported afresh, which is also what makes a
+  **new** file appear.
+- **A failed import changes nothing.** The outgoing modules are held
+  aside and put straight back, so a typo means the session keeps running
+  the code it was running.
+- **Ports follow the class.** A port you added shows up on existing
+  nodes; a port you deleted goes, and any wire into it is dropped and
+  named in the summary. A port a *user* added by hand on a node instance
+  is left alone.
+- **Reload is refused, not forced, when it would be unsafe** — while a
+  node of that suite is still computing (it is asked to cancel first),
+  and while a drag or a connection gesture is in flight. You get a
+  reason, not a broken canvas.
+- **Module-level state is reborn empty.** A cache or singleton at the
+  top of one of your modules starts over on every reload. That is
+  correct, and it is worth designing for.
+- **Shared types must not live in a reloaded module.** A reloaded
+  `Enum` or dataclass is a *new* type with the same name, so an
+  `isinstance` check elsewhere in the process fails against it. Weave's
+  own cross-suite contracts are `Protocol`/duck-typed for this reason;
+  if your suite exports a type another suite checks against, put it in
+  the framework or in a module you do not reload.
+- **Editing the framework needs a restart.** Reload covers suites.
+  Changes under `weave/engine/`, `weave/canvas/` and the rest of the
+  core are deliberately out of its scope.
+
+## Versioning your nodes
+
+Once other people have saved graphs using your nodes, the class is a
+file format. Four class attributes describe it, and all of them default
+so no existing node needs touching:
+
+| Attribute | Meaning |
+|---|---|
+| `node_version` | Bump when the node's *behaviour* changes |
+| `node_state_api` | Bump when what `get_state()` writes changes shape |
+| `node_supersedes` | Old class names this class takes over |
+| `migrate_state()` | Turns an older state dict into a current one |
+
+`weave_lint node` enforces this against a committed manifest of the
+previous revision: **WV520** for a missing declaration, **WV521** when a
+node's persisted shape changed without a version bump, **WV522** for a
+`migrate_state` that cannot handle the range it claims. WV521 also fires
+when a *widget* your node binds changes what it persists — a widget
+carries no version of its own, so the bump belongs on the node.

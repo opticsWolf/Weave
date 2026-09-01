@@ -234,7 +234,16 @@ def report_github(domain: Domain, diags: list[Diagnostic],
 
 
 def _baseline_key(d: Diagnostic) -> str:
-    return f"{d.path}\0{d.code}\0{d.message}"
+    r"""Identity of one finding, stable across platforms.
+
+    The separator is normalised because a baseline is committed and then
+    read on whatever machine runs CI: a finding recorded as
+    ``weave\node\base.py`` on Windows has to match the same one reported
+    as ``weave/node/base.py`` on Linux, or every entry misses and the
+    baseline suppresses nothing.
+    """
+    path = str(d.path).replace("\\", "/")
+    return f"{path}\0{d.code}\0{d.message}"
 
 
 def write_baseline(diags: list[Diagnostic], path: str) -> None:

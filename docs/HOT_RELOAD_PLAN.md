@@ -623,7 +623,7 @@ version control and are not a backup of the user's file.
 
 ## 4. Phases
 
-> **Status.** Phases 0 to 3 have shipped.  Phase 0:
+> **Status.** Phases 0 to 4 have shipped.  Phase 0:
 > `weave/registry/core.py` (`unregister`/`replace`, `generation`,
 > listeners, the maintained supersedes index).  Phase 1:
 > `weave/engine/migration.py`, `weave/node/ghost.py`, the serializer's
@@ -635,7 +635,12 @@ version control and are not a backup of the user's file.
 > `suite_loader.reload_suite` (module stash-and-restore, mirror-contract
 > cleanup), `weave/canvas/hot_reload.py` (quiesce, the swap, port
 > reconciliation, the one undo step) and the Plugin Manager's Reload
-> button / `cmd_reload_suite`.
+> button / `cmd_reload_suite`.  Phase 4:
+> `weave/canvas/suite_watcher.py` (opt-in, debounced, per suite) behind
+> the Plugin Manager's "Reload on save", `.github/workflows/checks.yml`
+> running ruff, the node linter against `weave_lint/baseline.json`, and
+> the tests, plus the load/reload/versioning sections of
+> `docs/WRITING_A_PLUGIN.md`.
 
 
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree

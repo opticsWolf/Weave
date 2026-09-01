@@ -378,6 +378,29 @@ def _make_command(suite: str,
 # The verb
 # ---------------------------------------------------------------------------
 
+def interaction_in_flight(canvas) -> str:
+    """Why the canvas is not safe to rebuild right now, or ``""``.
+
+    Deleting the node under a half-finished gesture — a drag, a
+    connection being pulled from a port — leaves the gesture holding a
+    port that no longer exists (§3.8).  A file watcher fires at whatever
+    moment the editor happens to save, so this is checked on every
+    reload rather than only on the ones a person asked for.
+    """
+    router = getattr(canvas, "interaction_router", None)
+    if router is not None:
+        try:
+            if router.owns_mouse_gesture():
+                return "a widget interaction is in flight"
+        except Exception:  # noqa: BLE001 — never block a reload on this
+            log.debug("Could not ask the interaction router", exc_info=True)
+
+    state = getattr(canvas, "_current_state", None)
+    if state is not None and type(state).__name__ != "DefaultInteractionState":
+        return f"a {type(state).__name__} gesture is in flight"
+    return ""
+
+
 def _live_instances(canvas, module_prefix: str) -> List[Any]:
     """Nodes on *canvas* whose class was defined by the suite."""
     from weave.engine.suite_loader import belongs_to_suite
@@ -448,6 +471,12 @@ def reload_suite_into_session(name: str,
     info = find_suite(name)
     if canvas is None or info is None:
         return reload_suite(name, registry)
+
+    busy = interaction_in_flight(canvas)
+    if busy:
+        log.info("Reload of '%s' deferred: %s", name, busy)
+        return SuiteReport(name=name, _reload=True,
+                           note=f"{busy}, nothing was changed")
 
     live = _live_instances(canvas, info.module)
 

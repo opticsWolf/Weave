@@ -142,7 +142,9 @@ def _common_ancestor(paths: List[str]) -> str:
     if not parts:
         return ""
     common: list[str] = []
-    for group in zip(*parts):
+    # strict=False on purpose: the shortest path is the ceiling on how
+    # deep a common ancestor can be, so stopping there is the answer.
+    for group in zip(*parts, strict=False):
         if all(x == group[0] for x in group):
             common.append(group[0])
         else:
