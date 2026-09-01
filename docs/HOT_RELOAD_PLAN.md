@@ -623,7 +623,7 @@ version control and are not a backup of the user's file.
 
 ## 4. Phases
 
-> **Status.** Phases 0 to 4 have shipped.  Phase 0:
+> **Status.** Phases 0 to 5 have shipped.  Phase 0:
 > `weave/registry/core.py` (`unregister`/`replace`, `generation`,
 > listeners, the maintained supersedes index).  Phase 1:
 > `weave/engine/migration.py`, `weave/node/ghost.py`, the serializer's
@@ -640,7 +640,11 @@ version control and are not a backup of the user's file.
 > the Plugin Manager's "Reload on save", `.github/workflows/checks.yml`
 > running ruff, the node linter against `weave_lint/baseline.json`, and
 > the tests, plus the load/reload/versioning sections of
-> `docs/WRITING_A_PLUGIN.md`.
+> `docs/WRITING_A_PLUGIN.md`.  Phase 5: the derived dirty flag on
+> `UndoManager`, `weave/engine/session_snapshot.py`,
+> `weave/engine/shutdown.py`, `weave/canvas/session.py` (autosave, the
+> modified marker, the close guard) and `weave/canvas/recovery.py`,
+> documented in `docs/SESSION_PERSISTENCE.md`.
 
 
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree

@@ -98,6 +98,19 @@ class UndoManager:
 
         self._restore_check_scheduled: bool = False
 
+        # ── the derived dirty flag (HOT_RELOAD_PLAN §3.12) ────────────────
+        # Weave had no modified/unsaved tracking at all, and every part of
+        # session snapshots depends on knowing whether the session differs
+        # from what is on disk.  It is *derived* rather than maintained by
+        # hand: push() is the single funnel every graph mutation passes
+        # through, so a revision counter moved by commit/undo/redo and a
+        # remembered clean revision answer the question exactly — including
+        # the part a boolean flag always gets wrong, that undoing back to
+        # the saved state is clean again.
+        self._revision: int = 0
+        self._clean_revision: Optional[int] = 0
+        self._change_listeners: List[Callable[["UndoManager"], None]] = []
+
         self._quiescence_pending: bool = False
         # Structural commands pushed during a restore window; replayed
         # once quiescence exits (see push()).
@@ -237,6 +250,7 @@ class UndoManager:
                 if isinstance(cmd, WidgetValueCommand):
                     key = (cmd.node_uuid, cmd.port_name)
                     self._widget_baselines[key] = cmd.new_value
+                self._invalidate_clean_on_merge()
                 return
 
         if not self._in_macro:
@@ -377,10 +391,13 @@ class UndoManager:
             if top.try_merge(cmd):
                 _dbg(f"  → merged into: {top.description}")
                 self._restart_merge_window()
+                self._invalidate_clean_on_merge()
                 return
 
         self._redo_stack.clear()
+        was_full = len(self._undo_stack) == self._undo_stack.maxlen
         self._undo_stack.append(cmd)
+        self._commit_revision(dropped_oldest=was_full)
         _dbg(f"  → undo stack (depth={len(self._undo_stack)}/{self._undo_stack.maxlen})")
 
         if isinstance(cmd, WidgetValueCommand):
@@ -412,6 +429,8 @@ class UndoManager:
         try:
             cmd.undo(self._canvas)
             self._redo_stack.append(cmd)
+            self._revision -= 1
+            self._notify_change()
             _dbg(f"undo OK: {cmd.description}")
             return True
         except Exception as e:
@@ -442,6 +461,8 @@ class UndoManager:
         try:
             cmd.redo(self._canvas)
             self._undo_stack.append(cmd)
+            self._revision += 1
+            self._notify_change()
             _dbg(f"redo OK: {cmd.description}")
             return True
         except Exception as e:
@@ -641,6 +662,100 @@ class UndoManager:
     def can_undo(self) -> bool:
         return bool(self._undo_stack)
 
+    # ── the dirty flag ────────────────────────────────────────────────────
+
+    @property
+    def is_dirty(self) -> bool:
+        """Whether the session differs from the last save or open."""
+        return (self._clean_revision is None
+                or self._revision != self._clean_revision)
+
+    @property
+    def revision(self) -> int:
+        """How many committed commands deep the session currently is."""
+        return self._revision
+
+    @property
+    def in_macro(self) -> bool:
+        """Whether a compound edit is still being collected.
+
+        A snapshot taken here would capture half of one user action, so
+        autosave asks before it writes (§3.12).
+        """
+        return self._in_macro
+
+    def mark_clean(self) -> None:
+        """Declare the current state to be what is on disk.
+
+        Called by save and by open — the only two moments the document
+        and the file are known to agree.  Nothing else has to remember
+        anything.
+        """
+        self._clean_revision = self._revision
+        self._notify_change()
+
+    def mark_dirty(self) -> None:
+        """Declare the session different from disk, unconditionally.
+
+        For the changes that never reach ``push`` — a recovered session,
+        which is by definition unsaved work the file does not have.
+        """
+        self._clean_revision = None
+        self._notify_change()
+
+    def add_change_listener(
+            self, callback: Callable[["UndoManager"], None]) -> None:
+        """Call *callback* whenever the revision or the clean mark moves.
+
+        Every change, not only dirty/clean transitions: autosave needs
+        to know that *something* happened, and a window-title marker can
+        simply set the same value twice.
+        """
+        if callback not in self._change_listeners:
+            self._change_listeners.append(callback)
+
+    def remove_change_listener(
+            self, callback: Callable[["UndoManager"], None]) -> None:
+        if callback in self._change_listeners:
+            self._change_listeners.remove(callback)
+
+    def _notify_change(self) -> None:
+        for callback in list(self._change_listeners):
+            try:
+                callback(self)
+            except Exception as exc:   # noqa: BLE001 — a listener bug must
+                # not break undo itself, which is the one thing standing
+                # between the user and their last edit.
+                log.error(f"Dirty-state listener failed: {exc}")
+
+    def _commit_revision(self, dropped_oldest: bool) -> None:
+        """One command landed on the undo stack.
+
+        *dropped_oldest* says the bounded stack pushed its oldest command
+        out.  If the clean state sat below the new floor it can no longer
+        be reached by undoing, so the session is dirty from here on —
+        the same concession ``QUndoStack`` makes when an undo limit is
+        set.
+        """
+        self._revision += 1
+        if (self._clean_revision is not None
+                and dropped_oldest
+                and self._clean_revision < self._revision - len(self._undo_stack)):
+            self._clean_revision = None
+        self._notify_change()
+
+    def _invalidate_clean_on_merge(self) -> None:
+        """A merge rewrote the top command in place.
+
+        The state the clean mark pointed at was the one *after* that
+        command, and that state no longer exists — undoing now lands on
+        the state before it.  Marking the session dirty is the honest
+        answer; claiming it still matches the file is not.
+        """
+        if self._clean_revision == self._revision:
+            self._clean_revision = None
+        self._notify_change()
+
     @property
     def can_redo(self) -> bool:
         return bool(self._redo_stack)
@@ -660,6 +775,10 @@ class UndoManager:
         self._deferred_pushes.clear()
         self._undo_stack.clear()
         self._redo_stack.clear()
+        # A cleared history belongs to a new or freshly loaded document,
+        # which is by definition what is on disk.
+        self._revision = 0
+        self._clean_revision = 0
         self._disconnect_all_cores()
         self._widget_baselines.clear()
         self._active_node_uuids.clear()

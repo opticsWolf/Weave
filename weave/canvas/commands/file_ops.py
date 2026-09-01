@@ -66,6 +66,11 @@ class FileCommandsMixin(CommandsBase):
             style_manager.apply_theme_and_prefs(current_theme)
 
         self._canvas.update()
+        # A new document has no file and no history.  Leaving the old
+        # path in place meant the next Save silently overwrote the file
+        # the user had opened *before* choosing New.
+        self._current_filepath = None
+        self._load_report = None
         self._undo_manager.clear()
         log.info("New canvas created with default settings")
 
@@ -148,6 +153,17 @@ class FileCommandsMixin(CommandsBase):
     # =========================================================================
 
     @property
+    def is_dirty(self) -> bool:
+        """Whether this document has edits the file does not have.
+
+        Derived from the undo history rather than tracked by hand — see
+        ``UndoManager.is_dirty``.  Weave had no such flag at all before
+        Phase 5, which is why it would let a window close on an hour of
+        unsaved work without a word.
+        """
+        return self._undo_manager.is_dirty
+
+    @property
     def current_filepath(self) -> Optional[str]:
         """The file path of the currently loaded/saved graph, or None."""
         return self._current_filepath
@@ -195,6 +211,9 @@ class FileCommandsMixin(CommandsBase):
         if success:
             self._current_filepath = filepath
             self._add_to_file_history(filepath)
+            # The document and the file now agree; the dirty flag is
+            # derived from this mark (HOT_RELOAD_PLAN §3.12).
+            self._undo_manager.mark_clean()
             log.info(f"Graph saved to: {filepath}")
         else:
             log.error(f"Save failed: {filepath}")
@@ -219,6 +238,7 @@ class FileCommandsMixin(CommandsBase):
             self._undo_manager.clear()
             self._undo_manager.wire_existing_nodes()
             self._undo_manager.snapshot_widget_baselines()
+            self._undo_manager.mark_clean()
             log.info(f"Graph loaded from: {filepath}")
             self._show_load_summary()
         else:
