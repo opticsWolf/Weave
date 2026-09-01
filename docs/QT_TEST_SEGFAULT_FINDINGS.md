@@ -4,6 +4,12 @@
 Investigation status: cause narrowed down and proven **pre-existing**;
 root cause not yet fixed. A follow-up task exists for the actual fix.*
 
+> **Resolved 2026-09-01** — see [Resolution](#resolution) at the end.
+> The suggested next step 3 (a conftest flush-and-collect barrier) is
+> what named the culprit, and the culprit was node removal leaving the
+> scene holding a detached subtree.  Everything above is kept as the
+> record of how it looked before it was found.
+
 ## Symptom
 
 `python -m pytest tests -q` intermittently dies with a hard interpreter
@@ -134,3 +140,59 @@ boundaries* in the single shared `QApplication`:
   contribute to cross-test corruption anymore.
 - The underlying pre-existing instability remains and is tracked as a
   separate investigation task.
+
+
+## Resolution
+
+Two references survived `NodeManager.remove_node`, and between them they
+account for every symptom above.
+
+**1. The scheduler's pending queue.** `SceneScheduler._pending` is keyed
+by `id()` and holds a *strong* reference.  A node removed while it was
+still queued therefore outlived the scene it belonged to.  A stale key
+is a correctness hazard on its own: the next object allocated at that
+address inherits the entry.  Fixed with `SceneScheduler.cancel()`,
+called from `remove_node`.
+
+**2. The scene's reference to the node's children.** `addItem` makes the
+binding hold a Python reference to every item that entered the scene,
+children included.  `removeItem` gives back only the one it was handed
+— the node.  Its ports, header, body and widget host keep pointing at
+their node, so the *scene* kept the whole detached subtree alive, and
+the scene and the node were then freed as a single reference cycle.
+Whichever half the collector cleared first left the other deleting a C++
+object that was already gone.  `NodeManager._release_binding_refs` hands
+each child back individually — a no-op for Qt, since they left with
+their parent, but the reference goes.
+
+### Why it looked like this
+
+* **Why the site wandered.** The free happened whenever the generational
+  collector next ran, which is at an arbitrary allocation — including
+  one inside a Qt call on an unrelated node.  An exception raised while
+  the collector is running is a fatal error, not a test failure, so the
+  crash landed in whichever test was unlucky.  "The crash is in the
+  victim, not the culprit" (next step 2 above) was exactly right.
+* **Why teardown-heavy tests made it worse.** More removed nodes, more
+  dangling subtrees, more chances for the pass to land badly.
+* **Why `gc.collect()` + `processEvents()` helped but did not fix it.**
+  It moved most frees to a quiet point; it could not stop the cyclic
+  free itself from clearing the two halves in the wrong order.
+
+### What shipped
+
+* `SceneScheduler.cancel()` and its call in `NodeManager.remove_node`.
+* `NodeManager._release_binding_refs`.
+* `tests/conftest.py`: the barrier from next step 3, kept — it drains
+  the event loop and collects between tests, so a regression of this
+  class fails where it happens instead of somewhere else.
+* Two smaller teardown fixes found on the way: `geometry_mixin`'s
+  deferred passes now survive the node's C++ half going away before the
+  25 ms timer fires, and the plugin dry run releases probes with
+  `cleanup()` only — `deleteLater()` scheduled a second delete of an
+  object Python owns.
+
+The full suite has since run green repeatedly (346 passed, exit 0),
+including the interaction and scheduler tests that used to be the usual
+victims.  The subprocess isolation of `tests/test_silk_nodes_spawn.py`
+is left as it is: it is a good guard on its own merits.
