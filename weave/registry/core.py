@@ -15,7 +15,8 @@ keeps thin delegate methods for both so the established call sites
 stay valid.
 """
 
-from typing import Dict, List, Type, Union, Optional, Any, TYPE_CHECKING
+from typing import (Callable, Dict, List, Tuple, Type, Union, Optional,
+                    Any, TYPE_CHECKING)
 from collections import defaultdict
 
 # Use TYPE_CHECKING to avoid circular imports during runtime
@@ -54,12 +55,67 @@ class NodeRegistry:
         self._tree: Dict[str, Dict[Optional[str], List[NodeCls]]] = defaultdict(lambda: defaultdict(list))
         # Structure: { "NodeClassName": NodeClass }
         self._flat_map: Dict[str, NodeCls] = {}
+        # { "RetiredClassName": AdoptingNodeClass } — maintained here rather
+        # than rebuilt per load, so a rename resolves in O(1) (§3.4).
+        self._supersedes_index: Dict[str, NodeCls] = {}
+        # Plain callbacks, not signals: the registry is deliberately Qt-free
+        # and the Qt layer adapts these to a signal (§3.4).
+        self._listeners: List[Callable[[str, Optional[NodeCls]], None]] = []
+        self._generation: int = 0
+
+    # ==========================================================================
+    # CHANGE NOTIFICATION
+    # ==========================================================================
+
+    @property
+    def generation(self) -> int:
+        """Bumped on every mutation.
+
+        A cheap "did anything change" check for caches.  Counting entries
+        is not enough: a reload replaces a class without changing the
+        count, which is exactly when a stale cache is most misleading.
+        """
+        return self._generation
+
+    def add_listener(
+        self, callback: Callable[[str, Optional[NodeCls]], None]
+    ) -> None:
+        """Call *callback(event, cls)* after every mutation.
+
+        ``event`` is one of ``"registered"``, ``"unregistered"``,
+        ``"replaced"``.  Duplicate registrations of the same callable are
+        ignored so a widget that re-subscribes on show does not fan out.
+        """
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+
+    def remove_listener(
+        self, callback: Callable[[str, Optional[NodeCls]], None]
+    ) -> None:
+        """Detach a listener added by :meth:`add_listener`; unknown is a no-op."""
+        if callback in self._listeners:
+            self._listeners.remove(callback)
+
+    def _notify(self, event: str, cls: Optional[NodeCls] = None) -> None:
+        """Bump the generation and fan the event out.
+
+        A listener that raises must not abort the mutation that triggered
+        it — the registry is already consistent by this point, and a
+        broken menu is not a reason to lose a loaded suite.
+        """
+        self._generation += 1
+        for callback in list(self._listeners):
+            try:
+                callback(event, cls)
+            except Exception:
+                log.exception("Registry listener %r failed on '%s'",
+                              callback, event)
 
     # ==========================================================================
     # REGISTRATION & LOOKUP
     # ==========================================================================
 
-    def register(self, cls: NodeCls) -> NodeCls:
+    def register(self, cls: NodeCls, *, notify: bool = True) -> NodeCls:
         """
         Registers a class. Intended to be used as a decorator.
         Reads 'node_class' and 'node_subclass' from the class attributes.
@@ -73,18 +129,134 @@ class NodeRegistry:
         name: str = cls.__name__
 
         # 2. Duplicate Check
-        if name in self._flat_map:
+        previous = self._flat_map.get(name)
+        if previous is not None and previous is not cls:
             log.warning(f"Warning: Overwriting node type '{name}'")
 
         # 3. Store in Flat Map (O(1))
         self._flat_map[name] = cls
 
-        # 4. Store in Tree (O(1))
+        # 4. Store in Tree.  Match by __name__, never by identity: a reloaded
+        #    module yields a *new* class object with the same name, and
+        #    identity-matching appended a second entry every time.  Removing
+        #    first also handles a class that changed its category between
+        #    registrations, and reinstating it at the same index is what makes
+        #    replace() keep the node's place in the menu.
+        previous_pos = self._remove_from_tree(name)
         target_list = self._tree[category][subcategory]
-        if cls not in target_list:
+        if previous_pos is not None and previous_pos[:2] == (category, subcategory):
+            target_list.insert(min(previous_pos[2], len(target_list)), cls)
+        else:
             target_list.append(cls)
 
+        # 5. Renames this class adopts (§3.1)
+        self._index_supersedes(cls, previous)
+
+        if notify:
+            self._notify("registered", cls)
         return cls
+
+    def unregister(self, cls_or_name: Union[NodeCls, str], *,
+                   notify: bool = True) -> Optional[NodeCls]:
+        """Remove a class from the flat map **and** the category tree.
+
+        Returns the class that was removed, or ``None`` if the name was
+        not registered — unregistering something absent is a no-op, not
+        an error, because that is the state the caller wanted.
+        """
+        name = cls_or_name if isinstance(cls_or_name, str) else cls_or_name.__name__
+        cls = self._flat_map.pop(name, None)
+        removed = self._remove_from_tree(name)
+        if cls is None and removed is None:
+            return None
+
+        for old, adopter in list(self._supersedes_index.items()):
+            if adopter.__name__ == name:
+                del self._supersedes_index[old]
+
+        if notify:
+            self._notify("unregistered", cls)
+        return cls
+
+    def replace(self, old: Union[NodeCls, str], new: NodeCls) -> NodeCls:
+        """Swap *old* for *new*, keeping its position in the tree.
+
+        One notification, not two: a listener that rebuilt a menu on the
+        intermediate state would show a moment with the node missing.
+        """
+        old_name = old if isinstance(old, str) else old.__name__
+        position = self._find_in_tree(old_name)
+        if old_name != new.__name__:
+            self.unregister(old_name, notify=False)
+        self.register(new, notify=False)
+
+        # A renamed replacement lands at the end of its list; put it where
+        # its predecessor sat, unless it declares a different category —
+        # then the declaration wins, because that is the author speaking.
+        if position is not None and new.__name__ != old_name:
+            current = self._find_in_tree(new.__name__)
+            if current is not None and current[:2] == position[:2]:
+                node_list = self._tree[position[0]][position[1]]
+                node_list.remove(new)
+                node_list.insert(min(position[2], len(node_list)), new)
+
+        self._notify("replaced", new)
+        return new
+
+    # ── internals ─────────────────────────────────────────────────────────
+
+    def _find_in_tree(
+        self, name: str
+    ) -> Optional[Tuple[str, Optional[str], int]]:
+        """Where the entry named *name* sits, or ``None``."""
+        for category, sub_dict in self._tree.items():
+            for subcategory, node_list in sub_dict.items():
+                for index, existing in enumerate(node_list):
+                    if existing.__name__ == name:
+                        return (category, subcategory, index)
+        return None
+
+    def _remove_from_tree(
+        self, name: str
+    ) -> Optional[Tuple[str, Optional[str], int]]:
+        """Drop the entry named *name* wherever it sits; return where it was."""
+        position = self._find_in_tree(name)
+        if position is not None:
+            del self._tree[position[0]][position[1]][position[2]]
+        return position
+
+    def _index_supersedes(self, cls: NodeCls,
+                          previous: Optional[NodeCls]) -> None:
+        """Maintain ``_supersedes_index`` for *cls*, dropping *previous*' claims.
+
+        A re-registered class may have *removed* a name from its
+        ``node_supersedes``, so its old claims go before the new ones are
+        recorded.  Two classes claiming the same retired name is a
+        conflict the first claimant wins, loudly: silently reassigning it
+        would hand one node's saved graphs to another.
+        """
+        if previous is not None:
+            for old, adopter in list(self._supersedes_index.items()):
+                if adopter is previous:
+                    del self._supersedes_index[old]
+
+        for old in getattr(cls, "node_supersedes", ()) or ():
+            claimed = self._supersedes_index.get(old)
+            if claimed is not None and claimed.__name__ != cls.__name__:
+                log.warning(
+                    "Two classes claim to supersede '%s': %s and %s. Keeping %s.",
+                    old, claimed.__name__, cls.__name__, claimed.__name__,
+                )
+                continue
+            self._supersedes_index[old] = cls
+
+    def resolve_supersedes(self, name: str) -> Optional[NodeCls]:
+        """The class that adopted the retired class *name*, if any."""
+        return self._supersedes_index.get(name)
+
+    def get_supersedes_index(self) -> Dict[str, NodeCls]:
+        """Copy of the rename map, for the loader (see ``engine.migration``)."""
+        return dict(self._supersedes_index)
 
     def get_tree(self) -> Dict[str, Dict[Optional[str], List[NodeCls]]]:
         """

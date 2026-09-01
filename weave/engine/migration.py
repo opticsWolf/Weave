@@ -219,10 +219,18 @@ def _iter_classes(registry: Any) -> Sequence[type]:
 def build_supersedes_index(registry: Any) -> Dict[str, type]:
     """Map every superseded (old) class name to the class that adopts it.
 
-    Built once per load rather than scanned per node.  Phase 0 moves this
-    into ``NodeRegistry.register`` so it is maintained incrementally; the
-    function stays as the headless path and as the fallback.
+    A real ``NodeRegistry`` maintains this incrementally in
+    ``register`` (§3.4), so ask it rather than rescanning every class;
+    the scan below stays as the headless path, for the plain mappings the
+    tests and the subprocess validator pass in.
     """
+    maintained = getattr(registry, "get_supersedes_index", None)
+    if callable(maintained):
+        try:
+            return maintained()
+        except Exception:  # noqa: BLE001 — fall back to the scan
+            log.exception("Registry supersedes index unavailable; rescanning")
+
     index: Dict[str, type] = {}
     for cls in _iter_classes(registry):
         for old in getattr(cls, "node_supersedes", ()) or ():

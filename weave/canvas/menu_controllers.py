@@ -441,25 +441,33 @@ class _PortSignatureCache:
 
     def __init__(self):
         self._signatures: Dict[type, List[Tuple[str, str, bool]]] = {}
-        self._registry_size: int = 0
+        # The registry's mutation counter, not its size: a reloaded suite
+        # replaces classes without changing the count, and that is exactly
+        # when a stale port signature is most misleading.
+        self._registry_generation: int = -1
 
         # Hidden scene to keep dummy nodes alive and safe from C++ deletion
         self._dummy_scene = None
-        self._template_nodes = []
+        self._template_nodes: Dict[type, object] = {}
 
     def get_all(self) -> Dict[type, List[Tuple[str, str, bool]]]:
-        """Return cached signatures, rebuilding if the registry has grown."""
+        """Return cached signatures, rebuilding if the registry changed."""
         if not HAS_REGISTRY or NODE_REGISTRY is None:
             return {}
-        current_size = len(NODE_REGISTRY._flat_map)
-        if current_size != self._registry_size:
+        if NODE_REGISTRY.generation != self._registry_generation:
             self._rebuild()
         return self._signatures
 
     def _rebuild(self):
-        """Instantiate each registered class once and keep it alive to read ports."""
-        self._signatures.clear()
+        """Instantiate each newly registered class once and keep it alive.
+
+        Incremental by design: a hot-loaded or reloaded suite changes the
+        registry's generation, and re-instantiating all ~100 classes into
+        the hidden scene each time would grow it without bound.  Classes
+        that went away lose their template; only new ones are built.
+        """
         if not HAS_REGISTRY or NODE_REGISTRY is None:
+            self._signatures.clear()
             return
 
         # Initialize the hidden scene once
@@ -468,16 +476,28 @@ class _PortSignatureCache:
             self._dummy_scene = QGraphicsScene()
 
         all_classes = NODE_REGISTRY.get_all_nodes()
-        self._registry_size = len(all_classes)
+        self._registry_generation = NODE_REGISTRY.generation
+
+        current = set(all_classes)
+        for stale in [c for c in self._signatures if c not in current]:
+            del self._signatures[stale]
+            node = self._template_nodes.pop(stale, None)
+            if node is not None:
+                try:
+                    self._dummy_scene.removeItem(node)
+                except Exception:  # noqa: BLE001 — the C++ side may be gone
+                    pass
 
         for node_cls in all_classes:
+            if node_cls in self._signatures:
+                continue
             try:
                 # 1. Instantiate the node and anchor it to the hidden scene
                 node = node_cls()
                 self._dummy_scene.addItem(node)
 
                 # Prevent Python garbage collection from killing it
-                self._template_nodes.append(node)
+                self._template_nodes[node_cls] = node
 
                 # 2. Extract signatures
                 ports: List[Tuple[str, str, bool]] = []
