@@ -653,7 +653,7 @@ version control and are not a backup of the user's file.
 > `weave/canvas/relaunch.py` (the sequence) and
 > `cmd_validate_suite` / `cmd_restart_weave`.
 >
-> **Since the phases (2026-09-02).**  Three things the phase list left
+> **Since the phases (2026-09-02).**  Four things the phase list left
 > as prose rather than code, now closed:
 >
 > * **The shutdown registry has its real participants.**  Phase 5 shipped
@@ -677,6 +677,20 @@ version control and are not a backup of the user's file.
 >   graph and not the user's place in it.  Zoom plus the scene point at
 >   the centre of the view — not the transform, which would tie the file
 >   to the window size it was written at.
+>
+> * **Every owner is on the registry, and the list is written down.**
+>   Phase 6's brief said "pools, model servers and ledger handles"; the
+>   last two arrived on 2026-09-02.  The shared-memory segments moved
+>   off one `atexit` unlink *per segment* — which kept a dead callback,
+>   and through it a live handle, for every buffer the process ever
+>   created, and ran only at exit, never before a relaunch spawned the
+>   process that would inherit the names.  The task ledger turned out
+>   not to be an unlink at all but a *writer right*: `release` closes a
+>   process-wide gate and waits out the write in flight, so a relaunch
+>   cannot put a second writer over a live transaction, and a write
+>   afterwards is a `LedgerClosed` refusal rather than a half-rendered
+>   plan.  Answers question 11; `SESSION_PERSISTENCE.md` now names all
+>   four owners and what each one is on the registry *for*.
 >
 > Still open, and tracked rather than hidden: `docs/SESSION_PERSISTENCE.md`
 > names the two honest limits (pid reuse; a failed spawn leaves the
@@ -1027,6 +1041,17 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     destroyed, returns rather than raising. An exception there while
     the collector happens to be running is fatal, not catchable — see
     `docs/QT_TEST_SEGFAULT_FINDINGS.md`.
+22. The other two owners: every shared-memory segment is unlinked by
+    the one participant, and a segment that refuses to unlink is
+    reported without stopping the next one; a released ledger refuses
+    the next write with `LedgerClosed`, and `release` waits out a write
+    in flight, reports that it did not go quiet, and lets it finish
+    uninterrupted. The suite also gives each test its own registry:
+    running one is terminal by design — later registrations release
+    immediately, so a resource built during teardown is still let go
+    of — which is right for a process on its way out and wrong for a
+    test session, where the relaunch test otherwise left every later
+    test's owners releasing themselves on registration.
 
 ---
 
@@ -1105,7 +1130,18 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     `LedgerClosed`. What is still off the registry is deliberate:
     plugin quiesce has its own protocol (§3.6) and autosave is a timer
     the session owns.
-12. **Should closing a modified session block on a prompt at all, given
+13. **What should a tool call in flight when the ledger closes tell the
+    agent?** Today it raises `LedgerClosed` — "Weave is shutting down;
+    the plan was not modified" — which is honest and, on the relaunch
+    path, momentary: the child reopens a fresh gate seconds later. An
+    agent reading it as a hard failure would abandon work it could
+    simply retry after the handshake. Whether the refusal should carry
+    that hint, and whether the relaunch sequence should drain agent
+    tool calls before step 4 rather than refusing them, is unsettled.
+    Related: `_LedgerGate.reopen` has no caller outside tests — a
+    forked child inherits a gate whose state is the parent's.
+    *Raised 2026-09-02.*
+14. **Should closing a modified session block on a prompt at all, given
     autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
     is arguably ceremony inherited from applications without a snapshot. The
     conservative answer — and the one Phase 5 implements — is to ask, because
