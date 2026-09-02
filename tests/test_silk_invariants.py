@@ -917,6 +917,66 @@ def _i11_compaction() -> None:
     assert broken is not None and not guard.clean
 
 
+# ── I12. a decision surface is a node only at a turn boundary ─────────────
+
+
+@check("I12", "a_counting_surface_cannot_answer")
+def _i12_counting_only() -> None:
+    """The hub sees every blocked agent and can reach none of them.
+
+    D58 lets the hub count mid-run requests; D59 reserves answering to the
+    node that asked, or a dock mirror of its widget. The line between the
+    two is that the counter never holds anything resolvable -- an id is
+    not a handle.
+    """
+    from weave.plugins.silk.functions.decision_seam import DecisionSeam
+    from weave.plugins.silk.functions.stream_events import EventType
+    from weave.plugins.silk.functions.task_board import PendingDecisions
+
+    pending = PendingDecisions()
+    pending.record({"type": EventType.DECISION_REQUEST.value,
+                    "decision_id": "d1", "run_id": "run-a"})
+    assert pending.count == 1, "the fixture needs one outstanding request"
+    assert pending.waiting() == ["d1"], "ids, which is all a count needs"
+
+    resolvers = [name for name in dir(pending)
+                 if any(word in name.lower()
+                        for word in ("resolve", "approve", "answer", "deny"))]
+    assert not resolvers, (
+        f"the counter exposes {resolvers}; only the asking node's surface "
+        f"may answer a live request (D59)"
+    )
+    assert hasattr(DecisionSeam, "resolve"), (
+        "and the seam is where answering lives -- if this moved, the "
+        "check above stopped meaning anything"
+    )
+
+
+@check("I12", "nothing_is_parked_for_a_later_decision")
+def _i12_nothing_parked() -> None:
+    """No state survives the turn, so no node can sign off after it.
+
+    This is what makes the read-only hub the *complete* answer rather than
+    a first half: there is no held change for an Approve button to apply
+    (D31-D33). A resurrected parked state would silently reopen the
+    question I12 settles.
+    """
+    from pathlib import Path
+
+    from weave.plugins.silk.functions import task_store
+
+    assert not any("signoff" in status or "await" in status
+                   for status in task_store.STATUSES), (
+        f"a parked status is back in {sorted(task_store.STATUSES)}"
+    )
+    schema = Path(task_store.__file__).read_text(encoding="utf-8")
+    for parked in ("awaiting_signoff", "signoff_actor", "pending_goal"):
+        assert parked not in schema, (
+            f"{parked} is back in the store; a change that outlives its "
+            f"turn needs a decision surface I12 does not permit"
+        )
+
+
 # ── the fixtures ──────────────────────────────────────────────────────────
 
 
@@ -984,12 +1044,12 @@ def test_the_catalog_quotes_the_documents_verbatim():
 
 
 def test_the_catalog_covers_every_documented_invariant():
-    """I1-I11 must all be present; I12 is deliberately out of scope."""
+    """Every documented invariant is in the catalog."""
     covered = {inv.id for inv in INVARIANTS}
-    assert covered == {f"I{n}" for n in range(1, 12)}, (
+    assert covered == {f"I{n}" for n in range(1, 13)}, (
         "Phase 1 item 1 covered the five existing invariants plus I6-I9; I10 "
         "joined them with the approval gate and I11 with the prefix guard "
         "(Phase 2 items 3 and 5), each being the code that gave its rule "
-        "something to be true of. I12 is a design rule about where a "
-        "decision surface may live, enforced by review, not by a test."
+        "something to be true of. I12 was review-only until the Task Hub "
+        "(Phase 3 item 5) became the first surface that had to obey it."
     )

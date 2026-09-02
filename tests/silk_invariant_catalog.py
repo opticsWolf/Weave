@@ -245,6 +245,25 @@ INVARIANTS: tuple[Invariant, ...] = (
              ENFORCED),
         ),
     ),
+    Invariant(
+        id="I12",
+        title="A human decision surface may be a node iff the decision "
+              "happens at a turn boundary.",
+        source=SPEC_DOC,
+        enforced_by="functions/task_board.py, nodes/task_hub.py, "
+                    "functions/decision_seam.py, functions/task_store.py",
+        fixtures=_fx(
+            "I12",
+            ("a_counting_surface_cannot_answer",
+             "the Task Hub's pending counter holds ids only -- no path from "
+             "a board to resolving a live request (D58 counts, D59 answers)",
+             ENFORCED),
+            ("nothing_is_parked_for_a_later_decision",
+             "the store has no awaiting-sign-off state, so no node can "
+             "approve a change after the turn that asked for it ended",
+             ENFORCED),
+        ),
+    ),
 )
 
 

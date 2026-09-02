@@ -505,6 +505,12 @@
       "state_api": 1,
       "signature": "sha256:3c80810aad00b1d03a3bd95a04ace027450bbf5e8831c31c581c5515b0554098"
     },
+    "SilkTaskHubNode": {
+      "suite": "weave.plugins.silk.nodes.task_hub",
+      "file": "weave/plugins/silk/nodes/task_hub.py",
+      "state_api": 1,
+      "signature": "sha256:133afc83755cd0a303da95981ff1fb0dc2bb3cb7354290d287af8825fd7ff521"
+    },
     "SilkTaskNode": {
       "suite": "weave.plugins.silk.nodes.task",
       "file": "weave/plugins/silk/nodes/task.py",
