@@ -2,8 +2,9 @@
 """
 Weave Multiprocessing Bridge — Hardened Edition
 ===============================================
-Implements two-tier shutdown (Qt graceful + atexit emergency) and zombie
-process prevention via maxtasksperchild and aggressive termination.
+Implements two-tier shutdown (Qt graceful + atexit emergency, both run
+by ``weave.engine.shutdown``) and zombie process prevention via
+maxtasksperchild and aggressive termination.
 
 Usage:
     import multiprocessing
@@ -20,7 +21,6 @@ Usage:
 
 import multiprocessing as mp
 import queue as queue_module
-import atexit
 import signal
 import os
 import time
@@ -57,7 +57,7 @@ class MPWorkerSignals(BaseWorkerSignals):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# POOL MANAGER (with atexit safety net)
+# POOL MANAGER (released through the shutdown registry)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class _PoolManager:
@@ -556,16 +556,30 @@ class MultiprocessingWorker(QRunnable):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# SHARED MEMORY (with atexit cleanup)
+# SHARED MEMORY (released through the shutdown registry)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class SharedMemoryHandle:
     """
     Shared memory handle with automatic cleanup registration.
     Prevents shared memory leaks if the app crashes.
+
+    Segments are released through the ``ShutdownRegistry`` as one
+    participant covering all of them, rather than one ``atexit``
+    callback per segment.  Per-segment registration had two problems: a
+    process that creates and unlinks many segments accumulated a dead
+    callback (holding the handle alive) for every one of them, since
+    ``atexit`` has no practical unregister-by-value for a bound method;
+    and ``atexit`` alone never ran before a relaunch spawned its
+    replacement.
+
+    Ordering against the pool is deliberately not fought over.  Unlink
+    removes a *name*: a worker that already mapped the segment keeps
+    reading it, and at shutdown no worker is attaching by name any more.
     """
 
     _global_handles: List['SharedMemoryHandle'] = []
+    _participant = None  # ShutdownRegistry handle, set on first create()
 
     def __init__(self, shm: 'mp.shared_memory.SharedMemory', name: str, size: int):
         self.shm = shm
@@ -583,10 +597,41 @@ class SharedMemoryHandle:
         ctx = _PoolManager.get_context()
         shm = ctx.shared_memory.SharedMemory(create=True, size=size)
         handle = cls(shm, shm.name, size)
-
-        # Register atexit cleanup for this specific segment
-        atexit.register(handle._emergency_unlink)
+        cls._register_with_registry()
         return handle
+
+    @classmethod
+    def _register_with_registry(cls):
+        """One participant for every segment, registered on first use."""
+        if cls._participant is not None:
+            return
+        from weave.engine.shutdown import (
+            get_shutdown_registry, install_shutdown_handlers,
+        )
+        install_shutdown_handlers()
+        cls._participant = get_shutdown_registry().register(
+            "shared memory", cls.release_all,
+        )
+        log.debug("Shared memory registered with the shutdown registry")
+
+    @classmethod
+    def release_all(cls, timeout: float = 0.0) -> bool:
+        """Unlink every segment this process still owns.
+
+        Returns True when nothing is left holding a name, which is the
+        only outcome the registry can escalate from -- and there is
+        nothing forceful to escalate *to*: a name that will not unlink
+        will not unlink harder.
+        """
+        for handle in list(cls._global_handles):
+            try:
+                handle.unlink()
+            except Exception as e:            # noqa: BLE001 - see shutdown docs
+                log.error(f"Could not unlink shared memory {handle.name}: {e}")
+        left = [h for h in cls._global_handles if h._unlink_on_exit]
+        if left:
+            log.warning(f"{len(left)} shared memory segment(s) still named")
+        return not left
 
     def copy_from(self, buffer):
         self.shm.buf[:len(buffer)] = buffer
@@ -615,7 +660,7 @@ class SharedMemoryHandle:
                 SharedMemoryHandle._global_handles.remove(self)
 
     def _emergency_unlink(self):
-        """Emergency cleanup via atexit."""
+        """Kept for callers that registered this with atexit directly."""
         if self._unlink_on_exit:
             try:
                 self.shm.unlink()

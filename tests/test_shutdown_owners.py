@@ -161,3 +161,133 @@ def test_the_pool_is_released_before_the_session_snapshot(pool_state, monkeypatc
 
     registry.run()
     assert order == ["pool", "session"]
+
+
+# ── shared memory ─────────────────────────────────────────────────────────
+
+
+class _FakeSegment:
+    """A ``SharedMemoryHandle`` as far as release_all is concerned."""
+
+    def __init__(self, *, unlinks: bool) -> None:
+        self.name = "seg"
+        self._unlinks = unlinks
+        self._unlink_on_exit = True
+        self.unlinked = False
+
+    def unlink(self) -> None:
+        if not self._unlinks:
+            raise OSError("still mapped")
+        self.unlinked = True
+        self._unlink_on_exit = False
+
+
+@pytest.fixture
+def segments():
+    from weave.node.multiprocess_bridge import SharedMemoryHandle
+
+    saved = (list(SharedMemoryHandle._global_handles),
+             SharedMemoryHandle._participant)
+    SharedMemoryHandle._global_handles = []
+    SharedMemoryHandle._participant = None
+    yield SharedMemoryHandle
+    SharedMemoryHandle._global_handles, SharedMemoryHandle._participant = saved
+
+
+def test_every_segment_is_unlinked_by_one_participant(segments, monkeypatch):
+    """One participant for all of them, not one atexit hook per segment.
+
+    Per-segment registration left a dead callback holding every handle
+    the process ever created, and ran only at exit -- never before a
+    relaunch spawned the process that would inherit the names.
+    """
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+    first, second = _FakeSegment(unlinks=True), _FakeSegment(unlinks=True)
+    segments._global_handles.extend([first, second])
+    segments._register_with_registry()
+    segments._register_with_registry()          # idempotent
+
+    assert registry.run() is True
+    assert first.unlinked and second.unlinked
+
+
+def test_a_segment_that_will_not_unlink_is_reported(segments, monkeypatch):
+    """And does not stop the next one: this runs while the process dies."""
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+    stuck, fine = _FakeSegment(unlinks=False), _FakeSegment(unlinks=True)
+    segments._global_handles.extend([stuck, fine])
+    segments._register_with_registry()
+
+    assert registry.run() is False
+    assert fine.unlinked
+
+
+# ── the task ledger ───────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def ledger():
+    from weave.plugins.silk.functions.task_store import LEDGER
+
+    LEDGER.reopen()
+    yield LEDGER
+    LEDGER.reopen()
+
+
+def test_a_released_ledger_refuses_further_writes(ledger, monkeypatch):
+    """The point of the gate.
+
+    A relaunch spawns a second writer; this process must stop being one
+    first, and say so rather than writing anyway.
+    """
+    from weave.plugins.silk.functions.task_store import LedgerClosed
+
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+    with ledger.writing():
+        pass                                    # registers on first use
+
+    assert registry.run() is True
+    with pytest.raises(LedgerClosed):
+        with ledger.writing():
+            pass
+
+
+def test_release_waits_for_the_write_in_flight(ledger):
+    """A half-written plan is what one writer per process exists to avoid."""
+    import threading
+
+    started, may_finish = threading.Event(), threading.Event()
+    finished = []
+
+    def _write():
+        with ledger.writing():
+            started.set()
+            may_finish.wait(2.0)
+            finished.append(True)
+
+    worker = threading.Thread(target=_write)
+    worker.start()
+    started.wait(2.0)
+
+    assert ledger.release(timeout=0.2) is False, "it was still writing"
+    may_finish.set()
+    worker.join(2.0)
+    assert finished == [True], "the write ran to completion, uninterrupted"
+
+
+def test_a_plan_write_after_shutdown_is_a_refusal_not_a_crash(ledger, tmp_path,
+                                                              monkeypatch):
+    """What the agent sees: 'blocked', through the channel it already has."""
+    from weave.plugins.silk.functions.task_store import (
+        LedgerClosed, SqliteTaskStore,
+    )
+
+    store = SqliteTaskStore(root=tmp_path)
+    store.start(goal="ship it", tasks=[{"title": "first"}])
+    ledger.release(timeout=0.1)
+
+    with pytest.raises(LedgerClosed):
+        store.add_task(title="second", actor="test", rationale="because")

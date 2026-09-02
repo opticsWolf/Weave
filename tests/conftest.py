@@ -80,6 +80,34 @@ def _destroy_leftover_scenes() -> int:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_shutdown_registry():
+    """A registry per test, because running one is a one-way door.
+
+    ``ShutdownRegistry.run`` is deliberately terminal: it marks itself
+    as having run, and anything registering afterwards is released
+    immediately, on the reasoning that a resource built during teardown
+    still has to be let go of.  That is right for a process on its way
+    out and wrong for a test session, where the test that exercises a
+    relaunch would otherwise leave every later test's owners releasing
+    themselves the moment they register -- a closed task ledger, for
+    instance, refuses writes for the rest of the run.
+
+    Does nothing until something imports the module, so the no-Qt and
+    no-host tests are untouched.
+    """
+    module = sys.modules.get("weave.engine.shutdown")
+    if module is None:
+        yield
+        return
+    original = module._REGISTRY
+    module._REGISTRY = module.ShutdownRegistry()
+    try:
+        yield
+    finally:
+        module._REGISTRY = original
+
+
+@pytest.fixture(autouse=True)
 def _drain_qt_between_tests():
     yield
     try:

@@ -1092,13 +1092,19 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     serialising off-thread from an already-built dict. The measurement is
     still owed; the viewport section added on 2026-09-02 is two numbers
     and a point, so it does not change the answer.
-11. **Which owners still teardown themselves?** The pool and the model
-    server are on the `ShutdownRegistry`; the shared-memory segments in
-    `multiprocess_bridge` still register their own per-segment `atexit`
-    unlink, and the ledger has not been looked at. Neither is wrong
-    today — an unlink is order-independent in a way a VRAM allocation is
-    not — but "which owners are on the registry" should be an answer
-    somebody can read, not a thing to rediscover. *Raised 2026-09-02.*
+11. ~~**Which owners still teardown themselves?**~~ **Answered
+    2026-09-02.** Four are on the `ShutdownRegistry` and the list is
+    written down (`SESSION_PERSISTENCE.md`, "The shutdown registry"):
+    the pool, the model server, the shared-memory segments and the task
+    ledger. The segments moved off one `atexit` unlink per segment,
+    which leaked a callback and a live handle per buffer and never ran
+    before a relaunch. The ledger turned out not to be an unlink at all
+    but a *writer right* — `release` closes a process-wide gate and
+    waits out the write in flight so a relaunch cannot spawn a second
+    writer over a live transaction; a later write raises
+    `LedgerClosed`. What is still off the registry is deliberate:
+    plugin quiesce has its own protocol (§3.6) and autosave is a timer
+    the session owns.
 12. **Should closing a modified session block on a prompt at all, given
     autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
     is arguably ceremony inherited from applications without a snapshot. The

@@ -148,11 +148,12 @@ get_shutdown_registry().register("model server", pool.release,
                                  force=pool.kill, timeout_s=10.0)
 ```
 
-**The two owners that hold hardware are on it.**  The worker process
-pool (`_PoolManager`) and the GGUF model server (`GGUFModelPool`)
-register themselves — the pool lazily, on first use; the server once it
-answers `/v1/models`.  Three things that were not available while each
-owned its own teardown:
+**Four owners are on it.**  The worker process pool (`_PoolManager`),
+the GGUF model server (`GGUFModelPool`), the shared-memory segments
+(`SharedMemoryHandle`) and the task ledger (`_LedgerGate`) register
+themselves — each lazily, on first use, and the server once it answers
+`/v1/models`.  Three things that were not available while each owned
+its own teardown:
 
 * **Ordering.**  Reverse registration order puts both of them ahead of
   the session snapshot, whose deletion is the thing that means "this
@@ -172,6 +173,28 @@ The server used to be reachable only through the loader node's
 down.  `install_shutdown_handlers()` is called by each owner with no
 `app`, so the `atexit` tier exists even in a headless process; the
 host's own call, with a `QApplication`, still adds the graceful tier.
+
+The other two are on it for reasons of their own.  The **shared-memory
+segments** used to register one `atexit` unlink *per segment*, which
+accumulated a dead callback — and, through the bound method, a live
+handle — for every buffer the process ever created, and ran only at
+exit, never before a relaunch spawned the process that would inherit
+the names.  One class-level participant unlinks all of them.  Their
+order against the pool is deliberately not fought over: `unlink`
+removes a *name*, an already-mapped segment keeps working, and at
+shutdown nothing is attaching by name any more.
+
+The **task ledger** is the odd one out, because what it releases is not
+a resource but a *right*: the right to be this ledger's writer.
+`BEGIN IMMEDIATE` and WAL already serialise writers between processes,
+but nothing let this process say "no more writes, and the one in flight
+has finished" — which is exactly what a relaunch needs before it spawns
+a second writer.  `release` closes a process-wide gate and waits out
+the write in flight, reporting whether it went quiet; a write attempted
+afterwards raises `LedgerClosed`, so the agent sees a refusal through
+the channel it already has instead of a half-rendered plan.  There is
+no `force`: killing a transaction is the one thing the gate exists to
+prevent.
 
 ---
 
