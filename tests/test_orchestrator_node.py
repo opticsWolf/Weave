@@ -81,7 +81,11 @@ def _run_checks() -> None:
 
     # ── Orchestrator node: attaches delegate tools + runs a delegation ──
     orch = node("SilkOrchestratorNode")
-    orch.emit_stream = lambda *a, **k: None  # detach from graph plumbing
+    orch.title = "Coordinator"
+    streamed = []
+    orch.emit_stream = (  # detach from graph plumbing, keep the payloads
+        lambda port, payload=None, **k: streamed.append((port, payload))
+    )
     orch_toolset = ToolBox(db_pool=None, user_session={"agent_id": "orchestrator"})
     worker = AgentSpec(model_handle=_handle(["the worker's finding"]),
                        role=DEFAULT_ROLE, name="researcher", description="research")
@@ -93,12 +97,31 @@ def _run_checks() -> None:
     })
     assert "delegate" in orch_toolset.tools, "delegation tools mounted on toolset"
     assert result["response"].strip() == "done: integrated finding"
+
+    # Every line names who produced it: title for a human, uuid because
+    # titles are not unique, so merged streams stay attributable (D60.1).
+    events = [p for port, p in streamed if port == "tool_events"]
+    assert events, "the run streamed something"
+    assert all(e.get("agent") == "Coordinator" for e in events)
+    assert all(e.get("agent_id") == orch.unique_id for e in events)
+
+    # And the worker's own events came back up, tagged with the worker (D54).
+    worker_lines = [e for e in events if e.get("event") == "worker_event"]
+    assert worker_lines, "a fan-out is observable while it runs"
+    assert {e["worker"] for e in worker_lines} == {"researcher"}
+
+    # The observers are run-scoped; they must not outlive the run.
+    from weave.plugins.silk.functions.orchestrator import (
+        _ON_EVENT_ATTR, _SHOULD_STOP_ATTR,
+    )
+    assert getattr(orch_toolset, _ON_EVENT_ATTR, None) is None
+    assert getattr(orch_toolset, _SHOULD_STOP_ATTR, None) is None
     orch.cleanup()
     print("PASS orchestrator delegates end-to-end")
 
     # ── Orchestrator with workers but no toolset: runs as a plain agent ──
     orch2 = node("SilkOrchestratorNode")
-    orch2.emit_stream = lambda *a, **k: None
+    orch2.emit_stream = lambda *a, **k: None  # noqa: ARG005
     r2 = orch2.compute({
         "model_obj": _handle(["just answering directly"]),
         "toolset": None, "role": DEFAULT_ROLE,

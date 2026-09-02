@@ -26,6 +26,7 @@ from weave.plugins.silk.functions.orchestrator import (
     _CHAIN_ATTR,
     _DEPTH_ATTR,
     attach_orchestrator_tools,
+    set_orchestrator_observers,
     set_orchestrator_workers,
 )
 from weave.plugins.silk.functions.role import DEFAULT_ROLE
@@ -166,12 +167,26 @@ def test_depth_limit_blocks_recursion():
     assert not r["ok"] and "depth limit" in r["error"].lower()
 
 
-def test_delegate_marks_child_depth():
+def test_delegate_marks_child_depth_for_the_run_and_takes_it_off_again():
+    """The mark is run-scoped; the toolset it is written on is not.
+
+    A worker's toolset is a live graph object reused by every later run. It
+    has to see the incremented depth *while* it runs -- that is what stops a
+    worker-that-is-an-orchestrator recursing -- and must not keep it
+    afterwards, or its next run starts pre-charged and a worker later used
+    as a top-level orchestrator refuses to delegate at all (spec D52.2).
+    """
     child = _echo_toolbox()
     tb = _orchestrator([_worker("echoer", [_fence("echo", text="h"), "ok"],
                                 toolset=child)])
+    during: list[int] = []
+    set_orchestrator_observers(
+        tb, on_event=lambda worker, ev: during.append(getattr(child, _DEPTH_ATTR, 0)),
+    )
     _call(tb, "delegate", {"worker": "echoer", "task": "go"})
-    assert getattr(child, _DEPTH_ATTR, 0) == 1, "child toolset marked one deeper"
+    assert during and set(during) == {1}, "child toolset marked one deeper while it ran"
+    assert not hasattr(child, _DEPTH_ATTR), "and the mark does not outlive the run"
+    assert not hasattr(child, _CHAIN_ATTR)
 
 
 # ── integration: observable & gate-able because delegate is a normal tool ─
