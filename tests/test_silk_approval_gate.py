@@ -42,6 +42,11 @@ from weave.plugins.silk.functions.approval import (  # noqa: E402
 from weave.plugins.silk.functions.decision_seam import (  # noqa: E402
     DecisionSeam,
 )
+from weave.plugins.silk.functions.hook_catalog import (  # noqa: E402
+    ToolApprovalConfig,
+    attach_catalog_hooks,
+    tool_policy_from_config,
+)
 from weave.plugins.silk.functions.grants import (  # noqa: E402
     SCOPE_ALWAYS,
     SCOPE_RUN,
@@ -549,3 +554,57 @@ def test_an_all_agent_signoff_policy_installs_nothing():
     sandbox = SimpleNamespace(root_dir=tmp)
     attach_task_tools(box, sandbox)
     assert attach_signoff_gate(box, sandbox, mode="auto") is None
+
+
+# -- the catalog hook (the ToolBox node's surface) -------------------------
+
+
+def test_the_tool_approval_config_adds_names_on_top_of_a_band():
+    policy = tool_policy_from_config(ToolApprovalConfig(
+        preset="high_risk", tools="run_command, , send_email"))
+    assert policy == {"high": LEVEL_HUMAN, "run_command": LEVEL_HUMAN,
+                      "send_email": LEVEL_HUMAN}, (
+        "'ask before run_command' is the common case and fits no risk band"
+    )
+    assert tool_policy_from_config(ToolApprovalConfig()) == {}
+
+
+def test_selecting_both_catalog_hooks_installs_one_gate():
+    """D31: two policy domains, one middleware -- not two."""
+    tmp = tempfile.mkdtemp()
+    box = ToolBox(None, {"agent_id": "ag"})
+    sandbox = SimpleNamespace(root_dir=tmp)
+    attach_task_tools(box, sandbox)
+
+    @box.register("write_file", "writes a file", risk="high")
+    def _write(_pool, _session, **_kw):
+        return "wrote"
+
+    attach_catalog_hooks(box, sandbox, names=("signoff", "tool_approval"),
+                         configs={"signoff": {"preset": "strict"},
+                                  "tool_approval": {"preset": "high_risk",
+                                                    "durable_grants": False}})
+    assert len(box.hooks.middleware_entries(HOOK_WRAP_TOOL_EXECUTE)) == 1
+
+    seam, answerer = _seam(approve=False)
+    with run_seam(box, seam):
+        _call(box, "plan_start", {"goal": "g", "tasks": [{"title": "A"}]})
+        _refusal(_call(box, "write_file"))
+        _refusal(_call(box, "goal_revise", {"new_text": "G2",
+                                            "rationale": "pivot"}))
+    assert answerer.tools_asked_about == ["write_file", "goal_revise"]
+
+
+def test_tool_approval_alone_needs_no_task_store():
+    """The configuration that most needs a gate: file tools, no planning."""
+    tmp = tempfile.mkdtemp()
+    box, ran = _box()
+    attach_catalog_hooks(box, SimpleNamespace(root_dir=tmp),
+                         names=("tool_approval",),
+                         configs={"tool_approval": {"tools": "write_file",
+                                                    "durable_grants": False}})
+    seam, answerer = _seam()
+    with run_seam(box, seam):
+        assert _call(box, "write_file") == "wrote"
+        assert _call(box, "peek") == "peeked"
+    assert answerer.tools_asked_about == ["write_file"] and len(ran) == 2
