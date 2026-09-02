@@ -653,7 +653,7 @@ version control and are not a backup of the user's file.
 > `weave/canvas/relaunch.py` (the sequence) and
 > `cmd_validate_suite` / `cmd_restart_weave`.
 >
-> **Since the phases (2026-09-02).**  Four things the phase list left
+> **Since the phases (2026-09-02).**  Five things the phase list left
 > as prose rather than code, now closed:
 >
 > * **The shutdown registry has its real participants.**  Phase 5 shipped
@@ -677,7 +677,6 @@ version control and are not a backup of the user's file.
 >   graph and not the user's place in it.  Zoom plus the scene point at
 >   the centre of the view — not the transform, which would tie the file
 >   to the window size it was written at.
->
 > * **Every owner is on the registry, and the list is written down.**
 >   Phase 6's brief said "pools, model servers and ledger handles"; the
 >   last two arrived on 2026-09-02.  The shared-memory segments moved
@@ -691,6 +690,18 @@ version control and are not a backup of the user's file.
 >   afterwards is a `LedgerClosed` refusal rather than a half-rendered
 >   plan.  Answers question 11; `SESSION_PERSISTENCE.md` now names all
 >   four owners and what each one is on the registry *for*.
+> * **A shutdown says why, and asks before it interrupts.**  Two
+>   additions the owners turned out to need once they were on the
+>   registry.  `run(reason=...)` is recorded before anything is
+>   released, because "the plan was not modified" describes a quit and
+>   a relaunch equally and only one of them means the caller should
+>   stop: a relaunch's refusal is `retryable`, and the task tools
+>   return it as a result rather than raising, an agent having nowhere
+>   to put a traceback.  And a participant may answer `busy()`, which
+>   step 2 of §3.11 consults — refusing a restart while a plan write is
+>   in flight, the same way it already refuses one while a node is
+>   computing.  Shutdown itself never asks; a process on its way out
+>   does not get to wait.  Answers question 13.
 >
 > Still open, and tracked rather than hidden: `docs/SESSION_PERSISTENCE.md`
 > names the two honest limits (pid reuse; a failed spawn leaves the
@@ -1155,7 +1166,26 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     which is what `timeout_s` is for. `reopen` now has its non-test
     caller via `os.register_at_fork`, which also replaces the lock — in
     the child it would be held by a thread that does not exist.
-14. **Should closing a modified session block on a prompt at all, given
+14. **Which other owners owe a `busy()` probe?** Only the ledger
+    answers one today. A node computing is covered by §3.8's quiesce,
+    but a task submitted to the pool programmatically — no node, no
+    interaction — is not, and neither is a model server mid-generation;
+    both would be interrupted by a relaunch that could have asked. The
+    probe is cheap to add and the honest reason it is not there yet is
+    that nobody has been bitten. Related: a refusal makes the human
+    click Restart again, where a short bounded wait-then-retry might be
+    the kinder shape — decide when there is a second probe to weigh it
+    against. *Raised 2026-09-02.*
+15. **Is `retryable` a property of the plan tools or of every
+    agent-facing call?** The ledger's refusal now says whether asking
+    again will help, because the ledger is the thing a relaunch closes.
+    A file write, a subagent or an MCP call in flight across the same
+    restart has no comparable vocabulary — it either completes, or
+    fails in whatever words its own layer uses. Whether "not done, ask
+    again shortly" belongs in a shared result shape, or stays a
+    property of the one surface that can currently promise it, is
+    unsettled. *Raised 2026-09-02.*
+16. **Should closing a modified session block on a prompt at all, given
     autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
     is arguably ceremony inherited from applications without a snapshot. The
     conservative answer — and the one Phase 5 implements — is to ask, because
