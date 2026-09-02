@@ -205,6 +205,24 @@ INVARIANTS: tuple[Invariant, ...] = (
              "own record."),
         ),
     ),
+    Invariant(
+        id="I10",
+        title="Guard middleware is monotonic.",
+        source=SPEC_DOC,
+        enforced_by="functions/hooks.py, functions/approval.py",
+        fixtures=_fx(
+            "I10",
+            ("the_gate_outranks_an_earlier_registration",
+             "a middleware registered before the gate cannot answer around it",
+             ENFORCED),
+            ("a_later_registration_does_not_wrap_the_gate",
+             "registering after the gate does not displace it from position 0",
+             ENFORCED),
+            ("a_denial_never_fabricates_a_result",
+             "a refused call produces applied:false, never a success payload",
+             ENFORCED),
+        ),
+    ),
 )
 
 

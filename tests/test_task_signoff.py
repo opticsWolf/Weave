@@ -27,8 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from weave.plugins.silk.functions.tool_box import ToolBox
 from weave.plugins.silk.functions.tools.task_tracker import attach_task_tools
+from weave.plugins.silk.functions.approval import attach_signoff_gate
 from weave.plugins.silk.functions.signoff import (
-    attach_signoff_gate, preset_policy, normalize_policy,
+    preset_policy, normalize_policy,
     SIGNOFF_MODES, SIGNOFF_LEVELS, CHANGE_TYPES,
 )
 from weave.plugins.silk.functions.hook_catalog import (

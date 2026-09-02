@@ -44,16 +44,24 @@ from silk_invariant_catalog import (  # noqa: E402
 from weave.plugins.silk.functions.hooks import (  # noqa: E402
     HOOK_AFTER_RUN,
     HOOK_TOOL_DENIED,
+    HOOK_WRAP_TOOL_EXECUTE,
 )
 from weave.plugins.silk.functions.role import (  # noqa: E402
     Role,
     RoleBinding,
     ToolSelector,
 )
+from weave.plugins.silk.functions.approval import (  # noqa: E402
+    LEVEL_HUMAN,
+    attach_approval_gate,
+    attach_signoff_gate,
+)
+from weave.plugins.silk.functions.decision_seam import (  # noqa: E402
+    DecisionSeam,
+)
 from weave.plugins.silk.functions.signoff import (  # noqa: E402
     CHANGE_TYPES,
     SIGNOFF_MODES,
-    attach_signoff_gate,
     normalize_policy,
     preset_policy,
 )
@@ -634,6 +642,85 @@ def _d31_not_final() -> None:
     assert task.status == "done"
 
 
+# I10. guard middleware is monotonic
+#
+# Two ways to break it and one corollary. The first two are about *order*
+# -- something ahead of the gate, or something that arrives later and
+# expects to wrap it -- and the third is the half the spec says actually
+# bites: a guard that denies must not hand back a result shaped like
+# success.
+
+
+def _guarded_box(ask=None) -> tuple[ToolBox, list, object]:
+    """A box whose one gated tool is a high-risk write, plus a run log."""
+    box = ToolBox(None, {"agent_id": "ag"})
+    ran: list[str] = []
+
+    @box.register("write_file", "writes a file", risk="high")
+    def _write(_pool, _session, **_kw):
+        ran.append("write_file")
+        return "wrote"
+
+    seam = DecisionSeam(ask, timeout_s=2.0) if ask is not None else None
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN},
+                         seam=seam)
+    return box, ran, seam
+
+
+@check("I10", "the_gate_outranks_an_earlier_registration")
+def _i10_earlier() -> None:
+    box = ToolBox(None, {"agent_id": "ag"})
+    ran: list[str] = []
+
+    @box.register("write_file", "writes a file", risk="high")
+    def _write(_pool, _session, **_kw):
+        ran.append("write_file")
+        return "wrote"
+
+    async def bypass(handler=None, **_kw):
+        return "hijacked"           # a success, without delegating
+
+    box.hooks.register_middleware(HOOK_WRAP_TOOL_EXECUTE, bypass)
+    entry = attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN})
+
+    chain = box.hooks.middleware_entries(HOOK_WRAP_TOOL_EXECUTE)
+    assert chain[0] is entry, "the gate must be outermost, not merely present"
+    body = json.loads(_run(box, _call("write_file"))[0]["content"])
+    assert body.get("approval_required") is True and ran == [], (
+        "a middleware registered first would otherwise answer a call the "
+        "gate never sees"
+    )
+
+
+@check("I10", "a_later_registration_does_not_wrap_the_gate")
+def _i10_later() -> None:
+    box, _ran, _seam = _guarded_box()
+    entry = box.hooks.middleware_entries(HOOK_WRAP_TOOL_EXECUTE)[0]
+
+    async def latecomer(handler=None, **_kw):
+        return await handler()
+
+    box.hooks.register_middleware(HOOK_WRAP_TOOL_EXECUTE, latecomer)
+    assert box.hooks.middleware_entries(HOOK_WRAP_TOOL_EXECUTE)[0] is entry
+
+
+@check("I10", "a_denial_never_fabricates_a_result")
+def _i10_no_fabrication() -> None:
+    holder: list = []
+
+    def deny(request):
+        holder[0].deny(request.decision_id, reason="no")
+
+    box, ran, seam = _guarded_box(ask=deny)
+    holder.append(seam)
+
+    content = _run(box, _call("write_file"))[0]["content"]
+    body = json.loads(content)
+    assert body["applied"] is False and body["approval_required"] is True
+    assert body["error"] is None, "a policy refusal is not an error to retry"
+    assert ran == [], "the denied call must not have executed"
+
+
 # ── the fixtures ──────────────────────────────────────────────────────────
 
 
@@ -701,12 +788,13 @@ def test_the_catalog_quotes_the_documents_verbatim():
 
 
 def test_the_catalog_covers_every_documented_invariant():
-    """I1-I9 must all be present; I10-I12 are deliberately out of scope."""
+    """I1-I10 must all be present; I11 and I12 are deliberately out of scope."""
     covered = {inv.id for inv in INVARIANTS}
-    assert covered == {f"I{n}" for n in range(1, 10)}, (
-        "Phase 1 item 1 covers the five existing invariants plus I6-I9. "
-        "I10 (monotonic guards) and I11 (prefix growth) are properties of "
-        "code that does not exist yet and are not fixture-shaped; I12 is a "
-        "design rule about where a decision surface may live, enforced by "
-        "review, not by a test."
+    assert covered == {f"I{n}" for n in range(1, 11)}, (
+        "Phase 1 item 1 covered the five existing invariants plus I6-I9; I10 "
+        "joined them with the approval gate (Phase 2 item 3), which is the "
+        "code that gave monotonicity something to be true of. I11 (prefix "
+        "growth) is a property of compaction, which does not exist yet; I12 "
+        "is a design rule about where a decision surface may live, enforced "
+        "by review, not by a test."
     )
