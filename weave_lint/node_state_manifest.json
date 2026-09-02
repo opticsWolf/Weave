@@ -521,7 +521,7 @@
       "suite": "weave.plugins.silk.nodes.toolbox",
       "file": "weave/plugins/silk/nodes/toolbox.py",
       "state_api": 1,
-      "signature": "sha256:ef32677a9fcd8e691a7cf0c2c6efb491670a665e16cf5c15e76a0306be2160b1"
+      "signature": "sha256:e934c98acc0a28397d02341f834e93870bbed7267984e3e3dd38341fdf8a18a8"
     },
     "SilkToolSetNode": {
       "suite": "weave.plugins.silk.nodes.toolset",
