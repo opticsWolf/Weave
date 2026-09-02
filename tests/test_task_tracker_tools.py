@@ -97,18 +97,10 @@ def test_actor_from_user_session_and_history():
                for e in hist["history"])
 
 
-def test_request_signoff_parks_task_and_needs_summary():
+def test_the_request_signoff_tool_is_gone():
+    """D31/D32: the agent no longer has a verb for parking its own work."""
     tb = _box()
-    _call(tb, "plan_start", {"goal": "g", "tasks": [{"title": "one"}]})
-    # blank summary rejected at validation
-    assert _is_validation_error(_call(tb, "request_signoff", {"id": "t1",
-                                                              "summary": "  "}))
-    r = _call(tb, "request_signoff", {"id": "t1", "summary": "built the thing"})
-    assert r["ok"], r
-    view = _call(tb, "plan_view", {})
-    t1 = view["plan"]["tasks"][0]
-    assert t1["status"] == "awaiting_signoff"
-    assert t1["signoff_summary"] == "built the thing"
+    assert "request_signoff" not in tb.tools
 
 
 def test_plan_view_returns_snapshot_and_markdown():

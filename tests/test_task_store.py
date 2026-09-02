@@ -16,6 +16,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from weave.plugins.silk.functions.task_store import (
+    STATUSES,
     Conflict, SqliteTaskStore, open_task_ids, plan_changed_event, plan_to_json,
     render_markdown,
 )
@@ -163,50 +164,31 @@ def test_markdown_renders_gfm():
     assert md.isascii()                       # mordant expands the shortcodes
 
 
-def test_signoff_request_reject_approve_cycle():
+def test_the_parked_signoff_surface_is_gone():
+    """D31-D33: deleted, not deprecated -- and forward-only, so no column
+    lingers for a migration that will never be written."""
     s = _store()
     s.start(goal="g", tasks=[{"title": "A"}], actor="ag")
-    # agent parks the task with a summary
-    p = s.request_signoff(task_id="t1", summary="wired A, tests pass", actor="ag")
-    t1 = next(t for t in p.tasks if t.id == "t1")
-    assert t1.status == "awaiting_signoff" and t1.signoff_summary.startswith("wired")
-    assert s.pending_signoffs() == [
-        {"id": "t1", "title": "A", "summary": "wired A, tests pass",
-         "kind": "complete"}
-    ]
-    # user rejects -> back to in_progress with the note; NOT done
-    p = s.sign_off(task_id="t1", approved=False, by="frank", note="handle empty input")
-    t1 = next(t for t in p.tasks if t.id == "t1")
-    assert t1.status == "in_progress" and t1.signoff_by == "frank"
-    assert t1.signoff_note == "handle empty input"
-    # re-request + approve -> done, with the human as done_by / actor
-    s.request_signoff(task_id="t1", summary="added empty-input handling", actor="ag")
-    p = s.sign_off(task_id="t1", approved=True, by="frank", note="lgtm")
-    t1 = next(t for t in p.tasks if t.id == "t1")
-    assert t1.status == "done" and t1.done_by == "frank" and t1.signoff_by == "frank"
-    assert s.pending_signoffs() == []
-    # the human sign-off is the audit's top op, attributed to the user
-    h = s.history()
-    assert h[0]["op"] == "sign_off" and h[0]["actor"] == "frank"
+    for name in ("request_signoff", "request_goal_signoff", "sign_off",
+                 "pending_signoffs"):
+        assert not hasattr(s, name), f"{name} survived the deletion"
+
+    plan = s.load()
+    assert not hasattr(plan, "pending_goal")
+    assert not hasattr(plan.tasks[0], "signoff_summary")
+    assert "awaiting_signoff" not in STATUSES
+
+    columns = {row[1] for row in s._connect(s._locate_db()).execute(
+        "PRAGMA table_info(task)"
+    )}
+    assert not {c for c in columns if c.startswith("signoff")}
 
 
-def test_signoff_on_non_awaiting_conflicts():
-    s = _store()
-    s.start(goal="g", tasks=[{"title": "A"}], actor="ag")
-    c = s.sign_off(task_id="t1", approved=True, by="frank")
-    assert isinstance(c, Conflict) and "not awaiting" in c.reason
-    # request on a done task conflicts too
-    s.request_signoff(task_id="t1", summary="x", actor="ag")
-    s.sign_off(task_id="t1", approved=True, by="frank")
-    c = s.request_signoff(task_id="t1", summary="again", actor="ag")
-    assert isinstance(c, Conflict) and "already done" in c.reason
-
-
-def test_open_task_ids_excludes_awaiting_and_terminal():
+def test_open_task_ids_excludes_terminal_states():
     s = _store()
     s.start(goal="g", tasks=[{"title": "A"}, {"title": "B"}, {"title": "C"}],
             actor="ag")
-    s.request_signoff(task_id="t1", summary="a", actor="ag")   # awaiting
+    s.complete_task(task_id="t1", actor="ag", rationale="did it")
     s.rescope_task(task_id="t2", new_status="dropped", actor="ag", rationale="no")
     assert open_task_ids(s.load()) == ["t3"]                    # only C open
 

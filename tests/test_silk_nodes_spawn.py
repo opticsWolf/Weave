@@ -31,7 +31,6 @@ SILK_NODE_CLASSES = [
     "SilkOrchestratorNode",
     "SilkHookMonitorNode",
     "SilkPlanViewerNode",
-    "SilkSignOffNode",
     "ToolchainNode",
     "GGUFLNode",
     "ChatDisplayNode",

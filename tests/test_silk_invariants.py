@@ -614,11 +614,12 @@ def _d31_final() -> None:
     box, root = _gated_box([{"title": "only"}])
     body = json.loads(_run(box, _call("task_complete", id="t1",
                                       rationale="done"))[0]["content"])
-    assert body.get("signoff_required") is True, (
+    assert body.get("approval_required") is True, (
         "completing the last open task is a plan-closing completion"
     )
+    assert body.get("change_type") == "complete_final"
     task = next(t for t in SqliteTaskStore(root).load().tasks if t.id == "t1")
-    assert task.status != "done", "a parked completion must not have applied"
+    assert task.status != "done", "a refused completion must not have applied"
 
 
 @check("D31", "complete_stays_complete_with_work_left")
@@ -626,7 +627,7 @@ def _d31_not_final() -> None:
     box, root = _gated_box([{"title": "one"}, {"title": "two"}])
     body = json.loads(_run(box, _call("task_complete", id="t1",
                                       rationale="done"))[0]["content"])
-    assert not body.get("signoff_required"), (
+    assert not body.get("approval_required"), (
         "an ordinary completion is not gated by the 'final' preset"
     )
     task = next(t for t in SqliteTaskStore(root).load().tasks if t.id == "t1")

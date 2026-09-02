@@ -2,10 +2,15 @@
 """Configurable user sign-off gate (Qt-free).
 
 The gate is a wrap_tool_execute middleware attached with a handle to the ToolBox
-(so it can read plan state and park the task itself). It converts a gated
-``task_complete`` into a sign-off request — the model cannot mark its own work
-done. Modes: auto / requested (no gate) → completions (every task) → final (only
-the completion that would close the plan). See docs/TASK_TRACKER_PLAN.md.
+(so it can read plan state). It stops a gated ``task_complete`` -- the model
+cannot mark its own work done. Modes: auto / requested (no gate) -> completions
+(every task) -> final (only the completion that would close the plan).
+
+**Nothing is parked** (spec D31-D33): a gated change is *refused*, carrying
+``approval_required`` and the change type, rather than held in an
+``awaiting_signoff`` row for a later ``sign_off`` call. The park/apply path is
+deleted, so what these tests assert is that the change did not happen and the
+model was told why.
 """
 from __future__ import annotations
 
@@ -15,6 +20,8 @@ import os
 import sys
 import tempfile
 from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -86,7 +93,9 @@ def test_custom_policy_gates_only_configured_types():
     assert _call(tb, "task_complete", {"id": "t1", "rationale": "done"})["ok"]
     assert _status(tmp, "t1") == "done"                      # not gated
     r = _call(tb, "goal_revise", {"new_text": "G2", "rationale": "pivot"})
-    assert r.get("signoff_required") and r["task_id"] == "goal"  # gated + held
+    assert r.get("approval_required") and r["target"] == "goal"  # gated
+    assert r["change_type"] == "goal" and r["applied"] is False
+    assert SqliteTaskStore(tmp).load().goal.text == "g", "refused, not applied"
 
 
 def test_signoff_configured_as_a_catalog_hook():
@@ -99,35 +108,34 @@ def test_signoff_configured_as_a_catalog_hook():
                          configs={"signoff": {"preset": "completions"}})
     _call(tb, "plan_start", {"goal": "g", "tasks": [{"title": "A"}]})
     r = _call(tb, "task_complete", {"id": "t1", "rationale": "done"})
-    assert r.get("signoff_required") is True
-    assert _status(tmp, "t1") == "awaiting_signoff"
+    assert r.get("approval_required") is True
+    assert _status(tmp, "t1") != "done"
 
 
-def test_completions_mode_parks_every_completion():
+def test_completions_mode_refuses_every_completion():
     tb, tmp = _box("completions", [{"title": "A"}, {"title": "B"}])
     r = _call(tb, "task_complete", {"id": "t1", "rationale": "did A, verified"})
-    assert r.get("signoff_required") is True and r.get("error") is None
-    assert _status(tmp, "t1") == "awaiting_signoff"
-    # the completion rationale becomes the reviewer's summary
-    t1 = next(t for t in SqliteTaskStore(tmp).load().tasks if t.id == "t1")
-    assert "did A" in t1.signoff_summary
+    assert r.get("approval_required") is True and r.get("error") is None
+    assert r["change_type"] == "complete" and r["target"] == "t1"
+    assert _status(tmp, "t1") != "done", "the completion must not have applied"
 
 
 def test_final_mode_gates_only_the_last_open_task():
     tb, tmp = _box("final", [{"title": "A"}, {"title": "B"}])
     r = _call(tb, "task_complete", {"id": "t1", "rationale": "A done"})
-    assert r["ok"] is True and not r.get("signoff_required")   # not last → completes
+    assert r["ok"] is True and not r.get("approval_required")  # not last -> completes
     assert _status(tmp, "t1") == "done"
     r = _call(tb, "task_complete", {"id": "t2", "rationale": "B done"})
-    assert r.get("signoff_required") is True                   # last open → parked
-    assert _status(tmp, "t2") == "awaiting_signoff"
+    assert r.get("approval_required") is True                  # last open -> refused
+    assert r["change_type"] == "complete_final"
+    assert _status(tmp, "t2") != "done"
 
 
 def test_auto_and_requested_modes_do_not_gate():
     for mode in ("auto", "requested"):
         tb, tmp = _box(mode, [{"title": "A"}])
         r = _call(tb, "task_complete", {"id": "t1", "rationale": "done"})
-        assert r["ok"] is True and not r.get("signoff_required"), mode
+        assert r["ok"] is True and not r.get("approval_required"), mode
         assert _status(tmp, "t1") == "done"
 
 
@@ -142,43 +150,45 @@ def test_completions_mode_does_not_gate_deviations():
     # rescope / goal_revise apply immediately unless mode is strict
     tb, tmp = _box("completions", [{"title": "A"}, {"title": "B"}])
     r = _call(tb, "task_rescope", {"id": "t2", "rationale": "drop it"})
-    assert r["ok"] and not r.get("signoff_required")
+    assert r["ok"] and not r.get("approval_required")
     assert _status(tmp, "t2") == "dropped"
 
 
-def test_strict_mode_holds_rescope_until_approved():
+def test_strict_mode_refuses_a_rescope_and_leaves_no_trace():
+    """The point of deleting the parked path: nothing half-happened."""
     tb, tmp = _box("strict", [{"title": "A"}, {"title": "B"}])
     r = _call(tb, "task_rescope", {"id": "t2", "new_status": "dropped",
                                    "rationale": "out of scope"})
-    assert r.get("signoff_required") is True and r["task_id"] == "t2"
-    # held, not applied; no deviation yet
+    assert r.get("approval_required") is True and r["target"] == "t2"
     plan = SqliteTaskStore(tmp).load()
     t2 = next(t for t in plan.tasks if t.id == "t2")
-    assert t2.status == "awaiting_signoff" and t2.signoff_action["kind"] == "rescope"
+    assert t2.status == "pending", "unchanged, not held in a parked status"
     assert not any(d.target == "t2" for d in plan.deviations)
-    # approve → applied + deviation recorded (human actor)
-    plan = SqliteTaskStore(tmp).sign_off(task_id="t2", approved=True, by="frank")
-    t2 = next(t for t in plan.tasks if t.id == "t2")
-    assert t2.status == "dropped"
-    assert any(d.kind == "drop_task" and d.target == "t2" for d in plan.deviations)
 
 
-def test_strict_mode_holds_goal_revise_until_approved():
+def test_strict_mode_refuses_a_goal_revision():
     tb, tmp = _box("strict", [{"title": "A"}])
     r = _call(tb, "goal_revise", {"new_text": "New goal", "rationale": "pivot"})
-    assert r.get("signoff_required") is True and r["task_id"] == "goal"
-    s = SqliteTaskStore(tmp)
-    plan = s.load()
-    assert plan.goal.text == "g" and plan.pending_goal["new_text"] == "New goal"
-    assert any(i["id"] == "goal" for i in s.pending_signoffs())
-    # reject leaves the goal unchanged and clears the hold
-    plan = s.sign_off(task_id="goal", approved=False, by="frank", note="later")
-    assert plan.goal.text == "g" and plan.pending_goal is None
-    # re-request via the tool + approve → applied
-    _call(tb, "goal_revise", {"new_text": "New goal", "rationale": "pivot"})
-    plan = s.sign_off(task_id="goal", approved=True, by="frank")
-    assert plan.goal.text == "New goal" and plan.goal.revised
-    assert any(d.kind == "revise_goal" for d in plan.deviations)
+    assert r.get("approval_required") is True and r["target"] == "goal"
+    plan = SqliteTaskStore(tmp).load()
+    assert plan.goal.text == "g" and not plan.goal.revised
+    assert not plan.deviations
+
+
+def test_the_gate_is_essential_and_bound_to_the_plan_tools():
+    """D11/D13/D14: a Role cannot drop it, and it only sees the plan tools."""
+    from weave.plugins.silk.functions.hooks import (
+        HOOK_WRAP_TOOL_EXECUTE, EssentialHookError,
+    )
+
+    tb, _tmp = _box("strict", [{"title": "A"}])
+    entries = tb.hooks.middleware_entries(HOOK_WRAP_TOOL_EXECUTE)
+    gate = next(e for e in entries if e.essential)
+    assert gate.tools == frozenset(
+        {"task_add", "task_complete", "task_rescope", "goal_revise"}
+    )
+    with pytest.raises(EssentialHookError):
+        tb.hooks.unregister_middleware(HOOK_WRAP_TOOL_EXECUTE, gate)
 
 
 def _run() -> int:

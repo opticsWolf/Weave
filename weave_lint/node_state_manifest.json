@@ -493,12 +493,6 @@
       "state_api": 1,
       "signature": "sha256:7f0ef8b469f06289ad49329552ed69a40926b391020c146edb2bf2b82ee012f3"
     },
-    "SilkSignOffNode": {
-      "suite": "weave.plugins.silk.nodes.signoff_node",
-      "file": "weave/plugins/silk/nodes/signoff_node.py",
-      "state_api": 1,
-      "signature": "sha256:c522d09826f0802d78340dab7df4308917da338510b8d701da388e7847a0f22c"
-    },
     "SilkToolBoxNode": {
       "suite": "weave.plugins.silk.nodes.toolbox",
       "file": "weave/plugins/silk/nodes/toolbox.py",

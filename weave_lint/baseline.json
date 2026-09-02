@@ -113,8 +113,6 @@
     "weave/plugins/silk/nodes/role.py\u0000WV204\u0000datatype 'silk_role' (port 'role') is not a known registry identifier (\u00a74.2)",
     "weave/plugins/silk/nodes/role.py\u0000WV204\u0000datatype 'silk_toolset' (port 'toolset') is not a known registry identifier (\u00a74.2)",
     "weave/plugins/silk/nodes/role.py\u0000WV303\u0000'SilkRoleNode.compute()' never checks is_compute_cancelled() \u2014 add cooperative cancellation at chunk boundaries",
-    "weave/plugins/silk/nodes/signoff_node.py\u0000WV118\u0000'SilkSignOffNode': QLineEdit widget 'by' has no debounced(...) policy \u2014 rapid typing will storm the evaluator (\u00a75.1)",
-    "weave/plugins/silk/nodes/signoff_node.py\u0000WV118\u0000'SilkSignOffNode': QLineEdit widget 'note' has no debounced(...) policy \u2014 rapid typing will storm the evaluator (\u00a75.1)",
     "weave/plugins/silk/nodes/toolbox.py\u0000WV204\u0000datatype 'dirpath_list' (port 'root_paths') is not a known registry identifier (\u00a74.2)",
     "weave/plugins/silk/nodes/toolbox.py\u0000WV204\u0000datatype 'dirpath_list' (port 'sandbox_roots') is not a known registry identifier (\u00a74.2)",
     "weave/plugins/silk/nodes/toolbox.py\u0000WV204\u0000datatype 'silk_toolbox' (port 'toolbox') is not a known registry identifier (\u00a74.2)",
