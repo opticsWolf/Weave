@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from weave.plugins.silk.functions.task_store import (
+    PLAN_SCHEMA_VERSION,
     STATUSES,
-    Conflict, SqliteTaskStore, open_task_ids, plan_changed_event, plan_to_json,
-    render_markdown,
+    Conflict, PlanSchemaVersionError, SqliteTaskStore, open_task_ids,
+    plan_changed_event, plan_to_json, render_markdown,
 )
 
 
@@ -209,6 +211,62 @@ def test_plan_changed_event_dedups_by_revision():
     e2 = plan_changed_event(s, last)
     assert e2 is not None and e2["revision"] > last
     assert any(t["title"] == "b" for t in e2["plan"]["tasks"])
+
+
+# -- the schema stamp (spec D39) -------------------------------------------
+
+
+def _plan_db(store) -> str:
+    return str(store._locate_db())
+
+
+def test_a_new_plan_file_is_stamped_with_its_schema_version():
+    s = _store()
+    s.start(goal="g", tasks=[{"title": "a"}], actor="x")
+    con = sqlite3.connect(_plan_db(s))
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] ==             PLAN_SCHEMA_VERSION
+    finally:
+        con.close()
+
+
+def test_an_unstamped_file_is_adopted_not_refused():
+    """Every plan file written before D39 reads back zero, and the schema it
+    carries *is* version 1 -- there is nothing to migrate, so it is stamped."""
+    s = _store()
+    s.start(goal="g", tasks=[{"title": "a"}], actor="x")
+    path = _plan_db(s)
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA user_version=0")
+    con.close()
+
+    reopened = SqliteTaskStore(root=s.root)
+    assert reopened.load() is not None
+    con = sqlite3.connect(path)
+    try:
+        assert con.execute("PRAGMA user_version").fetchone()[0] ==             PLAN_SCHEMA_VERSION
+    finally:
+        con.close()
+
+
+def test_a_file_from_another_schema_says_so_on_open():
+    """D39's whole point: the failure names the file and what to do about it,
+    instead of surfacing as an OperationalError from inside a column list."""
+    s = _store()
+    s.start(goal="g", tasks=[{"title": "a"}], actor="x")
+    path = _plan_db(s)
+    con = sqlite3.connect(path)
+    con.execute(f"PRAGMA user_version={PLAN_SCHEMA_VERSION + 1}")
+    con.close()
+
+    reopened = SqliteTaskStore(root=s.root)
+    try:
+        reopened.load()
+    except PlanSchemaVersionError as exc:
+        assert "delete it" in str(exc) and "newer" in str(exc)
+        assert exc.found == PLAN_SCHEMA_VERSION + 1
+    else:
+        raise AssertionError("a plan file from another schema must not load")
 
 
 def _run() -> int:

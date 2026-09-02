@@ -34,7 +34,9 @@ from weave.plugins.silk.functions.approval import (  # noqa: E402
     TOOL_PRESETS,
     attach_approval_gate,
     attach_signoff_gate,
+    bind_run_seam,
     normalize_tool_policy,
+    run_seam,
     tool_preset_policy,
 )
 from weave.plugins.silk.functions.decision_seam import (  # noqa: E402
@@ -322,6 +324,46 @@ def test_remember_always_without_a_store_still_approves_this_call():
     attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN},
                          seam=seam)          # no durable store configured
     assert _call(box, "write_file") == "wrote" and ran == ["write_file"]
+
+
+# -- the seam is bound per run (D38) ---------------------------------------
+
+
+def test_a_seam_bound_at_run_time_is_the_one_the_gate_asks():
+    """The gate is installed when the box is built; who to ask arrives later."""
+    box, ran = _box()
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN})
+    seam, answerer = _seam()
+
+    bind_run_seam(box, seam)
+    assert _call(box, "write_file") == "wrote"
+    assert answerer.tools_asked_about == ["write_file"] and ran == ["write_file"]
+
+
+def test_unbinding_leaves_a_gate_with_nothing_to_ask():
+    box, ran = _box()
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN})
+    seam, _answerer = _seam()
+
+    with run_seam(box, seam):
+        assert _call(box, "write_file") == "wrote"
+    _refusal(_call(box, "write_file"))
+    assert ran == ["write_file"], (
+        "a seam left bound after its run is a widget nobody is watching"
+    )
+
+
+def test_an_attached_seam_wins_over_a_bound_one():
+    """A headless embedder with exactly one seam is not overridden by a run."""
+    box, _ran = _box()
+    attached, attached_answerer = _seam()
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN},
+                         seam=attached)
+    bound, bound_answerer = _seam()
+
+    bind_run_seam(box, bound)
+    _call(box, "write_file")
+    assert attached_answerer.asked and bound_answerer.asked == []
 
 
 # -- fail closed (D36) -----------------------------------------------------
