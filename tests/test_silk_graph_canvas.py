@@ -1,0 +1,179 @@
+# -*- coding: utf-8 -*-
+"""The canvas half of graph authoring (real Qt, subprocess) — D70, D72.
+
+The policy tests run against a fake resolver; this one runs against a
+real `Canvas`, because the claim that matters cannot be faked: every
+edit the agent makes is **one undoable command on the canvas's own undo
+stack**, so the human takes it back with the gesture they take back their
+own work. An agent whose edits could not be undone would be a different
+and much more dangerous tool.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _run_checks() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+
+    import weave.plugins.silk  # noqa: F401  (registers nodes)
+    from weave.canvas.core import Canvas
+    from weave.plugins.silk.functions.graph_author import (
+        OP_CONNECT, OP_DESCRIBE, OP_LIST, OP_PLACE, OP_REMOVE,
+    )
+    from weave.plugins.silk.functions.main_thread_call import (
+        CallRequest, MainThreadCall,
+    )
+    from weave.plugins.silk.nodes.graph_canvas import CanvasAuthor
+    from weave.registry import NODE_REGISTRY
+
+    canvas = Canvas()
+    agent = NODE_REGISTRY.instantiate("SilkAgentNode")
+    canvas.add_node(agent, (0.0, 0.0))
+
+    seam = MainThreadCall(timeout_s=5.0)
+    author = CanvasAuthor(agent, seam)
+
+    def perform(op, **args):
+        """Run one op inline -- this test *is* the main thread."""
+        return author._perform(CallRequest(call_id="t", op=op, args=args))
+
+    def settle(timeout_s: float = 5.0):
+        """Let the canvas finish grouping.
+
+        `UndoManager.push` opens a macro and closes it a tick or two later,
+        once the evaluation fence is clear and the macro has stopped
+        growing -- that is how a cascade (a node plus the edges its
+        placement rewires) becomes *one* entry. So an agent edit is one
+        undo step only after the canvas has settled, and the honest test
+        is to let it.
+        """
+        manager = canvas.undo_manager
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            app.processEvents()
+            if not manager._in_macro and not manager._deferred_pushes:
+                return
+            time.sleep(0.01)
+        raise AssertionError("the canvas never closed its macro")
+
+    def undo_depth():
+        settle()
+        return len(canvas.undo_manager._undo_stack)
+
+    # ── the agent can see the graph it is in ──
+    described = perform(OP_DESCRIBE)
+    assert described["ok"], described
+    assert described["value"]["agent_id"] == str(agent.unique_id)
+    assert any(n["class_name"] == "SilkAgentNode"
+               for n in described["value"]["nodes"])
+    print("PASS the agent can read the canvas it is running on")
+
+    listed = perform(OP_LIST, allowed=["SilkTaskNode"])
+    assert listed["ok"] and listed["value"]["total"] == 1
+    entry = listed["value"]["nodes"][0]
+    assert entry["display_name"] and (entry["inputs"] or entry["outputs"]), (
+        "the descriptions the model reads are the ones already written "
+        "for the node UI (D69)"
+    )
+    print("PASS the whitelist renders with ports the model can use")
+
+    # ── a placement is one undo step ──
+    before = undo_depth()
+    placed = perform(OP_PLACE, class_name="SilkTaskNode",
+                     position=[120.0, 40.0], title="plan")
+    assert placed["ok"], placed
+    new_id = placed["value"]["id"]
+    assert undo_depth() == before + 1, "one tool call, one undo step (D72)"
+    assert any(str(getattr(item, "unique_id", "")) == new_id
+               for item in canvas.items()), "the node is really on the canvas"
+    print("PASS a placement is one undoable command")
+
+    canvas.undo_manager.undo()
+    settle()
+    assert not any(str(getattr(item, "unique_id", "")) == new_id
+                   for item in canvas.items()), (
+        "the human undoes the agent's edit with the same gesture they "
+        "undo their own -- the primary safety property of D72"
+    )
+    canvas.undo_manager.redo()
+    settle()
+    print("PASS the human can undo what the agent placed")
+
+    # ── an illegal connection is refused with a reason, not a broken graph ──
+    task_id = perform(OP_PLACE, class_name="SilkTaskNode",
+                      position=[300.0, 40.0])["value"]["id"]
+    bad = perform(OP_CONNECT, src_id=task_id, src_port="plan",
+                  dst_id=str(agent.unique_id), dst_port="inbox")
+    assert not bad["ok"] and "connect" in bad["error"], bad
+    print("PASS the port type system refuses with a reason the model can act on")
+
+    missing = perform(OP_CONNECT, src_id=task_id, src_port="nope",
+                      dst_id=str(agent.unique_id), dst_port="inbox")
+    assert not missing["ok"] and "it has:" in missing["error"], (
+        "a wrong port name comes back with the names that exist"
+    )
+    print("PASS a bad port name is answered with the real ones")
+
+    # ── removal takes the node and its edges in one step ──
+    before = undo_depth()
+    removed = perform(OP_REMOVE, id=task_id)
+    assert removed["ok"], removed
+    assert undo_depth() == before + 1
+    assert not any(str(getattr(item, "unique_id", "")) == task_id
+                   for item in canvas.items())
+    canvas.undo_manager.undo()
+    settle()
+    assert any(str(getattr(item, "unique_id", "")) == task_id
+               for item in canvas.items()), "and undo puts it back"
+    print("PASS a removal is one undoable command too")
+
+    # ── no canvas: refuse, never half-build ──
+    orphan = NODE_REGISTRY.instantiate("SilkAgentNode")
+    lonely = CanvasAuthor(orphan, MainThreadCall(timeout_s=1.0))
+    answer = lonely._perform(CallRequest(call_id="t", op=OP_PLACE,
+                                         args={"class_name": "SilkTaskNode"}))
+    assert not answer["ok"] and "no canvas" in answer["error"], answer
+    print("PASS a node with no scene refuses instead of guessing")
+
+    # ── the seam delivers across threads and comes back with the result ──
+    import threading
+
+    seam2 = MainThreadCall(timeout_s=5.0)
+    author2 = CanvasAuthor(agent, seam2)
+    seam2.attach(lambda request: author2._serve(request))  # inline resolver
+    results: list = []
+    worker = threading.Thread(
+        target=lambda: results.append(seam2.call(OP_DESCRIBE)))
+    worker.start()
+    worker.join(timeout=5.0)
+    assert results and results[0].ok, "the worker got an answer back"
+    print("PASS a worker thread reaches the canvas and gets a result")
+
+    agent.cleanup()
+    orphan.cleanup()
+
+
+def test_graph_canvas():
+    proc = subprocess.run(
+        [sys.executable, os.path.abspath(__file__)],
+        capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, (
+        f"Graph canvas check failed (exit {proc.returncode}):\n"
+        f"{proc.stdout}\n{proc.stderr}"
+    )
+
+
+if __name__ == "__main__":
+    _run_checks()
+    print("PASS test_graph_canvas")
