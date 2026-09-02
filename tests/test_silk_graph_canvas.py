@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def _run_checks() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])  # noqa: F841
@@ -158,6 +159,46 @@ def _run_checks() -> None:
     worker.join(timeout=5.0)
     assert results and results[0].ok, "the worker got an answer back"
     print("PASS a worker thread reaches the canvas and gets a result")
+
+    # ── the whitelist widget follows a hot load (D74) ──
+    from weave.plugins.silk.widgets.node_whitelist import NodeWhitelistWidget
+
+    picker = NodeWhitelistWidget()
+    picker.set_value(["SilkTaskNode", "GoneNode"])
+    assert picker.get_value() == ["GoneNode", "SilkTaskNode"]
+    assert picker.missing() == ["GoneNode"], (
+        "a ticked class the registry lost is reported here, not as a "
+        "refusal the agent hits halfway through building something (D71)"
+    )
+
+    def tree_names():
+        names = set()
+        for i in range(picker._tree.topLevelItemCount()):
+            parent = picker._tree.topLevelItem(i)
+            for j in range(parent.childCount()):
+                names.add(parent.child(j).data(
+                    0, Qt.ItemDataRole.UserRole))
+        return names
+
+    assert "SilkTaskNode" in tree_names()
+
+    class HotLoadedProbeNode(NODE_REGISTRY.get_node_class("SilkTaskNode")):
+        node_category = "Probe"
+
+    NODE_REGISTRY.register(HotLoadedProbeNode)
+    settle_widget = time.monotonic() + 2.0
+    while time.monotonic() < settle_widget:
+        app.processEvents()
+        if "HotLoadedProbeNode" in tree_names():
+            break
+        time.sleep(0.01)
+    assert "HotLoadedProbeNode" in tree_names(), (
+        "a suite loaded into the running session is placeable by the "
+        "tools immediately; without this the user could not tick it "
+        "without rebuilding the graph (D74)"
+    )
+    NODE_REGISTRY.unregister(HotLoadedProbeNode.__name__)
+    print("PASS the whitelist picks up a class loaded into the session")
 
     # ── the session ops ride the same resolver (§19, D70) ──
     import tempfile
