@@ -53,6 +53,7 @@ def _run_checks() -> None:
     import weave.plugins.silk  # noqa: F401  (registers nodes)
     from weave.registry import NODE_REGISTRY
     from weave.plugins.silk.functions.role import DEFAULT_ROLE
+    from weave.plugins.silk.functions.stream_events import EventType
     from weave.plugins.silk.functions.subagent import AgentSpec
     from weave.plugins.silk.functions.tool_box import ToolBox
     from weave.plugins.silk.functions.messaging import AgentMessage
@@ -100,15 +101,23 @@ def _run_checks() -> None:
 
     # Every line names who produced it: title for a human, uuid because
     # titles are not unique, so merged streams stay attributable (D60.1).
-    events = [p for port, p in streamed if port == "tool_events"]
+    # One typed vocabulary on one port (D2/D3): every line carries `type`.
+    events = [p for port, p in streamed if port == "events"]
     assert events, "the run streamed something"
+    assert all(e.get("type") for e in events), "every event is typed"
     assert all(e.get("agent") == "Coordinator" for e in events)
     assert all(e.get("agent_id") == orch.unique_id for e in events)
 
+    kinds = {e["type"] for e in events}
+    assert EventType.RUN_START.value in kinds, "the loop's events ride the port"
+    assert EventType.RUN_FINISHED.value in kinds, "and so do the hook path's"
+    assert EventType.CHAT_TURN.value in kinds, "the chat turn is an event now"
+
     # And the worker's own events came back up, tagged with the worker (D54).
-    worker_lines = [e for e in events if e.get("event") == "worker_event"]
+    worker_lines = [e for e in events if e["type"] == EventType.WORKER.value]
     assert worker_lines, "a fan-out is observable while it runs"
     assert {e["worker"] for e in worker_lines} == {"researcher"}
+    assert all("digest" in e for e in worker_lines), "content-light, but says what"
 
     # The observers are run-scoped; they must not outlive the run.
     from weave.plugins.silk.functions.orchestrator import (

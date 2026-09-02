@@ -453,41 +453,77 @@ def test_invalid_hook_config_falls_back_to_defaults():
 # ── event formatting / counting (Hook Monitor logic) ─────────────────────
 
 
-def test_format_event_covers_all_kinds():
+def test_format_event_covers_every_type():
+    """One vocabulary, one formatter: every EventType renders (spec D2)."""
     from weave.plugins.silk.functions.event_format import format_event
+    from weave.plugins.silk.functions.stream_events import EventType
 
-    samples = [
-        {"event": "run_started"},
-        {"event": "model_request", "round": 1},
-        {"event": "model_response", "round": 1, "chars": 42},
-        {"event": "tool_call", "tool": "read_file", "args": {"path": "a.txt"}},
-        {"event": "tool_result", "tool": "read_file", "chars": 120},
-        {"event": "tool_denied", "tool": "write_file"},
-        {"event": "run_finished", "rounds": 2, "elapsed_s": 1.25},
-    ]
-    lines = [format_event(e) for e in samples]
-    assert "read_file" in lines[3] and "a.txt" in lines[3]
-    assert "DENIED" in lines[5]
-    assert "2 round(s)" in lines[6]
-    assert all(line.startswith("[") for line in lines), "every line is timestamped"
+    samples = {
+        EventType.RUN_START: {"context_length": 8192},
+        EventType.RUN_FINISHED: {"rounds": 2, "elapsed_s": 1.25},
+        EventType.RUN_RESULT: {"outcome": "completed"},
+        EventType.MODEL_REQUEST: {"round": 1},
+        EventType.MODEL_RESPONSE: {"round": 1, "chars": 42},
+        EventType.TOOL_CALL: {"tool_name": "read_file",
+                              "tool_args": {"path": "a.txt"}},
+        EventType.TOOL_RESULT: {"tool_name": "read_file", "chars": 120},
+        EventType.TOOL_DENIED: {"tool_name": "write_file"},
+        EventType.PLAN: {"revision": 4},
+        EventType.COMPACTION: {"turns_dropped": 3, "tokens_before": 900,
+                               "tokens_after": 300},
+        EventType.DECISION_REQUEST: {"kind": "approval", "prompt": "ok?"},
+        EventType.DECISION_RESPONSE: {"kind": "approval", "approved": True},
+        EventType.ERROR: {"context": "stream_response", "error": "boom"},
+        EventType.USAGE_LIMIT: {"limit_type": "requests", "limit_value": 4,
+                                "current_value": 5},
+        EventType.REFLECTION: {"retry_count": 0, "max_retries": 2,
+                               "error_type": "validation"},
+        EventType.WORKER: {"worker": "researcher", "event_type": "EventToolCall",
+                           "digest": "read_file"},
+        EventType.CHAT_TURN: {"ai": "hello"},
+        EventType.DELTA: {"chars": 3},
+        EventType.FINAL_RESULT: {},
+    }
+    assert set(samples) == set(EventType), "a new event type needs a log line"
+
+    lines = {member: format_event({"type": member.value, **fields})
+             for member, fields in samples.items()}
+    assert "read_file" in lines[EventType.TOOL_CALL]
+    assert "a.txt" in lines[EventType.TOOL_CALL]
+    assert "DENIED" in lines[EventType.TOOL_DENIED]
+    assert "2 round(s)" in lines[EventType.RUN_FINISHED]
+    assert "revision 4" in lines[EventType.PLAN]
+    assert "researcher" in lines[EventType.WORKER]
+    assert all(line.startswith("[") for line in lines.values()),         "every line is timestamped"
+
+
+def test_format_event_names_the_agent_when_streams_are_merged():
+    from weave.plugins.silk.functions.event_format import format_event
+    from weave.plugins.silk.functions.stream_events import EventType
+
+    line = format_event({"type": EventType.MODEL_REQUEST.value, "round": 1,
+                         "agent": "Coordinator"})
+    assert "Coordinator" in line
 
 
 def test_event_counter_and_dedup_key():
     from weave.plugins.silk.functions.event_format import EventCounter, event_key
+    from weave.plugins.silk.functions.stream_events import EventType
 
+    call = EventType.TOOL_CALL.value
     counter = EventCounter()
-    counter.record({"event": "tool_call", "tool": "read_file"})
-    counter.record({"event": "tool_call", "tool": "read_file"})
-    counter.record({"event": "tool_denied", "tool": "write_file"})
-    counter.record({"event": "run_finished"})
+    counter.record({"type": call, "tool_name": "read_file"})
+    counter.record({"type": call, "tool_name": "read_file"})
+    counter.record({"type": EventType.TOOL_DENIED.value, "tool_name": "write_file"})
+    counter.record({"type": EventType.RUN_FINISHED.value})
 
-    assert counter.kinds["tool_call"] == 2
+    assert counter.kinds[call] == 2
     assert counter.tools["read_file"] == 2
     assert "denied: 1" in counter.summary()
     assert counter.as_dict()["tools"] == {"read_file": 2}
 
     assert event_key({"run_id": "r", "seq": 3}) == ("r", 3)
-    assert event_key({"event": "tool_call"}) is None, "no key → no dedup"
+    assert event_key({"type": call}) is None, "no key → no dedup"
 
     counter.clear()
     assert not counter.kinds and not counter.tools

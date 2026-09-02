@@ -35,7 +35,7 @@
       "suite": "weave.plugins.silk.nodes.chat_display",
       "file": "weave/plugins/silk/nodes/chat_display.py",
       "state_api": 1,
-      "signature": "sha256:1c871f4c51d382783558bb05c0000cdf0a53970ffea251a1de867c7bde2b7967"
+      "signature": "sha256:660518153c7da6606f895e87613ab1c770fadefab48369886eb41b3e4bfdd2ea"
     },
     "CodeDiffNode": {
       "suite": "weave.library.code.nodes.code",
@@ -461,7 +461,7 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:c51ee640a9882902e94a7d6f2b773e60fcd125c98290951d5a1a2ae60a9cb305"
+      "signature": "sha256:50055d35c2e83722e97058b3023784b70e526bd3a8a880951d0e27c76bf57d33"
     },
     "SilkAgentSpecNode": {
       "suite": "weave.plugins.silk.nodes.agent_spec",
