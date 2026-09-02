@@ -189,20 +189,15 @@ INVARIANTS: tuple[Invariant, ...] = (
         id="I9",
         title="Compaction cuts on whole-round boundaries.",
         source=SPEC_DOC,
-        enforced_by="(not yet implemented)",
+        enforced_by="functions/compaction.py, functions/graph_engine.py",
         fixtures=_fx(
             "I9",
             ("an_assistant_turn_and_its_results_move_together",
              "compacting never separates tool_calls from their tool results",
-             PENDING,
-             "Compaction does not exist yet (G14); it is spec §12 and Phase 2. "
-             "The fixture is written first so the implementation has a target."),
+             ENFORCED),
             ("a_tool_result_is_never_orphaned",
              "no surviving tool-role message lacks its assistant turn",
-             PENDING,
-             "Same: waiting on §12. This is the half that corrupts the *next* "
-             "request rather than the current one, which is why it gets its "
-             "own record."),
+             ENFORCED),
         ),
     ),
     Invariant(

@@ -543,44 +543,75 @@ def _i8_search_gated() -> None:
     )
 
 
-# ── I9. compaction cuts on whole-round boundaries (PENDING) ───────────────
+# ── I9. compaction cuts on whole-round boundaries ────────────────────────
 
 
-def _compaction():
-    from weave.plugins.silk.functions import agent_loop
+def _compacted(history, **kw):
+    """Run a real compaction over *history* and return what survived."""
+    from weave.plugins.silk.functions.compaction import Compactor
 
-    fn = getattr(agent_loop, "compact_history", None)
-    assert fn is not None, "compaction does not exist yet (G14, spec §12)"
-    return fn
+    engine = _CompactionEngine(history)
+    Compactor(summarizer=lambda _text: "summary", **kw).maybe_compact(
+        engine, force=True)
+    return engine.history
+
+
+class _CompactionEngine:
+    """The rewrite operation under the rule, over a plain history list."""
+
+    def __init__(self, history):
+        self.history = history
+
+    def replace_history_prefix(self, count, summary, **_kw):
+        assert self.history[count].get("role") != "tool", (
+            "the compactor planned a cut the engine has to refuse (I9)"
+        )
+        self.history[:count] = [{"role": "user", "content": summary}]
+        return count
+
+    def count_prompt_tokens(self):
+        return sum(len(str(m.get("content", ""))) for m in self.history) // 4
 
 
 @check("I9", "an_assistant_turn_and_its_results_move_together")
 def _i9_pairs_move() -> None:
-    compact = _compaction()
     history = [
         {"role": "user", "content": "go"},
         {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
         {"role": "tool", "tool_call_id": "c1", "content": "r1"},
         {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "again"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c2"}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "r2"},
     ]
-    kept = compact(history, keep_recent=1)
+    kept = _compacted(history, keep_recent=2, min_dropped=2)
     ids = [m.get("tool_call_id") for m in kept if m["role"] == "tool"]
     called = [c["id"] for m in kept if m["role"] == "assistant"
               for c in (m.get("tool_calls") or ())]
-    assert set(ids) == set(called)
+    assert set(ids) == set(called), (
+        "a call and its result must be dropped together or kept together"
+    )
 
 
 @check("I9", "a_tool_result_is_never_orphaned")
 def _i9_no_orphans() -> None:
-    compact = _compaction()
     history = [
+        {"role": "user", "content": "go"},
         {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
         {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c2"}]},
+        {"role": "tool", "tool_call_id": "c2", "content": "r2"},
+        {"role": "assistant", "content": "done"},
     ]
-    kept = compact(history, keep_recent=0)
-    assert not [m for m in kept if m["role"] == "tool"], (
-        "a tool result kept without its assistant turn corrupts the next request"
-    )
+    for keep in range(0, len(history) + 1):
+        kept = _compacted(list(history), keep_recent=keep, min_dropped=1)
+        for index, message in enumerate(kept):
+            if message["role"] != "tool":
+                continue
+            assert any(m["role"] == "assistant" for m in kept[:index]), (
+                "a tool result kept without its assistant turn corrupts the "
+                f"next request (keep_recent={keep})"
+            )
 
 
 # ── D31 survivors: the sign-off gate's resolution rules ───────────────────
