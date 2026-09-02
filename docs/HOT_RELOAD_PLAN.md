@@ -623,7 +623,7 @@ version control and are not a backup of the user's file.
 
 ## 4. Phases
 
-> **Status.** Phases 0 to 5 have shipped.  Phase 0:
+> **Status.** All six phases have shipped.  Phase 0:
 > `weave/registry/core.py` (`unregister`/`replace`, `generation`,
 > listeners, the maintained supersedes index).  Phase 1:
 > `weave/engine/migration.py`, `weave/node/ghost.py`, the serializer's
@@ -644,7 +644,14 @@ version control and are not a backup of the user's file.
 > `UndoManager`, `weave/engine/session_snapshot.py`,
 > `weave/engine/shutdown.py`, `weave/canvas/session.py` (autosave, the
 > modified marker, the close guard) and `weave/canvas/recovery.py`,
-> documented in `docs/SESSION_PERSISTENCE.md`.
+> documented in `docs/SESSION_PERSISTENCE.md`.  Phase 6: the JSON
+> surface on `SuiteReport` (tracebacks included) plus `list_suites`,
+> `weave/engine/capability.py`, the main-thread assertion in
+> `hot_reload`, `weave/tools/validate_suite.py` with
+> `weave/engine/validation.py`, and relaunch —
+> `weave/engine/relaunch.py` (spawn, handshake, loop guard) with
+> `weave/canvas/relaunch.py` (the sequence) and
+> `cmd_validate_suite` / `cmd_restart_weave`.
 
 
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree

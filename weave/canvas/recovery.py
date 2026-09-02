@@ -31,7 +31,7 @@ resuming them.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 
@@ -54,6 +54,7 @@ __all__ = [
     "RecoveryDialog",
     "restore_snapshot",
     "offer_recovery",
+    "recover_from_handoff",
 ]
 
 
@@ -64,6 +65,9 @@ class RecoveryChoice:
     action: str                       # "recover" | "open" | "discard" | "later"
     snapshot: Optional[Snapshot] = None
     restored: bool = False
+    #: Suites this start must not load, set when the relaunch loop guard
+    #: tripped (§3.11).  A host that ignores it will loop.
+    quarantine: List[str] = field(default_factory=list)
 
 
 # ─────────────────────────────── the restore ──────────────────────────────
@@ -264,4 +268,37 @@ def offer_recovery(canvas, parent=None, directory=None, *,
         return choice
 
     delete_session(chosen.session_id, directory)
+    return choice
+
+
+def recover_from_handoff(canvas, commands=None) -> Optional[RecoveryChoice]:
+    """Restore the session this process was relaunched with (§3.11).
+
+    Returns None for an ordinary start, so a host can call it
+    unconditionally and fall through to :func:`offer_recovery` for the
+    crash case.  No prompt: the user asked for the restart, so the
+    answer is implicit.
+
+    When the loop guard has tripped — several relaunches in a short
+    window, which is what one crashing plugin plus auto-load looks
+    like — the session still comes back, but the caller is told through
+    ``choice.snapshot.quarantine`` which suites this start must not
+    load.  Coming back with the graph and without the suite beats not
+    coming back at all.
+    """
+    from weave.engine.relaunch import loop_tripped, read_handoff
+
+    handoff = read_handoff()
+    if handoff is None:
+        return None
+
+    choice = RecoveryChoice(action="recover", snapshot=handoff)
+    if loop_tripped(handoff):
+        choice.quarantine = list(handoff.quarantine)
+        log.error("Relaunch loop guard tripped; this start must not load: %s",
+                  ", ".join(choice.quarantine) or "(nothing was named)")
+
+    choice.restored = restore_snapshot(handoff, canvas, commands)
+    if choice.restored and handoff.path is not None:
+        delete_session(handoff.session_id, handoff.path.parent)
     return choice

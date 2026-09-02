@@ -1,4 +1,6 @@
-# Session persistence — autosave, the dirty flag, crash recovery
+# Session persistence, relaunch, and the programmatic surface
+
+## Part one — autosave, the dirty flag, crash recovery
 
 *Implements `docs/HOT_RELOAD_PLAN.md` §3.12 (Phase 5).*
 
@@ -134,3 +136,110 @@ get_shutdown_registry().register("model server", pool.release,
 Phase 6 grows it to cover the process pool and model servers, and calls
 it explicitly before spawning a replacement process — overlapping
 processes being exactly what it exists to prevent.
+
+---
+
+## Part two — relaunch and the programmatic surface
+
+*Implements §3.10 and §3.11 (Phase 6).*
+
+## Every verb returns a report
+
+`load_suite`, `reload_suite`, `list_suites` and `validate_suite` all
+return a `SuiteReport` (or, for `list_suites`, plain dicts) that
+serialises to JSON: per-outcome names, the note a person reads, and on
+failure both the short reason **and the traceback text**. A caller that
+has to scrape the log has no error handling.
+
+```python
+report = validate_suite("my_nodes")
+if not report.ok:
+    print(report.to_json())          # tracebacks included
+```
+
+## Reload is a capability, not ambient authority
+
+`load_suite`/`reload_suite` take an optional `capability`. `None` means
+the host itself — an in-process call that never crossed a plugin
+boundary. A plugin-facing surface always passes a handle, and one that
+does not name the suite refuses before importing anything.
+
+```python
+from weave.engine.capability import for_suite, for_suites, HOST
+
+for_suite("my_nodes")                        # itself, and nothing else
+for_suites(["my_nodes", "helpers"], holder="my_nodes")
+```
+
+`for_suites` drops builtin suites the holder does not own, with a
+warning: a
+shipped plugin is code the user did not choose to make replaceable by
+someone else's plugin. Without handles, "hot reload" quietly becomes
+"any plugin can replace any other plugin's classes at runtime".
+
+## Main-thread affinity is checked
+
+`reload_suite_into_session` asserts it is on the thread that owns the
+scene and raises otherwise. A wrong-thread call does not fail where it
+is made — it corrupts the scene and surfaces in an unrelated paint
+event. Callers on worker threads must marshal.
+
+## Validation runs out of process
+
+```bash
+python -m weave.tools.validate_suite my_nodes --json
+```
+
+A dry run still *executes* the candidate's top-level code in this
+process. For a human reloading their own plugin that is fine; for
+machine-authored code it is not, because top-level code can segfault Qt,
+hang or hold handles — and a validation step that can kill the session
+is not validation. `validate_suite(name)` runs that command under a
+timeout and turns a report, a crash and a hang into the same
+`SuiteReport`. A suite that takes the interpreter down comes back as a
+*finding*, not an exception.
+
+## Relaunch
+
+Reload deliberately cannot touch `weave/` itself, so a core change means
+a restart. `relaunch_session(canvas, reason)` makes that supported, in
+this order, each step preventing a specific failure:
+
+1. **Quiesce** — refused while a node computes or an interaction is in
+   flight.
+2. **Snapshot** — §3.12's artefact with `reason: "relaunch"`. The
+   handoff is not the user's file: unsaved edits travel *inside* it and
+   the dirty marker travels with them.
+3. **Validate** — a suite that fails is quarantined in the handoff
+   rather than allowed to block the restart, which is often the very
+   thing that would fix it.
+4. **Release** — every `ShutdownRegistry` participant, before anything
+   else starts.
+5. **Spawn and handshake** — bounded. A child that dies on startup
+   leaves the old session **alive**, with the exit code and whatever it
+   wrote. Nothing is discarded; the outcome names the handoff.
+6. **Exit** — only after the child says it is up.
+
+The child calls `report_ready()` once its window exists (not at import
+time, which would report success for a process about to fail while
+building its UI), and `recover_from_handoff(canvas)` to come back —
+same graph, unsaved edits intact, marker still set, no prompt, because
+the user asked for the restart.
+
+**The loop guard is not optional.** The handoff counts relaunches;
+`LOOP_LIMIT` of them within `LOOP_WINDOW_S` means the next start is a
+loop, not a workflow. `recover_from_handoff` then returns the session
+*with* `choice.quarantine` naming the suites this start must not load.
+A host that ignores it will loop. Without the guard, auto-load plus one
+crashing plugin is an application that cannot boot, whose only remedy is
+hand-editing JSON.
+
+**Who may trigger it.** A human, always. `request_relaunch(reason)`
+returns `"queued"` and never blocks — a relaunch destroys the calling
+thread, and a mid-run relaunch has no coherent semantics. Weave owns the
+queue and the confirmation; `cmd_restart_weave` is the confirmed path.
+
+One honest limit: release happens before spawn, as it must, so a
+session kept alive by a *failed* spawn has already let go of its pools
+and servers. It still holds the graph — which is what matters — but it
+is a session to save from and restart, and the outcome says so.

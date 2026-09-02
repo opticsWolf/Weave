@@ -432,10 +432,37 @@ def _capture(canvas, nodes: List[Any]):
     return snapshots, connections
 
 
+def assert_main_thread(what: str = "this call") -> None:
+    """Raise unless we are on the thread that owns the scene (§3.10).
+
+    The swap touches a ``QGraphicsScene``, and Qt's graphics classes
+    have thread affinity.  A call from a worker thread does not fail
+    where it is made — it corrupts the scene and surfaces somewhere
+    else entirely, usually in a paint event with no connection to the
+    plugin that caused it.  Weave's obligation is to make the seam
+    loud: callers on other threads must marshal (Silk does this through
+    its ``MainThreadCall``), and this is what tells them so.
+    """
+    try:
+        from PySide6.QtCore import QThread
+        from PySide6.QtWidgets import QApplication
+    except Exception:                   # noqa: BLE001 — headless: no scene
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    if QThread.currentThread() is not app.thread():
+        raise RuntimeError(
+            f"{what} must run on the main thread: it touches the "
+            f"QGraphicsScene, and a wrong-thread call corrupts it rather "
+            f"than failing here. Marshal the call instead.")
+
+
 def reload_suite_into_session(name: str,
                               canvas=None,
                               registry=None,
-                              undo_manager=None) -> SuiteReport:
+                              undo_manager=None,
+                              capability=None) -> SuiteReport:
     """Reload the suite *name* and bring the running canvas with it.
 
     The order matters and is the reason this is one function rather
@@ -459,18 +486,28 @@ def reload_suite_into_session(name: str,
         registry: Registry to update; the session registry by default.
         undo_manager: Where to record the swap.  Omitted, the swap still
             happens — it is just not undoable.
+        capability: The §3.10 handle, or None for the host itself.
 
     Returns:
         A :class:`SuiteReport` carrying both halves: what the registry
         did, and what happened to the nodes.
     """
+    assert_main_thread(f"reload_suite_into_session('{name}')")
+
     if registry is None:
         from weave.registry import NODE_REGISTRY
         registry = NODE_REGISTRY
 
     info = find_suite(name)
     if canvas is None or info is None:
-        return reload_suite(name, registry)
+        return reload_suite(name, registry, capability)
+
+    from weave.engine.capability import allows
+    if not allows(capability, name):
+        # Refused before anything is disturbed: quiescing a canvas the
+        # caller was never allowed to touch is still touching it.
+        return SuiteReport(name=name, _reload=True,
+                           note=capability.refusal(name))
 
     busy = interaction_in_flight(canvas)
     if busy:
@@ -491,7 +528,7 @@ def reload_suite_into_session(name: str,
 
     snapshots, connections = _capture(canvas, live)
 
-    report = reload_suite(name, registry)
+    report = reload_suite(name, registry, capability)
     if not (report.ok and report.committed):
         return report
 

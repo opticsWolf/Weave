@@ -38,15 +38,20 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
 import sys
-from dataclasses import dataclass, field
+import traceback
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from weave._discovery import import_node_tree
 from weave.logger import get_logger
 from weave.registry import NODE_REGISTRY, NodeRegistry, using_registry
+
+if TYPE_CHECKING:                       # a value, not a dependency
+    from weave.engine.capability import SuiteCapability
 
 log = get_logger("SuiteLoader")
 
@@ -76,6 +81,12 @@ class SuiteInfo:
     @property
     def label(self) -> str:
         return f"{self.name} ({self.origin})"
+
+    def to_dict(self) -> Dict[str, Any]:
+        """JSON-serialisable form, for the machine surface (§3.10)."""
+        return {"name": self.name, "module": self.module,
+                "path": str(self.path), "origin": self.origin,
+                "loaded": self.loaded}
 
 
 def user_plugin_dir() -> Path:
@@ -146,17 +157,29 @@ def find_suite(name: str) -> Optional[SuiteInfo]:
     return next((s for s in discover_suites() if s.name == name), None)
 
 
+def list_suites() -> List[Dict[str, Any]]:
+    """Every discoverable suite, JSON-serialisable (§3.10).
+
+    The machine-facing form of :func:`discover_suites`: the same scan,
+    the same "imports nothing" guarantee, in a shape a tool can print.
+    """
+    return [info.to_dict() for info in discover_suites()]
+
+
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
 
 @dataclass
 class SuiteReport:
-    """What a load verb returns.
+    """What every load verb returns (§3.10).
 
-    Phase 6 grows this into the return value of *every* load verb, for
-    the machine-facing surface (§3.10); it already carries what a caller
-    needs to decide, rather than a bool the caller has to interpret.
+    Carries what a caller needs to decide rather than a bool the caller
+    has to interpret, and serialises to JSON so the same value serves
+    the Plugin Manager, a tool and the subprocess validator.  A caller
+    that has to scrape the log has no error handling — §1.4 is the
+    standing proof that log-only failure reporting is how defects
+    survive for years.
     """
 
     name: str
@@ -176,6 +199,10 @@ class SuiteReport:
     #: connections that the new port sets could not accept, by name.
     swapped: int = 0
     dropped_connections: Tuple[str, ...] = ()
+    #: Per-module traceback text for whatever is in ``failures``.  A
+    #: caller that has to scrape the log has no error handling — and for
+    #: a generator, the traceback *is* the feedback (§3.10).
+    tracebacks: Dict[str, str] = field(default_factory=dict)
     _reload: bool = False
 
     def summary_lines(self) -> List[str]:
@@ -210,6 +237,34 @@ class SuiteReport:
                          f"{'' if len(self.rehydrated) == 1 else 's'}: "
                          + ", ".join(sorted(set(self.rehydrated))))
         return lines
+
+    def to_dict(self) -> Dict[str, Any]:
+        """JSON-serialisable form of the whole report.
+
+        The panel renders a report; a tool serialises one.  ``is_reload``
+        is written out as a plain key so a consumer never has to know
+        that the flag is private.
+        """
+        data = asdict(self)
+        data.pop("_reload", None)
+        data["is_reload"] = self.is_reload
+        return data
+
+    def to_json(self, indent: Optional[int] = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "SuiteReport":
+        """Rebuild a report — the subprocess validator's return path."""
+        known = {f for f in cls.__dataclass_fields__ if f != "_reload"}
+        fields = {k: v for k, v in data.items() if k in known}
+        for key in ("classes", "rehydrated", "replaced", "added", "removed",
+                    "dropped_connections"):
+            if key in fields and fields[key] is not None:
+                fields[key] = tuple(fields[key])
+        report = cls(**fields)
+        report._reload = bool(data.get("is_reload", False))
+        return report
 
     @property
     def is_reload(self) -> bool:
@@ -282,7 +337,8 @@ def _purge(module_prefix: str, before: frozenset) -> None:
             sys.modules.pop(name, None)
 
 
-def _construct_once(registry: NodeRegistry) -> Dict[str, str]:
+def _construct_once(registry: NodeRegistry) -> Tuple[Dict[str, str],
+                                                    Dict[str, str]]:
     """Instantiate each declared class once; return the ones that raised.
 
     A class that imports but cannot be constructed is a node the user
@@ -300,20 +356,22 @@ def _construct_once(registry: NodeRegistry) -> Dict[str, str]:
     try:
         from PySide6.QtWidgets import QApplication
     except Exception:  # noqa: BLE001 — headless is a supported way to run
-        return {}
+        return {}, {}
     if QApplication.instance() is None:
-        return {}
+        return {}, {}
 
     failures: Dict[str, str] = {}
+    tracebacks: Dict[str, str] = {}
     for cls in registry.get_all_nodes():
         probe = None
         try:
             probe = cls()
         except Exception as exc:  # noqa: BLE001 — plugin isolation boundary
             failures[cls.__name__] = repr(exc)
+            tracebacks[cls.__name__] = _traceback_text(exc)
         finally:
             _release(probe)
-    return failures
+    return failures, tracebacks
 
 
 def _release(probe: Optional[object]) -> None:
@@ -345,26 +403,42 @@ def _suite_module_names(module_prefix: str) -> List[str]:
             if name == module_prefix or name.startswith(module_prefix + ".")]
 
 
-def _dry_run(info: SuiteInfo) -> Tuple[NodeRegistry, Dict[str, str]]:
+def _traceback_text(exc: BaseException) -> str:
+    """The traceback of *exc* as text, or its repr if it has none."""
+    try:
+        return "".join(traceback.format_exception(exc)).strip()
+    except Exception:  # noqa: BLE001 — reporting must never be the failure
+        return repr(exc)
+
+
+def _dry_run(info: SuiteInfo) -> Tuple[NodeRegistry, Dict[str, str],
+                                       Dict[str, str]]:
     """Import the suite into a throwaway registry.
 
     The gate both verbs share: classes reach the session only after
     every module of the suite imported and every declared class
-    constructed once.
+    constructed once.  Returns the scratch registry, one short reason
+    per failing module, and the full traceback text for each — the
+    short form is what a person reads, the long form is what a
+    generator needs to fix its own output (§3.10).
     """
     scratch = NodeRegistry()
     failures: Dict[str, str] = {}
+    tracebacks: Dict[str, str] = {}
     importlib.invalidate_caches()
     try:
         with using_registry(scratch):
             _import_suite_package(info)
-            failures = {module: repr(exc)
-                        for module, exc in import_node_tree(info.module).items()}
+            raised = import_node_tree(info.module)
+            failures = {module: repr(exc) for module, exc in raised.items()}
+            tracebacks = {module: _traceback_text(exc)
+                          for module, exc in raised.items()}
             if not failures:
-                failures = _construct_once(scratch)
+                failures, tracebacks = _construct_once(scratch)
     except BaseException as exc:  # noqa: BLE001 — plugin isolation boundary
         failures = {info.module: repr(exc)}
-    return scratch, failures
+        tracebacks = {info.module: _traceback_text(exc)}
+    return scratch, failures, tracebacks
 
 
 def _forget_mirror_contracts(module_prefix: str) -> None:
@@ -403,13 +477,23 @@ def belongs_to_suite(module_name: str, prefix: str) -> bool:
 # ---------------------------------------------------------------------------
 
 def load_suite(name: str,
-               registry: Optional[NodeRegistry] = None) -> SuiteReport:
+               registry: Optional[NodeRegistry] = None,
+               capability: Optional["SuiteCapability"] = None) -> SuiteReport:
     """Import the suite called *name* and register its nodes.
 
     All-or-nothing: the classes reach *registry* only after every module
     of the suite imported and every class constructed.
+
+    *capability* is the §3.10 handle.  ``None`` means the caller is the
+    host — an in-process call that never crossed a plugin boundary; a
+    plugin-facing surface always passes one, and a handle that does not
+    name this suite refuses here rather than importing anything.
     """
+    from weave.engine.capability import allows
+
     target = registry if registry is not None else NODE_REGISTRY
+    if not allows(capability, name):
+        return SuiteReport(name=name, note=capability.refusal(name))
     info = find_suite(name)
     if info is None:
         return SuiteReport(name=name, note="no suite by that name was found")
@@ -421,12 +505,13 @@ def load_suite(name: str,
                            note="already loaded — use Reload to pick up edits")
 
     before = frozenset(sys.modules)
-    scratch, failures = _dry_run(info)
+    scratch, failures, tracebacks = _dry_run(info)
 
     if failures:
         _purge(info.module, before)
         log.error("Dry run of suite '%s' failed: %s", name, failures)
         return SuiteReport(name=name, failures=failures,
+                           tracebacks=tracebacks,
                            note="nothing was registered")
 
     classes = scratch.get_all_nodes()
@@ -447,7 +532,8 @@ def load_suite(name: str,
 
 
 def reload_suite(name: str,
-                 registry: Optional[NodeRegistry] = None) -> SuiteReport:
+                 registry: Optional[NodeRegistry] = None,
+                 capability: Optional["SuiteCapability"] = None) -> SuiteReport:
     """Re-import the suite called *name*, replacing its classes in place.
 
     The unit of reload is the suite, never a single file: a suite's
@@ -470,12 +556,18 @@ def reload_suite(name: str,
     Args:
         name: Suite name as :func:`discover_suites` reports it.
         registry: Registry to update; the session registry by default.
+        capability: The §3.10 handle, or None for the host itself.
 
     Returns:
         A :class:`SuiteReport` naming what was replaced, added and
         removed.
     """
+    from weave.engine.capability import allows
+
     target = registry if registry is not None else NODE_REGISTRY
+    if not allows(capability, name):
+        return SuiteReport(name=name, _reload=True,
+                           note=capability.refusal(name))
     info = find_suite(name)
     if info is None:
         return SuiteReport(name=name, _reload=True,
@@ -493,7 +585,7 @@ def reload_suite(name: str,
     for module in stash:
         del sys.modules[module]
 
-    scratch, failures = _dry_run(info)
+    scratch, failures, tracebacks = _dry_run(info)
 
     if failures:
         _purge(info.module, frozenset())
@@ -501,6 +593,7 @@ def reload_suite(name: str,
         log.error("Reload of suite '%s' failed; kept the running code: %s",
                   name, failures)
         return SuiteReport(name=name, _reload=True, failures=failures,
+                           tracebacks=tracebacks,
                            note="the session still runs the previous code")
 
     # Committed from here: the new modules are in sys.modules and the
