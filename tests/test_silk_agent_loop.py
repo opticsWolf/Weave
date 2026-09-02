@@ -109,6 +109,28 @@ def test_plain_completion_yields_start_deltas_and_run_result():
     assert roles == ["user", "assistant"]
 
 
+def test_the_start_event_carries_the_prompt_the_engine_holds():
+    """§22 q3: EventStart.system_prompt stops being permanently None."""
+    engine = FakeEngine(["hi"])
+    engine.system_prompt = "You are terse."
+    start = run_loop(engine)[0]
+    assert start.system_prompt == "You are terse."
+
+
+def test_an_engine_without_a_system_prompt_says_none():
+    """It is optional on the protocol, like context_length.
+
+    An engine that assembles instructions somewhere else is still an
+    engine, and an empty prompt is None rather than "" so a consumer
+    cannot show a run an empty instruction block it never had.
+    """
+    assert run_loop(FakeEngine(["hi"]))[0].system_prompt is None
+
+    engine = FakeEngine(["hi"])
+    engine.system_prompt = ""
+    assert run_loop(engine)[0].system_prompt is None
+
+
 # ── tool round ───────────────────────────────────────────────────────────
 
 

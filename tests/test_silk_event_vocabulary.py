@@ -88,6 +88,35 @@ def test_the_envelope_wins_over_the_event():
     assert wire["agent"] == "Coordinator"
 
 
+def test_the_system_prompt_is_on_the_event_and_not_on_the_wire():
+    """§22 q3: populated, then held back at the port.
+
+    G10 asked whether the field should be filled or deleted. Both, in
+    different places: an in-process consumer that wants to know what the
+    model was told can read it off the typed event, and the ``events``
+    port -- which reaches logs, files and other people's nodes -- gets a
+    length, the same treatment a tool result gets.
+    """
+    prompt = "You are a careful assistant. The passphrase is hunter2."
+    event = EventStart(system_prompt=prompt)
+    assert event.system_prompt == prompt
+
+    wire = to_wire(event)
+    assert "system_prompt" not in wire, (
+        "the observability rule does not make an exception for the one "
+        "message the graph author wrote"
+    )
+    assert wire["system_prompt_chars"] == len(prompt)
+
+
+def test_no_system_prompt_is_a_length_of_zero_not_a_missing_key():
+    wire = to_wire(EventStart())
+    assert wire["system_prompt_chars"] == 0, (
+        "a consumer reading this field should not have to ask whether "
+        "the run had instructions or the field was forgotten"
+    )
+
+
 def test_a_tool_result_reports_size_not_content():
     wire = to_wire(EventToolResult(tool_name="read_file", result="x" * 120))
     assert wire["chars"] == 120
