@@ -589,6 +589,64 @@ def _i8_search_gated() -> None:
     )
 
 
+@check("I8", "search_hides_an_unusable_capability")
+def _i8_capability_hidden() -> None:
+    from weave.plugins.silk.functions.capabilities import Capability
+    from weave.plugins.silk.functions.role import Role, RoleBinding, ToolSelector
+    from weave.plugins.silk.functions.tool_box import ToolBox
+
+    box = ToolBox()
+    box.register_capability(Capability(
+        id="wrangling",
+        description="quarantined widget wrangling",
+        defer_loading=True,
+        tools=[{"type": "function", "function": {
+            "name": "wrangle_widgets",
+            "description": "quarantined widget wrangler",
+            "parameters": {"type": "object", "properties": {}},
+        }}],
+    ))
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        found = {cap.id for cap in box.tool_search.search_capabilities("wrangling")}
+    finally:
+        binding.deactivate()
+    assert "wrangling" not in found, (
+        "discovery offered a capability whose every tool dispatch will refuse"
+    )
+
+
+@check("I8", "auto_load_does_not_widen_the_role")
+def _i8_autoload_gated() -> None:
+    from weave.plugins.silk.functions.capabilities import Capability
+    from weave.plugins.silk.functions.role import Role, RoleBinding, ToolSelector
+    from weave.plugins.silk.functions.tool_box import ToolBox
+
+    box = ToolBox()
+    box.register_capability(Capability(
+        id="wrangling",
+        description="quarantined widget wrangling",
+        defer_loading=True,
+        tools=[{"type": "function", "function": {
+            "name": "wrangle_widgets",
+            "description": "quarantined widget wrangler",
+            "parameters": {"type": "object", "properties": {}},
+        }}],
+    ))
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        results = _run(box, _call("wrangle_widgets"))
+    finally:
+        binding.deactivate()
+
+    assert len(results) == 1
+    assert "role_denied" in results[0]["content"], (
+        "auto-load must not hand the model a tool the role forbids"
+    )
+
+
 # ── I9. compaction cuts on whole-round boundaries ────────────────────────
 
 

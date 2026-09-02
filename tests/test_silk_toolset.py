@@ -21,6 +21,7 @@ from weave.plugins.silk.functions.tools.file_sandbox import FileToolSandbox
 from weave.plugins.silk.functions.tools.file_read import attach_file_read_tools
 from weave.plugins.silk.functions.tools.ripgrep_tool import attach_ripgrep_tools
 from weave.plugins.silk.functions.toolset_build import (
+    INFRASTRUCTURE_TOOLS,
     build_toolset,
     catalog_categories,
     sandbox_from_permissions,
@@ -77,7 +78,7 @@ def test_build_toolset_restricts_to_selection(tmp_path):
     box = make_source_toolbox(tmp_path)
     toolset = build_toolset(box, ["read_file"])
 
-    user_tools = set(toolset.tools) - {"load_capability"}
+    user_tools = set(toolset.tools) - INFRASTRUCTURE_TOOLS
     assert user_tools == {"read_file"}
     # The source toolbox is untouched.
     assert "ripgrep_search" in box.tools or len(box.tools) > 2

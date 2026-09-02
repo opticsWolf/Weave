@@ -179,17 +179,16 @@ INVARIANTS: tuple[Invariant, ...] = (
         id="I8",
         title="Discovery obeys the role gate.",
         source=SPEC_DOC,
-        enforced_by="(not yet implemented)",
+        enforced_by="functions/tool_search.py, functions/tool_discovery.py",
         fixtures=_fx(
             "I8",
             ("search_hides_a_denied_tool",
-             "tool search does not return a tool the active role forbids",
-             PENDING,
-             "ToolSearch is registered with every tool at attach time and "
-             "knows nothing about the role binding, so discovery currently "
-             "advertises what dispatch will refuse -- half of I4. Fixed when "
-             "search consults role_permits (G2 reworks the strategy at the "
-             "same seam)."),
+             "tool search does not return a tool the active role forbids"),
+            ("search_hides_an_unusable_capability",
+             "nor a capability every one of whose tools the role forbids"),
+            ("auto_load_does_not_widen_the_role",
+             "loading a tool at dispatch does not make a denied tool "
+             "callable -- the gate runs on the loaded tool too"),
         ),
     ),
     Invariant(
