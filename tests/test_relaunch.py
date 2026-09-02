@@ -428,3 +428,51 @@ def test_a_quarantined_suite_is_named_to_the_next_start(canvas, tmp_path,
     choice = recover_from_handoff(canvas)
     assert choice.restored
     assert choice.quarantine == ["bad_suite"]
+
+
+def test_a_relaunch_waits_rather_than_interrupting_a_write(canvas, tmp_path,
+                                                           monkeypatch):
+    """§3.8's rule, for the owners that are not nodes.
+
+    Interrupting a transaction to save a second is a bad trade when the
+    caller can simply be told to ask again -- which is the same answer
+    the sequence already gives for a node that is still computing.
+    """
+    from weave.canvas import relaunch as session_relaunch
+    from weave.engine.shutdown import get_shutdown_registry
+
+    spawned = []
+    monkeypatch.setattr(session_relaunch, "spawn_replacement",
+                        lambda handoff, **kw: spawned.append(handoff))
+
+    get_shutdown_registry().register(
+        "busy owner", lambda t: True, busy=lambda: "a plan write is in flight")
+
+    outcome = session_relaunch.relaunch_session(
+        canvas, "a core change", directory=tmp_path, quit_app=False)
+
+    assert outcome.ok is False
+    assert "a plan write is in flight" in outcome.note
+    assert "nothing was changed" in outcome.note
+    assert spawned == [], "and nothing was released either"
+
+
+def test_the_child_is_spawned_once_the_owners_are_free(canvas, tmp_path,
+                                                       monkeypatch):
+    """The other half: a probe that says None is not an obstacle."""
+    from weave.canvas import relaunch as session_relaunch
+    from weave.engine.shutdown import RELAUNCH, get_shutdown_registry
+
+    monkeypatch.setattr(
+        session_relaunch, "spawn_replacement",
+        lambda handoff, **kw: engine_relaunch.SpawnResult(
+            ok=True, pid=99, note="ready"))
+
+    registry = get_shutdown_registry()
+    registry.register("free owner", lambda t: True, busy=lambda: None)
+
+    outcome = session_relaunch.relaunch_session(
+        canvas, "a core change", directory=tmp_path, quit_app=False)
+
+    assert outcome.ok
+    assert registry.reason == RELAUNCH, "the owners were told which one it is"

@@ -1052,6 +1052,13 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     of — which is right for a process on its way out and wrong for a
     test session, where the relaunch test otherwise left every later
     test's owners releasing themselves on registration.
+23. The refusal an agent gets (§7 q13): a relaunch's `LedgerClosed` is
+    `retryable` and a quit's is not; a write tool called against a
+    closed ledger *returns* `ok=False, retryable=true` rather than
+    raising; `registry.busy()` names what a release would interrupt,
+    survives a probe that raises, and goes empty once released; and a
+    relaunch refuses — spawning nothing, releasing nothing — while a
+    probe says a write is in flight.
 
 ---
 
@@ -1130,17 +1137,24 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     `LedgerClosed`. What is still off the registry is deliberate:
     plugin quiesce has its own protocol (§3.6) and autosave is a timer
     the session owns.
-13. **What should a tool call in flight when the ledger closes tell the
-    agent?** Today it raises `LedgerClosed` — "Weave is shutting down;
-    the plan was not modified" — which is honest and, on the relaunch
-    path, momentary: the child reopens a fresh gate seconds later. An
-    agent reading it as a hard failure would abandon work it could
-    simply retry after the handshake. Whether the refusal should carry
-    that hint, and whether the relaunch sequence should drain agent
-    tool calls before step 4 rather than refusing them, is unsettled.
-    Related: `_LedgerGate.reopen` has no caller outside tests — a
-    forked child inherits a gate whose state is the parent's.
-    *Raised 2026-09-02.*
+13. ~~**What should a tool call in flight when the ledger closes tell
+    the agent?**~~ **Answered 2026-09-02**, in three parts. *The
+    refusal carries the difference:* `ShutdownRegistry.run` takes a
+    `reason`, recorded before anything is released, and a relaunch's
+    `LedgerClosed` is `retryable` where a quit's is not — "the same
+    call will work once the replacement is up". *The tools reply
+    instead of raising:* `PlanResult` gained `retryable`, and every
+    write tool returns `ok=False` with it, the shape a conflict already
+    had. An agent has nowhere to put a traceback. *And the sequence
+    asks first:* a participant may register a `busy()` probe, and
+    step 2 refuses a relaunch while one says something is in flight —
+    §3.8's rule, widened past nodes — so the only calls that meet a
+    closed ledger are those arriving *during* the restart, which is
+    exactly the case `retryable` describes. Shutdown itself never
+    consults `busy()`: a process on its way out does not get to wait,
+    which is what `timeout_s` is for. `reopen` now has its non-test
+    caller via `os.register_at_fork`, which also replaces the lock — in
+    the child it would be held by a thread that does not exist.
 14. **Should closing a modified session block on a prompt at all, given
     autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
     is arguably ceremony inherited from applications without a snapshot. The

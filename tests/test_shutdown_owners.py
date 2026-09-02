@@ -291,3 +291,150 @@ def test_a_plan_write_after_shutdown_is_a_refusal_not_a_crash(ledger, tmp_path,
 
     with pytest.raises(LedgerClosed):
         store.add_task(title="second", actor="test", rationale="because")
+
+
+# ── a refusal an agent can act on (plan §7 q13) ───────────────────────────
+
+
+def test_the_registry_can_be_asked_what_it_would_interrupt():
+    """``busy`` is for callers that can ask again; shutdown never asks.
+
+    A quit is leaving either way, and a release that has to wait is
+    what the per-participant timeout is for.  A relaunch is different:
+    refusing costs a second.
+    """
+    registry = sd.ShutdownRegistry()
+    quiet = registry.register("quiet", lambda t: True, busy=lambda: None)
+    registry.register("noisy", lambda t: True,
+                      busy=lambda: "a plan write is in flight")
+    registry.register("no probe", lambda t: True)
+    assert quiet is not None
+
+    assert registry.busy() == ["a plan write is in flight"]
+    assert registry.run() is True
+    assert registry.busy() == [], "nothing left to interrupt once released"
+
+
+def test_a_busy_probe_that_raises_does_not_block_the_answer():
+    registry = sd.ShutdownRegistry()
+
+    def _explodes():
+        raise RuntimeError("no idea")
+
+    registry.register("broken", lambda t: True, busy=_explodes)
+    registry.register("honest", lambda t: True, busy=lambda: "still writing")
+
+    assert registry.busy() == ["still writing"]
+
+
+def test_the_reason_reaches_the_participant_being_released():
+    """What a released owner tells its caller depends on it."""
+    registry = sd.ShutdownRegistry()
+    seen = []
+    registry.register("watcher", lambda t: seen.append(registry.reason) or True)
+
+    registry.run(reason=sd.RELAUNCH)
+    assert seen == [sd.RELAUNCH]
+    assert registry.reason == sd.RELAUNCH
+
+
+def test_shutdown_reason_is_none_until_something_shuts_down(monkeypatch):
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "_REGISTRY", registry)
+
+    assert sd.shutdown_reason() is None
+    registry.run()
+    assert sd.shutdown_reason() == sd.EXIT
+
+
+def test_a_restart_says_the_call_will_work_again(ledger, monkeypatch):
+    """The difference question 13 was about.
+
+    "The plan was not modified" is true of both shutdowns; only one of
+    them means the agent should stop trying.
+    """
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "_REGISTRY", registry)
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+    with ledger.writing():
+        pass
+
+    registry.run(reason=sd.RELAUNCH)
+    with pytest.raises(Exception) as caught:      # noqa: PT011 - see below
+        with ledger.writing():
+            pass
+
+    assert caught.value.retryable is True
+    assert "restarting" in str(caught.value)
+
+
+def test_a_quit_says_nothing_of_the_kind(ledger, monkeypatch):
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "_REGISTRY", registry)
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+    with ledger.writing():
+        pass
+
+    registry.run()
+    with pytest.raises(Exception) as caught:      # noqa: PT011
+        with ledger.writing():
+            pass
+
+    assert caught.value.retryable is False
+
+
+def test_the_ledger_reports_a_write_in_flight(ledger):
+    """Which is what lets a relaunch refuse instead of interrupting."""
+    import threading
+
+    started, may_finish = threading.Event(), threading.Event()
+
+    def _write():
+        with ledger.writing():
+            started.set()
+            may_finish.wait(2.0)
+
+    assert ledger.busy() is None
+    worker = threading.Thread(target=_write)
+    worker.start()
+    started.wait(2.0)
+    try:
+        assert ledger.busy() == "a plan write is in flight"
+    finally:
+        may_finish.set()
+        worker.join(2.0)
+    assert ledger.busy() is None
+
+
+def test_a_closed_ledger_answers_the_tool_call_instead_of_raising(
+        ledger, tmp_path, monkeypatch):
+    """An agent has nowhere to put a traceback."""
+    from weave.plugins.silk.functions.tools import task_tracker as tt
+
+    registry = sd.ShutdownRegistry()
+    monkeypatch.setattr(sd, "_REGISTRY", registry)
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: registry)
+
+    class _Sandbox:
+        root_dir = str(tmp_path)
+
+    class _ToolBox:
+        def __init__(self):
+            self.tools = {}
+
+        def register(self, **kwargs):
+            def deco(fn):
+                self.tools[kwargs["name"]] = fn
+                return fn
+            return deco
+
+    box = _ToolBox()
+    tt.attach_task_tools(box, _Sandbox())
+    box.tools["plan_start"](None, {}, goal="ship it")
+    registry.run(reason=sd.RELAUNCH)
+
+    reply = box.tools["task_add"](None, {}, title="second",
+                                  rationale="because")
+    assert reply.ok is False
+    assert reply.retryable is True
+    assert "restarting" in (reply.message or "")

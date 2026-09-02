@@ -49,11 +49,21 @@ from weave.logger import get_logger
 log = get_logger("Shutdown")
 
 __all__ = [
+    "EXIT",
+    "RELAUNCH",
     "ShutdownParticipant",
     "ShutdownRegistry",
     "get_shutdown_registry",
     "install_shutdown_handlers",
+    "shutdown_reason",
 ]
+
+#: Why the registry ran.  The difference matters to a participant whose
+#: release is visible to somebody: a quit is final, a relaunch is a gap
+#: of a few seconds with a replacement on the other side of it, and
+#: "the plan was not modified" reads very differently under each.
+EXIT = "exit"
+RELAUNCH = "relaunch"
 
 #: How long one participant may take to release gracefully.
 DEFAULT_TIMEOUT_S = 5.0
@@ -68,6 +78,13 @@ class ShutdownParticipant:
     #: Called only when ``release`` returned falsely or raised.  A
     #: participant with nothing forceful to do simply leaves it None.
     force: Optional[Callable[[], Any]] = None
+    #: Optional: returns a short description while releasing *now* would
+    #: interrupt something, and None when it would not.  A caller with
+    #: somewhere else to be — a relaunch, which can simply ask again —
+    #: uses it to refuse rather than to interrupt.  Shutdown itself
+    #: never consults it: a process on its way out does not get to wait
+    #: forever, which is what ``timeout_s`` is for.
+    busy: Optional[Callable[[], Optional[str]]] = None
     timeout_s: float = DEFAULT_TIMEOUT_S
     _done: bool = field(default=False, repr=False)
 
@@ -79,11 +96,13 @@ class ShutdownRegistry:
         self._participants: List[ShutdownParticipant] = []
         self._lock = threading.RLock()
         self._ran = False
+        self._reason = EXIT
 
     # ── registration ──────────────────────────────────────────────────────
 
     def register(self, name: str, release: Callable[[float], Any], *,
                  force: Optional[Callable[[], Any]] = None,
+                 busy: Optional[Callable[[], Optional[str]]] = None,
                  timeout_s: float = DEFAULT_TIMEOUT_S) -> ShutdownParticipant:
         """Register *release*, called with a timeout in seconds.
 
@@ -93,7 +112,8 @@ class ShutdownRegistry:
         already run releases immediately — a participant built during
         teardown still gets let go of.
         """
-        participant = ShutdownParticipant(name, release, force, timeout_s)
+        participant = ShutdownParticipant(name, release, force, busy,
+                                          timeout_s)
         with self._lock:
             if self._ran:
                 log.debug("Registry already ran; releasing '%s' now", name)
@@ -110,13 +130,45 @@ class ShutdownRegistry:
 
     # ── teardown ──────────────────────────────────────────────────────────
 
-    def run(self) -> bool:
+    def busy(self) -> List[str]:
+        """What would be interrupted if the registry ran right now.
+
+        Empty when nothing would be.  This is for callers that have the
+        luxury of asking again — a relaunch refuses and keeps the
+        session, the way §3.8 already refuses one while a node is
+        computing.  A quit does not consult it, because the process is
+        leaving either way and a release that has to wait is what the
+        per-participant timeout is for.
+        """
+        with self._lock:
+            participants = list(self._participants)
+
+        notes: List[str] = []
+        for participant in participants:
+            if participant.busy is None or participant._done:
+                continue
+            try:
+                note = participant.busy()
+            except Exception as exc:        # noqa: BLE001 — see module docs
+                log.error("Asking '%s' whether it is busy failed: %r",
+                          participant.name, exc)
+                continue
+            if note:
+                notes.append(note)
+        return notes
+
+    def run(self, reason: str = EXIT) -> bool:
         """Release every participant.  Safe to call more than once.
+
+        *reason* is recorded before anything is released, so a
+        participant's own release can read it: what a caller should be
+        told about a refusal depends on whether a replacement is coming.
 
         Returns True when every participant released gracefully.
         """
         with self._lock:
             pending = list(reversed(self._participants))
+            self._reason = reason
             self._ran = True
 
         clean = True
@@ -153,11 +205,17 @@ class ShutdownRegistry:
     def has_run(self) -> bool:
         return self._ran
 
+    @property
+    def reason(self) -> str:
+        """Why it ran — meaningful only once ``has_run``."""
+        return self._reason
+
     def reset(self) -> None:
         """Forget everything.  For tests, and for a child after a fork."""
         with self._lock:
             self._participants.clear()
             self._ran = False
+            self._reason = EXIT
 
 
 _REGISTRY = ShutdownRegistry()
@@ -166,6 +224,16 @@ _REGISTRY = ShutdownRegistry()
 def get_shutdown_registry() -> ShutdownRegistry:
     """The process-wide registry."""
     return _REGISTRY
+
+
+def shutdown_reason() -> Optional[str]:
+    """Why this process is shutting down, or None if it is not.
+
+    The question a released owner needs answered before it tells anyone
+    "no": a quit is the end, a relaunch is a few seconds and a
+    replacement.
+    """
+    return _REGISTRY.reason if _REGISTRY.has_run else None
 
 
 _ATEXIT_INSTALLED = False

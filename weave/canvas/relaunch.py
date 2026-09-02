@@ -15,8 +15,10 @@ to happen, in the order §3.11 sets out, because each step prevents a
 specific failure:
 
 1. **Request** — carries a ``reason`` the user sees.
-2. **Quiesce** — refused while a node is computing or an interaction is
-   in flight; the §3.8 rule, unchanged.
+2. **Quiesce** — refused while a node is computing, an interaction is
+   in flight, or a registered owner says releasing it now would
+   interrupt something (a plan write mid-transaction, say); the §3.8
+   rule, widened to the owners that are not nodes.
 3. **Snapshot** — the session, unsaved edits and dirty flag included,
    with ``reason: "relaunch"`` (§3.12's artefact, not a second one).
 4. **Validate** — a suite the restart exists *because of* is checked
@@ -51,7 +53,7 @@ from weave.engine.relaunch import (
 from weave.engine.session_snapshot import (
     Snapshot, new_session_id, write_snapshot,
 )
-from weave.engine.shutdown import get_shutdown_registry
+from weave.engine.shutdown import RELAUNCH, get_shutdown_registry
 from weave.logger import get_logger
 
 log = get_logger("Relaunch")
@@ -189,6 +191,15 @@ def relaunch_session(canvas, reason: str, *,
             reason=reason,
             note=f"still computing, nothing was changed: {names}")
 
+    # The same rule, for the owners that are not nodes.  Releasing a
+    # ledger mid-transaction is not something to do to somebody when
+    # the alternative is to ask again in a second.
+    occupied = get_shutdown_registry().busy()
+    if occupied:
+        return RelaunchOutcome(
+            reason=reason,
+            note=f"{'; '.join(occupied)}; nothing was changed")
+
     quarantined = _validate(validate)
 
     handoff = _write_handoff(canvas, provider, reason, quarantined, directory)
@@ -204,7 +215,7 @@ def relaunch_session(canvas, reason: str, *,
         autosave.stop()
         autosave.discard()
 
-    get_shutdown_registry().run()
+    get_shutdown_registry().run(reason=RELAUNCH)
 
     result = spawn_replacement(handoff, argv=argv)
     outcome = RelaunchOutcome(ok=result.ok, reason=reason, note=result.note,

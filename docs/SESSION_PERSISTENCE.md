@@ -196,6 +196,24 @@ the channel it already has instead of a half-rendered plan.  There is
 no `force`: killing a transaction is the one thing the gate exists to
 prevent.
 
+**Two shutdowns, two answers.**  `run(reason=...)` records why the
+registry ran before it releases anything, so an owner whose release is
+visible to somebody can say the right thing.  "The plan was not
+modified" is true of a quit and of a relaunch; only one of them means
+the caller should stop.  A relaunch's refusal carries `retryable`, and
+the task tools turn it into a reply — `ok=False`, `retryable=true` —
+rather than an exception, because an agent has nowhere to put a
+traceback and would otherwise abandon a plan over a two-second gap.
+
+**And a shutdown asks before it interrupts.**  A participant may
+register a `busy()` probe naming what a release would cut short.
+Shutdown never consults it — the process is leaving either way, which
+is what the per-participant timeout is for — but the relaunch sequence
+does, in its quiesce step, and refuses exactly the way §3.8 already
+refuses a restart while a node is computing.  So the refusals that
+remain are only for calls that arrive *during* the restart, which is
+the case `retryable` describes.
+
 ---
 
 ## Part two — relaunch and the programmatic surface
