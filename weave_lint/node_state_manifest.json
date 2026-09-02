@@ -497,7 +497,7 @@
       "suite": "weave.plugins.silk.nodes.plan_viewer",
       "file": "weave/plugins/silk/nodes/plan_viewer.py",
       "state_api": 1,
-      "signature": "sha256:b51ee669b49fe297de7289c28a747b9755938aaf1fe1fa6e762edd1681c09251"
+      "signature": "sha256:7ed2f69b9b695bfcdbc0c255a1a81fbbd79055b40e870a7232f238a0f30c1e63"
     },
     "SilkRoleNode": {
       "suite": "weave.plugins.silk.nodes.role",
@@ -505,11 +505,17 @@
       "state_api": 1,
       "signature": "sha256:3c80810aad00b1d03a3bd95a04ace027450bbf5e8831c31c581c5515b0554098"
     },
+    "SilkTaskNode": {
+      "suite": "weave.plugins.silk.nodes.task",
+      "file": "weave/plugins/silk/nodes/task.py",
+      "state_api": 1,
+      "signature": "sha256:5e3a60f246d1690ae8ec7b3bb8a2f00dbf6f688f5e8801fb26a747d512770379"
+    },
     "SilkToolBoxNode": {
       "suite": "weave.plugins.silk.nodes.toolbox",
       "file": "weave/plugins/silk/nodes/toolbox.py",
       "state_api": 1,
-      "signature": "sha256:722735c0cbc2d60d0e8512c7b772f1fa1b4ec140823c444dfda7adc5b94f560c"
+      "signature": "sha256:ef32677a9fcd8e691a7cf0c2c6efb491670a665e16cf5c15e76a0306be2160b1"
     },
     "SilkToolSetNode": {
       "suite": "weave.plugins.silk.nodes.toolset",
