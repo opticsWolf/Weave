@@ -63,14 +63,21 @@ class MPWorkerSignals(BaseWorkerSignals):
 class _PoolManager:
     """
     Lazy-initialized singleton ProcessPool with emergency cleanup.
-    Implements the Hybrid Shutdown Strategy:
-      1. Qt aboutToQuit (graceful)
-      2. atexit (emergency fallback)
+
+    Both tiers of the Hybrid Shutdown Strategy are now run by the
+    ``ShutdownRegistry`` (``weave/engine/shutdown.py``), which this class
+    is the original prototype of: :meth:`release` is the graceful tier
+    and :meth:`force` the emergency one.  What moving there buys is
+    *ordering* against the other owners of exclusive resources, and
+    being released by the relaunch path — which spawns a replacement
+    process and so must not leave this one's workers running.
     """
     _instance: Optional[mp.Pool] = None
     _context = None
     _shutdown_initiated: bool = False
     _emergency_cleanup_registered: bool = False
+    _participant = None  # ShutdownRegistry handle, set on first use
+    _dying: Optional[mp.Pool] = None  # released uncleanly, awaiting force
     _active_workers: weakref.WeakSet = weakref.WeakSet()  # Track live workers
 
     @classmethod
@@ -93,6 +100,9 @@ class _PoolManager:
         """Return global process pool with maxtasksperchild for stability."""
         if cls._instance is None:
             ctx = cls.get_context()
+            # A pool that was shut down and is being built again is a new
+            # pool; leaving the latch set would make its shutdown a no-op.
+            cls._shutdown_initiated = False
 
             # Initialize pool with worker recycling to prevent memory bloat
             cls._instance = ctx.Pool(
@@ -106,8 +116,7 @@ class _PoolManager:
                     f"(workers={processes or 'auto'}, "
                     f"maxtasksperchild={MAX_TASKS_PER_CHILD})")
 
-            # Register emergency cleanup if not already done
-            cls._register_emergency_cleanup()
+            cls._register_with_registry()
 
         return cls._instance
 
@@ -127,12 +136,39 @@ class _PoolManager:
         log.debug(f"Worker process started (PID: {os.getpid()})")
 
     @classmethod
-    def _register_emergency_cleanup(cls):
-        """Register atexit handler as safety net (Tier 2)."""
-        if not cls._emergency_cleanup_registered:
-            atexit.register(cls._emergency_atexit_cleanup)
-            cls._emergency_cleanup_registered = True
-            log.debug("Registered atexit emergency cleanup handler")
+    def _register_with_registry(cls):
+        """Hand the pool to the ShutdownRegistry (both tiers).
+
+        The registry owns the escalation and the ordering now: it calls
+        :meth:`release` and, when that reports it had to terminate
+        workers, :meth:`force`.  ``install_shutdown_handlers()`` is
+        called here *without* an app so the ``atexit`` tier exists even
+        in a process that never installs anything — the safety net this
+        class used to register for itself.  The host's own call, with a
+        ``QApplication``, still adds the graceful tier.
+        """
+        if cls._participant is not None:
+            return
+        from weave.engine.shutdown import (
+            get_shutdown_registry, install_shutdown_handlers,
+        )
+        install_shutdown_handlers()
+        cls._participant = get_shutdown_registry().register(
+            "process pool", cls.release, force=cls.force,
+            timeout_s=POOL_SHUTDOWN_TIMEOUT + 2.0,
+        )
+        log.debug("Process pool registered with the shutdown registry")
+
+    @classmethod
+    def release(cls, timeout: float = POOL_SHUTDOWN_TIMEOUT) -> bool:
+        """The registry's graceful tier."""
+        cls._participant = None
+        return cls.shutdown(graceful=True, timeout=timeout)
+
+    @classmethod
+    def force(cls) -> None:
+        """The registry's forceful tier: kill whatever is still standing."""
+        cls._terminate_now("FORCED CLEANUP")
 
     @staticmethod
     def _join_pool_with_deadline(pool: mp.Pool, timeout: float) -> bool:
@@ -167,22 +203,30 @@ class _PoolManager:
         return all(not p.is_alive() for p in workers)
 
     @classmethod
-    def shutdown(cls, graceful: bool = True, timeout: float = POOL_SHUTDOWN_TIMEOUT):
+    def shutdown(cls, graceful: bool = True,
+                 timeout: float = POOL_SHUTDOWN_TIMEOUT) -> bool:
         """
-        Tier 1: Graceful shutdown (call from Qt aboutToQuit).
+        Tier 1: Graceful shutdown (run by the ShutdownRegistry).
 
         Args:
             graceful: If True, uses close()+join(); else terminate()
             timeout: Seconds to wait for workers to finish
+
+        Returns True when every worker exited of its own accord.  The
+        registry reads that value: anything else escalates to
+        :meth:`force`, so "we had to terminate" must not be reported as
+        a clean release.
         """
         if cls._shutdown_initiated:
-            return
+            return True
 
         cls._shutdown_initiated = True
         log.info(f"Initiating pool shutdown (graceful={graceful})...")
 
         if cls._instance is None:
-            return
+            return True
+
+        clean = True
 
         try:
             # Cancel any running workers first (cooperative)
@@ -203,45 +247,64 @@ class _PoolManager:
                 # If workers didn't finish gracefully, escalate to terminate
                 if not joined_cleanly:
                     log.warning("Graceful shutdown failed, escalating to terminate")
+                    clean = False
                     cls._instance.terminate()
                     cls._join_pool_with_deadline(cls._instance, timeout=2.0)
             else:
+                clean = False
                 cls._instance.terminate()
                 cls._join_pool_with_deadline(cls._instance, timeout=timeout)
 
         except Exception as e:
             log.error(f"Error during pool shutdown: {e}")
+            clean = False
         finally:
+            # An unclean release keeps the object reachable: the
+            # registry's forceful tier runs *after* this returns False,
+            # and it cannot SIGKILL workers whose pool we already
+            # dropped on the floor.
+            cls._dying = None if clean else cls._instance
             cls._instance = None
             log.info("Pool shutdown complete")
+        return clean
 
     @classmethod
     def _emergency_atexit_cleanup(cls):
-        """
-        Tier 2: Emergency cleanup (atexit fallback).
-        Called if Qt didn't exit cleanly but Python is shutting down.
-        Uses terminate() for immediate process kill (no patience for zombies).
-        """
+        """Kept for callers that registered this directly with atexit."""
         if cls._instance is not None and not cls._shutdown_initiated:
-            log.warning("EMERGENCY CLEANUP: Terminating orphaned pool via atexit")
+            cls._terminate_now("EMERGENCY CLEANUP")
+
+    @classmethod
+    def _terminate_now(cls, what: str):
+        """Kill the pool immediately — no patience for zombies.
+
+        Unconditional, because this is what the registry escalates to
+        *after* a graceful release already reported that it could not
+        finish: re-checking ``_shutdown_initiated`` here would make the
+        forceful tier a no-op in exactly the case it exists for.
+        """
+        pool = cls._instance if cls._instance is not None else cls._dying
+        if pool is not None:
+            log.warning(f"{what}: Terminating orphaned pool")
             try:
                 # Kill immediately - don't wait in atexit context
-                cls._instance.terminate()
+                pool.terminate()
                 # Short wait then force kill if needed
-                cls._join_pool_with_deadline(cls._instance, timeout=1.0)
+                cls._join_pool_with_deadline(pool, timeout=1.0)
 
                 # Force SIGKILL on Unix if still alive
-                if sys.platform != 'win32' and hasattr(cls._instance, '_pool'):
-                    for p in cls._instance._pool:
+                if sys.platform != 'win32' and hasattr(pool, '_pool'):
+                    for p in pool._pool:
                         if p.is_alive():
                             try:
                                 os.kill(p.pid, signal.SIGKILL)
                             except Exception:
                                 pass
             except Exception as e:
-                log.error(f"Emergency cleanup failed: {e}")
+                log.error(f"{what} failed: {e}")
             finally:
                 cls._instance = None
+                cls._dying = None
 
 
 def get_multiprocessing_pool(processes: Optional[int] = None) -> mp.Pool:
@@ -253,16 +316,22 @@ def setup_multiprocessing_cleanup(app: QCoreApplication):
     Initialize the Hybrid Shutdown Strategy.
     Call this once after creating QApplication.
 
-    Tier 1: Qt graceful shutdown
-    Tier 2: atexit emergency fallback (already registered, but we ensure it)
+    Both tiers now come from ``weave.engine.shutdown``: the pool is one
+    participant among the other owners of exclusive resources, released
+    in reverse registration order so it goes before anything it was
+    built on top of, and released by the *relaunch* path too — which a
+    handler wired only to ``aboutToQuit`` never was.
+
+    Kept as the public entry point because it is the documented one, and
+    because a host that calls only this still gets a correctly wired
+    application.
     """
-    # Primary: Qt graceful shutdown
-    app.aboutToQuit.connect(lambda: _PoolManager.shutdown(graceful=True))
+    from weave.engine.shutdown import install_shutdown_handlers
 
-    # Verify atexit is registered (Tier 2 fallback)
-    _PoolManager._register_emergency_cleanup()
+    install_shutdown_handlers(app)
+    _PoolManager._register_with_registry()
 
-    log.debug("Multiprocessing cleanup initialized (Hybrid Strategy)")
+    log.debug("Multiprocessing cleanup initialized (shutdown registry)")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

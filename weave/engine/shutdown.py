@@ -168,7 +168,8 @@ def get_shutdown_registry() -> ShutdownRegistry:
     return _REGISTRY
 
 
-_INSTALLED = False
+_ATEXIT_INSTALLED = False
+_APP_CONNECTED = False
 
 
 def install_shutdown_handlers(app=None) -> None:
@@ -179,16 +180,24 @@ def install_shutdown_handlers(app=None) -> None:
     do the graceful work, and ``atexit`` is the one that still runs when
     the application never reaches a normal quit.  ``run()`` being
     idempotent is what makes having both harmless.
-    """
-    global _INSTALLED
-    if _INSTALLED:
-        return
-    _INSTALLED = True
 
-    if app is not None:
+    The two tiers are tracked *separately* on purpose.  A resource owner
+    calls this with no ``app`` when it registers, so the emergency tier
+    exists even in a headless or embedded process that never installs
+    anything; the host's later call — the one that actually has a
+    ``QApplication`` — must still be able to connect the graceful tier.
+    A single "already installed" flag would swallow it and leave Qt
+    quitting with nobody listening.
+    """
+    global _ATEXIT_INSTALLED, _APP_CONNECTED
+
+    if app is not None and not _APP_CONNECTED:
         try:
             app.aboutToQuit.connect(_REGISTRY.run)
+            _APP_CONNECTED = True
         except (AttributeError, RuntimeError) as exc:
             log.error("Could not connect to aboutToQuit: %r", exc)
 
-    atexit.register(_REGISTRY.run)
+    if not _ATEXIT_INSTALLED:
+        atexit.register(_REGISTRY.run)
+        _ATEXIT_INSTALLED = True
