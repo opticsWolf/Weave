@@ -446,37 +446,54 @@ def _i6_no_escape() -> None:
         assert not derived.is_allowed(Path(outside) / "secret")
 
 
-# ── I7. essential hooks survive derivation (PENDING) ──────────────────────
+# ── I7. essential hooks survive derivation ──────────────────────────
 
 
 @check("I7", "essential_hook_survives_a_toolset")
 def _i7_survives() -> None:
-    from weave.plugins.silk.functions import hooks as hooks_mod
+    from weave.plugins.silk.functions.hooks import (
+        HOOK_BEFORE_TOOL_EXECUTE, HookRegistry,
+    )
+    from weave.plugins.silk.functions.tool_box import ToolBox
+    from weave.plugins.silk.functions.toolset_build import carry_essential_hooks
 
-    # The surface does not exist yet; naming it here is the specification.
-    assert hasattr(hooks_mod, "ESSENTIAL_EVENTS") or hasattr(
-        hooks_mod.HookRegistry, "register_essential"
-    ), "no way to declare a hook essential yet"
+    fired: list[str] = []
+
+    def hook(tool_name: str = "", **_kw) -> None:
+        fired.append(tool_name)
+
+    source, derived = ToolBox(), ToolBox()
+    assert isinstance(source.hooks, HookRegistry)
+    source.hooks.register(HOOK_BEFORE_TOOL_EXECUTE, hook, essential=True)
+
+    carry_essential_hooks(source, derived)
+    derived.hooks.emit(HOOK_BEFORE_TOOL_EXECUTE, tool_name="anything")
+    assert fired == ["anything"], "the essential hook did not survive derivation"
 
 
 @check("I7", "essential_hook_cannot_be_dropped")
 def _i7_undroppable() -> None:
-    from weave.plugins.silk.functions import hooks as hooks_mod
+    from weave.plugins.silk.functions.hooks import (
+        HOOK_BEFORE_TOOL_EXECUTE, EssentialHookError, HookRegistry,
+    )
 
-    registry = hooks_mod.HookRegistry()
-    marker = getattr(registry, "register_essential", None)
-    assert marker is not None, "no way to declare a hook essential yet"
+    registry = HookRegistry()
+
     def hook(**_kw):
         return None
 
-    marker("before_tool_execute", hook)
-    # Refusing loudly and refusing silently are both acceptable; surviving
-    # the attempt is the invariant.
+    registry.register(HOOK_BEFORE_TOOL_EXECUTE, hook, essential=True)
     try:
-        registry.unregister("before_tool_execute", hook)
-    except ValueError:
+        registry.unregister(HOOK_BEFORE_TOOL_EXECUTE, hook)
+    except EssentialHookError:
         pass
-    assert hook in registry.callbacks.get("before_tool_execute", [])
+    # Refusing loudly and refusing silently would both satisfy the
+    # invariant; surviving the attempt is what it actually says.
+    assert hook in registry.callbacks(HOOK_BEFORE_TOOL_EXECUTE)
+    registry.clear()
+    assert hook in registry.callbacks(HOOK_BEFORE_TOOL_EXECUTE), (
+        "a wholesale clear dropped it, which is the same loss by another route"
+    )
 
 
 # ── I8. discovery obeys the role gate (PENDING) ───────────────────────────

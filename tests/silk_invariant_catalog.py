@@ -157,20 +157,15 @@ INVARIANTS: tuple[Invariant, ...] = (
         id="I7",
         title="Essential hooks survive derivation.",
         source=SPEC_DOC,
-        enforced_by="(not yet implemented)",
+        enforced_by="functions/hooks.py, functions/toolset_build.py",
         fixtures=_fx(
             "I7",
             ("essential_hook_survives_a_toolset",
              "a hook declared essential rides the recipe into a derived box",
-             PENDING,
-             "Nothing declares a hook essential yet: the hook registry has no "
-             "such flag and build_recipe carries none. Lands with the "
-             "approval gate (D30/D31), which is the first hook that must not "
-             "be droppable."),
+             ENFORCED),
             ("essential_hook_cannot_be_dropped",
              "a derived box cannot unregister an essential hook",
-             PENDING,
-             "Same surface as above; the refusal is the half that bites."),
+             ENFORCED),
         ),
     ),
     Invariant(
