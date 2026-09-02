@@ -35,6 +35,7 @@ from weave.plugins.silk.functions.approval import (  # noqa: E402
     attach_approval_gate,
     attach_signoff_gate,
     bind_run_seam,
+    headless_refusals,
     normalize_tool_policy,
     run_seam,
     tool_preset_policy,
@@ -381,6 +382,38 @@ def test_a_gate_with_no_seam_refuses():
     payload = _refusal(_call(box, "write_file"))
     assert ran == []
     assert "durable grant" in payload["message"]
+
+
+def test_a_headless_run_says_so_once_and_counts_the_rest(caplog):
+    """Denying is right; denying silently forty times looks like a hang.
+
+    §22 q1d: a batch evaluation whose every gated tool is refused should
+    say so once, not once per call -- and the count is what lets the node
+    say it at the end (D53's legibility rule).
+    """
+    box, ran = _box()
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN})
+
+    with caplog.at_level("WARNING"):
+        for _ in range(3):
+            _refusal(_call(box, "write_file"))
+
+    assert ran == []
+    said = [r for r in caplog.records if "no way to ask" in r.getMessage()]
+    assert len(said) == 1, "once per run, not once per call"
+    assert headless_refusals(box) == 3
+
+
+def test_binding_a_seam_starts_a_fresh_count():
+    box, _ran = _box()
+    attach_approval_gate(box, tool_policy={"write_file": LEVEL_HUMAN})
+    _refusal(_call(box, "write_file"))
+    assert headless_refusals(box) == 1
+
+    bind_run_seam(box, DecisionSeam(None, timeout_s=5.0))
+    assert headless_refusals(box) == 0, (
+        "the count is a fact about this run, not about the toolbox"
+    )
 
 
 def test_a_seam_with_no_answerer_refuses():
