@@ -652,6 +652,36 @@ version control and are not a backup of the user's file.
 > `weave/engine/relaunch.py` (spawn, handshake, loop guard) with
 > `weave/canvas/relaunch.py` (the sequence) and
 > `cmd_validate_suite` / `cmd_restart_weave`.
+>
+> **Since the phases (2026-09-02).**  Three things the phase list left
+> as prose rather than code, now closed:
+>
+> * **The shutdown registry has its real participants.**  Phase 5 shipped
+>   it with one, so its two guarantees — ordering between owners, and
+>   release on the *relaunch* path rather than only on quit — did not
+>   reach the things that hold hardware.  `_PoolManager` (lazily, on
+>   first use) and Silk's `GGUFModelPool` (once the server answers)
+>   register themselves, and `_PoolManager.shutdown` now reports whether
+>   workers stopped of their own accord instead of returning None for
+>   every outcome.  Step 4 of §3.11 actually releases something.
+> * **`weave/bootstrap.py`** — `install_weave(app, window, canvas)` is
+>   the startup sequence §3.11 and §3.12 require, as code: handlers,
+>   handoff *or* crash recovery, autosave, suites minus the quarantine,
+>   `report_ready`.  Each ordering prevents a specific silent failure,
+>   and a document cannot enforce one.  It also connects the relaunch
+>   request queue to `cmd_restart_weave`, which was until then a place
+>   requests went to be forgotten.
+> * **The viewport travels.**  `GraphSerializer._serialize_view` /
+>   `_restore_view` were placeholders, so the `view` section of every
+>   save, snapshot and handoff was empty: §3.12's artefact restored the
+>   graph and not the user's place in it.  Zoom plus the scene point at
+>   the centre of the view — not the transform, which would tie the file
+>   to the window size it was written at.
+>
+> Still open, and tracked rather than hidden: `docs/SESSION_PERSISTENCE.md`
+> names the two honest limits (pid reuse; a failed spawn leaves the
+> surviving session already released), and `--no-construct` has no
+> caller yet.
 
 
 **Phase 0 — registry hygiene.** `unregister` / `replace`, the tree
@@ -977,6 +1007,26 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
     `write_value` on a `MirrorContract` produces a finding on every node that
     binds that widget; a comment-only edit elsewhere in the widget produces
     none.
+18. Startup order (`weave/bootstrap.py`): a relaunched start restores its
+    handoff without a prompt; the autosave that follows writes the
+    *restored* graph and not the empty one it replaced; a quarantined
+    suite is skipped; `report_ready` lands only once the session is up;
+    a queued relaunch request reaches the confirmation. Each is an
+    ordering whose omission is silent, which is why they are asserted
+    rather than documented.
+19. Viewport (§3.12): zoom and centre survive save→load and the
+    snapshot; a file with no `view` section, or an unusable one, loads
+    with the graph intact — the viewport must never cost more than it
+    is worth.
+20. Shutdown ordering: the pool releases before the session snapshot
+    (reverse registration order, on the two real owners); a pool that
+    had to be terminated reports an unclean release and is still
+    reachable when the forceful tier runs.
+21. Deferred callbacks outlive their scene: each of `UndoManager`'s
+    six `singleShot` callbacks, fired after the canvas's C++ half is
+    destroyed, returns rather than raising. An exception there while
+    the collector happens to be running is fatal, not catchable — see
+    `docs/QT_TEST_SEGFAULT_FINDINGS.md`.
 
 ---
 
@@ -1028,13 +1078,28 @@ no segfault surface (`QT_TEST_SEGFAULT_FINDINGS.md`).
    GGUF server saves the weight reload but risks an orphan holding VRAM when
    the relaunch fails. Decide with a measurement: if a cold model load is
    under a few seconds for the models actually used, the question is moot.
+   *Narrowed 2026-09-02:* the server is now a `ShutdownRegistry`
+   participant, so the orphan half of the risk is handled — a relaunch
+   releases it before it spawns, and a quit releases it whether or not a
+   node was deleted first. What remains is purely the trade the
+   measurement settles: is the weight reload worth an adoption protocol
+   at all?
 10. **Autosave cadence and retention** (§3.12). Idle-debounced with an
     elapsed ceiling is proposed; the numbers (2 s / 30 s, and how many previous
     snapshots to keep) are guesses until someone runs a large graph and
     measures what `GraphSerializer.serialize` costs on the main thread. If it
     is expensive enough to be felt, the answer is not a longer timer but
-    serialising off-thread from an already-built dict.
-11. **Should closing a modified session block on a prompt at all, given
+    serialising off-thread from an already-built dict. The measurement is
+    still owed; the viewport section added on 2026-09-02 is two numbers
+    and a point, so it does not change the answer.
+11. **Which owners still teardown themselves?** The pool and the model
+    server are on the `ShutdownRegistry`; the shared-memory segments in
+    `multiprocess_bridge` still register their own per-segment `atexit`
+    unlink, and the ledger has not been looked at. Neither is wrong
+    today — an unlink is order-independent in a way a VRAM allocation is
+    not — but "which owners are on the registry" should be an answer
+    somebody can read, not a thing to rediscover. *Raised 2026-09-02.*
+12. **Should closing a modified session block on a prompt at all, given
     autosave?** Once a crash costs nothing, "Save / Discard / Cancel" on close
     is arguably ceremony inherited from applications without a snapshot. The
     conservative answer — and the one Phase 5 implements — is to ask, because
