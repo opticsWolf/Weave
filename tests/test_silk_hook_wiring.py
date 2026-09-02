@@ -29,8 +29,8 @@ from weave.plugins.silk.functions.hooks import (
     HOOK_ON_MODEL_REQUEST_ERROR,
     HOOK_ON_TOOL_EXECUTE_ERROR,
     HOOK_ON_TOOL_VALIDATE_ERROR,
-    HOOK_WRAP_MODEL_REQUEST,
-    HOOK_WRAP_OUTPUT_VALIDATE,
+    HOOK_WRAP_TOOL_VALIDATE,
+    KNOWN_EVENTS,
     UNWIRED_EVENTS,
     WIRED_EVENTS,
     HookRegistry,
@@ -44,11 +44,15 @@ from weave.plugins.silk.functions.usage_limits import UsageLimits
 
 # -- registration refuses what it cannot honour ---------------------------
 
-def test_registering_on_an_unwired_event_raises_with_the_reason():
-    registry = HookRegistry()
-    with pytest.raises(UnwiredHookEvent) as exc:
-        registry.register_middleware(HOOK_WRAP_MODEL_REQUEST, lambda **kw: None)
-    assert "nothing emits it" in str(exc.value)
+def test_every_declared_event_is_one_that_fires():
+    """§22 q2 closed the five open WRAP_* names: one wired, four deleted.
+
+    The guard that refuses an unwired registration stays -- it is what
+    catches a typo -- but there is nothing left for it to refuse except
+    misspellings, which is the state it was built to reach.
+    """
+    assert UNWIRED_EVENTS == frozenset()
+    assert WIRED_EVENTS == KNOWN_EVENTS
 
 
 def test_registering_on_a_misspelled_event_raises_too():
@@ -69,23 +73,33 @@ def test_a_wired_event_still_registers_normally():
     assert seen
 
 
-def test_a_hook_map_naming_an_unwired_event_registers_nothing_at_all():
+def test_a_hook_map_naming_an_event_that_does_not_exist_registers_nothing():
     """Half-installed is a state nobody described."""
     registry = HookRegistry()
     good = lambda **kw: None                              # noqa: E731
     with pytest.raises(UnwiredHookEvent):
         register_hook_map(registry, {
             "before_run": good,
-            HOOK_WRAP_OUTPUT_VALIDATE: good,
+            "wrap_output_validate": good,     # deleted by §22 q2
         })
     assert not registry._hooks.get("before_run")
 
 
-def test_the_unwired_set_is_exactly_the_open_wrap_events():
-    assert UNWIRED_EVENTS == {
-        "wrap_model_request", "wrap_tool_validate", "wrap_output_validate",
-        "wrap_output_process", "wrap_run_event_stream",
-    }
+def test_the_deleted_wrap_events_are_gone_from_the_vocabulary():
+    """Deleted, not merely unwired: the name itself is a misspelling now."""
+    for name in ("wrap_model_request", "wrap_output_validate",
+                 "wrap_output_process", "wrap_run_event_stream"):
+        assert name not in KNOWN_EVENTS
+        with pytest.raises(UnwiredHookEvent) as exc:
+            HookRegistry().register_middleware(name, lambda **kw: None)
+        assert "no such hook event" in str(exc.value)
+
+
+def test_the_one_that_survived_is_registrable():
+    registry = HookRegistry()
+    registry.register_middleware(HOOK_WRAP_TOOL_VALIDATE,
+                                 lambda handler, **kw: handler(**kw))
+    assert registry._middleware[HOOK_WRAP_TOOL_VALIDATE]
 
 
 # -- the model-request half fires -----------------------------------------
@@ -198,3 +212,88 @@ def test_a_raising_tool_reaches_the_execute_error_hook():
     out = _call(box, "boom", json.dumps({"text": "x"}))
     assert seen == ["nope"]
     assert "Execution failed" in out[0]["content"]
+
+
+# -- the one that got wired (§22 q2) --------------------------------------
+
+
+class _CountArgs(BaseModel):
+    count: int = Field(..., description="How many.")
+
+
+def _validating_box(middleware=None, *, tools=None):
+    box = ToolBox()
+
+    @box.register(name="counter", tags=("t",), category="test", risk="low",
+                  description="Takes a number.", args_model=_CountArgs)
+    def _counter(db_pool, user_session, count: int):
+        return {"count": count}
+
+    if middleware is not None:
+        box.hooks.register_middleware("wrap_tool_validate", middleware,
+                                      tools=tools)
+    return box
+
+
+def _validate_call(box, raw):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    request = SimpleNamespace(id="c1", function=SimpleNamespace(
+        name="counter", arguments=raw))
+    out = asyncio.run(box.execute_tool_calls_async([request]))
+    return json.loads(out[0]["content"])
+
+
+def test_validation_runs_unwrapped_when_nothing_is_registered():
+    assert _validate_call(_validating_box(), '{"count": 2}')["count"] == 2
+
+
+def test_a_middleware_can_repair_arguments_the_model_got_wrong():
+    """The use that justifies wiring this one: a fixable mistake.
+
+    Without it the model gets a validation error and spends a round
+    correcting a quoted number.
+    """
+    seen = []
+
+    async def repair(handler=None, tool_name="", raw_args="", **_kw):
+        seen.append((tool_name, raw_args))
+        return await handler(raw_args=raw_args.replace('"3"', "3"))
+
+    assert _validate_call(_validating_box(repair), '{"count": "3"}')["count"] == 3
+    assert seen == [("counter", '{"count": "3"}')]
+
+
+def test_a_middleware_can_refuse_before_the_tool_is_reached():
+    """A refusal here ends one call, not the run.
+
+    The model reads why and can try something else -- the same shape
+    every other validation outcome has.
+    """
+    ran = []
+
+    async def refuse(handler=None, **_kw):
+        raise ValueError("not this one")
+
+    box = _validating_box(refuse)
+    box.tools["counter"]["procedure"] = lambda *a, **k: ran.append(1)
+
+    result = _validate_call(box, '{"count": 1}')
+    assert "refused before the tool ran" in result["error"]
+    assert "not this one" in result["error"]
+    assert ran == [], "the procedure never saw the call"
+
+
+def test_a_middleware_bound_to_other_tools_does_not_fire():
+    """`tools=` filtering works here because the wrap knows the name."""
+    fired = []
+
+    async def other(handler=None, **kw):
+        fired.append(1)
+        return await handler(**kw)
+
+    box = _validating_box(other, tools=("something_else",))
+    assert _validate_call(box, '{"count": 4}')["count"] == 4
+    assert fired == []
