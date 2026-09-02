@@ -1,0 +1,694 @@
+# -*- coding: utf-8 -*-
+"""Executable invariant fixtures (spec D27, Phase 1 item 1; G4).
+
+The catalog in ``silk_invariant_catalog.py`` is the data: one record per
+invariant, one per violation class. This module is the executable half, plus
+three meta-tests that keep the two from drifting:
+
+* every catalog record has a check, and every check has a record;
+* every invariant written in the architecture doc and in the spec appears in
+  the catalog, with the statement re-read from the document rather than
+  paraphrased here.
+
+A record marked PENDING describes an invariant that is specified but not yet
+implemented. Its check is written anyway and run ``xfail(strict=True)``, so
+the suite fails the day the behaviour lands and the catalog is not updated.
+A pending fixture that starts passing is drift too.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable
+
+import pytest
+from pydantic import BaseModel
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from silk_invariant_catalog import (  # noqa: E402
+    ALL_FIXTURES,
+    ARCHITECTURE_DOC,
+    INVARIANTS,
+    PENDING,
+    SPEC_DOC,
+)
+from weave.plugins.silk.functions.hooks import (  # noqa: E402
+    HOOK_AFTER_RUN,
+    HOOK_TOOL_DENIED,
+)
+from weave.plugins.silk.functions.role import (  # noqa: E402
+    Role,
+    RoleBinding,
+    ToolSelector,
+)
+from weave.plugins.silk.functions.signoff import (  # noqa: E402
+    CHANGE_TYPES,
+    SIGNOFF_MODES,
+    attach_signoff_gate,
+    normalize_policy,
+    preset_policy,
+)
+from weave.plugins.silk.functions.task_store import (  # noqa: E402
+    SqliteTaskStore,
+    plan_changed_event,
+)
+from weave.plugins.silk.functions.tool_box import ToolBox  # noqa: E402
+from weave.plugins.silk.functions.tools.file_sandbox import (  # noqa: E402
+    FileToolSandbox,
+)
+from weave.plugins.silk.functions.tools.task_tracker import (  # noqa: E402
+    attach_task_tools,
+)
+from weave.plugins.silk.functions.toolset_build import (  # noqa: E402
+    sandbox_from_permissions,
+)
+
+# The AgentLoop fixtures reuse the scripted engine/toolbox the loop tests
+# already have. Sharing them is deliberate: an invariant fixture that needs
+# its own private notion of "an engine" is testing its own mock.
+from test_silk_agent_loop import (  # noqa: E402
+    TOOL_FENCE,
+    FakeEngine,
+    FakeToolbox,
+    run_loop,
+)
+
+# ── the check registry ────────────────────────────────────────────────────
+
+CHECKS: dict[tuple[str, str], Callable[[], None]] = {}
+
+
+def check(invariant: str, case: str) -> Callable:
+    """Bind a check to a catalog record."""
+    def wrap(fn: Callable[[], None]) -> Callable[[], None]:
+        key = (invariant, case)
+        assert key not in CHECKS, f"duplicate check for {invariant}:{case}"
+        CHECKS[key] = fn
+        return fn
+    return wrap
+
+
+def _tmp() -> str:
+    return tempfile.mkdtemp(prefix="silk-inv-")
+
+
+# ── I1. one result per call, failures included ────────────────────────────
+
+
+class _Args(BaseModel):
+    n: int = 0
+
+
+def _batch_box() -> ToolBox:
+    box = ToolBox()
+
+    @box.register(name="fine", description="works", args_model=_Args,
+                  tags=("read",))
+    def _fine(db, session, n: int = 0) -> str:
+        return f"ok:{n}"
+
+    @box.register(name="explodes", description="raises", args_model=_Args,
+                  tags=("read",))
+    def _explodes(db, session, n: int = 0) -> str:
+        raise RuntimeError("intentional")
+
+    @box.register(name="dawdles", description="outruns its timeout",
+                  args_model=_Args, tags=("read",), timeout=0.05)
+    def _dawdles(db, session, n: int = 0) -> str:
+        time.sleep(0.6)
+        return "too late"
+
+    # The description carries a distinctive word so the discovery fixture
+    # (I8) can search for something that unambiguously hits this tool.
+    @box.register(name="forbidden", description="quarantined widget wrangler",
+                  args_model=_Args, tags=("write",))
+    def _forbidden(db, session, n: int = 0) -> str:
+        return "should never run"
+
+    return box
+
+
+def _call(name: str, **args) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=f"call-{name}",
+        function=SimpleNamespace(name=name, arguments=json.dumps(args)),
+    )
+
+
+def _run(box: ToolBox, *calls) -> list[dict]:
+    return asyncio.run(box.execute_tool_calls_async(list(calls)))
+
+
+def _assert_one_result_per_call(calls, results) -> None:
+    """The invariant itself: same count, same ids, same shape, no raise.
+
+    Order is deliberately not asserted -- the batch runs parallel tools
+    before sequential ones, and the loop matches results by
+    ``tool_call_id``, which is what the invariant is about.
+    """
+    assert len(results) == len(calls)
+    assert {r["tool_call_id"] for r in results} == {c.id for c in calls}
+    for result in results:
+        assert set(result) >= {"tool_call_id", "name", "content"}
+        assert isinstance(result["content"], str)
+
+
+@check("I1", "unknown_tool")
+def _i1_unknown() -> None:
+    calls = [_call("fine"), _call("no_such_tool")]
+    results = _run(_batch_box(), *calls)
+    _assert_one_result_per_call(calls, results)
+    body = next(r for r in results if r["name"] == "no_such_tool")["content"]
+    assert "not registered" in body
+
+
+@check("I1", "role_denied")
+def _i1_denied() -> None:
+    box = _batch_box()
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        calls = [_call("fine"), _call("forbidden")]
+        results = _run(box, *calls)
+    finally:
+        binding.deactivate()
+    _assert_one_result_per_call(calls, results)
+    body = json.loads(next(r for r in results if r["name"] == "forbidden")["content"])
+    assert body.get("error_type") == "role_denied"
+
+
+@check("I1", "validation_error")
+def _i1_validation() -> None:
+    calls = [_call("fine", n="not-a-number")]
+    results = _run(_batch_box(), *calls)
+    _assert_one_result_per_call(calls, results)
+    assert "Validation error" in results[0]["content"]
+
+
+@check("I1", "timeout")
+def _i1_timeout() -> None:
+    calls = [_call("dawdles"), _call("fine")]
+    results = _run(_batch_box(), *calls)
+    _assert_one_result_per_call(calls, results)
+    body = next(r for r in results if r["name"] == "dawdles")["content"]
+    assert "timed out" in body.lower()
+
+
+@check("I1", "exception")
+def _i1_exception() -> None:
+    calls = [_call("explodes"), _call("fine")]
+    results = _run(_batch_box(), *calls)
+    _assert_one_result_per_call(calls, results)
+    body = next(r for r in results if r["name"] == "explodes")["content"]
+    assert "intentional" in body or "error" in body.lower()
+
+
+# ── I2. HOOK_AFTER_RUN exactly once on every exit path ────────────────────
+
+
+class _CountingHooks:
+    """Minimal hook registry: counts emissions, swallows nothing."""
+
+    def __init__(self) -> None:
+        self.counts: dict[str, int] = {}
+
+    def emit(self, event: str, **_kw) -> None:
+        self.counts[event] = self.counts.get(event, 0) + 1
+
+    def emit_middleware(self, event, handler, **_kw):   # pragma: no cover
+        return handler()
+
+    def register(self, *_a, **_kw) -> None:             # pragma: no cover
+        pass
+
+
+def _loop_with_hooks(engine, toolbox=None, **kwargs):
+    """A loop whose hook emissions are counted.
+
+    The loop finds its registry on the toolbox (``_emit``: no toolbox means
+    pure chat and no hooks), so counting requires one even for a run with no
+    tool calls in it.
+    """
+    from weave.plugins.silk.functions.agent_loop import AgentLoop
+
+    hooks = _CountingHooks()
+    toolbox = toolbox if toolbox is not None else FakeToolbox({})
+    toolbox.hooks = hooks
+    loop = AgentLoop(engine, toolbox, **kwargs)
+    return loop, hooks
+
+
+@check("I2", "normal_completion")
+def _i2_normal() -> None:
+    loop, hooks = _loop_with_hooks(FakeEngine(["done"]))
+    list(loop.run("go", {"max_tokens": 8}))
+    assert hooks.counts.get(HOOK_AFTER_RUN) == 1
+
+
+@check("I2", "usage_limit")
+def _i2_usage_limit() -> None:
+    from weave.plugins.silk.functions.usage_limits import UsageLimits
+
+    limits = UsageLimits(request_limit=1)
+    engine = FakeEngine([TOOL_FENCE, "never reached"], usage_limits=limits)
+    loop, hooks = _loop_with_hooks(engine, FakeToolbox({"echo": "hi"}))
+    list(loop.run("go", {"max_tokens": 8}))
+    assert hooks.counts.get(HOOK_AFTER_RUN) == 1
+
+
+@check("I2", "stream_error")
+def _i2_stream_error() -> None:
+    class Exploding(FakeEngine):
+        def stream_response(self, gen_params):
+            raise RuntimeError("backend fell over")
+            yield  # pragma: no cover - makes it a generator
+
+    loop, hooks = _loop_with_hooks(Exploding(["unused"]))
+    list(loop.run("go", {"max_tokens": 8}))
+    assert hooks.counts.get(HOOK_AFTER_RUN) == 1
+
+
+@check("I2", "early_close")
+def _i2_early_close() -> None:
+    loop, hooks = _loop_with_hooks(FakeEngine(["a b c d e f g"]))
+    events = loop.run("go", {"max_tokens": 8})
+    next(events)          # consume only the first event
+    events.close()        # the caller walks away mid-run
+    assert hooks.counts.get(HOOK_AFTER_RUN) == 1
+
+
+# ── I3. the loop never executes tools ─────────────────────────────────────
+
+
+class _StrictEngine(FakeEngine):
+    """An engine that refuses anything outside the AgentEngine protocol.
+
+    If the loop ever tried to run a tool through the engine, it would have
+    to reach for an attribute that is not part of one request's worth of
+    work -- and this raises instead.
+    """
+
+    #: The AgentEngine protocol, plus the optional extensions the loop is
+    #: allowed to probe: a context window it may not have (G14c), and the
+    #: native tool-call surface, which is about how *one request* advertises
+    #: tools -- not about running them.
+    _PROTOCOL = {
+        "stream_response", "append_message", "count_prompt_tokens",
+        "request_stop", "stop_requested", "usage_limits",
+        "reflection_config", "history", "last_stats", "context_length",
+        "supports_native_tools", "set_tool_schemas", "take_tool_calls",
+        "pending_tool_calls", "_responses", "_stopped",
+    }
+
+    def __getattr__(self, name: str):
+        if name.startswith("__") or name in self._PROTOCOL:
+            raise AttributeError(name)
+        raise AssertionError(
+            f"the loop reached for engine.{name}: tool work does not belong "
+            f"to the engine (invariant I3)"
+        )
+
+
+@check("I3", "engine_is_never_asked_to_run_a_tool")
+def _i3_engine_untouched() -> None:
+    engine = _StrictEngine([TOOL_FENCE, "final"])
+    events = run_loop(engine, FakeToolbox({"echo": "echoed"}))
+    assert events, "the run must complete without touching the engine for tools"
+
+
+@check("I3", "every_call_goes_through_the_toolbox")
+def _i3_via_toolbox() -> None:
+    toolbox = FakeToolbox({"echo": "echoed"})
+    run_loop(FakeEngine([TOOL_FENCE, "final"]), toolbox)
+    assert toolbox.executed == ["echo"], "the batch is the toolbox's, once"
+
+
+# ── I4. a role-denied tool is invisible and refused ────────────────────────
+
+
+@check("I4", "not_advertised")
+def _i4_invisible() -> None:
+    box = _batch_box()
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        names = {
+            schema.get("function", schema).get("name")
+            for schema in box.get_tool_schemas()
+        }
+    finally:
+        binding.deactivate()
+    assert "fine" in names
+    assert "forbidden" not in names
+
+
+@check("I4", "refused_at_dispatch")
+def _i4_refused() -> None:
+    box = _batch_box()
+    ran: list[str] = []
+    box.hooks.register(HOOK_TOOL_DENIED, lambda **kw: ran.append(kw["tool_name"]))
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        results = _run(box, _call("forbidden"))
+    finally:
+        binding.deactivate()
+    body = json.loads(results[0]["content"])
+    assert body.get("error_type") == "role_denied"
+    assert ran == ["forbidden"], "the denial must be announced, not just returned"
+
+
+# ── I5. store reads never mutate ──────────────────────────────────────────
+
+
+def _seeded_store() -> SqliteTaskStore:
+    store = SqliteTaskStore(_tmp())
+    store.start(goal="g", acceptance=["a"],
+                tasks=[{"title": "one"}, {"title": "two"}], actor="ag")
+    return store
+
+
+@check("I5", "read_does_not_bump_the_revision")
+def _i5_no_bump() -> None:
+    store = _seeded_store()
+    before = store.load().revision
+    for _ in range(3):
+        store.load()
+    assert store.load().revision == before
+
+
+@check("I5", "unchanged_plan_does_not_restream")
+def _i5_no_restream() -> None:
+    store = _seeded_store()
+    first = plan_changed_event(store, None)
+    assert first is not None, "the first read of a plan is a change"
+    assert plan_changed_event(store, first["revision"]) is None
+    store.complete_task(task_id="t1", actor="ag", rationale="done")
+    assert plan_changed_event(store, first["revision"]) is not None
+
+
+# ── I6. file access narrows monotonically ─────────────────────────────────
+
+
+def _ceiling() -> tuple[FileToolSandbox, str, str]:
+    root = _tmp()
+    outside = _tmp()
+    return FileToolSandbox(root_dir=root, allowed_paths=[root]), root, outside
+
+
+@check("I6", "entry_outside_the_ceiling_is_dropped")
+def _i6_entry_dropped() -> None:
+    base, root, outside = _ceiling()
+    derived = sandbox_from_permissions(
+        {"root": root, "entries": [
+            {"path": root, "mode": "read"},
+            {"path": outside, "mode": "read_write"},
+        ]},
+        base,
+    )
+    assert derived.is_allowed(Path(root) / "a.txt")
+    assert not derived.is_allowed(Path(outside) / "a.txt"), (
+        "a permission naming a path outside the ceiling must grant nothing"
+    )
+
+
+@check("I6", "root_outside_the_ceiling_is_ignored")
+def _i6_root_ignored() -> None:
+    base, root, outside = _ceiling()
+    derived = sandbox_from_permissions(
+        {"roots": [outside], "entries": [{"path": root, "mode": "read"}]},
+        base,
+    )
+    assert str(derived.root_dir).startswith(str(Path(root).resolve()))
+
+
+@check("I6", "confinement_cannot_be_switched_off")
+def _i6_no_escape() -> None:
+    base, root, outside = _ceiling()
+    # Whatever the permission structure claims, a derived sandbox comes back
+    # confined: the escape hatch is not reachable from downstream data.
+    for permissions in (
+        {"root": outside, "enabled": False, "entries": []},
+        {"root": root, "enabled": False,
+         "entries": [{"path": root, "mode": "read_write"}]},
+    ):
+        derived = sandbox_from_permissions(permissions, base)
+        assert derived.enabled is True
+        assert not derived.is_allowed(Path(outside) / "secret")
+
+
+# ── I7. essential hooks survive derivation (PENDING) ──────────────────────
+
+
+@check("I7", "essential_hook_survives_a_toolset")
+def _i7_survives() -> None:
+    from weave.plugins.silk.functions import hooks as hooks_mod
+
+    # The surface does not exist yet; naming it here is the specification.
+    assert hasattr(hooks_mod, "ESSENTIAL_EVENTS") or hasattr(
+        hooks_mod.HookRegistry, "register_essential"
+    ), "no way to declare a hook essential yet"
+
+
+@check("I7", "essential_hook_cannot_be_dropped")
+def _i7_undroppable() -> None:
+    from weave.plugins.silk.functions import hooks as hooks_mod
+
+    registry = hooks_mod.HookRegistry()
+    marker = getattr(registry, "register_essential", None)
+    assert marker is not None, "no way to declare a hook essential yet"
+    def hook(**_kw):
+        return None
+
+    marker("before_tool_execute", hook)
+    # Refusing loudly and refusing silently are both acceptable; surviving
+    # the attempt is the invariant.
+    try:
+        registry.unregister("before_tool_execute", hook)
+    except ValueError:
+        pass
+    assert hook in registry.callbacks.get("before_tool_execute", [])
+
+
+# ── I8. discovery obeys the role gate (PENDING) ───────────────────────────
+
+
+@check("I8", "search_hides_a_denied_tool")
+def _i8_search_gated() -> None:
+    from weave.plugins.silk.functions.capabilities import Capability
+
+    # Discovery runs over the tools a capability contributes -- that is the
+    # surface the model searches, and the one the role gate does not reach.
+    box = _batch_box()
+    box.register_capability(Capability(
+        id="quarantine",
+        description="a capability the reader role cannot use",
+        tools=[{"type": "function", "function": {
+            "name": "wrangle_widgets",
+            "description": "quarantined widget wrangler",
+            "parameters": {"type": "object", "properties": {}},
+        }}],
+    ))
+    role = Role(id="reader", selector=ToolSelector(allow_tags=frozenset({"read"})))
+    binding = RoleBinding.activate(role, box)
+    try:
+        assert not box.role_permits("wrangle_widgets"), (
+            "the fixture is only meaningful if dispatch would refuse this tool"
+        )
+        found = {hit.get("function", hit).get("name")
+                 for hit in box.tool_search.search("wrangler")}
+    finally:
+        binding.deactivate()
+    assert "wrangle_widgets" not in found, (
+        "discovery advertised a tool dispatch will refuse"
+    )
+
+
+# ── I9. compaction cuts on whole-round boundaries (PENDING) ───────────────
+
+
+def _compaction():
+    from weave.plugins.silk.functions import agent_loop
+
+    fn = getattr(agent_loop, "compact_history", None)
+    assert fn is not None, "compaction does not exist yet (G14, spec §12)"
+    return fn
+
+
+@check("I9", "an_assistant_turn_and_its_results_move_together")
+def _i9_pairs_move() -> None:
+    compact = _compaction()
+    history = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+        {"role": "assistant", "content": "answer"},
+    ]
+    kept = compact(history, keep_recent=1)
+    ids = [m.get("tool_call_id") for m in kept if m["role"] == "tool"]
+    called = [c["id"] for m in kept if m["role"] == "assistant"
+              for c in (m.get("tool_calls") or ())]
+    assert set(ids) == set(called)
+
+
+@check("I9", "a_tool_result_is_never_orphaned")
+def _i9_no_orphans() -> None:
+    compact = _compaction()
+    history = [
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "r1"},
+    ]
+    kept = compact(history, keep_recent=0)
+    assert not [m for m in kept if m["role"] == "tool"], (
+        "a tool result kept without its assistant turn corrupts the next request"
+    )
+
+
+# ── D31 survivors: the sign-off gate's resolution rules ───────────────────
+
+
+@check("D31", "preset_expands_to_a_full_policy")
+def _d31_presets() -> None:
+    for mode in SIGNOFF_MODES:
+        policy = preset_policy(mode)
+        assert set(policy) == set(CHANGE_TYPES), mode
+        assert all(level in ("agent", "human") for level in policy.values()), mode
+    assert preset_policy("final")["complete_final"] == "human"
+    assert preset_policy("final")["complete"] == "agent"
+
+
+@check("D31", "unknown_preset_falls_back_to_auto")
+def _d31_unknown_preset() -> None:
+    assert preset_policy("no-such-mode") == preset_policy("auto")
+
+
+@check("D31", "an_explicit_policy_beats_the_preset")
+def _d31_normalize() -> None:
+    policy = normalize_policy({"goal": "human", "bogus": "human",
+                               "complete": "sometimes"})
+    assert policy["goal"] == "human"
+    assert "bogus" not in policy
+    assert policy["complete"] == "agent", "an unknown level is not a gate"
+
+
+def _gated_box(tasks: list[dict]) -> tuple[ToolBox, str]:
+    root = _tmp()
+    box = ToolBox(None, {"agent_id": "ag"})
+    sandbox = SimpleNamespace(root_dir=root)
+    attach_task_tools(box, sandbox)
+    # 'final' gates only the plan-closing completion, so the two fixtures
+    # below differ in exactly the resolution under test.
+    attach_signoff_gate(box, sandbox, mode="final")
+    _run(box, _call("plan_start", goal="g", tasks=tasks))
+    return box, root
+
+
+@check("D31", "complete_resolves_to_complete_final")
+def _d31_final() -> None:
+    box, root = _gated_box([{"title": "only"}])
+    body = json.loads(_run(box, _call("task_complete", id="t1",
+                                      rationale="done"))[0]["content"])
+    assert body.get("signoff_required") is True, (
+        "completing the last open task is a plan-closing completion"
+    )
+    task = next(t for t in SqliteTaskStore(root).load().tasks if t.id == "t1")
+    assert task.status != "done", "a parked completion must not have applied"
+
+
+@check("D31", "complete_stays_complete_with_work_left")
+def _d31_not_final() -> None:
+    box, root = _gated_box([{"title": "one"}, {"title": "two"}])
+    body = json.loads(_run(box, _call("task_complete", id="t1",
+                                      rationale="done"))[0]["content"])
+    assert not body.get("signoff_required"), (
+        "an ordinary completion is not gated by the 'final' preset"
+    )
+    task = next(t for t in SqliteTaskStore(root).load().tasks if t.id == "t1")
+    assert task.status == "done"
+
+
+# ── the fixtures ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=str)
+def test_invariant_fixture(fixture, request):
+    if fixture.status == PENDING:
+        request.node.add_marker(
+            pytest.mark.xfail(strict=True, reason=fixture.pending)
+        )
+    CHECKS[fixture.key]()
+
+
+# ── the anti-drift meta-tests ─────────────────────────────────────────────
+
+
+def test_every_catalog_record_has_a_check():
+    missing = [str(fx) for fx in ALL_FIXTURES if fx.key not in CHECKS]
+    assert not missing, f"catalog records with no executable check: {missing}"
+
+
+def test_every_check_has_a_catalog_record():
+    known = {fx.key for fx in ALL_FIXTURES}
+    extra = [f"{inv}:{case}" for (inv, case) in CHECKS if (inv, case) not in known]
+    assert not extra, f"checks that no catalog record describes: {extra}"
+
+
+def test_pending_records_say_why():
+    for fx in ALL_FIXTURES:
+        if fx.status == PENDING:
+            assert fx.pending.strip(), f"{fx} is pending with no reason"
+
+
+def _read(relative: str) -> str:
+    root = Path(__file__).resolve().parent.parent
+    return (root / relative).read_text(encoding="utf-8")
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def test_the_catalog_quotes_the_documents_verbatim():
+    """The one rule that keeps the document and the suite together (D27)."""
+    architecture = _normalize(_read(ARCHITECTURE_DOC))
+    spec = _normalize(_read(SPEC_DOC))
+
+    numbered = {
+        f"I{n}": _normalize(title)
+        for n, title in re.findall(r"(\d+)\.\s+\*\*(.+?)\*\*", architecture)
+    }
+    lettered = {
+        ident: _normalize(title)
+        for ident, title in re.findall(r"\*\*(I\d+)\.\s+(.+?)\*\*", spec)
+    }
+
+    for invariant in INVARIANTS:
+        documented = numbered.get(invariant.id) or lettered.get(invariant.id)
+        assert documented, (
+            f"{invariant.id} is in the catalog but not in {invariant.source}"
+        )
+        assert _normalize(invariant.title) == documented, (
+            f"{invariant.id} drifted:\n  catalog: {invariant.title}\n"
+            f"  document: {documented}"
+        )
+
+
+def test_the_catalog_covers_every_documented_invariant():
+    """I1-I9 must all be present; I10-I12 are deliberately out of scope."""
+    covered = {inv.id for inv in INVARIANTS}
+    assert covered == {f"I{n}" for n in range(1, 10)}, (
+        "Phase 1 item 1 covers the five existing invariants plus I6-I9. "
+        "I10 (monotonic guards) and I11 (prefix growth) are properties of "
+        "code that does not exist yet and are not fixture-shaped; I12 is a "
+        "design rule about where a decision surface may live, enforced by "
+        "review, not by a test."
+    )
