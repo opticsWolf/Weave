@@ -42,6 +42,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, TYPE_CHECKING
 
+from PySide6.QtCore import QPointF
+
 # Import required types conditionally to prevent circular imports
 if TYPE_CHECKING:
     from weave.canvas import QtNodeCanvas  # noqa: F401
@@ -311,9 +313,25 @@ class GraphSerializer:
         return connections
 
     def _serialize_view(self, view) -> Dict[str, Any]:
-        """Serialize viewport state."""
-        # Placeholder for future implementation
-        return {}
+        """Where the user was looking, and how close.
+
+        Two numbers and a point, deliberately: zoom and the scene
+        coordinate at the centre of the viewport.  Storing the raw
+        ``QTransform`` or the scrollbar values instead would tie the file
+        to the window size it was saved at, and reopening it on another
+        monitor would land somewhere else.  A centre point is the same
+        place at any viewport size.
+        """
+        try:
+            center = view.mapToScene(view.viewport().rect().center())
+            zoom = getattr(view, "_current_zoom", None)
+            if not zoom:
+                zoom = view.transform().m11()
+            return {"zoom": float(zoom),
+                    "center": [float(center.x()), float(center.y())]}
+        except Exception as e:  # noqa: BLE001 - the graph matters, not the view
+            log.warning(f"Could not serialize the viewport: {e}")
+            return {}
 
     def _format_output(self, data: Dict[str, Any]) -> str:
         """Format the final output string as pretty-printed JSON."""
@@ -748,9 +766,46 @@ class GraphSerializer:
                 log.warning(f"Failed to restore connection: {e}")
 
     def _restore_view(self, view, view_data) -> None:
-        """Restore viewport state."""
-        # Placeholder for future implementation
-        pass
+        """Put the viewport back where it was.
+
+        Clamped to the view's own zoom limits, and skipped entirely if
+        anything is missing or unusable: a file written by an older
+        Weave has no ``view`` section at all, and a nonsensical zoom
+        would otherwise leave the user staring at a blank field with no
+        idea where the graph went.  The graph is what was restored; the
+        viewport is a convenience and must never cost more than it is
+        worth.
+        """
+        if not isinstance(view_data, dict) or not view_data:
+            return
+
+        center = view_data.get("center")
+        zoom = view_data.get("zoom")
+        try:
+            x, y = float(center[0]), float(center[1])
+            zoom = float(zoom)
+        except (TypeError, ValueError, IndexError):
+            log.warning("Ignoring an unreadable viewport section")
+            return
+        if not zoom > 0:
+            return
+
+        config = getattr(view, "_config", None) or {}
+        zoom = max(float(config.get("zoom_min", 0.05)),
+                   min(zoom, float(config.get("zoom_max", 10.0))))
+
+        point = QPointF(x, y)
+        try:
+            if hasattr(view, "_perform_safe_zoom_and_center"):
+                # The view's own path, so ``_current_zoom`` stays in step
+                # with the transform — wheel zoom reads it afterwards.
+                view._perform_safe_zoom_and_center(zoom, point)
+            else:
+                view.resetTransform()
+                view.scale(zoom, zoom)
+                view.centerOn(point)
+        except Exception as e:  # noqa: BLE001
+            log.warning(f"Could not restore the viewport: {e}")
 
     # =======================================================================
     # FILE I/O METHODS

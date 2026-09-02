@@ -11,6 +11,19 @@ the three dialogs.
 ## The one call
 
 ```python
+from weave.bootstrap import install_weave
+
+session = install_weave(app, window, canvas, suites=["silk"])
+```
+
+That is the whole startup sequence, in the order the pieces require —
+shutdown handlers, then the relaunch handoff *or* crash recovery, then
+autosave, then the ready handshake — because prose is not a caller and
+each of those orderings prevents a specific silent failure (see
+`weave/bootstrap.py`).  A host that wants a different policy for one
+step calls the underlying functions itself:
+
+```python
 from weave.canvas.session import install_session_persistence
 from weave.engine.shutdown import install_shutdown_handlers
 
@@ -18,7 +31,7 @@ install_shutdown_handlers(app)          # once, after QApplication
 persistence = install_session_persistence(window, canvas)
 ```
 
-That gives the window four things:
+Either way the window gets four things:
 
 * **Recovery**, offered before this window's own autosave starts — so
   the session being recovered cannot be overwritten by the empty one
@@ -31,7 +44,7 @@ That gives the window four things:
   Cancel instead of silently discarding it, which is what Weave did
   before this phase.
 
-Call `persistence.stop()` to unwire it. The pieces are also usable on
+Call `session.stop()` (or `persistence.stop()`) to unwire it. The pieces are also usable on
 their own — `SessionAutosave`, `bind_window_modified`,
 `confirm_unsaved_changes`, `install_close_guard`.
 
@@ -72,8 +85,10 @@ Phase 6's relaunch, and startup's reader.
   about a file the user can see and did not create. The session id is
   per *window*, so two open windows never fight over one file.
 * **What.** The serializer's own output, the origin path, the dirty
-  flag, view state, what wrote it, and `pid` / `written_at` /
-  `weave_version` for ownership and staleness. Phase 6's `quarantine`
+  flag, the viewport (zoom and the scene point at the centre of the
+  view — not the transform or the scrollbars, which would tie the file
+  to the window size it was written at), what wrote it, and `pid` /
+  `written_at` / `weave_version` for ownership and staleness. Phase 6's `quarantine`
   and `relaunch_count` fields are already in the payload.
 * **When.** Debounced off the dirty signal — 2 s idle, with a 30 s
   ceiling so continuous editing cannot starve the timer. A session
@@ -133,9 +148,30 @@ get_shutdown_registry().register("model server", pool.release,
                                  force=pool.kill, timeout_s=10.0)
 ```
 
-Phase 6 grows it to cover the process pool and model servers, and calls
-it explicitly before spawning a replacement process — overlapping
-processes being exactly what it exists to prevent.
+**The two owners that hold hardware are on it.**  The worker process
+pool (`_PoolManager`) and the GGUF model server (`GGUFModelPool`)
+register themselves — the pool lazily, on first use; the server once it
+answers `/v1/models`.  Three things that were not available while each
+owned its own teardown:
+
+* **Ordering.**  Reverse registration order puts both of them ahead of
+  the session snapshot, whose deletion is the thing that means "this
+  process exited cleanly".  It must not be able to say that while
+  workers are still running.
+* **Release on the relaunch path**, not only on quit.  A handler wired
+  to `aboutToQuit` never ran before a spawn, which is where overlapping
+  processes cost double VRAM and an orphaned server.
+* **Escalation that reports honestly.**  `release` returns whether
+  every worker stopped of its own accord; having to terminate is not a
+  clean release, and the pool stays reachable so `force` can still kill
+  what is left.
+
+The server used to be reachable only through the loader node's
+`cleanup`, so a quit that never deleted the node left a
+`llama_cpp.server` holding VRAM and a port with nothing to shut it
+down.  `install_shutdown_handlers()` is called by each owner with no
+`app`, so the `atexit` tier exists even in a headless process; the
+host's own call, with a `QApplication`, still adds the graceful tier.
 
 ---
 
@@ -223,8 +259,9 @@ this order, each step preventing a specific failure:
 The child calls `report_ready()` once its window exists (not at import
 time, which would report success for a process about to fail while
 building its UI), and `recover_from_handoff(canvas)` to come back —
-same graph, unsaved edits intact, marker still set, no prompt, because
-the user asked for the restart.
+same graph, same place in it, unsaved edits intact, marker still set, no
+prompt, because the user asked for the restart.  `install_weave` does
+both, in that order, and skips the suites the loop guard quarantined.
 
 **The loop guard is not optional.** The handoff counts relaunches;
 `LOOP_LIMIT` of them within `LOOP_WINDOW_S` means the next start is a
