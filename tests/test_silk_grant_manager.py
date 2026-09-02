@@ -1,0 +1,119 @@
+# -*- coding: utf-8 -*-
+"""Seeing and withdrawing what was granted (real Qt, subprocess) — §22 q1.
+
+D10 made "don't ask again" durable and D35 put it outside the graph; this
+is the half that faces the person. An allowance you cannot find is an
+allowance you cannot take back, so what is pinned here is that the dock
+shows what is *on disk*, that revoking really deletes, and that nothing
+in this surface can create authority.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def _run_checks() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    import tempfile
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+
+    from weave.plugins.silk.functions.grants import GrantStore
+    from weave.plugins.silk.widgets.grant_manager import (
+        EMPTY_TEXT, GrantManagerDock,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = GrantStore(Path(tmp))
+        window = QMainWindow()
+        dock = GrantManagerDock.attach(window, store=store)
+
+        # ── nothing granted says so ──
+        assert not dock._empty.isHidden()
+        assert dock._empty.text() == EMPTY_TEXT
+        assert dock._rows == []
+        print("PASS an empty store says every call will ask")
+
+        project_a = str(Path(tmp) / "project_a")
+        project_b = str(Path(tmp) / "project_b")
+        store.grant(project_a, "write_file", granted_by="me")
+        store.grant(project_a, "run_command", granted_by="me")
+        store.grant(project_b, "write_file", granted_by="me")
+
+        # ── the dock reads the file, not a cache ──
+        dock.refresh()
+        assert len(dock._rows) == 5, (
+            "two project headers and three grants -- and none of it came "
+            "from this process's memory: another window's grant is "
+            "visible here"
+        )
+        print("PASS the dock lists what is on disk")
+
+        # ── revoking one deletes one ──
+        assert dock.revoke(project_a, "write_file")
+        assert not dock.revoke(project_a, "write_file"), (
+            "and revoking again is honest about there being nothing left"
+        )
+        assert GrantStore(Path(tmp)).tools(project_a) == frozenset(
+            {"run_command"}), "the deletion reached the file"
+        print("PASS revoking a grant removes it from disk")
+
+        # ── revoking a project takes only that project ──
+        counted = []
+        dock.revoked.connect(counted.append)
+        assert dock.revoke_project(project_a) == 1
+        assert counted == [1]
+        fresh = GrantStore(Path(tmp))
+        assert fresh.tools(project_a) == frozenset()
+        assert fresh.tools(project_b) == frozenset({"write_file"}), (
+            "a grant made in one project never applied to another, and "
+            "revocation respects the same boundary"
+        )
+        print("PASS revoking a project leaves the others alone")
+
+        # ── the surface can only remove ──
+        verbs = [name for name in dir(dock)
+                 if not name.startswith("_") and callable(getattr(dock, name))]
+        assert "grant" not in verbs, (
+            "nothing in a revocation surface may create authority: the "
+            "only way to grant is to answer a prompt (D10)"
+        )
+        assert dock.revoke_project(project_b) == 1
+        dock.refresh()
+        assert dock._rows == [] and not dock._empty.isHidden()
+        print("PASS the dock ends empty, and can only ever remove")
+
+        # ── run-scoped grants are not here to be shown ──
+        from weave.plugins.silk.functions.grants import RunGrants
+
+        run = RunGrants(["write_file"])
+        assert run.allows("write_file")
+        assert store.all() == [], (
+            "a run grant lives in a gate closure and dies with the run; "
+            "listing it would invite revoking something already gone"
+        )
+        print("PASS run-scoped grants stay out of the durable surface")
+
+
+def test_grant_manager():
+    proc = subprocess.run(
+        [sys.executable, os.path.abspath(__file__)],
+        capture_output=True, text=True, timeout=180,
+    )
+    assert proc.returncode == 0, (
+        f"Grant manager check failed (exit {proc.returncode}):\n"
+        f"{proc.stdout}\n{proc.stderr}"
+    )
+
+
+if __name__ == "__main__":
+    _run_checks()
+    print("PASS test_grant_manager")

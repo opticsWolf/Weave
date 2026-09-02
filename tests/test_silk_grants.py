@@ -206,3 +206,52 @@ def test_run_grants_can_be_seeded():
 def test_a_grant_record_stamps_when_it_was_made():
     grant = Grant(tool_name="write_file", project="/p")
     assert grant.granted_at > 0 and grant.granted_by == ""
+
+
+# -- listing, for a revocation surface (§22 q1) -----------------------------
+
+
+def test_the_store_lists_the_projects_it_holds(tmp_path):
+    """You cannot withdraw what you cannot find."""
+    store = _store(tmp_path)
+    assert store.projects() == [], "nothing granted, nothing to show"
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    store.grant(a, "write_file")
+    store.grant(a, "run_command")
+    store.grant(b, "write_file")
+
+    assert store.projects() == sorted(
+        [GrantStore.project_key(a), GrantStore.project_key(b)]), (
+        "one entry per project, not per grant"
+    )
+
+
+def test_an_unnamed_root_is_listed_under_its_own_key(tmp_path):
+    """The empty key is a project like any other, never 'everywhere'."""
+    store = _store(tmp_path)
+    store.grant(None, "write_file")
+    assert store.projects() == [""]
+    assert store.tools(None) == {"write_file"}
+    assert store.tools(tmp_path) == frozenset(), "and it grants nothing else"
+
+
+def test_the_store_lists_every_grant_newest_first(tmp_path):
+    """The question a user starts from is *what did I allow*, lately."""
+    store = _store(tmp_path)
+    store.grant(tmp_path, "old_tool")
+    store.grant(tmp_path, "new_tool")
+    store._grants[(GrantStore.project_key(tmp_path), "old_tool")].granted_at = 1.0
+
+    names = [g.tool_name for g in store.all()]
+    assert names == ["new_tool", "old_tool"]
+    assert all(isinstance(g, Grant) for g in store.all())
+
+
+def test_listing_reflects_a_revocation(tmp_path):
+    """The list is the file, so what a revocation removes stops showing."""
+    store = _store(tmp_path)
+    store.grant(tmp_path, "write_file")
+    assert len(store.all()) == 1
+    assert store.revoke(tmp_path, "write_file") is True
+    assert store.all() == [] and store.projects() == []
