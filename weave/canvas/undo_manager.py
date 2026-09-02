@@ -59,6 +59,14 @@ def _dbg(msg: str) -> None:
     log.debug(msg)
 
 
+# Graceful degradation for shiboken6, as in ``panel/node_binding_mixin``.
+try:
+    from shiboken6 import isValid as _cpp_is_valid
+except ImportError:                         # pragma: no cover - PySide always has it
+    def _cpp_is_valid(obj) -> bool:
+        return True
+
+
 class UndoManager:
     """Command-stack undo/redo with compute-fence-based macro support."""
 
@@ -193,6 +201,20 @@ class UndoManager:
         self._fence_wakeup_pending = True
         QTimer.singleShot(0, self._do_fence_wakeup)
 
+    def _canvas_alive(self) -> bool:
+        """False once the scene's C++ half has been destroyed.
+
+        Every deferred callback below is a bare ``QTimer.singleShot``
+        bound to a method of this object, so it survives the scene it
+        was scheduled for and fires afterwards regardless.  Touching the
+        canvas then raises out of a timer callback — which, if the
+        collector happens to be running, is a fatal error rather than an
+        exception.  A window closed while a restore was still settling
+        is enough to reach it.
+        """
+        canvas = self._canvas
+        return canvas is not None and _cpp_is_valid(canvas)
+
     def _do_fence_wakeup(self) -> None:
         """Run any pending fence checks now that an event indicated progress.
 
@@ -203,6 +225,8 @@ class UndoManager:
         not need to clear them here.
         """
         self._fence_wakeup_pending = False
+        if not self._canvas_alive():
+            return
         if self._in_macro and self._macro_check_scheduled:
             self._try_close_macro()
         if self._restoring and self._restore_check_scheduled:
@@ -311,6 +335,8 @@ class UndoManager:
     def _try_close_macro(self) -> None:
         """Close the macro when fence==0 and stable for 2 consecutive ticks."""
         self._macro_check_scheduled = False
+        if not self._canvas_alive():
+            return
         if not self._in_macro:
             return
 
@@ -497,6 +523,8 @@ class UndoManager:
     def _finish_restore_ui_only(self) -> None:
         """Finalize a UI-only restore without consulting the fence."""
         self._restore_check_scheduled = False
+        if not self._canvas_alive():
+            return
         if not self._restoring:
             return
         _dbg("restore finish: UI-only command, skipping fence wait")
@@ -571,6 +599,8 @@ class UndoManager:
     def _try_finish_restore(self) -> None:
         """Clear _restoring when fence==0 + 1 stable tick."""
         self._restore_check_scheduled = False
+        if not self._canvas_alive():
+            return
         if not self._restoring:
             return
 
@@ -600,6 +630,8 @@ class UndoManager:
     def _restore_final_check(self) -> None:
         """Second check: if fence still 0, clear restore."""
         self._restore_check_scheduled = False
+        if not self._canvas_alive():
+            return
         if not self._restoring:
             return
 
@@ -637,6 +669,8 @@ class UndoManager:
         """
         self._quiescence_pending = False
         self._restoring = False
+        if not self._canvas_alive():
+            return
         self._restore_retry_count = 0  # Reset for next time
 
         # Re-wire nodes that appeared during the restore phase.

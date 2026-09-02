@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Shared test scaffolding.
 
-The only thing here is a quiescence barrier.  Weave's nodes are
+The only thing here is a teardown barrier.  Weave's nodes are
 Python-owned ``QGraphicsObject``s parked in a scene, so a node can be
 freed by the Python collector at whatever allocation happens to trip the
 generational threshold -- including one *inside* a Qt call on another
@@ -10,15 +10,73 @@ that call, and an exception raised while the collector is running is a
 fatal error, not a test failure.  The crash then lands in whichever test
 was unlucky, which is why the site used to wander with collection order.
 
-Collecting between tests, with the event loop drained first, moves every
-such free to a point where no Qt call is on the stack.
+The barrier does two things, in this order:
+
+1. **Destroys every scene the test left behind.**  A finished test's
+   ``Canvas`` is garbage by definition, but it is garbage the collector
+   is in no hurry to take: scene, undo manager, orchestrator, router and
+   every detached node subtree form one large cycle, so the scenes pile
+   up across a file until some later allocation frees the whole pile at
+   once -- which is a much worse moment than any single one of them.
+   Destroying the C++ half here, deliberately, means the wrappers
+   collected later are already invalid, which shiboken handles, instead
+   of each racing its own C++ object to the free.  Safe from an autouse
+   fixture because autouse fixtures are set up first and therefore
+   finalise *last*: every other function-scoped fixture has already had
+   its say.
+2. **Drains the event loop and collects**, so whatever remains is freed
+   at a point where no Qt call is on the stack.
+
+A scene still alive here is by definition one no test still needs.  If a
+module ever wants a canvas that outlives a test, this is where that
+decision has to be made explicit.
 """
 
 from __future__ import annotations
 
 import gc
+import sys
 
 import pytest
+
+
+def _destroy_leftover_scenes() -> int:
+    """Destroy the C++ half of every ``Canvas`` and node still alive.
+
+    Scenes first, then whatever nodes survived them: a node the test
+    removed from its scene owns its own C++ half and is not reached by
+    deleting the scene.
+
+    Does nothing unless the canvas module is already imported, so the
+    tests that assert Weave is usable without Qt keep working.
+    """
+    module = sys.modules.get("weave.canvas.core")
+    if module is None:
+        return 0
+    try:
+        import shiboken6
+    except ImportError:                    # pragma: no cover - PySide has it
+        return 0
+
+    canvas_cls = getattr(module, "Canvas", None)
+    node_cls = getattr(sys.modules.get("weave.node.core"), "Node", None)
+    if canvas_cls is None:
+        return 0
+
+    wanted = tuple(c for c in (canvas_cls, node_cls) if c is not None)
+    scenes, nodes = [], []
+    # One walk: gc.get_objects() is the expensive part, and it runs
+    # after every test in the suite.
+    for obj in gc.get_objects():
+        if isinstance(obj, wanted):
+            (scenes if isinstance(obj, canvas_cls) else nodes).append(obj)
+
+    destroyed = 0
+    for obj in scenes + nodes:
+        if shiboken6.isValid(obj):
+            shiboken6.delete(obj)
+            destroyed += 1
+    return destroyed
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +88,9 @@ def _drain_qt_between_tests():
         gc.collect()
         return
     app = QApplication.instance()
+    if app is not None:
+        app.processEvents()
+    _destroy_leftover_scenes()
     if app is not None:
         app.processEvents()
     gc.collect()

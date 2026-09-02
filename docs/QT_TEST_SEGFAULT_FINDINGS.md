@@ -5,6 +5,9 @@ Investigation status: cause narrowed down and proven **pre-existing**;
 root cause not yet fixed. A follow-up task exists for the actual fix.*
 
 > **Resolved 2026-09-01** — see [Resolution](#resolution) at the end.
+> **Reopened and resolved again 2026-09-02** — a second, independent
+> cause of the same signature; see
+> [Second resolution](#second-resolution-2026-09-02).
 > The suggested next step 3 (a conftest flush-and-collect barrier) is
 > what named the culprit, and the culprit was node removal leaving the
 > scene holding a detached subtree.  Everything above is kept as the
@@ -196,3 +199,69 @@ The full suite has since run green repeatedly (346 passed, exit 0),
 including the interaction and scheduler tests that used to be the usual
 victims.  The subprocess isolation of `tests/test_silk_nodes_spawn.py`
 is left as it is: it is a good guard on its own merits.
+
+
+## Second resolution (2026-09-02)
+
+The signature came back: `pytest tests -q` aborted in the conftest
+barrier at the end of `test_hot_reload.py`, in roughly three runs out of
+four, and never when that file ran alone.  It reproduced on a clean
+checkout, so it was again pre-existing rather than new.
+
+### What it was
+
+**Scenes accumulate; the pile is freed at once.**  Instrumenting the
+barrier with `gc.DEBUG_COLLECTABLE` and counting live objects per test
+showed a `Canvas` surviving every test that used one — 1, 2, 3, 4 live
+scenes at successive setups of that file — and then ten
+`ReloadableNode`s, four scenes and their whole subtrees appearing in a
+single collection at the last teardown.  Each scene is one large cycle
+(scene ↔ undo manager ↔ orchestrator ↔ router ↔ detached node
+subtrees), so nothing frees at the moment the test that owned it ends.
+
+One scene's worth is survivable.  Ten modules' worth, freed in one
+unordered cyclic pass, is not — which is exactly why the file passed
+alone and died only after ten other modules had run.  "The crash is in
+the victim, not the culprit" held again: the culprit is every canvas
+test, and the victim is whoever runs last.
+
+### The product bug underneath
+
+Making the scene die deterministically turned the crash into a plain
+test error, which named a real bug:
+
+```
+weave/canvas/undo_manager.py:645: in _exit_quiescence
+    self.wire_existing_nodes()
+RuntimeError: libshiboken: Internal C++ object (Canvas) already deleted.
+```
+
+`UndoManager` schedules six deferred callbacks with bare
+`QTimer.singleShot(0, self._method)`.  A bare single-shot is owned by
+nobody the scene can take with it, so each one survives the scene it was
+scheduled for and fires afterwards regardless — and then touches
+`self._canvas`.  In a test that surfaces as an error; in an application
+it is a window closed while a restore is still settling, and if the
+collector happens to be running when it raises, it is fatal rather than
+catchable.  This is the same shape as the `geometry_mixin` fix in the
+first resolution.
+
+### What shipped
+
+* `UndoManager._canvas_alive()`, checked at the top of all six deferred
+  callbacks (`_do_fence_wakeup`, `_try_close_macro`,
+  `_finish_restore_ui_only`, `_try_finish_restore`,
+  `_restore_final_check`, `_exit_quiescence`).
+* `tests/conftest.py`: the barrier now destroys the C++ half of every
+  `Canvas` still alive after a test, then any nodes that outlived their
+  scene, before draining and collecting.  Wrappers collected later are
+  already invalid, which shiboken handles, instead of each racing its
+  own C++ object to the free.  Safe from an autouse fixture because
+  autouse fixtures are set up first and therefore finalise last.
+* No test file changed: a scene alive at the barrier is by definition
+  one no test still needs.
+
+The walk costs a `gc.get_objects()` per test — about 25 s across the
+full suite — which is the price of the pile never forming.
+
+Full suite: 417 passed, repeatedly, in one process.
