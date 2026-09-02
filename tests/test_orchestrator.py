@@ -160,6 +160,28 @@ def test_blank_task_rejected_at_validation():
     assert bool(r.get("error")) and "schema" in r["error"].lower()
 
 
+def test_one_delegation_depth_default():
+    """D55: the runtime used to default to 1 while the node shipped 2.
+
+    Two defaults for one concept, which is why this is a test rather than a
+    comment -- the divergence was re-discovered rather than noticed.
+    """
+    from weave.plugins.silk.functions.orchestrator import DEFAULT_MAX_DEPTH
+    from weave.plugins.silk.nodes.orchestrator import SilkOrchestratorNode
+
+    assert DEFAULT_MAX_DEPTH == 2
+    assert SilkOrchestratorNode.DELEGATION_MAX_DEPTH == DEFAULT_MAX_DEPTH
+
+
+def test_an_unconfigured_toolbox_allows_one_nested_hop():
+    """The default reaches the guard, not only the signature."""
+    tb = _orchestrator([_worker("w", ["r"])])
+    delattr(tb, "_orchestrator_max_depth")      # never configured at all
+    setattr(tb, _DEPTH_ATTR, 1)                 # one level deep already
+    r = _call(tb, "delegate", {"worker": "w", "task": "x"})
+    assert r["ok"], "depth 1 of a default 2 is still allowed"
+
+
 def test_depth_limit_blocks_recursion():
     tb = _orchestrator([_worker("w", ["r"])], max_depth=1)
     setattr(tb, _DEPTH_ATTR, 1)  # simulate being one level deep already

@@ -479,7 +479,7 @@
       "suite": "weave.plugins.silk.nodes.orchestrator",
       "file": "weave/plugins/silk/nodes/orchestrator.py",
       "state_api": 1,
-      "signature": "sha256:8dfa32efd0c3164f8b2fd56695dfa594fcc6453b4437fe37c4796cd3ded5e669"
+      "signature": "sha256:e3e95cb5136f047adef003cca7428fcd91617c5d9800bccdc071b5ef3b5384ab"
     },
     "SilkPlanViewerNode": {
       "suite": "weave.plugins.silk.nodes.plan_viewer",

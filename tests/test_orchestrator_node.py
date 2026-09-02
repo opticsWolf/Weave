@@ -125,8 +125,33 @@ def _run_checks() -> None:
     )
     assert getattr(orch_toolset, _ON_EVENT_ATTR, None) is None
     assert getattr(orch_toolset, _SHOULD_STOP_ATTR, None) is None
+    # Delegation depth is an editable port, and the value that reaches the
+    # toolbox is the one the graph shows (D55).
+    from weave.plugins.silk.functions.orchestrator import (
+        DEFAULT_MAX_DEPTH, _DEPTH_CAP_ATTR,
+    )
+    assert getattr(orch_toolset, _DEPTH_CAP_ATTR) == DEFAULT_MAX_DEPTH, (
+        "the spin box seeds the depth when nothing is wired to the port"
+    )
+    assert orch.delegation_depth({"max_depth": 3}) == 3, "the port wins"
+    assert orch.delegation_depth({}) == DEFAULT_MAX_DEPTH
+    assert orch.delegation_depth({"max_depth": "not a number"}) == DEFAULT_MAX_DEPTH
+    assert orch.delegation_depth({"max_depth": 0}) == 1, (
+        "a depth of zero would disable delegation on a delegating node"
+    )
+
+    orch.compute({
+        "model_obj": _handle(["done"]),
+        "toolset": orch_toolset, "role": DEFAULT_ROLE,
+        "user_prompt": "again", "workers": [worker], "max_depth": 4,
+    })
+    assert getattr(orch_toolset, _DEPTH_CAP_ATTR) == 4, (
+        "a re-run refreshes the depth in place, like the roster"
+    )
+
     orch.cleanup()
     print("PASS orchestrator delegates end-to-end")
+    print("PASS delegation depth is an editable port")
 
     # ── Orchestrator with workers but no toolset: runs as a plain agent ──
     orch2 = node("SilkOrchestratorNode")
