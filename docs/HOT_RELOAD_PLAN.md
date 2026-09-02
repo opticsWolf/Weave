@@ -671,6 +671,16 @@ version control and are not a backup of the user's file.
 >   and a document cannot enforce one.  It also connects the relaunch
 >   request queue to `cmd_restart_weave`, which was until then a place
 >   requests went to be forgotten.
+> * **Approved plugins come back.**  `install_weave` gained one more
+>   step after the named suites: `_load_pinned`, which asks Silk which
+>   agent-authored suites a human already approved and loads the ones
+>   whose files are byte-for-byte what was approved (Silk's
+>   `functions/suite_pins.py`, spec §22 q10).  The policy is Silk's and
+>   stays there — Weave only asks, and only when Silk is in the session
+>   — because the pin is *authority*, and the pin file lives outside
+>   every sandbox root for the same reason grants do.  A quarantined
+>   suite is never in that list, and a failure to read the pins loads
+>   nothing rather than failing the start.
 > * **The viewport travels.**  `GraphSerializer._serialize_view` /
 >   `_restore_view` were placeholders, so the `view` section of every
 >   save, snapshot and handoff was empty: §3.12's artefact restored the

@@ -27,19 +27,21 @@ def _run_checks() -> None:
     app = QApplication.instance() or QApplication([])  # noqa: F841
 
     from weave.plugins.silk.functions.grants import GrantStore
+    from weave.plugins.silk.functions.suite_pins import PinStore
     from weave.plugins.silk.widgets.grant_manager import (
         EMPTY_TEXT, GrantManagerDock,
     )
 
     with tempfile.TemporaryDirectory() as tmp:
         store = GrantStore(Path(tmp))
+        pins = PinStore(Path(tmp))
         window = QMainWindow()
-        dock = GrantManagerDock.attach(window, store=store)
+        dock = GrantManagerDock.attach(window, store=store, pins=pins)
 
         # ── nothing granted says so ──
         assert not dock._empty.isHidden()
         assert dock._empty.text() == EMPTY_TEXT
-        assert dock._rows == []
+        assert len(dock._rows) == 1, "only the 'no plugin loads itself' line"
         print("PASS an empty store says every call will ask")
 
         project_a = str(Path(tmp) / "project_a")
@@ -50,8 +52,9 @@ def _run_checks() -> None:
 
         # ── the dock reads the file, not a cache ──
         dock.refresh()
-        assert len(dock._rows) == 5, (
-            "two project headers and three grants -- and none of it came "
+        assert len(dock._rows) == 6, (
+            "two project headers, three grants, one plugin header -- and "
+            "none of it came "
             "from this process's memory: another window's grant is "
             "visible here"
         )
@@ -88,8 +91,28 @@ def _run_checks() -> None:
         )
         assert dock.revoke_project(project_b) == 1
         dock.refresh()
-        assert dock._rows == [] and not dock._empty.isHidden()
+        assert len(dock._rows) == 1 and not dock._empty.isHidden()
         print("PASS the dock ends empty, and can only ever remove")
+
+        # ── the plugin approvals are here too, and can be taken back ──
+        suite = Path(tmp) / "my_nodes"
+        suite.mkdir()
+        (suite / "__init__.py").write_text("VALUE = 1" + chr(10),
+                                           encoding="utf-8")
+        assert pins.pin("my_nodes", suite, pinned_by="approval") is not None
+
+        dock.refresh()
+        assert len(dock._rows) == 2, "the plugin header and its one row"
+        assert dock.revoke_pin("my_nodes") is True
+        assert not dock.revoke_pin("my_nodes")
+        assert PinStore(Path(tmp)).names() == [], "the file, not a cache"
+        assert suite.is_dir(), (
+            "withdrawing an approval is not deleting the user's code: it "
+            "puts the suite back in front of the load prompt"
+        )
+        dock.refresh()
+        assert len(dock._rows) == 1
+        print("PASS a plugin approved to self-load can be withdrawn")
 
         # ── run-scoped grants are not here to be shown ──
         from weave.plugins.silk.functions.grants import RunGrants

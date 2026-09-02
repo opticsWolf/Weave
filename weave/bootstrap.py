@@ -122,6 +122,7 @@ def install_weave(app, window, canvas, *,
         provider._autosave = session.persistence.autosave
 
     session.loaded = _load_suites(suites, session.quarantine, provider)
+    session.loaded += _load_pinned(suites, session.quarantine, provider)
 
     if relaunch_on_request and provider is not None:
         session._disconnect = _wire_relaunch_requests(provider)
@@ -179,6 +180,51 @@ def _load_suites(suites: Sequence[str], quarantine: Sequence[str],
                         "guard.  Load it by hand once it is fixed.", name)
             continue
         reports.append(provider.cmd_load_suite(name))
+    return reports
+
+
+def _pinned_suites(suites: Sequence[str],
+                   quarantine: Sequence[str]) -> List[str]:
+    """Agent-authored suites a human approved, byte for byte.
+
+    Silk's business, not Weave's: the pin file records which suites a
+    person approved and the SHA-256 of every file they approved, so an
+    edit between two starts means the next load asks again. Weave only
+    asks the question -- and only when Silk is in this session at all.
+    """
+    if "silk" not in suites:
+        return []
+    try:
+        from weave.plugins.silk.functions.suite_pins import autoload_names
+
+        return autoload_names(quarantine=quarantine)
+    except Exception as exc:  # noqa: BLE001 -- a start never dies of this
+        log.warning("Could not read the approved-plugin pins (%s); "
+                    "nothing will be auto-loaded.", exc)
+        return []
+
+
+def _load_pinned(suites: Sequence[str], quarantine: Sequence[str],
+                 provider) -> List[Any]:
+    """Load the suites a human already approved unchanged.
+
+    Separate from :func:`_load_suites` because the two have different
+    authority: that one loads what this process was *told* to load, this
+    one loads what a person approved in an earlier session and has not
+    edited since. A failure here is a warning, never a failed start.
+    """
+    names = [n for n in _pinned_suites(suites, quarantine)
+             if n not in set(suites)]
+    if not names or provider is None:
+        return []
+    log.info("Loading %d approved plugin suite(s): %s",
+             len(names), ", ".join(names))
+    reports = []
+    for name in names:
+        try:
+            reports.append(provider.cmd_load_suite(name))
+        except Exception as exc:  # noqa: BLE001
+            log.error("Approved plugin '%s' did not load (%s)", name, exc)
     return reports
 
 

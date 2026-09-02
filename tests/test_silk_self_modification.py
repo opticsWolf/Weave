@@ -26,7 +26,8 @@ from weave.plugins.silk.functions.graph_author import (
 from weave.plugins.silk.functions.load_floor import attach_load_floor
 from weave.plugins.silk.functions.main_thread_call import MainThreadCall
 from weave.plugins.silk.functions.self_modify import (
-    ALWAYS_APPROVE, BLOCKING_CODES, OP_LOAD_SUITE, OP_RELAUNCH,
+    ALWAYS_APPROVE, BLOCKING_CODES, OP_LIST_SUITES, OP_LOAD_SUITE,
+    OP_RELAUNCH,
     OP_RELOAD_SUITE, ChangeSet, LintOutcome, annotate, capability_for,
     check_suite, clear_quarantine, lint_suite, load_request_detail,
     read_quarantine, record_quarantine,
@@ -49,6 +50,19 @@ def plugin_root(tmp_path, monkeypatch):
         "VALUE = 1\n", encoding="utf-8")
     monkeypatch.setenv("WEAVE_USER_PLUGIN_DIR", str(root))
     return root
+
+
+@pytest.fixture(autouse=True)
+def isolated_pins(tmp_path, monkeypatch):
+    """Keep approvals out of the developer's real ~/.weave/silk.
+
+    A successful load pins the bytes a human approved (§22 q10), and a
+    test suite that writes into the user's home is a test suite that
+    changes what their next start loads.
+    """
+    monkeypatch.setattr("weave.plugins.silk.functions.suite_pins.GRANT_DIR",
+                        tmp_path / "silk-home")
+    return tmp_path / "silk-home"
 
 
 class FakeMainThread:
@@ -561,3 +575,65 @@ def test_closing_a_session_takes_its_participant_with_it():
         "a participant for a resource that is already gone makes the "
         "shutdown report lie about what is still held"
     )
+
+
+# ── §22 q10: approving once, pinned to the bytes ─────────────────────────
+
+
+def test_an_approved_load_pins_the_bytes_it_approved(plugin_root,
+                                                     isolated_pins):
+    """The approval buys the next start, and only for this code."""
+    from weave.plugins.silk.functions.suite_pins import (
+        STATUS_CHANGED, STATUS_OK, PinStore,
+    )
+
+    box = make_box(FakeMainThread(), Answers(True))
+    result = call(box, OP_LOAD_SUITE, name="my_nodes")
+    assert result["ok"] and result["result"]["pinned"] is True
+
+    store = PinStore(isolated_pins)
+    suite = plugin_root / "my_nodes"
+    assert store.status("my_nodes", suite) == STATUS_OK
+
+    (suite / "nodes.py").write_text("VALUE = 2\n", encoding="utf-8")
+    assert store.status("my_nodes", suite) == STATUS_CHANGED, (
+        "an edit between two starts must not ride an old approval"
+    )
+
+
+def test_a_denied_load_pins_nothing(plugin_root, isolated_pins):
+    from weave.plugins.silk.functions.suite_pins import PinStore
+
+    box = make_box(FakeMainThread(), Answers(approved=False))
+    assert call(box, OP_LOAD_SUITE, name="my_nodes")["applied"] is False
+    assert PinStore(isolated_pins).names() == []
+
+
+def test_a_failed_load_pins_nothing(plugin_root, isolated_pins):
+    """Code that did not import is not code a start should import alone."""
+    from weave.plugins.silk.functions.suite_pins import PinStore
+
+    box = make_box(FakeMainThread(ok=False), Answers(True))
+    assert call(box, OP_LOAD_SUITE, name="my_nodes")["ok"] is False
+    assert PinStore(isolated_pins).names() == []
+
+
+def test_the_listing_says_what_the_next_start_will_do(plugin_root,
+                                                      isolated_pins):
+    box = make_box(FakeMainThread(), Answers(True))
+    assert call(box, OP_LIST_SUITES)["result"]["next_start"] == []
+
+    call(box, OP_LOAD_SUITE, name="my_nodes")
+    plan = call(box, OP_LIST_SUITES)["result"]["next_start"]
+    assert [(row["name"], row["status"]) for row in plan] == [
+        ("my_nodes", "ok")]
+    rows = call(box, OP_LIST_SUITES)["result"]["suites"]
+    assert any(row["name"] == "my_nodes" and row["pinned"] for row in rows)
+
+
+def test_the_request_says_what_approving_costs(plugin_root):
+    """A human deciding must be told the approval outlives the call."""
+    answers = Answers(approved=True)
+    box = make_box(FakeMainThread(), answers)
+    call(box, OP_LOAD_SUITE, name="my_nodes")
+    assert "next start" in answers.seen[-1].detail["next_start"]
