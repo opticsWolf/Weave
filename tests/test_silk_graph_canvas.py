@@ -29,7 +29,8 @@ def _run_checks() -> None:
     import weave.plugins.silk  # noqa: F401  (registers nodes)
     from weave.canvas.core import Canvas
     from weave.plugins.silk.functions.graph_author import (
-        OP_CONNECT, OP_DESCRIBE, OP_LIST, OP_PLACE, OP_REMOVE,
+        OP_CONNECT, OP_DESCRIBE, OP_LIST, OP_PLACE, OP_REMOVE, OP_SET_VALUE,
+        OP_SETTINGS,
     )
     from weave.plugins.silk.functions.main_thread_call import (
         CallRequest, MainThreadCall,
@@ -199,6 +200,68 @@ def _run_checks() -> None:
     )
     NODE_REGISTRY.unregister(HotLoadedProbeNode.__name__)
     print("PASS the whitelist picks up a class loaded into the session")
+
+    # ── a placed node can be configured, and only within limits (q9) ──
+    settings = perform(OP_SETTINGS, id=task_id)
+    assert settings["ok"], settings
+    rows = {row["name"]: row for row in settings["value"]["settings"]}
+    assert rows, "a node with widgets reports them"
+    settable = [name for name, row in rows.items() if row["settable"]]
+    assert all(rows[name]["why_not"] for name, row in rows.items()
+               if not row["settable"]), (
+        "a refusal without a reason sends the model round the same loop"
+    )
+    print("PASS a node's settings are readable with values and reasons")
+
+    text_port = "plan_name" if "plan_name" in settable else next(
+        (name for name in settable
+         if rows[name]["datatype"] in ("string", "str", "text")), "")
+    assert text_port, "the task node has at least one text setting"
+
+    before = undo_depth()
+    written = perform(OP_SET_VALUE, id=task_id, port=text_port,
+                      value="from the agent")
+    assert written["ok"], written
+    assert written["value"]["value"] == "from the agent"
+    assert undo_depth() == before + 1, "one call, one undo step (D72)"
+
+    canvas.undo_manager.undo()
+    settle()
+    back = perform(OP_SETTINGS, id=task_id)["value"]["settings"]
+    assert next(r for r in back if r["name"] == text_port)["value"] != (
+        "from the agent"), "the user undoes a setting like any other edit"
+    canvas.undo_manager.redo()
+    settle()
+    print("PASS a setting is written through one undoable command")
+
+    typed = perform(OP_SET_VALUE, id=task_id, port=text_port, value=17)
+    assert typed["ok"], "a number is fine as text"
+
+    if "plan_choice" in settable:
+        # A combo box takes the items it has and nothing else. The tool
+        # reports what the widget *holds* afterwards rather than what was
+        # asked for: an agent that believes it set a value the user never
+        # sees is the failure this avoids.
+        picky = perform(OP_SET_VALUE, id=task_id, port="plan_choice",
+                        value="no such plan")
+        assert picky["ok"] and picky["value"]["value"] != "no such plan"
+        assert picky["value"]["note"], (
+            "and it says so, instead of letting the model believe it"
+        )
+        print("PASS a widget that adjusts a value says what it now holds")
+    missing = perform(OP_SET_VALUE, id=task_id, port="not_a_port", value="x")
+    assert not missing["ok"] and "Settable here" in missing["error"], missing
+    print("PASS an unknown setting is refused with the list of real ones")
+
+    internal = [name for name, row in rows.items()
+                if row["role"] in ("INTERNAL", "DISPLAY")]
+    for name in internal:
+        refused = perform(OP_SET_VALUE, id=task_id, port=name, value="x")
+        assert not refused["ok"], (
+            "internal state is where the permission switches live, so it "
+            "is readable and never writable"
+        )
+    print("PASS display and internal widgets are read-only")
 
     # ── the session ops ride the same resolver (§19, D70) ──
     import tempfile

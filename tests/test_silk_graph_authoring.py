@@ -18,8 +18,9 @@ import pytest
 
 from weave.plugins.silk.functions.graph_author import (
     CanvasBinding, OP_CONNECT, OP_DESCRIBE, OP_DISCONNECT, OP_LIST, OP_PLACE,
-    OP_REMOVE, OPS, RunScope, Whitelist, bind_canvas, canvas_binding,
-    check_self_modification, protected_nodes, upstream_of,
+    OP_REMOVE, OP_SET_VALUE, OP_SETTINGS, OPS, RunScope, Whitelist,
+    bind_canvas, canvas_binding, check_self_modification, check_settable,
+    coerce_value, protected_nodes, upstream_of,
 )
 from weave.plugins.silk.functions.main_thread_call import MainThreadCall
 from weave.plugins.silk.functions.tool_box import ToolBox
@@ -41,6 +42,10 @@ class FakeCanvas:
         self.calls: list = []
         self.next_id = "new-1"
         self.agent_id = "agent"
+        self.settings = [{"name": "text", "role": "INPUT",
+                          "datatype": "string", "value": "", "default": "",
+                          "settable": True, "why_not": "",
+                          "connected": False, "description": ""}]
 
     def deliver(self, request) -> None:
         self.seam.serve(request, self.perform)
@@ -67,6 +72,13 @@ class FakeCanvas:
             return {"ok": True, "value": {"edge": list(request.args.values())}}
         if request.op == OP_REMOVE:
             return {"ok": True, "value": {"id": request.args["id"]}}
+        if request.op == OP_SETTINGS:
+            return {"ok": True, "value": {"id": request.args["id"],
+                                          "settings": self.settings}}
+        if request.op == OP_SET_VALUE:
+            return {"ok": True, "value": {"id": request.args["id"],
+                                          "port": request.args["port"],
+                                          "value": request.args["value"]}}
         return {"ok": False, "error": f"unknown op {request.op}"}
 
 
@@ -102,8 +114,8 @@ def call(box, name, **args):
 # ── the whitelist is the grant (D71) ─────────────────────────────────────
 
 
-def test_the_six_tools_are_registered(box):
-    assert set(OPS) <= set(box.tools), "D69's six, all of them"
+def test_the_eight_tools_are_registered(box):
+    assert set(OPS) <= set(box.tools), "D69's six and q9's two"
 
 
 def test_an_empty_whitelist_refuses_every_placement(canvas):
@@ -285,3 +297,138 @@ def test_unbinding_takes_the_canvas_away(box, canvas):
         "driving, and the run scope would let the next run delete this "
         "one's nodes"
     )
+
+
+# ── configuring a placed node (§22 q9) ───────────────────────────────────
+
+
+def test_a_node_this_run_placed_can_be_configured(box, canvas):
+    placed = call(box, OP_PLACE, class_name="TextNode")["result"]["id"]
+    result = call(box, OP_SET_VALUE, id=placed, port="text", value="hello")
+    assert result["ok"] and result["result"]["value"] == "hello"
+    assert canvas.calls[-1][0] == OP_SET_VALUE
+
+
+def test_a_node_the_user_placed_is_not_retuned(box, canvas):
+    """The same boundary as removal, said in the verb that was tried."""
+    result = call(box, OP_SET_VALUE, id="theirs", port="text", value="x")
+    assert result["ok"] is False
+    assert "not yours to change" in result["message"]
+    assert all(op != OP_SET_VALUE for op, _ in canvas.calls), (
+        "and nothing reached the canvas"
+    )
+
+
+def test_the_agent_may_not_configure_its_own_execution_path(box):
+    """D73 covers values too: a node does not retune what is running it.
+
+    The scope check would already refuse a node this run did not place,
+    so the guard is exercised where it is the *only* thing standing in
+    the way -- a run that somehow owns the agent's own node.
+    """
+    canvas_binding(box).scope.placed("agent")
+    result = call(box, OP_SET_VALUE, id="agent", port="text", value="x")
+    assert result["ok"] is False and "execution path" in result["message"]
+
+    canvas_binding(box).scope.placed("box")     # upstream of the agent
+    upstream = call(box, OP_SET_VALUE, id="box", port="text", value="x")
+    assert upstream["ok"] is False
+    assert "upstream" in upstream["message"], (
+        "the whole chain, not one hop: the ToolBox that feeds the "
+        "ToolSet that feeds the agent is exactly what it must not retune"
+    )
+
+
+def test_settings_are_readable_for_any_node(box, canvas):
+    """Reading is not editing: an agent may look at what it did not place."""
+    result = call(box, OP_SETTINGS, id="theirs")
+    assert result["ok"] and result["result"]["settings"]
+
+
+def test_a_headless_run_refuses_both_verbs(canvas):
+    toolbox = ToolBox()
+    attach_graph_tools(toolbox, sandbox=None, whitelist=("TextNode",))
+    for op in (OP_SETTINGS, OP_SET_VALUE):
+        result = call(toolbox, op, id="n", port="text", value="x")
+        assert result["ok"] is False and "no canvas" in result["message"]
+
+
+# -- what counts as a setting ---------------------------------------------
+
+
+def _port(**kw):
+    row = {"name": "text", "role": "INPUT", "datatype": "string",
+           "connected": False, "exists": True}
+    row.update(kw)
+    return row
+
+
+def test_a_value_port_is_settable():
+    assert check_settable(_port(), "n1") is None
+
+
+def test_a_display_or_internal_widget_is_not_a_setting():
+    """INTERNAL is where the permission switches live (a ToolBox's
+    'Plugin authoring'), so writing it would be an agent granting itself
+    authority by ticking a box."""
+    for role in ("DISPLAY", "INTERNAL", "OUTPUT"):
+        refusal = check_settable(_port(role=role), "n1")
+        assert refusal is not None and "cannot be written" in refusal.reason
+
+
+def test_an_object_port_needs_a_connection():
+    for datatype in ("gguf_model", "silk_toolset", "file_permissions",
+                     "dirpath_list", "dict", "list"):
+        refusal = check_settable(_port(datatype=datatype), "n1")
+        assert refusal is not None and "connection" in refusal.reason, (
+            "the authority-bearing ports are unwritable by construction, "
+            "not by a rule someone has to remember"
+        )
+
+
+def test_a_wired_port_is_not_overwritten_behind_the_wire():
+    refusal = check_settable(_port(connected=True), "n1")
+    assert refusal is not None and "already fed by a connection" in refusal.reason
+
+
+def test_a_port_that_does_not_exist_says_where_to_look():
+    refusal = check_settable(_port(exists=False, name="nope"), "n1")
+    assert refusal is not None and OP_SETTINGS in refusal.reason
+
+
+# -- the value itself ------------------------------------------------------
+
+
+@pytest.mark.parametrize("datatype,given,expected", [
+    ("string", "x", "x"),
+    ("string", 17, "17"),
+    ("int", 3, 3),
+    ("int", "4", 4),
+    ("int", 5.0, 5),
+    ("float", 1, 1.0),
+    ("bool", True, True),
+])
+def test_a_value_arrives_as_the_widget_s_type(datatype, given, expected):
+    value, refusal = coerce_value(datatype, given)
+    assert refusal is None and value == expected and type(value) is type(expected)
+
+
+@pytest.mark.parametrize("datatype,given", [
+    ("int", 1.7),          # a silent truncation is a value nobody chose
+    ("int", "seven"),
+    ("int", True),
+    ("bool", "yes"),
+    ("bool", 1),
+    ("float", "many"),
+    ("string", False),
+])
+def test_a_value_the_widget_cannot_hold_is_refused_with_the_type(datatype,
+                                                                 given):
+    value, refusal = coerce_value(datatype, given)
+    assert value is None and refusal is not None
+    assert datatype in refusal.reason
+
+
+def test_an_unsettable_type_never_coerces():
+    value, refusal = coerce_value("gguf_model", "some/path")
+    assert value is None and refusal is not None
