@@ -159,6 +159,44 @@ def _run_checks() -> None:
     assert results and results[0].ok, "the worker got an answer back"
     print("PASS a worker thread reaches the canvas and gets a result")
 
+    # ── the session ops ride the same resolver (§19, D70) ──
+    import tempfile
+
+    from weave.plugins.silk.functions.self_modify import (
+        OP_LOAD_SUITE, OP_RELAUNCH, capability_for,
+    )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        suite = os.path.join(tmp, "silk_probe_suite")
+        os.makedirs(suite)
+        with open(os.path.join(suite, "__init__.py"), "w",
+                  encoding="utf-8") as handle:
+            handle.write("PROBE = 1" + chr(10))
+        os.environ["WEAVE_USER_PLUGIN_DIR"] = tmp
+
+        loaded = author._perform(CallRequest(
+            call_id="t", op=OP_LOAD_SUITE,
+            args={"name": "silk_probe_suite",
+                  "capability": capability_for("silk_probe_suite")}))
+        assert loaded["ok"], loaded
+        assert loaded["value"]["ok"], loaded
+        print("PASS a suite the agent wrote loads through the same seam")
+
+        refused = author._perform(CallRequest(
+            call_id="t", op=OP_LOAD_SUITE,
+            args={"name": "silk", "capability": capability_for("silk_probe_suite")}))
+        assert not refused["value"]["ok"], refused
+        assert "capability" in refused["value"]["note"], (
+            "the handle Silk issues names one user suite, so naming "
+            "another suite refuses at the verb, not at good intentions"
+        )
+        print("PASS a scoped capability refuses a suite it does not name")
+
+    queued = author._perform(CallRequest(call_id="t", op=OP_RELAUNCH,
+                                         args={"reason": "new dependency"}))
+    assert queued["ok"] and queued["value"]["state"] == "queued", queued
+    print("PASS a relaunch is queued, and nothing restarts")
+
     agent.cleanup()
     orphan.cleanup()
 
