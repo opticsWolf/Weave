@@ -459,6 +459,52 @@ def _i6_no_escape() -> None:
         assert not derived.is_allowed(Path(outside) / "secret")
 
 
+@check("I6", "a_downstream_grant_cannot_widen_an_upstream_one")
+def _i6_chain_narrows() -> None:
+    from weave.plugins.silk.functions.file_grants import FileGrants, resolve_grants
+
+    root = _tmp()
+    inner = str(Path(root) / "src")
+    outside = _tmp()
+
+    upstream = FileGrants(root=root, entries=[{"path": inner, "mode": "read"}])
+    # The downstream port asks for more of everything: write on the subtree
+    # it was given read on, plus a path it was never given at all.
+    asked = FileGrants(root=root, entries=[
+        {"path": inner, "mode": "read_write"},
+        {"path": outside, "mode": "read_write"},
+    ])
+    combined = resolve_grants(asked, upstream)
+    assert combined.mode_for(inner) == "read", (
+        "asking for write on a read grant must stay read"
+    )
+    assert combined.mode_for(outside) == "blocked", (
+        "asking for a path the upstream never covered must grant nothing"
+    )
+
+
+@check("I6", "a_run_scoped_restriction_cannot_widen_the_sandbox")
+def _i6_restrict_narrows() -> None:
+    root = _tmp()
+    inner = Path(root) / "src"
+    inner.mkdir(parents=True, exist_ok=True)
+    outside = _tmp()
+    sandbox = FileToolSandbox(root_dir=root, allowed_paths=[root],
+                              path_modes={str(inner): "read"})
+
+    with sandbox.restrict({str(inner): "read_write", outside: "read_write"}):
+        assert sandbox.is_allowed(inner / "a.txt")
+        assert not sandbox.is_writable(inner / "a.txt"), (
+            "a run-scoped grant cannot turn a read policy into a write one"
+        )
+        assert not sandbox.is_allowed(Path(outside) / "a.txt"), (
+            "nor add a path the sandbox never covered"
+        )
+    # And the live object the next run shares is handed back untouched.
+    assert sandbox.is_allowed(inner / "a.txt")
+    assert not sandbox.is_writable(inner / "a.txt")
+
+
 # ── I7. essential hooks survive derivation ──────────────────────────
 
 

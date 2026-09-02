@@ -461,7 +461,7 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:517ffa234e4207894f86818da7a9edfe83b537b10726fbcb33f3364ce6497b16"
+      "signature": "sha256:198698eb44ae212f87a75882b81a762d043db2f9b0e9fde71367c1d150adc076"
     },
     "SilkAgentSpecNode": {
       "suite": "weave.plugins.silk.nodes.agent_spec",
@@ -491,7 +491,7 @@
       "suite": "weave.plugins.silk.nodes.role",
       "file": "weave/plugins/silk/nodes/role.py",
       "state_api": 1,
-      "signature": "sha256:7f0ef8b469f06289ad49329552ed69a40926b391020c146edb2bf2b82ee012f3"
+      "signature": "sha256:3c80810aad00b1d03a3bd95a04ace027450bbf5e8831c31c581c5515b0554098"
     },
     "SilkToolBoxNode": {
       "suite": "weave.plugins.silk.nodes.toolbox",
@@ -503,7 +503,7 @@
       "suite": "weave.plugins.silk.nodes.toolset",
       "file": "weave/plugins/silk/nodes/toolset.py",
       "state_api": 1,
-      "signature": "sha256:a704ae17f0cb2a065f9b3a70b7fa518e774d0a787e350ada3bed47609e3f70d4"
+      "signature": "sha256:f01486a5952aafcaac4dd17325a95534e88a25f0d938d313103933280c4a66b8"
     },
     "StatusBadgeNode": {
       "suite": "weave.library.example_status_badge",

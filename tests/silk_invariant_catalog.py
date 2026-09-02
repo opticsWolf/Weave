@@ -142,7 +142,8 @@ INVARIANTS: tuple[Invariant, ...] = (
         id="I6",
         title="File access narrows monotonically.",
         source=SPEC_DOC,
-        enforced_by="split_by_ceiling / sandbox_from_permissions",
+        enforced_by="functions/file_grants.py, functions/toolset_build.py, "
+                    "functions/tools/file_sandbox.py",
         fixtures=_fx(
             "I6",
             ("entry_outside_the_ceiling_is_dropped",
@@ -151,6 +152,12 @@ INVARIANTS: tuple[Invariant, ...] = (
              "a declared root outside the ceiling does not become the root"),
             ("confinement_cannot_be_switched_off",
              "no derived sandbox comes back with the escape hatch open"),
+            ("a_downstream_grant_cannot_widen_an_upstream_one",
+             "composing grants down the ToolSet -> Role -> Agent chain only "
+             "ever narrows, whatever the downstream one asks for"),
+            ("a_run_scoped_restriction_cannot_widen_the_sandbox",
+             "applying a grant in place narrows the live sandbox and never "
+             "adds a path it did not already cover"),
         ),
     ),
     Invariant(
