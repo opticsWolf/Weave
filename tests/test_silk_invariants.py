@@ -59,6 +59,11 @@ from weave.plugins.silk.functions.approval import (  # noqa: E402
 from weave.plugins.silk.functions.decision_seam import (  # noqa: E402
     DecisionSeam,
 )
+from weave.plugins.silk.functions.prefix_guard import (  # noqa: E402
+    KIND_HISTORY,
+    KIND_SYSTEM,
+    PrefixGuard,
+)
 from weave.plugins.silk.functions.signoff import (  # noqa: E402
     CHANGE_TYPES,
     SIGNOFF_MODES,
@@ -721,6 +726,62 @@ def _i10_no_fabrication() -> None:
     assert ran == [], "the denied call must not have executed"
 
 
+# I11. the model-visible prefix grows only at the tail
+#
+# The rule is invisible at the call site: nothing breaks if the system
+# prompt starts rendering the time of day. What breaks is the KV cache,
+# silently, in proportion to how far back the change happened (D41).
+
+
+def _msg(role: str, content: str) -> dict:
+    return {"role": role, "content": content}
+
+
+@check("I11", "appending_is_not_a_break")
+def _i11_append() -> None:
+    guard = PrefixGuard()
+    history = [_msg("user", "do the thing")]
+    assert guard.observe(history, system_prompt="S") is None
+    for reply in ("a", "b", "c"):
+        history = [*history, _msg("assistant", reply)]
+        assert guard.observe(history, system_prompt="S") is None
+    assert guard.clean, guard.report()
+
+
+@check("I11", "a_volatile_system_prompt_is_caught")
+def _i11_system() -> None:
+    guard = PrefixGuard()
+    history = [_msg("user", "hi")]
+    guard.observe(history, system_prompt="You are an agent. It is 10:04.")
+    broken = guard.observe(history, system_prompt="You are an agent. It is 10:05.")
+    assert broken is not None and broken.kind == KIND_SYSTEM
+
+
+@check("I11", "a_rewritten_message_is_caught")
+def _i11_history() -> None:
+    guard = PrefixGuard()
+    guard.observe([_msg("user", "hi"), _msg("assistant", "hello")],
+                  system_prompt="S")
+    broken = guard.observe([_msg("user", "hi"), _msg("assistant", "HELLO")],
+                           system_prompt="S")
+    assert broken is not None and broken.kind == KIND_HISTORY
+    assert broken.position == 1, "the guard names where it stopped agreeing"
+
+
+@check("I11", "compaction_is_the_one_forgiven_break")
+def _i11_compaction() -> None:
+    guard = PrefixGuard()
+    guard.observe([_msg("user", "a"), _msg("assistant", "b")],
+                  system_prompt="S")
+    guard.note_compaction()
+    assert guard.observe([_msg("assistant", "summary")],
+                         system_prompt="S") is None
+    assert guard.clean
+    # ... and exactly once: a run that compacts must not go quiet after it.
+    broken = guard.observe([_msg("assistant", "rewritten")], system_prompt="S")
+    assert broken is not None and not guard.clean
+
+
 # ── the fixtures ──────────────────────────────────────────────────────────
 
 
@@ -788,13 +849,12 @@ def test_the_catalog_quotes_the_documents_verbatim():
 
 
 def test_the_catalog_covers_every_documented_invariant():
-    """I1-I10 must all be present; I11 and I12 are deliberately out of scope."""
+    """I1-I11 must all be present; I12 is deliberately out of scope."""
     covered = {inv.id for inv in INVARIANTS}
-    assert covered == {f"I{n}" for n in range(1, 11)}, (
+    assert covered == {f"I{n}" for n in range(1, 12)}, (
         "Phase 1 item 1 covered the five existing invariants plus I6-I9; I10 "
-        "joined them with the approval gate (Phase 2 item 3), which is the "
-        "code that gave monotonicity something to be true of. I11 (prefix "
-        "growth) is a property of compaction, which does not exist yet; I12 "
-        "is a design rule about where a decision surface may live, enforced "
-        "by review, not by a test."
+        "joined them with the approval gate and I11 with the prefix guard "
+        "(Phase 2 items 3 and 5), each being the code that gave its rule "
+        "something to be true of. I12 is a design rule about where a "
+        "decision surface may live, enforced by review, not by a test."
     )

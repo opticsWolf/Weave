@@ -223,6 +223,27 @@ INVARIANTS: tuple[Invariant, ...] = (
              ENFORCED),
         ),
     ),
+    Invariant(
+        id="I11",
+        title="The model-visible prefix grows only at the tail.",
+        source=SPEC_DOC,
+        enforced_by="functions/prefix_guard.py, functions/graph_engine.py",
+        fixtures=_fx(
+            "I11",
+            ("appending_is_not_a_break",
+             "a run that only appends messages reports nothing",
+             ENFORCED),
+            ("a_volatile_system_prompt_is_caught",
+             "a system prompt that does not render byte-identically is named",
+             ENFORCED),
+            ("a_rewritten_message_is_caught",
+             "an already-sent message that changed is named, with its index",
+             ENFORCED),
+            ("compaction_is_the_one_forgiven_break",
+             "a declared compaction is forgiven exactly once, not forever",
+             ENFORCED),
+        ),
+    ),
 )
 
 
