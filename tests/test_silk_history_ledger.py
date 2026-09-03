@@ -234,3 +234,135 @@ def test_the_tools_never_import_macrame():
     source = Path(recall_tool.__file__).read_text(encoding="utf-8")
     assert "import macrame" not in source
     assert "functions.ledger import" in source
+
+
+# ── where memory lives (§22 q7) ──────────────────────────────────────────
+
+
+class _Sandbox:
+    """The two attributes recall reads off a FileToolSandbox."""
+
+    def __init__(self, root, allowed):
+        self.root_dir = root
+        self.allowed_paths = list(allowed)
+
+
+def _box():
+    from weave.plugins.silk.functions.tool_box import ToolBox
+
+    return ToolBox(None, {"agent_id": "ag"})
+
+
+def _remember(root, registry, run, text):
+    ledger = HistoryLedger(root, registry=registry)
+    ledger.start_run(run, agent="a", session="s", goal=text)
+    ledger.record_turn(run, index=0, role="assistant", text=text)
+    return ledger
+
+
+def _call_recall(box, **kw):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    call = SimpleNamespace(id="c1", function=SimpleNamespace(
+        name="recall", arguments=json.dumps(kw)))
+    out = asyncio.run(box.execute_tool_calls_async([call]))
+    return json.loads(out[0]["content"])
+
+
+def test_memory_reaches_every_root_the_box_was_given(registry, tmp_path):
+    """§22 q7: no per-user store -- memory follows the sandbox roots.
+
+    Crossing projects is a wire the graph author drew (a second folder on
+    the ToolBox), never a default, and every hit says which root it came
+    from so one project's turn can never be read as another's.
+    """
+    from weave.plugins.silk.functions.tools.recall_tool import attach_recall_tool
+
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    _remember(here, registry, "r1", "the lexer keeps a quote stack")
+    _remember(there, registry, "r2", "the lexer was rewritten in rust")
+
+    box = _box()
+    attach_recall_tool(box, _Sandbox(here, [here, there]))
+    body = _call_recall(box, query="lexer", top_k=10)
+
+    assert body["ok"]
+    roots = {hit["root"] for hit in body["hits"]}
+    assert len(body["hits"]) == 2 and len(roots) == 2, (
+        "both roots remembered something about the lexer"
+    )
+    assert all(hit["root"] for hit in body["hits"]), (
+        "a hit with no provenance is one project's memory wearing "
+        "another's name"
+    )
+
+
+def test_a_root_that_was_not_given_is_not_remembered(registry, tmp_path):
+    from weave.plugins.silk.functions.tools.recall_tool import attach_recall_tool
+
+    here, elsewhere = tmp_path / "here", tmp_path / "elsewhere"
+    here.mkdir()
+    elsewhere.mkdir()
+    _remember(here, registry, "r1", "the lexer keeps a quote stack")
+    _remember(elsewhere, registry, "r2", "the lexer belongs to another client")
+
+    box = _box()
+    attach_recall_tool(box, _Sandbox(here, [here]))
+    body = _call_recall(box, query="lexer", top_k=10)
+
+    assert [hit["run_id"] for hit in body["hits"]] == ["r1"], (
+        "file access is the ceiling for memory too (I6): a root this box "
+        "cannot read is a root it cannot remember"
+    )
+
+
+def test_a_root_with_no_memory_is_not_given_one(tmp_path):
+    """Opening a ledger creates a file; a folder nobody asked to remember
+    anything about should stay as it was found."""
+    from weave.plugins.silk.functions.tools.recall_tool import memory_roots
+
+    here, fresh = tmp_path / "here", tmp_path / "fresh"
+    here.mkdir()
+    fresh.mkdir()
+
+    assert memory_roots(_Sandbox(here, [here, fresh]), here) == []
+    assert not history_path(fresh).exists()
+
+
+def test_the_working_root_is_not_read_twice(registry, tmp_path):
+    from weave.plugins.silk.functions.tools.recall_tool import memory_roots
+
+    here = tmp_path / "here"
+    here.mkdir()
+    _remember(here, registry, "r1", "the lexer keeps a quote stack")
+
+    sandbox = _Sandbox(here, [here, here / "..", here])
+    assert [str(root) for root in memory_roots(sandbox, here)] == []
+
+
+def test_one_unreadable_root_does_not_lose_the_rest(registry, tmp_path):
+    """Another project's memory is a bonus, never a dependency."""
+    from weave.plugins.silk.functions.tools import recall_tool
+
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    _remember(here, registry, "r1", "the lexer keeps a quote stack")
+    _remember(there, registry, "r2", "the lexer was rewritten in rust")
+
+    class _Broken:
+        root = there
+
+        def recall(self, *_a, **_kw):
+            raise RuntimeError("that disk is gone")
+
+    box = _box()
+    recall_tool.attach_recall_tool(box, _Sandbox(here, [here]))
+    box._history_ledgers_read = (_Broken(),)
+
+    body = _call_recall(box, query="lexer", top_k=10)
+    assert body["ok"] and [hit["run_id"] for hit in body["hits"]] == ["r1"]
