@@ -174,6 +174,80 @@ def test_the_task_audit_hook_declares_its_tools_instead_of_testing_them():
     assert [e.tools for e in entries] == [_AUDIT_GUARDED]
 
 
+# -- §22 q5: the binding a graph can express -------------------------------
+
+
+def test_a_configured_binding_reaches_the_registry():
+    """The answer to "does the Hooks node come back": no, a field does.
+
+    D12 asked for a concrete scenario the two selectors cannot express.
+    "Log the file tools only" is one, and it needs a config field on the
+    hook -- a binding is a property of an entry -- not a third node to
+    compose hooks in.
+    """
+    from weave.plugins.silk.functions.hook_catalog import build_hooks
+
+    entries = build_hooks(
+        ["log_tool_calls"], {"log_tool_calls": {"bind_tools": "read_file, write_file"}},
+    )[HOOK_BEFORE_TOOL_EXECUTE]
+    assert [e.tools for e in entries] == [frozenset({"read_file", "write_file"})]
+
+
+def test_no_binding_leaves_the_hook_exactly_as_it_was():
+    from weave.plugins.silk.functions.hook_catalog import build_hooks
+
+    entries = build_hooks(["log_tool_calls"])[HOOK_BEFORE_TOOL_EXECUTE]
+    assert all(not getattr(e, "bound", False) for e in entries), (
+        "empty means every tool, which is what a hook meant before D13"
+    )
+
+
+def test_a_configured_binding_can_only_narrow_what_the_code_declared():
+    """The I6 rule, applied to hooks: config makes a hook quieter, never louder."""
+    from weave.plugins.silk.functions.hook_catalog import (
+        _AUDIT_GUARDED,
+        _entry_of,
+        _narrow,
+    )
+
+    entry = _entry_of(lambda **kw: None)
+    entry = type(entry)(callback=entry.callback, tools=_AUDIT_GUARDED)
+    narrowed = _narrow(entry, frozenset({sorted(_AUDIT_GUARDED)[0]}),
+                       frozenset(), "task_audit")
+    assert narrowed.tools == frozenset({sorted(_AUDIT_GUARDED)[0]})
+    assert narrowed.tools < _AUDIT_GUARDED
+
+
+def test_a_binding_that_shares_nothing_with_the_code_is_refused():
+    """A hook that fires on nothing is the failure this field prevents."""
+    from weave.plugins.silk.functions.hook_catalog import _entry_of, _narrow
+
+    entry = _entry_of(lambda **kw: None)
+    entry = type(entry)(callback=entry.callback, tools=frozenset({"write_file"}))
+    with pytest.raises(ValueError, match="fires on nothing"):
+        _narrow(entry, frozenset({"read_file"}), frozenset(), "somehook")
+
+
+def test_a_guard_has_no_binding_field_to_narrow():
+    """§22 q5's limit: observers bind from the graph, gates do not.
+
+    A guard a preset can narrow to nothing is not a guard (D77), so the
+    approval and sign-off gates and the plan audit keep their binding in
+    code where nothing configurable can reach it.
+    """
+    from weave.plugins.silk.functions.hook_catalog import (
+        HOOK_CATALOG, BoundHookConfig,
+    )
+
+    for name in ("signoff", "tool_approval", "task_audit"):
+        model = HOOK_CATALOG[name].config_model
+        assert model is None or not issubclass(model, BoundHookConfig), (
+            f"'{name}' guards something; it must not be narrowable from a preset"
+        )
+    for name in ("log_tool_calls", "timing", "usage_meter", "redact_secrets"):
+        assert issubclass(HOOK_CATALOG[name].config_model, BoundHookConfig)
+
+
 # -- D14: the essential tier ----------------------------------------------
 
 
