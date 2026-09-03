@@ -16,6 +16,8 @@ import json
 import os
 import sys
 import threading
+
+import pytest
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -28,7 +30,9 @@ from weave.plugins.silk.functions.orchestrator import (
 from weave.plugins.silk.functions.role import DEFAULT_ROLE
 from weave.plugins.silk.functions.subagent import AgentSpec
 from weave.plugins.silk.functions.tool_box import ToolBox
-from weave.plugins.silk.functions.usage_limits import UsageLimitExceeded, UsageLimits
+from weave.plugins.silk.functions.usage_limits import (
+    SubBudget, UsageLimitExceeded, UsageLimits, nest,
+)
 
 
 class _Model:
@@ -171,3 +175,130 @@ def test_a_shared_budget_cannot_be_overrun_by_concurrent_claims():
         t.join()
     assert len(granted) == 4
     assert budget.snapshot()["_request_count"] == 4
+
+
+# -- D26 / T3: a share of the shared budget -------------------------------
+#
+# One global cap answers "the fan-out may not cost more than this" and
+# nothing else: a greedy worker spends the whole allowance and every other
+# worker starts getting USAGE_LIMIT events. A sub-budget is the worker's
+# own ceiling *inside* the shared one.
+
+
+def test_a_worker_cannot_starve_the_fan_out():
+    """The failure T3 named, prevented."""
+    shared = UsageLimits(request_limit=10)
+    greedy = nest(shared, UsageLimits(request_limit=4))
+    patient = nest(shared, UsageLimits(request_limit=4))
+
+    for _ in range(4):
+        greedy.reserve_request()
+    with pytest.raises(UsageLimitExceeded):
+        greedy.reserve_request()
+
+    for _ in range(4):
+        patient.reserve_request()   # the second worker still has its share
+    assert shared.snapshot()["_request_count"] == 8
+
+
+def test_the_global_cap_still_binds_every_worker():
+    """A sub-budget narrows; it can never raise the ceiling."""
+    shared = UsageLimits(request_limit=3)
+    worker = nest(shared, UsageLimits(request_limit=100))
+
+    for _ in range(3):
+        worker.reserve_request()
+    with pytest.raises(UsageLimitExceeded) as caught:
+        worker.reserve_request()
+    assert "request_limit of 3" in str(caught.value), (
+        "the worker hears about whichever cap it actually hit"
+    )
+
+
+def test_a_refused_parent_does_not_charge_the_worker():
+    """No worker is billed for a request it was not allowed to make."""
+    shared = UsageLimits(tool_calls_limit=1)
+    worker = nest(shared, UsageLimits(tool_calls_limit=10))
+
+    worker.reserve_tool_calls()
+    with pytest.raises(UsageLimitExceeded):
+        worker.reserve_tool_calls()
+
+    assert worker.snapshot()["_tool_call_count"] == 1, (
+        "the refused claim was refunded; a worker whose own counter drifts "
+        "up on refusals loses its share to failures it never made"
+    )
+    assert shared.snapshot()["_tool_call_count"] == 1
+
+
+def test_both_halves_are_optional():
+    """A fan-out with only a global cap behaves as it always did."""
+    shared = UsageLimits(request_limit=2)
+    assert nest(shared, None) is shared
+    own = UsageLimits(request_limit=2)
+    assert nest(None, own) is own
+    assert nest(None, None) is None
+
+
+def test_nesting_is_idempotent():
+    """Re-entering a run must not stack a sub-budget on a sub-budget."""
+    shared = UsageLimits(request_limit=5)
+    once = nest(shared, UsageLimits(request_limit=2))
+    assert nest(shared, once) is once
+
+
+def test_a_check_consults_both_ceilings():
+    shared = UsageLimits(output_tokens_limit=100)
+    worker = nest(shared, UsageLimits(output_tokens_limit=1000))
+    shared.record_output_tokens(100)
+    with pytest.raises(UsageLimitExceeded):
+        worker.check_output_tokens(1)
+
+
+def test_the_snapshot_shows_what_is_left_of_both():
+    shared = UsageLimits(request_limit=5)
+    worker = nest(shared, UsageLimits(request_limit=2))
+    worker.reserve_request()
+    body = worker.snapshot()
+    assert body["_request_count"] == 1
+    assert body["shared"]["_request_count"] == 1, (
+        "a fan-out that looks fine per worker and is out of shared budget "
+        "is exactly the situation worth being able to read"
+    )
+
+
+def test_concurrent_workers_cannot_overrun_the_shared_cap():
+    """D52.4's race, through the nested path this time."""
+    shared = UsageLimits(request_limit=4)
+    workers = [nest(shared, UsageLimits(request_limit=3)) for _ in range(6)]
+    granted, start = [], threading.Event()
+
+    def claim(budget):
+        start.wait()
+        try:
+            budget.reserve_request()
+            granted.append(1)
+        except UsageLimitExceeded:
+            pass
+
+    threads = [threading.Thread(target=claim, args=(b,))
+               for b in workers for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    start.set()
+    for thread in threads:
+        thread.join()
+
+    assert len(granted) == 4 and shared.snapshot()["_request_count"] == 4
+
+
+def test_a_worker_spec_budget_becomes_a_sub_budget_of_the_shared_one():
+    """The wiring: run_subagent nests rather than choosing (D26)."""
+    from weave.plugins.silk.functions.subagent import AgentSpec
+
+    spec = AgentSpec(model_handle={}, usage_limits=UsageLimits(request_limit=2))
+    shared = UsageLimits(request_limit=9)
+    effective = nest(shared, spec.usage_limits)
+
+    assert isinstance(effective, SubBudget) and effective.parent is shared
+    assert effective.request_limit == 2
