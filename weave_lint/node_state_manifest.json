@@ -461,13 +461,13 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:198698eb44ae212f87a75882b81a762d043db2f9b0e9fde71367c1d150adc076"
+      "signature": "sha256:3ba77d1f4b1a085b4a3fef37ab45dc30c56612c71235bae2e17190e0fb94d791"
     },
     "SilkAgentSpecNode": {
       "suite": "weave.plugins.silk.nodes.agent_spec",
       "file": "weave/plugins/silk/nodes/agent_spec.py",
       "state_api": 1,
-      "signature": "sha256:7628385e5f424b4a05e970da52e321f47d821dd94a6df59e140e545391efefad"
+      "signature": "sha256:39eef5e04689f21fc27a795635d4df1adf8254d6f146aecb483b7fc77c614e05"
     },
     "SilkHookMonitorNode": {
       "suite": "weave.plugins.silk.nodes.hook_monitor",

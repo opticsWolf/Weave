@@ -165,6 +165,70 @@ def _run_checks() -> None:
     orch2.cleanup()
     print("PASS orchestrator degrades without toolset")
 
+    # ── D26: a budget is something a person can type ──────────────────
+    #
+    # The nesting mechanism shipped with nothing to construct a budget, so
+    # a running graph had no caps at all. These are the fields.
+    from weave.plugins.silk.functions.orchestrator import _BUDGET_ATTR
+
+    spec_node2 = node("SilkAgentSpecNode")
+    added = spec_node2.compute({
+        "model_obj": _handle(["x"]), "worker_name": "capped",
+        "budget": "requests=3, tools=5", "agents_in": [],
+    })["agents"]
+    assert added[0].usage_limits.request_limit == 3, "the worker's own share"
+    assert added[0].usage_limits.tool_calls_limit == 5
+    # A budget nobody can read must not register an uncapped worker.
+    assert spec_node2.compute({
+        "model_obj": _handle(["x"]), "worker_name": "typo",
+        "budget": "req=3", "agents_in": [],
+    })["agents"] == [], "a worker with an unreadable budget is not added"
+    spec_node2.cleanup()
+    print("PASS agent spec carries a typed budget")
+
+    orch3 = node("SilkOrchestratorNode")
+    orch3.emit_stream = lambda *a, **k: None  # noqa: ARG005
+    box3 = ToolBox(db_pool=None, user_session={"agent_id": "orchestrator"})
+    orch3.compute({
+        "model_obj": _handle(["done"]), "toolset": box3, "role": DEFAULT_ROLE,
+        "user_prompt": "go", "workers": [worker], "budget": "requests=9",
+    })
+    shared = getattr(box3, _BUDGET_ATTR, None)
+    assert shared is not None and shared.request_limit == 9, (
+        "the orchestrator's field is the fan-out's shared cap"
+    )
+    assert shared._request_count >= 1, (
+        "the orchestrator's own requests count against it -- a cap it spent "
+        "from separately would not be a cap on the fan-out"
+    )
+    # And it is the run's, not the node's: a second run starts unspent.
+    orch3.compute({
+        "model_obj": _handle(["done again"]), "toolset": box3,
+        "role": DEFAULT_ROLE, "user_prompt": "go", "workers": [worker],
+        "budget": "requests=9",
+    })
+    assert getattr(box3, _BUDGET_ATTR) is not shared, (
+        "a second run gets its own counters, not the first run's leftovers"
+    )
+    orch3.cleanup()
+    print("PASS orchestrator budget is shared and run-scoped")
+
+    # An unreadable budget refuses the run rather than running uncapped.
+    agent2 = node("SilkAgentNode")
+    agent2.emit_stream = lambda *a, **k: None  # noqa: ARG005
+    refused = agent2.compute({
+        "model_obj": _handle(["should never be asked"]),
+        "user_prompt": "hi", "budget": "requests=lots",
+    })
+    assert refused["response"].startswith("Error: budget not readable"), refused
+    ok = agent2.compute({
+        "model_obj": _handle(["capped answer"]),
+        "user_prompt": "hi", "budget": "requests=4",
+    })
+    assert ok["response"].strip() == "capped answer"
+    agent2.cleanup()
+    print("PASS an unreadable budget refuses the run")
+
     # ── Agent node: inbox becomes the task, outbox threads the reply ──
     agent = node("SilkAgentNode")
     agent.emit_stream = lambda *a, **k: None

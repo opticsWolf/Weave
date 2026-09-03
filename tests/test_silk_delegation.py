@@ -31,7 +31,8 @@ from weave.plugins.silk.functions.role import DEFAULT_ROLE
 from weave.plugins.silk.functions.subagent import AgentSpec
 from weave.plugins.silk.functions.tool_box import ToolBox
 from weave.plugins.silk.functions.usage_limits import (
-    SubBudget, UsageLimitExceeded, UsageLimits, nest,
+    SubBudget, UsageLimitExceeded, UsageLimits, describe_budget, nest,
+    parse_budget,
 )
 
 
@@ -302,3 +303,82 @@ def test_a_worker_spec_budget_becomes_a_sub_budget_of_the_shared_one():
 
     assert isinstance(effective, SubBudget) and effective.parent is shared
     assert effective.request_limit == 2
+
+
+# -- D26: the surface -- text a person types, on a node --------------------
+#
+# The nesting mechanism landed before anything built a budget, so in a
+# running graph there were no caps at all. parse_budget is the whole of the
+# translation from a node's field to a UsageLimits.
+
+
+def test_a_typed_budget_becomes_caps():
+    budget = parse_budget("requests=20, tool_calls=50, output=8k")
+    assert budget.request_limit == 20
+    assert budget.tool_calls_limit == 50
+    assert budget.output_tokens_limit == 8000, "'8k' is what people write"
+    assert budget.input_tokens_limit is None, "unnamed means uncapped"
+
+
+def test_an_empty_field_is_no_budget():
+    """What every run did before there was a field, and most still want."""
+    assert parse_budget("") is None
+    assert parse_budget(None) is None
+    assert parse_budget("   \n ") is None
+
+
+def test_the_short_names_are_the_ones_people_type():
+    budget = parse_budget("turns=3; tools=4, input=2m")
+    assert budget.request_limit == 3
+    assert budget.tool_calls_limit == 4
+    assert budget.input_tokens_limit == 2_000_000
+
+
+def test_a_misspelled_limit_is_refused_not_ignored():
+    """A budget that quietly means 'unlimited' is not a budget (D77's shape)."""
+    with pytest.raises(ValueError) as caught:
+        parse_budget("req=5")
+    assert "'req' is not a limit name" in str(caught.value)
+    assert "requests" in str(caught.value), "it says what may be written"
+
+
+def test_a_budget_of_zero_is_refused():
+    with pytest.raises(ValueError) as caught:
+        parse_budget("requests=0")
+    assert "would refuse the run's first request" in str(caught.value)
+    with pytest.raises(ValueError):
+        parse_budget("requests=-4")
+
+
+def test_unreadable_shapes_are_refused():
+    for text in ("requests", "requests=x", "20"):
+        with pytest.raises(ValueError):
+            parse_budget(text)
+
+
+def test_the_same_limit_twice_with_two_answers_is_refused():
+    assert parse_budget("requests=5, turns=5").request_limit == 5, (
+        "two names for one cap agreeing is not a conflict"
+    )
+    with pytest.raises(ValueError):
+        parse_budget("requests=5, turns=6")
+
+
+def test_a_budget_describes_itself_for_a_status_line():
+    assert describe_budget(None) == "no budget"
+    assert describe_budget(UsageLimits()) == "no budget"
+    assert describe_budget(parse_budget("requests=20, output=8k")) == (
+        "requests 20, output 8,000"
+    )
+
+
+def test_a_typed_worker_budget_nests_under_a_typed_shared_one():
+    """The two fields meet exactly where the two objects do."""
+    shared = parse_budget("requests=10")
+    own = parse_budget("requests=3")
+    worker = nest(shared, own)
+    for _ in range(3):
+        worker.reserve_request()
+    with pytest.raises(UsageLimitExceeded):
+        worker.reserve_request()
+    assert shared.snapshot()["_request_count"] == 3
