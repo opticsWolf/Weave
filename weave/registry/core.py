@@ -16,13 +16,13 @@ stay valid.
 """
 
 from contextlib import contextmanager
-from typing import (Callable, Dict, Iterator, List, Tuple, Type, Union,
-                    Optional, Any, TYPE_CHECKING)
+from typing import (Callable, Dict, Iterator, List, Tuple, Type, TypeVar,
+                    Union, Optional, Any, TYPE_CHECKING)
 from collections import defaultdict
 
 # Use TYPE_CHECKING to avoid circular imports during runtime
 if TYPE_CHECKING:
-    from weave.node.base import ActiveNode, ManualNode
+    from weave.node.base import BaseControlNode
 
 from weave.logger import get_logger
 from weave.registry import metadata
@@ -35,8 +35,18 @@ from weave.registry.search import (
 
 log = get_logger("Registry")
 
-# Type alias for our node classes
-NodeCls = Type[Union['ActiveNode', 'ManualNode']]
+# Type alias for our node classes. `BaseControlNode` is the floor, not
+# `ActiveNode | ManualNode`: `ThreadedNode` (and every node built on it)
+# derives from the base directly, and registration is duck-typed anyway --
+# `register()` reads class attributes and stores the class. Naming the two
+# leaves made the decorator reject a whole family of legitimate nodes at
+# type-check time while accepting them at runtime.
+NodeCls = Type['BaseControlNode']
+
+#: The decorator is generic so the decorated name keeps its own class.
+#: With a plain alias, `@register_node` erased every node class to the
+#: alias, and reading a node's own attribute after it became an error.
+NodeClsT = TypeVar('NodeClsT', bound='BaseControlNode')
 
 
 class NodeRegistry:
@@ -639,7 +649,7 @@ def using_registry(registry: NodeRegistry) -> Iterator[NodeRegistry]:
         _REGISTRY_STACK.pop()
 
 
-def register_node(cls: NodeCls) -> NodeCls:
+def register_node(cls: Type[NodeClsT]) -> Type[NodeClsT]:
     """
     Decorator to register a node class.
 
