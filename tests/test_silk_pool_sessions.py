@@ -194,3 +194,38 @@ def test_the_monitor_says_nothing_until_something_waits():
                               "queued_requests": 12, "serialising": True}}
     note = queue_note(busy)
     assert "3 in flight" in note and "peak 8" in note and "12 waited" in note
+
+
+# ── the measurement, made visible (G15, D47) ─────────────────────────────
+
+def test_the_monitor_says_nobody_has_looked_yet():
+    """0% and "unmeasured" lead to opposite decisions, so they must differ."""
+    from weave.plugins.silk.nodes.pool_monitor import prefix_note
+
+    assert "no requests measured" in prefix_note({})
+    assert "no requests measured" in prefix_note({"prefix_reuse": {"requests": 0}})
+
+
+def test_the_monitor_renders_the_three_numbers():
+    from weave.plugins.silk.nodes.pool_monitor import prefix_note
+
+    note = prefix_note({"prefix_reuse": {
+        "requests": 12, "measured_requests": 11, "reuse_rate": 0.932,
+        "contention_rate": 0.25, "prefill_share": 0.114,
+    }})
+    assert "reuse 93.2%" in note
+    assert "contention 25.0%" in note
+    assert "prefill 11.4%" in note
+    assert "11/12 measured" in note, (
+        "how much of the window was actually readable is part of the answer"
+    )
+
+
+def test_a_metric_the_log_never_stated_is_unknown_not_zero():
+    from weave.plugins.silk.nodes.pool_monitor import prefix_note
+
+    note = prefix_note({"prefix_reuse": {
+        "requests": 3, "measured_requests": 3, "reuse_rate": 0.5,
+        "contention_rate": None, "prefill_share": None,
+    }})
+    assert "contention unknown" in note and "prefill unknown" in note
