@@ -210,7 +210,7 @@ def test_a_credential_resolves_from_the_secrets_file(monkeypatch, tmp_path):
     secrets.write_text(json.dumps({"DOCS_TOKEN": "from-file"}), encoding="utf-8")
     monkeypatch.delenv("DOCS_TOKEN", raising=False)
     monkeypatch.setattr(
-        "weave.plugins.silk.functions.mcp_session.SECRETS_FILE", secrets)
+        "weave.plugins.silk.functions.credentials.SECRETS_FILE", secrets)
     assert resolve_credential("DOCS_TOKEN") == "from-file"
 
 
@@ -219,14 +219,14 @@ def test_an_unreadable_secrets_file_is_not_fatal(monkeypatch, tmp_path):
     secrets.write_text("{not json", encoding="utf-8")
     monkeypatch.delenv("DOCS_TOKEN", raising=False)
     monkeypatch.setattr(
-        "weave.plugins.silk.functions.mcp_session.SECRETS_FILE", secrets)
+        "weave.plugins.silk.functions.credentials.SECRETS_FILE", secrets)
     assert resolve_credential("DOCS_TOKEN") is None
 
 
 def test_an_unset_credential_refuses_to_connect_and_says_where_to_put_it(monkeypatch):
     monkeypatch.delenv("DOCS_TOKEN", raising=False)
     monkeypatch.setattr(
-        "weave.plugins.silk.functions.mcp_session.SECRETS_FILE",
+        "weave.plugins.silk.functions.credentials.SECRETS_FILE",
         __import__("pathlib").Path("/nonexistent/secrets.json"))
     spec = MCPServerSpec(id="docs", transport=HTTP, url="http://h/mcp",
                          credential="DOCS_TOKEN")
