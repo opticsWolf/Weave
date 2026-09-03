@@ -37,6 +37,10 @@ def _pool() -> GGUFModelPool:
     pool._lock = threading.RLock()
     pool._bound_sessions = set()
     pool._client = object()
+    pool._in_flight = 0
+    pool._peak_in_flight = 0
+    pool._queued_requests = 0
+    pool._queue_reported = False
     return pool
 
 
@@ -115,3 +119,78 @@ def test_the_snapshot_reports_distinct_conversations():
     assert pool.snapshot()["bound_sessions"] == 2, (
         "the Pool Monitor reads this; it must not be a request counter"
     )
+
+
+# -- the queue behind one server (§22 q1c) --------------------------------
+#
+# D43 means every agent's request goes through one server, one at a time.
+# A fan-out of eight is therefore correct and sequential -- and looks like
+# a hang, which is the failure D53 named and q1d already answered once for
+# the approval gate. Same answer here: say it once, then count.
+
+
+def _flight_pool():
+    pool = _pool()
+    pool._model_path = "/models/some-model.gguf"
+    return pool
+
+
+def test_a_lone_request_never_queues():
+    pool = _flight_pool()
+    pool._flight_begin()
+    pool._flight_end()
+    report = pool.serialization_report()
+    assert report["queued_requests"] == 0 and not report["serialising"]
+    assert report["peak_in_flight"] == 1
+
+
+def test_a_fan_out_is_counted_not_hidden():
+    pool = _flight_pool()
+    for _ in range(4):          # four workers arrive before any finishes
+        pool._flight_begin()
+    report = pool.serialization_report()
+    assert report["in_flight"] == 4
+    assert report["peak_in_flight"] == 4
+    assert report["queued_requests"] == 3, "three of the four waited"
+    assert report["serialising"]
+
+
+def test_the_queue_drains_but_the_count_stays():
+    """What happened is still worth knowing after it stops happening."""
+    pool = _flight_pool()
+    for _ in range(3):
+        pool._flight_begin()
+    for _ in range(3):
+        pool._flight_end()
+    report = pool.serialization_report()
+    assert report["in_flight"] == 0
+    assert report["peak_in_flight"] == 3 and report["queued_requests"] == 2
+
+
+def test_it_is_logged_once_and_then_only_counted(caplog):
+    pool = _flight_pool()
+    with caplog.at_level("INFO"):
+        for _ in range(5):
+            pool._flight_begin()
+    lines = [r for r in caplog.records if "serialising" in r.getMessage()]
+    assert len(lines) == 1, (
+        "once per request is noise; never is a correct fan-out that looks "
+        "hung (D53, and the shape q1d settled)"
+    )
+    assert pool.serialization_report()["queued_requests"] == 4
+
+
+def test_the_monitor_says_nothing_until_something_waits():
+    from weave.plugins.silk.nodes.pool_monitor import queue_note
+
+    quiet = {"serialization": {"in_flight": 1, "peak_in_flight": 1,
+                               "queued_requests": 0, "serialising": False}}
+    assert queue_note(quiet) == "", (
+        "a line that is always there is one nobody reads"
+    )
+    assert queue_note({}) == "", "an older pool without the field says nothing"
+
+    busy = {"serialization": {"in_flight": 3, "peak_in_flight": 8,
+                              "queued_requests": 12, "serialising": True}}
+    note = queue_note(busy)
+    assert "3 in flight" in note and "peak 8" in note and "12 waited" in note
