@@ -461,7 +461,7 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:3ba77d1f4b1a085b4a3fef37ab45dc30c56612c71235bae2e17190e0fb94d791"
+      "signature": "sha256:cafb72d2f1b1db3bfd28564d7925f49e517f87e3f53fe778aff98a1fe4a2213b"
     },
     "SilkAgentSpecNode": {
       "suite": "weave.plugins.silk.nodes.agent_spec",
