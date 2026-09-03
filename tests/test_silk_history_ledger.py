@@ -10,9 +10,15 @@ memory that only spans the current prompt is called scrollback.
 """
 from __future__ import annotations
 
+import hashlib
+import math
+
 import pytest
 
 from weave.plugins.silk.functions import ledger as ledger_mod
+from weave.plugins.silk.functions.embeddings import (
+    Embedder, embedder_for, model_name,
+)
 from weave.plugins.silk.functions.ledger import (
     BACKEND_ENV, BACKEND_LEDGER, DISTRIBUTION, HistoryLedger,
     KIND_RUN, LedgerRegistry, TaskLedger, _related, _run_cid,
@@ -366,3 +372,206 @@ def test_one_unreadable_root_does_not_lose_the_rest(registry, tmp_path):
 
     body = _call_recall(box, query="lexer", top_k=10)
     assert body["ok"] and [hit["run_id"] for hit in body["hits"]] == ["r1"]
+
+
+# -- the vector half of §17 -----------------------------------------------
+#
+# recall shipped as FTS5 because FTS5 needs no model. With an embedder the
+# same call becomes a hybrid search, and the point of the exercise is the
+# query whose words are not the words that were written down.
+
+
+class _WordVectors(Embedder):
+    """A deterministic stand-in: one bucket per word, cosine-comparable.
+
+    Not a language model -- it cannot know that "tokenizer" and "lexer"
+    are related. What it *can* do is put a document's words in the same
+    place every time, which is all these tests need to tell a vector hit
+    from a keyword hit.
+    """
+
+    DIM = 16
+
+    def __init__(self, name="wordvec", fail=False):
+        super().__init__(name)
+        self.fail = fail
+        self.calls = 0
+
+    def _vector(self, text):
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("no model here")
+        buckets = [0.0] * self.DIM
+        for word in set(text.lower().split()):
+            buckets[int(hashlib.sha256(word.encode()).hexdigest(), 16)
+                    % self.DIM] += 1.0
+        norm = math.sqrt(sum(x * x for x in buckets)) or 1.0
+        return [x / norm for x in buckets]
+
+
+def test_a_wired_embedder_makes_recall_hybrid(registry, tmp_path):
+    history = HistoryLedger(tmp_path, registry=registry,
+                            embedder=_WordVectors())
+    history.start_run("r1", agent="a")
+    history.record_turn("r1", index=0, role="user",
+                        text="the lexer chokes on nested quotes")
+    history.record_turn("r1", index=1, role="assistant",
+                        text="the build cache was stale")
+
+    hits = history.recall("lexer")
+    assert hits and hits[0]["id"] == "turn:r1:0"
+    assert hits[0]["via"] == "both", (
+        "the words and the meaning agreed, and the hit says so -- a hit "
+        "only one arm found is a different kind of hit"
+    )
+
+
+def test_meaning_finds_what_the_words_missed(registry, tmp_path):
+    """The whole reason for the vector half."""
+    history = HistoryLedger(tmp_path, registry=registry,
+                            embedder=_WordVectors())
+    history.start_run("r1", agent="a")
+    history.record_turn("r1", index=0, role="assistant",
+                        text="nested quotes break the lexer")
+
+    plain = HistoryLedger(tmp_path, registry=registry)
+    assert plain.recall("plunge") == [], (
+        "a word that appears nowhere finds nothing by keyword"
+    )
+    vector_hits = history.recall("plunge")
+    assert vector_hits and vector_hits[0]["via"] == "vector", (
+        "the vector arm still ranks the corpus; the hit says which arm "
+        "found it so a weak match is legible as one"
+    )
+
+
+def test_memory_without_an_embedder_is_the_keyword_search_it_was(
+        registry, tmp_path):
+    history = HistoryLedger(tmp_path, registry=registry)
+    history.start_run("r1", agent="a")
+    history.record_turn("r1", index=0, role="user", text="the lexer again")
+    hits = history.recall("lexer")
+    assert hits and hits[0]["via"] == "keyword"
+    assert history.embedder is None
+
+
+def test_an_embedder_that_fails_costs_the_vector_and_not_the_turn(
+        registry, tmp_path):
+    """A turn is a fact; its vector is an index entry (§17)."""
+    broken = _WordVectors(fail=True)
+    history = HistoryLedger(tmp_path, registry=registry, embedder=broken)
+    history.start_run("r1", agent="a")
+    history.record_turn("r1", index=0, role="user",
+                        text="written despite the broken embedder")
+
+    assert not broken.enabled, "it disabled itself rather than retrying"
+    hits = history.recall("broken")
+    assert hits and hits[0]["via"] == "keyword", (
+        "the turn was remembered and is still findable by keyword"
+    )
+    assert broken.calls == 1, (
+        "one attempt, not one per turn -- a dead embedder must not cost "
+        "a request per write for the rest of the run"
+    )
+
+
+def test_a_reader_that_never_wrote_can_still_search_vectors(
+        registry, tmp_path):
+    """Another root's memory, or this one in a later session."""
+    writer = HistoryLedger(tmp_path, registry=registry,
+                           embedder=_WordVectors())
+    writer.start_run("r1", agent="a")
+    writer.record_turn("r1", index=0, role="user", text="the lexer chokes")
+
+    reader = HistoryLedger(tmp_path, registry=registry,
+                           embedder=_WordVectors())
+    hits = reader.recall("lexer")
+    assert hits and hits[0]["via"] == "both", (
+        "the model is registered on the read path too, or a fresh session "
+        "would silently lose the index it wrote yesterday"
+    )
+
+
+def test_an_embedding_model_name_is_a_legal_table_name():
+    """Macrame accepts [a-z][a-z0-9_]* up to 48 chars, and model files are
+    not spelled like that."""
+    assert model_name("Qwen3-Embedding-0.6B-Q8_0.gguf") == (
+        "qwen3_embedding_0_6b_q8_0_gguf"
+    )
+    assert model_name("123") == "e_123", "a name must start with a letter"
+    assert model_name("") == "embedding"
+    assert len(model_name("x" * 100)) <= 48
+
+
+def test_an_embedder_is_only_built_from_a_model_that_could_serve_one():
+    class _Model:
+        def create_embedding(self, text):
+            return {"data": [{"embedding": [0.5, 0.5]}]}
+
+    assert embedder_for(None) is None
+    assert embedder_for({"backend": "openai"}) is None
+    assert embedder_for({"backend": "gguf"}) is None, (
+        "a handle with neither a model nor a pool serves nothing"
+    )
+    made = embedder_for({"backend": "gguf", "model": _Model()})
+    assert made is not None and made.embed("hello") == [0.5, 0.5]
+    assert made.dim == 2, "the width is learned, never declared"
+
+
+def test_a_vector_is_read_out_of_whatever_shape_the_model_returns():
+    class _Rows:
+        def embed(self, text):
+            return [[1.0, 0.0], [0.0, 1.0]]   # per-token rows, one embedding
+
+    made = embedder_for({"backend": "gguf", "model": _Rows()})
+    assert made.embed("x") == [1.0, 0.0]
+
+
+def test_a_model_that_cannot_embed_disables_itself_quietly():
+    class _ChatOnly:
+        def create_embedding(self, text):
+            raise RuntimeError("this server has no embedding support")
+
+    made = embedder_for({"backend": "gguf", "model": _ChatOnly()})
+    assert made.embed("x") is None, "no exception reaches the caller"
+    assert not made.enabled
+    assert made.embed("y") is None, "and it does not try again"
+
+
+def test_every_root_is_indexed_by_the_same_model(registry, tmp_path):
+    """One embedder for the box, not one per root.
+
+    Two roots indexed by two models would be two incomparable rankings
+    merged into one list, which is a worse answer than either.
+    """
+    from weave.plugins.silk.functions.tools.recall_tool import attach_recall_tool
+
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    _remember(here, registry, "r1", "the lexer keeps a quote stack")
+    _remember(there, registry, "r2", "the lexer was rewritten in rust")
+
+    shared = _WordVectors()
+    box = _box()
+    attach_recall_tool(box, _Sandbox(here, [here, there]), embedder=shared)
+
+    assert box._history_ledger.embedder is shared
+    others = box._history_ledgers_read
+    assert others and all(led.embedder is shared for led in others)
+
+
+def test_recall_without_an_embedder_is_unchanged(registry, tmp_path):
+    """The port adds a capability; it never changes the one that was there."""
+    from weave.plugins.silk.functions.tools.recall_tool import attach_recall_tool
+
+    root = tmp_path / "root"
+    root.mkdir()
+    _remember(root, registry, "r1", "the lexer keeps a quote stack")
+
+    box = _box()
+    attach_recall_tool(box, _Sandbox(root, [root]))
+    assert box._history_ledger.embedder is None
+    body = _call_recall(box, query="lexer")
+    assert body["ok"] and body["hits"]
+    assert body["hits"][0]["via"] == "keyword"
