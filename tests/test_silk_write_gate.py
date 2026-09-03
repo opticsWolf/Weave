@@ -196,3 +196,121 @@ def test_writing_commands_are_declared(name):
 @pytest.mark.parametrize("name", ["ruff_check", "mypy_check", "radon_cc"])
 def test_read_only_commands_take_no_gate(name):
     assert _spec(name).writes_files is False
+
+
+# -- the precondition, where ownership was rejected (§22 q8) ---------------
+#
+# q8 asked whether the sandbox should consult ledger *claims* as dynamic
+# write policy -- deny a write to a path another agent claimed. It does
+# not: a permission that depends on another agent's runtime state is one
+# no human configured, none can see in the node UI, and an agent could
+# create by claiming. The lost-update case it was meant to answer is
+# handled here instead, the way D68 already sanctioned: an optimistic
+# precondition the caller opts into.
+
+
+def _sandbox(tmp_path):
+    from weave.plugins.silk.functions.tools.file_sandbox import FileToolSandbox
+
+    return FileToolSandbox(root_dir=str(tmp_path), write_enabled=True)
+
+
+def _write(tmp_path, name, content, expected=""):
+    from weave.plugins.silk.functions.tools.file_write import _write_file_impl
+
+    return _write_file_impl(_sandbox(tmp_path), name, content, expected)
+
+
+def _sha(text):
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_a_write_with_no_precondition_still_just_writes(tmp_path):
+    assert "Successfully wrote" in _write(tmp_path, "a.txt", "one")
+    assert "Successfully wrote" in _write(tmp_path, "a.txt", "two")
+    assert (tmp_path / "a.txt").read_text() == "two"
+
+
+def test_a_matching_digest_lets_the_write_through(tmp_path):
+    _write(tmp_path, "a.txt", "one")
+    out = _write(tmp_path, "a.txt", "two", _sha("one"))
+    assert "Successfully wrote" in out
+    assert (tmp_path / "a.txt").read_text() == "two"
+
+
+def test_a_changed_file_refuses_the_write_and_says_so(tmp_path):
+    """The blind-overwrite hole D68 left open, closed at the caller's option."""
+    _write(tmp_path, "a.txt", "one")
+    stale = _sha("one")
+    _write(tmp_path, "a.txt", "someone else got here first")
+
+    out = _write(tmp_path, "a.txt", "mine", stale)
+    assert "does not match the precondition" in out
+    assert "Read it again" in out, "a refusal the model can act on"
+    assert (tmp_path / "a.txt").read_text() == "someone else got here first", (
+        "the other agent's work is still there"
+    )
+
+
+def test_absent_means_create_only(tmp_path):
+    assert "Successfully wrote" in _write(tmp_path, "new.txt", "one", "absent")
+    out = _write(tmp_path, "new.txt", "again", "absent")
+    assert "already exists" in out
+    assert (tmp_path / "new.txt").read_text() == "one"
+
+
+def test_a_precondition_on_a_file_that_vanished_says_which_way_it_failed(tmp_path):
+    out = _write(tmp_path, "gone.txt", "content", _sha("one"))
+    assert "does not exist" in out
+    assert not (tmp_path / "gone.txt").exists(), (
+        "a failed precondition writes nothing, including a new file"
+    )
+
+
+def test_the_check_happens_inside_the_lock_the_write_takes(tmp_path):
+    """Compare-and-swap, not compare-then-hope.
+
+    If the digest were read before the lock was taken, another writer
+    could land between the two and the precondition would pass over a
+    file it had never seen.
+    """
+    import contextlib
+
+    import weave.plugins.silk.functions.tools.file_write as fw
+    from weave.plugins.silk.functions.tools.file_write import _write_file_impl
+
+    _write(tmp_path, "a.txt", "one")
+    sandbox = _sandbox(tmp_path)
+    order = []
+
+    real_lock = sandbox.lock_paths
+
+    @contextlib.contextmanager
+    def spy_lock(*paths):
+        order.append("lock")
+        with real_lock(*paths):
+            yield
+        order.append("unlock")
+
+    sandbox.lock_paths = spy_lock
+
+    real_digest, real_atomic = fw._digest, fw._atomic_write
+
+    def spy_digest(path):
+        order.append("digest")
+        return real_digest(path)
+
+    def spy_atomic(path, data):
+        order.append("write")
+        return real_atomic(path, data)
+
+    fw._digest, fw._atomic_write = spy_digest, spy_atomic
+    try:
+        _write_file_impl(sandbox, "a.txt", "two", _sha("one"))
+    finally:
+        fw._digest, fw._atomic_write = real_digest, real_atomic
+
+    assert order == ["lock", "digest", "write", "unlock"]
+    assert (tmp_path / "a.txt").read_text() == "two"
