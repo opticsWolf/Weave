@@ -273,10 +273,48 @@ def test_request_limit_stops_the_loop():
     toolbox = FakeToolbox({"echo": "ok"})
     events = run_loop(engine, toolbox)
 
-    assert events_of(events, EventUsageLimit)
+    limits = events_of(events, EventUsageLimit)
+    assert limits and limits[0].limit_type == "request"
     errors = events_of(events, EventError)
     assert errors and errors[-1].context == "usage_limits"
-    assert not events_of(events, EventRunResult)
+
+    # A run stopped by its budget still reports how it ended (G7/G13).
+    # It used to end with no RunResult at all, so `usage_limited` -- an
+    # outcome declared since G13 -- was never once set, and a consumer had
+    # to infer the ending from "an error and no text".
+    results = events_of(events, EventRunResult)
+    assert results and results[0].outcome == "usage_limited"
+    assert results[0].finish_reason == "usage_limit"
+
+
+def test_the_event_says_which_cap_was_hit():
+    """Both gates used to share one `try` and both said "request" (G7)."""
+    budget = UsageLimits(input_tokens_limit=1)
+    budget.record_input_tokens(1)        # the allowance is already spent
+    engine = FakeEngine(["never reached"], usage_limits=budget)
+    events = run_loop(engine, FakeToolbox({"echo": "ok"}))
+
+    limits = events_of(events, EventUsageLimit)
+    assert limits and limits[0].limit_type == "input_tokens", (
+        "the message text used to be the only way to tell the two apart"
+    )
+    assert limits[0].scope == "own"
+
+
+def test_the_event_says_whose_cap_it_was():
+    """With nested budgets both can stop a request (D26); which is which
+    is the difference between *this worker asked too much* and *the
+    fan-out is spent*."""
+    from weave.plugins.silk.functions.usage_limits import nest
+
+    shared = UsageLimits(request_limit=1)
+    shared.record_request()          # someone else already spent it
+    engine = FakeEngine(["never reached"],
+                        usage_limits=nest(shared, UsageLimits(request_limit=9)))
+    events = run_loop(engine, FakeToolbox({"echo": "ok"}))
+
+    limits = events_of(events, EventUsageLimit)
+    assert limits and limits[0].scope == "shared"
 
 
 def test_max_rounds_cap():
