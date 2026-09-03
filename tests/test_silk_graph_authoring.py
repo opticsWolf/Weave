@@ -22,6 +22,8 @@ from weave.plugins.silk.functions.graph_author import (
     bind_canvas, canvas_binding, check_self_modification, check_settable,
     coerce_value, protected_nodes, upstream_of,
 )
+from weave.plugins.silk.functions.approval import bind_run_seam
+from weave.plugins.silk.functions.decision_seam import DecisionSeam
 from weave.plugins.silk.functions.main_thread_call import MainThreadCall
 from weave.plugins.silk.functions.tool_box import ToolBox
 from weave.plugins.silk.functions.tools.graph_authoring import attach_graph_tools
@@ -98,7 +100,22 @@ def box(canvas):
     canvas.seam = seam
     bind_canvas(toolbox, CanvasBinding(seam=seam, scope=RunScope(),
                                        agent_uid="agent"))
+    # `remove_node` and `disconnect` are registered `requires_approval=True`
+    # (D73) and the floor under that flag (D81) asks whatever the policy
+    # says, so a run with no decision seam refuses both. These tests are
+    # about the *scope* rules, so the human here always says yes.
+    bind_run_seam(toolbox, _approving_seam())
     return toolbox
+
+
+def _approving_seam():
+    holder: list = [None]
+
+    def answer(request):
+        holder[0].approve(request.decision_id, actor="frank", remember="")
+
+    holder[0] = DecisionSeam(answer, timeout_s=5.0)
+    return holder[0]
 
 
 def call(box, name, **args):
@@ -281,8 +298,7 @@ def test_without_a_bound_canvas_every_tool_refuses():
     for op, args in ((OP_LIST, {}), (OP_DESCRIBE, {}),
                      (OP_PLACE, {"class_name": "TextNode"}),
                      (OP_CONNECT, {"src_id": "a", "src_port": "o",
-                                   "dst_id": "b", "dst_port": "i"}),
-                     (OP_REMOVE, {"id": "a"})):
+                                   "dst_id": "b", "dst_port": "i"})):
         result = call(toolbox, op, **args)
         assert not result["ok"], f"{op} must refuse without a canvas"
         assert "Nothing was changed" in result["message"] or "cannot edit" in \
@@ -432,3 +448,23 @@ def test_a_value_the_widget_cannot_hold_is_refused_with_the_type(datatype,
 def test_an_unsettable_type_never_coerces():
     value, refusal = coerce_value("gguf_model", "some/path")
     assert value is None and refusal is not None
+
+
+def test_the_destructive_verbs_are_refused_when_nobody_can_be_asked():
+    """D73 says the gate covers them; D81 is what makes that true.
+
+    `remove_node` and `disconnect` are registered `requires_approval=True`,
+    and until the floor existed that flag was read by nothing unless a tool
+    policy happened to name them -- so in a graph with no approval hook
+    configured they ran unasked. The refusal comes *before* the canvas
+    check, which is the right order: approval is outermost.
+    """
+    toolbox = ToolBox()
+    attach_graph_tools(toolbox, sandbox=None, whitelist=("TextNode",))
+
+    for op, args in ((OP_REMOVE, {"id": "a"}),
+                     (OP_DISCONNECT, {"src_id": "a", "src_port": "o",
+                                      "dst_id": "b", "dst_port": "i"})):
+        result = call(toolbox, op, **args)
+        assert result["applied"] is False and result["approval_required"]
+        assert "no way to ask" in result["message"]
