@@ -131,7 +131,7 @@
       "suite": "weave.plugins.silk.nodes.gguf_loader",
       "file": "weave/plugins/silk/nodes/gguf_loader.py",
       "state_api": 1,
-      "signature": "sha256:ed8c80156f3b1785104080424171e962fc049f0c793736056ebff4149b46fd64"
+      "signature": "sha256:3c2e6fd41a23824c12c051f71173a8766d10c5c2e66f26459cd2ce6430bbccec"
     },
     "GenericDisplayNode": {
       "suite": "weave.library.generic_display",

@@ -215,3 +215,34 @@ def test_a_remembered_run_is_findable_by_recall(tmp_path):
         history.release()
     finally:
         registry.close_all()
+
+
+def test_a_compaction_is_remembered_as_an_assertion(monkeypatch):
+    """The squeeze is recorded, not the deletion of what it squeezed."""
+    from weave.plugins.silk.functions.hooks import HOOK_AFTER_COMPACTION
+
+    events = []
+
+    class _WithCompaction(_Recorder):
+        def compacted(self, run_id, *, dropped, kept, rationale="", **kw):
+            events.append({"run_id": run_id, "dropped": tuple(dropped),
+                           "kept": kept, "rationale": rationale})
+
+    led = _WithCompaction()
+    box = _box(led)
+    box.hooks.emit(HOOK_BEFORE_RUN, user_input="a task worth remembering",
+                   settings={})
+    box.hooks.emit(HOOK_AFTER_MODEL_RESPONSE, text="an answer, long enough",
+                   round_index=0)
+    box.hooks.emit(HOOK_AFTER_COMPACTION, reason="pressure", turns_dropped=6,
+                   tokens_before=8000, tokens_after=2000, summary_ref="a.md")
+
+    assert events and events[0]["run_id"] == "run-1"
+    assert events[0]["kept"] == 2, "the turns this run has remembered so far"
+    assert events[0]["dropped"] == (), (
+        "the loop counts history messages and this hook counts remembered "
+        "turns; inventing a mapping would put a claim nothing can correct "
+        "into an append-only ledger"
+    )
+    assert "6 history messages dropped" in events[0]["rationale"]
+    assert "8000 -> 2000" in events[0]["rationale"]
