@@ -27,17 +27,19 @@ def main():
     app = QApplication.instance() or QApplication(sys.argv)
 
     # Optional: skin the whole app to match the active Weave theme, and
-    # keep Lace's dock chrome set together with it.
+    # keep Lace's dock chrome set together with it.  The tuple anchors
+    # both bridges: StyleManager holds subscribers weakly, so an
+    # unanchored QObject bridge is collected right after construction
+    # (it would apply its initial theme and then silently stop syncing).
     try:
         from weave.themes.theme_bridge import AppThemeBridge
         from weave.themes.lace_themes import (
             LaceThemeBridge, register_weave_lace_themes,
         )
-        AppThemeBridge()
         register_weave_lace_themes()
-        LaceThemeBridge()
+        theme_bridges = (AppThemeBridge(), LaceThemeBridge())
     except ImportError:
-        pass
+        theme_bridges = None
 
     # ── Scene + View ─────────────────────────────────────────────────
     scene = Canvas()

@@ -49,18 +49,23 @@ Usage
     from weave.themes.theme_bridge import AppThemeBridge
     from weave.themes.lace_themes import LaceThemeBridge, register_weave_lace_themes
 
-    AppThemeBridge()
     register_weave_lace_themes()     # inject the four weave_* themes into Lace
-    LaceThemeBridge()                # docks follow Weave from here on
+    theme_bridges = (AppThemeBridge(), LaceThemeBridge())   # anchors both
 
     apply_theme("midnight")          # canvas, nodes, AND dock chrome update
+
+Note the anchor: both bridges are PySide6 ``QObject`` s and
+``StyleManager`` holds subscribers weakly, so a bridge without a Python
+reference (or a QObject parent) is collected immediately — applying its
+construction-time theme and then silently stopping.  Hold the tuple (or
+parent the bridge to a long-lived QObject).
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject
 
 from lace.dock_custom_theme import DOCK_THEMES, THEME_GROUPS, THEME_SPECS
 from lace.dock_style_manager import apply_dock_theme
@@ -207,10 +212,20 @@ def register_weave_lace_themes() -> List[str]:
 class LaceThemeBridge(QObject):
     """Keeps Lace's dock chrome in step with Weave's active theme.
 
-    Subscribes to the same ``StyleManager`` categories as
-    :class:`~weave.themes.theme_bridge.AppThemeBridge` (NODE + CANVAS) and
-    applies the matching ``weave_*`` Lace theme on every change, so the
-    dock chrome is *set together* with the canvas and node palette.
+    Connects to ``StyleManager.theme_changed`` — the theme-level event
+    that fires on every :meth:`StyleManager.apply_theme`, including for
+    themes with no per-category overrides (``dark``) — and applies the
+    matching ``weave_*`` Lace theme, so the dock chrome is *set together*
+    with the canvas and node palette.
+
+    .. note:: Lifetime — the host must keep a reference to the bridge.
+       ``StyleManager`` stores subscribers in WeakSets, and a PySide6
+       ``QObject`` without a Python reference (or a QObject parent) is
+       collected immediately; an unanchored bridge applies its
+       construction-time theme and then silently stops syncing.  Anchor
+       it::
+
+           theme_bridges = (AppThemeBridge(), LaceThemeBridge())
 
     Parameters
     ----------
@@ -223,26 +238,19 @@ class LaceThemeBridge(QObject):
 
     def __init__(self, sync_on_start: bool = True, parent: Optional[QObject] = None):
         super().__init__(parent)
-        self._sync_scheduled = False
 
-        sm = StyleManager.instance()
-        sm.register(self, StyleCategory.NODE)
-        sm.register(self, StyleCategory.CANVAS)
+        # The theme-level signal carries the theme name directly and is
+        # emitted on every apply_theme — including ones that change no
+        # per-category values — so it is the one reliable sync source.
+        StyleManager.instance().theme_changed.connect(self._on_theme_changed)
 
         if sync_on_start:
             self.apply_current()
 
     # ── StyleManager callback ─────────────────────────────────────────────
 
-    def on_style_changed(self, category, changes: Dict[str, Any]) -> None:
-        """Debounced sync — NODE and CANVAS often change in one frame."""
-        if not self._sync_scheduled:
-            self._sync_scheduled = True
-            QTimer.singleShot(0, self._execute_sync)
-
-    def _execute_sync(self) -> None:
-        self._sync_scheduled = False
-        self.apply_current()
+    def _on_theme_changed(self, weave_theme_name: str) -> None:
+        self.apply_for_weave_theme(weave_theme_name)
 
     # ── Sync ──────────────────────────────────────────────────────────────
 

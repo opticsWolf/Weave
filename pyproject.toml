@@ -24,8 +24,10 @@ select = ["F", "E9", "W", "B"]
 "weave/node/port_registry.py" = ["F841"]
 # QApplication keep-alive assignments in test bootstrap.
 "tests/*" = ["F841"]
-# theme_bridge keep-alive in the example app.
-"weave_gui_dock_adapter_example3.py" = ["F841"]
+# Theme/dock bridge keep-alive in the example app: StyleManager holds its
+# subscribers in WeakSets, so the tuple of bridges must outlive the scope
+# for the live theme sync to work — that's the assignment's whole job.
+"weave_gui_example_app.py" = ["F841"]
 # CanvasInteractionState's empty methods are optional hooks by design,
 # not forgotten abstract methods.
 "weave/canvas/states/base.py" = ["B027"]
