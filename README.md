@@ -101,16 +101,18 @@ Plugins are ordinary Python packages under `weave/plugins/`. On import, discover
 | Plugin | Location | Notes |
 |---|---|---|
 | **numpy** | `weave/plugins/numpy/` | bundled in-repo |
-| **Silk** | `weave/plugins/silk/` | LLM agent suite; **git submodule** → [opticsWolf/Silk](https://github.com/opticsWolf/Silk), tracks `main` |
+| **Silk** | `weave/plugins/silk/` | LLM agent suite; **git submodule** → [opticsWolf/Silk](https://github.com/opticsWolf/Silk), tracks `dev` |
 
 Because Silk is a submodule, `weave/plugins/silk/` in a Weave checkout *is* the Silk repository checkout — develop there, push to Silk, then bump the pinned commit in Weave:
 
 ```bash
 cd weave/plugins/silk
-git checkout main          # first time only
+git checkout dev          # first time only
 git add -A && git commit -m "..." && git push
 cd ../.. && git add weave/plugins/silk && git commit -m "Bump Silk" && git push
 ```
+
+Silk's runtime test suite lives inside the submodule (`weave/plugins/silk/tests/` — run `python -m pytest tests -q` from there); the seam tests that drive a real `Canvas` or `weave.registry` stay in Weave's `tests/`.
 
 ## Headless execution
 
