@@ -47,6 +47,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install PySide6 numpy scipy pillow markupsafe jinja2
           pip install ruff pytest pytest-asyncio pytest-timeout
+          # silk's declared extras (G5): the runtime suite in
+          # weave/plugins/silk/tests skips without them; with them it runs
+          # in full against the pinned submodule.
+          pip install "mcp>=1.2" "macrame-db>=0.16" "mordant>=0.2"
 
       - name: Install Qt's runtime libraries
         # PySide6's wheels link against system libs the bare runner image
@@ -71,3 +75,9 @@ jobs:
 
       - name: pytest
         run: python -m pytest tests/ -q --timeout=300
+
+      - name: pytest — silk runtime suite (pinned submodule)
+        # The runtime half of silk's suite lives in the submodule itself
+        # (G4's split); tests/conftest.py binds the package `silk` to this
+        # checkout, so this tests the exact pin Weave ships.
+        run: python -m pytest weave/plugins/silk/tests -q --timeout=300
