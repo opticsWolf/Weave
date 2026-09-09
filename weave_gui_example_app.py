@@ -26,10 +26,16 @@ from lace import DockManager, DockWidget, DockWidgetArea, DockWidgetFeature
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
 
-    # Optional: skin the whole app to match the active Weave theme.
+    # Optional: skin the whole app to match the active Weave theme, and
+    # keep Lace's dock chrome set together with it.
     try:
         from weave.themes.theme_bridge import AppThemeBridge
+        from weave.themes.lace_themes import (
+            LaceThemeBridge, register_weave_lace_themes,
+        )
         AppThemeBridge()
+        register_weave_lace_themes()
+        LaceThemeBridge()
     except ImportError:
         pass
 
