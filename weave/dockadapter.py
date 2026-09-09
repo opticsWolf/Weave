@@ -459,13 +459,19 @@ class NodeDockAdapter(DockWidget):
     def show_dock(self) -> None:
         """Open the dock's area and tab and show it (dock-level show).
 
-        A closed dock is re-opened through its area, preserving its
-        binding; an open dock is made the current page of its area.
+        Lace 0.7 does not auto-show a widget when it is added to the
+        manager, so this is the explicit dock-level show: it re-opens a
+        closed area, makes the dock the current tab of its area, and
+        shows the frame.  A dock that has never been placed in a manager
+        is shown directly.
         """
-        if self._dock_area is not None:
-            self._dock_area.set_current_dock_widget(self)
-        else:
+        area = self.dock_area_widget()
+        if area is None:
             super().show()
+            return
+        if not area.isVisible():
+            area.toggle_view(True)
+        area.set_current_dock_widget(self)
 
     def hide_dock(self) -> None:
         """Hide the dock content without unlinking (non-destructive)."""

@@ -106,6 +106,7 @@ class PanelCommandsMixin(CommandsBase):
         else:
             # First one gets added normally
             manager.add_dock_widget(DockWidgetArea.left, dock)
+        dock.show_dock()  # Lace 0.7 does not auto-show on add
 
         # When the user closes via the tab/area close button, remove from
         # the list.
@@ -206,6 +207,7 @@ class PanelCommandsMixin(CommandsBase):
         else:
             # Add to the left area if it's the first static panel
             manager.add_dock_widget(DockWidgetArea.left, dock)
+        dock.show_dock()  # Lace 0.7 does not auto-show on add
 
         # Clean up when the node is deleted.
         dock.panel.linked_node_lost.connect(
