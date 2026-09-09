@@ -35,6 +35,20 @@ log = get_logger("UndoManager")
 
 _DEBUG = os.environ.get("WEAVE_UNDO_DEBUG", "0") == "1"
 
+if _DEBUG:
+    # Debug lines carry non-ASCII ("\u2192" arrows); on Windows a redirected
+    # stdout is encoded with the locale codec (cp1252), where a raw print()
+    # raises UnicodeEncodeError and — because _dbg runs inside the undo
+    # push path — would fail every node spawn.  Escaped output keeps the
+    # debug stream alive without ever breaking the program.
+    try:
+        import sys as _sys
+        _stream = _sys.stdout
+        if _stream is not None and _stream.encoding.lower().replace("-", "") != "utf8":
+            _stream.reconfigure(errors="backslashreplace")
+    except (AttributeError, ValueError, OSError):
+        pass  # non-reconfigurable stream — log.debug below still records it
+
 
 def default_registry_map() -> Dict[str, type]:
     """Return ``{class_name: cls}`` for node re-instantiation by undo
