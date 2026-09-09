@@ -1,24 +1,27 @@
 # -*- coding: utf-8 -*-
 """
-Weave: NodeDockAdapter usage example
-=====================================
+Weave: NodeDockAdapter usage example (Lace docking)
+====================================================
 
-Demonstrates a **fully-docked** layout (Pattern 2):
+Demonstrates a **fully-docked** layout on the `lace-dock` system:
 
-- A minimal zero-size placeholder serves as QMainWindow's required
-  central widget.
-- The **canvas** lives inside a ``QDockWidget`` — non-closable, but
-  floatable and movable.
-- A **logger pane** at the bottom displays live log output.
-  Non-closable, floatable, restricted to top / bottom dock areas.
-- Additional inspector / pinned docks can be arranged freely.
+- A ``lace.DockManager`` hosts the whole layout as the QMainWindow's
+  central widget and is exposed as ``win.dock_manager`` (the attribute
+  ``PanelCommands`` reads for dock placement).
+- The **canvas** lives inside a ``lace.DockWidget`` in the center area —
+  non-closable, but movable and floatable.
+- A **logger pane** in the bottom area displays live log output.
+- Additional inspector / pinned docks are created by the panel commands
+  (Canvas menu → Panels) and placed through the same manager.
 """
 
 import sys
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QMainWindow, QDockWidget
 import os
 os.environ["WEAVE_UNDO_DEBUG"] = "1"
+
+from PySide6.QtWidgets import QApplication, QMainWindow
+from lace import DockManager, DockWidget, DockWidgetArea, DockWidgetFeature
+
 
 def main():
     app = QApplication.instance() or QApplication(sys.argv)
@@ -26,9 +29,9 @@ def main():
     # Optional: skin the whole app to match the active Weave theme.
     try:
         from weave.themes.theme_bridge import AppThemeBridge
-        theme_bridge = AppThemeBridge()
+        AppThemeBridge()
     except ImportError:
-        theme_bridge = None
+        pass
 
     # ── Scene + View ─────────────────────────────────────────────────
     scene = Canvas()
@@ -38,54 +41,42 @@ def main():
     #minimap.set_config(width=220, height=160)
     minimap.show()
 
-    # ── Main window ──────────────────────────────────────────────────
+    # ── Main window + Lace dock manager ──────────────────────────────
     win = QMainWindow()
-    win.setWindowTitle("Weave — Dock Adapter Demo")
+    win.setWindowTitle("Weave — Lace Dock Demo")
 
-    win.setDockOptions(
-        QMainWindow.AllowNestedDocks |
-        QMainWindow.AllowTabbedDocks |
-        QMainWindow.AnimatedDocks
+    manager = DockManager(win)
+    win.setCentralWidget(manager._root)
+    # The host attribute PanelCommandsMixin reads for panel placement.
+    win.dock_manager = manager
+
+    # ── Canvas dock — main view (center) ─────────────────────────────
+    canvas_dock = DockWidget("Canvas", win)
+    canvas_dock.set_widget(view)
+    canvas_dock.set_features(
+        DockWidgetFeature.movable | DockWidgetFeature.floatable
     )
-
-    # Pattern 2: zero-size hidden placeholder as central widget.
-    #_placeholder = QWidget()
-    #_placeholder.setFixedSize(0, 0)
-
-    # ── Canvas dock — main view ──────────────────────────────────────
-    canvas_dock = QDockWidget("Canvas", win)
-    canvas_dock.setWidget(view)
-    canvas_dock.setFeatures(
-        QDockWidget.DockWidgetFeature.DockWidgetMovable
-        | QDockWidget.DockWidgetFeature.DockWidgetFloatable
-    )
-    canvas_dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
-    #win.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, canvas_dock)
-    win.setCentralWidget(canvas_dock)
+    manager.add_dock_widget(DockWidgetArea.center, canvas_dock)
 
     # ── Logger dock — bottom ─────────────────────────────────────────
-    log_dock = QDockWidget("Log", win)
-    log_dock.setMinimumHeight(0)
-    log_dock.setWidget(LogPane())
-    log_dock.setFeatures(
-        QDockWidget.DockWidgetFeature.DockWidgetMovable
-        | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+    log_dock = DockWidget("Log", win)
+    log_dock.set_widget(LogPane())
+    log_dock.set_features(
+        DockWidgetFeature.movable | DockWidgetFeature.floatable
     )
-    log_dock.setAllowedAreas(
-        Qt.DockWidgetArea.TopDockWidgetArea
-        | Qt.DockWidgetArea.BottomDockWidgetArea
-    )
-    win.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, log_dock)
+    manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
     win.resize(1400, 900)
 
-    # ── 1) Dynamic dock — follows canvas selection (right side) ──────
-    #inspector = NodeDockAdapter.create_dynamic(
-    #    "Inspector", scene, parent=win
-    #)
-    #win.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, inspector)
+    # ── 1) Dynamic dock — follows canvas selection ───────────────────
+    #     (normally created via the Canvas menu → Panels; shown here
+    #     un-commented for the demo)
+    #
+    # from weave.dockadapter import NodeDockAdapter
+    # inspector = NodeDockAdapter.create_dynamic("Inspector", scene, parent=win)
+    # manager.add_dock_widget(DockWidgetArea.right, inspector)
 
-    # ── 2) Static dock — pinned to a specific node (left side) ───────
+    # ── 2) Static dock — pinned to a specific node ───────────────────
     #
     #   from weave.example_nodes.simple_nodes import FloatNode
     #
@@ -96,7 +87,7 @@ def main():
     #   pinned_dock = NodeDockAdapter.create_static(
     #       "Pinned: Float", pinned_node, parent=win
     #   )
-    #   win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, pinned_dock)
+    #   manager.add_dock_widget(DockWidgetArea.left, pinned_dock)
 
     # ── Show ─────────────────────────────────────────────────────────
     view.centerOn(0, 0)
@@ -104,9 +95,9 @@ def main():
 
     from weave.logger import get_logger
     log = get_logger("DockDemo")
-    log.info("Dock Adapter Demo started (Pattern 2: fully-docked)")
-    log.info("Canvas dock: non-closable | floatable | all areas")
-    log.info("Logger dock: non-closable | floatable | top/bottom only")
+    log.info("Lace Dock Demo started")
+    log.info("Canvas dock: center area | non-closable | movable | floatable")
+    log.info("Logger dock: bottom area | non-closable | movable | floatable")
 
     sys.exit(app.exec())
 

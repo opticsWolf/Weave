@@ -17,7 +17,6 @@ import re
 from typing import Optional, List, Dict, Any
 
 from PySide6.QtWidgets import QGraphicsItem, QMainWindow
-from PySide6.QtCore import Qt
 
 from weave.canvas.commands.base import CommandsBase, log
 from weave.canvas.undo_commands import get_node_uid
@@ -46,6 +45,25 @@ class PanelCommandsMixin(CommandsBase):
         from weave.dockadapter import NodeDockAdapter
         return NodeDockAdapter
 
+    def _get_dock_manager(self):
+        """Return the Lace ``DockManager`` hosted on the main window.
+
+        The host application installs it as ``win.dock_manager`` (with
+        ``win.setCentralWidget(manager._root)``); see
+        ``weave_gui_example_app.py``.  Returns None when no Lace manager
+        is available — panel placement then degrades gracefully.
+        """
+        main_win = self._get_main_window()
+        if main_win is None:
+            return None
+        manager = getattr(main_win, "dock_manager", None)
+        if manager is None:
+            log.warning(
+                "No lace DockManager on the main window — dock placement "
+                "unavailable. Host the manager as 'win.dock_manager'."
+            )
+        return manager
+
     # ── Dynamic (Inspector) panels ───────────────────────────────────────
 
     def cmd_add_dynamic_panel(self) -> None:
@@ -61,20 +79,36 @@ class PanelCommandsMixin(CommandsBase):
             log.warning("Cannot add dynamic panel: no QMainWindow found.")
             return
 
+        DockAdapter = self._get_dock_adapter_class()
+        main_win = self._get_main_window()
+        if main_win is None:
+            log.warning("Cannot add dynamic panel: no QMainWindow found.")
+            return
+        manager = self._get_dock_manager()
+        if manager is None:
+            log.warning("Cannot add dynamic panel: no lace DockManager.")
+            return
+
         title = self._next_dock_title("Inspector")
         dock = DockAdapter.create_dynamic(
             title, self._canvas, parent=main_win,
         )
-        # Logic for splitting vs adding
+
+        from lace import DockWidgetArea
         if self._dynamic_docks:
-            # Split the most recently added dynamic dock horizontally
+            # Split beside the most recently added dynamic dock's area
+            # (Lace derives the split orientation from the area).
             target = self._dynamic_docks[-1]
-            main_win.splitDockWidget(target, dock, Qt.Orientation.Horizontal)
+            manager.add_dock_widget(
+                DockWidgetArea.left, dock,
+                target_area=target.dock_area_widget(),
+            )
         else:
             # First one gets added normally
-            main_win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+            manager.add_dock_widget(DockWidgetArea.left, dock)
 
-        # When the user closes via the title-bar X, remove from the list.
+        # When the user closes via the tab/area close button, remove from
+        # the list.
         dock.destroyed.connect(lambda: self._dynamic_docks_discard(dock))
         self._dynamic_docks.append(dock)
 
@@ -84,19 +118,22 @@ class PanelCommandsMixin(CommandsBase):
     def cmd_hide_all_dynamic_panels(self) -> None:
         """Hide all dynamic inspector panels (does not destroy them)."""
         for dock in self._dynamic_docks:
-            dock.hide()
+            dock.hide_dock()
 
     def cmd_show_all_dynamic_panels(self) -> None:
         """Show all existing dynamic inspector panels."""
         for dock in self._dynamic_docks:
-            dock.show()
+            dock.show_dock()
             dock.raise_()
 
     def cmd_remove_all_dynamic_panels(self) -> None:
         """Destroy all dynamic inspector panels."""
+        manager = self._get_dock_manager()
         for dock in list(self._dynamic_docks):
             try:
-                dock.close()
+                if manager is not None:
+                    manager.remove_dock_widget(dock)
+                dock.close_dock()
                 dock.deleteLater()
             except RuntimeError:
                 pass
@@ -146,18 +183,29 @@ class PanelCommandsMixin(CommandsBase):
             existing.raise_()
             return
 
+        manager = self._get_dock_manager()
+        if manager is None:
+            log.warning("Cannot mirror node: no lace DockManager.")
+            return
+
         # Determine a numbered title
         base_title = self._node_display_title(node)
         title = self._next_dock_title(base_title)
 
+        from lace import DockWidgetArea
+
         dock = DockAdapter.create_static(title, node, parent=main_win)
         if self._static_docks:
-            # Get the last static dock added
+            # Split relative to the last static dock added (Lace derives
+            # the orientation from the area).
             last_dock = list(self._static_docks.values())[-1]
-            main_win.splitDockWidget(last_dock, dock, Qt.Orientation.Vertical)
+            manager.add_dock_widget(
+                DockWidgetArea.left, dock,
+                target_area=last_dock.dock_area_widget(),
+            )
         else:
             # Add to the left area if it's the first static panel
-            main_win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+            manager.add_dock_widget(DockWidgetArea.left, dock)
 
         # Clean up when the node is deleted.
         dock.panel.linked_node_lost.connect(
@@ -191,7 +239,10 @@ class PanelCommandsMixin(CommandsBase):
         dock = self._static_docks.pop(node_id, None)
         if dock is not None and destroy:
             try:
-                dock.close()
+                manager = self._get_dock_manager()
+                if manager is not None:
+                    manager.remove_dock_widget(dock)
+                dock.close_dock()
                 dock.deleteLater()
             except RuntimeError:
                 pass
@@ -206,16 +257,16 @@ class PanelCommandsMixin(CommandsBase):
     def cmd_show_all_panels(self) -> None:
         """Show all panels (dynamic + static)."""
         for dock in self._dynamic_docks:
-            dock.show()
+            dock.show_dock()
         for dock in self._static_docks.values():
-            dock.show()
+            dock.show_dock()
 
     def cmd_hide_all_panels(self) -> None:
         """Hide all panels (dynamic + static)."""
         for dock in self._dynamic_docks:
-            dock.hide()
+            dock.hide_dock()
         for dock in self._static_docks.values():
-            dock.hide()
+            dock.hide_dock()
 
     def cmd_close_all_panels(self) -> None:
         """Close and destroy all panels (dynamic + static)."""

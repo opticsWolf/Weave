@@ -6,12 +6,12 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: LGPL-3.0-only
 
-NodeDockAdapter — Mirror node widgets into standard Qt dock panels
-===================================================================
+NodeDockAdapter — Mirror node widgets into Lace dock panels
+============================================================
 
 Provides a bridge between the node-graph world (where widgets live inside
-``WidgetCore`` → ``QGraphicsProxyWidget``) and a traditional Qt GUI (where
-widgets live in ``QDockWidget`` / ``QWidget`` hierarchies).
+``WidgetCore`` → ``QGraphicsProxyWidget``) and the `lace-dock` docking
+system (``lace.DockManager`` / ``lace.DockWidget``).
 
 The adapter **does not reparent** the original widgets.  Instead it creates
 lightweight *mirror* widgets that are bidirectionally synchronised with the
@@ -23,8 +23,9 @@ Architecture
 ::
 
     ┌─────────────────────────────────────┐
-    │          NodeDockAdapter             │
-    │  (QDockWidget)                      │
+    │        NodeDockAdapter              │
+    │  (lace.DockWidget, inside a         │
+    │   lace.DockManager area)            │
     │  ┌───────────────────────────────┐  │
     │  │         NodePanel              │  │
     │  │  ┌─────────────────────────┐  │  │
@@ -45,7 +46,7 @@ DYNAMIC
     the panel.  Closing the dock only hides it — reopen from the
     Window menu or ``dock.show()`` and it resumes following selection.
 
-    The dock title bar shows a generic label (e.g. "Inspector").
+    The area title bar shows a generic label (e.g. "Inspector").
     The *panel header* shows the node name.
 
 STATIC
@@ -54,12 +55,27 @@ STATIC
     automatically closes and cleans up.  Closing the dock manually
     also unlinks from the node.
 
-    The dock *title bar* shows the **node name** (updated if renamed).
+    The dock title shows the **node name** (updated if renamed).
     The panel header's title row is hidden to avoid redundancy.
 
     If the node class defines a ``dock_properties`` attribute
     (``DockProperties``), those hints are applied to the dock widget
-    (allowed areas, size constraints, feature flags).
+    (feature flags, size constraints; see the mapping notes in
+    ``_apply_dock_properties``).
+
+Placement
+---------
+Unlike the Qt ``QDockWidget`` adapter this class replaces, placement is
+owned by a ``lace.DockManager`` hosted on the main window::
+
+    manager = DockManager(win)
+    win.setCentralWidget(manager._root)
+    win.dock_manager = manager          # host attribute read by PanelCommands
+
+    manager.add_dock_widget(DockWidgetArea.right, dock)
+    # split beside an existing dock's area:
+    manager.add_dock_widget(DockWidgetArea.left, dock,
+                            target_area=other.dock_area_widget())
 
 Usage
 -----
@@ -67,11 +83,11 @@ Usage
 
     # Dynamic: inspector that follows selection
     inspector = NodeDockAdapter.create_dynamic("Inspector", scene, parent=win)
-    main_window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, inspector)
+    win.dock_manager.add_dock_widget(DockWidgetArea.right, inspector)
 
     # Static: pinned to a specific node
     pinned = NodeDockAdapter.create_static("Float Controls", my_node, parent=win)
-    main_window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, pinned)
+    win.dock_manager.add_dock_widget(DockWidgetArea.left, pinned)
 
     # Embed a panel anywhere (no dock)
     panel = NodePanel()
@@ -98,10 +114,11 @@ Or register globally so *all* panels can handle the type::
 
 Serialisation
 -------------
-``get_dock_state()`` / ``restore_dock_state()`` capture and restore the
-full geometry, position, floating/docked/minimised state, area, and
-visibility so that a workspace serialiser can save and replay the exact
-layout.
+``get_dock_state()`` / ``restore_dock_state()`` capture and restore a
+dock's own state (visibility, floating, features, sizes, bound node).
+Whole-layout persistence is owned by the dock manager:
+``NodeDockAdapter.save_layout(manager)`` returns Lace's layout JSON and
+``NodeDockAdapter.restore_layout(manager, json)`` replays it.
 """
 
 from __future__ import annotations
@@ -109,10 +126,12 @@ from __future__ import annotations
 from enum import Enum, auto
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal, Slot, QTimer, QByteArray
+from PySide6.QtCore import Qt, Signal, Slot, QTimer
 from PySide6.QtWidgets import (
-    QWidget, QDockWidget, QGraphicsScene, QMainWindow,
+    QWidget, QGraphicsScene,
 )
+
+from lace import DockWidget, DockWidgetArea, DockWidgetFeature
 
 if TYPE_CHECKING:
     from weave.node.core import Node
@@ -136,12 +155,12 @@ class DockMode(Enum):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# NodeDockAdapter — QDockWidget convenience wrapper
+# NodeDockAdapter — lace.DockWidget convenience wrapper
 # ══════════════════════════════════════════════════════════════════════════════
 
-class NodeDockAdapter(QDockWidget):
+class NodeDockAdapter(DockWidget):
     """
-    ``QDockWidget`` that wraps a ``NodePanel``.
+    ``lace.DockWidget`` that wraps a ``NodePanel``.
 
     Supports two operating modes, exposed through the convenience
     constructors ``create_dynamic()`` and ``create_static()``.
@@ -149,7 +168,7 @@ class NodeDockAdapter(QDockWidget):
     Parameters
     ----------
     title : str
-        Dock widget title shown in the title bar and Window menu.
+        Dock widget title shown in the dock area tab and View menu.
     parent : QWidget | None
         Parent widget (typically the ``QMainWindow``).
     """
@@ -158,8 +177,8 @@ class NodeDockAdapter(QDockWidget):
     node_bound   = Signal(object)
     node_unbound = Signal()
 
-    # Emitted when the dock is actually closing (title-bar X on static,
-    # or programmatic close).  Listeners should clean up references.
+    # Emitted when the dock is actually closing (tab/area close button on
+    # static, or programmatic close).  Listeners should clean up references.
     dock_closed  = Signal()
 
     def __init__(
@@ -170,7 +189,7 @@ class NodeDockAdapter(QDockWidget):
         super().__init__(title, parent)
 
         self._panel = NodePanel(self)
-        self.setWidget(self._panel)
+        self.set_widget(self._panel)
 
         self._mode: DockMode = DockMode.DYNAMIC
         self._selection_scene: Optional[QGraphicsScene] = None
@@ -188,6 +207,10 @@ class NodeDockAdapter(QDockWidget):
 
         # When the node is renamed in static mode, update the dock title.
         self._panel.dock_title_changed.connect(self._on_dock_title_changed)
+
+        # Lace closes through ``toggle_view`` → ``closed``; hook the same
+        # cleanup the QDockWidget adapter used to do in ``closeEvent``.
+        self.closed.connect(self._on_closed)
 
     # ──────────────────────────────────────────────────────────────────────
     # Factory constructors
@@ -207,7 +230,7 @@ class NodeDockAdapter(QDockWidget):
         Selecting a single node on the canvas populates the panel
         with that node's mirrors.  Clearing the selection empties
         the panel.  Closing the dock hides it; reopening it via the
-        Window menu or ``dock.show()`` resumes selection tracking.
+        View menu or ``dock.show()`` resumes selection tracking.
 
         Parameters
         ----------
@@ -238,13 +261,13 @@ class NodeDockAdapter(QDockWidget):
         If the node is deleted, the dock closes automatically.
         If the user closes the dock manually, the node is unlinked.
 
-        The dock's title bar is set to the *node name* (and kept in
+        The dock's title is set to the *node name* (and kept in
         sync if the user renames it).  The *title* parameter is used
         only as a fallback if the node has no readable name.
 
         If the node class defines ``dock_properties``
-        (``DockProperties``), those hints (allowed areas, size
-        constraints, feature flags) are applied to the dock widget.
+        (``DockProperties``), those hints (feature flags, size
+        constraints) are applied to the dock widget.
 
         Parameters
         ----------
@@ -304,15 +327,45 @@ class NodeDockAdapter(QDockWidget):
         self._panel.register_mirror_contract(widget_type, factory)
 
     # ──────────────────────────────────────────────────────────────────────
-    # DockProperties application (change #3)
+    # DockProperties application
     # ──────────────────────────────────────────────────────────────────────
 
     def _apply_dock_properties(self, props: DockProperties) -> None:
-        """Apply *props* hints to this QDockWidget."""
-        # 1. Apply standard QDockWidget features (closable, movable, etc.)
-        # Allowed areas
-        if props.allowed_areas is not None:
-            self.setAllowedAreas(props.allowed_areas)
+        """Apply *props* hints to this Lace dock widget.
+
+        Mapping notes — Lace models these differently from QDockWidget:
+
+        * Feature flags (closable / movable / floatable) map directly to
+          ``DockWidgetFeature``.
+        * Size constraints go on the inner panel, preferred size on the
+          dock frame.
+        * ``allowed_areas`` — Lace has no mask of permitted regions; the
+          nearest equivalent is ``locked_to_area``.  Only a *single*
+          allowed area can be honoured, and it is expressed in Lace's
+          lowercase area names.
+        * ``title_bar_visible`` — the title bar belongs to the dock
+          *area* in Lace, not to the widget; the hint is ignored.
+        * ``tabbed_dock`` / ``nested_dock`` — Qt ``QMainWindow`` options
+          without a Lace equivalent; Lace layouts are always nested
+          splitters and tabbed areas.  Ignored.
+        """
+        features = self.features()
+        if props.closable is not None:
+            if props.closable:
+                features |= DockWidgetFeature.closable
+            else:
+                features &= ~DockWidgetFeature.closable
+        if props.movable is not None:
+            if props.movable:
+                features |= DockWidgetFeature.movable
+            else:
+                features &= ~DockWidgetFeature.movable
+        if props.floatable is not None:
+            if props.floatable:
+                features |= DockWidgetFeature.floatable
+            else:
+                features &= ~DockWidgetFeature.floatable
+        self.set_features(features)
 
         # Size constraints on the inner panel widget
         panel = self._panel
@@ -331,57 +384,30 @@ class NodeDockAdapter(QDockWidget):
         if w or h:
             self.resize(max(w, self.width()), max(h, self.height()))
 
-        # Feature flags → QDockWidget.DockWidgetFeature flags
-        features = self.features()
-        if props.closable is not None:
-            if props.closable:
-                features |= QDockWidget.DockWidgetFeature.DockWidgetClosable
-            else:
-                features &= ~QDockWidget.DockWidgetFeature.DockWidgetClosable
-        if props.movable is not None:
-            if props.movable:
-                features |= QDockWidget.DockWidgetFeature.DockWidgetMovable
-            else:
-                features &= ~QDockWidget.DockWidgetFeature.DockWidgetMovable
-        if props.floatable is not None:
-            if props.floatable:
-                features |= QDockWidget.DockWidgetFeature.DockWidgetFloatable
-            else:
-                features &= ~QDockWidget.DockWidgetFeature.DockWidgetFloatable
-        self.setFeatures(features)
-
-        # Title bar visibility
-        if props.title_bar_visible is False:
-            self.setTitleBarWidget(QWidget())  # empty widget hides the bar
-
-        # 2. Apply QMainWindow dock options (tabbed and nested)
-        # We must get the top-level main window to set these flags
-        main_window = self.window()
-
-        if isinstance(main_window, QMainWindow):
-            options = main_window.dockOptions()
-
-            # Handle Tabbed Docks
-            if props.tabbed_dock is False:
-                options &= ~QMainWindow.AllowTabbedDocks
-            elif props.tabbed_dock is True:
-                options |= QMainWindow.AllowTabbedDocks
-
-            # Handle Nested Docks
-            if props.nested_dock is False:
-                options &= ~QMainWindow.AllowNestedDocks
-            elif props.nested_dock is True:
-                options |= QMainWindow.AllowNestedDocks
-
-            main_window.setDockOptions(options)
+        # Allowed areas → Lace's single-area lock (best effort).
+        allowed = props.allowed_areas
+        if allowed is not None and not (
+            allowed == Qt.DockWidgetArea.AllDockWidgetAreas
+            or int(allowed) == int(Qt.DockWidgetArea.AllDockWidgetAreas)
+        ):
+            area_name = _single_dock_area_name(allowed)
+            if area_name is not None:
+                self.locked_to_area = area_name
 
     # ──────────────────────────────────────────────────────────────────────
-    # Exposed QDockWidget properties (change #4)
+    # Exposed dock properties
     # ──────────────────────────────────────────────────────────────────────
 
     def set_allowed_areas(self, areas: Qt.DockWidgetAreas) -> None:
-        """Set the allowed dock areas for this dock widget."""
-        self.setAllowedAreas(areas)
+        """Best-effort equivalent of ``QDockWidget.setAllowedAreas``.
+
+        Only a single allowed area maps to Lace's ``locked_to_area``;
+        anything wider than one area is ignored (Lace permits docking
+        everywhere by default).
+        """
+        area_name = _single_dock_area_name(areas)
+        if area_name is not None:
+            self.locked_to_area = area_name
 
     def set_features(
         self,
@@ -395,38 +421,22 @@ class NodeDockAdapter(QDockWidget):
         Pass only the features you want to change; others stay as-is.
         """
         features = self.features()
-        flag = QDockWidget.DockWidgetFeature
         if closable is not None:
             if closable:
-                features |= flag.DockWidgetClosable
+                features |= DockWidgetFeature.closable
             else:
-                features &= ~flag.DockWidgetClosable
+                features &= ~DockWidgetFeature.closable
         if movable is not None:
             if movable:
-                features |= flag.DockWidgetMovable
+                features |= DockWidgetFeature.movable
             else:
-                features &= ~flag.DockWidgetMovable
+                features &= ~DockWidgetFeature.movable
         if floatable is not None:
             if floatable:
-                features |= flag.DockWidgetFloatable
+                features |= DockWidgetFeature.floatable
             else:
-                features &= ~flag.DockWidgetFloatable
-        self.setFeatures(features)
-
-    def set_floating(self, floating: bool) -> None:
-        """Programmatically float or dock the widget."""
-        self.setFloating(floating)
-
-    def set_title_bar_visible(self, visible: bool) -> None:
-        """Show or hide the dock's title bar.
-
-        Hiding the title bar also prevents moving, floating, and closing
-        by the user (the dock can still be closed programmatically).
-        """
-        if visible:
-            self.setTitleBarWidget(None)   # restore default title bar
-        else:
-            self.setTitleBarWidget(QWidget())
+                features &= ~DockWidgetFeature.floatable
+        super().set_features(features)
 
     def set_minimum_size(self, width: int, height: int) -> None:
         """Set the minimum size of the dock panel."""
@@ -437,216 +447,54 @@ class NodeDockAdapter(QDockWidget):
         self._panel.setMaximumSize(width, height)
 
     # ──────────────────────────────────────────────────────────────────────
-    # Serialisation (change #5)
+    # Visibility — Lace routes dock visibility through ``toggle_view``
     # ──────────────────────────────────────────────────────────────────────
+    # ``show()``/``hide()`` keep plain QWidget semantics on purpose: Lace's
+    # own internals call ``.show()`` on dock widgets (dock-area current-page
+    # activation), so an override that redirects to ``toggle_view`` would
+    # recurse (toggle_view → set_current_dock_widget → show → …).  The
+    # panel commands use ``show_dock()``/``hide_dock()`` for dock-level
+    # operations.
 
-    def get_dock_state(self) -> Dict[str, Any]:
-        """Capture the full dock geometry and state for serialisation.
+    def show_dock(self) -> None:
+        """Open the dock's area and tab and show it (dock-level show).
 
-        The returned dict is JSON-safe and contains everything needed
-        to recreate the dock in exactly the same position, size, and
-        mode when ``restore_dock_state()`` is called after the dock
-        has been re-created and added to a ``QMainWindow``.
-
-        The ``"main_window_state"`` key contains the
-        ``QMainWindow.saveState()`` bytes (hex-encoded) which stores
-        the complete docking layout including tabification and
-        split positions.  This should be saved *once per window*, not
-        per dock — it is included here for convenience when a single
-        dock is serialised in isolation.
-
-        Returns
-        -------
-        dict
-            JSON-safe state dict.
+        A closed dock is re-opened through its area, preserving its
+        binding; an open dock is made the current page of its area.
         """
-        state: Dict[str, Any] = {
-            "mode": self._mode.name,
-            "title": self.windowTitle(),
-            "visible": self.isVisible(),
-            "floating": self.isFloating(),
-            "area": self._current_area_name(),
-            "features": int(self.features()),
-            "allowed_areas": int(self.allowedAreas()),
-        }
-
-        # Geometry
-        geo = self.geometry()
-        state["geometry"] = {
-            "x": geo.x(),
-            "y": geo.y(),
-            "width": geo.width(),
-            "height": geo.height(),
-        }
-
-        # Size constraints
-        state["min_size"] = {
-            "width": self._panel.minimumWidth(),
-            "height": self._panel.minimumHeight(),
-        }
-        state["max_size"] = {
-            "width": self._panel.maximumWidth(),
-            "height": self._panel.maximumHeight(),
-        }
-
-        # Floating window position (only meaningful when floating)
-        if self.isFloating():
-            fgeo = self.frameGeometry()
-            state["floating_geometry"] = {
-                "x": fgeo.x(),
-                "y": fgeo.y(),
-                "width": fgeo.width(),
-                "height": fgeo.height(),
-            }
-
-        # Node UUID (so the deserialiser can rebind static docks)
-        node = self._panel.node
-        if node is not None and hasattr(node, "get_uuid_string"):
-            state["node_uuid"] = node.get_uuid_string()
+        if self._dock_area is not None:
+            self._dock_area.set_current_dock_widget(self)
         else:
-            state["node_uuid"] = None
+            super().show()
 
-        # Pin state (dynamic mode)
-        state["pinned"] = self._panel.is_pinned
+    def hide_dock(self) -> None:
+        """Hide the dock content without unlinking (non-destructive)."""
+        super().hide()
 
-        return state
+    def close_dock(self) -> None:
+        """Close the dock through Lace (tab hidden, ``closed`` emitted)."""
+        if not self.is_closed():
+            self.toggle_view(False)
 
-    def restore_dock_state(self, state: Dict[str, Any]) -> None:
-        """Restore dock geometry and state from a previously saved dict.
+    def close(self) -> None:  # noqa: A003 — QWidget's name on purpose
+        """Close the dock through Lace (see :meth:`close_dock`).
 
-        This method should be called **after** the dock has been added
-        to a ``QMainWindow`` (via ``addDockWidget``) so that Qt's
-        layout engine is available for area placement.
-
-        Parameters
-        ----------
-        state : dict
-            A dict previously returned by ``get_dock_state()``.
+        Plain ``QWidget.close()`` on a docked (non-top-level) frame would
+        only hide it without emitting Lace's ``closed`` signal, so the Qt
+        close path is re-routed through ``toggle_view`` — the same
+        channel the user's close button uses.
         """
-        # Features & allowed areas
-        features_int = state.get("features")
-        if features_int is not None:
-            self.setFeatures(QDockWidget.DockWidgetFeature(features_int))
+        self.close_dock()
 
-        areas_int = state.get("allowed_areas")
-        if areas_int is not None:
-            self.setAllowedAreas(Qt.DockWidgetArea(areas_int))
+    def _on_closed(self) -> None:
+        """Lace ``closed`` — the dock's tab is now closed.
 
-        # Size constraints
-        min_s = state.get("min_size", {})
-        if min_s.get("width") or min_s.get("height"):
-            self._panel.setMinimumSize(
-                min_s.get("width", 0), min_s.get("height", 0)
-            )
-        max_s = state.get("max_size", {})
-        if max_s.get("width") or max_s.get("height"):
-            self._panel.setMaximumSize(
-                max_s.get("width", 16777215), max_s.get("height", 16777215)
-            )
-
-        # Title
-        title = state.get("title")
-        if title:
-            self.setWindowTitle(title)
-
-        # Floating state & geometry
-        is_floating = state.get("floating", False)
-        self.setFloating(is_floating)
-
-        if is_floating:
-            fgeo = state.get("floating_geometry") or state.get("geometry")
-            if fgeo:
-                self.setGeometry(
-                    fgeo["x"], fgeo["y"],
-                    fgeo["width"], fgeo["height"],
-                )
-        else:
-            geo = state.get("geometry")
-            if geo:
-                self.resize(geo["width"], geo["height"])
-
-        # Visibility
-        vis = state.get("visible", True)
-        self.setVisible(vis)
-
-    def _current_area_name(self) -> str:
-        """Return the name of the dock area this widget currently occupies."""
-        main_win = self._find_main_window()
-        if main_win is not None:
-            area = main_win.dockWidgetArea(self)
-            return area.name if hasattr(area, "name") else str(int(area))
-        return "unknown"
-
-    def _find_main_window(self) -> Optional[QMainWindow]:
-        """Walk up the parent chain to find the hosting QMainWindow."""
-        parent = self.parentWidget()
-        while parent is not None:
-            if isinstance(parent, QMainWindow):
-                return parent
-            parent = parent.parentWidget()
-        return None
-
-    @staticmethod
-    def save_main_window_dock_layout(main_window: QMainWindow) -> str:
-        """Save the full dock layout of *main_window* as a hex string.
-
-        This captures *all* dock widgets' positions, sizes, tabification,
-        and split ratios in a single blob that can be restored with
-        ``restore_main_window_dock_layout()``.
-
-        Usage::
-
-            layout_hex = NodeDockAdapter.save_main_window_dock_layout(win)
-            # persist layout_hex to file / database
-
-        Returns
-        -------
-        str
-            Hex-encoded ``QByteArray`` of ``QMainWindow.saveState()``.
-        """
-        return main_window.saveState().toHex().data().decode("ascii")
-
-    @staticmethod
-    def restore_main_window_dock_layout(
-        main_window: QMainWindow, hex_state: str
-    ) -> bool:
-        """Restore a previously saved dock layout.
-
-        Parameters
-        ----------
-        main_window : QMainWindow
-            The window whose layout to restore.
-        hex_state : str
-            Hex-encoded state previously returned by
-            ``save_main_window_dock_layout()``.
-
-        Returns
-        -------
-        bool
-            True if the state was restored successfully.
-        """
-        ba = QByteArray.fromHex(hex_state.encode("ascii"))
-        return main_window.restoreState(ba)
-
-    # ──────────────────────────────────────────────────────────────────────
-    # Close event
-    # ──────────────────────────────────────────────────────────────────────
-
-    def closeEvent(self, event) -> None:
-        """
-        Handle the dock being closed by the user or programmatically.
-
-        Both modes unbind from the node / selection, emit ``dock_closed``
-        so external managers can remove their references, and schedule
-        the dock for deletion.
-
-        DYNAMIC
-            Mirrors are torn down, selection tracking is stopped, and
-            the dock is destroyed.  A new inspector can be created via
-            "Add Inspector".
-
-        STATIC
-            The static lock is released and the dock is destroyed.
+        Mirrors the QDockWidget adapter's ``closeEvent`` minus the
+        destruction: Lace keeps closed docks in the layout (re-openable
+        from the View menu), so deleting here would fight the manager.
+        The static lock is released and ``dock_closed`` lets external
+        managers drop their references; the dock itself is removed and
+        destroyed by whoever owns the registry (PanelCommands).
         """
         if self._mode == DockMode.STATIC:
             self._panel.unbind()
@@ -655,12 +503,103 @@ class NodeDockAdapter(QDockWidget):
 
         self._unbind_from_selection()
         self.dock_closed.emit()
-        self.deleteLater()
-
-        super().closeEvent(event)
 
     # ──────────────────────────────────────────────────────────────────────
-    # Visibility — re-sync on re-show for dynamic mode
+    # Serialisation
+    # ──────────────────────────────────────────────────────────────────────
+
+    def get_dock_state(self) -> Dict[str, Any]:
+        """Capture this dock's own state for serialisation (JSON-safe).
+
+        Contains everything needed to recreate the dock after it has
+        been re-created and re-registered with a ``DockManager``.
+        Whole-layout persistence (areas, splits, tabification) is a
+        dock-manager concern — see :meth:`save_layout`.
+        """
+        node = self._panel.node
+        return {
+            "mode": self._mode.name,
+            "title": self.windowTitle(),
+            "visible": not self.is_closed(),
+            "floating": self.is_in_floating_container(),
+            "features": int(self.features()),
+            "locked_to_area": self.locked_to_area,
+            "geometry": {
+                "width": self.width(),
+                "height": self.height(),
+            },
+            "min_size": {
+                "width": self._panel.minimumWidth(),
+                "height": self._panel.minimumHeight(),
+            },
+            "max_size": {
+                "width": self._panel.maximumWidth(),
+                "height": self._panel.maximumHeight(),
+            },
+            "node_uuid": (
+                node.get_uuid_string()
+                if node is not None and hasattr(node, "get_uuid_string")
+                else None
+            ),
+            "pinned": self._panel.is_pinned,
+        }
+
+    def restore_dock_state(self, state: Dict[str, Any]) -> None:
+        """Restore this dock's own state from a ``get_dock_state()`` dict.
+
+        Call after the dock has been registered with the dock manager,
+        so the visibility toggle has an area to act on.
+        """
+        features_int = state.get("features")
+        if features_int is not None:
+            self.set_features(DockWidgetFeature(features_int))
+
+        locked = state.get("locked_to_area")
+        if locked:
+            self.locked_to_area = locked
+
+        min_s = state.get("min_size", {})
+        if min_s.get("width") or min_s.get("height"):
+            self._panel.setMinimumSize(
+                min_s.get("width", 0), min_s.get("height", 0)
+            )
+        max_s = state.get("max_size", {})
+        if max_s.get("width") or max_s.get("height"):
+            self._panel.setMaximumSize(
+                max_s.get("width", 0), max_s.get("height", 0)
+            )
+
+        title = state.get("title")
+        if title:
+            self.setWindowTitle(title)
+
+        geo = state.get("geometry", {})
+        if geo.get("width") or geo.get("height"):
+            self.resize(geo.get("width", self.width()),
+                        geo.get("height", self.height()))
+
+        if state.get("visible", True):
+            self.show()
+        else:
+            self.hide()
+
+    @staticmethod
+    def save_layout(dock_manager: Any) -> str:
+        """Serialise the *whole* dock layout via Lace (JSON string).
+
+        Captures all dock widgets' areas, positions, splits,
+        tabification and floating windows in one blob; restore with
+        :meth:`restore_layout`.
+        """
+        return dock_manager.save_state()
+
+    @staticmethod
+    def restore_layout(dock_manager: Any, state_json: str) -> bool:
+        """Restore a layout previously saved with :meth:`save_layout`."""
+        return dock_manager.restore_state(state_json)
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Re-sync on re-show for dynamic mode
     # ──────────────────────────────────────────────────────────────────────
 
     def showEvent(self, event) -> None:
@@ -711,7 +650,7 @@ class NodeDockAdapter(QDockWidget):
         """
         if self._mode != DockMode.DYNAMIC:
             return
-        if not self.isVisible():
+        if self.is_closed() or not self.isVisible():
             return
         QTimer.singleShot(0, self._sync_to_current_selection)
 
@@ -785,12 +724,12 @@ class NodeDockAdapter(QDockWidget):
             QTimer.singleShot(0, self._sync_to_current_selection)
 
     # ──────────────────────────────────────────────────────────────────────
-    # Title sync — static dock title follows node name (change #1)
+    # Title sync — static dock title follows node name
     # ──────────────────────────────────────────────────────────────────────
 
     @Slot(str)
     def _on_dock_title_changed(self, new_title: str) -> None:
-        """The node was renamed — update the dock's title bar."""
+        """The node was renamed — update the dock's title."""
         self.setWindowTitle(new_title)
 
     # ──────────────────────────────────────────────────────────────────────
@@ -808,3 +747,22 @@ class NodeDockAdapter(QDockWidget):
         log.debug("Static dock: linked node deleted — closing dock.")
         self._unbind_from_selection()
         self.close()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _single_dock_area_name(areas: Qt.DockWidgetAreas) -> Optional[str]:
+    """Map a single Qt ``DockWidgetArea`` flag to Lace's area name.
+
+    Returns ``None`` for empty, multi-area, or unrecognised masks.
+    """
+    _map: Dict[int, str] = {
+        int(Qt.DockWidgetArea.LeftDockWidgetArea): DockWidgetArea.left.name,
+        int(Qt.DockWidgetArea.RightDockWidgetArea): DockWidgetArea.right.name,
+        int(Qt.DockWidgetArea.TopDockWidgetArea): DockWidgetArea.top.name,
+        int(Qt.DockWidgetArea.BottomDockWidgetArea): DockWidgetArea.bottom.name,
+    }
+    key = int(areas)
+    return _map.get(key)

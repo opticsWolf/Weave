@@ -25,10 +25,12 @@ Usage::
     pane = LogPane()                       # auto-registers with logger + style
     some_layout.addWidget(pane)            # embed anywhere
 
-    # — or wrap in a QDockWidget —
-    dock = QDockWidget("Log", parent=win)
-    dock.setWidget(LogPane())
-    win.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
+    # — or wrap in a lace.DockWidget —
+    from lace import DockWidget, DockWidgetArea
+
+    dock = DockWidget("Log", parent=win)
+    dock.set_widget(LogPane())
+    win.dock_manager.add_dock_widget(DockWidgetArea.bottom, dock)
 """
 
 from __future__ import annotations
