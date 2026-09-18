@@ -31,11 +31,11 @@ So this module is the sequence, once, as code:
 Everything here is optional for an embedding host that wants to wire the
 pieces itself; nothing here is required *by* the pieces.
 
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
 
     app = QApplication(sys.argv)
     window, canvas = build_your_ui()
-    session = install_weave(app, window, canvas, suites=["silk"])
+    session = wire_session(app, window, canvas, suites=["silk"])
 """
 
 from __future__ import annotations
@@ -48,12 +48,12 @@ from weave.logger import get_logger
 
 log = get_logger("Bootstrap")
 
-__all__ = ["WeaveSession", "install_weave"]
+__all__ = ["WeaveSession", "wire_session"]
 
 
 @dataclass
 class WeaveSession:
-    """What :func:`install_weave` wired, and what it found on the way in."""
+    """What :func:`wire_session` wired, and what it found on the way in."""
 
     persistence: Any = None
     #: The recovery decision, when there was something to recover.
@@ -76,7 +76,7 @@ class WeaveSession:
             self.persistence = None
 
 
-def install_weave(app, window, canvas, *,
+def wire_session(app, window, canvas, *,
                   suites: Sequence[str] = (),
                   directory: Optional[Path] = None,
                   recover: bool = True,

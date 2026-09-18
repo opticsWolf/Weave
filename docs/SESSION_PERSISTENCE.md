@@ -11,9 +11,9 @@ the three dialogs.
 ## The one call
 
 ```python
-from weave.bootstrap import install_weave
+from weave.bootstrap import wire_session
 
-session = install_weave(app, window, canvas, suites=["silk"])
+session = wire_session(app, window, canvas, suites=["silk"])
 ```
 
 That is the whole startup sequence, in the order the pieces require —
@@ -301,7 +301,7 @@ The child calls `report_ready()` once its window exists (not at import
 time, which would report success for a process about to fail while
 building its UI), and `recover_from_handoff(canvas)` to come back —
 same graph, same place in it, unsaved edits intact, marker still set, no
-prompt, because the user asked for the restart.  `install_weave` does
+prompt, because the user asked for the restart.  `wire_session` does
 both, in that order, and skips the suites the loop guard quarantined.
 
 **The loop guard is not optional.** The handoff counts relaunches;

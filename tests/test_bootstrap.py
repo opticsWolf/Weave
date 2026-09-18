@@ -62,7 +62,7 @@ def _handoff(canvas, tmp_path, **kwargs) -> ss.Snapshot:
 
 def test_a_relaunched_start_restores_without_asking(canvas, window, tmp_path,
                                                     monkeypatch):
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
 
     handoff = _handoff(canvas, tmp_path)
     monkeypatch.setenv(rl.HANDOFF_ENV, str(handoff.path))
@@ -72,7 +72,7 @@ def test_a_relaunched_start_restores_without_asking(canvas, window, tmp_path,
     monkeypatch.setattr("weave.canvas.recovery.RecoveryDialog",
                         lambda *a, **k: asked.append(1))
 
-    session = install_weave(None, window, canvas, directory=tmp_path)
+    session = wire_session(None, window, canvas, directory=tmp_path)
 
     assert session.relaunched is True
     assert session.recovered.restored is True
@@ -90,14 +90,14 @@ def test_the_replacement_reports_ready_only_once_it_is_up(canvas, window,
     Reporting at import time would tell the parent a process is up that
     may still die building its UI — and by then the parent is gone.
     """
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
 
     ready = tmp_path / "ready"
     monkeypatch.setenv(rl.READY_ENV, str(ready))
     monkeypatch.setenv(ss.SESSION_DIR_ENV, str(tmp_path))
     assert not ready.exists()
 
-    session = install_weave(None, window, canvas, directory=tmp_path)
+    session = wire_session(None, window, canvas, directory=tmp_path)
 
     assert ready.read_text(encoding="utf-8") == str(os.getpid())
     session.stop()
@@ -110,7 +110,7 @@ def test_a_quarantined_suite_is_not_loaded(canvas, window, tmp_path,
     A start that loads the suite that just took the process down does it
     again on the next start, and the application cannot boot.
     """
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
 
     handoff = _handoff(canvas, tmp_path, quarantine=["bad_suite"],
                        relaunch_count=rl.LOOP_LIMIT + 1)
@@ -123,7 +123,7 @@ def test_a_quarantined_suite_is_not_loaded(canvas, window, tmp_path,
     monkeypatch.setattr(type(provider), "cmd_load_suite",
                         lambda self, name: loaded.append(name), raising=False)
 
-    session = install_weave(None, window, canvas, directory=tmp_path,
+    session = wire_session(None, window, canvas, directory=tmp_path,
                             suites=["good_suite", "bad_suite"])
 
     assert session.quarantine == ["bad_suite"]
@@ -138,14 +138,14 @@ def test_autosave_starts_after_the_restore_not_before(canvas, window,
     An autosave installed first writes the *empty* canvas over the
     session it was about to restore.
     """
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
 
     handoff = _handoff(canvas, tmp_path)
     node_count = handoff.node_count
     monkeypatch.setenv(rl.HANDOFF_ENV, str(handoff.path))
     monkeypatch.setenv(ss.SESSION_DIR_ENV, str(tmp_path))
 
-    session = install_weave(None, window, canvas, directory=tmp_path)
+    session = wire_session(None, window, canvas, directory=tmp_path)
     written = session.persistence.autosave.snapshot()
 
     assert written.node_count == node_count
@@ -161,7 +161,7 @@ def test_a_queued_relaunch_request_reaches_the_confirmation(canvas, window,
     Without something listening, the queue is where requests go to be
     forgotten.
     """
-    from weave.bootstrap import install_weave
+    from weave.bootstrap import wire_session
     from weave.canvas.relaunch import clear_request, request_relaunch
     from weave.canvas.session import commands_for
 
@@ -172,7 +172,7 @@ def test_a_queued_relaunch_request_reaches_the_confirmation(canvas, window,
                         lambda self, reason="": asked.append(reason),
                         raising=False)
 
-    session = install_weave(None, window, canvas, directory=tmp_path)
+    session = wire_session(None, window, canvas, directory=tmp_path)
     request_relaunch("a core change")
     assert asked == ["a core change"]
 
