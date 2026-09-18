@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def _run_checks() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+    from lace import DockManager
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     app = QApplication.instance() or QApplication([])  # noqa: F841
@@ -39,7 +40,31 @@ def _run_checks() -> None:
 
     registry = DecisionRegistry()
     window = QMainWindow()
+    docks = DockManager(window)
+    window.setCentralWidget(docks.root_container())
+    window.dock_manager = docks
     dock = DecisionInboxDock.attach(window, registry=registry)
+
+    # ── the dock is in the host's docking system, not beside it ──
+    assert docks.find_dock_widget("SilkDecisionInbox") is dock, (
+        "Lace looks a dock up by objectName, and so does a restored "
+        "layout: a dock the manager cannot name is one the next start "
+        "cannot put back"
+    )
+    assert dock.dock_area_widget() is not None, "placed, not orphaned"
+    print("PASS the dock is placed in the host's dock manager")
+
+    # ── and a host with no manager is told, not humoured ──
+    try:
+        DecisionInboxDock.attach(QMainWindow(), registry=registry)
+    except RuntimeError as exc:
+        assert "dock manager" in str(exc)
+    else:
+        raise AssertionError(
+            "a Lace dock with nowhere to go is invisible, not placed; "
+            "attach must refuse rather than hand back a dock nobody sees"
+        )
+    print("PASS attaching without a dock manager refuses loudly")
 
     # ── an empty inbox says so ──
     assert dock._empty.text() == EMPTY_TEXT and dock._rows == []
@@ -121,7 +146,10 @@ def _run_checks() -> None:
     print("PASS a dead row is cleared, not clicked")
 
     # ── closing the dock strands nothing ──
-    dock.close()
+    # Lace closes through ``toggle_view`` -> ``closed`` and delivers no
+    # QCloseEvent, so this is the path the tab's close button takes.
+    dock.toggle_view(False)
+    assert dock._unsubscribe is None, "closing unsubscribed"
     agent_a._pending_decision = {"decision_id": "d1", "kind": "approval"}
     agent_a._answer_decision(False, SCOPE_ONCE)
     assert answered[-1][0] == "deny", (
