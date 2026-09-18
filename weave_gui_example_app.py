@@ -13,6 +13,9 @@ Demonstrates a **fully-docked** layout on the `lace-dock` system:
 - A **logger pane** in the bottom area displays live log output.
 - Additional inspector / pinned docks are created by the panel commands
   (Canvas menu → Panels) and placed through the same manager.
+- A full Weave session is wired in one call — autosave, the
+  unsaved-changes close guard, crash recovery, the dock-layout save on
+  close and restore at boot — via ``wire_session``.
 """
 
 import sys
@@ -75,6 +78,17 @@ def main():
     manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
     win.resize(1400, 900)
+
+    # ── Session: autosave, close guard, recovery, dock layout ────────
+    # One call wires the ordered startup sequence. The dock manager is
+    # handed in only now that its docks exist (Lace re-attaches the
+    # saved layout by objectName). No suites: this demo relies on the
+    # registry weave already assembled at import.
+    from weave.bootstrap import wire_session
+    session = wire_session(app, win, scene, dock_manager=manager)
+    # theme_bridges above needs the keep-alive (StyleManager holds it
+    # weakly); session's parts are parented to the window and exit via
+    # the shutdown handlers wire_session installed.
 
     # ── 1) Dynamic dock — follows canvas selection ───────────────────
     #     (normally created via the Canvas menu → Panels; shown here
