@@ -131,7 +131,7 @@
       "suite": "weave.plugins.silk.nodes.gguf_loader",
       "file": "weave/plugins/silk/nodes/gguf_loader.py",
       "state_api": 1,
-      "signature": "sha256:3c2e6fd41a23824c12c051f71173a8766d10c5c2e66f26459cd2ce6430bbccec"
+      "signature": "sha256:6b8ca9e1db4aa10a9599730d4c0c25cdaa33554482eeff561c1a24376586773b"
     },
     "GenericDisplayNode": {
       "suite": "weave.library.generic_display",
@@ -431,7 +431,7 @@
       "suite": "weave.plugins.silk.nodes.pool_monitor",
       "file": "weave/plugins/silk/nodes/pool_monitor.py",
       "state_api": 1,
-      "signature": "sha256:c851ff49440e2540614545b735e104694aa0e2bd4727bb5ecdbf11d393dd559c"
+      "signature": "sha256:08fe5add170870e05054983038175ebacae7eb5b79186f8c76b534edd52e2e17"
     },
     "PyQtPlotNode": {
       "suite": "weave.library.pyqt_theme_plot",
@@ -461,13 +461,13 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:cafb72d2f1b1db3bfd28564d7925f49e517f87e3f53fe778aff98a1fe4a2213b"
+      "signature": "sha256:a88cbec2522e972dac726f95e49c321e3ccd79bf867e2015b5f7adc264d70be3"
     },
     "SilkAgentSpecNode": {
       "suite": "weave.plugins.silk.nodes.agent_spec",
       "file": "weave/plugins/silk/nodes/agent_spec.py",
       "state_api": 1,
-      "signature": "sha256:39eef5e04689f21fc27a795635d4df1adf8254d6f146aecb483b7fc77c614e05"
+      "signature": "sha256:ef772386ebb30556368eb8e298604be37e26fa91c87498638b60fd712fd0b4b5"
     },
     "SilkHookMonitorNode": {
       "suite": "weave.plugins.silk.nodes.hook_monitor",
@@ -486,6 +486,12 @@
       "file": "weave/plugins/silk/nodes/mcp_server.py",
       "state_api": 1,
       "signature": "sha256:949f1cc118e2bd91b5725f7492c9b2608e981de636eb0543ac65f2dccde076cb"
+    },
+    "SilkModelEndpointNode": {
+      "suite": "weave.plugins.silk.nodes.model_endpoint",
+      "file": "weave/plugins/silk/nodes/model_endpoint.py",
+      "state_api": 1,
+      "signature": "sha256:7ce6382b01889e53936618ecabc08ec8044bf7ecd97278cde6ae157111216f72"
     },
     "SilkOrchestratorNode": {
       "suite": "weave.plugins.silk.nodes.orchestrator",
@@ -521,7 +527,7 @@
       "suite": "weave.plugins.silk.nodes.toolbox",
       "file": "weave/plugins/silk/nodes/toolbox.py",
       "state_api": 1,
-      "signature": "sha256:84072cfd6ff114fee50c13b3bc5ca9731dd15335eaacd549471dca30c0758492"
+      "signature": "sha256:4df7bdb4a402153a2a901d873ede826a897f5fca1f7f8095a40e2373939008d4"
     },
     "SilkToolSetNode": {
       "suite": "weave.plugins.silk.nodes.toolset",
