@@ -56,6 +56,8 @@ class WeaveSession:
     """What :func:`wire_session` wired, and what it found on the way in."""
 
     persistence: Any = None
+    #: The dock-layout persistence, when a dock manager was handed in.
+    dock_layout: Any = None
     #: The recovery decision, when there was something to recover.
     recovered: Any = None
     #: True when this process was started by another Weave's relaunch.
@@ -74,20 +76,28 @@ class WeaveSession:
         if self.persistence is not None:
             self.persistence.stop()
             self.persistence = None
+        if self.dock_layout is not None:
+            self.dock_layout.stop()
+            self.dock_layout = None
 
 
 def wire_session(app, window, canvas, *,
                   suites: Sequence[str] = (),
                   directory: Optional[Path] = None,
+                  dock_manager: Any = None,
                   recover: bool = True,
                   relaunch_on_request: bool = True,
                   parent=None) -> WeaveSession:
     """Wire a host's window and canvas into a Weave session.
 
     Call once, after the canvas has its command provider and before the
-    event loop starts.  Returns a :class:`WeaveSession` describing what
-    happened; a host that wants a different policy for any single step
-    can call the underlying functions itself instead.
+    event loop starts.  Pass ``dock_manager`` once the window's docks
+    all exist to also persist the dock layout (restored at install,
+    saved on close) — the dock chrome is the one part of a session the
+    canvas-side autosave does not cover.  Returns a
+    :class:`WeaveSession` describing what happened; a host that wants a
+    different policy for any single step can call the underlying
+    functions itself instead.
     """
     from weave.canvas.session import commands_for, install_session_persistence
     from weave.engine.shutdown import install_shutdown_handlers
@@ -120,6 +130,16 @@ def wire_session(app, window, canvas, *,
         # before it hands off; without the reference it would leave one
         # behind and the replacement would offer it back as a crash.
         provider._autosave = session.persistence.autosave
+
+    # 4b. The dock chrome: restore the last saved layout now (docks must
+    #     already exist — Lace re-attaches by objectName) and save it on
+    #     close.  Independent of the canvas-side steps above, but part
+    #     of the same "a restart looks like the session it replaced"
+    #     contract.
+    if dock_manager is not None:
+        from weave.dock_persistence import install_dock_layout_persistence
+        session.dock_layout = install_dock_layout_persistence(
+            window, dock_manager, parent=parent)
 
     session.loaded = _load_suites(suites, session.quarantine, provider)
     session.loaded += _load_pinned(suites, session.quarantine, provider)
@@ -255,4 +275,6 @@ def _describe(session: WeaveSession) -> str:
         parts.append("quarantined: " + ", ".join(session.quarantine))
     if session.loaded:
         parts.append(f"{len(session.loaded)} suite(s) loaded")
+    if session.dock_layout is not None:
+        parts.append("dock layout restored")
     return "; ".join(parts)

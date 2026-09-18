@@ -180,3 +180,66 @@ def test_a_queued_relaunch_request_reaches_the_confirmation(canvas, window,
     request_relaunch("ignored now")
     assert asked == ["a core change"], "stop() unwires the connection"
     clear_request()
+
+
+def test_a_dock_manager_passed_in_restores_the_saved_layout(
+        canvas, window, tmp_path, monkeypatch):
+    """The dock chrome is the part of a session the canvas autosave
+    never covered: with a dock manager handed in, wire_session restores
+    the stored layout at install (and stops it on teardown)."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMainWindow, QGraphicsScene
+
+    from weave.bootstrap import wire_session
+    from lace import DockManager, DockWidgetArea
+    from weave.dockadapter import NodeDockAdapter
+
+    # Route the default settings store into a temp file: tests must not
+    # touch the user's real Weave settings.
+    ini = tmp_path / "dock_layout.ini"
+    real_qsettings = QSettings
+    monkeypatch.setattr(
+        "weave.dock_persistence.QSettings",
+        lambda *a, **k: real_qsettings(
+            str(ini), real_qsettings.Format.IniFormat))
+
+    # First run: close one dock, save on close (the real hook).
+    win1 = QMainWindow()
+    mgr1 = DockManager(win1)
+    win1.setCentralWidget(mgr1._root)
+    d_open = NodeDockAdapter.create_dynamic("Inspector", QGraphicsScene())
+    d_shut = NodeDockAdapter.create_dynamic("Inspector (2)", QGraphicsScene())
+    mgr1.add_dock_widget(DockWidgetArea.left, d_open)
+    mgr1.add_dock_widget(DockWidgetArea.left, d_shut,
+                         target_area=d_open.dock_area_widget())
+    d_open.show_dock()
+    d_shut.show_dock()
+    d_shut.close_dock()
+    from weave.dock_persistence import DockLayoutPersistence
+    DockLayoutPersistence(win1, mgr1).save()
+
+    # Second run: fresh setup, docks all open, wire_session does the rest.
+    monkeypatch.setenv(ss.SESSION_DIR_ENV, str(tmp_path))
+    win2 = QMainWindow()
+    mgr2 = DockManager(win2)
+    win2.setCentralWidget(mgr2._root)
+    e_open = NodeDockAdapter.create_dynamic("Inspector", QGraphicsScene())
+    e_shut = NodeDockAdapter.create_dynamic("Inspector (2)", QGraphicsScene())
+    mgr2.add_dock_widget(DockWidgetArea.left, e_open)
+    mgr2.add_dock_widget(DockWidgetArea.left, e_shut,
+                         target_area=e_open.dock_area_widget())
+    e_open.show_dock()
+    e_shut.show_dock()
+
+    session = wire_session(None, win2, canvas, directory=tmp_path,
+                           dock_manager=mgr2)
+
+    assert session.dock_layout is not None
+    assert e_open.is_closed() is False
+    assert e_shut.is_closed() is True, \
+        "the dock the user closed last run must come back closed"
+
+    session.stop()
+    assert session.dock_layout is None, "stop() unwires the persistence"
+    win1.deleteLater()
+    win2.deleteLater()
