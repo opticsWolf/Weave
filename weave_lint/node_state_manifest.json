@@ -491,7 +491,7 @@
       "suite": "weave.plugins.silk.nodes.model_endpoint",
       "file": "weave/plugins/silk/nodes/model_endpoint.py",
       "state_api": 1,
-      "signature": "sha256:7ce6382b01889e53936618ecabc08ec8044bf7ecd97278cde6ae157111216f72"
+      "signature": "sha256:7f18d2e93fcb74fb503490a8b0fcf1b77a44bcbb97b2508dcee9410f0e727779"
     },
     "SilkOrchestratorNode": {
       "suite": "weave.plugins.silk.nodes.orchestrator",
