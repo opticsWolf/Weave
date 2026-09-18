@@ -243,6 +243,11 @@ class NodeDockAdapter(DockWidget):
         """
         dock = cls(title, parent)
         dock._mode = DockMode.DYNAMIC
+        # Stable identity for layout persistence: Lace keys saved layouts
+        # by objectName, which defaults to the constructor title — a
+        # problem for docks whose title drifts (numbered inspectors).
+        # Pin a deterministic name so save/restore round-trips hold.
+        dock.setObjectName(f"weave:inspector:{title}")
         dock._bind_to_selection(scene)
         return dock
 
@@ -280,6 +285,15 @@ class NodeDockAdapter(DockWidget):
         """
         dock = cls(title, parent)
         dock._mode = DockMode.STATIC
+        # Stable identity (see create_dynamic): a node mirror is keyed by
+        # the node's UUID, which survives save/load; the title only as a
+        # fallback when the node carries no readable UUID.
+        node_id = None
+        if hasattr(node, "get_uuid_string"):
+            node_id = node.get_uuid_string()
+        elif hasattr(node, "_node_uuid"):
+            node_id = str(node._node_uuid)
+        dock.setObjectName(f"weave:node_panel:{node_id if node_id else title}")
 
         # Apply node-level dock hints *before* binding so size
         # constraints are in effect when the panel is first laid out.
