@@ -419,6 +419,16 @@ def wv204(fm, r):
     # the relaxed/info severity already implies tolerance; widen the known set
     # whenever the rule is not running at ERROR severity.
     extra = set() if r.severity == Severity.ERROR else EXAMPLE_EXTRA_DATATYPES
+    # A type the project registers via PortRegistry.register() *is* a known
+    # registry identifier -- the registry is populated at import, and §4.2's
+    # list is only the builtin half of it. Without this, every plugin port
+    # type is permanently unknown to WV204 and no edit can ever satisfy it.
+    # Not severity-gated: a registration is a fact, not a tolerance. On a
+    # single-file lint the index only ever sees that one file, so a type
+    # registered elsewhere is still flagged -- honest, since nothing in the
+    # run says otherwise. WV206 is the rule that judges registration itself.
+    if fm.project is not None:
+        extra = extra | fm.project.custom_types
     for c in nodes(fm):
         for rp in c.registered:
             check(rp.datatype, rp.lineno, f"register_widget '{rp.name}'", extra)

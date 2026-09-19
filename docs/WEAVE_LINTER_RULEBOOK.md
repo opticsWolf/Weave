@@ -184,6 +184,7 @@ python -m weave_lint widget path/to/widget.py
 - **Fix:** Use lowercase from the datatype registry (§4.2 of guidelines)
 - **Why:** Unknown identifiers connect to anything or nothing; type-checking fails at connection time
 - **Note:** `EXAMPLE_EXTRA_DATATYPES` (`str`, `any`) are tolerated in non-error modes
+- **Note:** the known set also includes every type the project registers via `PortRegistry.register()` (the same index WV206 uses), so a plugin's own port types are known identifiers rather than permanent findings. Only available on a directory lint, where the registering module is part of the run
 
 #### WV205 — Duplicate graph port name
 - **Severity:** Error (strict/relaxed), Warning (loose)

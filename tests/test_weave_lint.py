@@ -363,3 +363,84 @@ if __name__ == "__main__":
         print(f"FAIL: {e}", file=sys.stderr)
         sys.exit(1)
     print("OK: weave_lint smoke tests passed")
+
+
+# ── WV204 / WV206: plugin-registered port types ───────────────────────────
+# A plugin registers its own datatypes at import. WV204 used to know only
+# §4.2's builtin list, so every plugin port read as "not a known registry
+# identifier" — a finding no edit could ever satisfy, while WV206 (which
+# does consult the project index) stayed correctly silent about the same
+# ports. These pin that the two rules now agree on what is registered.
+
+PORTS_MODULE = '''\
+from weave.node.port_registry import PortRegistry
+
+PortRegistry.register(
+    name="plugin_thing",
+    python_type=dict,
+    color_index=42,
+)
+'''
+
+NODE_USING_CUSTOM_TYPE = '''\
+from weave.node.base import ActiveNode
+
+
+class ThingNode(ActiveNode):
+    node_class = "Plugin"
+    node_subclass = "Things"
+    node_name = "Thing"
+    node_description = "Uses a plugin-registered port type."
+    node_tags = ["thing"]
+    node_icon = ""
+    vertical_size_policy = "fixed"
+
+    def __init__(self):
+        super().__init__("Thing")
+        self.add_input("thing_in", datatype="plugin_thing")
+        self.add_output("thing_out", datatype="plugin_thing")
+'''
+
+
+def _lint_dir(domain, sources: dict[str, str]) -> list:
+    """Lint several files as one project, so the ProjectIndex is built."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, src in sources.items():
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as fh:
+                fh.write(src)
+        diags, _, _ = run_linter(domain, [tmp], STRICT, None, set())
+        return diags
+
+
+def _datatype_diags(diags, code: str) -> list:
+    return [d for d in diags if d.code == code and "plugin_thing" in d.message]
+
+
+def test_wv204_accepts_a_port_type_the_project_registers():
+    diags = _lint_dir(NODE_DOMAIN, {
+        "plugin_ports.py": PORTS_MODULE,
+        "thing_node.py": NODE_USING_CUSTOM_TYPE,
+    })
+    assert not _datatype_diags(diags, "WV204"), (
+        "a datatype registered via PortRegistry.register() in the project is "
+        "a known registry identifier; WV204 must not flag it")
+    assert not _datatype_diags(diags, "WV206")
+
+
+def test_wv204_still_flags_a_datatype_nobody_registers():
+    typo = NODE_USING_CUSTOM_TYPE.replace("plugin_thing", "plugin_thngs")
+    diags = _lint_dir(NODE_DOMAIN, {
+        "plugin_ports.py": PORTS_MODULE,
+        "thing_node.py": typo,
+    })
+    flagged = [d for d in diags if "plugin_thngs" in d.message]
+    assert {d.code for d in flagged} >= {"WV204", "WV206"}, (
+        "an unregistered datatype must still be caught by both rules")
+
+
+def test_wv204_without_a_project_index_keeps_the_builtin_set():
+    # Single-file lint: the index sees only this file, so the registration
+    # in plugin_ports.py is invisible and the finding stands. Honest -- the
+    # run has no evidence the type exists.
+    diags = _lint(NODE_DOMAIN, NODE_USING_CUSTOM_TYPE, "thing_node.py")
+    assert _datatype_diags(diags, "WV204")
