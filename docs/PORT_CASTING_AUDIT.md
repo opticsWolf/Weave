@@ -287,7 +287,7 @@ either way.
 ## Recommended sequence
 
 1. **Set the class-B converters to `None`.** Pure table edit, no engine
-   change, no behaviour change — it just stops those ten rules from
+   change, no behaviour change — it just stops those eleven rules from
    claiming to be conversions. Reviewable on its own.
 2. **Unify the error contract across the three gather sites**, so a
    converter that raises puts the node in ERROR wherever it was called
@@ -300,8 +300,8 @@ either way.
    invalid colour) and the three unpicklable image casts.
 5. **Flip the flag on** once a graph can be diffed across it.
 
-Step 1 is worth doing whether or not the rest happens: today those ten
-rules are dormant, and the next person to call `cast_value()` — in a
+Step 1 is worth doing whether or not the rest happens: today those
+eleven rules are dormant, and the next person to call `cast_value()` — in a
 node, a preset loader, anywhere — gets the repr of a dict where they
 expected its content.
 
@@ -309,7 +309,12 @@ expected its content.
 throughout. It is idempotent on a list, so a port that starts being cast
 loses nothing by also being coerced.
 
-## Addendum — would type *checking* be worth switching on?
+**Port validation is not a step in this sequence.** It was measured
+alongside casting and is explicitly deferred — see the decision in the
+addendum below. The one item pulled out of it is `model_handle`'s
+`default_factory()`, a one-line fix that stands on its own.
+
+## Addendum — port validators are DEFERRED (decision)
 
 Casting makes a wrong-typed value right. The other half of the question
 is whether the engine should instead (or also) **refuse** a value that
@@ -320,7 +325,7 @@ The mechanism already exists and is unused: `PortType.validator` is
 declared on every port type and **is never called by the engine**. The
 only caller in the repository is one Silk test.
 
-Three measurements, to size it.
+Four measurements, to size it.
 
 ### 1. Most validators do not constrain anything
 
@@ -370,21 +375,19 @@ mismatches between a port's declared type and the value `compute()`
 returned for it (67 of the 82 returned a real value on the second run;
 the rest returned `None`).
 
-### What this changes about the recommendation
+### 4. Nothing calls them, so they cost nothing today
 
-It contradicts the earlier suggestion that checking would be worth more
-than casting. It is not, on this evidence:
+`PortType.validator` is registered on every port type and is **never
+invoked by the engine**. A search of the whole codebase finds no caller;
+the other matches for "validator" are unrelated (the subprocess suite
+validator, Silk's agent output validator, pydantic `field_validator`s).
 
-* **casting** fixes 2 of the 2 real type failures in the library;
-* **checking** would catch nothing beyond those two, because 26 of 40
-  types opt out of having an opinion.
+This matters for `FilePath` and `DirPath` in particular, whose
+validators are `not p.exists() or p.is_file()` / `is_dir()` — two
+**filesystem** calls. Because nothing calls them, they currently perform
+**zero** disk reads. The timings below are what switching them on would
+introduce, not a cost being paid now.
 
-Checking is still cheap — an afternoon, not a week — and still worth
-building, but as *scaffolding rather than a fix*: the value appears only
-as validators get written, and it gives a reason to write them. It
-belongs after casting in the sequence, not before, and it needs the same
-`None` skip and the same unified error contract across the three gather
-sites.
 
 ### Limits of this measurement
 
@@ -399,3 +402,74 @@ sites.
   it present. `DataFrame` has no validator of its own (it is one of the
   26 that accept anything) and no library node declares a `DataFrame`
   port, so its presence changes none of the counts in this addendum.
+
+
+## DECISION: validators are deferred
+
+**Do not implement port validation.** Neither write the missing ones nor
+wire up the existing ones. Revisit only against a concrete defect.
+
+### The reasons
+
+1. **Nothing is mistyped.** Across 59 node classes and 82 output ports,
+   run twice, there were zero mismatches between a port's declared type
+   and the value it emitted. Of the 24 output ports sitting on types
+   that really validate, 14 produced a live value and **all 14 passed
+   their own validator**.
+
+2. **The only two failures are casting's job.** Of 41 connectable pairs
+   in the library, two fail validation — `dirpath → dirpath_list` and
+   `string → filepath` — and casting fixes both. Validation would be a
+   second mechanism arriving at the same two wires.
+
+3. **Two thirds of the type system has no opinion.** 26 of 40 port types
+   accept literally anything. Switching checking on would leave most
+   ports unchecked regardless, so it does not deliver the property it
+   appears to.
+
+4. **It would add disk I/O where there is none.** `FilePath` and
+   `DirPath` validators stat the filesystem. Per port, per evaluation,
+   on the main thread: ~14 µs on a local SSD, milliseconds on a network
+   path. Today that cost is zero because nothing calls them.
+
+5. **Collection validators are O(n).** `dirpath_list` checks every
+   element: 30 µs at 1 000 entries, **2.9 ms at 100 000**. On a hot
+   re-evaluation path that is a real regression for large values.
+
+6. **Filesystem validators are not even stable.** `not p.exists() or
+   p.is_file()` depends on the state of the world at the instant it
+   runs. The same path can validate and then fail a moment later because
+   something else touched the file — a node that flickers into ERROR
+   without its graph changing.
+
+7. **Speculative validators are a liability.** Writing the 26 missing
+   ones with no failing case to calibrate against produces constraints
+   that will eventually reject something legitimate, with nothing to say
+   which side is wrong.
+
+8. **Casting is the change with a measured payoff.** It fixes two real
+   wires, including the `Folder → Silk ToolBox` crash. Validation, on
+   this evidence, fixes none.
+
+### What is NOT deferred
+
+**`model_handle`'s default is a genuine bug and should be fixed
+independently.** `default_factory()` returns `{}`, which fails
+`model_handle`'s own validator — an unwired port of that type is invalid
+by its type's own definition. One line, unrelated to whether validation
+is ever switched on.
+
+### What would reopen this
+
+* a real defect that a validator would have caught — a node shipping the
+  wrong shape on a port;
+* agent-authored or hot-loaded plugin suites becoming routine in real
+  graphs (§19, D76/D77). Those are nodes outside the test suite's reach,
+  which is the one situation where declared types are load-bearing and
+  nothing else checks them.
+
+If it is reopened, the design should be **once per graph load / suite
+reload, not once per evaluation**. "This node emits the wrong shape" is
+a property of the node, not of each run, so a single check when a node
+enters the graph gets the whole benefit and avoids reasons 4, 5 and 6
+entirely.
