@@ -292,20 +292,30 @@ def convert_for_port(value: Any,
 
 
 def coerce_path_list(value: Any) -> list:
-    """Whatever arrived on a ``dirpath_list``/``filepath_list`` port, as
-    a list of non-empty strings.
+    """Whatever arrived on a ``dirpath_list`` port, as a list of
+    non-empty strings.
 
-    The registry knows a ``dirpath`` -> ``dirpath_list`` cast, and that
-    is what lets a Folder node connect to a list-typed input. The cast
-    table is consulted when the *wire* is drawn, though, not when the
-    value travels: ``DataFlowNode._gather_inputs`` hands ``compute`` the
-    upstream value untouched, and ``PortType.cast_value`` has no callers.
-    So a single Folder node delivers a bare ``Path`` to a port typed as
-    a list, and iterating it raises ``TypeError``.
+    The ``dirpath`` -> ``dirpath_list`` cast handles the case this was
+    originally written for.  It used to be checked when the *wire* was
+    drawn and never applied to the value, so a single Folder node
+    delivered a bare ``Path`` to a list-typed port and iterating it tore
+    the path into characters; since casting moved to the gather site
+    that wire arrives already wrapped.
 
-    Every consumer of a path-list port needs the same three lines, so
-    they live here rather than in each node: accept one path, a sequence
-    of paths, or nothing, and return the list shape the port promised.
+    Three cases the cast still cannot reach keep this necessary:
+
+    * **a widget value.**  An unconnected port falls back to its own
+      widget, and that branch of ``_gather_inputs`` converts nothing --
+      there is no source type to convert from.
+    * **an identical pair.**  ``dirpath_list`` -> ``dirpath_list`` is
+      identity, so an upstream emitting ``[Path, Path]`` is handed over
+      untouched and still needs the elements turned into strings.
+    * **``WEAVE_PORT_CASTS=0``**, where nothing is converted at all.
+
+    So it stays what it always was -- accept one path, a sequence of
+    paths, or nothing, and return the list shape the port promised --
+    and it is idempotent, so a value the cast already wrapped loses
+    nothing by passing through again.
     """
     if value is None:
         return []

@@ -413,8 +413,9 @@ class DataFlowCore:
                     if isinstance(val, DisabledMarker):
                         val = None
                     else:
-                        # The cast table, applied to a value for the first
-                        # time. Off unless WEAVE_PORT_CASTS=1 -- see
+                        # The cast table, applied to the value rather
+                        # than only to the wire. On unless
+                        # WEAVE_PORT_CASTS=0 -- see
                         # docs/PORT_CASTING_AUDIT.md and
                         # port_registry.set_port_casts_enabled.
                         #

@@ -717,10 +717,10 @@ class FileSelectorNode(ThreadedNode):
 
         # Upstream dirpath_list wins over the local picker; the picker is
         # disabled in on_evaluate_finished while the list is connected.
-        # coerce_path_list because a plain Folder node is allowed here by
-        # the dirpath -> dirpath_list cast, but the cast is checked on
-        # the wire and never applied to the value: what arrives is a bare
-        # Path, which iterating would tear apart or refuse.
+        # coerce_path_list still earns its place: a wired Folder node now
+        # arrives wrapped by the dirpath -> dirpath_list cast, but a
+        # dirpath_list upstream is an identical pair and converts
+        # nothing, so [Path, Path] turns up as Path objects.
         upstream = coerce_path_list(inputs.get("root_paths"))
         if upstream:
             roots = upstream
