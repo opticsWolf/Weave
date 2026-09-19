@@ -1,17 +1,22 @@
 # -*- coding: utf-8 -*-
-"""The Silk ToolBox node's three selectors and where each one lives.
+"""The Silk ToolBox node: one selector, and what hangs off it.
 
-Sandbox roots come from the wire and nowhere else; the group checkboxes
-decide what is *attached*; the per-tool ticks decide what survives. The
-third is the subtle one — it has to tell a tool the user unticked from a
-tool the user has never been shown, or switching a group on would add
-its tools already-excluded.
+Sandbox roots come from the wire and nowhere else; the per-tool ticks
+decide everything else -- which groups are attached, whether the sandbox
+is writable, whether plugin authoring is on. There used to be a row of
+group checkboxes asking the same question a second time, and these tests
+pin the properties that replaced them:
+
+* the tree is pickable *before* a root is wired, from a static catalog;
+* an unticked tool stays in the tree, or unticking would be one-way;
+* a tool the tree has never offered is not treated as refused.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +29,13 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from weave.plugins.silk.functions.hook_catalog import (  # noqa: E402
     GATING_HOOKS,
     HOOK_CATALOG,
+)
+from weave.plugins.silk.functions.tool_groups import (  # noqa: E402
+    WRITING_GROUPS,
+    default_selection,
+    groups_for,
+    static_catalog,
+    tools_of,
 )
 from weave.plugins.silk.functions.toolset_build import (  # noqa: E402
     build_toolset,
@@ -43,11 +55,9 @@ def qapp() -> QApplication:
 def _inputs(node: SilkToolBoxNode, root, **over) -> dict:
     base = {
         "sandbox_roots": [str(root)],
-        "enable_read": True,
-        "enable_ripgrep": True,
         "max_read_kib": 512,
         "hooks_config": node._hook_select.get_value(),
-        "enabled_tools": [],
+        "enabled_tools": list(node._tool_tree.get_value() or ()),
     }
     base.update(over)
     return base
@@ -57,15 +67,19 @@ def _names(toolbox) -> set:
     return {entry["name"] for entry in tool_catalog(toolbox)}
 
 
+def _sources(toolbox) -> list:
+    return [source for source, _ in toolbox.build_recipe]
+
+
 def _build(node: SilkToolBoxNode, root, **over) -> tuple:
     """compute(), then the UI step compute() cannot do for itself."""
     out = node.compute(_inputs(node, root, **over))
-    catalog = tool_catalog(out["toolbox"]) if out["toolbox"] else []
-    node._adopt_new_tools(catalog)
-    return out, {entry["name"] for entry in catalog}
+    if out["toolbox"] is not None:
+        node._refresh_overview(node._available_catalog())
+    return out, _names(out["toolbox"]) if out["toolbox"] else set()
 
 
-# ── (a) the roots are wired, not typed ───────────────────────────────
+# -- (a) the roots are wired, not typed -------------------------------
 
 
 def test_the_node_has_no_root_picker(qapp):
@@ -75,11 +89,25 @@ def test_the_node_has_no_root_picker(qapp):
     assert "sandbox_root" not in set(node._widget_core.bindings())
 
 
-def test_without_a_wired_root_there_is_no_toolbox(qapp, tmp_path):
+def test_without_a_wired_root_there_is_no_toolbox(qapp):
     node = SilkToolBoxNode()
     assert node.compute({"sandbox_roots": []}) == {
         "toolbox": None, "root_paths": [],
     }
+
+
+def test_a_bare_path_is_accepted_as_a_single_root(qapp, tmp_path):
+    """The dirpath -> dirpath_list cast validates the wire, not the value.
+
+    A Folder node therefore delivers a ``Path`` to this list-typed port,
+    and iterating it used to raise ``TypeError`` the moment a folder was
+    picked.
+    """
+    node = SilkToolBoxNode()
+    out = node.compute(_inputs(node, tmp_path, sandbox_roots=Path(tmp_path)))
+
+    assert out["root_paths"] == [str(tmp_path)]
+    assert out["toolbox"] is not None
 
 
 def test_a_wired_root_is_the_root(qapp, tmp_path):
@@ -89,19 +117,51 @@ def test_a_wired_root_is_the_root(qapp, tmp_path):
     assert out["toolbox"].base_sandbox.root_dir == tmp_path
 
 
-# ── (c) per-tool selection ───────────────────────────────────────────
+# -- (c) the tree is the selector -------------------------------------
 
 
-def test_the_first_build_narrows_nothing(qapp, tmp_path):
-    """Nothing has been offered yet, so nothing can have been refused."""
+def test_the_tree_is_populated_before_anything_is_wired(qapp):
+    """A tree that fills in only after a root is wired cannot be set up
+    first -- and the root is usually wired *because* tools are wanted."""
     node = SilkToolBoxNode()
-    out, names = _build(node, tmp_path)
 
-    assert names, "the fixture must attach some tools"
-    assert "tool_selection" not in [s for s, _ in out["toolbox"].build_recipe]
-    assert set(node._tool_tree.get_value()) == names, (
-        "every tool the tree has just been shown starts ticked"
-    )
+    assert set(node._tool_tree.tool_names()) == {
+        e["name"] for e in static_catalog()
+    }
+    assert set(node._tool_tree.get_value()) == set(default_selection())
+
+
+def test_the_group_checkboxes_are_gone(qapp):
+    """They asked the same question as the ticks, and could disagree."""
+    node = SilkToolBoxNode()
+    bindings = set(node._widget_core.bindings())
+
+    assert not [a for a in dir(node) if a.startswith("chk_")]
+    assert not bindings & set(SilkToolBoxNode._RETIRED_GROUP_KEYS)
+
+
+def test_an_unticked_tool_stays_in_the_tree(qapp, tmp_path):
+    """Otherwise unticking is one-way: the box drops the tool, the
+    catalog stops mentioning it, and there is nothing left to tick."""
+    node = SilkToolBoxNode()
+    _out, names = _build(node, tmp_path)
+    victim = sorted(names)[0]
+
+    _out2, built = _build(node, tmp_path,
+                          enabled_tools=sorted(names - {victim}))
+
+    assert victim not in built
+    assert victim in node._tool_tree.tool_names()
+
+
+def test_a_group_with_nothing_ticked_keeps_its_row(qapp, tmp_path):
+    """The way back from 'I turned all of these off'."""
+    node = SilkToolBoxNode()
+    _build(node, tmp_path, enabled_tools=[])
+
+    assert set(node._tool_tree.tool_names()) >= {
+        e["name"] for e in static_catalog()
+    }
 
 
 def test_unticking_a_tool_drops_it_from_the_box(qapp, tmp_path):
@@ -109,30 +169,56 @@ def test_unticking_a_tool_drops_it_from_the_box(qapp, tmp_path):
     _out, names = _build(node, tmp_path)
     victim = sorted(names)[0]
 
-    out2, _ = _build(node, tmp_path,
-                     enabled_tools=sorted(names - {victim}))
+    out2, built = _build(node, tmp_path,
+                         enabled_tools=sorted(names - {victim}))
 
-    assert _names(out2["toolbox"]) == names - {victim}
-    assert "tool_selection" in [s for s, _ in out2["toolbox"].build_recipe]
+    assert built == names - {victim}
+    assert "tool_selection" in _sources(out2["toolbox"])
 
 
-def test_a_group_switched_on_later_arrives_ticked(qapp, tmp_path):
+def test_a_group_is_attached_because_a_tool_in_it_is_ticked(qapp, tmp_path):
+    """The whole rule, now that nothing else votes."""
+    node = SilkToolBoxNode()
+    wanted = sorted(tools_of("task_tracker"))[0]
+
+    out, built = _build(node, tmp_path,
+                        enabled_tools=list(default_selection()) + [wanted])
+
+    assert "task_tracker" in _sources(out["toolbox"])
+    assert wanted in built
+
+
+def test_write_access_follows_the_selection(qapp, tmp_path):
+    """Ticking write_file *is* the request for a writable sandbox; there
+    is no second switch that could say otherwise."""
+    node = SilkToolBoxNode()
+    out_ro, _ = _build(node, tmp_path)
+    assert not out_ro["toolbox"].base_sandbox.write_enabled
+
+    writer = sorted(tools_of(sorted(WRITING_GROUPS)[0]))[0]
+    out_rw, _ = _build(node, tmp_path,
+                       enabled_tools=list(default_selection()) + [writer])
+
+    assert out_rw["toolbox"].base_sandbox.write_enabled
+
+
+def test_a_dynamic_tool_arrives_ticked(qapp, tmp_path):
     """The case that makes _seen_tools necessary.
 
-    Write tools have never been offered, so they must not be swept up by
-    a selection that could not have mentioned them — while the tool the
-    user did untick stays out.
+    Toolchain tools cannot be in the static catalog -- they exist only
+    while a toolchain is wired -- so they must not be swept up by a
+    selection that could not have mentioned them.
     """
     node = SilkToolBoxNode()
-    _out, names = _build(node, tmp_path)
-    victim = sorted(names)[0]
-    kept = sorted(names - {victim})
+    _build(node, tmp_path)
+    chain = ToolchainEnv(
+        id="python", executable=sys.executable, version="3.x", label="probe",
+    )
 
-    out2, _ = _build(node, tmp_path, enabled_tools=kept, enable_write=True)
-    after = _names(out2["toolbox"])
+    _out, built = _build(node, tmp_path, toolchains=[chain])
 
-    assert after - names, "enabling write tools must add tools"
-    assert victim not in after, "an untick must survive a group change"
+    assert "run_python" in built
+    assert "run_python" in node._tool_tree.get_value()
 
 
 def test_the_narrowing_replays_into_a_derived_toolset(qapp, tmp_path):
@@ -144,16 +230,75 @@ def test_the_narrowing_replays_into_a_derived_toolset(qapp, tmp_path):
     node = SilkToolBoxNode()
     _out, names = _build(node, tmp_path)
     victim = sorted(names)[0]
-    kept = sorted(names - {victim})
 
-    out2, _ = _build(node, tmp_path, enabled_tools=kept)
+    out2, _ = _build(node, tmp_path, enabled_tools=sorted(names - {victim}))
     # Ask the derived set for *everything*, including the dropped tool.
     derived = build_toolset(out2["toolbox"], selected_names=sorted(names))
 
     assert victim not in derived.tools
 
 
-# ── (d) hooks ────────────────────────────────────────────────────────
+# -- (e) graph authoring lives in the tree, its grant behind the gear --
+
+
+def test_graph_authoring_is_in_the_tool_overview(qapp):
+    node = SilkToolBoxNode()
+    assert set(node._tool_tree.tool_names()) >= tools_of("graph_authoring")
+
+
+def test_the_graph_category_offers_its_settings(qapp):
+    """The whitelist is a grant, not a preference -- it belongs beside
+    the tools it governs, reachable from the row itself."""
+    node = SilkToolBoxNode()
+    assert "graph" in node._tool_tree._configurable
+
+    node._open_group_config("graph")
+    dialog = node._config_dialogs["graph"]
+    try:
+        assert node._node_whitelist.parent() is not None
+        assert dialog.windowTitle()
+    finally:
+        dialog.close()
+
+
+def test_an_empty_whitelist_keeps_the_graph_pack_out(qapp, tmp_path):
+    """D71: the whitelist *is* the grant, so an empty one means the pack
+    has nothing to offer rather than eight tools that refuse."""
+    node = SilkToolBoxNode()
+    wanted = sorted(tools_of("graph_authoring"))[0]
+    selection = list(default_selection()) + [wanted]
+
+    out, _ = _build(node, tmp_path, enabled_tools=selection,
+                    placeable_nodes=[])
+    assert "graph_authoring" not in _sources(out["toolbox"])
+    assert node._graph_hint, "a half-finished setup has to say so"
+
+    out2, built = _build(node, tmp_path, enabled_tools=selection,
+                         placeable_nodes=["Number"])
+    assert "graph_authoring" in _sources(out2["toolbox"])
+    assert wanted in built
+    assert not node._graph_hint
+
+
+# -- (f) plugin authoring is a tool group like any other --------------
+
+
+def test_plugin_authoring_is_in_the_tool_overview(qapp, tmp_path):
+    node = SilkToolBoxNode()
+    assert set(node._tool_tree.tool_names()) >= tools_of("suite_tools")
+
+    wanted = sorted(tools_of("suite_tools"))[0]
+    out, built = _build(node, tmp_path,
+                        enabled_tools=list(default_selection()) + [wanted])
+
+    assert "suite_tools" in _sources(out["toolbox"])
+    assert wanted in built
+    assert out["toolbox"].base_sandbox.write_enabled, (
+        "an agent that may load code it wrote needs somewhere to write it"
+    )
+
+
+# -- (d) hooks --------------------------------------------------------
 
 
 def test_hooks_start_on_except_the_ones_that_gate(qapp):
@@ -176,7 +321,7 @@ def test_the_default_hooks_actually_attach(qapp, tmp_path):
     assert attached == set(node._hook_select.get_value()["names"])
 
 
-# ── (g) toolchain tools are ordinary tools ───────────────────────────
+# -- (g) toolchain tools are ordinary tools ---------------------------
 
 
 def test_toolchain_tools_appear_in_the_tree(qapp, tmp_path):
@@ -186,25 +331,47 @@ def test_toolchain_tools_appear_in_the_tree(qapp, tmp_path):
     chain = ToolchainEnv(
         id="python", executable=sys.executable, version="3.x", label="probe",
     )
-    out, _ = _build(node, tmp_path, toolchains=[chain])
+    _out, built = _build(node, tmp_path, toolchains=[chain])
 
-    catalog = tool_catalog(out["toolbox"])
-    from_chain = [e for e in catalog if e["category"] == "code"]
-    assert from_chain, "the python toolchain pack must reach the catalog"
-    assert "run_python" in {e["name"] for e in from_chain}
+    assert "run_python" in built
+    assert "code" in node._tool_tree.categories()
 
 
-# ── state ────────────────────────────────────────────────────────────
+# -- state ------------------------------------------------------------
 
 
 def test_seen_tools_survive_a_save(qapp, tmp_path):
     """Without this, a reload makes every tool look new and un-unticks it."""
     node = SilkToolBoxNode()
-    _out, names = _build(node, tmp_path)
+    _build(node, tmp_path)
     state = node.get_state()
 
-    assert set(state["seen_tools"]) == names
+    assert set(state["seen_tools"]) >= {e["name"] for e in static_catalog()}
 
     fresh = SilkToolBoxNode()
     fresh.restore_state(state)
-    assert fresh._seen_tools == names
+    assert fresh._seen_tools == set(state["seen_tools"])
+
+
+def test_the_migration_drops_the_retired_group_switches(qapp):
+    """Their values are not translated into ticks: a group that was on
+    never meant every tool in it was wanted, and the tools that *were*
+    wanted are already in enabled_tools."""
+    state = {
+        "widget_data": {
+            "enable_read": True, "enable_self_modify": True,
+            "enabled_tools": ["read_file"],
+        },
+        "root_history": ["D:/old"],
+    }
+
+    migrated = SilkToolBoxNode.migrate_state(state, 2)
+
+    assert "root_history" not in migrated
+    assert migrated["widget_data"] == {"enabled_tools": ["read_file"]}
+
+
+def test_groups_for_is_what_decides(qapp):
+    """A direct read of the rule, so a change to it fails here first."""
+    assert groups_for([]) == []
+    assert groups_for(sorted(tools_of("ripgrep"))) == ["ripgrep"]

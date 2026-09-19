@@ -68,6 +68,34 @@ class PortType:
         return value
 
 
+def coerce_path_list(value: Any) -> list:
+    """Whatever arrived on a ``dirpath_list``/``filepath_list`` port, as
+    a list of non-empty strings.
+
+    The registry knows a ``dirpath`` -> ``dirpath_list`` cast, and that
+    is what lets a Folder node connect to a list-typed input. The cast
+    table is consulted when the *wire* is drawn, though, not when the
+    value travels: ``DataFlowNode._gather_inputs`` hands ``compute`` the
+    upstream value untouched, and ``PortType.cast_value`` has no callers.
+    So a single Folder node delivers a bare ``Path`` to a port typed as
+    a list, and iterating it raises ``TypeError``.
+
+    Every consumer of a path-list port needs the same three lines, so
+    they live here rather than in each node: accept one path, a sequence
+    of paths, or nothing, and return the list shape the port promised.
+    """
+    if value is None:
+        return []
+    if isinstance(value, (str, bytes, Path)):
+        text = value.decode() if isinstance(value, bytes) else str(value)
+        return [text.strip()] if text.strip() else []
+    try:
+        items = list(value)
+    except TypeError:
+        items = [value]          # anything else atomic
+    return [str(p).strip() for p in items if str(p).strip()]
+
+
 class PortRegistry:
     """
     Central Manager for PortTypes.

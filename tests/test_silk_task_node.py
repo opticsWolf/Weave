@@ -85,8 +85,13 @@ def _run_checks() -> None:
     # ── the ToolBox hands the reference to the task tools ──
     box_node = node("SilkToolBoxNode")
     pinned = PlanRef(root=str(tmp), db_path=str(tmp / "plan-alpha.db"))
+    # Ticking a task tool is what attaches the group -- the node has no
+    # group switches any more, the selection is the only one there is.
+    from weave.plugins.silk.functions.tool_groups import tools_of
+
     box = box_node.compute({
-        "sandbox_roots": [str(tmp)], "enable_planning": True,
+        "sandbox_roots": [str(tmp)],
+        "enabled_tools": sorted(tools_of("task_tracker")),
         "plan": pinned,
     })["toolbox"]
     assert box._task_store.load().goal.text == "alpha goal", (
@@ -104,7 +109,8 @@ def _run_checks() -> None:
     )
 
     unwired = box_node.compute({
-        "sandbox_roots": [str(tmp)], "enable_planning": True,
+        "sandbox_roots": [str(tmp)],
+        "enabled_tools": sorted(tools_of("task_tracker")),
     })["toolbox"]
     assert unwired._task_store.load().goal.text == "beta goal", (
         "unwired, discovery-by-newest is still the behaviour"

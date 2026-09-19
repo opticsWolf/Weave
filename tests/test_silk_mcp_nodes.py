@@ -130,7 +130,7 @@ def _run_checks() -> None:
     box_node = node("SilkToolBoxNode")
     built = box_node.compute({
         "sandbox_roots": [os.path.dirname(os.path.abspath(__file__))],
-        "enable_read": True, "mcp": selected,
+        "mcp": selected,
     })
     box = built["toolbox"]
     assert "docs_search" in box.tools

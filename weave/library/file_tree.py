@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 # Weave Framework Imports
+from weave.node.port_registry import coerce_path_list
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
 from weave.node.port_registry import PortRegistry
@@ -716,10 +717,11 @@ class FileSelectorNode(ThreadedNode):
 
         # Upstream dirpath_list wins over the local picker; the picker is
         # disabled in on_evaluate_finished while the list is connected.
-        upstream = [
-            str(p).strip() for p in (inputs.get("root_paths") or [])
-            if str(p).strip()
-        ]
+        # coerce_path_list because a plain Folder node is allowed here by
+        # the dirpath -> dirpath_list cast, but the cast is checked on
+        # the wire and never applied to the value: what arrives is a bare
+        # Path, which iterating would tear apart or refuse.
+        upstream = coerce_path_list(inputs.get("root_paths"))
         if upstream:
             roots = upstream
         else:
