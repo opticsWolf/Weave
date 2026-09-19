@@ -86,7 +86,8 @@ def _run_checks() -> None:
     box_node = node("SilkToolBoxNode")
     pinned = PlanRef(root=str(tmp), db_path=str(tmp / "plan-alpha.db"))
     box = box_node.compute({
-        "sandbox_root": str(tmp), "enable_planning": True, "plan": pinned,
+        "sandbox_roots": [str(tmp)], "enable_planning": True,
+        "plan": pinned,
     })["toolbox"]
     assert box._task_store.load().goal.text == "alpha goal", (
         "with a reference on the wire the tools must not re-discover"
@@ -103,7 +104,7 @@ def _run_checks() -> None:
     )
 
     unwired = box_node.compute({
-        "sandbox_root": str(tmp), "enable_planning": True,
+        "sandbox_roots": [str(tmp)], "enable_planning": True,
     })["toolbox"]
     assert unwired._task_store.load().goal.text == "beta goal", (
         "unwired, discovery-by-newest is still the behaviour"

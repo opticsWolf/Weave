@@ -129,7 +129,7 @@ def _run_checks() -> None:
     # ── the ToolBox attaches what is enabled, through its recipe ──
     box_node = node("SilkToolBoxNode")
     built = box_node.compute({
-        "sandbox_root": os.path.dirname(os.path.abspath(__file__)),
+        "sandbox_roots": [os.path.dirname(os.path.abspath(__file__))],
         "enable_read": True, "mcp": selected,
     })
     box = built["toolbox"]
