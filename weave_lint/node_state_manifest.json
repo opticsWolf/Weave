@@ -493,6 +493,12 @@
       "state_api": 1,
       "signature": "sha256:7f18d2e93fcb74fb503490a8b0fcf1b77a44bcbb97b2508dcee9410f0e727779"
     },
+    "SilkModelFallbackNode": {
+      "suite": "weave.plugins.silk.nodes.model_fallback",
+      "file": "weave/plugins/silk/nodes/model_fallback.py",
+      "state_api": 1,
+      "signature": "sha256:1a93b7a6e2865b0c87849d921a9248b7d97c0dba041247f6d6042206ca70e75c"
+    },
     "SilkOrchestratorNode": {
       "suite": "weave.plugins.silk.nodes.orchestrator",
       "file": "weave/plugins/silk/nodes/orchestrator.py",
