@@ -255,3 +255,92 @@ expected its content.
 `coerce_path_list()` (`weave/node/port_registry.py`) stays correct
 throughout. It is idempotent on a list, so a port that starts being cast
 loses nothing by also being coerced.
+
+## Addendum — would type *checking* be worth switching on?
+
+Casting makes a wrong-typed value right. The other half of the question
+is whether the engine should instead (or also) **refuse** a value that
+does not match the port's declared type, and say so at the port rather
+than letting it crash somewhere inside `compute()`.
+
+The mechanism already exists and is unused: `PortType.validator` is
+declared on every port type and **is never called by the engine**. The
+only caller in the repository is one Silk test.
+
+Three measurements, to size it.
+
+### 1. Most validators do not constrain anything
+
+| | count |
+|---|---|
+| port types registered | 39 |
+| accept literally anything (`lambda x: True`) | **25** |
+| carry a real validator | 14 |
+
+Of the 14 real ones, **10 are Silk types** (`agent_message`,
+`file_permissions`, `mcp_servers`, `model_handle`, `silk_plan`,
+`silk_role`, `silk_toolbox`, `silk_toolset`, `silk_workers`,
+`toolchains`). Core and library contribute four: `DirPath`, `FilePath`,
+`JSON`, `dirpath_list`.
+
+So switching checking on would, today, check almost nothing outside
+Silk. Not because it is hard — because the validators have not been
+written.
+
+### 2. Unconnected ports would light up — four types' worth
+
+Four validators reject `None`: `DirPath`, `FilePath`, `JSON` and
+`model_handle`. Since an unwired port delivers `None`, checking without
+a `None` skip would put every unconnected port of those types into ERROR
+at rest. This is the same guard the casting path needs, for the same
+reason, and confirms it is not casting-specific.
+
+One genuine inconsistency surfaced: **`model_handle`'s own
+`default_factory()` returns `{}`, which fails `model_handle`'s own
+validator.** An unwired `model_handle` port is invalid by its type's own
+definition. Worth fixing regardless of any of this.
+
+### 3. Almost nothing is actually mistyped today
+
+Of the 41 connectable output→input pairs in the shipped library, **two
+would fail validation as things stand** — and **casting fixes both**:
+
+| pair | raw value passes? | after cast? |
+|---|---|---|
+| `dirpath → dirpath_list` | no | yes |
+| `string → filepath` | no | yes |
+
+And nodes are honest about what they emit. Across 59 node classes and 82
+output ports, run twice — once with empty inputs, once with every input
+fed a valid sample of its own declared type — there were **zero**
+mismatches between a port's declared type and the value `compute()`
+returned for it (67 of the 82 returned a real value on the second run;
+the rest returned `None`).
+
+### What this changes about the recommendation
+
+It contradicts the earlier suggestion that checking would be worth more
+than casting. It is not, on this evidence:
+
+* **casting** fixes 2 of the 2 real type failures in the library;
+* **checking** would catch nothing beyond those two, because 25 of 39
+  types opt out of having an opinion.
+
+Checking is still cheap — an afternoon, not a week — and still worth
+building, but as *scaffolding rather than a fix*: the value appears only
+as validators get written, and it gives a reason to write them. It
+belongs after casting in the sequence, not before, and it needs the same
+`None` skip and the same unified error contract across the three gather
+sites.
+
+### Limits of this measurement
+
+* Values are canonical samples, not values from real graphs. A node that
+  misbehaves only on unusual real data would not show up here.
+* Calling `compute()` with synthetic inputs exercises one branch per
+  node, not all of them.
+* Nodes whose names suggest writing, saving or deleting were skipped
+  rather than executed (3 classes).
+* polars is not installed in the environment this ran in, so the
+  `DataFrame` port type and its 9 cast rules are unmeasured throughout
+  this document.
