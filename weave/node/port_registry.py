@@ -7,6 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 """
 import re
 import json
+import os
 from pathlib import Path
 from datetime import datetime
 from enum import Enum
@@ -66,6 +67,81 @@ class PortType:
         if converter:
             return converter(value)
         return value
+
+
+class PortCastError(TypeError):
+    """A registered converter raised while a value crossed a wire.
+
+    Wrapping rather than propagating is the whole point: the original
+    exception says ``invalid literal for int()`` and nothing about which
+    of a graph's several hundred wires produced it.  ``__cause__`` keeps
+    the original for anyone who wants it.
+    """
+
+
+#: Whether ``_gather_inputs`` converts values as they arrive.
+#:
+#: Off by default.  The cast table spent its whole life answering only
+#: *"may these two ports connect?"* -- no value was ever converted,
+#: because ``PortType.cast_value()`` had no callers -- so switching it on
+#: changes what ``compute()`` receives on every wire between two
+#: different types.  ``docs/PORT_CASTING_AUDIT.md`` is the audit of what
+#: that would do, rule by rule; this flag is what lets a graph be diffed
+#: across the change before it becomes the default.
+_CASTS_ENABLED: bool = os.environ.get("WEAVE_PORT_CASTS", "0") == "1"
+
+
+def port_casts_enabled() -> bool:
+    """Whether the engine converts values at the gather site."""
+    return _CASTS_ENABLED
+
+
+def set_port_casts_enabled(enabled: bool) -> bool:
+    """Turn gather-site casting on or off; returns the previous setting.
+
+    Process-wide and immediate: it is read per value, not captured, so a
+    graph can be evaluated both ways without a restart.
+    """
+    global _CASTS_ENABLED
+    previous, _CASTS_ENABLED = _CASTS_ENABLED, bool(enabled)
+    return previous
+
+
+def convert_for_port(value: Any,
+                     source_type: Optional[PortType],
+                     target_type: Optional[PortType]) -> Any:
+    """*value*, as **target_type** wants it, or unchanged.
+
+    The value is returned untouched when casting is off, when either type
+    is unknown, when the pair has no registered converter (identity, an
+    inheritance upcast, a Generic target and the eleven class-B rules all
+    resolve to ``None``), and -- deliberately -- when it is ``None``.
+
+    ``None`` is skipped because the gather site overloads it: it is what
+    an unconnected port delivers, what a disabled upstream propagates,
+    what a failed widget read leaves behind, and only sometimes a real
+    value.  ``_gather_inputs`` already reads it as absence one branch
+    later, so converting it here would fabricate a value for a port that
+    has none -- 26 of the 77 rules do exactly that when handed ``None``
+    (``'None'``, ``QColor()``, an empty DataFrame) and the other 51
+    raise, which would turn every unwired typed port into an ERROR.
+    """
+    if value is None or not _CASTS_ENABLED:
+        return value
+    if source_type is None or target_type is None:
+        return value
+
+    _, converter = PortRegistry.get_converter(source_type, target_type)
+    if converter is None:
+        return value
+
+    try:
+        return converter(value)
+    except Exception as exc:
+        raise PortCastError(
+            f"{source_type.name} -> {target_type.name}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def coerce_path_list(value: Any) -> list:

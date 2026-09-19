@@ -381,6 +381,11 @@ class DataFlowCore:
         """
         input_params: Dict[str, Any] = {}
 
+        # Deferred: this module is otherwise Qt-free and the registry
+        # imports PySide6.QtGui. sys.modules caches it after the first
+        # gather, so the cost is one dict lookup per evaluation.
+        from weave.node.port_registry import convert_for_port
+
         # Resolve WidgetCore once for both passes
         wc: Optional[WidgetCoreLike] = getattr(self, '_widget_core', None)
 
@@ -400,6 +405,24 @@ class DataFlowCore:
                     # Handle DisabledMarker if upstream is propagating disabled state
                     if isinstance(val, DisabledMarker):
                         val = None
+                    else:
+                        # The cast table, applied to a value for the first
+                        # time. Off unless WEAVE_PORT_CASTS=1 -- see
+                        # docs/PORT_CASTING_AUDIT.md and
+                        # port_registry.set_port_casts_enabled.
+                        #
+                        # After the DisabledMarker branch, not before: a
+                        # marker is a control signal, not data, and no
+                        # converter should ever see one. ``None`` is
+                        # skipped inside convert_for_port for the same
+                        # kind of reason -- it is absence, which the
+                        # widget-fallback branch below already reads it
+                        # as.
+                        val = convert_for_port(
+                            val,
+                            getattr(src_port, 'port_type', None),
+                            getattr(port, 'port_type', None),
+                        )
 
             # Fall back to WidgetCore for unconnected bidirectional ports
             if val is None and wc is not None:
