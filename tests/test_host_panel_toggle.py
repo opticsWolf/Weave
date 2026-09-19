@@ -183,24 +183,43 @@ def test_a_normal_close_keeps_the_dock_in_its_area(qapp):
     assert not log_dock.is_closed()
 
 
-def test_the_panels_menu_lists_the_log_toggle_first(qapp):
-    """The toggles head the Panels submenu, checked to match the dock."""
-    _win, _mgr, commands, log_dock = _build_host()
+def _panel_actions(commands) -> list:
+    """The Panels submenu's actions.
 
+    The parent QMenu is kept alive for the call: letting it fall out of
+    scope deletes the submenu with it, and every question asked of the
+    actions afterwards raises.
+    """
     menu = QMenu()
     commands._build_panels_submenu(menu)
-    panels = menu.actions()[0].menu()
-    first = panels.actions()[0]
+    actions = list(menu.actions()[0].menu().actions())
+    menu.deleteLater()
+    return actions
 
-    assert first.text() == "Log"
-    assert first.isCheckable() and first.isChecked()
+
+def test_show_log_is_the_last_entry_under_a_separator(qapp):
+    """The toggles close the Panels submenu, off on their own."""
+    _win, _mgr, commands, _log = _build_host()
+
+    actions = _panel_actions(commands)
+    last = actions[-1]
+
+    assert last.text() == "Show Log"
+    assert last.isCheckable()
+    assert actions[-2].isSeparator(), (
+        "the host toggles are their own group -- everything above them "
+        "acts on inspectors"
+    )
+
+
+def test_the_show_log_check_state_tracks_the_dock(qapp):
+    """An entry that reports the wrong state is worse than no entry."""
+    _win, _mgr, commands, log_dock = _build_host()
+
+    assert _panel_actions(commands)[-1].isChecked()
 
     commands.cmd_toggle_host_panel(log_dock, False)
-    menu2 = QMenu()
-    commands._build_panels_submenu(menu2)
-    assert not menu2.actions()[0].menu().actions()[0].isChecked(), (
-        "a closed dock must show as unchecked, or the toggle lies"
-    )
+    assert not _panel_actions(commands)[-1].isChecked()
 
 
 def test_plugins_sits_above_browse_nodes(qapp):
@@ -212,3 +231,42 @@ def test_plugins_sits_above_browse_nodes(qapp):
 
     assert "Plugins..." in labels and "Browse Nodes" in labels
     assert labels.index("Plugins...") < labels.index("Browse Nodes")
+
+
+def test_the_log_keeps_recording_while_its_dock_is_closed(qapp):
+    """Hiding the pane must not cost records.
+
+    ``LogPane`` unsubscribes from the logger in ``closeEvent``, and the
+    worry is that closing the dock delivers one.  It does not: Lace hides
+    the dock's area and tab, and a QCloseEvent is not propagated to
+    children, so the pane stays subscribed and the buffer stays whole.
+    """
+    import logging
+
+    from weave.logger import get_logger, set_log_level
+    from weave.logpane import LogPane
+
+    _win, mgr, commands, _log_dock = _build_host()
+    pane = LogPane()
+    dock = DockWidget("Records", None)
+    dock.set_widget(pane)
+    mgr.add_dock_widget(DockWidgetArea.bottom, dock)
+
+    set_log_level(logging.DEBUG)
+    try:
+        log = get_logger("HiddenLogProbe")
+        log.info("before")
+        commands.cmd_toggle_host_panel(dock, False)
+        assert dock.is_closed()
+        log.info("during")
+        commands.cmd_toggle_host_panel(dock, True)
+        log.info("after")
+    finally:
+        set_log_level(logging.INFO)
+
+    text = pane._text.toPlainText()
+    assert "before" in text and "after" in text
+    assert "during" in text, (
+        "a record emitted while the dock was closed must still be there "
+        "when it is re-opened"
+    )

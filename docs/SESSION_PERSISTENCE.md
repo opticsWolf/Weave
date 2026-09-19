@@ -334,8 +334,13 @@ offered to open it again. The pane was not removed; it was unreachable.
 
 **The rule this establishes: anything that can be closed must be
 listed somewhere that is still reachable when it is closed.** For docks
-that place is the canvas context menu → **Panels**, which now heads its
-list with one checkable toggle per host dock.
+that place is the canvas context menu → **Panels**, which now ends its
+list with one checkable **Show ‹dock›** per host dock, under its own
+separator. Last rather than first, because everything above acts on
+inspectors — which Weave creates and destroys on demand — while these
+act on the host's fixed furniture, which only appears and disappears.
+The label carries the verb so the entry reads as an instruction while
+unchecked, which is the state someone is in when they come looking.
 
 `PanelCommandsMixin.host_docks()` decides what appears. It takes the
 manager's `dock_widgets_map()` and drops two kinds:
@@ -368,7 +373,16 @@ manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 ```
 
 It is optional; the fallback is an area either way, never a floating
-window. `tests/test_host_panel_toggle.py` covers both, and drives the
+window.
+
+**Hiding costs nothing.** `LogPane` subscribes to the logger in its
+constructor and unsubscribes in `closeEvent`, so the question is whether
+closing the dock delivers one. It does not — Lace hides the dock's area
+and tab, and Qt does not propagate a close event to children — so the
+pane stays subscribed and records everything emitted while it is out of
+sight. Re-open it and the intervening records are there. The one limit
+is the pane's own ring buffer: `max_lines` defaults to 2 000, and a long
+enough hidden stretch will push the oldest lines out of it. `tests/test_host_panel_toggle.py` covers both, and drives the
 orphaned case from a layout blob copied out of a real stored layout —
 an ordinary close keeps the dock in its area, so that state cannot be
 produced by closing the dock and has to be reproduced verbatim.
