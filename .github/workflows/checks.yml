@@ -68,9 +68,15 @@ jobs:
           ruff check weave/ weave_lint/ tests/ --exclude weave/plugins/silk
 
       - name: Weave node linter
+        # --check-baseline fails the run on baseline entries that
+        # suppress nothing any more. A baseline is silent by design, so
+        # a rename or a rule fix can hollow it out and nobody finds out
+        # until someone next reads the file. Rerun locally with
+        # --prune-baseline to drop them, and commit the result.
         run: |
           python -m weave_lint node weave/ \
             --baseline weave_lint/baseline.json \
+            --check-baseline \
             --format github
 
       - name: pytest

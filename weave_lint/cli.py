@@ -31,6 +31,9 @@ from .engine import (
     _sev_color,
     apply_baseline,
     load_baseline,
+    prune_baseline,
+    split_baseline_key,
+    stale_baseline_entries,
     report_github,
     report_human,
     report_json,
@@ -254,6 +257,14 @@ def build_arg_parser(domain: Domain) -> argparse.ArgumentParser:
                    help="suppress diagnostics recorded in this baseline file")
     p.add_argument("--write-baseline", metavar="FILE",
                    help="write current diagnostics to a baseline file and exit 0")
+    p.add_argument("--check-baseline", action="store_true",
+                   help="also report --baseline entries this run proved "
+                        "obsolete (the file was linted, the rule is live, "
+                        "the finding is gone) and exit non-zero if any; "
+                        "add --prune-baseline to drop them in place")
+    p.add_argument("--prune-baseline", action="store_true",
+                   help="with --check-baseline: rewrite the baseline file "
+                        "without its obsolete entries and exit 0")
     p.add_argument("--write-state-manifest", metavar="FILE", nargs="?",
                    const="", default=None,
                    help="record the persisted-state shape of every node class "
@@ -392,12 +403,50 @@ def main(domain: Domain, argv: Optional[list[str]] = None) -> int:
         print(f"{C.GREEN}wrote baseline{C.RESET} {args.write_baseline} "
               f"({len(diags)} entr{'y' if len(diags) == 1 else 'ies'})")
         return 0
+    if args.check_baseline and not args.baseline:
+        print(f"{domain.cli_name}: --check-baseline needs --baseline FILE",
+              file=sys.stderr)
+        return 2
+
+    stale_found = False
     if args.baseline:
         base = load_baseline(args.baseline)
         if base is None:
             print(f"{C.YELLOW}{domain.cli_name}: could not read baseline "
                   f"{args.baseline} — ignoring{C.RESET}", file=sys.stderr)
         else:
+            # Judged against the *unsuppressed* diagnostics: an entry is
+            # obsolete when the finding it records no longer happens, which
+            # is only visible before the baseline is applied.
+            if args.check_baseline:
+                active = {
+                    code for code, meta in domain.rules.items()
+                    if (select is None or code in select)
+                    and code not in ignore
+                    and overrides.get(code, meta.severities[mode])
+                    != Severity.OFF
+                }
+                stale = stale_baseline_entries(base, diags, _models, active)
+                if stale and args.prune_baseline:
+                    n = prune_baseline(args.baseline, set(stale))
+                    print(f"{C.GREEN}pruned baseline{C.RESET} "
+                          f"{args.baseline} ({n} obsolete entr"
+                          f"{'y' if n == 1 else 'ies'} dropped)")
+                    return 0
+                if stale:
+                    stale_found = True
+                    print(f"\n{C.BOLD}=== obsolete baseline entries "
+                          f"({len(stale)}) ==={C.RESET}")
+                    for entry in stale:
+                        path, code, msg = split_baseline_key(entry)
+                        print(f"  {path}  {C.YELLOW}{code}{C.RESET}  {msg}")
+                    print(f"{C.DIM}(these suppress nothing — the rule is live "
+                          f"and the file was linted. Rerun with "
+                          f"--prune-baseline to drop them){C.RESET}")
+                elif not quiet:
+                    print(f"{C.GREEN}baseline: no obsolete entries{C.RESET}")
+                if args.prune_baseline:
+                    return 0
             before = len(diags)
             diags = apply_baseline(diags, base)
             if not quiet:
@@ -410,6 +459,6 @@ def main(domain: Domain, argv: Optional[list[str]] = None) -> int:
 
     # ── exit code ────────────────────────────────────────────────────────
     weave_errors = sum(1 for d in diags if d.severity == Severity.ERROR)
-    if weave_errors > 0 or (ruff_rc not in (0, None)):
+    if weave_errors > 0 or stale_found or (ruff_rc not in (0, None)):
         return 1
     return 0

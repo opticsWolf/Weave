@@ -736,6 +736,47 @@ No other rules have auto-fixers. Manual fixes require editing the source code di
 
 ---
 
+## Baselines
+
+A baseline records findings a team has agreed to carry, so a stricter mode can
+be adopted without drowning in legacy diagnostics. Entries match on
+`(path, code, message)` — never the line number, so unrelated edits that shift
+lines do not break them.
+
+```bash
+python -m weave_lint node weave/ --write-baseline weave_lint/baseline.json
+python -m weave_lint node weave/ --baseline weave_lint/baseline.json
+```
+
+### Entries go stale silently
+
+Matching on the exact message is what makes a baseline survive line shifts, and
+also what makes it rot. Anything that changes a message — a rename, a reworded
+diagnostic, a rule that stops firing — leaves an entry that matches nothing.
+Nothing complains, because a baseline's whole job is to be quiet. Two rounds of
+this happened in September 2026: the D86 `gguf_model` → `model_handle` rename
+orphaned four entries, and the WV204 fix (below) orphaned twenty-seven.
+
+`--check-baseline` reports them and exits non-zero:
+
+```bash
+python -m weave_lint node weave/ --baseline weave_lint/baseline.json --check-baseline
+python -m weave_lint node weave/ --baseline weave_lint/baseline.json --check-baseline --prune-baseline
+```
+
+An entry is only judged when the run could have reproduced it:
+
+| Entry | Verdict | Why |
+|---|---|---|
+| File linted, rule live, finding gone | **obsolete** | Nothing suppresses anything |
+| File not in this run (or excluded, or unparseable) | kept | The run says nothing about it |
+| Rule OFF in this mode, `--ignore`d, or outside `--select` | kept | It would miss every time; dropping it would flood the next strict run |
+
+`--prune-baseline` rewrites the file without the obsolete entries and exits 0.
+CI runs `--check-baseline`, so a baseline can no longer quietly hollow out.
+
+---
+
 ## Known Limitations
 
 ### WV602 — Indirect Signal Routing False Positives
@@ -752,6 +793,23 @@ A button-like widget that receives `policy=ACTION` explicitly at `register_widge
 ---
 
 ## Changelog
+
+### 2026-09-19 — WV204 knows project-registered types; baselines are audited
+
+**Fixed:**
+- WV204 folds `ProjectIndex.custom_types` into its known set, the way WV206
+  already did. A plugin's port types are registered at import via
+  `PortRegistry.register()`; without this they were permanently "not a known
+  registry identifier", a finding no edit could satisfy. 48 findings over
+  `weave/` → 0, all of them silk port types. Not severity-gated, unlike
+  `EXAMPLE_EXTRA_DATATYPES`: a registration is a fact, not a tolerance.
+
+**Added:**
+- `--check-baseline` / `--prune-baseline` (see **Baselines**). 27 of the 48
+  WV204 findings sat in `baseline.json` and became dead entries the moment the
+  rule was fixed — the second such round in two days. CI now fails on them.
+
+---
 
 ### 2026-07-18 — Full Rule Coverage Update
 

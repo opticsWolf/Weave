@@ -233,6 +233,11 @@ def report_github(domain: Domain, diags: list[Diagnostic],
 # baseline survives unrelated edits that shift lines.
 
 
+# The key separator: a byte that cannot occur in a path, a code or a
+# message, so the three fields split back apart unambiguously.
+_KEY_SEP = "\0"
+
+
 def _baseline_key(d: Diagnostic) -> str:
     r"""Identity of one finding, stable across platforms.
 
@@ -243,7 +248,13 @@ def _baseline_key(d: Diagnostic) -> str:
     baseline suppresses nothing.
     """
     path = str(d.path).replace("\\", "/")
-    return f"{path}\0{d.code}\0{d.message}"
+    return f"{path}{_KEY_SEP}{d.code}{_KEY_SEP}{d.message}"
+
+
+def split_baseline_key(entry: str) -> Optional[tuple[str, str, str]]:
+    """(path, code, message) of a baseline entry, or None if malformed."""
+    parts = entry.split(_KEY_SEP)
+    return (parts[0], parts[1], parts[2]) if len(parts) == 3 else None
 
 
 def write_baseline(diags: list[Diagnostic], path: str) -> None:
@@ -265,3 +276,52 @@ def load_baseline(path: str) -> Optional[set[str]]:
 def apply_baseline(diags: list[Diagnostic],
                    baseline: set[str]) -> list[Diagnostic]:
     return [d for d in diags if _baseline_key(d) not in baseline]
+
+
+def stale_baseline_entries(baseline: set[str],
+                           diags: list[Diagnostic],
+                           models: list,
+                           active_codes: set[str]) -> list[str]:
+    """Baseline entries this run proved obsolete.
+
+    A baseline is a record of findings a team agreed to carry. It keys on
+    the exact (path, code, message) triple, so anything that changes a
+    message -- a rename, a reworded diagnostic, a rule that stops firing --
+    silently turns entries into dead weight that suppresses nothing and
+    that nobody notices, because a baseline's whole job is to be quiet.
+
+    An entry is only judged when this run could have reproduced it:
+
+    * its file was actually parsed (a path outside the run, excluded, or
+      unparseable says nothing about whether the finding still exists), and
+    * its rule is live here (a code switched OFF by the mode, --ignore or
+      --select would miss every time; calling that stale would delete the
+      record and flood the next strict run).
+
+    What survives both filters and still matched no diagnostic is genuinely
+    gone. Returns the entries, sorted; the caller decides whether that is
+    worth failing over.
+    """
+    analyzed = {str(getattr(fm, "path", "")).replace("\\", "/")
+                for fm in models}
+    produced = {_baseline_key(d) for d in diags}
+    stale = []
+    for entry in baseline:
+        parts = split_baseline_key(entry)
+        if parts is None:
+            continue                       # not ours to judge
+        path, code, _msg = parts
+        if path not in analyzed or code not in active_codes:
+            continue
+        if entry not in produced:
+            stale.append(entry)
+    return sorted(stale)
+
+
+def prune_baseline(path: str, stale: set[str]) -> int:
+    """Drop *stale* entries from the baseline file. Returns how many went."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    before = list(data.get("entries", []))
+    data["entries"] = [e for e in before if e not in stale]
+    Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return len(before) - len(data["entries"])

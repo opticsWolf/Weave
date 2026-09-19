@@ -17,6 +17,7 @@ No Qt required — the linter is pure AST analysis.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -24,8 +25,13 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from weave_lint.common import MODE_BY_NAME  # noqa: E402
-from weave_lint.engine import run_linter  # noqa: E402
+from weave_lint.common import MODE_BY_NAME, Severity  # noqa: E402
+from weave_lint.engine import (  # noqa: E402
+    prune_baseline,
+    run_linter,
+    split_baseline_key,
+    stale_baseline_entries,
+)
 from weave_lint.node import DOMAIN as NODE_DOMAIN  # noqa: E402
 from weave_lint.widget import DOMAIN as WIDGET_DOMAIN  # noqa: E402
 
@@ -444,3 +450,119 @@ def test_wv204_without_a_project_index_keeps_the_builtin_set():
     # run has no evidence the type exists.
     diags = _lint(NODE_DOMAIN, NODE_USING_CUSTOM_TYPE, "thing_node.py")
     assert _datatype_diags(diags, "WV204")
+
+
+# ── --check-baseline: entries that stopped suppressing anything ───────────
+# A baseline keys on the exact (path, code, message) triple and is silent by
+# design, so a rename, a reworded diagnostic or a rule fix hollows it out
+# without anyone noticing. These pin what counts as obsolete — and, just as
+# importantly, what does not.
+
+def _baseline_file(tmp: str, entries: list[tuple[str, str, str]]) -> str:
+    path = os.path.join(tmp, "baseline.json")
+    sep = chr(0)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"version": 1,
+                   "entries": [sep.join(e) for e in entries]}, fh)
+    return path
+
+
+def _stale_for(source: str, entries, mode=STRICT, ignore=frozenset()):
+    """Lint *source* in a temp dir, then ask which baseline entries died."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "bad_node.py")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(source)
+        rel = src.replace("\\", "/")
+        concrete = [(rel if p == "@" else p, c, m) for p, c, m in entries]
+        base = set()
+        with open(_baseline_file(tmp, concrete), encoding="utf-8") as fh:
+            base = set(json.load(fh)["entries"])
+        diags, _, models = run_linter(
+            NODE_DOMAIN, [src], mode, None, set(ignore))
+        active = {
+            code for code, meta in NODE_DOMAIN.rules.items()
+            if code not in ignore and meta.severities[mode] != Severity.OFF
+        }
+        stale = stale_baseline_entries(base, diags, models, active)
+        return [split_baseline_key(e) for e in stale]
+
+
+def test_check_baseline_flags_an_entry_whose_finding_is_gone():
+    stale = _stale_for(BAD_NODE, [("@", "WV101", "a message nobody emits")])
+    assert [s[2] for s in stale] == ["a message nobody emits"]
+
+
+def test_check_baseline_leaves_a_live_entry_alone():
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "bad_node.py")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        diags, _, models = run_linter(NODE_DOMAIN, [src], STRICT, None, set())
+        real = [d for d in diags if d.code == "WV101"]
+        assert real, "fixture must still produce a WV101 to record"
+        base = {f"{str(d.path)}" + chr(0) + f"{d.code}" + chr(0) + d.message
+                for d in real}
+        active = {c for c, m in NODE_DOMAIN.rules.items()
+                  if m.severities[STRICT] != Severity.OFF}
+        assert stale_baseline_entries(base, diags, models, active) == []
+
+
+def test_check_baseline_ignores_a_file_the_run_never_linted():
+    # Linting a subdirectory must not condemn entries for everything else.
+    stale = _stale_for(BAD_NODE,
+                       [("some/other/module.py", "WV101", "elsewhere")])
+    assert stale == []
+
+
+def test_check_baseline_ignores_a_rule_that_is_switched_off():
+    # An --ignore'd (or mode-OFF) rule misses every time; calling its entries
+    # obsolete would delete the record and flood the next strict run.
+    stale = _stale_for(BAD_NODE, [("@", "WV101", "would be gone")],
+                       ignore={"WV101"})
+    assert stale == []
+
+
+def test_prune_baseline_drops_exactly_the_stale_entries():
+    sep = chr(0)
+    live = "weave/a.py" + sep + "WV101" + sep + "keep me"
+    dead = "weave/a.py" + sep + "WV101" + sep + "drop me"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "baseline.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "entries": [live, dead]}, fh)
+        assert prune_baseline(path, {dead}) == 1
+        with open(path, encoding="utf-8") as fh:
+            assert json.load(fh)["entries"] == [live]
+
+
+def test_check_baseline_without_a_baseline_is_a_usage_error():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "bad_node.py")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "node", src,
+             "--check-baseline", "--no-ruff"],
+            capture_output=True, text=True,
+            env=dict(os.environ, PYTHONPATH=root), cwd=root)
+        assert run.returncode == 2, run.stdout + run.stderr
+        assert "--check-baseline needs --baseline" in run.stderr
+
+
+def test_check_baseline_exits_non_zero_on_a_stale_entry():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "bad_node.py")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(BAD_NODE)
+        base = _baseline_file(
+            tmp, [(src.replace("\\", "/"), "WV101", "no longer emitted")])
+        run = subprocess.run(
+            [sys.executable, "-m", "weave_lint", "node", src,
+             "--baseline", base, "--check-baseline", "--no-ruff"],
+            capture_output=True, text=True,
+            env=dict(os.environ, PYTHONPATH=root), cwd=root)
+        assert run.returncode == 1, run.stdout + run.stderr
+        assert "obsolete baseline entries" in run.stdout
