@@ -1,0 +1,257 @@
+# Port casting audit — what the cast table would do if the engine applied it
+
+`PortType.cast_value()` has no callers. `DataFlowNode._gather_inputs`
+(`weave/engine/dataflow.py:388`) hands `compute()` the value it got from
+upstream, untouched, so every registered converter is consulted when a
+wire is *drawn* and never when a value *travels*. Switching casting on
+engine-wide is about twenty lines — both `src_port.port_type` and
+`port.port_type` are in scope at the gather site.
+
+The wiring is not the work. The cast table has only ever had to answer
+*"may these two ports connect?"*, and several entries were written as
+connectability claims with a converter attached as an afterthought. This
+document is the audit that has to come first: every rule, what it
+actually returns, and whether it is a conversion or a permission.
+
+**Method.** Each converter was applied to a canonical sample of its
+source type, then to `None`, and its result tested for picklability
+(multiprocess nodes pickle gathered inputs at dispatch —
+`weave/node/multiprocess.py:257`). Nothing here is inferred from
+reading; the table records what ran.
+
+**Scope.** 68 rules in the environment this was run in. The table is
+built at import time and depends on what is installed: **polars adds 9
+more** (`DataFrame` in both directions, plus `NdArray ↔ DataFrame`), and
+numpy and Pillow each gate a handful. A cast audit is therefore per
+environment, and the engine change has to behave when a rule is absent.
+
+
+## Classification
+
+| Class | Meaning | Count |
+|---|---|---|
+| **A — convert** | Apply the converter. It produces the value the target port promised. | 37 |
+| **B — connectability only** | The rule should permit the wire and pass the value through *raw*, or be removed. The converter is not a value transform. | 10 |
+| **C — convert, with a guard or a decision** | The transform is right but unsafe as written: it raises, costs I/O, loses information, or produces something that cannot cross a process boundary. | 21 |
+
+
+## The three patterns behind class B
+
+**`str()` of a structured value is a formatter, not a conversion.** Six
+of the ten B rules are `lambda x: str(x)` on a dict, list, set, tuple or
+ndarray. They produce a Python repr — `"{'x': 1}"`, `"['a', 'b']"`,
+`'[[1. 2.]\n [3. 4.]]'` — which no consumer parses back. `PortType`
+already carries a `formatter` field for exactly this, and these rules
+duplicate it into the data path. A node with a `string` input that is fed
+a list wants the list's *content* decided deliberately (join? JSON?), not
+its repr.
+
+**Two rules expand where the rest wrap.** `String → List` is
+`list(s)` — characters. `DirPath → List` is `list(p.iterdir())` — the
+folder's contents. Both collide with the meaning `dirpath_list` already
+encodes, where a single value becomes a one-element list.
+`String → List` is live in the shipped library today
+(`AdvancedTextLoaderNode.text → FileKeywordSearchNode.files`): that wire
+works now and would start delivering `['C', ':', '/', 'd', …]`.
+
+**One rule silently drops half its input.** `Dict → Set` is
+`set(d.keys())`.
+
+
+## Engine-level findings, independent of any individual rule
+
+**`None` is the common case and nothing handles it.** Every converter
+would be handed `None` whenever upstream is unconnected, disabled, or
+mid-cycle (`_gather_inputs` already flattens `DisabledMarker` to `None`).
+**45 of 68 raise**; the remaining 23 fabricate a value — `'None'`,
+`array(None, dtype=object)`, `QColor()`, `'null'`, `'NoneType: None'`.
+The second group is the worse one. Any implementation must pass `None`
+through before it reaches a converter.
+
+**A raising converter behaves three different ways.** The gather site is
+called from three places with three different error contracts:
+
+| call site | context | effect of a raising converter |
+|---|---|---|
+| `weave/engine/dataflow.py:287` | inside the eval `try` | node → ERROR. Correct. |
+| `weave/node/threaded.py:282` | **outside any `try`** | propagates out of `_start_worker_evaluation` with `_is_computing = True` and the eval fence held — the node strands rather than errors |
+| `weave/node/multiprocess.py:221` | own `try`, logs and returns | node goes quiet, no ERROR state |
+
+This has to be unified before casting can raise at all.
+
+**Unpicklable results.** `QImage` and `QPixmap` do not pickle (`QColor`
+does). Casting `PILImage → QImage`, `QImage → QPixmap` or
+`QPixmap → QImage` at gather time turns a picklable payload into one that
+fails at dispatch for any multiprocess node. `QPixmap` is additionally
+main-thread-only, so producing one for a threaded node's worker is worse
+than a pickle failure.
+
+**I/O in the gather step.** `FilePath → Bytes` is `p.read_bytes()` and
+`DirPath → List` is `iterdir()`. `QImage → Bytes` and `QPixmap → Bytes`
+PNG-encode the whole image. All four would run on the main thread on
+every evaluation.
+
+**Inheritance and Generic are already safe.** `get_converter` returns
+`(True, None)` for an upcast (`FilePath → PathBase`) and for any
+`Generic` target, so those paths convert nothing and need no review.
+
+
+## The table
+
+`out(sample)` is the literal result of applying the converter to a
+canonical value of the source type. `None` is what the converter does
+when handed `None`.
+
+### A — convert (37)
+
+| source | target | out(sample) | None |
+|---|---|---|---|
+| Bool | Float | `1.0` | raises |
+| Bool | Int | `1` | raises |
+| Bool | String | `'True'` | `'None'` |
+| Bytes | String | `'hi'` | raises |
+| Bytes | List | `[104, 105]` | raises |
+| Color | Dict | `{'r': 10, 'g': 20, 'b': 30, 'a': 255}` | raises |
+| Color | List | `[10, 20, 30, 255]` | raises |
+| Color | String | `'#0a141e'` | raises |
+| Color | Tuple | `(10, 20, 30, 255)` | raises |
+| DateTime | Float | `1789812000.0` | raises |
+| DateTime | Int | `1789812000` | raises |
+| DateTime | String | `'2026-09-19T12:00:00'` | raises |
+| Dict | JSON | `'{"x": 1, "y": 2}'` | `'null'` |
+| DirPath | dirpath_list | `['…/cast-audit-…']` | `[]` |
+| DirPath | String | `'…/cast-audit-…'` | `'None'` |
+| Enum | String | `'A'` | `'None'` |
+| Error | Bool | `False` | `False` |
+| Error | String | `'ValueError: boom'` | `'NoneType: None'` |
+| FilePath | String | `'…/a.txt'` | `'None'` |
+| Float | NdArray | `array(1.5)` | `array(None, …)` |
+| Int | Float | `3.0` | raises |
+| Int | NdArray | `array(3)` | `array(None, …)` |
+| JSON | String | `'{"x": 1}'` | `None` |
+| List | JSON | `'["a", "b"]'` | `'null'` |
+| List | NdArray | `array(['a', 'b'], …)` | `array(None, …)` |
+| List | Tuple | `('a', 'b')` | raises |
+| NdArray | List | `[[1.0, 2.0], [3.0, 4.0]]` | raises |
+| NdArray | Tuple | `([1.0, 2.0], [3.0, 4.0])` | raises |
+| PathBase | String | `'…/cast-audit-…'` | `'None'` |
+| PILImage | NdArray | `array([[[0, 0, 0, 0], …]])` | `array(None, …)` |
+| QImage | PILImage | `<PIL.Image.Image RGBA 4x4>` | raises |
+| Regex | String | `'\\d+'` | raises |
+| String | DirPath | `WindowsPath('C:/data/in.txt')` | raises |
+| String | FilePath | `WindowsPath('C:/data/in.txt')` | raises |
+| String | PathBase | `WindowsPath('C:/data/in.txt')` | raises |
+| Tuple | List | `['a', 'b']` | raises |
+| Tuple | NdArray | `array(['a', 'b'], …)` | `array(None, …)` |
+
+Note `Float → NdArray` and `Int → NdArray` produce **0-d arrays**
+(`array(1.5)`, not `array([1.5])`). Defensible, but a consumer that
+indexes the result will fail. Worth deciding explicitly.
+
+### B — connectability only (10)
+
+| source | target | converter | why not a conversion |
+|---|---|---|---|
+| String | List | `list(s)` | characters. Live in the library today; would silently change a working wire |
+| String | Tuple | `tuple(s)` | same |
+| DirPath | List | `list(p.iterdir())` | folder *contents*, not a wrapped path — and filesystem I/O at gather time |
+| Dict | Set | `set(d.keys())` | drops every value |
+| Dict | String | `str(d)` | repr, not serialization — `Dict → JSON` is the real one |
+| List | String | `str(x)` | repr |
+| Tuple | String | `str(x)` | repr |
+| Set | String | `str(x)` | repr, and non-deterministic order |
+| NdArray | String | `str(x)` | numpy's *truncated* repr — lossy for anything large |
+| PILImage | String | `f"PILImage({w}×{h} {mode})"` | a description of the image |
+
+Recommended treatment: keep the pair in the table so the wire stays
+legal, set the converter to `None` so the value passes through raw. That
+is a shape the registry already supports (`get_converter` returning
+`(True, None)`), and it preserves today's behaviour exactly.
+
+### C — convert, with a guard or a decision (21)
+
+| source | target | issue | needed |
+|---|---|---|---|
+| String | Color | `QColor("C:/data/in.txt")` → invalid `QColor()`, no error | validity check, else refuse |
+| List | Color | `QColor(*lst[:4])` raises unless 3–4 ints | shape check |
+| Tuple | Color | same | shape check |
+| String | DateTime | `fromisoformat` raises on any non-ISO string | error contract |
+| String | Regex | `re.compile` raises on an invalid pattern | error contract |
+| JSON | Dict | `json.loads` raises on malformed input | error contract |
+| JSON | List | raises; also turns a dict into `list(items())` | error contract + decide |
+| List | Set | unhashable elements raise; order lost | error contract |
+| Set | List | non-deterministic order | decide (sort?) |
+| Set | Tuple | non-deterministic order | decide (sort?) |
+| Tuple | Set | unhashable elements raise | error contract |
+| Enum | Int | returns **`0`** for anything that is not an int-valued Enum | silent-wrong; must refuse |
+| NdArray | PILImage | `astype('uint8')` silently truncates dtype and range | document or refuse |
+| FilePath | Bytes | whole-file read on every gather; `b""` when missing | cost + silent-empty |
+| QImage | Bytes | PNG-encodes the whole image every gather | cost |
+| QPixmap | Bytes | same | cost |
+| PILImage | QImage | result not picklable | block for multiprocess |
+| QPixmap | QImage | result not picklable | block for multiprocess |
+| QImage | QPixmap | not picklable **and** main-thread-only | block for threaded + multiprocess |
+| Dict | List | `list(d.items())` — pairs, where today the node gets the dict | decide |
+| Dict | Tuple | `tuple(d.items())` — same | decide |
+
+
+## Blast radius on the shipped library
+
+Across the 65 registered node classes, **18 output→input type pairs are
+connectable and would start converting**. Ordered by how many port pairs
+each covers:
+
+| pair | class | e.g. |
+|---|---|---|
+| `dict → string` | B | `FileKeywordSearchNode.results → AdvancedPathNode.filename` |
+| `filepath → string` | A | `AdvancedPathNode.path_out → AdvancedPathNode.filename` |
+| `list → string` | B | `TextListNode.list → AdvancedPathNode.filename` |
+| `string → filepath` | A | `AdvancedTextLoaderNode.text → AdvancedTextLoaderNode.filepath` |
+| `bool → string` | A | `BoolInputNode.value → AdvancedPathNode.filename` |
+| `string → pathbase` | A | `AdvancedTextLoaderNode.text → AdvancedPathNode.folder` |
+| `dirpath → string` | A | `FolderPathInputNode.path → AdvancedPathNode.filename` |
+| `int → float` | A | `IntInputNode.value → FloatToIntConverterNode.val` |
+| `bool → int` | A | `BoolInputNode.value → FileKeywordSearchNode.char_limit` |
+| `pathbase → string` | A | `PathResolverNode.path_out → AdvancedPathNode.filename` |
+| `bool → float` | A | `BoolInputNode.value → FloatToIntConverterNode.val` |
+| `string → list` | **B** | `AdvancedTextLoaderNode.text → FileKeywordSearchNode.files` |
+| `float → ndarray` | A | `FloatInputNode.value → PyQtPlotNode.X` |
+| `int → ndarray` | A | `IntInputNode.value → PyQtPlotNode.X` |
+| `list → ndarray` | A | `TextListNode.list → PyQtPlotNode.X` |
+| `dict → list` | **C** | `FileKeywordSearchNode.results → FileKeywordSearchNode.files` |
+| `dirpath → dirpath_list` | A | `FolderPathInputNode.path → FileSelectorNode.root_paths` |
+| `dirpath → list` | **B** | `FolderPathInputNode.path → FileKeywordSearchNode.files` |
+
+Fourteen of the eighteen are class A — they would simply start doing
+what the wire already implied. The four that are not are the reason this
+cannot be a one-commit change: `string → list` and `dirpath → list` would
+silently change wires that work today.
+
+No Silk port type declares a cast, so the agent graph is unaffected
+either way.
+
+
+## Recommended sequence
+
+1. **Set the class-B converters to `None`.** Pure table edit, no engine
+   change, no behaviour change — it just stops those ten rules from
+   claiming to be conversions. Reviewable on its own.
+2. **Unify the error contract across the three gather sites**, so a
+   converter that raises puts the node in ERROR wherever it was called
+   from. `threaded.py:282` needs the `try` it does not have — that is a
+   latent bug today, independent of casting.
+3. **Apply casts in `_gather_inputs`**, behind a flag, with `None`
+   passed through before any converter runs.
+4. **Resolve the class-C guards**, starting with the two silent-wrong
+   ones (`Enum → Int` returning `0`, `String → Color` returning an
+   invalid colour) and the three unpicklable image casts.
+5. **Flip the flag on** once a graph can be diffed across it.
+
+Step 1 is worth doing whether or not the rest happens: today those ten
+rules are dormant, and the next person to call `cast_value()` — in a
+node, a preset loader, anywhere — gets the repr of a dict where they
+expected its content.
+
+`coerce_path_list()` (`weave/node/port_registry.py`) stays correct
+throughout. It is idempotent on a list, so a port that starts being cast
+loses nothing by also being coerced.
