@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import time
 import pickle
+import traceback
 from typing import Any
 
 from PySide6.QtCore import Qt, Slot, QTimer
@@ -201,11 +202,19 @@ class _MultiprocessingMixin:
             return
 
         # Pickle-gate before any expensive setup.
+        #
+        # ERROR rather than a quiet return, for the same reason as the
+        # two failures below it: the condition is permanent -- a node
+        # class whose compute() cannot be pickled will never dispatch --
+        # so returning silently leaves the node NORMAL, empty and mute
+        # for the rest of the session.
         if not self._is_compute_picklable():
-            log.error(
-                f"{type(self).__name__}: compute() must be picklable "
-                f"(typically a @staticmethod) for multiprocessing"
+            exc = TypeError(
+                f"{type(self).__name__}.compute() must be picklable "
+                f"(typically a @staticmethod) to run in a subprocess"
             )
+            log.error("%s", exc)
+            self._on_worker_error((exc, ""))
             return
 
         # Acquire fence — released by inherited ``_release_worker_fence``
@@ -217,12 +226,20 @@ class _MultiprocessingMixin:
         self._is_computing = True
 
         # Inputs must be gathered on the main thread (widget reads).
+        #
+        # A gather failure is a failed evaluation and takes the same path
+        # the other two gather sites take: ERROR, ``last_error`` set, the
+        # error signals emitted, no auto-retry. Releasing the fence and
+        # returning quietly -- what this did before -- left the node
+        # looking idle and correct while producing nothing, and left it
+        # dirty, so the next scheduler pass ran the same deterministic
+        # failure again.
         try:
             input_params = self._gather_inputs()
-        except Exception as e:
-            log.error(f"Input gathering failed: {e}")
-            self._is_computing = False
-            self._release_worker_fence()
+        except Exception as exc:
+            log.error("_gather_inputs() failed on %s: %s\n%s",
+                      type(self).__name__, exc, traceback.format_exc())
+            self._on_worker_error((exc, traceback.format_exc()))
             return
 
         # Save state and transition to COMPUTING for visual feedback.
@@ -260,12 +277,16 @@ class _MultiprocessingMixin:
                 inputs=input_params,
                 cancel_token=self._cancel_token,
             )
-        except Exception as e:
-            log.error(f"{type(self).__name__}: inputs not picklable for "
-                      f"subprocess dispatch: {e}")
-            self._is_computing = False
-            self._release_worker_fence()
-            self._restore_pre_compute_state()
+        except Exception as exc:
+            # Also ERROR rather than a quiet return, and for a sharper
+            # reason than the gather case: an unpicklable input is a
+            # property of the *graph*, not of a transient condition, so a
+            # silent no-op here is a node that never produces and never
+            # says why. Some port types can only fail this way -- QImage
+            # and QPixmap values cross no process boundary.
+            log.error("%s: inputs not picklable for subprocess dispatch: %s",
+                      type(self).__name__, exc)
+            self._on_worker_error((exc, traceback.format_exc()))
             return
 
         # Wire signals — inherited slots from ThreadedNode plus the

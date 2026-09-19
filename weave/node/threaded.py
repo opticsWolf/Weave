@@ -279,7 +279,27 @@ class ThreadedNode(BaseControlNode):
         self._worker_fence_token = 1
 
         self._is_computing = True
-        input_params = self._gather_inputs()
+        try:
+            input_params = self._gather_inputs()
+        except Exception as exc:
+            # Gathering can raise for reasons that have nothing to do
+            # with this node's compute(): an upstream request_data()
+            # propagating, a widget read, or -- once casting is applied
+            # here -- a converter. The synchronous path (NodeDataFlow
+            # .evaluate) has always had this inside its try and turns it
+            # into ERROR; without the same handling here the exception
+            # escapes into whatever scheduled the evaluation, leaving
+            # the node with _is_computing set and the eval fence held.
+            # Nothing ever releases either, so the node is stuck and
+            # every later set_dirty only sets _pending_dirty.
+            #
+            # A gather failure is a failed evaluation, so it takes the
+            # failed-evaluation path verbatim: fence released, cache
+            # invalidated, ERROR entered, no auto-retry.
+            log.error("_gather_inputs() failed on %s: %s\n%s",
+                      type(self).__name__, exc, traceback.format_exc())
+            self._on_worker_error((exc, traceback.format_exc()))
+            return
 
         # A re-run from ERROR is a recovery attempt — never restore back
         # into ERROR when the worker finishes successfully.
