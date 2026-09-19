@@ -246,6 +246,9 @@ class SubmenuBuildersMixin:
         Append a "Panels" submenu to *parent_menu*.
 
         Contains:
+        - One checkable toggle per host dock (the Log pane, and anything
+          else the host installed) — see below
+        - separator
         - Add Inspector        (always — creates a new dynamic dock)
         - Show All Inspectors  (if any exist)
         - Hide All Inspectors  (if any exist)
@@ -257,6 +260,26 @@ class SubmenuBuildersMixin:
         """
         panels_menu = parent_menu.addMenu("Panels")
         if ic := _icon("layout-2"): panels_menu.setIcon(ic)
+
+        # ── Host docks ───────────────────────────────────────────────
+        # A closed dock is a dock the user cannot get back: the layout
+        # persists "closed": true, the restore honours it, and nothing in
+        # the UI offers to re-open it. These toggles are that offer. The
+        # canvas's own dock is excluded by host_docks() — closing it would
+        # take this menu with it.
+        host_docks = self.host_docks()
+        for dock in host_docks:
+            act = QAction(dock.windowTitle(), panels_menu)
+            act.setCheckable(True)
+            act.setChecked(not dock.is_closed())
+            act.toggled.connect(
+                lambda checked, d=dock: self.cmd_toggle_host_panel(d, checked)
+            )
+            # No icon: a checkable QAction renders its check mark in the
+            # icon column, and an icon there replaces it.
+            panels_menu.addAction(act)
+        if host_docks:
+            panels_menu.addSeparator()
 
         # ── Inspectors ───────────────────────────────────────────────
         add_insp = QAction("Add Inspector", panels_menu)

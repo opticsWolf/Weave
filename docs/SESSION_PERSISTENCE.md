@@ -321,3 +321,54 @@ One honest limit: release happens before spawn, as it must, so a
 session kept alive by a *failed* spawn has already let go of its pools
 and servers. It still holds the graph — which is what matters — but it
 is a session to save from and restart, and the outcome says so.
+
+## Part three — a closed dock has to have a way back
+
+The dock layout persists across runs (`weave/dock_persistence.py`), and
+it persists closed-ness along with everything else: `"closed": true` in
+the blob, honoured on the next restore. That is correct behaviour and it
+was also, for a while, a one-way door. The example app's log pane was
+closed once, the flag went into `QSettings` under `dock/layout`, every
+subsequent start restored it closed, and nothing anywhere in the UI
+offered to open it again. The pane was not removed; it was unreachable.
+
+**The rule this establishes: anything that can be closed must be
+listed somewhere that is still reachable when it is closed.** For docks
+that place is the canvas context menu → **Panels**, which now heads its
+list with one checkable toggle per host dock.
+
+`PanelCommandsMixin.host_docks()` decides what appears. It takes the
+manager's `dock_widgets_map()` and drops two kinds:
+
+* **Inspectors and static node mirrors** (`NodeDockAdapter`) — Weave
+  creates and destroys these itself, and the same submenu already has
+  Add / Show All / Hide All for them. Listing them twice would give two
+  controls with different semantics over one dock.
+* **The canvas's own dock**, found by walking up from the view rather
+  than matched by title, because the host picks the title and this has
+  to be exact. Closing the canvas would close the menu that reopens it.
+
+What is left is the host's furniture — the log pane, and whatever an
+embedder docks beside it.
+
+**Re-opening is not just `toggle_view(True)`.** A dock can come back
+from a restore *unassigned*: present in `widget_states` as closed, and
+absent from the splitter tree entirely, so Lace gives it no dock area.
+`_show_dock_widget` handles that case by putting it in a floating
+window — reasonable for Lace, surprising for a user who ticked a box in
+a menu. `cmd_toggle_host_panel` therefore re-attaches first, to the
+dock's `weave_home_area` if the host declared one and the bottom area
+otherwise. A dock that still has its area is left exactly where it is.
+
+Hosts declare the home area on the dock, before or after adding it:
+
+```python
+log_dock.weave_home_area = DockWidgetArea.bottom
+manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
+```
+
+It is optional; the fallback is an area either way, never a floating
+window. `tests/test_host_panel_toggle.py` covers both, and drives the
+orphaned case from a layout blob copied out of a real stored layout —
+an ordinary close keeps the dock in its area, so that state cannot be
+produced by closing the dock and has to be reproduced verbatim.

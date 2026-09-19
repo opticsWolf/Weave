@@ -75,6 +75,9 @@ def main():
     log_dock.set_features(
         DockWidgetFeature.movable | DockWidgetFeature.floatable
     )
+    # Where Panels -> Log puts it back when it is re-opened after having
+    # been closed (a closed dock is restored with no dock area at all).
+    log_dock.weave_home_area = DockWidgetArea.bottom
     manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
     win.resize(1400, 900)

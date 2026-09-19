@@ -254,6 +254,71 @@ class PanelCommandsMixin(CommandsBase):
         node_id = self._node_uuid_str(node)
         return node_id is not None and node_id in self._static_docks
 
+    # ── Host docks (Log, and whatever else the host installed) ─────
+
+    # Optional attribute a host may set on its dock to say where the dock
+    # belongs when it is re-opened from nowhere (see cmd_toggle_host_panel).
+    HOME_AREA_ATTR = "weave_home_area"
+
+    def _get_canvas_dock(self) -> Optional[Any]:
+        """The dock that holds the canvas view, if the view lives in one.
+
+        Walked up from the view rather than matched by title: the host
+        chooses the title, and this has to be exact -- the canvas dock is
+        the one dock that must never be offered as a toggle, because the
+        menu offering it is the canvas's own context menu.  Close it and
+        there is nothing left to right-click.
+        """
+        from lace import DockWidget
+        widget = self._get_view()
+        while widget is not None:
+            if isinstance(widget, DockWidget):
+                return widget
+            widget = widget.parentWidget()
+        return None
+
+    def host_docks(self) -> List[Any]:
+        """Docks the *host* installed, in the manager's own order.
+
+        Excludes the two kinds Weave manages itself -- inspectors and
+        static node mirrors, both ``NodeDockAdapter`` -- and the canvas
+        dock.  What is left is the host's own furniture: the log pane in
+        ``weave_gui_example_app.py``, anything an embedder adds beside it.
+        """
+        manager = self._get_dock_manager()
+        if manager is None:
+            return []
+        DockAdapter = self._get_dock_adapter_class()
+        canvas_dock = self._get_canvas_dock()
+        return [
+            dock for dock in manager.dock_widgets_map().values()
+            if not isinstance(dock, DockAdapter) and dock is not canvas_dock
+        ]
+
+    def cmd_toggle_host_panel(self, dock: Any, visible: bool) -> None:
+        """Show or hide a host dock.
+
+        Re-opening needs the extra step: a dock that was closed when the
+        layout was saved is restored *unassigned* -- Lace parks it with no
+        dock area -- and ``toggle_view(True)`` on an unassigned dock puts
+        it in a floating window.  That is a surprising place for a panel
+        the user only asked to see again, so it is first re-attached: to
+        its ``weave_home_area`` when the host declared one, otherwise to
+        the bottom.  A dock that still has its area is left where it is.
+        """
+        if not visible:
+            dock.toggle_view(False)
+            return
+        if dock.dock_area_widget() is None:
+            manager = self._get_dock_manager()
+            if manager is not None:
+                from lace import DockWidgetArea
+                home = getattr(
+                    dock, self.HOME_AREA_ATTR, DockWidgetArea.bottom
+                )
+                manager.add_dock_widget(home, dock)
+        dock.toggle_view(True)
+
     # ── Bulk show / hide / close ─────────────────────────────────────────
 
     def cmd_show_all_panels(self) -> None:
