@@ -54,7 +54,7 @@ def _run_checks() -> None:
     from weave.registry import NODE_REGISTRY
     from weave.plugins.silk.functions.role import DEFAULT_ROLE
     from weave.plugins.silk.functions.stream_events import EventType
-    from weave.plugins.silk.functions.subagent import AgentSpec
+    from weave.plugins.silk.functions.subagent import WorkerSpec
     from weave.plugins.silk.functions.tool_box import ToolBox
     from weave.plugins.silk.functions.messaging import AgentMessage
 
@@ -64,19 +64,19 @@ def _run_checks() -> None:
         return n
 
     # ── Agent Spec node: accumulates a chain, skips an invalid model ──
-    spec_node = node("SilkAgentSpecNode")
+    spec_node = node("SilkWorkerNode")
     out = spec_node.compute({"model_obj": _handle(["x"]),
                              "worker_name": "researcher",
-                             "description": "web research", "agents_in": []})
-    chain = out["agents"]
+                             "description": "web research", "workers_in": []})
+    chain = out["workers"]
     assert len(chain) == 1 and chain[0].name == "researcher"
     assert chain[0].description == "web research"
     out2 = spec_node.compute({"model_obj": _handle(["x"]),
-                              "worker_name": "writer", "agents_in": chain})
-    assert [s.name for s in out2["agents"]] == ["researcher", "writer"]
+                              "worker_name": "writer", "workers_in": chain})
+    assert [s.name for s in out2["workers"]] == ["researcher", "writer"]
     # An invalid model does not add a worker (chain passes through).
-    out3 = spec_node.compute({"model_obj": {"backend": "no"}, "agents_in": chain})
-    assert out3["agents"] == chain
+    out3 = spec_node.compute({"model_obj": {"backend": "no"}, "workers_in": chain})
+    assert out3["workers"] == chain
     spec_node.cleanup()
     print("PASS agent spec chain")
 
@@ -88,7 +88,7 @@ def _run_checks() -> None:
         lambda port, payload=None, **k: streamed.append((port, payload))
     )
     orch_toolset = ToolBox(db_pool=None, user_session={"agent_id": "orchestrator"})
-    worker = AgentSpec(model_handle=_handle(["the worker's finding"]),
+    worker = WorkerSpec(model_handle=_handle(["the worker's finding"]),
                        role=DEFAULT_ROLE, name="researcher", description="research")
     result = orch.compute({
         "model_obj": _handle([_fence("delegate", worker="researcher",
@@ -171,18 +171,18 @@ def _run_checks() -> None:
     # a running graph had no caps at all. These are the fields.
     from weave.plugins.silk.functions.orchestrator import _BUDGET_ATTR
 
-    spec_node2 = node("SilkAgentSpecNode")
+    spec_node2 = node("SilkWorkerNode")
     added = spec_node2.compute({
         "model_obj": _handle(["x"]), "worker_name": "capped",
-        "budget": "requests=3, tools=5", "agents_in": [],
-    })["agents"]
+        "budget": "requests=3, tools=5", "workers_in": [],
+    })["workers"]
     assert added[0].usage_limits.request_limit == 3, "the worker's own share"
     assert added[0].usage_limits.tool_calls_limit == 5
     # A budget nobody can read must not register an uncapped worker.
     assert spec_node2.compute({
         "model_obj": _handle(["x"]), "worker_name": "typo",
-        "budget": "req=3", "agents_in": [],
-    })["agents"] == [], "a worker with an unreadable budget is not added"
+        "budget": "req=3", "workers_in": [],
+    })["workers"] == [], "a worker with an unreadable budget is not added"
     spec_node2.cleanup()
     print("PASS agent spec carries a typed budget")
 

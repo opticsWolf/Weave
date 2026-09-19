@@ -27,7 +27,7 @@ SILK_NODE_CLASSES = [
     "SilkToolSetNode",
     "SilkRoleNode",
     "SilkAgentNode",
-    "SilkAgentSpecNode",
+    "SilkWorkerNode",
     "SilkOrchestratorNode",
     "SilkHookMonitorNode",
     "SilkPlanViewerNode",

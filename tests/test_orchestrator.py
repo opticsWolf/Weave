@@ -30,7 +30,7 @@ from weave.plugins.silk.functions.orchestrator import (
     set_orchestrator_workers,
 )
 from weave.plugins.silk.functions.role import DEFAULT_ROLE
-from weave.plugins.silk.functions.subagent import AgentSpec
+from weave.plugins.silk.functions.subagent import WorkerSpec
 from weave.plugins.silk.functions.tool_box import ToolBox
 from weave.plugins.silk.functions.usage_limits import UsageLimits
 
@@ -59,7 +59,7 @@ def _handle(responses):
 
 
 def _worker(name, responses, description="", toolset=None):
-    return AgentSpec(
+    return WorkerSpec(
         model_handle=_handle(responses), toolset=toolset, role=DEFAULT_ROLE,
         name=name, description=description,
     )

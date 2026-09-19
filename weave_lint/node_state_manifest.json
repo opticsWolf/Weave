@@ -463,12 +463,6 @@
       "state_api": 1,
       "signature": "sha256:a88cbec2522e972dac726f95e49c321e3ccd79bf867e2015b5f7adc264d70be3"
     },
-    "SilkAgentSpecNode": {
-      "suite": "weave.plugins.silk.nodes.agent_spec",
-      "file": "weave/plugins/silk/nodes/agent_spec.py",
-      "state_api": 1,
-      "signature": "sha256:ef772386ebb30556368eb8e298604be37e26fa91c87498638b60fd712fd0b4b5"
-    },
     "SilkHookMonitorNode": {
       "suite": "weave.plugins.silk.nodes.hook_monitor",
       "file": "weave/plugins/silk/nodes/hook_monitor.py",
@@ -503,7 +497,7 @@
       "suite": "weave.plugins.silk.nodes.orchestrator",
       "file": "weave/plugins/silk/nodes/orchestrator.py",
       "state_api": 1,
-      "signature": "sha256:e3e95cb5136f047adef003cca7428fcd91617c5d9800bccdc071b5ef3b5384ab"
+      "signature": "sha256:352bd4b9001362002912b05f77b790d30a6867d4ecb4f57c25de470bd5943e4f"
     },
     "SilkPlanViewerNode": {
       "suite": "weave.plugins.silk.nodes.plan_viewer",
@@ -540,6 +534,12 @@
       "file": "weave/plugins/silk/nodes/toolset.py",
       "state_api": 1,
       "signature": "sha256:f01486a5952aafcaac4dd17325a95534e88a25f0d938d313103933280c4a66b8"
+    },
+    "SilkWorkerNode": {
+      "suite": "weave.plugins.silk.nodes.worker",
+      "file": "weave/plugins/silk/nodes/worker.py",
+      "state_api": 1,
+      "signature": "sha256:bf8b5690a0818102b58bb5cce26c1832ccc019cf600d47be3b027fdd5b4439e0"
     },
     "StatusBadgeNode": {
       "suite": "weave.library.example_status_badge",

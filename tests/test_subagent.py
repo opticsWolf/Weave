@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pydantic import BaseModel, Field
 
 from weave.plugins.silk.functions.subagent import (
-    AgentSpec,
+    WorkerSpec,
     compose_system_prompt,
     run_subagent,
 )
@@ -78,13 +78,13 @@ def _echo_toolbox():
 # ── guard rails ──────────────────────────────────────────────────────────
 
 def test_bad_model_handle_fails_cleanly():
-    spec = AgentSpec(model_handle={"backend": "nope"}, name="w")
+    spec = WorkerSpec(model_handle={"backend": "nope"}, name="w")
     res = run_subagent(spec, "hi")
     assert not res.ok and res.error and res.text.startswith("Error:")
 
 
 def test_empty_prompt_fails_cleanly():
-    spec = AgentSpec(model_handle=_handle(["x"]), name="w")
+    spec = WorkerSpec(model_handle=_handle(["x"]), name="w")
     res = run_subagent(spec, "   ")
     assert not res.ok and "empty" in (res.error or "")
 
@@ -92,7 +92,7 @@ def test_empty_prompt_fails_cleanly():
 # ── pure chat (no toolset) ───────────────────────────────────────────────
 
 def test_pure_chat_returns_final_text():
-    spec = AgentSpec(model_handle=_handle(["hello from the worker"]),
+    spec = WorkerSpec(model_handle=_handle(["hello from the worker"]),
                      role=DEFAULT_ROLE, name="w")
     res = run_subagent(spec, "say hi")
     assert res.ok and res.text.strip() == "hello from the worker"
@@ -102,9 +102,9 @@ def test_pure_chat_returns_final_text():
 def test_fresh_history_is_isolated_by_default():
     # The caller passes no history; the runner must not require one and must not
     # leak between runs.
-    spec = AgentSpec(model_handle=_handle(["a", "b"]), name="w")
+    spec = WorkerSpec(model_handle=_handle(["a", "b"]), name="w")
     r1 = run_subagent(spec, "one")
-    spec2 = AgentSpec(model_handle=_handle(["b"]), name="w")
+    spec2 = WorkerSpec(model_handle=_handle(["b"]), name="w")
     r2 = run_subagent(spec2, "two")
     assert r1.ok and r2.ok
 
@@ -112,7 +112,7 @@ def test_fresh_history_is_isolated_by_default():
 # ── tool round through a real ToolBox ────────────────────────────────────
 
 def test_tool_round_runs_and_returns_answer():
-    spec = AgentSpec(
+    spec = WorkerSpec(
         model_handle=_handle([_fence("echo", text="hi"), "done echoing"]),
         toolset=_echo_toolbox(), role=DEFAULT_ROLE, name="w",
     )
@@ -123,7 +123,7 @@ def test_tool_round_runs_and_returns_answer():
 
 def test_on_event_receives_tool_calls():
     seen = []
-    spec = AgentSpec(
+    spec = WorkerSpec(
         model_handle=_handle([_fence("echo", text="x"), "final"]),
         toolset=_echo_toolbox(), role=DEFAULT_ROLE, name="w",
     )
@@ -135,11 +135,11 @@ def test_role_binding_released_allows_reuse_of_toolset():
     # After a run, the toolset's RoleBinding must be gone so the same toolset can
     # be activated again (no lingering mutex).
     tb = _echo_toolbox()
-    spec = AgentSpec(model_handle=_handle(["ok"]), toolset=tb,
+    spec = WorkerSpec(model_handle=_handle(["ok"]), toolset=tb,
                      role=DEFAULT_ROLE, name="w")
     run_subagent(spec, "first")
     assert getattr(tb, "_role_binding", None) is None
-    spec2 = AgentSpec(model_handle=_handle(["ok2"]), toolset=tb,
+    spec2 = WorkerSpec(model_handle=_handle(["ok2"]), toolset=tb,
                       role=DEFAULT_ROLE, name="w")
     res = run_subagent(spec2, "second")
     assert res.ok

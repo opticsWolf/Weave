@@ -92,12 +92,12 @@ orchestrator cannot recurse further.
 
 | Module | Role |
 |---|---|
-| `functions/subagent.py` | `AgentSpec` (model + toolset + role + shared `usage_limits`), `SubagentResult`, `run_subagent()` (Qt-free runner), `compose_system_prompt()` (shared with the node) |
+| `functions/subagent.py` | `WorkerSpec` (model + toolset + role + shared `usage_limits`), `SubagentResult`, `run_subagent()` (Qt-free runner), `compose_system_prompt()` (shared with the node) |
 | `functions/messaging.py` | `AgentMessage` envelope — provenance, correlation threading, `to_dict`/`from_dict`, `reply()` |
 | `functions/orchestrator.py` | `attach_orchestrator_tools(toolbox, *, workers, max_depth, gen_params, usage_limits)` → `list_workers` + `delegate` + `delegate_parallel`; `set_orchestrator_workers()` (live roster refresh); depth + cycle guards |
-| `nodes/agent_spec.py` | `SilkAgentSpecNode` — bundles model+toolset+role into a named worker, chained on the `silk_agents` port |
+| `nodes/worker.py` | `SilkWorkerNode` — bundles model+toolset+role into a named worker, chained on the `silk_workers` port |
 | `nodes/orchestrator.py` | `SilkOrchestratorNode` — a `SilkAgentNode` that mounts the delegation tools on its toolset from a `workers` input |
-| `nodes/silk_ports.py` | `agent_message` + `silk_agents` datatypes |
+| `nodes/silk_ports.py` | `agent_message` + `silk_workers` datatypes |
 | `nodes/agent.py` | `inbox` / `outbox` `agent_message` ports on `SilkAgentNode` |
 
 `compose_system_prompt` was extracted from `SilkAgentNode._compose_system_prompt`
@@ -116,12 +116,12 @@ ToolLoader's by-name injection could not supply and would error on.
 | **A** | `AgentMessage` envelope + `agent_message` datatype + Agent-node `inbox`/`outbox` ports | **done** |
 | **B** | `run_subagent` Qt-free runner (+ prompt-composer dedup) | **done** |
 | **C** | `delegate` / `list_workers` tools + depth guard | **done** |
-| **D** | `SilkOrchestratorNode` + `silk_agents` datatype + `SilkAgentSpecNode` | **done** |
+| **D** | `SilkOrchestratorNode` + `silk_workers` datatype + `SilkWorkerNode` | **done** |
 | **E** | `delegate_parallel`; shared usage-limit propagation; cycle detection | **done** |
 
 ### Phase D — as built
-- `silk_agents` is a **chained list** datatype (like `toolchains`): each
-  `SilkAgentSpecNode` takes the workers-so-far on `agents_in`, appends its own
+- `silk_workers` is a **chained list** datatype (like `toolchains`): each
+  `SilkWorkerNode` takes the workers-so-far on `workers_in`, appends its own
   `(model, toolset, role, name, description)` bundle, and outputs the grown list
   on `agents`. Feed the final list into the orchestrator's `workers` input.
 - `SilkOrchestratorNode` subclasses `SilkAgentNode`. Its only override:
@@ -141,7 +141,7 @@ ToolLoader's by-name injection could not supply and would error on.
   `ThreadPoolExecutor` (each `run_subagent` gets an isolated event loop; distinct
   worker toolsets ⇒ no `RoleBinding` clash). Capped at 8 per fan-out. Returns one
   `DelegateResult` per assignment, `ok` iff all succeeded.
-- **Shared usage budget:** `AgentSpec.usage_limits` + a `usage_limits` param on
+- **Shared usage budget:** `WorkerSpec.usage_limits` + a `usage_limits` param on
   `run_subagent` thread a single `UsageLimits` into every worker `GraphEngine`, so
   a fan-out respects one global cap.
 - **Cycle detection:** each delegation carries a `_delegation_chain` on the child
@@ -167,7 +167,7 @@ ToolLoader's by-name injection could not supply and would error on.
   `before_tool_execute`, gate-able via `wrap_tool_execute`), plus Phase E:
   `delegate_parallel` (full + partial failure), cycle detection, shared usage
   budget propagation, live roster refresh.
-- `tests/test_orchestrator_node.py` — subprocess Qt: the Agent Spec chain, the
+- `tests/test_orchestrator_node.py` — subprocess Qt: the Worker chain, the
   Orchestrator node delegating end-to-end with scripted fake models, graceful
   degradation without a toolset, and the Agent node's inbox→task / outbox reply.
 
