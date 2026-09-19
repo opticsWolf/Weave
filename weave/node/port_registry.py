@@ -69,6 +69,133 @@ class PortType:
         return value
 
 
+def _enum_to_int(value: Any) -> int:
+    """An Enum's value, when it *is* an int.
+
+    Used to return ``0`` for everything else -- a string-valued Enum, a
+    plain string, ``None`` -- which is a legal-looking answer to a
+    question that has none.  A downstream node cannot tell that ``0``
+    from a real zero, so the refusal has to be louder than the value.
+    """
+    if isinstance(value, Enum) and isinstance(value.value, int):
+        return value.value
+    if isinstance(value, int):
+        return value
+    kind = (f"{type(value).__name__} value {value.value!r}"
+            if isinstance(value, Enum) else type(value).__name__)
+    raise ValueError(f"Enum -> Int needs an int-valued member, got {kind}")
+
+
+def _string_to_color(text: str) -> QColor:
+    """``QColor(text)`` if Qt recognises the name, else a refusal.
+
+    ``QColor`` answers an unrecognised string with an *invalid* colour
+    rather than an exception, and an invalid QColor paints black.  A
+    filesystem path arriving on a colour port would have gone all the
+    way to the canvas as black with nothing said.
+    """
+    colour = QColor(text)
+    if not colour.isValid():
+        raise ValueError(
+            f"String -> Color: {text!r} is not a colour Qt recognises "
+            f"(expected '#rrggbb', 'rgb(...)' or an SVG colour name)")
+    return colour
+
+
+def _sequence_to_color(values) -> QColor:
+    """Three or four 0-255 channel values, checked before Qt sees them.
+
+    ``QColor(*seq[:4])`` accepts a surprising range of wrong input --
+    booleans, floats that truncate, two-element sequences that pick the
+    wrong overload -- so the shape is checked here where the message can
+    name the wire.
+    """
+    items = list(values)[:4]
+    if len(items) not in (3, 4):
+        raise ValueError(
+            f"a Color needs 3 (rgb) or 4 (rgba) channels, got {len(items)}")
+    for item in items:
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValueError(
+                f"a Color needs int channels, got {type(item).__name__}")
+        if not 0 <= item <= 255:
+            raise ValueError(f"a Color channel is outside 0-255: {item}")
+    return QColor(*items)
+
+
+def _filepath_to_bytes(path: Path) -> bytes:
+    """The file's contents, or a refusal -- never an empty stand-in.
+
+    This used to answer a missing file with ``b""``, which is
+    indistinguishable from an empty file that really exists.  A node
+    reading zero bytes then does whatever it does with empty input, and
+    the actual fault -- a path that is not there -- is never reported.
+
+    The cost is unchanged and real: the whole file is read on every
+    evaluation, because a cast has nowhere to cache and no way to know
+    the file did not change underneath it.
+    """
+    if not path.is_file():
+        raise FileNotFoundError(f"FilePath -> Bytes: no file at {path}")
+    return path.read_bytes()
+
+
+def _ordered(values):
+    """A set's members in a *stable* order.
+
+    Set iteration order is not an ordering anyone chose, and for strings
+    it varies between processes with the hash seed -- so a graph that
+    converts a set to a list could hand its downstream a different
+    sequence on every launch, with nothing in the graph having changed.
+
+    Sorting is the only thing that makes it reproducible, and it works
+    only when the members are mutually comparable.  A mixed set falls
+    back to iteration order, because refusing a legal value to enforce
+    tidiness would be worse than the disorder.
+    """
+    try:
+        return sorted(values)
+    except TypeError:
+        return list(values)
+
+
+#: Port types whose values cannot be pickled, so a converter producing
+#: one must not run for a node that computes in a subprocess.
+_UNPICKLABLE_TYPES = frozenset({"qimage", "qpixmap"})
+
+#: Port types whose values may only be touched on the GUI thread.  A
+#: ``QPixmap`` is the whole list: Qt's own documentation restricts it to
+#: the main thread, and a worker that so much as reads its size is in
+#: undefined behaviour rather than in an error.
+_MAIN_THREAD_ONLY_TYPES = frozenset({"qpixmap"})
+
+#: Where the value is going, from the node that asked for it.
+COMPUTE_MAIN = "main"
+COMPUTE_THREAD = "thread"
+COMPUTE_PROCESS = "process"
+
+
+def _refuse_for_context(target_type: "PortType", context: str) -> Optional[str]:
+    """Why *target_type* cannot be produced for *context*, or ``None``.
+
+    Only consulted when a converter would actually run.  A value the
+    author wired directly is their arrangement and Weave already reports
+    what goes wrong with it -- an unpicklable input is refused at
+    dispatch with the node named.  A value the *cast table* introduces is
+    different: the graph says QImage, the node computes in a worker, and
+    nothing in front of the author says the engine turned it into
+    something that cannot go there.
+    """
+    name = target_type.name.lower()
+    if context == COMPUTE_PROCESS and name in _UNPICKLABLE_TYPES:
+        return (f"a {target_type.name} cannot be pickled, and this node "
+                f"computes in a subprocess")
+    if context == COMPUTE_THREAD and name in _MAIN_THREAD_ONLY_TYPES:
+        return (f"a {target_type.name} may only be used on the GUI "
+                f"thread, and this node computes in a worker thread")
+    return None
+
+
 class PortCastError(TypeError):
     """A registered converter raised while a value crossed a wire.
 
@@ -109,7 +236,8 @@ def set_port_casts_enabled(enabled: bool) -> bool:
 
 def convert_for_port(value: Any,
                      source_type: Optional[PortType],
-                     target_type: Optional[PortType]) -> Any:
+                     target_type: Optional[PortType],
+                     context: str = COMPUTE_MAIN) -> Any:
     """*value*, as **target_type** wants it, or unchanged.
 
     The value is returned untouched when casting is off, when either type
@@ -135,12 +263,23 @@ def convert_for_port(value: Any,
     if converter is None:
         return value
 
+    reason = _refuse_for_context(target_type, context)
+    if reason is not None:
+        raise PortCastError(
+            f"{source_type.name} -> {target_type.name}: {reason}. "
+            f"Convert it in the node, or give the port the source type.")
+
     try:
         return converter(value)
     except Exception as exc:
+        # Several converters name the pair themselves, because
+        # ``PortType.cast_value`` calls them with no wrapping at all.
+        # Repeating it here would read "String -> Color: ValueError:
+        # String -> Color: ...".
+        pair = f"{source_type.name} -> {target_type.name}"
+        detail = f"{type(exc).__name__}: {exc}"
         raise PortCastError(
-            f"{source_type.name} -> {target_type.name}: "
-            f"{type(exc).__name__}: {exc}"
+            detail if pair in str(exc) else f"{pair}: {detail}"
         ) from exc
 
 
@@ -727,8 +866,8 @@ def setup_default_ports():
         default=set,
         formatter=lambda x: f"Set{{{len(x)}}}",
         casts_to={
-            41: lambda x: list(x),   # Set -> List
-            42: lambda x: tuple(x),  # Set -> Tuple
+            41: _ordered,                    # Set -> List
+            42: lambda x: tuple(_ordered(x)),  # Set -> Tuple
             # repr, and in non-deterministic order.
             30: _PASS_THROUGH,       # Set -> String
         }
@@ -898,7 +1037,27 @@ def setup_default_ports():
         if 80 in PortRegistry._by_id:
             import numpy as np
             _cast[(103, 80)] = lambda img: np.array(img)
-            _cast[(80, 103)] = lambda arr: PILImageLib.fromarray(arr.astype('uint8'))
+            def _ndarray_to_pil(arr):
+                """An 8-bit image, when the array already holds one.
+
+                ``astype('uint8')`` is a silent truncation twice over:
+                it drops the fractional part of a float array and wraps
+                anything outside 0-255, so a 16-bit scan or a 0.0-1.0
+                float image becomes noise that still looks like a
+                picture.  The array is checked instead, and an array
+                that needs rescaling is refused -- picking a scaling
+                rule is the graph author's decision, not a cast's.
+                """
+                if arr.dtype != np.uint8:
+                    low, high = (arr.min(), arr.max()) if arr.size else (0, 0)
+                    if arr.dtype.kind == "f" or low < 0 or high > 255:
+                        raise ValueError(
+                            f"NdArray -> PILImage needs 8-bit data; got "
+                            f"{arr.dtype} in range [{low}, {high}]. Rescale "
+                            f"upstream -- the cast will not guess.")
+                return PILImageLib.fromarray(arr.astype('uint8'))
+
+            _cast[(80, 103)] = _ndarray_to_pil
     except ImportError:
         log.info("Pillow not available — 'PILImage' port type will not be registered")
 
@@ -931,9 +1090,9 @@ def setup_default_ports():
             50: lambda c: {"r": c.red(), "g": c.green(), "b": c.blue(), "a": c.alpha()},
         }
     )
-    _cast[(30, 115)] = lambda s: QColor(s)
-    _cast[(41, 115)] = lambda lst: QColor(*lst[:4])
-    _cast[(42, 115)] = lambda t: QColor(*t[:4])
+    _cast[(30, 115)] = _string_to_color        # String -> Color
+    _cast[(41, 115)] = _sequence_to_color      # List   -> Color
+    _cast[(42, 115)] = _sequence_to_color      # Tuple  -> Color
 
     # --- Base Path ---
     # Used for nodes that accept ANY path (files or folders, e.g., "Delete Path")
@@ -956,7 +1115,7 @@ def setup_default_ports():
         formatter=lambda p: f"File({p.name})",
         casts_to={
             30: lambda p: str(p),
-            60: lambda p: p.read_bytes() if p.is_file() else b"",
+            60: _filepath_to_bytes,
         }
     )
 
@@ -987,7 +1146,7 @@ def setup_default_ports():
         formatter=lambda e: f"{e.name}={e.value}" if isinstance(e, Enum) else str(e),
         casts_to={
             30: lambda e: e.name if isinstance(e, Enum) else str(e),
-            12: lambda e: e.value if isinstance(e, Enum) and isinstance(e.value, int) else 0,
+            12: _enum_to_int,
         }
     )
 

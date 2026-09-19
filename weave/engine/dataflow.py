@@ -76,6 +76,13 @@ class DataFlowCore:
     inputs: List[Any]
     outputs: List[Any]
 
+    #: Where this node's ``compute()`` runs, for the gather site: some
+    #: cast results cannot go everywhere. A QPixmap may only be touched
+    #: on the GUI thread and neither Qt image type pickles, so a cast
+    #: that would hand one to a worker is refused rather than performed.
+    #: Overridden by ThreadedNode and the multiprocess mixin.
+    _compute_context: str = "main"
+
     def __init__(self) -> None:
         self._is_dirty: bool = True
         self._is_computing: bool = False
@@ -422,6 +429,7 @@ class DataFlowCore:
                             val,
                             getattr(src_port, 'port_type', None),
                             getattr(port, 'port_type', None),
+                            context=self._compute_context,
                         )
 
             # Fall back to WidgetCore for unconnected bidirectional ports

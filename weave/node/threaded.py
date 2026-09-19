@@ -173,6 +173,12 @@ class ThreadedNode(BaseControlNode):
     compute_error     = Signal(str)
     compute_progress  = Signal(int)
 
+    #: compute() runs on a QThreadPool worker, so the gather site will
+    #: refuse a cast whose result may only be touched on the GUI thread.
+    #: Inputs are still *gathered* on this thread -- it is the value's
+    #: destination that is constrained, not where the conversion runs.
+    _compute_context = "thread"
+
     def __init__(self, title: str = "Threaded Node", **kwargs: Any) -> None:
         super().__init__(title, **kwargs)
         self._manual_mode = False

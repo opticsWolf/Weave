@@ -116,6 +116,12 @@ class _MultiprocessingMixin:
          frames from the running subprocess.
     """
 
+    #: compute() runs in a subprocess, so every gathered value has to
+    #: survive a pickle. The gather site refuses a cast that would
+    #: produce one that cannot -- earlier than the dispatch-time pickle
+    #: gate, and with the wire named rather than the node.
+    _compute_context = "process"
+
     # Sanity check at class-definition time: subclasses must keep
     # compute() callable.  (Inheritance from BaseControlNode guarantees
     # one exists, but a subclass could shadow it with a non-callable
