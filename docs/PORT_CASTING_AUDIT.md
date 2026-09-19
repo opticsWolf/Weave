@@ -19,27 +19,32 @@ source type, then to `None`, and its result tested for picklability
 `weave/node/multiprocess.py:257`). Nothing here is inferred from
 reading; the table records what ran.
 
-**Scope.** 68 rules in the environment this was run in. The table is
-built at import time and depends on what is installed: **polars adds 9
-more** (`DataFrame` in both directions, plus `NdArray ↔ DataFrame`), and
-numpy and Pillow each gate a handful. A cast audit is therefore per
-environment, and the engine change has to behave when a rule is absent.
+**Scope.** **77 rules.** The table is built at import time and depends
+on what is installed — numpy, Pillow and polars each gate a block of
+rules. polars was installed into the dev environment specifically so
+its nine `DataFrame` rules could be measured rather than guessed at;
+they are folded into the classification below and broken out in their
+own section. A cast audit is per environment, and the engine change has
+to behave when a rule is absent.
 
 
 ## Classification
 
 | Class | Meaning | Count |
 |---|---|---|
-| **A — convert** | Apply the converter. It produces the value the target port promised. | 37 |
-| **B — connectability only** | The rule should permit the wire and pass the value through *raw*, or be removed. The converter is not a value transform. | 10 |
-| **C — convert, with a guard or a decision** | The transform is right but unsafe as written: it raises, costs I/O, loses information, or produces something that cannot cross a process boundary. | 21 |
+| **A — convert** | Apply the converter. It produces the value the target port promised. | 42 |
+| **B — connectability only** | The rule should permit the wire and pass the value through *raw*, or be removed. The converter is not a value transform. | 11 |
+| **C — convert, with a guard or a decision** | The transform is right but unsafe as written: it raises, costs I/O, loses information, or produces something that cannot cross a process boundary. | 24 |
+
+Totals include the nine polars rules (5 / 1 / 3). The non-polars core is
+37 / 10 / 21.
 
 
 ## The three patterns behind class B
 
-**`str()` of a structured value is a formatter, not a conversion.** Six
-of the ten B rules are `lambda x: str(x)` on a dict, list, set, tuple or
-ndarray. They produce a Python repr — `"{'x': 1}"`, `"['a', 'b']"`,
+**`str()` of a structured value is a formatter, not a conversion.** Seven
+of the eleven B rules are `lambda x: str(x)` on a dict, list, set, tuple,
+ndarray or DataFrame. They produce a Python repr — `"{'x': 1}"`, `"['a', 'b']"`,
 `'[[1. 2.]\n [3. 4.]]'` — which no consumer parses back. `PortType`
 already carries a `formatter` field for exactly this, and these rules
 duplicate it into the data path. A node with a `string` input that is fed
@@ -63,8 +68,9 @@ works now and would start delivering `['C', ':', '/', 'd', …]`.
 **`None` is the common case and nothing handles it.** Every converter
 would be handed `None` whenever upstream is unconnected, disabled, or
 mid-cycle (`_gather_inputs` already flattens `DisabledMarker` to `None`).
-**45 of 68 raise**; the remaining 23 fabricate a value — `'None'`,
-`array(None, dtype=object)`, `QColor()`, `'null'`, `'NoneType: None'`.
+**51 of 77 raise**; the remaining 26 fabricate a value — `'None'`,
+`array(None, dtype=object)`, `QColor()`, `'null'`, `'NoneType: None'`,
+an empty `DataFrame`.
 The second group is the worse one. Any implementation must pass `None`
 through before it reaches a converter.
 
@@ -195,6 +201,53 @@ is a shape the registry already supports (`get_converter` returning
 | Dict | Tuple | `tuple(d.items())` — same | decide |
 
 
+## The nine polars rules
+
+Measured after installing polars into the dev environment. All nine
+results pickle cleanly, so unlike the image casts these add no
+multiprocess hazard. Six of the nine raise when handed `None`; the other
+three fabricate (an empty `DataFrame`, or `'None'`).
+
+| source | target | converter | out(sample) | class |
+|---|---|---|---|---|
+| DataFrame | List | `df.to_dicts()` | `[{'c': 1, 'd': 3}, {'c': 2, 'd': 4}]` | A |
+| DataFrame | JSON | `df.write_json()` | `'[{"c":1,"d":3},{"c":2,"d":4}]'` | A |
+| DataFrame | NdArray | `df.to_numpy()` | `array([[1, 3], [2, 4]])` | A |
+| List | DataFrame | `pl.DataFrame(lst)` | 2×1 frame | A |
+| Dict | DataFrame | `pl.DataFrame(d)` | 2×1 frame | A |
+| DataFrame | String | `str(df)` | `'shape: (2, 2)\n┌─────┬─────┐…'` | **B** |
+| DataFrame | Dict | `df.to_dict()` | `{'c': Series[i64], 'd': Series[i64]}` | **C** |
+| JSON | DataFrame | `pl.read_json(j.encode())` | 1×1 frame | **C** |
+| NdArray | DataFrame | shape-dependent lambda | 2×2 frame | **C** |
+
+**`DataFrame → String`** is the same repr problem as the other six: it
+produces polars' box-drawing pretty-print, complete with `┌─────┬─────┐`.
+Nothing consumes that as data.
+
+**`DataFrame → Dict`** leaks the library's own types. `df.to_dict()`
+returns `{column: polars.Series}`, not `{column: list}` — so a node with
+a plain `dict` input receives polars objects it has no reason to expect.
+`df.to_dict(as_series=False)` is almost certainly what was meant; this
+looks like a converter bug rather than a design choice.
+
+**`NdArray → DataFrame`** branches on `arr.ndim == 2` and otherwise wraps
+the whole array in one column. A 1-D array gives a sensible `col_0`, but
+a **3-D array is silently folded into a single column of nested lists**
+rather than refused. Lossy without saying so.
+
+**`JSON → DataFrame`** raises on malformed input, like the other JSON
+rules — an error-contract case, not a semantic one.
+
+The two `pl.DataFrame(...)` constructors are more tolerant than the
+canonical sample suggests: a dict of scalars becomes a one-row frame, a
+list of scalars becomes a `column_0` frame, and an empty list becomes an
+empty frame rather than raising. That tolerance is why they are class A.
+
+**In practice these nine are dormant.** No node in the shipped library
+declares a `DataFrame` port, so none of them can be reached by a wire
+today; they exist for user and plugin nodes. The blast-radius count
+below is unchanged by installing polars.
+
 ## Blast radius on the shipped library
 
 Across the 65 registered node classes, **18 output→input type pairs are
@@ -273,8 +326,8 @@ Three measurements, to size it.
 
 | | count |
 |---|---|
-| port types registered | 39 |
-| accept literally anything (`lambda x: True`) | **25** |
+| port types registered | 40 |
+| accept literally anything (`lambda x: True`) | **26** |
 | carry a real validator | 14 |
 
 Of the 14 real ones, **10 are Silk types** (`agent_message`,
@@ -323,7 +376,7 @@ It contradicts the earlier suggestion that checking would be worth more
 than casting. It is not, on this evidence:
 
 * **casting** fixes 2 of the 2 real type failures in the library;
-* **checking** would catch nothing beyond those two, because 25 of 39
+* **checking** would catch nothing beyond those two, because 26 of 40
   types opt out of having an opinion.
 
 Checking is still cheap — an afternoon, not a week — and still worth
@@ -341,6 +394,8 @@ sites.
   node, not all of them.
 * Nodes whose names suggest writing, saving or deleting were skipped
   rather than executed (3 classes).
-* polars is not installed in the environment this ran in, so the
-  `DataFrame` port type and its 9 cast rules are unmeasured throughout
-  this document.
+* polars was installed into the dev environment so the `DataFrame`
+  rules could be measured; the validator figures above were re-run with
+  it present. `DataFrame` has no validator of its own (it is one of the
+  26 that accept anything) and no library node declares a `DataFrame`
+  port, so its presence changes none of the counts in this addendum.
