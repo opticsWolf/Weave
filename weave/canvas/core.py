@@ -311,10 +311,19 @@ class Canvas(QGraphicsScene):
         teleport by the distance between the old and new press points on the
         first move, while the item actually clicked stays put.
 
-        Weave never grabs the mouse explicitly, so any grabber here is Qt's
-        implicit press grab and is safe to drop.  Multi-button gestures (a
-        second button pressed while the first is held) legitimately have a
-        live grab and are left alone.
+        Weave never grabs the mouse explicitly, but Qt does: an embedded
+        popup (a ``QComboBox`` dropdown inside a ``QGraphicsProxyWidget``
+        becomes a child proxy item) grabs the mouse for as long as it is
+        open, which is exactly how it receives the click that picks an
+        item.  Dropping that grab left the popup hovering — the highlight
+        still followed the cursor, because hover needs no grab — while the
+        click that should have committed a selection and closed it went
+        nowhere.  Qt marks such items as panels and nothing in Weave's own
+        item tree is one, so ``isPanel()`` separates Qt's deliberate grab
+        from the implicit press grab this method exists to clean up.
+
+        Multi-button gestures (a second button pressed while the first is
+        held) legitimately have a live grab and are left alone.
         """
         if event.buttons() != event.button():
             return  # another button is already down — the grab is genuine
@@ -322,6 +331,9 @@ class Canvas(QGraphicsScene):
         grabber = self.mouseGrabberItem()
         if grabber is None:
             return
+
+        if grabber.isPanel():
+            return  # an open popup — Qt grabbed this on purpose
 
         try:
             grabber.ungrabMouse()

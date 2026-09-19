@@ -572,6 +572,223 @@ def test_E3_mmb_pan_stays_out_of_the_scene():
 
 # ── standalone runner (mirrors the other suites) ─────────────────────────
 
+# == F - mouse-handling defects reported against the canvas =================
+
+def _combo_node():
+    """A shipped node that has both a QComboBox and a visible output port.
+
+    BoolInputNode is exactly the shape these tests need — a dropdown to
+    open, a port to click — so the fixtures exercise a real node rather than
+    a bespoke one that might not behave like anything users have.
+    """
+    from PySide6.QtWidgets import QComboBox
+
+    from weave.library.basic import BoolInputNode
+
+    node = BoolInputNode()
+    node.combo = node._widget_core.findChild(QComboBox)
+    return node
+
+
+def _visible_port(node):
+    """The node's first *visible* port.
+
+    Nodes carry hidden exec ports that never take a hit; picking blind makes
+    a hit-testing assertion pass for the wrong reason.
+    """
+    from weave.node.port import NodePort
+
+    return next(c for c in node.childItems()
+                if isinstance(c, NodePort) and c.isVisible())
+
+
+def _popup_item_scenepos(node, row: int) -> QPointF:
+    """Scene position of *row* inside the node's open combo popup."""
+    view = node.combo.view()
+    rect = view.visualRect(node.combo.model().index(row, 0))
+    popup_item = node.scene().mouseGrabberItem()
+    local = view.mapTo(view.parentWidget(), rect.center())
+    return popup_item.mapToScene(QPointF(local))
+
+
+def test_F1_a_covered_port_does_not_steal_a_click_from_the_node_on_top():
+    """Overlapping nodes: the node in front owns a click on its own body.
+
+    ``resolve_port_at`` walked the z-sorted hit list for the topmost *port*,
+    which is not the topmost *item*. A node in front has an opaque body, but
+    the walk stepped straight past it and returned a port of the node behind
+    - so clicking the front node started a connection drag from a port the
+    user could not see.
+    """
+    from weave.canvas.states.utils import ItemResolver
+
+    canvas, _view = make_canvas_and_view()
+    back = _combo_node()
+    canvas.add_node(back, (0.0, 0.0))
+    pump(100)
+
+    port = _visible_port(back)
+    pos = port.sceneBoundingRect().center()
+    assert ItemResolver.resolve_port_at(canvas, pos) is port, \
+        "fixture must start from a point where the port really is hit"
+
+    # Bury it: a second node in front, offset so that its *body* covers that
+    # point. Overlapping the two exactly would put the front node's own port
+    # there instead, which it is entitled to keep.
+    front = _combo_node()
+    canvas.add_node(front, (0.0, 0.0))
+    pump(100)
+    front.setPos(back.pos() + QPointF(back._width / 2.0, 0.0))
+    front.setZValue(back.zValue() + 1)
+    pump(50)
+
+    assert front.sceneBoundingRect().contains(pos), \
+        "fixture must place the front node over the back node's port"
+    assert ItemResolver.resolve_node_at(canvas, pos) is front, \
+        "fixture must make the front node the topmost node at that point"
+    assert _visible_port(front).sceneBoundingRect().center() != pos, \
+        "fixture must not put the front node's own port on that point"
+
+    assert ItemResolver.resolve_port_at(canvas, pos) is None, \
+        "a port buried under another node's body must not take the click"
+
+
+def test_F1b_a_port_sticking_out_past_the_cover_still_resolves():
+    """The guard is about coverage, not about being behind.
+
+    Ports protrude past the node body. Where the front node does not actually
+    cover the point, the buried node's port is the topmost thing there and
+    must still work - otherwise the fix would break ordinary connecting.
+    """
+    from weave.canvas.states.utils import ItemResolver
+
+    canvas, _view = make_canvas_and_view()
+    node = _combo_node()
+    canvas.add_node(node, (0.0, 0.0))
+    other = _combo_node()
+    canvas.add_node(other, (600.0, 600.0))   # nowhere near
+    pump(100)
+
+    port = _visible_port(node)
+    pos = port.sceneBoundingRect().center()
+    assert ItemResolver.resolve_port_at(canvas, pos) is port
+
+
+def test_F2_a_combo_popup_keeps_its_mouse_grab():
+    """Picking an item in an embedded dropdown must commit the selection.
+
+    An embedded popup grabs the mouse - that is how it receives the click
+    that picks an item. ``_drop_stale_grab`` assumed every grabber was Qt's
+    implicit press grab and dropped it on the next press, which was that very
+    click: the popup hovered on, highlight following the cursor (hover needs
+    no grab), and nothing was ever selected.
+    """
+    from interaction_harness import press, release
+
+    canvas, _view = make_canvas_and_view()
+    node = _combo_node()
+    canvas.add_node(node, (0.0, 0.0))
+    pump(100)
+
+    start = node.combo.currentIndex()
+    target = 1 - start
+
+    node.combo.showPopup()
+    pump(100)
+    popup = grabber(canvas)
+    assert popup is not None and popup.isPanel(), \
+        "expected the open popup to hold the scene mouse grab"
+
+    pos = _popup_item_scenepos(node, target)
+    press(canvas, pos)
+    pump(50)
+    release(canvas, pos, pos)
+    pump(100)
+
+    assert node.combo.currentIndex() == target, \
+        (f"clicking row {target} left the combo on "
+         f"{node.combo.currentIndex()} - the popup lost its grab")
+
+
+def test_F3_focus_frames_the_whole_node_not_the_fragment_clicked():
+    """Ctrl+double-RMB frames the node, at a scale that shows all of it.
+
+    ``itemAt`` returns the leaf under the cursor - a port, a header, the
+    widget proxy - so the framing was computed from whichever fragment was
+    clicked. And the zoom was pinned to ``zoom_max`` whatever the size, so a
+    node bigger than the viewport at that scale was framed with its edges cut
+    off.
+    """
+    canvas, view = make_canvas_and_view(1000, 700)
+    node = _combo_node()
+    canvas.add_node(node, (0.0, 0.0))
+    pump(100)
+    port = _visible_port(node)
+
+    assert view._owning_node(port) is node, \
+        "a port must resolve to the node that owns it"
+
+    # Small node: zooms in, capped at zoom_max, fully visible.
+    view._focus_on_item(port)
+    pump(50)
+    visible = view.mapToScene(view.viewport().rect()).boundingRect()
+    assert visible.contains(node.sceneBoundingRect())
+    assert view._current_zoom <= view._config.get("zoom_max", 3.0) + 1e-6
+
+    # Grown past the viewport: must zoom *out* far enough to show all of it.
+    node.prepareGeometryChange()
+    node._width = 2400.0
+    node._total_height = 1800.0
+    node.update()
+    pump(50)
+
+    view._focus_on_item(port)
+    pump(50)
+    rect = node.sceneBoundingRect()
+    visible = view.mapToScene(view.viewport().rect()).boundingRect()
+    assert visible.contains(rect), (
+        f"node {rect.width():.0f}x{rect.height():.0f} does not fit the framed "
+        f"view {visible.width():.0f}x{visible.height():.0f} "
+        f"at zoom {view._current_zoom:.3f}")
+
+
+def test_F4_plot_menu_opens_at_the_physical_cursor():
+    """The plot's context menu must not drift with canvas zoom.
+
+    The plot is a QGraphicsView inside a proxy, so the ``screenPos`` of its
+    inner scene's event is mapped without the outer canvas transform: right
+    at 100% zoom, offset everywhere else. The position now comes from
+    ``QCursor``, which no transform touches.
+    """
+    _require_pyqtgraph()
+    from PySide6.QtGui import QCursor
+
+    canvas, _view = make_canvas_and_view()
+    node = add_plot_node(canvas, (0.0, 0.0))
+    plot = node._plot_widget
+
+    # The node's own slot would exec() a modal menu; record the position
+    # instead — the position is what this test is about.
+    plot.context_menu_requested.disconnect()
+    seen = []
+    plot.context_menu_requested.connect(seen.append)
+
+    class _Ev:
+        def button(self):
+            return Qt.MouseButton.RightButton
+
+        def screenPos(self):
+            raise AssertionError(
+                "the menu position must not come from the event's screenPos")
+
+    plot._on_scene_clicked(_Ev())
+    pump(50)
+
+    assert seen, "right-click did not request a menu"
+    assert seen[0] == QCursor.pos(), \
+        f"menu asked for {seen[0]}, cursor is at {QCursor.pos()}"
+
+
 _TESTS = [
     test_A1_plot_pan_does_not_move_node,
     test_A2_policy_resolution_ancestor_walk,
@@ -585,6 +802,11 @@ _TESTS = [
     test_E1_drag_from_widget_area_still_snaps_to_grid,
     test_E2_stale_mouse_grab_cannot_teleport_a_node,
     test_E3_mmb_pan_stays_out_of_the_scene,
+    test_F1_a_covered_port_does_not_steal_a_click_from_the_node_on_top,
+    test_F1b_a_port_sticking_out_past_the_cover_still_resolves,
+    test_F2_a_combo_popup_keeps_its_mouse_grab,
+    test_F3_focus_frames_the_whole_node_not_the_fragment_clicked,
+    test_F4_plot_menu_opens_at_the_physical_cursor,
 ]
 
 

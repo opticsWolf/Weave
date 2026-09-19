@@ -173,8 +173,28 @@ class ItemResolver:
 
     @staticmethod
     def resolve_port_at(scene, scene_pos: QPointF) -> Optional[NodePort]:
-        """Convenience: find a port at *scene_pos*."""
-        return ItemResolver.resolve_at(scene, scene_pos, NodePort)
+        """Find the port at *scene_pos*, but only on the topmost node.
+
+        The plain z-walk finds the topmost *port* anywhere in the stack,
+        which is not the same thing.  Where nodes overlap, the node in
+        front covers the one behind: its body is opaque, so a click on it
+        belongs to it.  The walk, looking only for a ``NodePort``, stepped
+        straight past that body and returned a port of the node *behind* —
+        so clicking the front node over a buried port started a connection
+        drag from a node the user could not even see.
+
+        A port that sticks out past the front node's body is not affected:
+        at that point the front node is not in the hit-list at all, so it
+        is the buried node's own port that is topmost, and it wins.
+        """
+        port = ItemResolver.resolve_at(scene, scene_pos, NodePort)
+        if port is None:
+            return None
+        front = ItemResolver.resolve_node_at(scene, scene_pos)
+        owner = ItemResolver._walk_up(port, BaseControlNode)
+        if front is not None and owner is not None and owner is not front:
+            return None
+        return port
 
     @staticmethod
     def resolve_node_at(scene, scene_pos: QPointF) -> Optional[BaseControlNode]:

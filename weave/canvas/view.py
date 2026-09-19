@@ -11,7 +11,7 @@ from typing import Dict, Any, Optional
 from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget
 )
-from PySide6.QtCore import Qt, QEvent, QPointF, QTimer
+from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QTimer
 from PySide6.QtGui import QPainter, QMouseEvent, QColor
 
 from weave.themes.styles import get_style_manager, StyleCategory
@@ -256,11 +256,20 @@ class CanvasView(QGraphicsView):
         self._perform_safe_zoom_and_center(1.0, target_center)
 
     def fit_content(self):
-        rect = self.scene().itemsBoundingRect()
-        if rect.isNull():
+        self._fit_rect(self.scene().itemsBoundingRect())
+
+    def _fit_rect(self, rect: QRectF, margin: float = 0.05) -> None:
+        """Zoom and centre so *rect* fits the viewport, with a margin.
+
+        The scale is whatever makes the rect fit on its tighter axis,
+        clamped to the configured zoom range — so a rect larger than the
+        viewport zooms *out* to show all of it, which is the whole point
+        of framing something.
+        """
+        if rect.isNull() or rect.width() <= 0 or rect.height() <= 0:
             return
-        rect.adjust(-rect.width() * 0.05, -rect.height() * 0.05,
-                     rect.width() * 0.05,  rect.height() * 0.05)
+        rect = rect.adjusted(-rect.width() * margin, -rect.height() * margin,
+                              rect.width() * margin,  rect.height() * margin)
         viewport_rect = self.viewport().rect()
         if viewport_rect.width() == 0 or viewport_rect.height() == 0:
             return
@@ -276,9 +285,32 @@ class CanvasView(QGraphicsView):
         self._perform_safe_zoom_and_center(new_scale, rect.center())
 
     def _focus_on_item(self, item: QGraphicsItem):
-        target_center = item.sceneBoundingRect().center()
-        max_zoom = self._config.get('zoom_max', 3.0)
-        self._perform_safe_zoom_and_center(max_zoom, target_center)
+        """Frame *item*'s node — the whole of it — in the viewport.
+
+        Two things used to go wrong here.  ``itemAt`` hands back the leaf
+        under the cursor — a port, a header, a label, the embedded widget
+        proxy — so the framing was computed from whichever fragment
+        happened to be clicked rather than from the node.  And the zoom
+        was pinned to ``zoom_max`` regardless of size, so anything bigger
+        than the viewport at that scale was framed with its edges cut off.
+
+        Resolving up to the owning node and fitting its scene rect fixes
+        both: a small node still zooms in (up to ``zoom_max``), a large one
+        zooms out far enough to show all of it.
+        """
+        target = self._owning_node(item) or item
+        self._fit_rect(target.sceneBoundingRect(), margin=0.10)
+
+    @staticmethod
+    def _owning_node(item: QGraphicsItem) -> Optional[QGraphicsItem]:
+        """Walk up from *item* to the node that owns it, if any."""
+        from weave.node.base import BaseControlNode
+        current = item
+        while current is not None:
+            if isinstance(current, BaseControlNode):
+                return current
+            current = current.parentItem()
+        return None
 
     def _perform_safe_zoom_and_center(self, target_scale: float, center_point: QPointF):
         original_anchor = self.transformationAnchor()

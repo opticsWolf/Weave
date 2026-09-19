@@ -25,6 +25,7 @@ Interpreter: `C:\Users\Frank\AppData\Local\Python\developenv\Scripts\python.exe`
 | 5 | F4 default-state hardening | §2 F4 | ✅ done |
 | 6 | F5 docs | §2 F5 | ✅ done |
 | 7 | F9 node-movement defects (snapping + jump) | follow-up | ✅ done |
+| 8 | F10 four reported mouse-handling defects | follow-up | ✅ done |
 
 **All six commits landed.** The reported bug is fixed: LMB/MMB-drag pans the
 embedded plot natively; node drag, ports, resize, rubber-band, shortcuts,
@@ -472,6 +473,102 @@ Suite 12/12; `test_trace_following`, `test_policy_resolution`,
 `test_visibility_resize`, `test_undo_fence`, `test_styles`, `test_imports` all
 green; ruff clean. `interaction_harness` gained `view_mouse()` for gestures the
 *view* owns (panning, rubber band) rather than the scene.
+
+## Follow-up — F10: four reported mouse-handling defects
+
+Four independent user reports, each reproduced against the real scene event
+path before anything was changed. Three of them share a shape worth naming:
+**code that asks "what is here?" and gets an answer about the wrong thing** —
+the topmost port rather than the topmost item, the leaf under the cursor
+rather than the node, a mapped position rather than the physical one.
+
+### (a) A buried port stole the click from the node on top
+
+**Symptom:** with one node overlapping another, clicking the front node where
+it covers a port of the node behind started a connection drag from that hidden
+port instead of selecting/dragging the front node.
+
+**Cause:** `ItemResolver.resolve_port_at` walked the z-sorted hit list looking
+for a `NodePort` and returned the first one found. That is the topmost *port*,
+which is not the topmost *item*. The front node's body is opaque and sits
+higher in z, but the walk — looking only for ports — stepped straight past it.
+
+**Fix:** the topmost **node** owns the point. `resolve_port_at` still finds the
+topmost port, then rejects it if its owning node is not the node in front.
+Ports protrude past the body, and that case is unaffected: where the front node
+does not actually cover the point it is not in the hit list at all, so the
+buried node's own port is topmost and wins. `tests/test_widget_interaction.py`
+pins both directions (F1, F1b).
+
+### (b) A dropdown opened but never committed a selection
+
+**Symptom:** a `QComboBox` on a node opened its popup; the highlight followed
+the cursor down the list; clicking an item neither closed the popup nor changed
+the value.
+
+**Cause:** `Canvas._drop_stale_grab`, added with F9/E2 to clear a mouse grab
+that outlived its release. Its premise was "Weave never grabs the mouse
+explicitly, so any grabber here is Qt's implicit press grab". Qt, however,
+grabs on its own behalf: a popup inside a `QGraphicsProxyWidget` becomes a
+child proxy item that grabs the mouse for as long as it is open — that grab is
+*how* it receives the click that picks an item. The next press dropped it, and
+that press was the click. The highlight kept working because hover needs no
+grab, which is exactly why the popup looked alive.
+
+**Fix:** `isPanel()`. Qt marks such embedded popups as panels; nothing in
+Weave's own item tree is one (verified across node, header, body, widget host,
+ports, resize handle and the plot proxy), so it cleanly separates Qt's
+deliberate grab from the implicit press grab the method exists to clean up.
+
+Measured, with the shipped `BoolInputNode`: before, clicking row 0 left the
+combo on row 1; after, it lands on row 0. Isolating the guard confirmed this is
+the whole cause — nothing else in the press path had to change, and a drag
+begun on a popup item still does not move the node.
+
+### (c) The pyqtgraph context menu was offset at any zoom but 100%
+
+**Symptom:** right-clicking a plot opened the menu at the cursor at 100% canvas
+zoom, and increasingly far from it at any other zoom.
+
+**Cause:** `ThemeAwarePlotWidget._on_scene_clicked` took the position from
+`ev.screenPos()`. The plot is a `QGraphicsView` with its own inner scene,
+embedded in a proxy in Weave's canvas; the inner scene computes `screenPos` by
+mapping through the embedded widget, and that mapping does not traverse the
+outer canvas transform. At 100% the transform is the identity and the two
+agree — which is precisely why it only ever looked correct there.
+
+**Fix:** `QCursor.pos()`, which is the physical cursor and immune to the
+transform. This is the same fix the widget-level menus already carry
+(`folder_list`, `file_tree`, `file_permission_list`); the plot path had simply
+not been brought in line.
+
+### (d) Ctrl+double-RMB framed a fragment, at the wrong scale
+
+**Symptom:** zoom-to-node did not show the whole node.
+
+**Cause:** two bugs in `CanvasView._focus_on_item`. `itemAt` returns the *leaf*
+under the cursor — a port, the header, the widget proxy — so the framing was
+computed from whichever fragment happened to be clicked. And the zoom was
+pinned to `zoom_max` regardless of size, so anything larger than the viewport
+at that scale was framed with its edges cut off.
+
+**Fix:** resolve up to the owning node, then fit its scene rect the way
+`fit_content` fits the whole scene — extracted as `_fit_rect(rect, margin)` and
+now shared by both. A small node still zooms in, capped at `zoom_max`; a large
+one zooms *out* far enough to show all of it. Measured: a 2440×1840 node in a
+1000×700 viewport now frames at 0.316 with the whole node inside.
+
+### Tests
+
+Five added to `tests/test_widget_interaction.py` (F1, F1b, F2, F3, F4). Each of
+the four fixes was verified to fail with the fix reverted and pass with it in
+place; F1b is the regression guard for (a) and passes either way by design.
+
+One trap worth recording: nodes carry **hidden** exec ports. The first draft of
+F1 picked `childItems()`'s first `NodePort`, which is invisible and never takes
+a hit — so the assertion passed for the wrong reason, on unfixed code. The
+fixtures now select a visible port and assert the port really does resolve at
+the chosen point *before* burying it.
 
 ## Performance verification (no regression)
 

@@ -19,7 +19,7 @@ import pyqtgraph as pg
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, ClassVar
 
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtCore import Property, Signal, Qt, QTimer
 from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
@@ -219,11 +219,21 @@ class ThemeAwarePlotWidget(pg.PlotWidget):
         reaches here.  The menu request is deferred to the next event-loop turn
         so it opens after pyqtgraph finishes processing the release rather than
         re-entering from inside the event.
+
+        The position comes from ``QCursor``, not from the event.  The plot is a
+        ``QGraphicsView`` inside a ``QGraphicsProxyWidget``, so the ``screenPos``
+        of its *inner* scene's event is computed by mapping through the embedded
+        widget — a mapping that does not traverse the outer canvas transform.
+        At 100% zoom the transform is the identity and the two agree, which is
+        why this only ever looked right there; at any other zoom the menu opened
+        offset from the cursor by the zoom error.  ``QCursor.pos()`` is the
+        physical cursor and is immune to the transform — the same fix the
+        widget-level menus already use (see ``folder_list``, ``file_tree``).
         """
         try:
             if ev.button() != Qt.MouseButton.RightButton:
                 return
-            global_pos = ev.screenPos().toPoint()
+            global_pos = QCursor.pos()
         except Exception:
             return
         QTimer.singleShot(0, lambda: self.context_menu_requested.emit(global_pos))
