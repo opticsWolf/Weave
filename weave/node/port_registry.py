@@ -517,6 +517,32 @@ class PortRegistry:
 # ============================================================================
 
 
+#: A cast rule whose job is **connectability only**: the pair is legal,
+#: and the value crosses the wire unchanged.
+#:
+#: ``get_converter`` reports ``(True, None)`` for these -- the same answer
+#: it already gives for identity, for an inheritance upcast and for a
+#: Generic target -- and ``cast_value`` passes the value through. So a
+#: rule written this way permits the wire without claiming to transform
+#: what travels on it.
+#:
+#: Eleven rules use it, and they fall into three groups (the audit is in
+#: ``docs/PORT_CASTING_AUDIT.md``):
+#:
+#: * seven that were ``str()`` of a structured value -- a *repr*, which
+#:   duplicates ``PortType.formatter`` into the data path. ``Dict -> JSON``
+#:   is the real serialization and stays a conversion;
+#: * two that *expand* where every other rule wraps: ``String -> List``
+#:   yields characters and ``DirPath -> List`` yields folder contents
+#:   (and touches the filesystem to do it);
+#: * one that discards data outright: ``Dict -> Set`` keeps the keys.
+#:
+#: None of these is what a downstream node asking for a list, a set or a
+#: string is asking for, so the honest answer is to permit the connection
+#: and hand over the value as it is.
+_PASS_THROUGH = None
+
+
 def setup_default_ports():
     """Register all built-in port types. Called once on import."""
 
@@ -573,8 +599,11 @@ def setup_default_ports():
         "String", color_index=59, type_id=30, python_type=str,
         default="",
         casts_to={
-            41: lambda s: list(s),    # String -> List (chars)
-            42: lambda s: tuple(s),   # String -> Tuple
+            # Characters, not a wrapped string -- and both pairs are live
+            # in the shipped library, so converting would silently change
+            # a working wire.
+            41: _PASS_THROUGH,        # String -> List
+            42: _PASS_THROUGH,        # String -> Tuple
             #120: lambda s: Path(s),   # String -> PathBase
             #121: lambda s: Path(s),   # String -> FilePath
             #122: lambda s: Path(s),   # String -> DirPath
@@ -599,7 +628,7 @@ def setup_default_ports():
         casts_to={
             42: tuple,                # List -> Tuple
             43: set,                  # List -> Set
-            30: lambda x: str(x),    # List -> String
+            30: _PASS_THROUGH,        # List -> String (was repr)
             51: lambda x: json.dumps(x, default=str),  # List -> JSON
         }
     )
@@ -612,7 +641,7 @@ def setup_default_ports():
         casts_to={
             41: list,                 # Tuple -> List
             43: set,                  # Tuple -> Set
-            30: lambda x: str(x),    # Tuple -> String
+            30: _PASS_THROUGH,        # Tuple -> String (was repr)
         }
     )
 
@@ -624,7 +653,8 @@ def setup_default_ports():
         casts_to={
             41: lambda x: list(x),   # Set -> List
             42: lambda x: tuple(x),  # Set -> Tuple
-            30: lambda x: str(x),    # Set -> String
+            # repr, and in non-deterministic order.
+            30: _PASS_THROUGH,       # Set -> String
         }
     )
 
@@ -636,8 +666,8 @@ def setup_default_ports():
         casts_to={
             41: lambda d: list(d.items()),    # Dict -> List of (k,v)
             42: lambda d: tuple(d.items()),   # Dict -> Tuple of (k,v)
-            43: lambda d: set(d.keys()),      # Dict -> Set of keys
-            30: lambda d: str(d),             # Dict -> String
+            43: _PASS_THROUGH,                # Dict -> Set (dropped values)
+            30: _PASS_THROUGH,                # Dict -> String (was repr)
             51: lambda d: json.dumps(d, default=str),  # Dict -> JSON
         }
     )
@@ -695,7 +725,8 @@ def setup_default_ports():
                 42: lambda x: tuple(x.tolist()),                                   # NdArray -> Tuple
                 #11: lambda x: float(x) if x.size == 1 else float(x.flat[0]),      # NdArray -> Float
                 #12: lambda x: int(x) if x.size == 1 else int(x.flat[0]),          # NdArray -> Int
-                30: lambda x: str(x),                                              # NdArray -> String
+                # numpy's *truncated* repr -- lossy for anything large.
+                30: _PASS_THROUGH,                                                 # NdArray -> String
             }
         )
         # Reverse casts into NdArray
@@ -717,7 +748,8 @@ def setup_default_ports():
                 50: lambda df: df.to_dict(),                                       # DataFrame -> Dict
                 41: lambda df: df.to_dicts(),                                      # DataFrame -> List[dict] (rows)
                 51: lambda df: df.write_json(),                                    # DataFrame -> JSON
-                30: lambda df: str(df),                                            # DataFrame -> String
+                # polars' box-drawing pretty-print. Nothing reads that as data.
+                30: _PASS_THROUGH,                                                 # DataFrame -> String
             }
         )
         # Reverse casts into DataFrame
@@ -777,7 +809,8 @@ def setup_default_ports():
             default=lambda: PILImageLib.new('RGBA', (1, 1)),
             formatter=lambda x: f"PILImage({x.width}×{x.height} {x.mode})" if hasattr(x, 'mode') else str(x),
             casts_to={
-                30: lambda img: f"PILImage({img.width}×{img.height} {img.mode})",
+                # A description of the image, which is the formatter's job.
+                30: _PASS_THROUGH,   # PILImage -> String
             }
         )
 
@@ -860,7 +893,9 @@ def setup_default_ports():
         formatter=lambda p: f"Dir({p.name}/)",
         casts_to={
             30: lambda p: str(p),
-            41: lambda p: list(p.iterdir()) if p.is_dir() else [],
+            # Folder *contents*, not a wrapped path -- and filesystem I/O
+            # on the gather path to produce them.
+            41: _PASS_THROUGH,   # DirPath -> List
         }
     )
 
