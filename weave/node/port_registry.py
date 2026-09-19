@@ -208,14 +208,22 @@ class PortCastError(TypeError):
 
 #: Whether ``_gather_inputs`` converts values as they arrive.
 #:
-#: Off by default.  The cast table spent its whole life answering only
-#: *"may these two ports connect?"* -- no value was ever converted,
-#: because ``PortType.cast_value()`` had no callers -- so switching it on
-#: changes what ``compute()`` receives on every wire between two
-#: different types.  ``docs/PORT_CASTING_AUDIT.md`` is the audit of what
-#: that would do, rule by rule; this flag is what lets a graph be diffed
-#: across the change before it becomes the default.
-_CASTS_ENABLED: bool = os.environ.get("WEAVE_PORT_CASTS", "0") == "1"
+#: **On.**  For most of Weave's life it was not: the cast table answered
+#: only *"may these two ports connect?"* because ``PortType.cast_value()``
+#: had no callers, so a value crossed a wire between two different types
+#: untouched and the conversion the table promised never happened.
+#:
+#: ``docs/PORT_CASTING_AUDIT.md`` is the rule-by-rule audit that
+#: preceded turning it on, and the measured diff that justified it: of
+#: the 13 wires in the shipped library whose value changes, every one is
+#: a widening (Bool -> Float, Int -> Float), a path rendered as text, a
+#: string read as a path, or a scalar wrapped in an array -- and two of
+#: them fix real defects, including the crash when a Folder node was
+#: wired to a Silk ToolBox.
+#:
+#: ``WEAVE_PORT_CASTS=0`` turns it back off for a session, which is how
+#: a graph that behaves unexpectedly gets bisected against the change.
+_CASTS_ENABLED: bool = os.environ.get("WEAVE_PORT_CASTS", "1") != "0"
 
 
 def port_casts_enabled() -> bool:
@@ -741,8 +749,8 @@ class PortRegistry:
 #: rule written this way permits the wire without claiming to transform
 #: what travels on it.
 #:
-#: Eleven rules use it, and they fall into three groups (the audit is in
-#: ``docs/PORT_CASTING_AUDIT.md``):
+#: Thirteen rules use it, and they fall into three groups (the audit is
+#: in ``docs/PORT_CASTING_AUDIT.md``):
 #:
 #: * seven that were ``str()`` of a structured value -- a *repr*, which
 #:   duplicates ``PortType.formatter`` into the data path. ``Dict -> JSON``
@@ -750,7 +758,10 @@ class PortRegistry:
 #: * two that *expand* where every other rule wraps: ``String -> List``
 #:   yields characters and ``DirPath -> List`` yields folder contents
 #:   (and touches the filesystem to do it);
-#: * one that discards data outright: ``Dict -> Set`` keeps the keys.
+#: * three where a Dict has no single right answer: ``Dict -> Set``
+#:   keeps the keys and discards the values, and ``Dict -> List`` /
+#:   ``Dict -> Tuple`` had to choose between dropping the values and
+#:   silently changing what iterating the value yields.
 #:
 #: None of these is what a downstream node asking for a list, a set or a
 #: string is asking for, so the honest answer is to permit the connection
@@ -879,8 +890,14 @@ def setup_default_ports():
         default=dict,
         formatter=lambda x: f"Dict{{{len(x)} keys}}",
         casts_to={
-            41: lambda d: list(d.items()),    # Dict -> List of (k,v)
-            42: lambda d: tuple(d.items()),   # Dict -> Tuple of (k,v)
+            # No unambiguous answer, so no conversion. ``items()`` is
+            # lossless but silently changes what iteration yields -- a
+            # node doing ``for x in value`` gets keys today and (k, v)
+            # pairs after -- and ``keys()`` drops every value, which is
+            # what demoted Dict -> Set. JSON is the one conversion out
+            # of a Dict that means a single thing.
+            41: _PASS_THROUGH,                # Dict -> List
+            42: _PASS_THROUGH,                # Dict -> Tuple
             43: _PASS_THROUGH,                # Dict -> Set (dropped values)
             30: _PASS_THROUGH,                # Dict -> String (was repr)
             51: lambda d: json.dumps(d, default=str),  # Dict -> JSON

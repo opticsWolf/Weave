@@ -1,11 +1,19 @@
-# Port casting audit — what the cast table would do if the engine applied it
+# Port casting audit — what the cast table does now that the engine applies it
 
-`PortType.cast_value()` has no callers. `DataFlowNode._gather_inputs`
-(`weave/engine/dataflow.py:388`) hands `compute()` the value it got from
-upstream, untouched, so every registered converter is consulted when a
-wire is *drawn* and never when a value *travels*. Switching casting on
-engine-wide is about twenty lines — both `src_port.port_type` and
-`port.port_type` are in scope at the gather site.
+> **Status: done.** All five steps of the sequence below were carried
+> out on 2026-09-19 and casting is on by default. The audit is kept as
+> the record of *why* each rule ended up the way it did, and the
+> measurements are what the next change to the table has to argue
+> against. The classification counts in the tables below are the
+> originals; the two rows that moved between classes during step 5 are
+> noted where they sit.
+
+`PortType.cast_value()` had no callers. `DataFlowNode._gather_inputs`
+handed `compute()` the value it got from upstream, untouched, so every
+registered converter was consulted when a wire was *drawn* and never
+when a value *travelled*. Switching casting on engine-wide was about
+twenty lines — both `src_port.port_type` and `port.port_type` are in
+scope at the gather site.
 
 The wiring is not the work. The cast table has only ever had to answer
 *"may these two ports connect?"*, and several entries were written as
@@ -38,6 +46,11 @@ to behave when a rule is absent.
 
 Totals include the nine polars rules (5 / 1 / 3). The non-polars core is
 37 / 10 / 21.
+
+**As built, B is 13 and C is 22**: step 5 moved `Dict → List` and
+`Dict → Tuple` out of C, for the reason recorded in *The sequence, as
+executed*. The tables below keep the original classification, because
+the argument for each row is what makes the table worth keeping.
 
 
 ## The three patterns behind class B
@@ -250,6 +263,11 @@ below is unchanged by installing polars.
 
 ## Blast radius on the shipped library
 
+> **This is the estimate made before the change, not its outcome.** It
+> counts every *connectable* pair, including the class-B ones that were
+> then made pass-through. The measured result — 13 wires, all class A —
+> is in *The sequence, as executed*.
+
 Across the 65 registered node classes, **18 output→input type pairs are
 connectable and would start converting**. Ordered by how many port pairs
 each covers:
@@ -280,11 +298,20 @@ what the wire already implied. The four that are not are the reason this
 cannot be a one-commit change: `string → list` and `dirpath → list` would
 silently change wires that work today.
 
+That is what step 1 removed. All four — `dict → string`, `list →
+string`, `string → list`, `dirpath → list` — became pass-through, and
+`dict → list` followed them in step 5, which is why the measured diff
+is 13 wires rather than 18 and why none of them changes a wire that
+worked.
+
 No Silk port type declares a cast, so the agent graph is unaffected
 either way.
 
 
-## Recommended sequence
+## The sequence, as executed
+
+All five steps landed on 2026-09-19. What each one turned out to
+involve is recorded under it.
 
 1. **Set the class-B converters to `None`.** Pure table edit, no engine
    change, no behaviour change — it just stops those eleven rules from
@@ -300,8 +327,101 @@ either way.
    invalid colour) and the three unpicklable image casts.
 5. **Flip the flag on** once a graph can be diffed across it.
 
-Step 1 is worth doing whether or not the rest happens: today those
-eleven rules are dormant, and the next person to call `cast_value()` — in a
+### What actually happened
+
+**Step 1** (`72ca301`) turned out to be exactly the pure table edit it
+promised: a `_PASS_THROUGH` sentinel at eleven sites, no engine change,
+no behaviour change, because nothing called `cast_value()` yet.
+
+**Step 2** (`3f0764c`) was the step that mattered most on its own
+merits. `threaded.py` had the gather **outside any `try`**, after
+`_is_computing = True` and after the eval fence was taken, so an
+exception escaped into the scheduler and nothing released either — the
+node was stuck for the session and the held fence stalled the undo
+manager's idle wait. The multiprocess mixin caught it, logged one line
+and returned, leaving the node NORMAL and still dirty: idle-looking,
+producing nothing, and ready to re-run the same deterministic failure.
+Both now route through `_on_worker_error`, which already did the right
+things in the right order. Two neighbouring quiet returns in the
+multiprocess path were made loud with them, both permanent conditions
+that had left a node mute for the session.
+
+**Step 3** (`8ca5003`) added `convert_for_port` and the `None` skip. A
+converter that raises becomes a `PortCastError` naming the wire —
+`JSON -> Dict: JSONDecodeError: ...` rather than `Expecting value: line
+1 column 1`, which says nothing about which of a graph's wires produced
+it — with the original kept as `__cause__`.
+
+**Step 4** (`233df1c`) found that most of class C had already been
+settled by step 2's error contract: a converter that raises is now
+legible wherever it was called from. What was left was the part no
+error contract fixes — five converters that returned a plausible wrong
+answer instead of raising (`Enum -> Int` → `0`, `String -> Color` → an
+invalid colour, `List/Tuple -> Color` via the wrong `QColor` overload,
+`FilePath -> Bytes` → `b""` for a missing file, `NdArray -> PILImage`
+truncating silently), one whose result varied between processes
+(`Set -> List/Tuple` used iteration order, which for strings follows the
+per-process hash seed), and three producing a value the target node
+cannot use. For the last group, nodes now declare where their
+`compute()` runs (`_compute_context`: main / thread / process) and the
+gather site refuses a cast that would hand a QPixmap to a worker thread
+or either Qt image type to a subprocess. A *directly wired* unpicklable
+value is untouched: that is the author's arrangement and dispatch
+already reports it.
+
+**Step 5** resolved the last two rows the audit had left as *decide*
+and then measured the diff.
+
+`Dict -> List` and `Dict -> Tuple` **moved from class C to class B**,
+joining `Dict -> Set`. There is no single right answer out of a Dict:
+`items()` is lossless but silently changes what iteration yields — a
+node doing `for x in value` gets keys today and `(k, v)` pairs after —
+and `keys()` drops every value, which is what demoted `Dict -> Set` in
+the first place. `Dict -> JSON` is the one conversion out of a Dict
+that means a single thing. Class B is therefore **13** and class C
+**22**. This also removed the only wire in the measurement below that
+looked like a regression: the sole library consumer of a `list` fed
+from a `dict` is `FileKeywordSearchNode.files`, which iterates paths.
+
+### The measured diff
+
+Every wire the shipped library can draw between two *different* types
+for which a converter now exists — 65 node classes, 22 types produced,
+23 consumed:
+
+| source | target | before | after | out→in ports |
+|---|---|---|---|---|
+| Bool | Float | `True` | `1.0` | 4→8 |
+| Bool | Int | `True` | `1` | 4→10 |
+| Bool | String | `True` | `'True'` | 4→39 |
+| DirPath | dirpath_list | `WindowsPath(...)` | `['...']` | 2→4 |
+| DirPath | String | `WindowsPath(...)` | `'...'` | 2→39 |
+| FilePath | String | `WindowsPath(...)` | `'...'` | 7→39 |
+| Float | NdArray | `1.5` | `array(1.5)` | 8→2 |
+| Int | Float | `3` | `3.0` | 6→8 |
+| Int | NdArray | `3` | `array(3)` | 6→2 |
+| List | NdArray | `[1, 2, 3]` | `array([1, 2, 3])` | 5→2 |
+| PathBase | String | `WindowsPath(...)` | `'...'` | 1→39 |
+| String | FilePath | `'alpha'` | `WindowsPath('alpha')` | 26→7 |
+| String | PathBase | `'alpha'` | `WindowsPath('alpha')` | 26→3 |
+
+Thirteen wires, and **every one is class A**: a numeric widening, a path
+rendered as text, a string read as a path, or a scalar wrapped in an
+array. Each is what the target port asked for and did not previously
+get. Two of them fix real defects — `DirPath -> dirpath_list` is the
+crash when a Folder node was wired to a Silk ToolBox, and
+`String -> FilePath` is the other failing pair the validator
+measurement found.
+
+Both suites pass with casting on and with `WEAVE_PORT_CASTS=0`: 572
+parent, 922 silk, each run both ways.
+
+`WEAVE_PORT_CASTS=0` is kept deliberately. It is not a migration
+setting on its way out — it is how a graph that behaves unexpectedly
+gets bisected against this change without editing anything.
+
+Step 1 was worth doing whether or not the rest happened: at the time
+those eleven rules were dormant, and the next person to call `cast_value()` — in a
 node, a preset loader, anywhere — gets the repr of a dict where they
 expected its content.
 

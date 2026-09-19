@@ -4,11 +4,13 @@
 The cast table spent its whole life answering only *"may these two ports
 connect?"*: ``PortType.cast_value()`` had no callers, so a value crossed
 a wire between two different types untouched.  ``_gather_inputs`` now
-applies the table, behind ``WEAVE_PORT_CASTS`` / ``set_port_casts_enabled``.
+applies the table.  It is on by default; ``WEAVE_PORT_CASTS=0`` and
+``set_port_casts_enabled()`` turn it off, which is how a graph that
+behaves unexpectedly gets bisected against the change.
 
-Two properties matter more than the conversion itself.  With the flag
-off nothing may change at all, because that is what makes the step
-reviewable.  And ``None`` is never converted, because at this site it
+Two properties matter more than the conversion itself.  With casting
+off nothing may change at all, because that is what makes the opt-out
+worth having.  And ``None`` is never converted, because at this site it
 means four different things -- unconnected, disabled upstream, a failed
 widget read, and occasionally a real value -- of which only the last is
 data.
@@ -54,10 +56,10 @@ def casting_on():
 def casting_off():
     """The other direction, stated rather than assumed.
 
-    The whole suite is meant to be runnable with ``WEAVE_PORT_CASTS=1``
-    -- that is how the blast radius gets measured before step 5 makes
-    casting the default -- so a test about the off behaviour must set it
-    rather than inherit whatever the environment happens to say.
+    The whole suite is meant to be runnable with ``WEAVE_PORT_CASTS=0``
+    as well as with the default -- that is how the blast radius stays
+    measurable -- so a test about the off behaviour must set it rather
+    than inherit whatever the environment happens to say.
     """
     from weave.node.port_registry import set_port_casts_enabled
 
@@ -111,8 +113,8 @@ def _canvas():
 
 # ── the flag ────────────────────────────────────────────────────────────
 
-def test_casting_is_off_unless_the_environment_asks():
-    """The default must stay off until step 5 of the audit's sequence.
+def test_casting_is_on_unless_the_environment_opts_out():
+    """Step 5: casting is the default, and WEAVE_PORT_CASTS=0 is the escape.
 
     Asserted against the variable rather than the live flag, because the
     suite is deliberately run both ways.
@@ -121,10 +123,10 @@ def test_casting_is_off_unless_the_environment_asks():
 
     from weave.node.port_registry import port_casts_enabled
 
-    if os.environ.get("WEAVE_PORT_CASTS", "0") == "1":
-        assert port_casts_enabled(), "the variable must be honoured"
+    if os.environ.get("WEAVE_PORT_CASTS", "1") == "0":
+        assert not port_casts_enabled(), "the opt-out must be honoured"
     else:
-        assert not port_casts_enabled(), "off is the default"
+        assert port_casts_enabled(), "on is the default"
 
 
 def test_with_the_flag_off_the_value_is_untouched(casting_off):

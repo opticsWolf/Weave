@@ -3,7 +3,7 @@
 
 ``docs/PORT_CASTING_AUDIT.md`` classified every registered cast rule
 into three groups.  These tests pin the one the audit *changed*: the
-eleven class-B rules that permit a connection without claiming to
+thirteen class-B rules that permit a connection without claiming to
 transform the value, and the neighbouring class-A rules they are most
 easily confused with.
 
@@ -33,6 +33,8 @@ PASS_THROUGH_PAIRS = [
     ("string", "tuple"),       # same
     ("dirpath", "list"),       # folder contents, and filesystem I/O
     ("dict", "set"),           # drops every value
+    ("dict", "list"),          # keys() drops values, items() changes iteration
+    ("dict", "tuple"),         # same
     ("dict", "string"),        # repr; Dict -> JSON is the real one
     ("list", "string"),        # repr
     ("tuple", "string"),       # repr
@@ -86,7 +88,8 @@ def test_the_conversions_class_b_is_confused_with_still_convert():
     by = PortRegistry._by_name
     # Dict -> JSON is serialization, unlike Dict -> String.
     assert by["json"].cast_value({"a": 1}, by["dict"]) == '{"a": 1}'
-    # List -> Tuple wraps rather than reprs.
+    # List -> Tuple wraps rather than reprs; it is only out of a *Dict*
+    # that a sequence target has no single right answer.
     assert by["tuple"].cast_value([1, 2], by["list"]) == (1, 2)
     # DirPath -> String is a path as text; it is DirPath -> List that listed.
     assert isinstance(by["string"].cast_value(by["dirpath"].default_factory(),
@@ -94,7 +97,7 @@ def test_the_conversions_class_b_is_confused_with_still_convert():
 
 
 def test_no_pass_through_rule_leaked_into_the_rest_of_the_table():
-    """Exactly the audited eleven, and nothing else, converts nothing."""
+    """Exactly the audited thirteen, and nothing else, converts nothing."""
     actual = {
         (PortRegistry._by_id[s].name.lower(),
          PortRegistry._by_id[t].name.lower())
