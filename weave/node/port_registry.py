@@ -680,7 +680,7 @@ class PortRegistry:
 #
 #  ARRAYS / DATAFRAMES
 #   80  = NdArray           (numpy - optional)
-#   81  = DataFrame         (polars - optional)
+#   81  = DataFrame         (polars - a declared dependency)
 #
 #  IMAGE
 #  100  = Image             (abstract parent for all image types)
@@ -980,6 +980,10 @@ def setup_default_ports():
         log.info("numpy not available — 'NdArray' port type will not be registered")
 
     # --- Polars DataFrame ---
+    # polars is a declared dependency (see the README), so this is
+    # expected to succeed. The guard stays because this module is
+    # imported by the engine itself: a missing optional-looking import
+    # should cost the DataFrame port, not the whole application.
     try:
         import polars as pl
         DATAFRAME = _reg(

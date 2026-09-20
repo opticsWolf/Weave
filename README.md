@@ -15,6 +15,7 @@
 
 - Python 3.12+
 - [PySide6](https://pypi.org/project/PySide6/)
+- [Polars](https://pypi.org/project/polars/) — backs the `DataFrame` port type and the built-in Polars Table node
 - [NumPy](https://pypi.org/project/numpy/) *(optional — needed by the bundled numpy plugin)*
 
 ## Installation
@@ -24,7 +25,7 @@ Weave is **run in place** — there is no build system and nothing to install fr
 ```bash
 git clone --recurse-submodules https://github.com/opticsWolf/Weave.git
 cd Weave
-pip install PySide6 numpy
+pip install PySide6 polars numpy
 ```
 
 `--recurse-submodules` fetches the [Silk](https://github.com/opticsWolf/Silk) agent plugin. Cloned without it? Run `git submodule update --init`.
