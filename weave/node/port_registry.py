@@ -159,6 +159,83 @@ def _ordered(values):
         return list(values)
 
 
+def _json_to_list(text: str):
+    """The decoded payload, when it is a JSON array -- or a refusal.
+
+    This used to answer a JSON *object* with ``list(parsed.items())``,
+    and anything else with whatever ``.items()`` raised on it.  Both
+    were wrong in the same way.
+
+    The pairs are the conversion ``Dict -> List`` deliberately refuses
+    to make: iterating a dict gives keys, ``.items()`` gives 2-tuples,
+    and no downstream node can know which it is getting, so that rule
+    passes the dict through raw rather than choose.  Going through JSON
+    is not a licence to choose either.
+
+    A scalar (``5``, ``true``, ``null``) is valid JSON, so the port's
+    validator accepts it and the wire connects -- and then ``.items()``
+    raised an ``AttributeError`` naming ``int``, which says nothing
+    about the graph.  A payload that is not a sequence has no List in
+    it; saying so, and naming what arrived instead, is the only honest
+    answer.
+    """
+    parsed = json.loads(text)
+    if isinstance(parsed, list):
+        return parsed
+    raise TypeError(
+        f"JSON -> List: the payload decodes to "
+        f"{type(parsed).__name__}, not an array. Wire it to a Dict port, "
+        f"or give the source a List port.")
+
+
+def _dataframe_to_dict(df):
+    """Column name -> a *list* of values, not a polars ``Series``.
+
+    ``DataFrame.to_dict()`` keeps each column as a ``Series``, which is
+    a Dict in shape only: the one thing a Dict port promises is that
+    what comes out of it is plain Python, and the very next hop proves
+    it is not -- ``Dict -> JSON`` is ``json.dumps``, and that raises
+    ``Object of type Series is not JSON serializable``.
+
+    ``as_series=False`` is the whole fix.  The cost is that the columns
+    are copied out of Arrow into Python lists, which is what any
+    consumer of a Dict was going to force anyway.
+    """
+    return df.to_dict(as_series=False)
+
+
+def _ndarray_to_dataframe(arr):
+    """A frame with one column per array column -- for arrays that have them.
+
+    A table is two-dimensional and an ndarray need not be, so the three
+    shapes that map onto one are handled and the rest are refused:
+
+    * 0-d -- the scalar, as a 1x1 frame.  It used to reach ``len()`` on
+      an unsized object.
+    * 1-d -- one column, ``col_0``.
+    * 2-d -- one column per column.
+
+    Anything higher used to fall into the 1-d branch, because the test
+    was ``ndim == 2`` with an ``else``.  A (2, 2, 2) array came out as
+    a 2x1 frame whose single column held nested lists: a table that
+    renders, that can be scrolled, and that is not the data.  A cast
+    that silently reshapes is worse than one that stops, because
+    nothing downstream can tell it happened.
+    """
+    import polars as pl
+
+    if arr.ndim == 0:
+        return pl.DataFrame({"col_0": [arr.item()]})
+    if arr.ndim == 1:
+        return pl.DataFrame({"col_0": arr})
+    if arr.ndim == 2:
+        return pl.DataFrame(
+            {f"col_{i}": arr[:, i] for i in range(arr.shape[1])})
+    raise ValueError(
+        f"NdArray -> DataFrame: a {arr.ndim}-dimensional array of shape "
+        f"{arr.shape} has no columns. Reshape or slice it in the node.")
+
+
 #: Port types whose values cannot be pickled, so a converter producing
 #: one must not run for a node that computes in a subprocess.
 _UNPICKLABLE_TYPES = frozenset({"qimage", "qpixmap"})
@@ -922,7 +999,7 @@ def setup_default_ports():
         formatter=lambda x: f"JSON({len(x)} chars)" if isinstance(x, str) else str(x),
         casts_to={
             50: lambda j: json.loads(j),      # JSON -> Dict
-            41: lambda j: parsed if isinstance((parsed := json.loads(j)), list) else list(parsed.items()),  # JSON -> List
+            41: _json_to_list,               # JSON -> List (arrays only)
             30: lambda j: j,                   # JSON -> String (identity)
         }
     )
@@ -991,7 +1068,7 @@ def setup_default_ports():
             default=lambda: pl.DataFrame(),
             formatter=lambda x: f"DataFrame({x.shape[0]}×{x.shape[1]})",
             casts_to={
-                50: lambda df: df.to_dict(),                                       # DataFrame -> Dict
+                50: _dataframe_to_dict,                                            # DataFrame -> Dict
                 41: lambda df: df.to_dicts(),                                      # DataFrame -> List[dict] (rows)
                 51: lambda df: df.write_json(),                                    # DataFrame -> JSON
                 # polars' box-drawing pretty-print. Nothing reads that as data.
@@ -1005,8 +1082,7 @@ def setup_default_ports():
 
         # NdArray <-> DataFrame (only if numpy is also available)
         if 80 in PortRegistry._by_id:
-            import numpy as np
-            _cast[(80, 81)] = lambda arr: pl.DataFrame({f"col_{i}": arr[:, i] for i in range(arr.shape[1])} if arr.ndim == 2 else {"col_0": arr})
+            _cast[(80, 81)] = _ndarray_to_dataframe                                 # NdArray -> DataFrame
             _cast[(81, 80)] = lambda df: df.to_numpy()
     except ImportError:
         log.info("polars not available — 'DataFrame' port type will not be registered")

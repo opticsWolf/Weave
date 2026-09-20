@@ -264,12 +264,23 @@ and the blast-radius count below was unchanged by installing polars.
 (added 2026-09-20) has one node, a table view, whose single input is a
 `DataFrame`. That makes `Dict → DataFrame` and `List → DataFrame`
 reachable — both class A, both `pl.DataFrame(...)` constructors — and
-takes the measured diff from 13 wires to 15. The other seven stay
-dormant, because the suite consumes a `DataFrame` and nothing produces
-one; the three class-C rules among them (`DataFrame → Dict` leaking
-`polars.Series`, `NdArray → DataFrame` folding a 3-D array into one
-column, `JSON → DataFrame`) are therefore still unreachable, and would
-wake the moment a node *emits* a frame.
+takes the measured diff from 13 wires to 15.
+
+**A third was wrong to call dormant.** `NdArray → DataFrame` needs a
+node that *emits* an ndarray, not one that emits a frame, and the
+bundled numpy suite has thirty of them — so that wire has been one drag
+from the table view since the suite landed. The count above stands (it
+measures the shipped library's existing wires, and nobody had drawn
+this one yet), but the rule was live, not unreachable, and it was the
+worst of the three: a 3-D array came out as a one-column frame of
+nested lists that renders and scrolls and is not the data. It is fixed
+in step 6 below.
+
+The remaining six stay dormant, because the suite consumes a
+`DataFrame` and nothing produces one. That still covers two class-C
+rules — `DataFrame → Dict` leaking `polars.Series` and
+`JSON → DataFrame` — which would wake the moment a node emits a frame.
+The first is fixed in step 6 anyway; the second is left alone.
 
 The suite is opt-in and polars is optional, so a graph in an
 environment without it has no `DataFrame` port type at all and the nine
@@ -396,6 +407,37 @@ that means a single thing. Class B is therefore **13** and class C
 **22**. This also removed the only wire in the measurement below that
 looked like a regression: the sole library consumer of a `list` fed
 from a `dict` is `FileKeywordSearchNode.files`, which iterates paths.
+
+**Step 6** (this commit) took the three class-C rules that were still
+open and had a reachable or imminent failure. All three shared a shape:
+handed a value outside the case their author had in mind, they returned
+something plausible instead of stopping. They are now named functions
+rather than lambdas, which is what let each one carry its reason.
+
+`JSON -> List` decoded the payload and, if it was not a list, answered
+`list(parsed.items())`. That is precisely the conversion `Dict -> List`
+refuses to make one rule above, for the reason given there — and every
+JSON *scalar* (`5`, `true`, `"hi"`, `null`) is valid JSON that the
+port's own validator accepts, so the wire connected and then died on
+`.items()` with an `AttributeError` naming `int`. It now delivers
+arrays and refuses anything else, naming what the payload decoded to.
+
+`DataFrame -> Dict` used `df.to_dict()`, which keeps each column as a
+`polars.Series`. The one thing a Dict port promises is plain Python,
+and the next hop proved it was not: `Dict -> JSON` is `json.dumps`,
+which raises *Object of type Series is not JSON serializable*. Fixed
+with `as_series=False`.
+
+`NdArray -> DataFrame` tested `ndim == 2` with an `else`, so 0-d and
+3-d arrays both fell into the 1-d branch — the first reaching `len()`
+on an unsized object, the second producing the nested-list frame
+described above. 0-d is now a 1x1 frame, 1-d and 2-d are unchanged,
+and 3-d and higher refuse with the shape in the message.
+
+Two class-C rules are left, `QImage -> Bytes` and `QPixmap -> Bytes`.
+Neither is reachable by any wire: no node in the library or in either
+bundled suite declares a `QImage`, `QPixmap` or `Bytes` port at all.
+They stay as they are until one does.
 
 ### The measured diff
 
