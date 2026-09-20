@@ -15,8 +15,8 @@
 
 - Python 3.12+
 - [PySide6](https://pypi.org/project/PySide6/)
-- [Polars](https://pypi.org/project/polars/) — backs the `DataFrame` port type and the built-in Polars Table node
 - [NumPy](https://pypi.org/project/numpy/) *(optional — needed by the bundled numpy plugin)*
+- [Polars](https://pypi.org/project/polars/) *(optional — needed by the bundled polars plugin and the `DataFrame` port type)*
 
 ## Installation
 
@@ -25,7 +25,7 @@ Weave is **run in place** — there is no build system and nothing to install fr
 ```bash
 git clone --recurse-submodules https://github.com/opticsWolf/Weave.git
 cd Weave
-pip install PySide6 polars numpy
+pip install PySide6 numpy polars
 ```
 
 `--recurse-submodules` fetches the [Silk](https://github.com/opticsWolf/Silk) agent plugin. Cloned without it? Run `git submodule update --init`.
@@ -102,6 +102,7 @@ Plugins are ordinary Python packages under `weave/plugins/`. On import, discover
 | Plugin | Location | Notes |
 |---|---|---|
 | **numpy** | `weave/plugins/numpy/` | bundled in-repo |
+| **polars** | `weave/plugins/polars/` | bundled in-repo |
 | **Silk** | `weave/plugins/silk/` | LLM agent suite; **git submodule** → [opticsWolf/Silk](https://github.com/opticsWolf/Silk), tracks `dev` |
 
 Because Silk is a submodule, `weave/plugins/silk/` in a Weave checkout *is* the Silk repository checkout — develop there, push to Silk, then bump the pinned commit in Weave:

@@ -146,7 +146,7 @@ def test_the_table_widgets_actually_skip_the_dedup_now():
 
     pl = pytest.importorskip("polars")
     from weave.widgetcore.adapter import generic_set
-    from weave.widgets.polars_table import PolarsTableWidget
+    from weave.plugins.polars.widgets.polars_table import PolarsTableWidget
 
     widget = PolarsTableWidget()
 
@@ -171,7 +171,7 @@ def test_neither_table_widget_reimplements_set_value():
     pytest.importorskip("numpy")
     from weave.plugins.numpy.widgets.numpy_table import NumpyTableWidget
     from weave.widgets.composite_value import CompositeValueWidget
-    from weave.widgets.polars_table import PolarsTableWidget
+    from weave.plugins.polars.widgets.polars_table import PolarsTableWidget
 
     for cls in (PolarsTableWidget, NumpyTableWidget):
         assert "set_value" not in vars(cls), (

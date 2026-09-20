@@ -54,7 +54,7 @@ def casting_on():
 
 
 def _view():
-    from weave.library.polars_view import PolarsTableViewNode
+    from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
 
     return PolarsTableViewNode()
 
@@ -158,12 +158,13 @@ def test_the_node_is_registered_with_a_resolvable_icon():
     The resolver's last step is ``return None``, so the node simply had
     no icon rather than failing loudly.
     """
-    import weave.library  # noqa: F401
-    from weave.library.polars_view import PolarsTableViewNode
+    import weave.plugins.polars  # noqa: F401
+    from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
     from weave.node.icons import NodeIconProvider
     from weave.registry import NODE_REGISTRY
 
-    assert PolarsTableViewNode in NODE_REGISTRY.get_all_nodes()
+    assert PolarsTableViewNode in NODE_REGISTRY.get_all_nodes(), (
+        "importing the suite must register it")
     assert PolarsTableViewNode.node_class == "Polars"
 
     resolved = NodeIconProvider._resolve_full_path(PolarsTableViewNode)

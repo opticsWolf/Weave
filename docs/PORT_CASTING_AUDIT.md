@@ -256,10 +256,24 @@ canonical sample suggests: a dict of scalars becomes a one-row frame, a
 list of scalars becomes a `column_0` frame, and an empty list becomes an
 empty frame rather than raising. That tolerance is why they are class A.
 
-**In practice these nine are dormant.** No node in the shipped library
-declares a `DataFrame` port, so none of them can be reached by a wire
-today; they exist for user and plugin nodes. The blast-radius count
-below is unchanged by installing polars.
+**In practice these nine were dormant.** No node declared a `DataFrame`
+port when this was measured, so none of them could be reached by a wire
+and the blast-radius count below was unchanged by installing polars.
+
+**Two of them are no longer dormant.** The `weave.plugins.polars` suite
+(added 2026-09-20) has one node, a table view, whose single input is a
+`DataFrame`. That makes `Dict → DataFrame` and `List → DataFrame`
+reachable — both class A, both `pl.DataFrame(...)` constructors — and
+takes the measured diff from 13 wires to 15. The other seven stay
+dormant, because the suite consumes a `DataFrame` and nothing produces
+one; the three class-C rules among them (`DataFrame → Dict` leaking
+`polars.Series`, `NdArray → DataFrame` folding a 3-D array into one
+column, `JSON → DataFrame`) are therefore still unreachable, and would
+wake the moment a node *emits* a frame.
+
+The suite is opt-in and polars is optional, so a graph in an
+environment without it has no `DataFrame` port type at all and the nine
+rules do not exist: 68 registry rules rather than 77.
 
 ## Blast radius on the shipped library
 

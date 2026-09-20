@@ -10,6 +10,7 @@ Optional node suites.  Nothing here is imported automatically —
 an application opts in per suite:
 
     import weave.plugins.numpy   # numpy analysis nodes
+    import weave.plugins.polars  # polars table view (needs polars)
     import weave.plugins.silk    # Silk agent suite: GGUF loader, toolbox,
                                  # roles, autonomous agents (needs llama_cpp)
 

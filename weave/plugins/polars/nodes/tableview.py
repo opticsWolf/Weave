@@ -10,7 +10,9 @@ Polars table view node
 ----------------------
 Basic spreadsheet-style view node for Polars DataFrames — built on
 the same structure as the numpy plugin's ``NumpyTableViewNode``. Uses
-the engine's own ``DataFrame`` port type (type id 81, polars-backed).
+the engine's own ``DataFrame`` port type (type id 81, polars-backed),
+which is registered in ``weave.node.port_registry`` behind an optional
+import, exactly as numpy's ``NdArray`` is.
 
 **The wire does the converting.** ``_gather_inputs`` applies the cast
 table before ``compute`` runs, so a ``Dict``, ``List``, ``JSON`` or
