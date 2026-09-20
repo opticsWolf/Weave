@@ -57,9 +57,10 @@ RULE_DOCS: dict[str, str] = {
               "inner signals at all are exempt.",
     "WVW204": "Overriding set_value() instead of _write() bypasses the base "
               "class's dedup and inner-signal blocking, reopening the feedback "
-              "loops the base exists to prevent. The one defensible exception "
-              "is dodging the scalar `==` check for ndarray/DataFrame values "
-              "(see NumpyTableWidget) — hence relaxed downgrades this to info.",
+              "loops the base exists to prevent. Dodging the scalar `==` check "
+              "for ndarray/DataFrame values used to be the one defensible "
+              "reason; _values_equal() now covers it in one line, so the copy "
+              "buys nothing. Relaxed still downgrades this to info.",
     "WVW205": "set_value() blocks the signals of every widget returned by "
               "_internal_signal_sources() before calling _write(). An inner "
               "widget wired straight to _notify_value_changed but absent from "

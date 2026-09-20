@@ -18,9 +18,9 @@ model so dock clones show the same data zero-copy.
 
 The model stays lazy: rows and columns map onto the frame's shape and
 cell values are read on demand (``df.item``) — a large frame renders
-without being materialized into Python objects upfront. ``set_value``
-bypasses the base class's array-equality check (the numpy widget's
-pattern) — DataFrames don't survive ``current == value`` dedup.
+without being materialized into Python objects upfront.
+``_values_equal`` opts out of the base class's dedup (the numpy
+widget's pattern) — DataFrames don't survive ``current == value``.
 """
 from __future__ import annotations
 
@@ -135,8 +135,9 @@ class PolarsTableWidget(CompositeValueWidget):
 
     Structure mirrors the engine's ``NumpyTableWidget``: the model is
     injected into mirror clones and *shared* (zero-copy sync), the
-    shape footer tracks the shared model's resets, and ``set_value``
-    bypasses the base class's scalar-equality dedup.
+    shape footer tracks the shared model's resets, and
+    ``_values_equal`` opts out of the base class's scalar-equality
+    dedup.
     """
 
     # Declare MirrorContract for zero-copy sync (V6 Rule 15) —
@@ -219,22 +220,15 @@ class PolarsTableWidget(CompositeValueWidget):
         # read-only viewer.
         return []
 
-    def set_value(self, value: Any) -> None:
-        """Bypass the base class scalar equality check which is not
-        meaningful for DataFrames (and is slow/fragile on them)."""
-        self._suppress_change_emission = True
-        try:
-            self._write(value)
-        finally:
-            self._suppress_change_emission = False
+    def _values_equal(self, current: Any, value: Any) -> bool:
+        """Never skip a write: DataFrames have no meaningful scalar equality.
 
-        # Re-read after write to ensure value is properly updated
-        try:
-            new_value = self._read()
-        except Exception:
-            new_value = value
-
-        self.value_changed.emit(new_value)
+        This is the whole of what used to be a copied ``set_value``
+        override -- the base class owns the signal-blocking and the
+        single emit, and only the "is this the same value?" question
+        was ever different here.
+        """
+        return False
 
 
 __all__ = ["PolarsTableModel", "PolarsTableWidget"]

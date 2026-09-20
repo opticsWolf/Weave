@@ -359,8 +359,10 @@ def wvw204(fm, r):
             r.emit(c.methods["set_value"].lineno, 0,
                    f"'{c.name}' overrides set_value() — this bypasses the base "
                    f"class dedup and signal-blocking; override _write() "
-                   f"instead. (Legitimate only to dodge the scalar equality "
-                   f"check on array/frame values, as NumpyTableWidget does.)")
+                   f"instead. To skip the dedup for a value with no scalar "
+                   f"equality (ndarray, DataFrame) override _values_equal() "
+                   f"— that hook exists so the write path does not get "
+                   f"copied.")
 
 
 @rule("WVW205", "inner widget connected to _notify_value_changed is missing "

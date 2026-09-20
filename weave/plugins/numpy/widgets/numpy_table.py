@@ -125,21 +125,12 @@ class NumpyTableWidget(CompositeValueWidget):
         # Empty since the user cannot edit values directly in this read-only viewer
         return []
 
-    def set_value(self, value: Any) -> None:
-        """
-        Bypass the base class scalar equality check which crashes when evaluating
-        NumPy arrays.
-        """
-        self._suppress_change_emission = True
-        try:
-            self._write(value)
-        finally:
-            self._suppress_change_emission = False
+    def _values_equal(self, current: Any, value: Any) -> bool:
+        """Never skip a write: ndarrays have no meaningful scalar equality.
 
-        # Re-read after write to ensure value is properly updated
-        try:
-            new_value = self._read()
-        except Exception:
-            new_value = value
-
-        self.value_changed.emit(new_value)
+        This is the whole of what used to be a copied ``set_value``
+        override -- the base class owns the signal-blocking and the
+        single emit, and only the "is this the same value?" question
+        was ever different here.
+        """
+        return False

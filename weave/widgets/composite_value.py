@@ -113,6 +113,37 @@ class CompositeValueWidget(QWidget):
         """
         return []
 
+    def _values_equal(self, current: Any, value: Any) -> bool:
+        """Whether :meth:`set_value` may skip the write.  Override.
+
+        The default is ``==``, guarded so that a value whose equality is
+        not a ``bool`` -- an ndarray, a DataFrame -- cannot crash a
+        write or answer with something that is not a yes/no.
+
+        Override it with ``return False`` for a value that has no
+        meaningful scalar equality, rather than overriding
+        :meth:`set_value` itself: the question *"is this the same
+        value?"* is the only part of a programmatic write that differs
+        between widgets, and copying the rest is how two widgets end up
+        with their own subtly different idea of signal-blocking.
+        """
+        if current is value:
+            return True
+        try:
+            eq = (current == value)
+        except Exception:
+            # Incompatible array shapes raise rather than answer.
+            return False
+        if isinstance(eq, bool):
+            return eq
+        if hasattr(eq, "all"):
+            try:
+                return bool(eq.all())
+            except Exception:
+                # polars answers `.all()` with another frame.
+                return False
+        return False
+
     # ── Public API ─────────────────────────────────────────────────
 
     def get_value(self) -> Any:
@@ -131,22 +162,7 @@ class CompositeValueWidget(QWidget):
         except Exception:
             current = None
 
-        # Safe equality check that prevents NumPy/Pandas broadcast crashes
-        is_equal = False
-        if current is value:
-            is_equal = True
-        else:
-            try:
-                eq = (current == value)
-                if isinstance(eq, bool):
-                    is_equal = eq
-                elif hasattr(eq, "all"):
-                    is_equal = bool(eq.all())
-            except Exception:
-                # Swallows ValueError from incompatible array shapes
-                is_equal = False
-
-        if is_equal:
+        if self._values_equal(current, value):
             return
 
         sources = self._internal_signal_sources()
@@ -192,11 +208,21 @@ class CompositeValueWidget(QWidget):
     #
     # USER property — the mirror engine's auto-synthesis path picks
     # this up without any per-subclass declaration.
+    #
+    # The accessors are looked up on ``self``, not bound here. Passing
+    # ``fget=get_value`` captures *this class's* function object at
+    # class-definition time, so a subclass that overrides ``set_value``
+    # never sees a write that arrives through the property -- and that
+    # is the path ``WidgetCore.push_display`` takes, via
+    # ``adapter.generic_set``'s USER-property branch. Both table widgets
+    # override ``set_value`` precisely to skip the scalar-equality dedup
+    # on a value it cannot compare (an ndarray, a DataFrame), and both
+    # were silently not getting it.
 
     value = Property(
         object,
-        fget=get_value,
-        fset=set_value,
+        fget=lambda self: self.get_value(),
+        fset=lambda self, value: self.set_value(value),
         notify=value_changed,
         user=True,
     )
