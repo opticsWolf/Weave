@@ -423,7 +423,28 @@ class BaseControlNode(Node, NodeDataFlow):
         no longer schedule here — they wait event-driven in
         :meth:`_defer_at_barrier` and re-enter through this method only
         once an upstream has actually finished.
+
+        No scene, no evaluation.  Construction (``on_ui_change``),
+        direct ``apply_port_value`` calls and widget edits on a node
+        that lives outside any canvas would otherwise queue real
+        worker evaluations into the void: nothing downstream to feed,
+        nothing on screen to show, and a result that delivers into
+        widgets the collector may already have taken by the time the
+        loop pumps.  A node constructed scene-less and added to a
+        canvas in the same event-loop turn is picked up by the
+        ``_post_init_eval`` queued in ``__init__`` — the same gate,
+        one tick later.  (``add_node`` itself does not dirty; that
+        timer is what recovers the node.)
+
+        The return sits *above* ``_eval_pending`` deliberately, so
+        nothing latches.  A canvas node's construction-time
+        ``on_ui_change`` reaches this method before the node has a
+        scene; were the flag left set, ``_post_init_eval``'s
+        ``set_dirty`` would find the node already pending and skip
+        scheduling it, and the node would never evaluate at all.
         """
+        if not self._is_scene_valid():
+            return
         self._eval_pending = True
         try:
             scene = self.scene()
