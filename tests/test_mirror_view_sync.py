@@ -104,6 +104,57 @@ def test_selection_follows_in_both_directions(qapp, slot_errors):
     assert slot_errors == []
 
 
+def test_the_receiver_still_hears_its_own_selection_change(qapp,
+                                                          slot_errors):
+    """Delivered, not muted: a guard breaks the echo, not blockSignals.
+
+    Blocking the receiver's signals left its view unrepainted and any
+    widget-level follower (detail panes, row counters) stale until the
+    next local click.
+    """
+    source, _host, mirror, *_ = _mirrored_table(qapp)
+    heard = []
+    mirror.selectionModel().selectionChanged.connect(
+        lambda *_: heard.append(1))
+
+    _select_row(source, 2)
+
+    assert heard, "the mirror's selectionChanged never fired"
+
+
+@pytest.mark.parametrize("direction", ["source_to_mirror",
+                                       "mirror_to_source"])
+def test_the_current_index_travels_with_the_selection(qapp, slot_errors,
+                                                      direction):
+    """``select()`` never moves current; row actions anchor on it."""
+    source, _host, mirror, *_ = _mirrored_table(qapp)
+    origin, target = ((source, mirror) if direction == "source_to_mirror"
+                      else (mirror, source))
+
+    _select_row(origin, 3)
+
+    assert target.selectionModel().currentIndex().row() == 3
+
+
+def test_a_sync_does_not_write_back_into_its_origin(qapp, slot_errors):
+    """The guard, observed directly.
+
+    Counting signals cannot see an echo: writing an identical selection
+    back is a no-op Qt does not emit.  But the write happens, and where
+    the two sides represent one selection differently it ping-pongs.
+    So watch the origin's ``select`` itself.
+    """
+    source, _host, _mirror, *_ = _mirrored_table(qapp)
+    sel = source.selectionModel()
+    writes = []
+    real_select = sel.select
+    sel.select = lambda *a: (writes.append(a), real_select(*a))[1]
+
+    real_select(source.model().index(1, 0), ROWS)
+
+    assert writes == [], "the mirror's forwarder wrote back into the source"
+
+
 # ======================================================================
 # Teardown
 # ======================================================================

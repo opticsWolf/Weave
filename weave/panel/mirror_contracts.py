@@ -22,7 +22,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
-from PySide6.QtCore import QMetaProperty, QItemSelectionModel
+from PySide6.QtCore import QMetaProperty, QItemSelectionModel, QModelIndex
 from PySide6.QtWidgets import (
     QWidget,
     QSpinBox, QDoubleSpinBox,
@@ -629,6 +629,11 @@ def wire_selection_sync(
 ) -> List[Tuple[Any, Callable]]:
     """Binds the selection models of two widgets to keep highlight states in sync.
 
+    A shared reentrancy guard (not signal blocking) breaks the echo:
+    the receiving side's ``selectionChanged`` must still fire, or its
+    view never repaints the highlight and widget-level followers
+    (detail panes, row counters) go stale until the next local click.
+
     The forwarders capture the *views* and resolve the selection models
     on every fire, never the models snapshotted at wire time: either end
     may die outside panel teardown, and a snapshotted model then raises
@@ -651,19 +656,30 @@ def wire_selection_sync(
     if src_sel is None or mir_sel is None:
         return []
 
+    guard = {"active": False}
+
     def _copy(from_view: QWidget, to_view: QWidget) -> None:
+        if guard["active"]:
+            return
         if not (_cpp_is_valid(from_view) and _cpp_is_valid(to_view)):
             return
         src = from_view.selectionModel()
         dst = to_view.selectionModel()
         if src is None or dst is None:
             return
-        was = dst.signalsBlocked()
-        dst.blockSignals(True)
+        guard["active"] = True
         try:
-            dst.select(src.selection(), QItemSelectionModel.ClearAndSelect)
+            sel = src.selection()
+            dst.select(sel, QItemSelectionModel.ClearAndSelect)
+            # select() never moves current, but detail panes and
+            # row actions anchor on it — carry it over (NoUpdate keeps
+            # the just-synced selection untouched).
+            indexes = sel.indexes()
+            dst.setCurrentIndex(
+                indexes[0] if indexes else QModelIndex(),
+                QItemSelectionModel.NoUpdate)
         finally:
-            dst.blockSignals(was)
+            guard["active"] = False
 
     def _src_to_mir(*_args):
         _copy(source_widget, mirror_widget)
