@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QSplitter,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -304,11 +305,51 @@ def test_each_managed_widget_gets_its_own_selector(qapp_or_skip):
 
 
 def test_the_selector_names_the_most_derived_container_type(qapp_or_skip):
-    """A splitter must be scoped as QSplitter, not as QFrame.
+    """A stacked widget must be scoped as QStackedWidget, not as QFrame.
 
-    ``_TRANSPARENT_CONTAINER_TYPES`` lists QFrame first, so matching on
-    the tuple rather than the MRO would widen every splitter's rule to
-    every frame beneath it.
+    ``_TRANSPARENT_CONTAINER_TYPES`` lists QFrame first, and
+    QStackedWidget inherits it, so matching on the tuple rather than the
+    MRO would widen every page-switcher's rule to every frame beneath it.
+    """
+    host = _body()
+    stack = QStackedWidget()
+    stack.addWidget(QLabel("x"))
+    host.layout().addWidget(stack)
+
+    secure_node_transparency(host)
+    qapp_or_skip.processEvents()
+
+    assert _selector_type(stack) == "QStackedWidget", stack.styleSheet()
+
+
+def test_a_subclass_is_still_matched_by_the_base_selector(qapp_or_skip):
+    """Users subclass containers; a Qt type selector covers subclasses."""
+
+    class MyStack(QStackedWidget):
+        pass
+
+    host = _body()
+    stack = MyStack()
+    stack.addWidget(QLabel("x"))
+    host.layout().addWidget(stack)
+
+    secure_node_transparency(host)
+    qapp_or_skip.processEvents()
+
+    assert _selector_type(stack) == "QStackedWidget", stack.styleSheet()
+    assert stack.palette().color(QPalette.ColorRole.Window).alpha() == 0, (
+        "the scoped rule did not match the subclass"
+    )
+
+
+def test_a_splitter_is_exempt_from_the_stylesheet(qapp_or_skip):
+    """A sheet on a QSplitter costs more than it buys.
+
+    A splitter propagates its palette to its QSplitterHandle children.
+    Sheeting it hands it a style-derived palette instead, so a handle
+    that paints itself from palette roles freezes at Qt's default grey.
+    Nothing is given up: QSplitter defaults to NoFrame with frameWidth
+    0, so ``border: none`` has no border to remove there.
     """
     host = _body()
     splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -318,27 +359,30 @@ def test_the_selector_names_the_most_derived_container_type(qapp_or_skip):
     secure_node_transparency(host)
     qapp_or_skip.processEvents()
 
-    assert _selector_type(splitter) == "QSplitter", splitter.styleSheet()
+    assert splitter.styleSheet() == "", (
+        "the splitter was sheeted — its handles will stop following the theme"
+    )
+    assert QSplitter().frameWidth() == 0, (
+        "a default QSplitter grew a border, so the exemption now costs "
+        "something and needs rethinking"
+    )
 
 
-def test_a_subclass_is_still_matched_by_the_base_selector(qapp_or_skip):
-    """Users subclass containers; a Qt type selector covers subclasses."""
-
-    class MySplitter(QSplitter):
-        pass
-
+def test_the_exemption_does_not_cost_the_splitter_its_transparency(qapp_or_skip):
+    """The two attributes alone still composite the gutter."""
     host = _body()
-    splitter = MySplitter(Qt.Orientation.Horizontal)
+    splitter = QSplitter(Qt.Orientation.Horizontal)
+    splitter.setAutoFillBackground(True)
+    pal = splitter.palette()
+    pal.setColor(QPalette.ColorRole.Window, QColor(40, 40, 40))
+    splitter.setPalette(pal)
     splitter.addWidget(QLabel("x"))
     host.layout().addWidget(splitter)
 
     secure_node_transparency(host)
     qapp_or_skip.processEvents()
 
-    assert _selector_type(splitter) == "QSplitter", splitter.styleSheet()
-    assert splitter.palette().color(QPalette.ColorRole.Window).alpha() == 0, (
-        "the scoped rule did not match the subclass"
-    )
+    assert _rgb(_pixel_in(host, splitter)) == _rgb(BODY)
 
 
 def test_a_label_is_never_given_a_stylesheet(qapp_or_skip):

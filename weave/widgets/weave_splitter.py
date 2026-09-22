@@ -1,0 +1,133 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+Themed splitter
+===============
+
+``WeaveSplitter`` is a ``QSplitter`` with a visible, theme-aware grip:
+a 12 px gutter carrying a centered 2 px groove (``Mid`` at rest,
+``Highlight`` on hover, ``END_MARGIN`` clear at both ends), identical
+for both orientations.
+
+The groove is painted from live palette roles — never a stylesheet,
+never a hex literal.  That is not a stylistic preference: a node body
+installs :class:`~weave.themes.palette_bridge.ContainerTransparencyFilter`
+on every container, and a stylesheet set here would be fighting the one
+the filter sets.  Painting from ``self.palette()`` sidesteps that and
+follows theme switches for free.
+
+Splitters are on ``_NO_STYLESHEET_TYPES`` in ``palette_bridge`` for this
+widget's sake.  A QSplitter propagates its palette to its handles, and a
+sheet on the splitter would hand it a style-derived palette instead — the
+grip would freeze at Qt's default grey and stop following the theme.  The
+gutter is still transparent, from the two attributes the filter sets.
+
+Sizing is two class constants, so a caller who wants a different weight
+sets them rather than reimplementing ``paintEvent``::
+
+    class ChunkySplitter(WeaveSplitter):
+        HANDLE_WIDTH = 16
+
+    class ChunkyHandle(WeaveSplitterHandle):
+        GROOVE_WIDTH = 4
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import (
+    QEnterEvent, QPainter, QPaintEvent, QPalette, QPen,
+)
+from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
+
+__all__ = ["WeaveSplitter", "WeaveSplitterHandle"]
+
+
+class WeaveSplitterHandle(QSplitterHandle):
+    """The grip: a palette-painted groove, highlight on hover."""
+
+    #: Groove thickness in px.  A hairline cue, not a bar — the gutter
+    #: is what the user grabs, the groove only says where it is.
+    GROOVE_WIDTH = 2
+    #: Clear space between the groove ends and the gutter ends.
+    END_MARGIN = 4
+
+    def __init__(self, orientation: Qt.Orientation,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(orientation, parent)
+        self._hovered = False
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        """Hover on: the groove takes the highlight colour."""
+        super().enterEvent(event)
+        self._hovered = True
+        self.update()
+
+    def leaveEvent(self, event: QEnterEvent) -> None:
+        """Hover off: the groove falls back to mid."""
+        super().leaveEvent(event)
+        self._hovered = False
+        self.update()
+
+    def paintEvent(self, _event: QPaintEvent | None) -> None:
+        """A centered groove; the gutter stays transparent so the node
+        body shows through around it.
+
+        The colour is read from ``self.palette()`` on every paint rather
+        than cached, so a theme switch needs no invalidation hook: Qt
+        propagates the new palette and repaints, and the next paint
+        picks the new role up.
+        """
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing, True)
+            colour = self.palette().color(
+                QPalette.ColorRole.Highlight if self._hovered
+                else QPalette.ColorRole.Mid)
+            pen = QPen(colour, self.GROOVE_WIDTH)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            splitter = self.splitter()
+            horizontal = (splitter is not None
+                          and splitter.orientation()
+                          == Qt.Orientation.Horizontal)
+            area = self.rect().adjusted(
+                self.END_MARGIN, self.END_MARGIN,
+                -self.END_MARGIN, -self.END_MARGIN)
+            if horizontal:
+                # Side-by-side panes: the grip is a vertical bar.
+                x = area.center().x()
+                painter.drawLine(x, area.top(), x, area.bottom())
+            else:
+                y = area.center().y()
+                painter.drawLine(area.left(), y, area.right(), y)
+        finally:
+            painter.end()
+
+
+class WeaveSplitter(QSplitter):
+    """A ``QSplitter`` whose grip stays visible in every theme.
+
+    12 px gutter with a centered 2 px palette-painted groove, hover
+    highlight, identical treatment for both orientations.  Everything
+    else is stock ``QSplitter`` behaviour (opaque resize, collapsible
+    panes, stretch factors, ``setSizes``).
+    """
+
+    #: Gutter width in px — doubles as the breathing room between panes.
+    HANDLE_WIDTH = 12
+
+    def __init__(self, orientation: Qt.Orientation = Qt.Orientation.Horizontal,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(orientation, parent)
+        self.setHandleWidth(self.HANDLE_WIDTH)
+
+    def createHandle(self) -> QSplitterHandle:
+        """Every grip paints the themed groove."""
+        return WeaveSplitterHandle(self.orientation(), self)

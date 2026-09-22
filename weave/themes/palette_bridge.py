@@ -143,6 +143,25 @@ _SCOPE_PROP: str = "_tw_tp_scope"
 # process, so two live widgets can never share a selector.
 _scope_ids = itertools.count()
 
+# Container types that get the two attributes but NOT the stylesheet.
+#
+# Setting any sheet on a widget makes QStyleSheetStyle hand it a
+# style-derived palette, which drops the themed roles it had inherited.
+# For these two that costs more than the sheet buys:
+#
+# ``QLabel``   inherits QFrame, so it matches the container list, but a
+#              sheet overrides its QPalette and the label loses its
+#              themed text colour.
+# ``QSplitter`` propagates its palette to its QSplitterHandle children.
+#              A handle that paints itself from palette roles — the
+#              themed grip in ``weave.widgets.weave_splitter`` does —
+#              would freeze at the style default and stop following
+#              theme switches. Nothing is given up by skipping it: a
+#              QSplitter defaults to NoFrame with frameWidth 0, so the
+#              ``border: none`` half is a no-op there, and the two
+#              attributes alone already make the gutter transparent.
+_NO_STYLESHEET_TYPES: tuple[type, ...] = (QLabel, QSplitter)
+
 # Property key used to flag widgets already managed by the filter.
 _MANAGED_PROP: str = "_tw_transparency_managed"
 
@@ -212,14 +231,13 @@ def _force_transparent(widget: QWidget) -> None:
     The marker property is set *before* the sheet so the selector already
     matches when Qt polishes the widget.
 
-    ``QLabel`` is skipped for the stylesheet step: it inherits ``QFrame``
-    so it matches the container list, but setting a stylesheet on it
-    overrides ``QPalette`` entirely — the label loses its themed text
-    colour.  The two attribute calls alone are sufficient for transparency.
+    ``_NO_STYLESHEET_TYPES`` get the two attributes only; see that
+    constant for why each is on the list.  The attribute calls alone are
+    sufficient for transparency.
     """
     widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
     widget.setAutoFillBackground(False)
-    if not isinstance(widget, QLabel):
+    if not isinstance(widget, _NO_STYLESHEET_TYPES):
         marker = str(next(_scope_ids))
         widget.setProperty(_SCOPE_PROP, marker)
         widget.setStyleSheet(
