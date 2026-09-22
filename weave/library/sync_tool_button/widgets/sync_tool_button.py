@@ -248,7 +248,7 @@ class SyncToolButton(QToolButton):
             "Circle":        ("circle", None),
             "Rectangle":     ("square-rounded", None),
             "Polygon":       ("polygon", None),
-            "Pen":           ("pencil", None),
+            "Pen":           ("ballpen", None),
             "Brush":         ("brush", None),
             "Colour Picker": ("color-picker", None),
             "Palette":       ("palette", None),
