@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from weave.themes.palette_bridge import secure_node_transparency
+from weave.widgets.separator_line import SeparatorLine
 
 #: A colour nothing else in a themed widget would ever paint, so "the
 #: node body is showing through here" is unambiguous.
@@ -241,6 +242,45 @@ def test_a_nested_opt_out_keeps_its_border(qapp_or_skip):
     assert _rgb(_top_edge_pixel(host, inner)) != _rgb(BODY), (
         "an opted-out QFrame lost its border to an ancestor's rule — "
         "the scope is wider than one widget"
+    )
+
+
+def test_a_real_separator_line_survives_a_managed_ancestor(qapp_or_skip):
+    """The shipped widget, not a stand-in — this is the concrete case.
+
+    SeparatorLine draws itself *as* a frame border and opts out with
+    ``opaque_bg`` for exactly that reason.  Nested inside any managed
+    container it used to come out blank, because the ancestor's
+    unscoped rule stripped the border the opt-out was protecting.
+
+    Only the nested placement was ever affected: a separator sitting
+    directly under the node body root is fine, since the root is a
+    plain QWidget and never gets a rule at all.  That is why this
+    survived in the wild — the common placement works.
+    """
+    host = _body()
+    group = QFrame()
+    host.layout().addWidget(group)
+    group_lay = QVBoxLayout(group)
+    group_lay.setContentsMargins(6, 6, 6, 6)
+
+    separator = SeparatorLine()
+    group_lay.addWidget(separator)
+
+    secure_node_transparency(host)
+    qapp_or_skip.processEvents()
+
+    img = _render(host)
+    geo = separator.geometry()
+    top = separator.mapTo(host, geo.topLeft() - geo.topLeft())
+    centre_x = separator.mapTo(host, geo.center() - geo.topLeft()).x()
+    drawn = any(
+        _rgb(img.pixelColor(centre_x, top.y() + dy)) != _rgb(BODY)
+        for dy in range(geo.height())
+    )
+    assert drawn, (
+        "SeparatorLine rendered blank inside a managed container — its "
+        "opaque_bg opt-out was overridden by an ancestor's rule"
     )
 
 
