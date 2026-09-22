@@ -63,6 +63,8 @@ keep its own solid background.  The filter skips such widgets.
 
 from __future__ import annotations
 
+import itertools
+
 from dataclasses import dataclass
 from typing import Optional
 
@@ -117,8 +119,29 @@ _OPAQUE_INTERACTIVE_TYPES: tuple[type, ...] = (
     QAbstractItemView,   # QListView, QTreeView, QTableView, QHeaderView, …
 )
 
-# Stylesheet applied to every matched container.
-_CONTAINER_STYLESHEET: str = "background: transparent; border: none;"
+# Declarations applied to every matched container.
+#
+# These are never set as a bare stylesheet.  A bare ``background:
+# transparent`` does not stay on the widget it is set on: Qt applies a
+# style sheet to the whole subtree beneath it, and the alpha-0 palette
+# the sheet synthesises is then inherited by every descendant that has
+# no palette of its own.  A QLineEdit inside a sheeted QSplitter stops
+# painting its own field and shows the node body through instead.
+#
+# The rule is therefore scoped to exactly one widget — by container type
+# *and* by a unique per-instance marker.  See ``_force_transparent``.
+_CONTAINER_DECLARATIONS: str = "background: transparent; border: none;"
+
+# Dynamic property carrying the per-instance marker used in the selector.
+# Scoping by type alone is not enough: QSplitter, QScrollArea and
+# QStackedWidget are all QFrame subclasses, so a ``QFrame { … }`` rule on
+# an outer container would still reach an inner one — including a
+# decorative QFrame that opted out via ``opaque_bg``.
+_SCOPE_PROP: str = "_tw_tp_scope"
+
+# Monotonic source of per-instance markers.  Never reused within a
+# process, so two live widgets can never share a selector.
+_scope_ids = itertools.count()
 
 # Property key used to flag widgets already managed by the filter.
 _MANAGED_PROP: str = "_tw_transparency_managed"
@@ -151,6 +174,25 @@ def _should_make_transparent(widget: QWidget) -> bool:
 # _force_transparent — shared primitive
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _scope_selector(widget: QWidget) -> str:
+    """Return the most-derived container type name for *widget*.
+
+    The MRO is walked rather than ``_TRANSPARENT_CONTAINER_TYPES``
+    iterated, because the tuple's order is not a specificity order:
+    QSplitter, QScrollArea and QStackedWidget all inherit QFrame, which
+    is listed first.  Matching on the tuple would label a splitter
+    ``QFrame`` and widen the rule for no reason.
+
+    A Qt type selector matches subclasses, so returning the framework
+    base (``QSplitter``) still covers a user's ``MySplitter(QSplitter)``
+    without depending on how PySide names Python subclasses.
+    """
+    for klass in type(widget).__mro__:
+        if klass in _TRANSPARENT_CONTAINER_TYPES:
+            return klass.__name__
+    return "QWidget"  # unreachable: guarded by _should_make_transparent
+
+
 def _force_transparent(widget: QWidget) -> None:
     """Apply the three attributes that make a container truly transparent.
 
@@ -158,6 +200,17 @@ def _force_transparent(widget: QWidget) -> None:
     inside the event filter — calling ``setStyleSheet`` inside a
     ``PaletteChange`` handler triggers another ``PaletteChange``,
     causing infinite recursion.
+
+    The stylesheet is scoped to this one widget.  Unscoped, it would
+    reach every descendant and hand each an alpha-0 palette, so controls
+    that paint from palette roles — line edits, item view viewports —
+    would render the node body instead of their own background.  The two
+    attributes alone would avoid that, but they do not carry the
+    ``border: none`` half of the contract that WVW502 and §14 depend on,
+    so the rule is kept and narrowed instead of dropped.
+
+    The marker property is set *before* the sheet so the selector already
+    matches when Qt polishes the widget.
 
     ``QLabel`` is skipped for the stylesheet step: it inherits ``QFrame``
     so it matches the container list, but setting a stylesheet on it
@@ -167,7 +220,12 @@ def _force_transparent(widget: QWidget) -> None:
     widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
     widget.setAutoFillBackground(False)
     if not isinstance(widget, QLabel):
-        widget.setStyleSheet(_CONTAINER_STYLESHEET)
+        marker = str(next(_scope_ids))
+        widget.setProperty(_SCOPE_PROP, marker)
+        widget.setStyleSheet(
+            f'{_scope_selector(widget)}[{_SCOPE_PROP}="{marker}"] '
+            f'{{ {_CONTAINER_DECLARATIONS} }}'
+        )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
