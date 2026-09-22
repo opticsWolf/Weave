@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Dict, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtWidgets import QFormLayout, QLabel, QFrame
 
@@ -41,13 +41,19 @@ class SectionHeader(QLabel):
 class SyncButtonGalleryNode(ManualNode):
     """
     A test node showcasing the SyncButton semantic mapping.
-    Displays every default action label to verify icons and color tones.
+
+    Renders every label in :attr:`SyncButton.SEMANTIC_CATEGORIES`, in
+    category order, so a missing icon or a wrong tone is visible rather
+    than latent.  The node is deliberately tall -- it is a visual test,
+    and a gallery that only shows some of the set cannot prove the rest.
     """
     node_class:        ClassVar[str]                 = "Demo"
     node_subclass:     ClassVar[str]                 = "Testing"
     node_name:         ClassVar[Optional[str]]       = "Button Gallery"
     node_description:  ClassVar[Optional[str]]       = "Visual test for SyncButton semantic mapping."
     node_icon:         ClassVar[Optional[str]]       = "hand-click"
+    node_tags:         ClassVar[Optional[List[str]]] = [
+        "button", "gallery", "icon", "semantic", "demo", "testing"]
 
     # R1.1: ManualNode is user-triggered. FIT required for dynamic gallery height.
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
@@ -68,31 +74,18 @@ class SyncButtonGalleryNode(ManualNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
-        # 3. Populate Gallery Categories
-        categories = {
-            "Action & Execution": [
-                "Start", "Stop", "Play", "Pause", "Run", "Execute", "Apply", "Commit", "Submit", "Send"
-            ],
-            "Decisions & Dialogs": [
-                "OK", "Cancel", "Yes", "No", "Confirm", "Deny", "Agree", "Decline", "Ignore", "Dismiss"
-            ],
-            "Navigation & Flow": [
-                "Next", "Back", "Continue", "Skip", "Home", "Menu", "Finish", "Done", "View", "Details"
-            ],
-            "File & System Ops": [
-                "Save", "Discard", "Open", "Close", "Load", "Eject", "Reload", "Import", "Export", "Delete", "Restore"
-            ],
-            "Account & Access": [
-                "Login", "Logout", "Sign Up", "Register", "Join", "Leave", "Reset", "Recover"
-            ]
-        }
-
-        for category_name, labels in categories.items():
+        # 3. Populate the gallery from the widget's own categories.
+        # This used to be a second copy of the label list living here,
+        # which made adding a category a two-file edit and let the two
+        # lists disagree silently -- a label the map had lost would just
+        # render as a button with no icon.  Reading SEMANTIC_CATEGORIES
+        # means what the gallery shows is what the widget knows.
+        for category_name, entries in SyncButton.SEMANTIC_CATEGORIES.items():
             # Decorative spanning widget
             header = SectionHeader(category_name)
             form.addRow(header)
 
-            for label in labels:
+            for label in entries:
                 btn = SyncButton(initial_text=label)
                 btn.setToolTip(f"Semantic test for '{label}'")
 

@@ -6,7 +6,7 @@ and execution of high-concurrency simulation workflows.
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, Dict, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 from PySide6.QtWidgets import QGridLayout, QLabel, QFrame
 from PySide6.QtCore import Qt
@@ -36,14 +36,20 @@ class SectionHeader(QLabel):
 @register_node
 class SyncToolButtonGalleryNode(ManualNode):
     """
-    A test node showcasing the SyncToolButton semantic mapping with compact dimensions.
-    Displays tool buttons in a dense grid layout without labels.
+    A test node showcasing the SyncToolButton semantic mapping.
+
+    Every label in :attr:`SyncToolButton.SEMANTIC_CATEGORIES` as a 32x32
+    icon-only button, eight to a row, in category order.  Icon-only is
+    the point: if a stem fails to resolve there is no text to fall back
+    on, so a blank cell here is the whole symptom.
     """
     node_class:        ClassVar[str]                 = "Demo"
     node_subclass:     ClassVar[str]                 = "Testing"
     node_name:         ClassVar[Optional[str]]       = "ToolButton Compact Gallery"
-    node_description:  ClassVar[Optional[str]]       = "Visual grid test for 32x32 SyncToolButtons without labels."
+    node_description:  ClassVar[Optional[str]]       = "Visual grid test for every SyncToolButton semantic icon."
     node_icon:         ClassVar[Optional[str]]       = "hand-click"
+    node_tags:         ClassVar[Optional[List[str]]] = [
+        "toolbutton", "gallery", "icon", "semantic", "grid", "demo", "testing"]
 
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
@@ -62,62 +68,19 @@ class SyncToolButtonGalleryNode(ManualNode):
         self._widget_core = WidgetCore(layout=grid)
         self._widget_core.set_node(self)
 
-        # 3. Gallery Categories
-        categories = {
-            "File & System": [
-                "New", "Open", "Save", "Save As", "Print", "Export", "Import", "Close", "Exit"
-            ],
-            "Advanced File Ops": [
-                "Markdown", "PDF", "Archive", "Compress", "Permissions", "Read Only"
-            ],
-            "Edit & Clipboard": [
-                "Undo", "Redo", "Cut", "Copy", "Paste", "Find", "Search", "Replace", "Clear", "History"
-            ],
-            "Text & Formatting": [
-                "Bold", "Italic", "Underline", "Strike", "Align Left", "Align Center",
-                "Align Right", "Justify", "List", "Code", "Link", "Attach"
-            ],
-            "View & Layout": [
-                "Zoom In", "Zoom Out", "Fit", "Fullscreen", "Refresh", "Reload",
-                "Settings", "Preferences", "Layers", "Layout"
-            ],
-            "Data & Operations": [
-                "Add", "Remove", "Delete", "Filter", "Sort", "Sync", "Upload", "Download",
-                "Cloud", "Database", "Connect", "Disconnect"
-            ],
-            "Database Advanced": [
-                "Query", "Table", "Schema", "Migration", "Backup", "Restore"
-            ],
-            "Cloud & DevOps": [
-                "Deploy", "Push", "Pull", "Branch", "Commit", "Merge", "Server", "API"
-            ],
-            "Coding & Debug": [
-                "Run", "Execute", "Build", "Bug", "Breakpoint", "Step Over", "Step Into", "Step Out", "Log", "Terminal", "Variable", "Function"
-            ],
-            "Action & Execution": [
-                "Start", "Stop", "Play", "Pause", "Restart", "Apply", "Submit", "Send"
-            ],
-            "Media & Security": [
-                "Mute", "Volume", "Prev", "Next", "Repeat", "Shuffle", "Lock", "Unlock", "Key", "User", "Users", "Shield"
-            ],
-            "Communication": [
-                "Mail", "Message", "Phone", "Share", "Heart", "Star"
-            ],
-            "Navigation & Flow": [
-                "Up", "Down", "Left", "Right", "Home", "Menu", "Done", "View", "Help", "Details", "Warning"
-            ]
-        }
-
+        # 3. The gallery reads the widget's own categories, so adding
+        # one to SEMANTIC_CATEGORIES shows it here with no second list
+        # to keep in step.
         MAX_COLUMNS = 8 # More columns because buttons are smaller
         current_row = 0
 
-        for category_name, labels in categories.items():
+        for category_name, entries in SyncToolButton.SEMANTIC_CATEGORIES.items():
             header = SectionHeader(category_name)
             grid.addWidget(header, current_row, 0, 1, MAX_COLUMNS)
             current_row += 1
 
             col = 0
-            for label in labels:
+            for label in entries:
                 if col >= MAX_COLUMNS:
                     col = 0
                     current_row += 1

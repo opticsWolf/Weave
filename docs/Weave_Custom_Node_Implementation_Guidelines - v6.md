@@ -1377,10 +1377,13 @@ its display sync updates the dependent widget's mirror.
 * Icon stems must exist: `node_icon = "foo"` requires `foo.svg` in the
   resolved icon directory or the node renders with **no** icon (not even
   the default). Lint WV105 checks `weave/resources/node_icons`.
-* New menu/widget icons: drop Tabler-outline SVGs (`stroke-width="1.5"`)
-  into `weave/resources/widget_icons`; `widget_menus._icon()` resolves
-  registered directories → `menu_icons` → `widget_icons` (last-resort
-  fallback), so curated sets and plugins always win for shared stems.
+* New menu/widget icons: drop Tabler-outline SVGs (`stroke-width="1.5"`,
+  one line, `currentColor` kept) into `weave/resources/widget_icons` —
+  a curated set, not the whole Tabler pack, so check `SvgIconLoader.has()`
+  first and mind the spelling (`circle-check`, not `check_circle`).
+  `widget_menus._icon()` resolves registered directories → `menu_icons`
+  → `widget_icons` (last-resort fallback), so curated sets and plugins
+  always win for shared stems.
 * Resource paths derived from `__file__` (`parent / "resources"`) silently
   break when a module moves between package levels — prefer
   `parent.parent` anchored at the package root, and re-verify after any

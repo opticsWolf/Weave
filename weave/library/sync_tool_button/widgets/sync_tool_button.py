@@ -22,6 +22,16 @@ from weave.widgetcore.binding_policy import ACTION
 # icons of its own (parents[3] = the top-level ``weave`` package dir).
 _ICON_DIR: Path = Path(__file__).resolve().parents[3] / "resources" / "widget_icons"
 
+#: Semantic tones, shared with :mod:`weave.widgets.sync_button`.  A
+#: button that destroys reads red, one that commits reads green, and
+#: the rest stay on the theme's own label colour -- naming them keeps
+#: ~200 map entries from drifting apart by a digit.
+GREEN:  str = "#4CAF50"
+RED:    str = "#F44336"
+BLUE:   str = "#2196F3"
+AMBER:  str = "#FFC107"
+PURPLE: str = "#9C27B0"
+
 
 class SyncToolButton(QToolButton):
     """
@@ -39,158 +49,264 @@ class SyncToolButton(QToolButton):
     """
 
     # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
+    # None for color means "use theme engine default (label_color)"
+    #
+    # Categories are the source of truth; SEMANTIC_MAP below is their
+    # flattened view, so a label shown in the gallery cannot be missing
+    # from the lookup.  Stems are Tabler outline names resolved against
+    # ``weave/resources/widget_icons``; ``tests/test_button_semantics.py``
+    # fails if any of them stops resolving.
+    SEMANTIC_CATEGORIES: Dict[str, Dict[str, Tuple[str, Optional[str]]]] = {
+        "File & System Ops": {
+            "New":           ("file-plus", GREEN),
+            "Open":          ("folder-open", None),
+            "Save":          ("device-floppy", GREEN),
+            "Save As":       ("device-floppy", None),
+            "Close":         ("cancel", None),
+            "Print":         ("printer", None),
+            "Export":        ("file-export", None),
+            "Import":        ("file-import", None),
+            "Exit":          ("logout", RED),
+        },
+        "Advanced File Ops": {
+            "Markdown":      ("markdown", None),
+            "PDF":           ("file-type-pdf", None),
+            "Archive":       ("archive", None),
+            "Compress":      ("file-type-zip", None),
+            "Permissions":   ("key", None),
+            "Read Only":     ("lock", None),
+        },
+        "Edit & Clipboard": {
+            "Undo":          ("arrow-back-up", None),
+            "Redo":          ("arrow-forward-up", None),
+            "Cut":           ("cut", None),
+            "Copy":          ("copy", None),
+            "Paste":         ("clipboard", None),
+            "Find":          ("search", None),
+            "Search":        ("search", None),
+            "Replace":       ("replace", None),
+            "Clear":         ("eraser", None),
+            "History":       ("history", None),
+        },
+        "Text & Formatting": {
+            "Bold":          ("bold", None),
+            "Italic":        ("italic", None),
+            "Underline":     ("underline", None),
+            "Strike":        ("strikethrough", None),
+            "Align Left":    ("align-left", None),
+            "Align Center":  ("align-center", None),
+            "Align Right":   ("align-right", None),
+            "Justify":       ("align-justified", None),
+            "List":          ("list", None),
+            "Code":          ("code", None),
+            "Link":          ("link", None),
+            "Attach":        ("paperclip", None),
+        },
+        "View & Layout": {
+            "Zoom In":       ("zoom-in", None),
+            "Zoom Out":      ("zoom-out", None),
+            "Fit":           ("arrows-maximize", None),
+            "Fullscreen":    ("maximize", None),
+            "Refresh":       ("refresh", None),
+            "Reload":        ("reload", None),
+            "Settings":      ("settings", None),
+            "Preferences":   ("adjustments", None),
+            "Layers":        ("layers-intersect", None),
+            "Layout":        ("layout-grid", None),
+        },
+        "Data & Operations": {
+            "Add":           ("plus", GREEN),
+            "Remove":        ("minus", RED),
+            "Delete":        ("trash", RED),
+            "Filter":        ("filter", None),
+            "Sort":          ("sort-ascending", None),
+            "Sync":          ("refresh-dot", BLUE),
+            "Upload":        ("upload", None),
+            "Download":      ("download", None),
+            "Cloud":         ("cloud", None),
+            "Database":      ("database", None),
+            "Connect":       ("plug", GREEN),
+            "Disconnect":    ("plug-off", RED),
+        },
+        "Database": {
+            "Query":         ("database-search", None),
+            "Table":         ("table", None),
+            "Schema":        ("hierarchy-2", None),
+            "Migration":     ("database-export", None),
+            "Backup":        ("database-export", None),
+            "Restore":       ("database-import", None),
+        },
+        "Cloud & DevOps": {
+            "Deploy":        ("rocket", PURPLE),
+            "Push":          ("arrow-move-up", None),
+            "Pull":          ("arrow-move-down", None),
+            "Branch":        ("git-branch", None),
+            "Commit":        ("git-commit", None),
+            "Merge":         ("git-merge", None),
+            "Server":        ("server-2", None),
+            "API":           ("api", None),
+        },
+        "Action & Execution": {
+            "Start":         ("player-play", GREEN),
+            "Stop":          ("player-stop", RED),
+            "Play":          ("player-play", None),
+            "Pause":         ("player-pause", None),
+            "Restart":       ("rotate-clockwise", None),
+            "Run":           ("terminal", None),
+            "Execute":       ("bolt", None),
+            "Apply":         ("check", GREEN),
+            "Submit":        ("send", GREEN),
+            "Send":          ("send", None),
+            "Build":         ("hammer", None),
+            "Bug":           ("bug", None),
+        },
+        "Coding & Debug": {
+            "Breakpoint":    ("circle-dot", RED),
+            "Step Over":     ("player-skip-forward", None),
+            "Step Into":     ("arrow-down-right", None),
+            "Step Out":      ("arrow-up-left", None),
+            "Log":           ("list-details", None),
+            "Terminal":      ("terminal-2", None),
+            "Variable":      ("variable", None),
+            "Function":      ("math-function", None),
+        },
+        "Media & Playback": {
+            "Mute":          ("volume-off", None),
+            "Volume":        ("volume", None),
+            "Next":          ("player-skip-forward", None),
+            "Prev":          ("player-skip-back", None),
+            "Repeat":        ("repeat", None),
+            "Shuffle":       ("arrows-shuffle", None),
+        },
+        "Security & User": {
+            "Lock":          ("lock", None),
+            "Unlock":        ("lock-open", None),
+            "Key":           ("key", None),
+            "User":          ("user", None),
+            "Users":         ("users", None),
+            "Login":         ("login", None),
+            "Logout":        ("logout", None),
+            "Shield":        ("shield", None),
+        },
+        "Communication": {
+            "Mail":          ("mail", None),
+            "Message":       ("message", None),
+            "Phone":         ("phone", None),
+            "Share":         ("share", None),
+            "Heart":         ("heart", RED),
+            "Star":          ("star", AMBER),
+        },
+        "Navigation & Flow": {
+            "Up":            ("arrow-up", None),
+            "Down":          ("arrow-down", None),
+            "Left":          ("arrow-left", None),
+            "Right":         ("arrow-right", None),
+            "Home":          ("home", None),
+            "Menu":          ("menu-2", None),
+            "Done":          ("check", GREEN),
+            "View":          ("eye", None),
+            "Help":          ("help", None),
+            "Details":       ("info-circle", None),
+            "Warning":       ("alert-triangle", AMBER),
+        },
+        "Graph & Canvas": {
+            "Node":          ("binary-tree-2", None),
+            "Topology":      ("topology-star-3", None),
+            "Trace":         ("vector-triangle", None),
+            "Frame":         ("frame", None),
+            "Align":         ("layout-align-left", None),
+            "Distribute":    ("layout-distribute-vertical", None),
+            "Snap To Grid":  ("magnet", None),
+            "Fit View":      ("arrows-maximize", None),
+            "Minimap":       ("map-2", None),
+            "Focus":         ("focus-2", None),
+        },
+        "Charts & Analysis": {
+            "Bar Chart":     ("chart-bar", None),
+            "Line Chart":    ("chart-line", None),
+            "Pie Chart":     ("chart-pie", None),
+            "Histogram":     ("chart-histogram", None),
+            "Scatter":       ("chart-dots", None),
+            "Area Chart":    ("chart-area", None),
+            "Report":        ("report-analytics", None),
+            "Timeline":      ("timeline", None),
+        },
+        "Math & Logic": {
+            "Sum":           ("sum", None),
+            "Equals":        ("equal", None),
+            "Percentage":    ("percentage", None),
+            "Binary":        ("binary", None),
+            "Symbols":       ("math-symbols", None),
+            "And":           ("logic-and", None),
+            "Or":            ("logic-or", None),
+            "Not":           ("logic-not", None),
+            "Switch":        ("circuit-switch-open", None),
+        },
+        "Shapes & Drawing": {
+            "Shape":         ("shape", None),
+            "Line":          ("line", None),
+            "Circle":        ("circle", None),
+            "Rectangle":     ("square-rounded", None),
+            "Polygon":       ("polygon", None),
+            "Pen":           ("pencil", None),
+            "Brush":         ("brush", None),
+            "Colour Picker": ("color-picker", None),
+            "Palette":       ("palette", None),
+            "Crop":          ("crop", None),
+        },
+        "Time & Scheduling": {
+            "Clock":         ("clock", None),
+            "Timer":         ("clock-play", None),
+            "Calendar":      ("calendar", None),
+            "Event":         ("calendar-event", None),
+            "Alarm":         ("alarm", None),
+            "Waiting":       ("hourglass", AMBER),
+        },
+        "Status & Notification": {
+            "Success":       ("circle-check", GREEN),
+            "Error":         ("circle-x", RED),
+            "Info":          ("alert-circle", BLUE),
+            "Alert":         ("alert-triangle", AMBER),
+            "Pending":       ("loader", None),
+            "Progress":      ("progress", None),
+            "Notify":        ("bell", None),
+            "Silence":       ("bell-off", None),
+        },
+        "AI & Automation": {
+            "AI":            ("ai", None),
+            "Robot":         ("robot", None),
+            "Wand":          ("wand", PURPLE),
+            "Sparkle":       ("sparkles", PURPLE),
+            "Prompt":        ("prompt", None),
+            "Brain":         ("brain", None),
+            "Chatbot":       ("message-chatbot", None),
+            "CPU":           ("cpu", None),
+        },
+        "Measurement & Units": {
+            "Ruler":         ("ruler", None),
+            "Measure":       ("ruler-measure", None),
+            "Temperature":   ("temperature", None),
+            "Scale":         ("scale", None),
+            "Contrast":      ("contrast", None),
+            "Droplet":       ("droplet", None),
+        },
+        "Media & Capture": {
+            "Image":         ("photo", None),
+            "Video":         ("video", None),
+            "Audio":         ("music", None),
+            "Camera":        ("camera", None),
+            "Sound File":    ("file-music", None),
+            "Adjust":        ("adjustments-alt", None),
+        },
+    }
+
+    #: Flat label -> (icon, colour) lookup.  A comprehension in a class
+    #: body sees SEMANTIC_CATEGORIES because the outermost iterable is
+    #: evaluated in class scope.
     SEMANTIC_MAP: Dict[str, Tuple[str, Optional[str]]] = {
-        # --- File & System Ops ---
-        "New":      ("file-plus", "#4CAF50"),
-        "Open":     ("folder-open", None),
-        "Save":     ("device-floppy", "#4CAF50"),
-        "Save As":  ("device-floppy", None),
-        "Close":    ("cancel", None),
-        "Print":    ("printer", None),
-        "Export":   ("file-export", None),
-        "Import":   ("file-import", None),
-        "Exit":     ("logout", "#F44336"),
-
-        # --- Advanced File Ops ---
-        "Markdown":    ("markdown", None),
-        "PDF":         ("file-type-pdf", None),
-        "Archive":     ("archive", None),
-        "Compress":    ("file-type-zip", None),
-        "Permissions": ("key", None),
-        "Read Only":   ("lock", None),
-
-        # --- Edit & Clipboard ---
-        "Undo":     ("arrow-back-up", None),
-        "Redo":     ("arrow-forward-up", None),
-        "Cut":      ("cut", None),
-        "Copy":     ("copy", None),
-        "Paste":    ("clipboard", None),
-        "Find":     ("search", None),
-        "Search":   ("search", None),
-        "Replace":  ("replace", None),
-        "Clear":    ("eraser", None),
-        "History":  ("history", None),
-
-        # --- Text & Formatting ---
-        "Bold":         ("bold", None),
-        "Italic":       ("italic", None),
-        "Underline":    ("underline", None),
-        "Strike":       ("strikethrough", None),
-        "Align Left":   ("align-left", None),
-        "Align Center": ("align-center", None),
-        "Align Right":  ("align-right", None),
-        "Justify":      ("align-justified", None),
-        "List":         ("list", None),
-        "Code":         ("code", None),
-        "Link":         ("link", None),
-        "Attach":       ("paperclip", None),
-
-        # --- View & Layout ---
-        "Zoom In":    ("zoom-in", None),
-        "Zoom Out":   ("zoom-out", None),
-        "Fit":        ("arrows-maximize", None),
-        "Fullscreen": ("maximize", None),
-        "Refresh":    ("refresh", None),
-        "Reload":     ("reload", None),
-        "Settings":   ("settings", None),
-        "Preferences":("adjustments", None),
-        "Layers":     ("layers-intersect", None),
-        "Layout":     ("layout-grid", None),
-
-        # --- Data & Operations ---
-        "Add":      ("plus", "#4CAF50"),
-        "Remove":   ("minus", "#F44336"),
-        "Delete":   ("trash", "#F44336"),
-        "Filter":   ("filter", None),
-        "Sort":     ("sort-ascending", None),
-        "Sync":     ("refresh-dot", "#2196F3"),
-        "Upload":   ("upload", None),
-        "Download": ("download", None),
-        "Cloud":    ("cloud", None),
-        "Database": ("database", None),
-        "Connect":  ("plug", "#4CAF50"),
-        "Disconnect":("plug-off", "#F44336"),
-
-        # --- Expanded Database ---
-        "Query":     ("database-search", None),
-        "Table":     ("table", None),
-        "Schema":    ("hierarchy-2", None),
-        "Migration": ("database-export", None),
-        "Backup":    ("database-export", None),
-        "Restore":   ("database-import", None),
-
-        # --- Cloud & Devops ---
-        "Deploy": ("rocket", "#9C27B0"),
-        "Push":   ("arrow-move-up", None),
-        "Pull":   ("arrow-move-down", None),
-        "Branch": ("git-branch", None),
-        "Commit": ("git-commit", None),
-        "Merge":  ("git-merge", None),
-        "Server": ("server-2", None),
-        "API":    ("api", None),
-
-        # --- Action & Execution ---
-        "Start":    ("player-play", "#4CAF50"),
-        "Stop":     ("player-stop", "#F44336"),
-        "Play":     ("player-play", None),
-        "Pause":    ("player-pause", None),
-        "Restart":  ("rotate-clockwise", None),
-        "Run":      ("terminal", None),
-        "Execute":  ("bolt", None),
-        "Apply":    ("check", "#4CAF50"),
-        "Submit":   ("send", "#4CAF50"),
-        "Send":     ("send", None),
-        "Build":    ("hammer", None),
-        "Bug":      ("bug", None),
-
-        # --- Expanded Coding/Debug ---
-        "Breakpoint": ("circle-dot", "#F44336"),
-        "Step Over":  ("player-skip-forward", None),
-        "Step Into":  ("arrow-down-right", None),
-        "Step Out":   ("arrow-up-left", None),
-        "Log":        ("list-details", None),
-        "Terminal":   ("terminal-2", None),
-        "Variable":   ("variable", None),
-        "Function":   ("math-function", None),
-
-        # --- Media & Playback ---
-        "Mute":     ("volume-off", None),
-        "Volume":   ("volume", None),
-        "Next":     ("player-skip-forward", None),
-        "Prev":     ("player-skip-back", None),
-        "Repeat":   ("repeat", None),
-        "Shuffle":  ("arrows-shuffle", None),
-
-        # --- Security & User ---
-        "Lock":     ("lock", None),
-        "Unlock":   ("lock-open", None),
-        "Key":      ("key", None),
-        "User":     ("user", None),
-        "Users":    ("users", None),
-        "Login":    ("login", None),
-        "Logout":   ("logout", None),
-        "Shield":   ("shield", None),
-
-        # --- Communication ---
-        "Mail":     ("mail", None),
-        "Message":  ("message", None),
-        "Phone":    ("phone", None),
-        "Share":    ("share", None),
-        "Heart":    ("heart", "#F44336"),
-        "Star":     ("star", "#FFC107"),
-
-        # --- Navigation & Flow ---
-        "Up":       ("arrow-up", None),
-        "Down":     ("arrow-down", None),
-        "Left":     ("arrow-left", None),
-        "Right":    ("arrow-right", None),
-        "Home":     ("home", None),
-        "Menu":     ("menu-2", None),
-        "Done":     ("check", "#4CAF50"),
-        "View":     ("eye", None),
-        "Help":     ("help", None),
-        "Details":  ("info-circle", None),
-        "Warning":  ("alert-triangle", "#FFC107")
+        label: spec
+        for _group in SEMANTIC_CATEGORIES.values()
+        for label, spec in _group.items()
     }
 
     label_changed   = Signal(str)

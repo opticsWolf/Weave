@@ -20,6 +20,14 @@ from weave.widgetcore.binding_policy import ACTION
 
 _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 
+#: Semantic tones.  A button that destroys reads red, one that commits
+#: reads green, and the rest stay on the theme's own label colour --
+#: naming them keeps ~140 map entries from drifting apart by a digit.
+GREEN: str = "#4CAF50"
+RED:   str = "#F44336"
+BLUE:  str = "#2196F3"
+AMBER: str = "#FFC107"
+
 
 class SyncButton(QPushButton):
     """
@@ -36,65 +44,174 @@ class SyncButton(QPushButton):
 
     # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
     # None for color means "use theme engine default (label_color)"
+    #
+    # The categories are the source of truth and SEMANTIC_MAP is the
+    # flattened view of them, so a label cannot exist in a gallery and
+    # be missing from the lookup -- they are the same dict.  Icon stems
+    # are Tabler outline names resolved against
+    # ``weave/resources/widget_icons``; ``tests/test_button_semantics.py``
+    # fails if any of them stops resolving.
+    SEMANTIC_CATEGORIES: Dict[str, Dict[str, Tuple[str, Optional[str]]]] = {
+        "Action & Execution": {
+            "Start":     ("player-play", None),
+            "Stop":      ("player-stop", RED),
+            "Play":      ("player-play", None),
+            "Pause":     ("player-pause", None),
+            "Resume":    ("player-play", GREEN),
+            "Run":       ("terminal", None),
+            "Execute":   ("bolt", None),
+            "Apply":     ("circle-check", GREEN),
+            "Commit":    ("git-commit", None),
+            "Submit":    ("send", GREEN),
+            "Send":      ("send", None),
+            "Retry":     ("refresh-alert", AMBER),
+            "Abort":     ("ban", RED),
+        },
+        "Decisions & Dialogs": {
+            "OK":        ("check", GREEN),
+            "Cancel":    ("cancel", RED),
+            "Yes":       ("check", GREEN),
+            "No":        ("cancel", RED),
+            "Confirm":   ("check", GREEN),
+            "Deny":      ("cancel", RED),
+            "Agree":     ("check", GREEN),
+            "Decline":   ("cancel", RED),
+            "Approve":   ("circle-check", GREEN),
+            "Reject":    ("circle-x", RED),
+            "Ignore":    ("check", None),
+            "Dismiss":   ("cancel", None),
+        },
+        "Navigation & Flow": {
+            "Next":      ("player-skip-forward", None),
+            "Back":      ("player-skip-back", None),
+            "Previous":  ("player-skip-back", None),
+            "Continue":  ("player-play", None),
+            "Skip":      ("player-skip-forward", None),
+            "Home":      ("home", None),
+            "Menu":      ("menu-2", None),
+            "Finish":    ("list-check", GREEN),
+            "Done":      ("check", GREEN),
+            "View":      ("eye", None),
+            "Details":   ("info-circle", None),
+        },
+        "File & System Ops": {
+            "New":       ("file-plus", GREEN),
+            "Save":      ("device-floppy", GREEN),
+            "Save As":   ("device-floppy", None),
+            "Discard":   ("trash", RED),
+            "Open":      ("folder-open", None),
+            "Close":     ("cancel", None),
+            "Load":      ("download", None),
+            "Eject":     ("player-eject", None),
+            "Reload":    ("reload", None),
+            "Import":    ("file-import", None),
+            "Export":    ("file-export", None),
+            "Print":     ("printer", None),
+            "Delete":    ("trash", RED),
+            "Restore":   ("restore", None),
+        },
+        "Account & Access": {
+            "Login":     ("login", None),
+            "Logout":    ("logout", None),
+            "Sign Up":   ("user-plus", None),
+            "Register":  ("forms", None),
+            "Join":      ("users-plus", None),
+            "Leave":     ("users-minus", None),
+            "Reset":     ("rotate", RED),
+            "Recover":   ("history", None),
+        },
+
+        # ── Added below: the categories the gallery grew into ─────────
+        "Editing": {
+            "Undo":      ("arrow-back-up", None),
+            "Redo":      ("arrow-forward-up", None),
+            "Cut":       ("cut", None),
+            "Copy":      ("copy", None),
+            "Paste":     ("clipboard", None),
+            "Edit":      ("pencil", None),
+            "Rename":    ("cursor-text", None),
+            "Duplicate": ("copy-plus", None),
+            "Insert":    ("square-plus", GREEN),
+            "Remove":    ("square-minus", RED),
+            "Clear":     ("eraser", None),
+        },
+        "Selection & Search": {
+            "Select All": ("select-all", None),
+            "Deselect":   ("deselect", None),
+            "Invert":     ("flip-horizontal", None),
+            "Filter":     ("filter", None),
+            "Sort":       ("arrows-sort", None),
+            "Search":     ("search", None),
+            "Find":       ("search", None),
+            "Replace":    ("replace", None),
+        },
+        "Graph & Canvas": {
+            "Connect":    ("plug", GREEN),
+            "Disconnect": ("plug-off", RED),
+            "Evaluate":   ("bolt", None),
+            "Refresh":    ("refresh", None),
+            "Fit":        ("arrows-maximize", None),
+            "Snap":       ("magnet", None),
+            "Group":      ("folder-plus", None),
+            "Ungroup":    ("folders", None),
+        },
+        "Data & Transfer": {
+            "Upload":     ("cloud-upload", None),
+            "Download":   ("cloud-download", None),
+            "Sync":       ("refresh-dot", BLUE),
+            "Fetch":      ("transfer-in", None),
+            "Push":       ("transfer-out", None),
+            "Pull":       ("git-pull-request", None),
+            "Merge":      ("git-merge", None),
+            "Compare":    ("git-compare", None),
+            "Validate":   ("checklist", GREEN),
+            "Preview":    ("zoom-scan", None),
+        },
+        "Status & Diagnostics": {
+            "Report":     ("report-analytics", None),
+            "Diagnose":   ("stethoscope", None),
+            "Inspect":    ("microscope", None),
+            "Debug":      ("bug", AMBER),
+            "Log":        ("list-details", None),
+            "Monitor":    ("activity", None),
+        },
+        "Sharing & Publishing": {
+            "Share":      ("share-2", None),
+            "Publish":    ("world-upload", GREEN),
+            "Unpublish":  ("world-off", RED),
+            "Copy Link":  ("link", None),
+            "Invite":     ("user-share", None),
+            "Email":      ("mail-forward", None),
+        },
+        "Organisation": {
+            "Tag":        ("tag", None),
+            "Bookmark":   ("bookmark", None),
+            "Pin":        ("pin", None),
+            "Flag":       ("flag", AMBER),
+            "Archive":    ("archive", None),
+            "Unarchive":  ("archive-off", None),
+        },
+        "Settings & Help": {
+            "Settings":    ("settings", None),
+            "Preferences": ("adjustments-horizontal", None),
+            "Theme":       ("palette", None),
+            "Shortcuts":   ("keyboard", None),
+            "About":       ("info-circle", None),
+            "Help":        ("help-circle", None),
+            "Docs":        ("book", None),
+            "Tutorial":    ("school", None),
+            "Feedback":    ("message-report", None),
+            "Report Bug":  ("bug", None),
+        },
+    }
+
+    #: Flat label -> (icon, colour) lookup.  The class body evaluates the
+    #: outermost iterable in class scope, which is why this comprehension
+    #: can see SEMANTIC_CATEGORIES at all.
     SEMANTIC_MAP: Dict[str, Tuple[str, Optional[str]]] = {
-        # --- Action & Execution ---
-        "Start":    ("player-play", None),
-        "Stop":     ("player-stop", "#F44336"),       # Red
-        "Play":     ("player-play", None),
-        "Pause":    ("player-pause", None),
-        "Run":      ("terminal", None),
-        "Execute":  ("bolt", None),
-        "Apply":    ("check_circle", "#4CAF50"), # Green
-        "Commit":   ("git_commit", None),
-        "Submit":   ("send", "#4CAF50"),       # Green
-        "Send":     ("send", None),
-
-        # --- Decisions & Dialogs ---
-        "OK":       ("check", "#4CAF50"),      # Green
-        "Cancel":   ("cancel", "#F44336"),      # Red
-        "Yes":      ("check", "#4CAF50"),   # Green
-        "No":       ("cancel", "#F44336"), # Red
-        "Confirm":  ("check", "#4CAF50"),   # Green
-        "Deny":     ("cancel", "#F44336"),      # Red
-        "Agree":    ("check", "#4CAF50"),  # Green
-        "Decline":  ("cancel", "#F44336"),  # Red
-        "Ignore":   ("check", None),
-        "Dismiss":  ("cancel", None),
-
-        # --- Navigation & Flow ---
-        "Next":     ("player-skip-forward", None),
-        "Back":     ("player-skip-back", None),
-        "Continue": ("player-play", None),
-        "Skip":     ("player-skip-forward", None),
-        "Home":     ("home", None),
-        "Menu":     ("menu-2", None),
-        "Finish":   ("list-check", "#4CAF50"),   # Green
-        "Done":     ("check", "#4CAF50"),      # Green
-        "View":     ("eye", None),
-        "Details":  ("info-triangle", None),
-
-        # --- File & System Ops ---
-        "Save":     ("device-floppy", "#4CAF50"),       # Green
-        "Discard":  ("trash", "#F44336"),# Red
-        "Open":     ("folder-open", None),
-        "Close":    ("cancel", None),
-        "Load":     ("download", None),
-        "Eject":    ("player-eject", None),
-        "Reload":   ("reload", None),
-        "Import":   ("file-import", None),
-        "Export":   ("file-export", None),
-        "Delete":   ("trash", "#F44336"),     # Red
-        "Restore":  ("restore", None),
-
-        # --- Account & Access ---
-        "Login":    ("login", None),
-        "Logout":   ("logout", None),
-        "Sign Up":  ("person_add", None),
-        "Register": ("app_registration", None),
-        "Join":     ("group_add", None),
-        "Leave":    ("group_remove", None),
-        "Reset":    ("restart_alt", "#F44336"), # Red
-        "Recover":  ("settings_backup_restore", None)
+        label: spec
+        for _group in SEMANTIC_CATEGORIES.values()
+        for label, spec in _group.items()
     }
 
     label_changed   = Signal(str)
