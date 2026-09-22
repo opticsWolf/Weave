@@ -1381,9 +1381,11 @@ its display sync updates the dependent widget's mirror.
   one line, `currentColor` kept) into `weave/resources/widget_icons` —
   a curated set, not the whole Tabler pack, so check `SvgIconLoader.has()`
   first and mind the spelling (`circle-check`, not `check_circle`).
-  `widget_menus._icon()` resolves registered directories → `menu_icons`
-  → `widget_icons` (last-resort fallback), so curated sets and plugins
-  always win for shared stems.
+  Both menu resolvers end at the same pool: `widget_menus._icon()`
+  walks registered directories → `menu_icons` → `widget_icons`, and
+  canvas menus (`menu_controllers._icon`) walk `menu_icons` →
+  `widget_icons`. Curated sets and plugins always win for shared
+  stems, so an icon never needs copying between the two directories.
 * Resource paths derived from `__file__` (`parent / "resources"`) silently
   break when a module moves between package levels — prefer
   `parent.parent` anchored at the package root, and re-verify after any

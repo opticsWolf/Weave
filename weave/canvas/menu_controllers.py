@@ -38,7 +38,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QPointF, Qt, QTimer, QEvent
 from PySide6.QtGui import QAction, QIcon
 
-from weave.themes.menu_icons import get_menu_icon_provider
+from pathlib import Path
+
+from weave.themes.menu_icons import MenuIconProvider, get_menu_icon_provider
 from weave.node.port_registry import PortRegistry
 
 if TYPE_CHECKING:
@@ -54,27 +56,67 @@ log = get_logger("ContextMenu")
 
 def _icons():
     """Return the process-wide MenuIconProvider, or None if not configured."""
-    from pathlib import Path
     default_path = Path(__file__).parent.parent / "resources" / "menu_icons"
     icon_dir = os.environ.get("WEAVE_ICON_DIR", default_path)
     icon_path = Path(icon_dir).resolve()
     return get_menu_icon_provider(directory=icon_path, size=16)
 
 
+#: The shared widget icon set, used here exactly as
+#: :mod:`weave.widgetcore.menus` uses it — a last-resort source for
+#: stems the curated menu set does not carry.
+_WIDGET_ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
+
+_widget_icon_provider: Optional[MenuIconProvider] = None
+
+
+def _widget_icon_fallback() -> Optional[MenuIconProvider]:
+    """Lazily create the widget-icon fallback provider (or None).
+
+    Built on first miss rather than at import, so a canvas that only
+    ever asks for curated stems never pays for the second directory.
+    """
+    global _widget_icon_provider
+    if _widget_icon_provider is None and _WIDGET_ICON_DIR.is_dir():
+        try:
+            _widget_icon_provider = MenuIconProvider(directory=_WIDGET_ICON_DIR)
+        except FileNotFoundError as exc:
+            log.debug(f"widget icon fallback unavailable: {exc}")
+    return _widget_icon_provider
+
+
 def _icon(name: str) -> Optional[QIcon]:
     """
     Fetch a theme-tinted menu icon by name.
 
-    Returns None — rather than raising — when the provider is not
-    configured or the named icon does not exist, so every call-site
-    can treat icons as optional:
+    Resolution order
+    ----------------
+    1. ``menu_icons`` (or ``WEAVE_ICON_DIR``) — the curated set, which
+       always wins, so a stem present in both keeps the menu-specific
+       drawing.
+    2. ``widget_icons`` — the shared pool the buttons draw from.
 
-        if ic := _icon("save"): action.setIcon(ic)
+    The second step is what :func:`weave.widgetcore.menus._icon` has
+    always done, and canvas menus not doing it was the difference that
+    made an icon usable in a widget menu but not in this one — the
+    fix for which was copying files between two directories in the
+    same repository.
+
+    Returns None — rather than raising — when neither has *name*, so
+    every call-site can treat icons as optional:
+
+        if ic := _icon("file-save"): action.setIcon(ic)
     """
     provider = _icons()
-    if provider is None:
-        return None
-    return provider.get_or_none(name)
+    if provider is not None:
+        icon = provider.get_or_none(name)
+        if icon is not None:
+            return icon
+
+    fallback = _widget_icon_fallback()
+    if fallback is not None:
+        return fallback.get_or_none(name)
+    return None
 
 
 # ============================================================================
