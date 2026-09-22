@@ -66,14 +66,14 @@ class SyncToolButton(QToolButton):
             "Print":         ("printer", None),
             "Export":        ("file-export", None),
             "Import":        ("file-import", None),
-            "Exit":          ("logout", RED),
+            "Exit":          ("door-exit", RED),
         },
         "Advanced File Ops": {
             "Markdown":      ("markdown", None),
             "PDF":           ("file-type-pdf", None),
             "Archive":       ("archive", None),
             "Compress":      ("file-type-zip", None),
-            "Permissions":   ("key", None),
+            "Permissions":   ("lock-access", None),
             "Read Only":     ("lock", None),
         },
         "Edit & Clipboard": {
@@ -162,7 +162,7 @@ class SyncToolButton(QToolButton):
         },
         "Coding & Debug": {
             "Breakpoint":    ("circle-dot", RED),
-            "Step Over":     ("player-skip-forward", None),
+            "Step Over":     ("arrow-bounce", None),
             "Step Into":     ("arrow-down-right", None),
             "Step Out":      ("arrow-up-left", None),
             "Log":           ("list-details", None),
