@@ -250,7 +250,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                 remove_panel.triggered.connect(
                     lambda: self.cmd_remove_static_panel(root_node)
                 )
-                if ic := _icon("panel_remove"): remove_panel.setIcon(ic)
+                if ic := _icon("remove-mirror"): remove_panel.setIcon(ic)
                 menu.addAction(remove_panel)
             else:
                 mirror_action = QAction("Mirror to Panel", menu)
