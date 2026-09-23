@@ -10,9 +10,9 @@ Themed splitter
 ===============
 
 ``WeaveSplitter`` is a ``QSplitter`` with a visible, theme-aware grip:
-a 12 px gutter carrying a centered 2 px groove (``Mid`` at rest,
-``Highlight`` on hover, ``END_MARGIN`` clear at both ends), identical
-for both orientations.
+a 12 px gutter carrying a centered 2 px groove (a structural role
+picked to contrast with the body at rest, ``Highlight`` on hover,
+``END_MARGIN`` clear at both ends), identical for both orientations.
 
 The groove is painted from live palette roles — never a stylesheet,
 never a hex literal.  That is not a stylistic preference: a node body
@@ -45,6 +45,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
 
+from weave.themes.palette_bridge import is_light
+
 __all__ = ["WeaveSplitter", "WeaveSplitterHandle"]
 
 
@@ -74,6 +76,29 @@ class WeaveSplitterHandle(QSplitterHandle):
         self._hovered = False
         self.update()
 
+    def groove_role(self) -> QPalette.ColorRole:
+        """The palette role the groove is drawn in.
+
+        Chosen against the body rather than fixed, because the
+        structural roles are all derived from ``body_bg`` in a fixed
+        *direction*: ``Mid`` is ``lighter(130)`` whatever the theme.  On
+        Weave's light theme that puts the groove at ``#ffffff`` over a
+        ``#fafcff`` body — a luminance delta of 3, which is no groove at
+        all.  So a light body takes ``Dark`` and a dark body takes
+        ``Light``, and the grip reads in every theme.
+
+        ``Highlight`` needs no such treatment: it is a real accent
+        colour in both directions, dark blue on the light theme and a
+        bright tint on the dark ones.
+
+        Override this, rather than ``paintEvent``, to re-map the grip.
+        """
+        if self._hovered:
+            return QPalette.ColorRole.Highlight
+        body = self.palette().color(QPalette.ColorRole.Window)
+        return (QPalette.ColorRole.Dark if is_light(body)
+                else QPalette.ColorRole.Light)
+
     def paintEvent(self, _event: QPaintEvent | None) -> None:
         """A centered groove; the gutter stays transparent so the node
         body shows through around it.
@@ -87,9 +112,7 @@ class WeaveSplitterHandle(QSplitterHandle):
         try:
             painter.setRenderHint(
                 QPainter.RenderHint.Antialiasing, True)
-            colour = self.palette().color(
-                QPalette.ColorRole.Highlight if self._hovered
-                else QPalette.ColorRole.Mid)
+            colour = self.palette().color(self.groove_role())
             pen = QPen(colour, self.GROOVE_WIDTH)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
@@ -114,7 +137,8 @@ class WeaveSplitterHandle(QSplitterHandle):
 class WeaveSplitter(QSplitter):
     """A ``QSplitter`` whose grip stays visible in every theme.
 
-    12 px gutter with a centered 2 px palette-painted groove, hover
+    12 px gutter with a centered 2 px palette-painted groove that
+    contrasts with the body in light and dark themes alike, hover
     highlight, identical treatment for both orientations.  Everything
     else is stock ``QSplitter`` behaviour (opaque resize, collapsible
     panes, stretch factors, ``setSizes``).

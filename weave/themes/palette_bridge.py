@@ -368,6 +368,26 @@ def _walk_and_make_transparent(widget: QWidget, is_root: bool = False) -> None:
 # Overlay blending
 # ══════════════════════════════════════════════════════════════════════════════
 
+def is_light(color: QColor) -> bool:
+    """True when *color* reads as a light background.
+
+    Rec. 709 relative luminance against a mid threshold.  Deliberately
+    the same maths as ``weave.themes.lace_themes._is_light``, which
+    answers the same question about raw ``[r, g, b]`` theme data before
+    any ``QColor`` exists; keep the two in step if either changes.
+
+    Widgets that paint their own chrome use this to pick a *contrasting*
+    structural role rather than a fixed one.  The structural roles are
+    derived from ``body_bg`` with a fixed direction — ``Mid`` is always
+    ``lighter(130)`` — so a widget that hardcodes ``Mid`` is legible on
+    a dark body and nearly invisible on a light one, where ``Mid``
+    resolves to white on near-white.
+    """
+    return (0.2126 * color.red()
+            + 0.7152 * color.green()
+            + 0.0722 * color.blue()) > 128.0
+
+
 def alpha_blend(base: QColor, overlay: QColor) -> QColor:
     """Alpha-composite *overlay* over *base*, returning an opaque QColor.
 

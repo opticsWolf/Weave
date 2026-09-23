@@ -24,9 +24,15 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from weave.themes.palette_bridge import secure_node_transparency
 from weave.widgets.weave_splitter import WeaveSplitter, WeaveSplitterHandle
 
-BODY = (255, 0, 255)      # the node body
-MID = (0, 200, 0)         # the resting groove
-HIGHLIGHT = (255, 140, 0)  # the hovered groove
+#: A dark node body (magenta reads dark by luminance) and a light one,
+#: so the role choice can be checked in both directions.
+BODY = (255, 0, 255)
+LIGHT_BODY = (250, 252, 255)
+#: Sentinels for the two structural roles the groove chooses between,
+#: plus the accent it takes on hover.
+DARK_ROLE = (0, 0, 140)
+LIGHT_ROLE = (0, 200, 0)
+HIGHLIGHT = (255, 140, 0)
 
 
 @pytest.fixture(scope="module")
@@ -37,13 +43,14 @@ def qapp_or_skip():
 
 
 def _body(orientation=Qt.Orientation.Horizontal, cls=WeaveSplitter,
-          secure: bool = True):
+          secure: bool = True, body=BODY):
     host = QWidget()
     host.resize(300, 140)
     host.setAutoFillBackground(True)
     pal = host.palette()
-    pal.setColor(QPalette.ColorRole.Window, QColor(*BODY))
-    pal.setColor(QPalette.ColorRole.Mid, QColor(*MID))
+    pal.setColor(QPalette.ColorRole.Window, QColor(*body))
+    pal.setColor(QPalette.ColorRole.Dark, QColor(*DARK_ROLE))
+    pal.setColor(QPalette.ColorRole.Light, QColor(*LIGHT_ROLE))
     pal.setColor(QPalette.ColorRole.Highlight, QColor(*HIGHLIGHT))
     host.setPalette(pal)
     lay = QVBoxLayout(host)
@@ -58,7 +65,7 @@ def _body(orientation=Qt.Orientation.Horizontal, cls=WeaveSplitter,
     return host, splitter
 
 
-def _probe(host, splitter):
+def _probe(host, splitter, body=BODY):
     """Scan across the groove, strictly inside the handle rect.
 
     Returns (painted_px, centre_colour, gutter_px).  Staying inside the
@@ -82,7 +89,7 @@ def _probe(host, splitter):
               if horizontal
               else img.pixelColor(origin.x() + across, origin.y() + step))
         rgb = (px.red(), px.green(), px.blue())
-        if rgb != BODY:
+        if rgb != body:
             painted += 1
             if centre is None or abs(step - span // 2) < 1:
                 centre = rgb
@@ -144,11 +151,38 @@ def test_the_constants_are_the_tuning_surface(qapp_or_skip):
 # Theme
 # ══════════════════════════════════════════════════════════════════════
 
-def test_the_groove_paints_the_mid_role(qapp_or_skip):
+def test_a_light_body_gets_a_darker_groove(qapp_or_skip):
+    """The reported bug.
+
+    Every structural role is derived from ``body_bg`` in a fixed
+    direction, so a groove pinned to ``Mid`` — ``lighter(130)`` — landed
+    on ``#ffffff`` over Weave's ``#fafcff`` light body: a luminance delta
+    of 3, invisible. A light body must reach for ``Dark``.
+    """
+    host, splitter = _body(body=LIGHT_BODY)
+    qapp_or_skip.processEvents()
+
+    assert _probe(host, splitter, body=LIGHT_BODY)[1] == DARK_ROLE
+
+
+def test_a_dark_body_gets_a_lighter_groove(qapp_or_skip):
+    """The mirror case: contrast, not a fixed direction."""
     host, splitter = _body()
     qapp_or_skip.processEvents()
 
-    assert _probe(host, splitter)[1] == MID
+    assert _probe(host, splitter)[1] == LIGHT_ROLE
+
+
+@pytest.mark.parametrize("body,expected", [(LIGHT_BODY, DARK_ROLE),
+                                           (BODY, LIGHT_ROLE)])
+def test_the_role_choice_is_overridable(qapp_or_skip, body, expected):
+    """``groove_role`` is the documented hook, not ``paintEvent``."""
+    host, splitter = _body(body=body)
+    qapp_or_skip.processEvents()
+    handle = splitter.handle(1)
+    assert handle.groove_role() == (
+        QPalette.ColorRole.Dark if expected == DARK_ROLE
+        else QPalette.ColorRole.Light)
 
 
 def test_the_groove_follows_a_theme_switch(qapp_or_skip):
@@ -166,11 +200,11 @@ def test_the_groove_follows_a_theme_switch(qapp_or_skip):
 
     switched = (0, 0, 255)
     pal = host.palette()
-    pal.setColor(QPalette.ColorRole.Mid, QColor(*switched))
+    pal.setColor(QPalette.ColorRole.Light, QColor(*switched))
     host.setPalette(pal)
     qapp_or_skip.processEvents()
 
-    assert before == MID
+    assert before == LIGHT_ROLE
     assert _probe(host, splitter)[1] == switched, (
         "the groove is stale — the handle is not seeing the new palette"
     )
@@ -187,13 +221,14 @@ def test_the_theme_reaches_the_handle_inside_a_node_body(qapp_or_skip):
 
     handle = splitter.handle(1)
     assert splitter.styleSheet() == "", "the splitter got sheeted"
-    assert handle.palette().color(QPalette.ColorRole.Mid).getRgb()[:3] == MID
+    assert (handle.palette().color(QPalette.ColorRole.Light).getRgb()[:3]
+            == LIGHT_ROLE)
 
 
 def test_hover_takes_the_highlight_role(qapp_or_skip):
     host, splitter = _body()
     qapp_or_skip.processEvents()
-    assert _probe(host, splitter)[1] == MID
+    assert _probe(host, splitter)[1] == LIGHT_ROLE
 
     handle = splitter.handle(1)
     handle._hovered = True
@@ -201,6 +236,123 @@ def test_hover_takes_the_highlight_role(qapp_or_skip):
     qapp_or_skip.processEvents()
 
     assert _probe(host, splitter)[1] == HIGHLIGHT
+
+
+def _luminance(rgb) -> float:
+    """Rec. 709, matching ``palette_bridge.is_light``."""
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+
+@pytest.fixture
+def _restore_theme():
+    """Applying a theme is global; put the old one back."""
+    from weave.themes.styles import StyleManager
+    manager = StyleManager.instance()
+    previous = manager.current_theme
+    yield manager
+    try:
+        manager.apply_theme(previous)
+    except Exception:  # noqa: BLE001 — teardown is best-effort
+        pass
+
+
+def test_every_shipped_theme_gives_the_groove_real_contrast(
+        qapp_or_skip, _restore_theme):
+    """The requirement, against the themes that actually ship.
+
+    Not a sentinel-palette check: this drives the real
+    ``build_theme_palette`` for every registered theme and measures the
+    painted pixel against the real body colour.
+
+    The floor is 10, which is what the shipped palettes can actually
+    deliver — not a target picked in advance.  ``Light`` is
+    ``body_bg.lighter(150)``, and on a near-black body that multiplier
+    buys little absolute luminance: midnight manages +12.  The light
+    theme, which is what prompted this, clears it five times over at
+    -58 where the old fixed-``Mid`` groove scored +3.
+
+    Direction is the substance of the requirement and is asserted for
+    every theme; magnitude is a floor against a future palette edit
+    collapsing a groove into its body.
+    """
+    from weave.themes.palette_bridge import (build_theme_palette,
+                                             resolve_theme_colors)
+
+    manager = _restore_theme
+    thin = []
+    for theme in manager.available_themes:
+        manager.apply_theme(theme)
+        colours = resolve_theme_colors()
+        body = QColor(colours.body_bg)
+        palette = build_theme_palette(window_color=body)
+
+        host = QWidget()
+        host.resize(240, 100)
+        host.setAutoFillBackground(True)
+        host.setPalette(palette)
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(4, 4, 4, 4)
+        splitter = WeaveSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(QWidget())
+        splitter.addWidget(QWidget())
+        lay.addWidget(splitter)
+        secure_node_transparency(host)
+        host.show()
+        qapp_or_skip.processEvents()
+
+        body_rgb = (body.red(), body.green(), body.blue())
+        _, groove, _ = _probe(host, splitter, body=body_rgb)
+        if groove is None:
+            thin.append(f"{theme}: nothing painted")
+            continue
+        delta = _luminance(groove) - _luminance(body_rgb)
+        # Direction: away from the body, whichever way that is.
+        wanted_darker = _luminance(body_rgb) > 128.0
+        if wanted_darker and delta >= 0:
+            thin.append(f"{theme}: light body but groove is not darker "
+                        f"(delta {delta:+.0f})")
+        elif not wanted_darker and delta <= 0:
+            thin.append(f"{theme}: dark body but groove is not lighter "
+                        f"(delta {delta:+.0f})")
+        elif abs(delta) < 10:
+            thin.append(f"{theme}: delta {delta:+.0f} (groove {groove}, "
+                        f"body {body_rgb})")
+
+    assert not thin, "groove too close to the body in: " + "; ".join(thin)
+
+
+def test_a_light_theme_groove_is_darker_than_its_body(
+        qapp_or_skip, _restore_theme):
+    """Direction, not just magnitude — the actual ask."""
+    from weave.themes.palette_bridge import (build_theme_palette,
+                                             resolve_theme_colors)
+
+    manager = _restore_theme
+    manager.apply_theme("light")
+    colours = resolve_theme_colors()
+    body = QColor(colours.body_bg)
+    palette = build_theme_palette(window_color=body)
+
+    host = QWidget()
+    host.resize(240, 100)
+    host.setAutoFillBackground(True)
+    host.setPalette(palette)
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(4, 4, 4, 4)
+    splitter = WeaveSplitter(Qt.Orientation.Horizontal)
+    splitter.addWidget(QWidget())
+    splitter.addWidget(QWidget())
+    lay.addWidget(splitter)
+    secure_node_transparency(host)
+    host.show()
+    qapp_or_skip.processEvents()
+
+    body_rgb = (body.red(), body.green(), body.blue())
+    _, groove, _ = _probe(host, splitter, body=body_rgb)
+    assert groove is not None, "no groove painted on the light theme"
+    assert _luminance(groove) < _luminance(body_rgb), (
+        f"light theme groove {groove} is not darker than body {body_rgb}"
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════
