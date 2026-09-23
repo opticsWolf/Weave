@@ -71,6 +71,25 @@ def _debug_print(msg: str):
         print(f"[StyleManager DEBUG] {msg}", flush=True)
 
 
+# Graceful degradation for shiboken6, as in ``panel/node_binding_mixin``.
+try:
+    from shiboken6 import isValid as _cpp_is_valid
+except ImportError:
+    def _cpp_is_valid(obj) -> bool:
+        return True
+
+
+def _subscriber_name(subscriber: Any) -> str:
+    """A log-safe name for *subscriber*.
+
+    Never formats the object itself.  A subscriber whose C++ half has
+    been deleted raises from ``__repr__``, so interpolating it into a
+    message throws from inside the handler that was meant to contain the
+    original failure — which is how a theme switch used to die.
+    """
+    return type(subscriber).__name__
+
+
 # ============================================================================
 # VALUE-SHAPE HELPERS
 # ============================================================================
@@ -1163,12 +1182,13 @@ class StyleManager(QObject):
         if sub_set is None:
             return
         for subscriber in list(sub_set):
-            # Guard against dead C++ objects
-            if isinstance(subscriber, QObject):
-                try:
-                    _ = subscriber.objectName()
-                except RuntimeError:
-                    continue
+            # Guard against dead C++ objects.  ``isValid`` rather than a
+            # probe call on QObject: the registry also holds
+            # QGraphicsItems — NodePort is one — which are not QObjects,
+            # so an isinstance(QObject) gate skipped exactly the
+            # subscribers most likely to outlive their C++ half.
+            if not _cpp_is_valid(subscriber):
+                continue
 
             try:
                 if hasattr(subscriber, 'on_style_changed'):
@@ -1176,7 +1196,9 @@ class StyleManager(QObject):
                 elif hasattr(subscriber, 'refresh_style'):
                     subscriber.refresh_style()
             except Exception as e:
-                _debug_print(f"Subscriber notification failed for {subscriber}: {e}")
+                _debug_print(
+                    f"Subscriber notification failed for "
+                    f"{_subscriber_name(subscriber)}: {e}")
 
 
 # ============================================================================
