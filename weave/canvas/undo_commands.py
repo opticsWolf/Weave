@@ -471,12 +471,16 @@ class NodePropertyCommand(UndoCommand):
 class WidgetValueCommand(UndoCommand):
     """Push state changes safely back into the Node's underlying WidgetCore."""
 
-    def __init__(self, node_uuid: str, port_name: str, old_value: Any, new_value: Any) -> None:
+    def __init__(self, node_uuid: str, port_name: str, old_value: Any, new_value: Any,
+                 coalesce: bool = False) -> None:
         super().__init__()
         self._node_uuid = node_uuid
         self._port_name = port_name
         self._old_value = old_value
         self._new_value = new_value
+        # The binding asked for consecutive changes to share one entry
+        # (``WidgetBinding.coalesce_undo``); UndoManager acts on it.
+        self.coalesce = coalesce
 
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)

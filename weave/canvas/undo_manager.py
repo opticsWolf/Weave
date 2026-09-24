@@ -99,6 +99,9 @@ class UndoManager:
         self._restoring: bool = False
 
         self._merge_open: bool = False
+        # The (node, port) whose coalescing run the top entry holds, while
+        # the run is unbroken.  Undo, redo, save and any other entry end it.
+        self._coalesce_key: Optional[Tuple[str, str]] = None
 
         self._merge_window_ms = merge_window_ms
         self._merge_timer = QTimer()
@@ -426,6 +429,9 @@ class UndoManager:
             _dbg(f"_finalize_macro: Compound({len(children)}) '{label}' "
                  f"→ {[c.description for c in children]}")
 
+        if self._try_coalesce(cmd):
+            return
+
         if self._merge_open and self._undo_stack:
             top = self._undo_stack[-1]
             if top.try_merge(cmd):
@@ -437,11 +443,53 @@ class UndoManager:
         self._redo_stack.clear()
         was_full = len(self._undo_stack) == self._undo_stack.maxlen
         self._undo_stack.append(cmd)
+        self._coalesce_key = self._coalesce_lead(cmd)
         self._commit_revision(dropped_oldest=was_full)
         _dbg(f"  → undo stack (depth={len(self._undo_stack)}/{self._undo_stack.maxlen})")
 
         if isinstance(cmd, WidgetValueCommand):
             self._open_merge_window()
+
+    @staticmethod
+    def _coalesce_lead(cmd: UndoCommand) -> Optional[Tuple[str, str]]:
+        """The (node, port) of a coalescing change *cmd* leads with, if any.
+
+        An entry leads with the change that opened its macro -- the user's
+        action; whatever follows in the same macro is its cascade.
+        """
+        lead = cmd
+        if isinstance(cmd, CompoundCommand):
+            lead = cmd.children[0] if cmd.children else None
+        if isinstance(lead, WidgetValueCommand) and lead.coalesce:
+            return (lead.node_uuid, lead.port_name)
+        return None
+
+    def _try_coalesce(self, cmd: UndoCommand) -> bool:
+        """Fold *cmd* into the top entry if both belong to one unbroken run.
+
+        No time window: a run of selection clicks is one step of history
+        however slowly it is browsed.  Two bare changes merge as a slider
+        drag does; otherwise the top becomes a compound of both, whose
+        reverse-order undo still lands on the value before the run.
+        """
+        key = self._coalesce_lead(cmd)
+        if key is None or key != self._coalesce_key or not self._undo_stack:
+            return False
+        top = self._undo_stack[-1]
+        if self._coalesce_lead(top) != key:
+            return False
+
+        if (isinstance(top, WidgetValueCommand)
+                and isinstance(cmd, WidgetValueCommand)):
+            top.mergeWith(cmd)
+        else:
+            def _parts(c):
+                return c.children if isinstance(c, CompoundCommand) else [c]
+            self._undo_stack[-1] = CompoundCommand(
+                _parts(top) + _parts(cmd), top.description)
+        _dbg(f"  → coalesced into: {top.description}")
+        self._invalidate_clean_on_merge()
+        return True
 
     def _force_close_macro(self) -> None:
         """Immediately finalize any open macro."""
@@ -451,6 +499,7 @@ class UndoManager:
 
     def undo(self) -> bool:
         self._close_merge_window()
+        self._coalesce_key = None
         self._force_close_macro()
 
         if not self._undo_stack:
@@ -483,6 +532,7 @@ class UndoManager:
 
     def redo(self) -> bool:
         self._close_merge_window()
+        self._coalesce_key = None
         self._force_close_macro()
 
         if not self._redo_stack:
@@ -740,6 +790,8 @@ class UndoManager:
         anything.
         """
         self._clean_revision = self._revision
+        # A later change must not rewrite the entry the file matches.
+        self._coalesce_key = None
         self._notify_change()
 
     def mark_dirty(self) -> None:
@@ -810,6 +862,7 @@ class UndoManager:
 
     def clear(self) -> None:
         self._close_merge_window()
+        self._coalesce_key = None
         self._in_macro = False
         self._macro_stack.clear()
         self._macro_check_scheduled = False
@@ -968,10 +1021,12 @@ class UndoManager:
             # (progress bars, status labels).  Their value changes are
             # engine-driven, not user edits — recording them would fill
             # the undo stack with one command per streamed frame.
+            coalesce = False
             try:
                 binding = wc.get_binding(port_name)
                 if getattr(getattr(binding, 'role', None), 'name', '') == 'DISPLAY':
                     return
+                coalesce = bool(getattr(binding, 'coalesce_undo', False))
             except Exception:
                 pass
 
@@ -1009,7 +1064,7 @@ class UndoManager:
                  f"{repr(old_value)[:40]} → {repr(new_value)[:40]}")
 
             cmd = WidgetValueCommand(node_uuid, port_name,
-                                     old_value, new_value)
+                                     old_value, new_value, coalesce=coalesce)
             self.push(cmd)
 
         return _on_value_changed

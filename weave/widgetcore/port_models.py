@@ -81,6 +81,9 @@ class WidgetBinding:
         default: Fallback value when no upstream signal is connected.
         description: Optional documentation string for UI/graph inspectors.
         policy: Integration rules governing how values are pushed/pulled across the graph boundary.
+        coalesce_undo: Consecutive changes collapse into one undo entry,
+            however far apart in time -- for selections, where each click
+            is a step of browsing rather than an edit worth undoing alone.
         _connected_signal: Internal cache of the resolved Qt signal name. Managed by adapter.
         _slot_ref: Internal reference to the bound slot/callback. Managed by adapter.
         _debounce_timer: Optional timer for throttling rapid user edits. Managed by adapter.
@@ -93,6 +96,7 @@ class WidgetBinding:
     default: Any = None
     description: str = ""
     policy: BindingPolicy = field(default_factory=lambda: DEFAULT)
+    coalesce_undo: bool = False
 
     # ── Adapter / dispatch internals ────────────────────────────────
     _connected_signal: Optional[str] = field(default=None, repr=False)

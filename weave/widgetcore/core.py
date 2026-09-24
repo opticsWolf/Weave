@@ -186,8 +186,13 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         policy: Optional[BindingPolicy] = None,
         interaction_policy: Optional[InteractionPolicy] = None,
         add_to_layout: bool = True,
+        coalesce_undo: bool = False,
     ) -> None:
-        """Register *widget* as the UI element for *port_name*."""
+        """Register *widget* as the UI element for *port_name*.
+
+        *coalesce_undo* folds a run of consecutive changes to this port
+        into a single undo entry (see :class:`WidgetBinding`).
+        """
         if port_name in self._bindings:
             log.debug(f"register_widget: '{port_name}' already registered — returning (idempotent)")
             return
@@ -224,6 +229,7 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             default=default,
             description=description,
             policy=policy,
+            coalesce_undo=coalesce_undo,
         )
 
         self._bindings[port_name] = binding
