@@ -25,6 +25,7 @@ from PySide6.QtGui import (
 )
 
 from weave.node.enums import NodeState, highlight_colors
+from weave.node.item_ownership import ParentOwnedItem
 from weave.node.subcomponents import (
     StateSlider, MinimizeButton, EditableTitle
     )
@@ -109,7 +110,7 @@ def create_angled_gradient(rect: QRectF, angle_deg: float, color_start: QColor, 
 # 2. COMPONENTS
 # ==============================================================================
 
-class NodeHeader(QGraphicsItem):
+class NodeHeader(ParentOwnedItem, QGraphicsItem):
     """
     Refactored header component with removed context menu handling.
 
@@ -495,7 +496,7 @@ class NodeHeader(QGraphicsItem):
         # Note: MinimizeButton and StateSlider are QGraphicsObject children and paint themselves
 
 
-class NodeProxyWidget(QGraphicsProxyWidget):
+class NodeProxyWidget(ParentOwnedItem, QGraphicsProxyWidget):
     """Proxy that notifies its parent ``NodeWidgetHost`` when Qt adds or
     removes a child item (combo-box popup rendering).
 
@@ -556,7 +557,7 @@ class NodeProxyWidget(QGraphicsProxyWidget):
             event.accept()
 
 
-class NodeWidgetHost(QGraphicsItem):
+class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
     """Transparent host for the ``QGraphicsProxyWidget`` that contains the
     node's embedded Qt widgets (``WidgetCore``).
 
@@ -689,7 +690,7 @@ class NodeWidgetHost(QGraphicsItem):
         pass  # Transparent — no visual output
 
 
-class NodeBody(QGraphicsItem):
+class NodeBody(ParentOwnedItem, QGraphicsItem):
     """
     Body component responsible for painting the node body background,
     outline, gradient, and port area indicators.

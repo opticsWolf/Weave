@@ -20,13 +20,14 @@ from weave.node.port_registry import PortRegistry
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.node.enums import highlight_colors
 from weave.node.uuid_mixin import UUIDMixin
+from weave.node.item_ownership import ParentOwnedItem
 
 if TYPE_CHECKING:
     from weave.node.core import Node
     from weave.node.trace import NodeTrace
 
 
-class NodePort(UUIDMixin, QGraphicsItem):
+class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
     """
     Simplified node port with unified UUID support.
 
@@ -693,7 +694,7 @@ class NodePort(UUIDMixin, QGraphicsItem):
 
 
 # PortLabel remains unchanged for backward compatibility
-class PortLabel(QGraphicsItem):
+class PortLabel(ParentOwnedItem, QGraphicsItem):
     """Simplified port label implementation"""
     __slots__ = (
         '_port', '_text', '_font', '_color', '_max_width',

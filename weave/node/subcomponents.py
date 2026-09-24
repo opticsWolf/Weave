@@ -21,18 +21,23 @@ from PySide6.QtGui import (
 )
 
 from weave.node.enums import NodeState, highlight_colors
+from weave.node.item_ownership import ParentOwnedItem
 
 # Forward declaration (as in original)
 if TYPE_CHECKING:
     from weave.node.core import Node
     from weave.node.components import NodeHeader
 
+# _PARENTING: children attach with setParentItem after a parentless
+# constructor -- a constructor parent leaves a QGraphicsObject owned by
+# Python.  See weave.node.item_ownership.
+
 
 # ==============================================================================
 # StateSlider - Interactive State Toggle (Visual Component)
 # ==============================================================================
 
-class StateSlider(QGraphicsObject):
+class StateSlider(ParentOwnedItem, QGraphicsObject):
     """
     A sliding toggle switch that visually represents NodeState.
 
@@ -45,7 +50,8 @@ class StateSlider(QGraphicsObject):
     """
 
     def __init__(self, parent: 'NodeHeader'):
-        super().__init__(parent)
+        super().__init__()
+        self.setParentItem(parent)  # not the ctor: see _PARENTING
         self._node_header = parent
         # Access the node's configuration for slider properties
         self._node = parent._node
@@ -222,7 +228,7 @@ class StateSlider(QGraphicsObject):
         painter.drawEllipse(knob_rect)
 
 
-class MinimizeButton(QGraphicsObject):
+class MinimizeButton(ParentOwnedItem, QGraphicsObject):
     """
     A visual minimize button for nodes with hover states and different appearances
     based on node's minimized state.
@@ -233,7 +239,8 @@ class MinimizeButton(QGraphicsObject):
     """
 
     def __init__(self, parent: 'NodeHeader'):
-        super().__init__(parent)
+        super().__init__()
+        self.setParentItem(parent)  # not the ctor: see _PARENTING
         self._header = parent
         self._node = parent._node
 
@@ -371,14 +378,15 @@ class MinimizeButton(QGraphicsObject):
         )
 
 
-class EditableTitle(QGraphicsTextItem):
+class EditableTitle(ParentOwnedItem, QGraphicsTextItem):
     """
     Title item that handles editing and syncing back to the node.
     """
     __slots__ = ('_header',)
 
     def __init__(self, text: str, parent: 'NodeHeader'):
-        super().__init__(text, parent)
+        super().__init__(text)
+        self.setParentItem(parent)  # not the ctor: see _PARENTING
         self._header = parent
         self._apply_font(is_selected=False)
         self._lock_interaction()
@@ -488,7 +496,7 @@ class EditableTitle(QGraphicsTextItem):
             return
         super().keyPressEvent(event)
 
-class ResizeHandle(QGraphicsObject):
+class ResizeHandle(ParentOwnedItem, QGraphicsObject):
     """Visual resize handle — hit-test and paint only.
 
     Input processing (mouse press / move / release) is delegated to the
@@ -500,7 +508,8 @@ class ResizeHandle(QGraphicsObject):
     """
 
     def __init__(self, node: 'Node'):
-        super().__init__(node)
+        super().__init__()
+        self.setParentItem(node)  # not the ctor: see _PARENTING
         self._node = node
         self._hovered = False
 
