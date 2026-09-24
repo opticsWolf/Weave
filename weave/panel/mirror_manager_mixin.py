@@ -60,6 +60,17 @@ class MirrorManagerMixin:
         self._mirror_connections: Dict[str, list[Tuple[QObject, Any]]] = {}
         self._custom_contracts: Dict[type, MirrorContract] = {}
 
+    def _park_placeholder(self) -> None:
+        """Take the placeholder out of the body, keeping it owned by the panel.
+
+        It used to be parked on nothing (``setParent(None)``), which makes
+        it a top-level widget owned by Python alone -- free to be deleted
+        before the panel (at shutdown, the panel's attributes go first),
+        after which the next teardown raised on a dead QLabel.
+        """
+        self._placeholder.hide()
+        self._placeholder.setParent(self)
+
     def _debounce_updates(self) -> None:
         """
         Suppress UI repaints until the end of the current event loop cycle.
@@ -90,8 +101,7 @@ class MirrorManagerMixin:
 
         # Safely extract placeholder before nuking layout
         if hasattr(self, '_placeholder') and self._placeholder.parent() is self._body:
-            self._placeholder.hide()
-            self._placeholder.setParent(None)
+            self._park_placeholder()
 
         # Nuke existing layout using dummy reparenting
         old_layout = self._body.layout()
@@ -244,7 +254,32 @@ class MirrorManagerMixin:
             sep.setFrameShape(sw.frameShape())
             sep.setFrameShadow(sw.frameShadow())
             return sep
+
+        # Dropped.  A leaf is decoration nobody misses; a container takes
+        # its whole subtree with it -- a QSplitter, say, and any bound
+        # widgets inside it -- so that is worth a warning.
+        children = sw.findChildren(QWidget)
+        if children:
+            wc = getattr(self._node, "_widget_core", None)
+            bindings = wc.bindings() if wc is not None else {}
+            bound = sorted(pn for pn, b in bindings.items()
+                           if sw.isAncestorOf(b.widget))
+            log.warning(
+                f"No mirror for {type(sw).__name__} on "
+                f"'{self._node_log_title()}'; its {len(children)} child "
+                f"widget(s) are left out of the panel"
+                + (f", including bound port(s) {', '.join(bound)}."
+                   if bound else ".")
+            )
         return None
+
+    def _node_log_title(self) -> str:
+        """The bound node's title for log lines (NodeBindingMixin's, if any)."""
+        node = self._node
+        if node is None:
+            return "?"
+        title = getattr(self, "_node_title", None)
+        return title(node) if title is not None else type(node).__name__
 
     # --------------------------------------------------------------------- #
     #  Binding addition (layout-agnostic)
@@ -315,8 +350,7 @@ class MirrorManagerMixin:
 
         # Extract placeholder before destruction
         if hasattr(self, '_placeholder'):
-            self._placeholder.hide()
-            self._placeholder.setParent(None)
+            self._park_placeholder()
 
         # Safe obliteration of old layout and all C++ children
         old_layout = self._body.layout()
@@ -351,9 +385,13 @@ class MirrorManagerMixin:
             contract = resolve_mirror_contract(original)
 
         if contract is None:
-            log.debug(
+            # A binding is structural: skipping one leaves the panel
+            # without a control the node has, so say so (as a failed
+            # clone does below) instead of logging at debug.
+            log.warning(
                 f"No mirror contract for widget type {orig_type.__name__} "
-                f"(port '{binding.port_name}'). Skipping."
+                f"(port '{binding.port_name}' on "
+                f"'{self._node_log_title()}'); it is left out of the panel."
             )
             return None
 
@@ -468,8 +506,7 @@ class MirrorManagerMixin:
             return
 
         if hasattr(self, '_placeholder') and self._placeholder.parent() is self._body:
-            self._placeholder.hide()
-            self._placeholder.setParent(None)
+            self._park_placeholder()
 
         # Discover grid position if the source uses QGridLayout
         src_layout = wc.layout()

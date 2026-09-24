@@ -270,3 +270,27 @@ def test_a_node_without_bindings_keeps_its_empty_dock(qapp, caplog):
 
     assert commands._static_docks[node.get_uuid_string()] is first
     assert not any("rebuilding" in r.getMessage() for r in caplog.records)
+
+
+# ======================================================================
+# The placeholder
+# ======================================================================
+
+def test_the_parked_placeholder_belongs_to_the_panel(qapp):
+    """Parked on nothing it was Python's alone, free to die first.
+
+    At shutdown the panel's attributes went before the panel, taking the
+    placeholder with them; the node's death then ran teardown into a
+    dead QLabel.
+    """
+    node = _TextNode()
+    dock = NodeDockAdapter.create_static("P", node)
+    panel = dock.panel
+
+    assert panel._placeholder.isHidden()
+    assert panel._placeholder.parent() is panel
+    assert not shiboken6.ownedByPython(panel._placeholder)
+
+    panel.unbind()                        # teardown re-seats it in the body
+    assert panel._placeholder.parent() is panel._body
+    assert not shiboken6.ownedByPython(panel._placeholder)
