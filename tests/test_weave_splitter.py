@@ -379,3 +379,68 @@ def test_it_is_a_plain_qsplitter_otherwise(qapp_or_skip):
     assert splitter.handleWidth() == WeaveSplitter.HANDLE_WIDTH
     assert sum(splitter.sizes()) > 0
     assert isinstance(splitter.handle(1), WeaveSplitterHandle)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Spacing
+# ══════════════════════════════════════════════════════════════════════
+
+def _groove_pixels(host, splitter, body=BODY):
+    """Two scans of the handle, strictly inside its rect.
+
+    Returns (across, along): each a list of booleans, True where the
+    pixel differs from the body.  *across* runs through the gutter at
+    mid-length; *along* runs the gutter's full length through the
+    groove's centre.
+    """
+    pixmap = QPixmap(host.size())
+    pixmap.fill(Qt.GlobalColor.transparent)
+    host.render(pixmap)
+    img = pixmap.toImage()
+
+    handle = splitter.handle(1)
+    o = handle.mapTo(host, handle.rect().topLeft())
+    w, h = handle.width(), handle.height()
+    horizontal = splitter.orientation() == Qt.Orientation.Horizontal
+
+    def hit(x, y):
+        c = img.pixelColor(o.x() + x, o.y() + y)
+        return (c.red(), c.green(), c.blue()) != body
+
+    if horizontal:               # vertical line: across is x, along is y
+        across = [hit(x, h // 2) for x in range(w)]
+        along = [hit(w // 2, y) for y in range(h)]
+    else:                        # horizontal line: across is y, along is x
+        across = [hit(w // 2, y) for y in range(h)]
+        along = [hit(x, h // 2) for x in range(w)]
+    return across, along
+
+
+@pytest.mark.parametrize("orientation", [Qt.Orientation.Horizontal,
+                                         Qt.Orientation.Vertical])
+def test_the_groove_has_seven_clear_px_either_side(qapp_or_skip,
+                                                   orientation):
+    """16 px gutter, 2 px groove, dead centre: 7 + 2 + 7.
+
+    Exact, not "about": an off-by-half centre antialiases the 2 px pen
+    across three pixels and leaves 6 and 7, which this catches.
+    """
+    host, splitter = _body(orientation)
+    qapp_or_skip.processEvents()
+    across, _ = _groove_pixels(host, splitter)
+
+    assert across == [False] * 7 + [True] * 2 + [False] * 7, across
+
+
+@pytest.mark.parametrize("orientation", [Qt.Orientation.Horizontal,
+                                         Qt.Orientation.Vertical])
+def test_the_groove_runs_the_full_length(qapp_or_skip, orientation):
+    """No margin along the groove: it meets both ends of the gutter."""
+    host, splitter = _body(orientation)
+    qapp_or_skip.processEvents()
+    _, along = _groove_pixels(host, splitter)
+
+    assert all(along), (
+        f"groove leaves {along.index(True)} px clear at the start and "
+        f"{along[::-1].index(True)} px at the end"
+        if any(along) else "no groove painted")
