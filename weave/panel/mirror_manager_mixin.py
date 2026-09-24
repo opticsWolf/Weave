@@ -34,6 +34,7 @@ except ImportError:
 from weave.widgetcore.adapter import generic_get, generic_set
 from weave.panel.mirror_contracts import (
     MirrorContract,
+    disconnect_pairs,
     resolve_mirror_contract,
     wire_action_proxy,
     wire_display_properties,
@@ -411,13 +412,11 @@ class MirrorManagerMixin:
             wire_shared_model(contract, original, mirror)
 
         if getattr(contract, "sync_selection", False) and wire_selection_sync is not None:
-            sel_forwarders = wire_selection_sync(contract, original, mirror)
-            if sel_forwarders and len(sel_forwarders) >= 2:
-                src_sel = getattr(original, "selectionModel", lambda: None)()
-                mir_sel = getattr(mirror, "selectionModel", lambda: None)()
-                if src_sel and mir_sel:
-                    connections.append((src_sel.selectionChanged, sel_forwarders[0]))
-                    connections.append((mir_sel.selectionChanged, sel_forwarders[1]))
+            # Already (signal, slot) pairs — stored as-is.  They were once
+            # re-wrapped as (signal, (signal, slot)), which teardown could
+            # not disconnect, so every closed mirror left its forwarders
+            # firing into a dead selection model.
+            connections.extend(wire_selection_sync(contract, original, mirror))
 
         if getattr(contract, "view_state_sync", ()) and wire_view_state_sync is not None:
             view_forwarders = wire_view_state_sync(contract, original, mirror)
@@ -447,14 +446,7 @@ class MirrorManagerMixin:
 
     def _disconnect_mirror_signal(self, port_name: str, mirror: QWidget) -> None:
         """Disconnect all bound signals for a specific mirror port."""
-        connections = self._mirror_connections.pop(port_name, [])
-        for item in connections:
-            if isinstance(item, tuple) and len(item) == 2:
-                sig, slot = item
-                try:
-                    sig.disconnect(slot)
-                except (RuntimeError, TypeError):
-                    pass
+        disconnect_pairs(self._mirror_connections.pop(port_name, []))
 
     # --------------------------------------------------------------------- #
     #  Dynamic widget support

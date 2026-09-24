@@ -18,6 +18,7 @@ Resolution order: `__mirror__` class attr → custom registry → built-in types
 from __future__ import annotations
 
 import logging
+import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
@@ -49,6 +50,7 @@ __all__ = [
     "wire_display_properties",
     "wire_shared_model",
     "wire_selection_sync",
+    "disconnect_pairs",
     "wire_view_state_sync",
     "user_property",
     "read_user_property",
@@ -572,12 +574,71 @@ def wire_shared_model(
         if model is not None:
             mirror_widget.setModel(model)
 
+# Graceful degradation for shiboken6, as in ``panel/node_binding_mixin``.
+try:
+    from shiboken6 import isValid as _cpp_is_valid
+except ImportError:
+    def _cpp_is_valid(obj) -> bool:
+        return True
+
+
+def disconnect_pairs(pairs: List[Tuple[Any, Callable]]) -> None:
+    """Disconnect every ``(signal, slot)`` in *pairs*, tolerating the dead.
+
+    A sender whose C++ half is gone raises ``RuntimeError``; a pair that
+    is no longer connected only warns (PySide returns ``False``).  Both
+    are expected at teardown and stay quiet.  ``TypeError`` is not: it
+    means an entry that is not a ``(signal, slot)`` pair, a bookkeeping
+    bug — exactly how selection forwarders once went undisconnected on
+    every panel teardown without a trace.  So it is logged.
+    """
+    for sig, slot in pairs:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                sig.disconnect(slot)
+        except RuntimeError:
+            pass
+        except TypeError as exc:
+            log.warning(f"Malformed mirror connection {slot!r}: {exc}")
+
+
+def _unwire_on_destroy(forwarders: List[Tuple[Any, Callable]],
+                       *ends: QWidget) -> None:
+    """Tie *forwarders* to the lifetime of every widget in *ends*.
+
+    The forwarders live on the *other* end's signals, so a widget that
+    dies without panel teardown would otherwise leave them firing into
+    a corpse on every event.  The ``destroyed`` hookups are appended to
+    *forwarders* themselves, so normal teardown releases them too.
+    """
+    pairs = list(forwarders)
+
+    def _unwire(*_args) -> None:
+        disconnect_pairs(pairs)
+
+    for end in ends:
+        end.destroyed.connect(_unwire)
+        forwarders.append((end.destroyed, _unwire))
+
+
 def wire_selection_sync(
     spec: MirrorContract,
     source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
-    """Binds the selection models of two widgets to keep highlight states in sync."""
+    """Binds the selection models of two widgets to keep highlight states in sync.
+
+    The forwarders capture the *views* and resolve the selection models
+    on every fire, never the models snapshotted at wire time: either end
+    may die outside panel teardown, and a snapshotted model then raises
+    on every click.  A dead end makes the forwarder a no-op, and its
+    ``destroyed`` removes the forwarders outright.
+
+    Known limit: the connections sit on the selection models current at
+    wire time, so a view that later calls ``setModel`` (and so gets a
+    new selection model) stops syncing until the mirror is rebuilt.
+    """
     if not spec.sync_selection:
         return []
 
@@ -590,36 +651,64 @@ def wire_selection_sync(
     if src_sel is None or mir_sel is None:
         return []
 
-    forwarders: List[Tuple[Any, Callable]] = []
-
-    def _src_to_mir(*args, _src=src_sel, _mir=mir_sel):
-        was = _mir.signalsBlocked()
-        _mir.blockSignals(True)
+    def _copy(from_view: QWidget, to_view: QWidget) -> None:
+        if not (_cpp_is_valid(from_view) and _cpp_is_valid(to_view)):
+            return
+        src = from_view.selectionModel()
+        dst = to_view.selectionModel()
+        if src is None or dst is None:
+            return
+        was = dst.signalsBlocked()
+        dst.blockSignals(True)
         try:
-            _mir.select(_src.selection(), QItemSelectionModel.ClearAndSelect)
+            dst.select(src.selection(), QItemSelectionModel.ClearAndSelect)
         finally:
-            _mir.blockSignals(was)
+            dst.blockSignals(was)
 
-    def _mir_to_src(*args, _src=src_sel, _mir=mir_sel):
-        was = _src.signalsBlocked()
-        _src.blockSignals(True)
-        try:
-            _src.select(_mir.selection(), QItemSelectionModel.ClearAndSelect)
-        finally:
-            _src.blockSignals(was)
+    def _src_to_mir(*_args):
+        _copy(source_widget, mirror_widget)
+
+    def _mir_to_src(*_args):
+        _copy(mirror_widget, source_widget)
 
     src_sel.selectionChanged.connect(_src_to_mir)
     mir_sel.selectionChanged.connect(_mir_to_src)
 
-    forwarders.extend([(src_sel.selectionChanged, _src_to_mir), (mir_sel.selectionChanged, _mir_to_src)])
+    forwarders: List[Tuple[Any, Callable]] = [
+        (src_sel.selectionChanged, _src_to_mir),
+        (mir_sel.selectionChanged, _mir_to_src),
+    ]
+    _unwire_on_destroy(forwarders, source_widget, mirror_widget)
     return forwarders
+
+
+def _blocked_call(target: Any, method: str, *args: Any) -> None:
+    """``target.method(*args)`` with *target*'s signals blocked.
+
+    A no-op when *target*'s C++ half is gone, so a forwarder that
+    outlives its target never raises.
+    """
+    if not _cpp_is_valid(target):
+        return
+    was = target.signalsBlocked()
+    target.blockSignals(True)
+    try:
+        getattr(target, method)(*args)
+    finally:
+        target.blockSignals(was)
+
 
 def wire_view_state_sync(
     spec: MirrorContract,
     source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
-    """Proxies specific view state methods (scrolling, expanding) across the widgets."""
+    """Proxies specific view state methods (scrolling, expanding) across the widgets.
+
+    Every target is checked for liveness on each fire, and the
+    forwarders are removed when either widget is destroyed — the same
+    lifetime rules as :func:`wire_selection_sync`.
+    """
     if not spec.view_state_sync:
         return []
 
@@ -628,20 +717,10 @@ def wire_view_state_sync(
     for state in spec.view_state_sync:
         if state in ("expanded", "collapsed") and hasattr(source_widget, "expanded"):
             def _on_expanded(index, _mir=mirror_widget):
-                was = _mir.signalsBlocked()
-                _mir.blockSignals(True)
-                try:
-                    _mir.expand(index)
-                finally:
-                    _mir.blockSignals(was)
+                _blocked_call(_mir, "expand", index)
 
             def _on_collapsed(index, _mir=mirror_widget):
-                was = _mir.signalsBlocked()
-                _mir.blockSignals(True)
-                try:
-                    _mir.collapse(index)
-                finally:
-                    _mir.blockSignals(was)
+                _blocked_call(_mir, "collapse", index)
 
             source_widget.expanded.connect(_on_expanded)
             source_widget.collapsed.connect(_on_collapsed)
@@ -652,12 +731,7 @@ def wire_view_state_sync(
             mir_bar = mirror_widget.horizontalScrollBar()
             if src_bar and mir_bar:
                 def _sync_h_scroll(val, _target=mir_bar):
-                    was = _target.signalsBlocked()
-                    _target.blockSignals(True)
-                    try:
-                        _target.setValue(val)
-                    finally:
-                        _target.blockSignals(was)
+                    _blocked_call(_target, "setValue", val)
 
                 src_bar.valueChanged.connect(_sync_h_scroll)
                 forwarders.append((src_bar.valueChanged, _sync_h_scroll))
@@ -667,12 +741,7 @@ def wire_view_state_sync(
             mir_bar = mirror_widget.verticalScrollBar()
             if src_bar and mir_bar:
                 def _sync_v_scroll(val, _target=mir_bar):
-                    was = _target.signalsBlocked()
-                    _target.blockSignals(True)
-                    try:
-                        _target.setValue(val)
-                    finally:
-                        _target.blockSignals(was)
+                    _blocked_call(_target, "setValue", val)
 
                 src_bar.valueChanged.connect(_sync_v_scroll)
                 forwarders.append((src_bar.valueChanged, _sync_v_scroll))
@@ -682,14 +751,11 @@ def wire_view_state_sync(
             mir_header = mirror_widget.horizontalHeader()
             if src_header and mir_header:
                 def _sync_section_resize(logicalIndex, oldSize, newSize, _target=mir_header):
-                    was = _target.signalsBlocked()
-                    _target.blockSignals(True)
-                    try:
-                        _target.resizeSection(logicalIndex, newSize)
-                    finally:
-                        _target.blockSignals(was)
+                    _blocked_call(_target, "resizeSection", logicalIndex, newSize)
 
                 src_header.sectionResized.connect(_sync_section_resize)
                 forwarders.append((src_header.sectionResized, _sync_section_resize))
 
+    if forwarders:
+        _unwire_on_destroy(forwarders, source_widget, mirror_widget)
     return forwarders
