@@ -10,11 +10,13 @@ Panel and static-dock lifetimes.
 
 Two holes, one theme -- something outliving what it points at:
 
-* **A panel dying before its node.**  The panel's node, WidgetCore and
-  scene connections are bound methods of its mixins, which Qt does not
-  cut when the panel dies.  The node's later death then ran
-  ``_on_linked_node_destroyed`` on a deleted panel (``Internal C++
-  object (NodePanel) already deleted`` at ``_placeholder.hide()``).
+* **A panel dying before its node.**  The panel's own connections are
+  safe: they are bound methods of the panel, and PySide cuts those when
+  the panel dies (the tests below hold it to that).  What fired into
+  the corpse were two deferred ``QTimer.singleShot`` calls, a panel
+  debounce lambda and WidgetCore's proxy setup, queued without a
+  context object -- ``Internal C++ object (NodePanel) already
+  deleted``.
 * **A static dock re-shown stale.**  ``cmd_mirror_node`` re-showed any
   registered dock without looking at it, so a dock deleted underneath,
   unbound, or built with no mirrors came back empty and silent -- and a
@@ -134,7 +136,12 @@ def test_a_node_outliving_its_static_panel_dies_quietly(qapp, slot_errors):
 
 
 def test_a_dead_panel_is_cut_from_the_node_signals(qapp, slot_errors):
-    """Not just guarded: the connections themselves go with the panel."""
+    """PySide's auto-disconnect of bound methods, which the panel relies on.
+
+    Wrapping a slot in a plain function (a lambda, a relay) would lose
+    it -- and a bound method of a dead QObject cannot be disconnected
+    by hand afterwards (PySide raises SystemError).
+    """
     node = _TextNode()
     wc = node._widget_core
     base = {name: _receivers(wc, name)
