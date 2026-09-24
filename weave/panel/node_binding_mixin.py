@@ -11,6 +11,7 @@ Mixin for managing node binding and lifecycle.
 """
 
 from __future__ import annotations
+import inspect
 import logging
 from typing import TYPE_CHECKING
 
@@ -28,7 +29,53 @@ except ImportError:
     def _cpp_is_valid(obj) -> bool:
         return True
 
+from weave.panel.mirror_contracts import disconnect_pairs
+
 log = logging.getLogger("NodePanel")
+
+# WidgetCore signal -> panel slot name, connected for every bound node.
+_WC_LINKS = (
+    ("value_changed", "_on_node_value_changed"),
+    ("port_value_written", "_on_node_value_changed"),
+    ("port_enabled_changed", "_on_port_enabled_changed"),
+    ("widget_registered", "_on_widget_registered"),
+    ("widget_unregistered", "_on_widget_unregistered"),
+    ("widget_visibility_changed", "_on_widget_visibility_changed"),
+    # Cosmetic push_display updates bypassing the eval fence
+    ("widget_display_pushed", "_on_widget_display_pushed"),
+)
+
+# Node signal -> panel slot name, connected when both sides exist.
+# node_streamed carries previews that bypass the WidgetCore eval
+# signals (they're previews, not truth), so the panel subscribes on
+# the node itself.
+_NODE_LINKS = (
+    ("state_changed", "_on_node_state_changed"),
+    ("title_changed", "_on_node_title_changed"),
+    ("node_streamed", "_on_node_streamed"),
+)
+
+
+def _relay(slot):
+    """A plain function calling bound method *slot* while its owner lives.
+
+    Trims the signal's arguments to what *slot* takes, as Qt does for a
+    directly connected slot (``port_value_written(str, object)`` feeds a
+    one-argument slot).
+    """
+    owner = slot.__self__
+    params = inspect.signature(slot).parameters.values()
+    if any(p.kind is p.VAR_POSITIONAL for p in params):
+        arity = None
+    else:
+        arity = sum(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+                    for p in params)
+
+    def relay(*args):
+        if _cpp_is_valid(owner):
+            slot(*(args if arity is None else args[:arity]))
+
+    return relay
 
 
 class NodeBindingMixin:
@@ -44,6 +91,46 @@ class NodeBindingMixin:
         - self._header (PanelHeader instance)
         - Signals: node_bound, node_unbound, linked_node_lost, pin_changed, dock_title_changed
     """
+
+    # ── Connection bookkeeping ──────────────────────────────────────
+    #
+    # Every connection the panel makes to a node, its WidgetCore or its
+    # scene is recorded as a (signal, relay) pair.  Bound methods of
+    # these mixins are not cut by Qt when the panel dies -- so a dock
+    # destroyed before its node was left in the node's signal lists, and
+    # the node's death then ran ``_on_linked_node_destroyed`` on a
+    # deleted panel.  Nor can they be cut by hand afterwards: PySide
+    # fails to disconnect a bound method of a dead QObject.  So each
+    # slot is connected through a relay that checks the panel is alive,
+    # and the recorded pairs let unbind, node death and panel death all
+    # cut the same set.
+
+    def _panel_links(self, name: str) -> list:
+        """The recorded pairs under *name*, dropped when the panel dies."""
+        links = self.__dict__.get(name)
+        if links is None:
+            links = self.__dict__[name] = []
+            # Closes over the list only: the panel is dead when it runs.
+            self.destroyed.connect(lambda *_a: disconnect_pairs(links))
+        return links
+
+    @staticmethod
+    def _link(links: list, signal, slot) -> None:
+        """Connect *signal* to bound method *slot* and record the pair."""
+        if signal is None or slot is None:
+            return
+        relay = _relay(slot)
+        try:
+            signal.connect(relay)
+        except (RuntimeError, TypeError):
+            return
+        links.append((signal, relay))
+
+    @staticmethod
+    def _unlink(links: list) -> None:
+        """Disconnect and forget every pair in *links*."""
+        disconnect_pairs(links)
+        links.clear()
 
     def bind_node(self, node: "Node", *, static: bool = False) -> None:
         """Bind to *node* — populate the panel with mirror widgets."""
@@ -98,38 +185,14 @@ class NodeBindingMixin:
 
         self._pinned = False
 
-        # Connect WidgetCore signals
-        if wc is not None:
-            wc.value_changed.connect(self._on_node_value_changed)
-            wc.port_value_written.connect(self._on_node_value_changed)
-            wc.port_enabled_changed.connect(self._on_port_enabled_changed)
-            wc.widget_registered.connect(self._on_widget_registered)
-            wc.widget_unregistered.connect(self._on_widget_unregistered)
-            wc.widget_visibility_changed.connect(self._on_widget_visibility_changed)
-            # NEW in V5: Cosmetic push_display updates bypassing the eval fence
-            wc.widget_display_pushed.connect(self._on_widget_display_pushed)
-
-        # Connect Node signals
-        if hasattr(node, "state_changed"):
-            try:
-                node.state_changed.connect(self._on_node_state_changed)
-            except (RuntimeError, TypeError):
-                pass
-
-        if hasattr(node, "title_changed"):
-            try:
-                node.title_changed.connect(self._on_node_title_changed)
-            except (RuntimeError, TypeError):
-                pass
-
-        # Streaming preview pipe — node_streamed carries values that
-        # bypass the WidgetCore eval signals (they're previews, not
-        # truth), so the panel must subscribe directly on the node.
-        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
-            try:
-                node.node_streamed.connect(self._on_node_streamed)
-            except (RuntimeError, TypeError):
-                pass
+        # Connect WidgetCore and Node signals
+        links = self._panel_links("_node_links")
+        for owner, table in ((wc, _WC_LINKS), (node, _NODE_LINKS)):
+            if owner is None:
+                continue
+            for sig_name, slot_name in table:
+                self._link(links, getattr(owner, sig_name, None),
+                           getattr(self, slot_name, None))
 
         # Watch lifetime in static mode
         if static:
@@ -148,44 +211,7 @@ class NodeBindingMixin:
             return
 
         node = self._node
-        wc = getattr(node, "_widget_core", None)
-
-        # Disconnect WidgetCore signals
-        if wc is not None:
-            for sig_name, slot in [
-                ("value_changed", self._on_node_value_changed),
-                ("port_value_written", self._on_node_value_changed),
-                ("port_enabled_changed", self._on_port_enabled_changed),
-                ("widget_registered", self._on_widget_registered),
-                ("widget_unregistered", self._on_widget_unregistered),
-                ("widget_visibility_changed", self._on_widget_visibility_changed),
-                ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
-            ]:
-                try:
-                    getattr(wc, sig_name).disconnect(slot)
-                except (RuntimeError, TypeError):
-                    pass
-
-        # Disconnect Node signals
-        if hasattr(node, "state_changed"):
-            try:
-                node.state_changed.disconnect(self._on_node_state_changed)
-            except (RuntimeError, TypeError):
-                pass
-
-        if hasattr(node, "title_changed"):
-            try:
-                node.title_changed.disconnect(self._on_node_title_changed)
-            except (RuntimeError, TypeError):
-                pass
-
-        # Streaming preview pipe
-        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
-            try:
-                node.node_streamed.disconnect(self._on_node_streamed)
-            except (RuntimeError, TypeError):
-                pass
-
+        self._unlink(self._panel_links("_node_links"))
         self._unwatch_node_lifetime(node)
 
         # Tear down mirrors (Delegated to MirrorManagerMixin)
@@ -206,10 +232,8 @@ class NodeBindingMixin:
 
     def _watch_node_lifetime(self, node: "Node") -> None:
         """Start watching for node destruction."""
-        try:
-            node.destroyed.connect(self._on_linked_node_destroyed)
-        except (RuntimeError, TypeError):
-            pass
+        links = self._panel_links("_lifetime_links")
+        self._link(links, node.destroyed, self._on_linked_node_destroyed)
 
         scene = None
         try:
@@ -218,10 +242,7 @@ class NodeBindingMixin:
             pass
 
         if scene is not None and hasattr(scene, "node_removed"):
-            try:
-                scene.node_removed.connect(self._on_scene_node_removed)
-            except (RuntimeError, TypeError):
-                pass
+            self._link(links, scene.node_removed, self._on_scene_node_removed)
 
         self._watching_lifetime = True
 
@@ -231,24 +252,7 @@ class NodeBindingMixin:
             return
 
         self._watching_lifetime = False
-
-        if _cpp_is_valid(node):
-            try:
-                node.destroyed.disconnect(self._on_linked_node_destroyed)
-            except (RuntimeError, TypeError):
-                pass
-
-            scene = None
-            try:
-                scene = node.scene()
-            except RuntimeError:
-                pass
-
-            if scene is not None and hasattr(scene, "node_removed"):
-                try:
-                    scene.node_removed.disconnect(self._on_scene_node_removed)
-                except (RuntimeError, TypeError):
-                    pass
+        self._unlink(self._panel_links("_lifetime_links"))
 
     @Slot(bool)
     def _on_pin_toggled(self, pinned: bool) -> None:
@@ -276,58 +280,10 @@ class NodeBindingMixin:
 
         was_static = self._static
 
-        # Cleanup watching
-        watching = self._watching_lifetime
+        # Disconnect everything tied to the dying node
         self._watching_lifetime = False
-
-        if watching and self._node is not None and _cpp_is_valid(self._node):
-            scene = None
-            try:
-                scene = self._node.scene()
-            except RuntimeError:
-                pass
-
-            if scene is not None and hasattr(scene, "node_removed"):
-                try:
-                    scene.node_removed.disconnect(self._on_scene_node_removed)
-                except (RuntimeError, TypeError):
-                    pass
-
-        # Disconnect signals from dying node
-        node = self._node
-        wc = getattr(node, "_widget_core", None) if node is not None else None
-
-        if wc is not None and _cpp_is_valid(node):
-            for sig_name, slot in [
-                ("value_changed", self._on_node_value_changed),
-                ("port_value_written", self._on_node_value_changed),
-                ("port_enabled_changed", self._on_port_enabled_changed),
-                ("widget_registered", self._on_widget_registered),
-                ("widget_unregistered", self._on_widget_unregistered),
-                ("widget_visibility_changed", self._on_widget_visibility_changed),
-                ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
-            ]:
-                try:
-                    getattr(wc, sig_name).disconnect(slot)
-                except (RuntimeError, TypeError):
-                    pass
-
-        if node is not None and _cpp_is_valid(node):
-            if hasattr(node, "state_changed"):
-                try:
-                    node.state_changed.disconnect(self._on_node_state_changed)
-                except (RuntimeError, TypeError):
-                    pass
-            if hasattr(node, "title_changed"):
-                try:
-                    node.title_changed.disconnect(self._on_node_title_changed)
-                except (RuntimeError, TypeError):
-                    pass
-            if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
-                try:
-                    node.node_streamed.disconnect(self._on_node_streamed)
-                except (RuntimeError, TypeError):
-                    pass
+        self._unlink(self._panel_links("_lifetime_links"))
+        self._unlink(self._panel_links("_node_links"))
 
         # Tear down UI
         if hasattr(self, '_tear_down_mirrors'):

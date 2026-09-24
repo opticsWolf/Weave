@@ -71,7 +71,8 @@ class MirrorManagerMixin:
             return
         if self.updatesEnabled():
             self.setUpdatesEnabled(False)
-            QTimer.singleShot(0, lambda: self.setUpdatesEnabled(True) if hasattr(self, "setUpdatesEnabled") else None)
+            # self as context: Qt drops the call if the panel dies first.
+            QTimer.singleShot(0, self, lambda: self.setUpdatesEnabled(True))
 
     # --------------------------------------------------------------------- #
     #  Mirror builders

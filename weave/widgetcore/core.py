@@ -138,8 +138,9 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         sm.register(self, StyleCategory.NODE)
         self._apply_container_background()
 
-        # Deferred proxy patching
-        QTimer.singleShot(0, self._deferred_proxy_setup)
+        # Deferred proxy patching (self as context: dropped if the core
+        # dies before the event loop turns, e.g. a node built and freed)
+        QTimer.singleShot(0, self, self._deferred_proxy_setup)
 
         # Content-change coalescing
         self._layout_notify_enabled: bool = False

@@ -21,6 +21,12 @@ from PySide6.QtWidgets import QGraphicsItem, QMainWindow
 from weave.canvas.commands.base import CommandsBase, log
 from weave.canvas.undo_commands import get_node_uid
 
+try:
+    from shiboken6 import isValid as _cpp_is_valid
+except ImportError:
+    def _cpp_is_valid(obj) -> bool:
+        return True
+
 
 class PanelCommandsMixin(CommandsBase):
     """Dock-panel commands (dynamic inspectors + static mirrors)."""
@@ -160,8 +166,10 @@ class PanelCommandsMixin(CommandsBase):
     def cmd_mirror_node(self, node: QGraphicsItem) -> None:
         """Create a static panel for *node*.
 
-        One static panel per node — if a panel already exists for this
-        node it is shown and raised instead of creating a duplicate.
+        One static panel per node — if a healthy panel already exists for
+        this node it is shown and raised instead of creating a duplicate.
+        A stale one (see :meth:`_static_dock_problem`) is replaced, with
+        a warning naming the node.
         The dock title is numbered if another dock with the same base
         title already exists (e.g. "Float", "Float (2)").
         """
@@ -177,12 +185,20 @@ class PanelCommandsMixin(CommandsBase):
             log.warning("Cannot mirror node: node has no UUID.")
             return
 
-        # Already mirrored? — just show it.
+        # Already mirrored? — show it, unless it went stale.
         existing = self._static_docks.get(node_id)
         if existing is not None:
-            existing.show()
-            existing.raise_()
-            return
+            problem = self._static_dock_problem(existing, node)
+            if problem is None:
+                existing.show()
+                existing.raise_()
+                return
+            log.warning(
+                "Static panel for '%s' %s; rebuilding it.",
+                self._node_display_title(node), problem,
+            )
+            self._unregister_static_dock(
+                node_id, destroy=_cpp_is_valid(existing))
 
         manager = self._get_dock_manager()
         if manager is None:
@@ -217,7 +233,40 @@ class PanelCommandsMixin(CommandsBase):
         dock.dock_closed.connect(
             lambda _id=node_id: self._unregister_static_dock(_id, destroy=False)
         )
+        # ...and when the dock dies some other way (a parent teardown, a
+        # host deleting it): forget it, so it is never re-shown dead.
+        dock.destroyed.connect(
+            lambda *_a, _id=node_id, _d=dock: self._forget_static_dock(_id, _d)
+        )
         self._static_docks[node_id] = dock
+
+    def _forget_static_dock(self, node_id: str, dock) -> None:
+        """Drop *dock* from the registry if it is still the one there."""
+        if self._static_docks.get(node_id) is dock:
+            del self._static_docks[node_id]
+
+    @staticmethod
+    def _static_dock_problem(dock, node) -> Optional[str]:
+        """Why *dock* cannot be re-shown for *node*, or None if it can.
+
+        A static dock stays registered after its close button (it is kept
+        for re-showing), so it can go bad in between: deleted underneath,
+        unbound from its node, or built while the node had bindings the
+        panel failed to mirror.  Re-showing such a dock used to leave an
+        empty, silent panel.
+        """
+        if not _cpp_is_valid(dock):
+            return "was deleted"
+        panel = getattr(dock, "panel", None)
+        if panel is None or not _cpp_is_valid(panel):
+            return "lost its panel"
+        if getattr(panel, "_node", None) is not node:
+            return "is no longer bound to the node"
+        wc = getattr(node, "_widget_core", None)
+        bindings = wc.bindings() if wc is not None else {}
+        if bindings and not getattr(panel, "_mirrors", None):
+            return f"mirrors none of the node's {len(bindings)} bindings"
+        return None
 
     def cmd_remove_static_panel(self, node: QGraphicsItem) -> None:
         """Remove the static panel for *node*, if any."""
