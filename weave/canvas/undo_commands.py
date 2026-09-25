@@ -472,7 +472,7 @@ class WidgetValueCommand(UndoCommand):
     """Push state changes safely back into the Node's underlying WidgetCore."""
 
     def __init__(self, node_uuid: str, port_name: str, old_value: Any, new_value: Any,
-                 coalesce: bool = False) -> None:
+                 coalesce: Any = False) -> None:
         super().__init__()
         self._node_uuid = node_uuid
         self._port_name = port_name

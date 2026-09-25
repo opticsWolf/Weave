@@ -22,7 +22,7 @@ debounce timers are owned by WidgetCore.
 """
 from __future__ import annotations
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional, TYPE_CHECKING, Union
+from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Union
 from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QSize, QPointF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
 from weave.contracts import EvalFenceHost
@@ -186,12 +186,13 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         policy: Optional[BindingPolicy] = None,
         interaction_policy: Optional[InteractionPolicy] = None,
         add_to_layout: bool = True,
-        coalesce_undo: bool = False,
+        coalesce_undo: Union[bool, Callable[[Any, Any], bool]] = False,
     ) -> None:
         """Register *widget* as the UI element for *port_name*.
 
         *coalesce_undo* folds a run of consecutive changes to this port
-        into a single undo entry (see :class:`WidgetBinding`).
+        into a single undo entry; a callable ``(before, after) -> bool``
+        says which changes continue the run (see :class:`WidgetBinding`).
         """
         if port_name in self._bindings:
             log.debug(f"register_widget: '{port_name}' already registered — returning (idempotent)")

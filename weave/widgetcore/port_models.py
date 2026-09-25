@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Optional
+from typing import Any, Callable, Optional, Union
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget
@@ -84,6 +84,9 @@ class WidgetBinding:
         coalesce_undo: Consecutive changes collapse into one undo entry,
             however far apart in time -- for selections, where each click
             is a step of browsing rather than an edit worth undoing alone.
+            A callable ``(before, after) -> bool`` decides per change
+            whether it continues the run; ``False`` gives the change its
+            own entry, which starts the next run.
         _connected_signal: Internal cache of the resolved Qt signal name. Managed by adapter.
         _slot_ref: Internal reference to the bound slot/callback. Managed by adapter.
         _debounce_timer: Optional timer for throttling rapid user edits. Managed by adapter.
@@ -96,7 +99,7 @@ class WidgetBinding:
     default: Any = None
     description: str = ""
     policy: BindingPolicy = field(default_factory=lambda: DEFAULT)
-    coalesce_undo: bool = False
+    coalesce_undo: Union[bool, Callable[[Any, Any], bool]] = False
 
     # ── Adapter / dispatch internals ────────────────────────────────
     _connected_signal: Optional[str] = field(default=None, repr=False)

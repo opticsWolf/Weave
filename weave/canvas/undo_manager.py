@@ -447,7 +447,9 @@ class UndoManager:
         self._commit_revision(dropped_oldest=was_full)
         _dbg(f"  → undo stack (depth={len(self._undo_stack)}/{self._undo_stack.maxlen})")
 
-        if isinstance(cmd, WidgetValueCommand):
+        # A coalescing port merges by its own rule; the time window would
+        # fold in a change the rule wants kept apart.
+        if isinstance(cmd, WidgetValueCommand) and not cmd.coalesce:
             self._open_merge_window()
 
     @staticmethod
@@ -464,6 +466,24 @@ class UndoManager:
             return (lead.node_uuid, lead.port_name)
         return None
 
+    @staticmethod
+    def _continues_run(cmd: UndoCommand) -> bool:
+        """Ask the binding's rule whether *cmd*'s lead change joins the run.
+
+        The rule sees the value the run had reached and the new one.  A
+        rule that raises is read as "no": a spare undo step beats a lost one.
+        """
+        lead = cmd.children[0] if isinstance(cmd, CompoundCommand) else cmd
+        rule = lead.coalesce
+        if not callable(rule):
+            return True
+        try:
+            return bool(rule(lead.old_value, lead.new_value))
+        except Exception as e:
+            log.warning(f"coalesce_undo rule for '{lead.port_name}' "
+                        f"raised {e!r}; starting a new undo entry")
+            return False
+
     def _try_coalesce(self, cmd: UndoCommand) -> bool:
         """Fold *cmd* into the top entry if both belong to one unbroken run.
 
@@ -477,6 +497,8 @@ class UndoManager:
             return False
         top = self._undo_stack[-1]
         if self._coalesce_lead(top) != key:
+            return False
+        if not self._continues_run(cmd):
             return False
 
         if (isinstance(top, WidgetValueCommand)
@@ -1026,7 +1048,7 @@ class UndoManager:
                 binding = wc.get_binding(port_name)
                 if getattr(getattr(binding, 'role', None), 'name', '') == 'DISPLAY':
                     return
-                coalesce = bool(getattr(binding, 'coalesce_undo', False))
+                coalesce = getattr(binding, 'coalesce_undo', False) or False
             except Exception:
                 pass
 

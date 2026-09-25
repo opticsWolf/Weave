@@ -14,9 +14,15 @@ table pushed its own "Change 'pick' widget value", and the 600 ms merge
 window only caught fast clicking -- browsing ten rows left ten steps to
 undo before reaching the edit before them.  A run ends at anything else
 on the stack, at undo or redo, and at save.
+
+A binding can pass a rule instead of ``True``: a change the rule turns
+down (switching the library the table shows) gets its own entry, and
+the browsing after it joins that entry.
 """
 
 from __future__ import annotations
+
+import logging
 
 import pytest
 
@@ -231,3 +237,76 @@ def test_undoing_onto_the_saved_entry_does_not_reopen_it(rig):
     _quiet(manager)
     assert manager.is_dirty is False
     assert node.pick.text() == "b"
+
+
+# ======================================================================
+# A rule decides what continues the run
+# ======================================================================
+
+def _same_library(before, after):
+    """Values are "<library><row>"; the first letter is the library."""
+    return before[:1] == after[:1]
+
+
+@pytest.fixture
+def ruled(qapp):
+    canvas = Canvas()
+    node = _PickNode(coalesce=_same_library)
+    canvas.add_node(node)
+    manager = canvas.undo_manager
+    _settle()
+    manager.clear()
+    manager._wire_node(node)
+    _settle()
+    yield canvas, node, manager
+    manager.clear()
+
+
+def test_a_library_switch_is_its_own_step(ruled):
+    """Browse A, switch to B, browse B: two steps, each landing somewhere real."""
+    _canvas, node, manager = ruled
+    for text in ("a1", "a2", "b1", "b2"):
+        _set(manager, node.pick, text)
+
+    assert [(c.old_value, c.new_value) for c in manager._undo_stack] == [
+        ("a", "a2"), ("a2", "b2")]
+
+    manager.undo()
+    _quiet(manager)
+    assert node.pick.text() == "a2"
+    manager.undo()
+    _quiet(manager)
+    assert node.pick.text() == "a"
+
+
+def test_a_quick_switch_is_not_swept_in_by_the_merge_window(ruled):
+    _canvas, node, manager = ruled
+    for text in ("a1", "b1"):
+        node.pick.setText(text)
+        _settle()
+        manager._force_close_macro()          # the window stays open
+
+    assert len(manager._undo_stack) == 2
+
+
+def test_a_rule_that_raises_starts_a_new_entry(qapp, caplog):
+    def _broken(_before, _after):
+        raise ValueError("no")
+
+    canvas = Canvas()
+    node = _PickNode(coalesce=_broken)
+    canvas.add_node(node)
+    manager = canvas.undo_manager
+    _settle()
+    manager.clear()
+    manager._wire_node(node)
+    _settle()
+
+    with caplog.at_level(logging.WARNING):
+        for text in ("b", "c"):
+            _set(manager, node.pick, text)
+
+    assert len(manager._undo_stack) == 2
+    assert any("coalesce_undo rule for 'pick'" in r.getMessage()
+               for r in caplog.records)
+    manager.clear()
