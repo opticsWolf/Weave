@@ -485,3 +485,180 @@ def test_the_groove_follows_an_orientation_change(qapp_or_skip):
     across, along = _groove_pixels(host, splitter)
     assert sum(along) > len(along) // 2    # a horizontal line now
     assert sum(across) < len(across)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Restacking
+# ══════════════════════════════════════════════════════════════════════
+
+class _Pane(QWidget):
+    """A pane that wants 150 x 100 and needs 60 x 40."""
+
+    def sizeHint(self):  # noqa: N802
+        from PySide6.QtCore import QSize
+        return QSize(150, 100)
+
+    def minimumSizeHint(self):  # noqa: N802
+        from PySide6.QtCore import QSize
+        return QSize(60, 40)
+
+
+def _restacking(restack=True, panes=3, width=800):
+    """A shown host whose width drives a horizontal restacking splitter.
+
+    Wanted side by side: 3 x 150 + 2 x 16 = 482 px.
+    """
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    splitter = WeaveSplitter(Qt.Orientation.Horizontal, restack=restack)
+    for _ in range(panes):
+        splitter.addWidget(_Pane())
+    lay.addWidget(splitter)
+    host.resize(width, 400)
+    host.show()
+    return host, splitter
+
+
+def _width(app, host, splitter, width):
+    host.resize(width, host.height())
+    app.processEvents()
+    return splitter.orientation()
+
+
+H, V = Qt.Orientation.Horizontal, Qt.Orientation.Vertical
+
+
+def test_restacks_when_the_panes_are_cramped(qapp_or_skip):
+    host, splitter = _restacking()
+    flips = []
+    splitter.restacked.connect(flips.append)
+    qapp_or_skip.processEvents()
+    assert splitter.restack_threshold() == 482
+    assert splitter.orientation() == H
+
+    assert _width(qapp_or_skip, host, splitter, 400) == V
+    assert splitter.is_restacked()
+    assert splitter.preferred_orientation() == H
+    assert splitter.handle(1).orientation() == V   # the groove turns too
+    assert flips == [True]
+
+
+def test_returns_only_with_room_to_spare(qapp_or_skip):
+    host, splitter = _restacking(width=400)
+    qapp_or_skip.processEvents()
+    assert splitter.is_restacked()
+
+    assert _width(qapp_or_skip, host, splitter, 500) == V   # < 482 + 40
+    assert _width(qapp_or_skip, host, splitter, 530) == H
+    assert _width(qapp_or_skip, host, splitter, 500) == H   # >= 482
+
+
+def test_a_number_is_a_fixed_threshold(qapp_or_skip):
+    host, splitter = _restacking(restack=600, width=700)
+    qapp_or_skip.processEvents()
+    assert splitter.restack_threshold() == 600
+
+    assert _width(qapp_or_skip, host, splitter, 590) == V
+    assert _width(qapp_or_skip, host, splitter, 630) == V
+    assert _width(qapp_or_skip, host, splitter, 640) == H
+
+
+def test_the_threshold_never_sits_at_the_panes_floor(qapp_or_skip):
+    """Held at its own minimum width, a splitter must still restack.
+
+    Side by side the panes need 3 x 60 + 2 x 16 = 212 px; a threshold
+    at or below that could never be crossed from inside a scroll area
+    that keeps the splitter at least that wide.
+    """
+    _host, splitter = _restacking(restack=100)
+    qapp_or_skip.processEvents()
+
+    assert splitter.restack_threshold() == 213
+
+
+def _shares(sizes):
+    return [round(s / sum(sizes), 2) for s in sizes]
+
+
+def test_each_orientation_keeps_its_sizes(qapp_or_skip):
+    """As proportions: the resize has rescaled them before the flip."""
+    host, splitter = _restacking()
+    qapp_or_skip.processEvents()
+    splitter.setSizes([500, 150, 118])
+    wide = _shares(splitter.sizes())
+
+    _width(qapp_or_skip, host, splitter, 400)
+    splitter.setSizes([250, 80, 38])
+    tall = _shares(splitter.sizes())
+    _width(qapp_or_skip, host, splitter, 800)
+    assert _shares(splitter.sizes()) == pytest.approx(wide, abs=0.02)
+
+    _width(qapp_or_skip, host, splitter, 400)
+    assert _shares(splitter.sizes()) == pytest.approx(tall, abs=0.02)
+
+
+def test_turning_restack_off_returns_it(qapp_or_skip):
+    host, splitter = _restacking(width=400)
+    qapp_or_skip.processEvents()
+    assert splitter.is_restacked()
+
+    splitter.set_restack(False)
+
+    assert splitter.orientation() == H
+    assert _width(qapp_or_skip, host, splitter, 300) == H
+
+
+def test_an_explicit_orientation_becomes_the_preferred_one(qapp_or_skip):
+    host, splitter = _restacking(width=800)
+    qapp_or_skip.processEvents()
+
+    splitter.setOrientation(V)
+
+    assert splitter.preferred_orientation() == V
+    assert not splitter.is_restacked()
+
+
+def test_off_by_default(qapp_or_skip):
+    host, splitter = _restacking(restack=False, width=200)
+    qapp_or_skip.processEvents()
+
+    assert splitter.restack_threshold() is None
+    assert splitter.orientation() == H
+
+
+def test_an_unshown_splitter_decides_nothing(qapp_or_skip):
+    """Before its first layout a widget is 100 x 30 -- not a real size."""
+    splitter = WeaveSplitter(Qt.Orientation.Horizontal)
+    for _ in range(3):
+        splitter.addWidget(_Pane())
+    splitter.resize(100, 30)
+
+    splitter.set_restack(True)            # decides at once when shown
+
+    assert splitter.orientation() == H
+
+
+class _SizeHintingPane(QWidget):
+    """Hints at whatever width it has, as a pyqtgraph view does."""
+
+    def sizeHint(self):  # noqa: N802
+        from PySide6.QtCore import QSize
+        return QSize(max(self.width(), 150), 100)
+
+    def minimumSizeHint(self):  # noqa: N802
+        from PySide6.QtCore import QSize
+        return QSize(60, 40)
+
+
+def test_a_pane_hinting_its_own_size_still_lets_it_return(qapp_or_skip):
+    """Stacked at full width, such a pane would raise the sum past any
+    width; the threshold measured side by side is held instead."""
+    host, splitter = _restacking(panes=2)
+    splitter.addWidget(_SizeHintingPane())
+    qapp_or_skip.processEvents()
+
+    assert _width(qapp_or_skip, host, splitter, 400) == V
+    held = splitter.restack_threshold()
+    assert _width(qapp_or_skip, host, splitter, 1200) == H
+    assert held < 1200
