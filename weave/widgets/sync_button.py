@@ -138,6 +138,7 @@ class SyncButton(LabelCollapse, QPushButton):
             "Edit":      ("pencil", None),
             "Rename":    ("cursor-text", None),
             "Duplicate": ("copy-plus", None),
+            "Add":       ("plus", GREEN),
             "Insert":    ("square-plus", GREEN),
             "Remove":    ("square-minus", RED),
             "Clear":     ("eraser", None),

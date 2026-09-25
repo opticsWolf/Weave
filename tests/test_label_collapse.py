@@ -33,7 +33,7 @@ from weave.panel.mirror_contracts import wire_display_properties  # noqa: E402
 from weave.widgets.label_collapse import LabelCollapse  # noqa: E402
 from weave.widgets.sync_button import SyncButton  # noqa: E402
 
-LABELS = ("Save", "Copy", "Paste", "Delete")   # iconed in both maps
+LABELS = ("Add", "Duplicate", "Edit", "Delete")   # iconed in both maps
 #: Room for the four icons (about 154 px), not for the labels (about 400).
 NARROW = 200
 
@@ -264,7 +264,7 @@ def test_the_label_stays_the_value(qapp):
     row, buttons = _bar()
     area = _pane(row, NARROW)
     assert buttons[1].is_collapsed()
-    assert SyncButton.__mirror__.read_value(buttons[1]) == "Copy"
+    assert SyncButton.__mirror__.read_value(buttons[1]) == "Duplicate"
     assert buttons[1].sizeHint().width() > buttons[1].width()
     area.close()
 
@@ -301,3 +301,14 @@ def test_the_gallery_switch_reaches_every_button_and_its_mirror(qapp):
     finally:
         shiboken6.delete(dock)
         shiboken6.delete(node)
+
+
+# ── the label-to-icon maps ───────────────────────────────────────────
+
+@pytest.mark.parametrize("label", LABELS)
+def test_a_toolbar_label_has_its_icon_in_both_maps(qapp, label):
+    """A bar keeps its icons whichever button class builds it."""
+    assert SyncButton.SEMANTIC_MAP[label][0] == (
+        SyncToolButton.SEMANTIC_MAP[label][0])
+    for cls in (SyncButton, SyncToolButton):
+        assert not cls(initial_text=label).icon().isNull()

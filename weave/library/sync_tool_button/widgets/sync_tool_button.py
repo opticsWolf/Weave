@@ -89,6 +89,8 @@ class SyncToolButton(LabelCollapse, QToolButton):
             "Cut":           ("cut", None),
             "Copy":          ("copy", None),
             "Paste":         ("clipboard", None),
+            "Edit":          ("pencil", None),
+            "Duplicate":     ("copy-plus", None),
             "Find":          ("search", None),
             "Search":        ("search", None),
             "Replace":       ("replace", None),
