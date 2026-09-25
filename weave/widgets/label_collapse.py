@@ -50,7 +50,9 @@ from __future__ import annotations
 from typing import ClassVar, Optional
 
 from PySide6.QtCore import Property, QEvent, QSize, Signal
-from PySide6.QtWidgets import QScrollArea, QSizePolicy, QToolTip
+from PySide6.QtWidgets import QSizePolicy, QToolTip
+
+from weave.widgets._ancestry import inside_scroll_area
 
 __all__ = ["LabelCollapse"]
 
@@ -139,13 +141,7 @@ class LabelCollapse:
         Checked on show as well as on reparenting: the button's own
         parent may stay put while its panel is set into a scroll area.
         """
-        inside = False
-        parent = self.parentWidget()
-        while parent is not None:
-            if isinstance(parent, QScrollArea):
-                inside = True
-                break
-            parent = parent.parentWidget()
+        inside = inside_scroll_area(self)
         if inside != self._in_scroll_area:
             self._in_scroll_area = inside
             self.updateGeometry()

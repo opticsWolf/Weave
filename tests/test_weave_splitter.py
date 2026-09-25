@@ -662,3 +662,164 @@ def test_a_pane_hinting_its_own_size_still_lets_it_return(qapp_or_skip):
     held = splitter.restack_threshold()
     assert _width(qapp_or_skip, host, splitter, 1200) == H
     assert held < 1200
+
+
+# ── only where the space is bounded ──────────────────────────────────
+
+def _stacked(width, height, *, bounded_only=False, in_scroll_area=False):
+    """A shown vertical restacking splitter of two panes.
+
+    Wanted stacked: 2 x 100 + 16 = 216 px tall; side by side the panes
+    need 2 x 60 + 16 = 136 px across.  Returns (top-level, splitter).
+    """
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    splitter = WeaveSplitter(V, restack=True, bounded_only=bounded_only)
+    for _ in range(2):
+        splitter.addWidget(_Pane())
+    lay.addWidget(splitter)
+    top = host
+    if in_scroll_area:
+        top = QScrollArea()
+        top.setWidgetResizable(True)
+        top.setWidget(host)
+    top.resize(width, height)
+    top.show()
+    QApplication.processEvents()
+    return top, splitter
+
+
+def test_by_default_it_restacks_where_the_host_grows_too(qapp_or_skip):
+    """The control: a plain host (a node body) restacks without the flag."""
+    _top, splitter = _stacked(800, 150)
+    assert splitter.orientation() == H
+
+
+def test_bounded_only_keeps_its_way_where_the_host_grows(qapp_or_skip):
+    _top, splitter = _stacked(800, 150, bounded_only=True)
+    assert splitter.orientation() == V
+    assert not splitter.is_restacked()
+
+
+def test_bounded_only_restacks_in_a_scroll_area(qapp_or_skip):
+    _top, splitter = _stacked(800, 150, bounded_only=True,
+                              in_scroll_area=True)
+    assert splitter.orientation() == H
+    assert splitter.is_bounded_only()
+
+
+def test_leaving_the_scroll_area_returns_it(qapp_or_skip):
+    area, splitter = _stacked(800, 150, bounded_only=True,
+                              in_scroll_area=True)
+    assert splitter.is_restacked()
+
+    host = area.takeWidget()
+    host.resize(800, 150)
+    host.show()
+    qapp_or_skip.processEvents()
+
+    assert splitter.orientation() == V
+
+
+def test_switching_bounded_only_on_returns_it(qapp_or_skip):
+    _top, splitter = _stacked(800, 150)
+    assert splitter.is_restacked()
+
+    splitter.set_bounded_only(True)
+
+    assert splitter.orientation() == V
+
+
+def test_never_side_by_side_where_the_panes_do_not_fit(qapp_or_skip):
+    """Short but also narrower than the panes' 136 px across: stay put."""
+    area, splitter = _stacked(110, 150, in_scroll_area=True)
+    assert splitter.width() < 136
+    assert splitter.orientation() == V
+
+    area.resize(400, 150)
+    qapp_or_skip.processEvents()
+    assert splitter.orientation() == H
+
+
+def test_stacking_needs_no_room_across(qapp_or_skip):
+    """The guard is one-way: a side-by-side splitter still stacks.
+
+    (A node, whose height is still the side-by-side floor when it
+    stacks, is the sharper case -- test_splitter_restack_node.)
+    """
+    host, splitter = _restacking(width=100)
+    qapp_or_skip.processEvents()
+    assert splitter.orientation() == V
+
+
+def _overflowing(height):
+    """A vertical restacking splitter in content fixed at 600 px tall.
+
+    Like a panel laid out at its preferred height: the viewport shrinks,
+    the content keeps its size and scrolls, the splitter never resizes.
+    """
+    from PySide6.QtWidgets import QApplication, QScrollArea
+
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    splitter = WeaveSplitter(V, restack=True, bounded_only=True)
+    for _ in range(2):
+        splitter.addWidget(_Pane())
+    lay.addWidget(splitter)
+    host.setFixedSize(600, 600)
+    area = QScrollArea()
+    area.setWidget(host)
+    area.resize(640, height)
+    area.show()
+    QApplication.processEvents()
+    return area, splitter
+
+
+def test_it_measures_what_the_viewport_shows(qapp_or_skip):
+    _area, splitter = _overflowing(150)
+    assert splitter.height() == 600          # its own size says roomy
+    assert splitter.orientation() == H
+
+
+def test_a_viewport_shrinking_alone_restacks_it(qapp_or_skip):
+    area, splitter = _overflowing(700)
+    assert splitter.orientation() == V
+
+    area.resize(640, 150)                    # the content stays 600 tall
+    qapp_or_skip.processEvents()
+
+    assert splitter.height() == 600
+    assert splitter.orientation() == H
+
+
+class _RigidPane(_Pane):
+    """Hints 150 wide, but its policy never lets a layout go below that."""
+
+    def __init__(self):
+        super().__init__()
+        from PySide6.QtWidgets import QSizePolicy
+        self.setSizePolicy(QSizePolicy.Policy.Minimum,
+                           QSizePolicy.Policy.Preferred)
+
+
+def test_the_floor_counts_panes_that_cannot_shrink(qapp_or_skip):
+    """Held at 3 x 150 + 2 x 16 = 482 px by its panes' policy, a splitter
+    with a 300 px threshold must still restack -- its floor is 482, not
+    the 212 their minimum size hints add up to."""
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    splitter = WeaveSplitter(H, restack=300)
+    for _ in range(3):
+        splitter.addWidget(_RigidPane())
+    lay.addWidget(splitter)
+    host.resize(100, 400)
+    host.show()
+    qapp_or_skip.processEvents()
+
+    assert splitter.restack_threshold() == 483
+    assert splitter.orientation() == V

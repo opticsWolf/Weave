@@ -60,18 +60,47 @@ the pane sizes the user last gave it.
 
 A node needs nothing extra: a restacked splitter asks for more height,
 and the node grows to fit, as it does for any content change.
+
+In a scroll area the splitter measures what the viewport shows of it,
+not its own size: a scroll area may lay its content out taller than
+the viewport (at the preferred height, when the content's height
+depends on its width) and scroll, and the splitter would never see
+itself cramped.  It watches the viewport's resizes for the same reason.
+
+A restack never turns the panes side by side where their minimum widths
+do not fit across the splitter.  Width is the axis nothing should
+overflow: a pane scrolls down, not sideways, and a node grows taller by
+default.  Stacking is never refused -- it only asks for height.
+
+Only where the space is bounded
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``bounded_only=True`` restacks only where the splitter's space is set
+from outside -- inside a scroll area's viewport, as in a dock pane --
+and keeps the preferred orientation where the host grows to fit its
+content, as a node's body does::
+
+    outer = WeaveSplitter(Qt.Orientation.Vertical, restack=True,
+                          bounded_only=True)
+
+A node is born at its content's minimum, so there every restacking
+splitter starts out "cramped".  For a side-by-side splitter that is the
+point (a narrow node stacks and grows taller); for a stacked one it is
+not -- it would turn the node wide and short.  Off by default.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QEnterEvent, QPainter, QPaintEvent, QPalette, QPen, QResizeEvent,
     QShowEvent,
 )
-from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget
+from shiboken6 import isValid
+from PySide6.QtWidgets import QSplitter, QSplitterHandle, QWidget, QWidgetItem
 
 from weave.themes.palette_bridge import is_light
+from weave.widgets._ancestry import enclosing_scroll_area
 
 __all__ = ["WeaveSplitter", "WeaveSplitterHandle"]
 
@@ -169,6 +198,17 @@ class WeaveSplitterHandle(QSplitterHandle):
             painter.end()
 
 
+def _least(widget: QWidget) -> QSize:
+    """The smallest size a layout -- a splitter too -- will give *widget*.
+
+    Not ``minimumSizeHint()``: a widget whose size policy cannot shrink
+    (a plot, a fixed-policy button) is never laid out below its size
+    hint, and a floor that forgot it would sit under the splitter's real
+    minimum -- the splitter held there could then never restack.
+    """
+    return QWidgetItem(widget).minimumSize()
+
+
 class WeaveSplitter(QSplitter):
     """A ``QSplitter`` whose grip stays visible in every theme.
 
@@ -190,11 +230,15 @@ class WeaveSplitter(QSplitter):
 
     def __init__(self, orientation: Qt.Orientation = Qt.Orientation.Horizontal,
                  parent: QWidget | None = None, *,
-                 restack: bool | int = False) -> None:
+                 restack: bool | int = False,
+                 bounded_only: bool = False) -> None:
         super().__init__(orientation, parent)
         self.setHandleWidth(self.HANDLE_WIDTH)
         self._preferred = orientation
         self._restack: bool | int = False
+        self._bounded_only = bounded_only
+        # The enclosing scroll area's viewport, watched for resizes.
+        self._viewport: QWidget | None = None
         self._saved_sizes: dict[Qt.Orientation, list[int]] = {}
         self._flipping = False
         # The automatic threshold as measured side by side, held while
@@ -218,6 +262,15 @@ class WeaveSplitter(QSplitter):
     def restack(self) -> bool | int:
         """The restack setting (see :meth:`set_restack`)."""
         return self._restack
+
+    def set_bounded_only(self, bounded_only: bool) -> None:
+        """Restack only inside a scroll area (see the module docstring)."""
+        self._bounded_only = bool(bounded_only)
+        self._held_threshold = None
+        self._check_restack()
+
+    def is_bounded_only(self) -> bool:
+        return self._bounded_only
 
     def preferred_orientation(self) -> Qt.Orientation:
         """The orientation the splitter returns to when there is room."""
@@ -249,11 +302,9 @@ class WeaveSplitter(QSplitter):
             return self._held_threshold
         along = self._along
         gutters = self.handleWidth() * (len(panes) - 1)
-        floor = sum(max(along(w.minimumSizeHint()), along(w.minimumSize()))
-                    for w in panes) + gutters
+        floor = sum(along(_least(w)) for w in panes) + gutters
         if self._restack is True:
-            wanted = sum(max(along(w.sizeHint()), along(w.minimumSizeHint()),
-                             along(w.minimumSize()))
+            wanted = sum(max(along(w.sizeHint()), along(_least(w)))
                          for w in panes) + gutters
         else:
             wanted = int(self._restack)
@@ -270,17 +321,83 @@ class WeaveSplitter(QSplitter):
         # remember sizes for a size the splitter never had.
         if self._flipping or not self._restack or not self.isVisible():
             return
+        area = enclosing_scroll_area(self)
+        if self._bounded_only and area is None:
+            # Its host grows to fit it: back to its own way, and stay.
+            if self.is_restacked():
+                self._held_threshold = None
+                self._flip(self._preferred)
+            return
         threshold = self.restack_threshold()
         if threshold is None:
             return
-        extent = self._along(self.size())
+        extent = self._shown_extent(area)
         if not self.is_restacked() and extent < threshold:
+            other = self._other(self._preferred)
+            if not self._fits_across(other):
+                return
             self._held_threshold = threshold
-            self._flip(self._other(self._preferred))
+            self._flip(other)
         elif (self.is_restacked()
               and extent >= threshold + self.RESTACK_HYSTERESIS):
             self._held_threshold = None
             self._flip(self._preferred)
+
+    def _shown_extent(self, area) -> int:
+        """The splitter's extent as far as its scroll area shows it.
+
+        Content laid out past the viewport along the preferred axis is
+        room the splitter does not really have.
+        """
+        extent = self._along(self.size())
+        content = area.widget() if area is not None else None
+        if content is not None:
+            overflow = (self._along(content.size())
+                        - self._along(area.viewport().size()))
+            if overflow > 0:
+                extent -= overflow
+        return extent
+
+    def _watch_viewport(self) -> None:
+        """Follow the enclosing viewport's resizes.
+
+        The content may not resize with it -- laid out at its preferred
+        height, it keeps that height and scrolls -- so the splitter
+        would hear nothing of a pane getting shorter.
+        """
+        area = enclosing_scroll_area(self)
+        viewport = area.viewport() if area is not None else None
+        old = self._viewport
+        if viewport is old:
+            return
+        if old is not None and isValid(old):
+            old.removeEventFilter(self)
+        self._viewport = viewport
+        if viewport is not None:
+            viewport.installEventFilter(self)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        if obj is self._viewport and event.type() == QEvent.Type.Resize:
+            self._check_restack()
+        return super().eventFilter(obj, event)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.ParentChange:
+            self._watch_viewport()
+        return super().event(event)
+
+    def _fits_across(self, target: Qt.Orientation) -> bool:
+        """Whether turning to *target* keeps within the splitter's width.
+
+        Only side by side can overflow it; stacked only asks for height.
+        """
+        if target != Qt.Orientation.Horizontal:
+            return True
+        panes = [self.widget(i) for i in range(self.count())
+                 if not self.widget(i).isHidden()]
+        floor = (sum(_least(w).width() for w in panes)
+                 + self.handleWidth() * (len(panes) - 1))
+        return self.width() >= floor
 
     @staticmethod
     def _other(orientation: Qt.Orientation) -> Qt.Orientation:
@@ -312,6 +429,9 @@ class WeaveSplitter(QSplitter):
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802
         super().showEvent(event)
+        # Also here, not only on reparenting: the splitter's own parent
+        # may stay put while its panel is set into a scroll area.
+        self._watch_viewport()
         self._check_restack()
 
     def createHandle(self) -> QSplitterHandle:

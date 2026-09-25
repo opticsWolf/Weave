@@ -776,8 +776,20 @@ detail.restacked.connect(...)        # True on stacking, False on returning
 
 A node sits at its content's minimum size, so a restacking splitter in a
 node starts stacked and the node grows taller; widen the node and it
-returns.  That makes `restack=True` a poor fit for a *vertical* splitter
-in a node -- it would start side by side, the node wider and shorter.
+returns.  For a *vertical* splitter that is rarely wanted -- it would
+start side by side, the node wider and shorter.  `bounded_only=True`
+(opt-in) restacks only where the space is set from outside, inside a
+scroll area's viewport such as a dock pane, and keeps the preferred
+orientation where the host grows to fit, such as a node body:
+
+```python
+outer = WeaveSplitter(Qt.Orientation.Vertical, restack=True,
+                      bounded_only=True)   # beside, in a short wide pane
+```
+
+Every restacking splitter measures what its scroll area's viewport shows
+of it, and never turns its panes side by side where their minimum widths
+do not fit across it.
 
 ---
 
