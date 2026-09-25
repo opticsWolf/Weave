@@ -170,8 +170,92 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         return self._height
 
     def get_title_width(self) -> float:
-        """Get the width of the title text."""
+        """Get the width of the title text as shown (possibly elided)."""
         return self._title.boundingRect().width()
+
+    # ── Title widths ─────────────────────────────────────────────────
+    #
+    # The title elides to the room the header leaves it.  The node asks
+    # for two widths: the room the full title needs (capped by
+    # ``title_max_width``: what a node is born at) and the room its
+    # shortest elision needs (the first ``title_min_chars`` characters
+    # and an ellipsis: the node's hard minimum).  Both are measured from
+    # the full title, never from the elided text on screen -- a minimum
+    # taken from the shown text shrinks with every elision, and a drag
+    # would wear the title away to nothing.
+
+    def full_title(self) -> str:
+        """The node's full title (the source the elision starts from)."""
+        full_text = ""
+        if hasattr(self._node, 'name'):
+            val = self._node.name
+            full_text = val() if callable(val) else str(val)
+        if not full_text:
+            full_text = self._title.toolTip()
+        if not full_text:
+            full_text = self._title.toPlainText()
+        return full_text
+
+    def _title_advance(self, text: str) -> float:
+        if not text:
+            return 0.0
+        fm = QFontMetrics(self._title.font())
+        return float(math.ceil(fm.horizontalAdvance(text)) + 1)
+
+    def title_full_width(self) -> float:
+        """Width the full title takes, before any cap."""
+        return self._title_advance(self.full_title())
+
+    def title_floor_width(self) -> float:
+        """Width of the title's shortest elision."""
+        full = self.full_title()
+        keep = max(1, int(self._node._config.get('title_min_chars', 6)))
+        if len(full) <= keep:
+            return self._title_advance(full)
+        # A little slack: elidedText rounds the room down and measures the
+        # ellipsis on its own, and the floor must still show *keep* chars.
+        return min(self._title_advance(full),
+                   self._title_advance(full[:keep].rstrip() + "\u2026") + 2)
+
+    def chrome_width(self) -> float:
+        """The header's width that is not the title's room.
+
+        Padding, the node icon, the state slider and the minimise
+        button, with the spacing between them: the header's width less
+        this is what the title may use.
+        """
+        cfg = self._node._config
+        left_padding = cfg.get('header_left_padding', 'header_h_padding')
+        right_padding = cfg.get('header_right_padding', 'header_h_padding')
+        title_slider_spacing = cfg.get('header_title_slider_spacing', 'header_item_spacing')
+        slider_minimize_spacing = cfg.get('header_slider_minimize_spacing', 'header_item_spacing')
+        return (left_padding + self._icon_reserved()
+                + title_slider_spacing / 2
+                + self._state_slider.boundingRect().width()
+                + slider_minimize_spacing
+                + cfg['minimize_btn_size']
+                + right_padding)
+
+    def title_room(self, full: bool) -> float:
+        """Header width that shows the title: whole (*full*, capped) or at
+        its shortest elision."""
+        floor = self.title_floor_width()
+        if full:
+            cap = self._node._config.get('title_max_width', 300)
+            title = max(floor, min(self.title_full_width(), cap))
+        else:
+            title = floor
+        return self.chrome_width() + title
+
+    def _icon_reserved(self) -> float:
+        """Horizontal space left of the title for the node icon."""
+        cfg = self._node._config
+        if cfg.get('header_icon', True) and getattr(type(self._node), 'node_icon', None):
+            fm = QFontMetrics(self._title.font())
+            icon_h = max(10, fm.height())
+            icon_spacing = cfg.get('header_item_spacing', 10)
+            return float(icon_h + icon_spacing / 3)
+        return 0.0
 
     def set_colors(self, bg: QColor, outline: QColor, text: QColor) -> None:
         """
@@ -302,11 +386,7 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         # --- 2b. Header Icon Reserved Space ---
         # Reserve horizontal space left of the title when an icon is present.
         # Icon height matches the font metrics height for optical alignment.
-        _icon_reserved = 0.0
-        if cfg.get('header_icon', True) and getattr(type(self._node), 'node_icon', None):
-            _icon_h = max(10, fm.height())
-            _icon_spacing = cfg.get('header_item_spacing', 10)
-            _icon_reserved = float(_icon_h + _icon_spacing/3)
+        _icon_reserved = self._icon_reserved()
 
         # --- 3. Position Button (Primary Anchor) ---
         btn_x = self._width - right_padding - btn_size
@@ -326,16 +406,13 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         max_title_width = slider_x - title_slider_spacing/2 - title_x
         max_title_width = max(0.0, max_title_width)
 
-        full_text = ""
-        if hasattr(self._node, 'name'):
-            val = self._node.name
-            full_text = val() if callable(val) else str(val)
-        if not full_text:
-            full_text = self._title.toolTip()
-        if not full_text:
-            full_text = self._title.toPlainText()
+        full_text = self.full_title()
 
         elided_text = fm.elidedText(full_text, Qt.ElideRight, int(max_title_width))
+        if full_text and not elided_text:
+            # Narrower than an ellipsis (mid-animation, a node below its
+            # minimum): say there is a title rather than show none.
+            elided_text = "\u2026"
         if self._title.toPlainText() != elided_text:
             self._title.setPlainText(elided_text)
         if self._title.toolTip() != full_text:

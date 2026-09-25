@@ -43,6 +43,9 @@ log = get_logger("NodeGeometryMixin")
 # NodeGeometryMixin - Mixin providing geometry, layout, and animation for Node
 # ==============================================================================
 
+#: Minimum gap between the input and output port labels.
+PORT_LABEL_GAP = 40.0
+
 class NodeGeometryMixin:
     """
     Mixin providing geometry, layout, and animation for Node.
@@ -242,22 +245,57 @@ class NodeGeometryMixin:
         visible_in = self._visible_ports(self.inputs)
         visible_out = self._visible_ports(self.outputs)
 
-        max_in_w = max(
-            (p.get_label_width() for p in visible_in if hasattr(p, 'get_label_width')),
-            default=0.0,
-        )
-        max_out_w = max(
-            (p.get_label_width() for p in visible_out if hasattr(p, 'get_label_width')),
-            default=0.0,
-        )
-        min_middle_gap = 40.0
-        required_port_width = max_in_w + min_middle_gap + max_out_w
+        # Port labels and the title elide: the hard minimum makes room for
+        # their shortest elisions, the labelled size for them in full.
+        max_in_w = self._port_label_extent(visible_in, labelled)
+        max_out_w = self._port_label_extent(visible_out, labelled)
+        required_port_width = max_in_w + PORT_LABEL_GAP + max_out_w
 
-        title_width = self.header.get_title_width() if hasattr(self.header, 'get_title_width') else 0
+        title_room = (self.header.title_room(labelled)
+                      if hasattr(self.header, 'title_room') else 0)
         node_min_width = self._config['min_width']
-        final_min_w = max(node_min_width, widget_min_w, required_port_width, title_width + 60)
+        final_min_w = max(node_min_width, widget_min_w, required_port_width, title_room)
 
         return top_area_h, widget_min_h, bottom_area_h, final_min_w
+
+    @staticmethod
+    def _port_label_extent(ports: List[NodePort], full: bool) -> float:
+        """Widest label on one side: unelided (*full*) or at its floor."""
+        if full:
+            widths = (p.get_label_full_width() for p in ports
+                      if hasattr(p, 'get_label_full_width'))
+        else:
+            widths = (p.get_label_floor_width() for p in ports
+                      if hasattr(p, 'get_label_floor_width'))
+        return max(widths, default=0.0)
+
+    def _fit_port_labels(self, visible_in: List[NodePort],
+                         visible_out: List[NodePort]) -> None:
+        """Share the node's width between the input and output labels.
+
+        Whole when both sides fit beside the middle gap; otherwise each
+        side gets room in proportion to its full width, never below its
+        shortest elision, and its labels elide to that room.
+        """
+        room = self._width - PORT_LABEL_GAP
+        in_full = self._port_label_extent(visible_in, True)
+        out_full = self._port_label_extent(visible_out, True)
+        if in_full + out_full <= room:
+            in_room = out_room = None
+        else:
+            in_floor = self._port_label_extent(visible_in, False)
+            out_floor = self._port_label_extent(visible_out, False)
+            in_room = max(in_floor, room * in_full / (in_full + out_full))
+            out_room = room - in_room
+            if out_room < out_floor:
+                out_room = out_floor
+                in_room = max(in_floor, room - out_floor)
+        for port in visible_in:
+            if hasattr(port, 'set_label_room'):
+                port.set_label_room(in_room)
+        for port in visible_out:
+            if hasattr(port, 'set_label_room'):
+                port.set_label_room(out_room)
 
     def _calculate_expanded_min_size(
         self, labelled: bool = False,
@@ -307,10 +345,8 @@ class NodeGeometryMixin:
     def calculate_min_size(self) -> Tuple[float, float]:
         """Calculates minimum size based on current state."""
         if self.is_minimized:
-            title_min_w = (
-                (self.header.get_title_width() if hasattr(self.header, 'get_title_width') else 0)
-                + 80
-            )
+            title_min_w = (self.header.title_room(False)
+                           if hasattr(self.header, 'title_room') else 0)
             node_min_width = self._config['min_width']
             return max(node_min_width, title_min_w), self.header.get_height()
         return self._calculate_expanded_min_size()
@@ -680,6 +716,7 @@ class NodeGeometryMixin:
 
         visible_in = self._visible_ports(self.inputs)
         visible_out = self._visible_ports(self.outputs)
+        self._fit_port_labels(visible_in, visible_out)
 
         # 2. Input Ports
         if visible_in:

@@ -310,10 +310,37 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
             self._label.refresh_style()
 
     def get_label_width(self) -> float:
-        """Returns the total width occupied by the label."""
+        """Returns the total width occupied by the label (as shown)."""
         if not self._label:
             return 0.0
-        return self._label.get_width() + self.cfg.get('label_spacing', 8) + self.radius
+        return self._label.get_width() + self._label_gutter()
+
+    def get_label_full_width(self) -> float:
+        """Width the label takes unelided (with the port-side gutter)."""
+        if not self._label:
+            return 0.0
+        return self._label.full_width() + self._label_gutter()
+
+    def get_label_floor_width(self) -> float:
+        """Width of the label's shortest elision (with the gutter)."""
+        if not self._label:
+            return 0.0
+        return self._label.floor_width() + self._label_gutter()
+
+    def set_label_room(self, room: Optional[float]) -> None:
+        """Give the label *room* px (gutter included); ``None``: all it wants.
+
+        A label with less room than its full width elides; it never goes
+        below :meth:`get_label_floor_width`.
+        """
+        if not self._label:
+            return
+        text_room = None if room is None else room - self._label_gutter()
+        if self._label.set_room(text_room):
+            self._position_label()
+
+    def _label_gutter(self) -> float:
+        return self.cfg.get('label_spacing', 8) + self.radius
 
     def get_label_height(self) -> float:
         """Returns the height of the label."""
@@ -698,7 +725,8 @@ class PortLabel(ParentOwnedItem, QGraphicsItem):
     """Simplified port label implementation"""
     __slots__ = (
         '_port', '_text', '_font', '_color', '_max_width',
-        '_cached_rect', '_text_lines', '_line_height'
+        '_cached_rect', '_text_lines', '_line_height',
+        '_full_lines', '_full_width', '_room',
     )
 
     def __init__(self, parent: 'NodePort', text: str):
@@ -711,6 +739,12 @@ class PortLabel(ParentOwnedItem, QGraphicsItem):
         self._cached_rect = QRectF()
         self._text_lines = []
         self._line_height = 0
+        # The wrapped, unelided lines and their width; the room the node
+        # gives the label (None: all it wants).  Shown lines are the full
+        # lines elided to the room, so the label's height never changes.
+        self._full_lines = []
+        self._full_width = 0.0
+        self._room: Optional[float] = None
         self._calculate_layout()
 
     def set_config(self, font_family: str, font_size: int, font_weight,
@@ -778,10 +812,60 @@ class PortLabel(ParentOwnedItem, QGraphicsItem):
         if not self._text_lines:
             self._text_lines = [self._text]
 
-        actual_width = max(fm.horizontalAdvance(line) for line in self._text_lines) if self._text_lines else 0
-        total_height = len(self._text_lines) * self._line_height
+        self._full_lines = list(self._text_lines)
+        self._full_width = float(max(
+            (fm.horizontalAdvance(line) for line in self._full_lines),
+            default=0))
+        self._apply_room()
 
+    def _apply_room(self) -> None:
+        """Elide the full lines to the room; the height stays."""
+        fm = QFontMetrics(self._font)
+        room = self._room
+        if room is None or room >= self._full_width:
+            lines = list(self._full_lines)
+            elided = False
+        else:
+            room = max(room, self.floor_width())
+            lines = [fm.elidedText(line, Qt.TextElideMode.ElideRight, int(room))
+                     or "\u2026" for line in self._full_lines]
+            elided = lines != self._full_lines
+        self._text_lines = lines
+        # The full text where the label no longer shows it.
+        self.setToolTip(self._text if elided else "")
+
+        actual_width = max((fm.horizontalAdvance(line) for line in lines),
+                           default=0)
+        total_height = len(lines) * self._line_height
+        if self.scene():
+            self.prepareGeometryChange()
         self._cached_rect = QRectF(0, -total_height / 2, actual_width, total_height)
+        self.update()
+
+    def set_room(self, room: Optional[float]) -> bool:
+        """Show the label in *room* px of text width; True if it changed."""
+        if room == self._room:
+            return False
+        before = self._cached_rect.width()
+        self._room = room
+        self._apply_room()
+        return self._cached_rect.width() != before
+
+    def full_width(self) -> float:
+        return self._full_width
+
+    def floor_width(self) -> float:
+        """Text width of the shortest elision: the first
+        ``label_min_chars`` characters of the first line and an ellipsis."""
+        if not self._full_lines:
+            return 0.0
+        first = self._full_lines[0]
+        keep = max(1, int(self._port.cfg.get('label_min_chars', 6)))
+        if len(first) <= keep:
+            return self._full_width
+        fm = QFontMetrics(self._font)
+        floor = fm.horizontalAdvance(first[:keep].rstrip() + "\u2026") + 1
+        return float(min(self._full_width, floor))
 
     def get_width(self) -> float:
         return self._cached_rect.width()

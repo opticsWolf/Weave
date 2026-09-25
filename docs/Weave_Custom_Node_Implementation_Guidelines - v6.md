@@ -213,6 +213,26 @@ Use lowercase strings. Common registry identifiers:
 - **Visuals**: `image`, `qimage`, `qpixmap`, `pilimage`, `color`
 - **System**: `datetime`, `filepath`, `dirpath`, `enum`, `regex`, `exec`
 
+### 4.3 Title and Port Labels Elide
+
+A node is born wide enough to show its title and its port labels in
+full.  Its minimum width is set by their **shortest elisions** instead,
+so the user can drag it narrower.  The shortest elision is the first
+`title_min_chars` / `label_min_chars` characters and "…" (theme keys,
+6 by default).  A squeezed node elides both.
+
+- **Title.**  The title elides to the room the header leaves it.  A
+  title wider than `title_max_width` (300 px) is born elided at that cap.
+  Its minimum is measured from the full title, so repeated drags never
+  wear it away.  The full title is in the tooltip.  A rename grows a
+  node that has not been squeezed.
+- **Port labels.**  Each wrapped line is elided on its own, so a label
+  never changes height.  The input and output sides share the width
+  beside the middle gap in proportion to their full widths, and neither
+  side goes below its shortest elision.  An elided label shows its full
+  text as a tooltip.  Keep the first words of a port name telling:
+  they are what stays.
+
 ---
 
 ## §5 — Binding Policies & Contract Resolution

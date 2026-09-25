@@ -77,6 +77,10 @@ class NodeStyleSchema:
     header_item_spacing: int = 10
     header_icon: bool = True
     header_icon_default_width: int = 1.5
+    # Title elision: the node is born showing up to title_max_width px
+    # of title; its minimum keeps the first title_min_chars characters.
+    title_max_width: int = 300
+    title_min_chars: int = 6
 
     # Minimize Button
     minimize_btn_size: int = 12
@@ -243,6 +247,9 @@ class PortStyleSchema:
     label_font_italic: bool = False
     label_color: Optional[List[int]] = None
     label_max_width: int = 120
+    # A squeezed node elides port labels; the first label_min_chars
+    # characters always stay.
+    label_min_chars: int = 6
     label_spacing: int = 8
     label_connected_color_shift: int = 40
     label_connected_weight: Union[str, int, QFont.Weight] = "bold"
