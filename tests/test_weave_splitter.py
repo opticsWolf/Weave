@@ -444,3 +444,44 @@ def test_the_groove_runs_the_full_length(qapp_or_skip, orientation):
         f"groove leaves {along.index(True)} px clear at the start and "
         f"{along[::-1].index(True)} px at the end"
         if any(along) else "no groove painted")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Lifetime
+# ══════════════════════════════════════════════════════════════════════
+
+def test_a_painted_splitter_outlives_its_python_reference(qapp_or_skip):
+    """A splitter held only by its Qt parent survives the collector.
+
+    Paint used to ask the handle for ``self.splitter()``, and in PySide
+    6.11 that call re-files the splitter's wrapper under its handle: the
+    pair became a garbage cycle, and the next collection deleted the
+    splitter with every pane in it.  A widget keeping its splitter in a
+    local -- Veil's Material Inspector -- lost its whole body in a
+    mirror panel, showing only the status line below it.
+    """
+    import gc
+
+    import shiboken6
+
+    host, splitter = _body()
+    host.render(QPixmap(host.size()))     # paint every handle
+    qapp_or_skip.processEvents()
+    pane = splitter.widget(0)
+    del splitter
+    gc.collect()
+
+    assert shiboken6.isValid(pane)
+    assert host.layout().count() == 1
+
+
+def test_the_groove_follows_an_orientation_change(qapp_or_skip):
+    """The handle's own orientation drives the groove, kept in step."""
+    host, splitter = _body(Qt.Orientation.Horizontal)
+    splitter.setOrientation(Qt.Orientation.Vertical)
+    qapp_or_skip.processEvents()
+
+    assert splitter.handle(1).orientation() == Qt.Orientation.Vertical
+    across, along = _groove_pixels(host, splitter)
+    assert sum(along) > len(along) // 2    # a horizontal line now
+    assert sum(across) < len(across)

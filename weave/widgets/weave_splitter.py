@@ -121,10 +121,12 @@ class WeaveSplitterHandle(QSplitterHandle):
             # a round cap would only be clipped.
             pen.setCapStyle(Qt.PenCapStyle.FlatCap)
             painter.setPen(pen)
-            splitter = self.splitter()
-            horizontal = (splitter is not None
-                          and splitter.orientation()
-                          == Qt.Orientation.Horizontal)
+            # The handle's own orientation, never self.splitter(): in
+            # PySide 6.11 that call re-files the splitter's wrapper
+            # under the handle, leaving the pair a garbage cycle whose
+            # collection deletes the splitter and everything in it.
+            # QSplitter keeps its handles' orientation in step.
+            horizontal = self.orientation() == Qt.Orientation.Horizontal
             # The margin applies along the groove only; across it the
             # spacing is whatever the gutter leaves around the centre.
             rect = self.rect()
