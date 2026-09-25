@@ -206,10 +206,14 @@ class NodeGeometryMixin:
     # Layout Metrics
     # ------------------------------------------------------------------
 
-    def _calculate_layout_metrics(self) -> Tuple[float, float, float, float]:
+    def _calculate_layout_metrics(
+        self, labelled: bool = False,
+    ) -> Tuple[float, float, float, float]:
         """Calculates internal heights for top area, widget, and bottom area.
 
         Only visible ports contribute to stack height and label width.
+        *labelled* sizes the content with its button labels kept (see
+        :meth:`_fit_min_size`).
         """
         h_in = self._calculate_port_stack_height(self.inputs)
         h_out = self._calculate_port_stack_height(self.outputs)
@@ -230,7 +234,7 @@ class NodeGeometryMixin:
             bottom_area_h = 0.0
 
         widget_min_w, widget_min_h = (
-            self.widget_host.get_content_min_size()
+            self.widget_host.get_content_min_size(labelled)
             if hasattr(self, 'widget_host') and self.widget_host is not None
             else (0, 0)
         )
@@ -255,9 +259,11 @@ class NodeGeometryMixin:
 
         return top_area_h, widget_min_h, bottom_area_h, final_min_w
 
-    def _calculate_expanded_min_size(self) -> Tuple[float, float]:
+    def _calculate_expanded_min_size(
+        self, labelled: bool = False,
+    ) -> Tuple[float, float]:
         """Calculates min size ignoring minimized state (used for restoration)."""
-        top_h, widget_h, bot_h, min_w = self._calculate_layout_metrics()
+        top_h, widget_h, bot_h, min_w = self._calculate_layout_metrics(labelled)
         padding = self._port_config['area_padding']
 
         total_h = self.header.get_height()
@@ -273,6 +279,30 @@ class NodeGeometryMixin:
         total_h += 10  # Extra bottom padding
 
         return min_w, total_h
+
+    def _fit_min_size(self) -> Tuple[float, float]:
+        """The size the node grows to when its content changes.
+
+        Wide enough for the content's button labels
+        (:mod:`weave.widgets.label_collapse`), so a node is born showing
+        them -- unless the user squeezed the node narrower than its
+        labels (:meth:`apply_resize`), in which case the labels stay
+        collapsed and only the hard minimum
+        (:meth:`calculate_min_size`) is enforced.  A width the user set
+        wide enough for the labels grows with them as before.
+
+        Squeezed is judged when the user resizes, against the labels as
+        they were then: labels that later outgrow a wide node grow it.
+        A width from a file is judged here, at the first fit after it.
+        """
+        hard_w, min_h = self._calculate_expanded_min_size()
+        labelled_w, _ = self._calculate_expanded_min_size(labelled=True)
+        self._labelled_w = labelled_w
+        if getattr(self, '_squeezed', False) is None:
+            self._squeezed = self._width < labelled_w
+        if getattr(self, '_squeezed', False):
+            return hard_w, min_h
+        return max(hard_w, labelled_w), min_h
 
     def calculate_min_size(self) -> Tuple[float, float]:
         """Calculates minimum size based on current state."""
@@ -297,7 +327,8 @@ class NodeGeometryMixin:
         toggle) use :meth:`auto_resize` instead, which respects the
         node's ``_vertical_size_policy``.
         """
-        min_w, min_h = self.calculate_min_size()
+        min_w, min_h = (self.calculate_min_size() if self.is_minimized
+                        else self._fit_min_size())
         new_w = max(self._width, min_w)
         new_h = max(self._total_height, min_h)
 
@@ -350,7 +381,7 @@ class NodeGeometryMixin:
         if anim is not None and anim.state() == QVariantAnimation.State.Running:
             return
 
-        min_w, min_h = self._calculate_expanded_min_size()
+        min_w, min_h = self._fit_min_size()
 
         # Horizontal: grow-only (never shrink from user-set width)
         new_w = max(self._width, min_w)
@@ -399,7 +430,7 @@ class NodeGeometryMixin:
             return          # the C++ half went away before the timer fired
 
         # Only run auto_resize if dimensions actually need updating
-        min_w, min_h = self._calculate_expanded_min_size()
+        min_w, min_h = self._fit_min_size()
         if abs(self._width - min_w) > 0.1 or abs(self._total_height - min_h) > 0.1:
             self.prepareGeometryChange()
             self.auto_resize()  # Handles paths + dimensions
@@ -955,6 +986,9 @@ class NodeGeometryMixin:
 
         self.prepareGeometryChange()
         self._width = target_w
+        labelled_w = getattr(self, '_labelled_w', None)
+        self._squeezed = (None if labelled_w is None
+                          else target_w < labelled_w)
         self._total_height = target_h
 
         if hasattr(self.header, 'set_width'):

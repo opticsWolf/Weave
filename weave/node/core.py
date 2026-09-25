@@ -103,6 +103,13 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
 
         self._state: NodeState = NodeState.NORMAL
         self._width = self._config['width']
+        # Whether the user sized the node narrower than its content's
+        # button labels (weave.widgets.label_collapse): then content
+        # changes grow it only to the icon floor.  None: not known yet
+        # (a width from a file), decided at the next fit.
+        self._squeezed: Optional[bool] = False
+        # The content's labelled width at the last fit (_fit_min_size).
+        self._labelled_w: Optional[float] = None
         self._total_height = self._config['min_height']
         self._stored_height = self._config['min_height']
 
@@ -384,6 +391,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         if self.scene():
             self.prepareGeometryChange()
         self._width = state.get("width", 200)
+        self._squeezed = None
         self._total_height = state.get("height", 100)
 
         self.header.set_width(self._width)

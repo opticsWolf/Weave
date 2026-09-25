@@ -29,6 +29,7 @@ from weave.contracts import EvalFenceHost
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.panel.mirror_contracts import resolve_mirror_contract
+from weave.widgets.label_collapse import labelled_widths
 from weave.widgetcore.interaction_contracts import InteractionPolicy
 from weave.widgetcore.port_models import PortRole, WidgetBinding, PortDefinition
 from weave.widgetcore.binding_policy import BindingPolicy, DEFAULT, TRANSIENT
@@ -146,7 +147,8 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
         self._layout_notify_enabled: bool = False
         self._content_change_pending: bool = False
         self._content_notify_depth: int = 0  # Safe nesting for suppress/resume
-        self._last_size_hint: Optional[QSize] = None  # 🔥 NEW: Size-hint firewall cache
+        # Size-hint firewall cache: (minimum size, labelled widths).
+        self._last_size_hint: Optional[tuple] = None
 
         # Declarative UI rules
         self._visibility_bindings: Dict[str, Dict[Any, List[str]]] = {}
@@ -662,8 +664,10 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             and not self._content_change_pending
         ):
             # Firewall: Only propagate layout requests if the required
-            # size actually changed. Blocks PyQtGraph pan jitter.
-            current_hint = self.minimumSizeHint()
+            # size actually changed. Blocks PyQtGraph pan jitter.  A
+            # collapsing button's minimum is its icon, so a longer label
+            # shows only in its labelled width: that counts too.
+            current_hint = (self.minimumSizeHint(), labelled_widths(self))
             if self._last_size_hint != current_hint:
                 self._last_size_hint = current_hint
                 node = self._node_ref

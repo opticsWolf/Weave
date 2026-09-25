@@ -8,11 +8,11 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 Collapsing button labels (``weave.widgets.label_collapse``).
 
-A labelled icon button in a scroll area offers its icon-only width as
-its minimum, so a narrow pane squeezes it instead of scrolling; below
-its labelled width it paints the icon alone.  Outside a scroll area
-the minimum stays labelled -- a node is born at its content's minimum
-and must not be born with bare icons.
+A labelled icon button offers its icon-only width as its minimum, so
+a narrow pane squeezes it instead of scrolling; buttons side by side in
+a row drop their labels together when the row's labelled width does not
+fit.  ``labelled_minimum_size`` measures the width with the labels kept
+-- what a node is born at (``test_label_collapse_node``).
 """
 
 from __future__ import annotations
@@ -23,14 +23,17 @@ QT = pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
-    QApplication, QHBoxLayout, QScrollArea, QToolTip, QWidget,
+    QApplication, QHBoxLayout, QLineEdit, QScrollArea, QToolTip, QVBoxLayout,
+    QWidget,
 )
 
 from weave.library.sync_tool_button.widgets.sync_tool_button import (  # noqa: E402
     SyncToolButton,
 )
 from weave.panel.mirror_contracts import wire_display_properties  # noqa: E402
-from weave.widgets.label_collapse import LabelCollapse  # noqa: E402
+from weave.widgets.label_collapse import (  # noqa: E402
+    LabelCollapse, labelled_minimum_size, labelled_widths,
+)
 from weave.widgets.sync_button import SyncButton  # noqa: E402
 
 LABELS = ("Add", "Duplicate", "Edit", "Delete")   # iconed in both maps
@@ -62,12 +65,18 @@ def _pane(row, width):
     area.setWidget(row)
     area.resize(width, 80)
     area.show()
-    QApplication.processEvents()
+    _settle()
     return area
 
 
+def _settle():
+    """The row check runs a pass after the layout: give it the pass."""
+    for _ in range(3):
+        QApplication.processEvents()
+
+
 def _labelled_width(buttons):
-    return sum(b.sizeHint().width() for b in buttons)
+    return sum(b._labelled_hint().width() for b in buttons)
 
 
 def _scrolls_sideways(area):
@@ -82,7 +91,7 @@ def test_a_narrow_pane_collapses_the_row_instead_of_scrolling(qapp):
     assert not any(b.is_collapsed() for b in buttons)
 
     area.resize(_labelled_width(buttons) // 2, 80)
-    qapp.processEvents()
+    _settle()
 
     assert all(b.is_collapsed() for b in buttons)
     assert not _scrolls_sideways(area)
@@ -96,7 +105,7 @@ def test_the_labels_return_with_the_room(qapp):
     assert all(b.is_collapsed() for b in buttons)
 
     area.resize(900, 80)
-    qapp.processEvents()
+    _settle()
 
     assert not any(b.is_collapsed() for b in buttons)
     area.close()
@@ -116,7 +125,6 @@ def test_a_panel_set_into_a_scroll_area_later_still_collapses(qapp):
     row, buttons = _bar()
     row.show()
     qapp.processEvents()
-    assert all(b.minimumSizeHint() == b.sizeHint() for b in buttons)
     row.hide()
 
     area = _pane(row, NARROW)
@@ -136,14 +144,121 @@ def test_tool_buttons_collapse_too(qapp):
 
 # ── outside one ──────────────────────────────────────────────────────
 
-def test_outside_a_scroll_area_the_floor_stays_labelled(qapp):
-    """A node sizes itself to its content's minimum: labels, not icons."""
+def test_outside_a_scroll_area_the_floor_is_the_icons_too(qapp):
     row, buttons = _bar()
+    row.resize(NARROW, 40)
     row.show()
+    _settle()
+    assert row.minimumSizeHint().width() < _labelled_width(buttons)
+    assert all(b.is_collapsed() for b in buttons)
+    row.close()
+
+
+def test_the_labelled_minimum_is_measured_with_the_labels(qapp):
+    """What a node is born at -- and the caches are put back after."""
+    row, buttons = _bar()
+    outer = QWidget()                    # a container between root and row
+    QVBoxLayout(outer).addWidget(row)
+    outer.show()
     qapp.processEvents()
-    assert row.minimumSizeHint().width() >= _labelled_width(buttons)
+    floor = outer.minimumSizeHint().width()
+    assert floor < _labelled_width(buttons)
+
+    assert labelled_minimum_size(outer).width() >= _labelled_width(buttons)
+
+    assert outer.minimumSizeHint().width() == floor
+    assert all(b.minimumSizeHint().width() < b.sizeHint().width()
+               for b in buttons)
+    outer.close()
+
+
+def test_without_collapsing_buttons_it_is_the_plain_minimum(qapp):
+    row, _ = _bar(collapsible=False)
+    assert labelled_minimum_size(row) == row.minimumSizeHint()
+
+
+def test_a_longer_label_changes_the_labelled_widths(qapp):
+    row, buttons = _bar()
+    before = labelled_widths(row)
+    buttons[0].set_label("Add a new material")
+    assert labelled_widths(row) != before
+    assert labelled_widths(row)[0] > before[0]
+
+
+# ── the row decides together ─────────────────────────────────────────
+
+def _shown(row, width):
+    row.resize(width, 40)
+    row.show()
+    _settle()
+
+
+def test_a_row_one_pixel_short_drops_every_label(qapp):
+    row, buttons = _bar()
+    room = labelled_minimum_size(row).width()
+
+    _shown(row, room)
+    assert not any(b.is_collapsed() for b in buttons)
+
+    _shown(row, room - 1)
+    assert all(b.is_collapsed() for b in buttons)
+    for _ in range(5):                   # settled, not flickering
+        QApplication.processEvents()
+    assert all(b.is_collapsed() for b in buttons)
+
+    _shown(row, room)
     assert not any(b.is_collapsed() for b in buttons)
     row.close()
+
+
+def test_a_collapsed_row_gives_its_room_to_the_rest(qapp):
+    row, buttons = _bar()
+    edit = QLineEdit()
+    row.layout().insertWidget(0, edit, 1)
+    room = labelled_minimum_size(row).width()
+
+    _shown(row, room - 1)
+
+    assert all(b.is_collapsed() for b in buttons)
+    assert all(b.width() == b._icon_only_size().width() for b in buttons)
+    assert edit.width() > room - _labelled_width(buttons)
+    row.close()
+
+
+def test_a_button_that_may_not_collapse_keeps_its_label_in_the_row(qapp):
+    row, buttons = _bar()
+    buttons[0].set_collapsible(False)
+    room = labelled_minimum_size(row).width()
+
+    _shown(row, room - 1)
+
+    assert not buttons[0].is_collapsed()
+    assert buttons[0].width() >= buttons[0].sizeHint().width()
+    assert all(b.is_collapsed() for b in buttons[1:])
+    row.close()
+
+
+def test_rows_decide_apart(qapp):
+    """Two rows in one panel: only the one short of room collapses."""
+    panel = QWidget()
+    column = QVBoxLayout(panel)
+    column.setContentsMargins(0, 0, 0, 0)
+    long_row, short_row = QHBoxLayout(), QHBoxLayout()
+    column.addLayout(long_row)
+    column.addLayout(short_row)
+    longs = [SyncButton(initial_text=label) for label in LABELS]
+    shorts = [SyncButton(initial_text=label) for label in LABELS[:2]]
+    for b in longs:
+        long_row.addWidget(b)
+    for b in shorts:
+        short_row.addWidget(b)
+    long_need = sum(b.sizeHint().width() for b in longs)
+
+    _shown(panel, long_need - 20)
+
+    assert all(b.is_collapsed() for b in longs)
+    assert not any(b.is_collapsed() for b in shorts)
+    panel.close()
 
 
 def test_squeezed_anyway_it_paints_icon_only(qapp):
@@ -177,7 +292,7 @@ def test_switching_it_on_later_collapses(qapp):
 
     for b in buttons:
         b.set_collapsible(True)
-    qapp.processEvents()
+    _settle()
 
     assert seen == [True]
     assert all(b.is_collapsed() for b in buttons)
@@ -265,7 +380,7 @@ def test_the_label_stays_the_value(qapp):
     area = _pane(row, NARROW)
     assert buttons[1].is_collapsed()
     assert SyncButton.__mirror__.read_value(buttons[1]) == "Duplicate"
-    assert buttons[1].sizeHint().width() > buttons[1].width()
+    assert buttons[1].text() == "Duplicate"
     area.close()
 
 

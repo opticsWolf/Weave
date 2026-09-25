@@ -675,18 +675,23 @@ self._widget_core.register_widget("btn", self._btn, add_to_layout=False)
   policy and would demote the button to `DEFAULT` (§5.2).
 - Mirrors sync label, icon, tooltip, and enabled state automatically.
 - Clicks on the dock mirror forward back to the source.
-- **Collapsing label (on by default).**  In a narrow pane a labelled icon
-  button shows its icon alone instead of making the pane scroll
-  sideways, and names itself in a tooltip; the label returns with the
-  room.  In a node the label always stays (nodes grow to fit).  A button
-  without an icon never collapses.  Switch it per button
+- **Collapsing label (on by default).**  Squeezed below its labelled
+  width, a labelled icon button shows its icon alone instead of making
+  a pane scroll sideways, and names itself in a tooltip; the label
+  returns with the room.  Buttons side by side in one horizontal box
+  layout decide **as a row**: when the row's labelled width does not fit,
+  they all drop their labels together and give the freed room to the
+  rest of the row.  A **node** is born wide enough for its labels; its
+  minimum is the icons, so the user can drag it narrower, and a node
+  squeezed that way keeps its width through later content changes.  A
+  button without an icon never collapses.  Switch it per button
   (`SyncButton(..., collapsible=False)`, `set_collapsible(False)`), per
   class (`SyncButton.COLLAPSE_LABEL = False`) or for every collapsing
   button (`LabelCollapse.COLLAPSE_LABEL = False`,
   `weave.widgets.label_collapse`).  `SyncToolButton` does the same.
-  Only the painting changes: `text()`, the mirrored value and the size
-  hint stay the label.  Other wide widgets in the pane (a long checkbox
-  or status text) still set its minimum width, so keep those short.
+  Only the painting and the size change: `text()` and the mirrored value
+  stay the label.  Other wide widgets in the pane (a long checkbox or
+  status text) still set its minimum width, so keep those short.
 
 ### 13.2 Updating Action Widgets
 

@@ -30,6 +30,7 @@ from weave.node.subcomponents import (
     StateSlider, MinimizeButton, EditableTitle
     )
 from weave.node.icons import get_node_icon_provider
+from weave.widgets.label_collapse import labelled_minimum_size
 
 # Forward declaration (as in original)
 if TYPE_CHECKING:
@@ -646,9 +647,16 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
     def _sizes_match(a: QSizeF, b: QSizeF) -> bool:
         return abs(a.width() - b.width()) < 0.5 and abs(a.height() - b.height()) < 0.5
 
-    def get_content_min_size(self) -> Tuple[float, float]:
-        """Minimum size required by the content widget (with padding)."""
-        hint = self._widget.minimumSizeHint()
+    def get_content_min_size(self, labelled: bool = False) -> Tuple[float, float]:
+        """Minimum size required by the content widget (with padding).
+
+        *labelled* measures it with every collapsing button label kept
+        (:func:`~weave.widgets.label_collapse.labelled_minimum_size`):
+        the width a node is born at, rather than the one it can be
+        squeezed to.
+        """
+        hint = (labelled_minimum_size(self._widget) if labelled
+                else self._widget.minimumSizeHint())
         return hint.width() + 20, hint.height()
 
     def set_content(self, widget: QWidget) -> None:
