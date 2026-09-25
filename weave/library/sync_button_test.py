@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtWidgets import QFormLayout, QLabel, QFrame
+from PySide6.QtWidgets import QCheckBox, QFormLayout, QLabel, QFrame
 
 from weave.node.base import ManualNode, VerticalSizePolicy
 from weave.registry import register_node
@@ -46,6 +46,10 @@ class SyncButtonGalleryNode(ManualNode):
     category order, so a missing icon or a wrong tone is visible rather
     than latent.  The node is deliberately tall -- it is a visual test,
     and a gallery that only shows some of the set cannot prove the rest.
+
+    The checkbox on top switches every button's collapsing label (see
+    :mod:`weave.widgets.label_collapse`); mirror the node into a pane
+    and narrow it to watch the labels give way to their icons.
     """
     node_class:        ClassVar[str]                 = "Demo"
     node_subclass:     ClassVar[str]                 = "Testing"
@@ -74,6 +78,26 @@ class SyncButtonGalleryNode(ManualNode):
         self._widget_core = WidgetCore(layout=form)
         self._widget_core.set_node(self)
 
+        # The collapsing-label switch, for every button below.  PASSIVE:
+        # it changes how the gallery looks, not what it computes.
+        self._buttons: List[SyncButton] = []
+        # Short text: a long one would set the pane's minimum width
+        # itself, and the buttons would never be squeezed.
+        self._collapse_box = QCheckBox("Collapse labels")
+        self._collapse_box.setToolTip(
+            "Squeezed buttons show their icon alone (narrow panes)")
+        self._collapse_box.setChecked(SyncButton.COLLAPSE_LABEL)
+        form.addRow(self._collapse_box)
+        self._widget_core.register_widget(
+            "collapse_labels", self._collapse_box,
+            role=PortRole.INTERNAL,
+            datatype="bool",
+            default=SyncButton.COLLAPSE_LABEL,
+            add_to_layout=False,
+            policy=PASSIVE,
+        )
+        self._collapse_box.toggled.connect(self._on_collapse_toggled)
+
         # 3. Populate the gallery from the widget's own categories.
         # This used to be a second copy of the label list living here,
         # which made adding a category a two-file edit and let the two
@@ -87,6 +111,7 @@ class SyncButtonGalleryNode(ManualNode):
 
             for label in entries:
                 btn = SyncButton(initial_text=label)
+                self._buttons.append(btn)
                 btn.setToolTip(f"Semantic test for '{label}'")
 
                 port_id = f"btn_{label.lower().replace(' ', '_')}"
@@ -112,7 +137,7 @@ class SyncButtonGalleryNode(ManualNode):
         line.setFrameShadow(QFrame.Sunken)
         form.addRow(line)
 
-        self._status_label = QLabel("Click a button to test signals...")
+        self._status_label = QLabel("Click a button")
         self._status_label.setStyleSheet("color: #AAA; font-style: italic;")
         form.addRow("Status:", self._status_label)
 
@@ -136,6 +161,11 @@ class SyncButtonGalleryNode(ManualNode):
 
         # Initial structural sync
         self.on_ui_change()
+
+    def _on_collapse_toggled(self, collapsible: bool) -> None:
+        """Every button follows the switch; mirrors follow their button."""
+        for btn in self._buttons:
+            btn.set_collapsible(collapsible)
 
     def _on_button_clicked(self, label: str) -> None:
         """Update internal state and trigger execution."""

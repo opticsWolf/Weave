@@ -8,15 +8,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional, Dict, Tuple
 
-from PySide6.QtCore import Signal, QEvent
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtCore import Signal, QEvent, QSize
+from PySide6.QtGui import QIcon, QPaintEvent
+from PySide6.QtWidgets import (
+    QPushButton, QStyle, QStyleOptionButton, QStylePainter, QWidget,
+)
 
 from weave.themes.styles import StyleManager
 from weave.themes.core_theme import StyleCategory
 from weave.widgetcore.icons import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract
 from weave.widgetcore.binding_policy import ACTION
+from weave.widgets.label_collapse import LabelCollapse
 
 _ICON_DIR: Path = Path(__file__).parent.parent / "resources" / "widget_icons"
 
@@ -29,7 +32,7 @@ BLUE:  str = "#2196F3"
 AMBER: str = "#FFC107"
 
 
-class SyncButton(QPushButton):
+class SyncButton(LabelCollapse, QPushButton):
     """
     A QPushButton that mirrors its label, tooltip, icon, and enabled state.
 
@@ -40,6 +43,10 @@ class SyncButton(QPushButton):
     - Mirroring: Implements MirrorContract for two-way state synchronization.
     - Display Toggles: Allows selectively disabling the text label or the icon visually
       while maintaining underlying semantic functionality.
+    - Collapsing Label: squeezed below its labelled width (a narrow
+      pane), the button shows its icon alone -- see
+      :mod:`weave.widgets.label_collapse`.  On unless ``collapsible``
+      or :attr:`COLLAPSE_LABEL` says otherwise.
     """
 
     # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
@@ -221,7 +228,8 @@ class SyncButton(QPushButton):
 
     def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button",
                  initial_icon: Optional[str] = None, show_label: bool = True,
-                 show_icon: bool = True, icon_size: int = 16) -> None:
+                 show_icon: bool = True, icon_size: int = 16,
+                 collapsible: Optional[bool] = None) -> None:
         super().__init__(parent)
 
         self._show_label = show_label
@@ -251,11 +259,38 @@ class SyncButton(QPushButton):
             self._icon_name = self.SEMANTIC_MAP[initial_text][0]
 
         self._refresh_style()
+        self._init_label_collapse(collapsible)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.EnabledChange:
             self.enabled_changed.emit(self.isEnabled())
+
+    # ── Collapsing label (LabelCollapse hooks) ──
+
+    def _label_collapses(self) -> bool:
+        return (self._show_label and bool(self._label_text)
+                and not self.icon().isNull())
+
+    def _icon_only_size(self) -> QSize:
+        # QPushButton::sizeHint's own sum for an icon and no text.
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        contents = QSize(opt.iconSize.width() + 4, opt.iconSize.height())
+        return self.style().sizeFromContents(
+            QStyle.ContentsType.CT_PushButton, opt, contents, self)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        if not self.is_collapsed():
+            super().paintEvent(event)
+            return
+        # QPushButton::paintEvent, minus the text; text() keeps the label.
+        painter = QStylePainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        painter.drawControl(QStyle.ControlElement.CE_PushButton, opt)
 
     def set_show_label(self, show: bool) -> None:
         """Dynamically toggle the text label visibility."""
@@ -355,7 +390,8 @@ class SyncButton(QPushButton):
             initial_text=src.label(),
             initial_icon=src.icon_name(),
             show_label=src._show_label,
-            show_icon=src._show_icon
+            show_icon=src._show_icon,
+            collapsible=src.is_collapsible(),
         ),
         read_value         = lambda w: w.label(),
         write_value        = lambda w, v: w.set_label(v),
@@ -364,7 +400,8 @@ class SyncButton(QPushButton):
         display_properties = (
             ("toolTip", "tooltip_changed"),
             ("icon", "icon_changed"),
-            ("enabled", "enabled_changed")
+            ("enabled", "enabled_changed"),
+            ("collapsible", "collapsible_changed"),
         ),
         default_role       = "internal",
         default_datatype   = "str",

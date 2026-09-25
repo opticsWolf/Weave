@@ -675,6 +675,18 @@ self._widget_core.register_widget("btn", self._btn, add_to_layout=False)
   policy and would demote the button to `DEFAULT` (§5.2).
 - Mirrors sync label, icon, tooltip, and enabled state automatically.
 - Clicks on the dock mirror forward back to the source.
+- **Collapsing label (on by default).**  In a narrow pane a labelled icon
+  button shows its icon alone instead of making the pane scroll
+  sideways, and names itself in a tooltip; the label returns with the
+  room.  In a node the label always stays (nodes grow to fit).  A button
+  without an icon never collapses.  Switch it per button
+  (`SyncButton(..., collapsible=False)`, `set_collapsible(False)`), per
+  class (`SyncButton.COLLAPSE_LABEL = False`) or for every collapsing
+  button (`LabelCollapse.COLLAPSE_LABEL = False`,
+  `weave.widgets.label_collapse`).  `SyncToolButton` does the same.
+  Only the painting changes: `text()`, the mirrored value and the size
+  hint stay the label.  Other wide widgets in the pane (a long checkbox
+  or status text) still set its minimum width, so keep those short.
 
 ### 13.2 Updating Action Widgets
 
@@ -748,6 +760,24 @@ assert contract is not None, "__mirror__ missing or module-level"
 clone = contract.clone(my_widget, None)
 assert isinstance(clone, type(my_widget)), "clone returned wrong type"
 ```
+
+### 14.1 Splitters inside composite widgets
+
+A splitter in a node's form is dropped by the mirror walk; inside a
+composite widget it travels with the widget.  Use `WeaveSplitter`
+(`weave.widgets.weave_splitter`) for the themed grip, and
+`restack=True` for a side-by-side splitter whose panes should stack when
+cramped -- a narrow dock or a narrow node alike:
+
+```python
+detail = WeaveSplitter(Qt.Orientation.Horizontal, restack=True)  # or restack=480 (px)
+detail.restacked.connect(...)        # True on stacking, False on returning
+```
+
+A node sits at its content's minimum size, so a restacking splitter in a
+node starts stacked and the node grows taller; widen the node and it
+returns.  That makes `restack=True` a poor fit for a *vertical* splitter
+in a node -- it would start side by side, the node wider and shorter.
 
 ---
 

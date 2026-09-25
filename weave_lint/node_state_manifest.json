@@ -557,7 +557,7 @@
       "suite": "weave.library.sync_button_test",
       "file": "weave/library/sync_button_test.py",
       "state_api": 1,
-      "signature": "sha256:07c663cd4f3e6b2d8db8271310553b1bf631ec5dc925e16eb25b047b9fd0ae03"
+      "signature": "sha256:315e2bba43b681f389dfbaba505d10fb1073ce007922e840918fca961c2626bc"
     },
     "SyncToolButtonGalleryNode": {
       "suite": "weave.library.sync_tool_button.nodes.sync_tool_button_test",

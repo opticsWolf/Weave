@@ -8,15 +8,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional, Dict, Tuple, Union, Iterable
 
-from PySide6.QtCore import Signal, QEvent, Qt
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QToolButton, QWidget
+from PySide6.QtCore import Signal, QEvent, QSize, Qt
+from PySide6.QtGui import QIcon, QPaintEvent
+from PySide6.QtWidgets import (
+    QStyle, QStyleOptionToolButton, QStylePainter, QToolButton, QWidget,
+)
 
 from weave.themes.styles import StyleManager
 from weave.themes.core_theme import StyleCategory
 from weave.widgetcore.icons import WidgetIconProvider
 from weave.panel.mirror_contracts import MirrorContract
 from weave.widgetcore.binding_policy import ACTION
+from weave.widgets.label_collapse import LabelCollapse
 
 # Shared icon set under weave/resources — this library package ships no
 # icons of its own (parents[3] = the top-level ``weave`` package dir).
@@ -33,7 +36,7 @@ AMBER:  str = "#FFC107"
 PURPLE: str = "#9C27B0"
 
 
-class SyncToolButton(QToolButton):
+class SyncToolButton(LabelCollapse, QToolButton):
     """
     A QToolButton that mirrors its label, tooltip, icon, and enabled state.
 
@@ -46,6 +49,10 @@ class SyncToolButton(QToolButton):
       based on the label text.
     - Theme Awareness: Neutral actions follow the StyleManager's label_color.
     - Mirroring: Implements MirrorContract for two-way state synchronization.
+    - Collapsing Label: squeezed below its labelled width (a narrow
+      pane), a text-beside-icon button shows its icon alone -- see
+      :mod:`weave.widgets.label_collapse`.  On unless ``collapsible``
+      or :attr:`COLLAPSE_LABEL` says otherwise.
     """
 
     # Semantic Map: "Label": ("icon_name", "hex_color_override_or_None")
@@ -317,7 +324,8 @@ class SyncToolButton(QToolButton):
     def __init__(self, parent: Optional[QWidget] = None, initial_text: str = "Button",
                  initial_icon: Optional[str] = None, show_label: bool = True,
                  show_icon: bool = True,
-                 dimensions: Optional[Union[int, Iterable[int]]] = None) -> None:
+                 dimensions: Optional[Union[int, Iterable[int]]] = None,
+                 collapsible: Optional[bool] = None) -> None:
         super().__init__(parent)
 
         self._show_label = show_label
@@ -353,6 +361,7 @@ class SyncToolButton(QToolButton):
             self._icon_name = self.SEMANTIC_MAP[initial_text][0]
 
         self._refresh_style()
+        self._init_label_collapse(collapsible)
 
     def _apply_dimensions(self, dims: Optional[Union[int, Iterable[int]]]) -> None:
         """Parses and applies fixed dimensions if provided."""
@@ -383,6 +392,34 @@ class SyncToolButton(QToolButton):
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         else:
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+
+    # ── Collapsing label (LabelCollapse hooks) ──
+
+    def _label_collapses(self) -> bool:
+        return (self.toolButtonStyle()
+                == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+                and bool(self._label_text) and not self.icon().isNull())
+
+    def _icon_only_size(self) -> QSize:
+        # QToolButton::sizeHint's own sum for the icon-only style.
+        opt = QStyleOptionToolButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        opt.toolButtonStyle = Qt.ToolButtonStyle.ToolButtonIconOnly
+        return self.style().sizeFromContents(
+            QStyle.ContentsType.CT_ToolButton, opt, opt.iconSize, self)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        if not self.is_collapsed():
+            super().paintEvent(event)
+            return
+        # QToolButton::paintEvent in the icon-only style.
+        painter = QStylePainter(self)
+        opt = QStyleOptionToolButton()
+        self.initStyleOption(opt)
+        opt.text = ""
+        opt.toolButtonStyle = Qt.ToolButtonStyle.ToolButtonIconOnly
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ToolButton, opt)
 
     def set_show_label(self, show: bool) -> None:
         """Dynamically toggle the text label visibility."""
@@ -493,7 +530,8 @@ class SyncToolButton(QToolButton):
             initial_icon=src.icon_name(),
             show_label=src._show_label,
             show_icon=src._show_icon,
-            dimensions=src._dimensions
+            dimensions=src._dimensions,
+            collapsible=src.is_collapsible(),
         ),
         read_value         = lambda w: w.label(),
         write_value        = lambda w, v: w.set_label(v),
@@ -502,7 +540,8 @@ class SyncToolButton(QToolButton):
         display_properties = (
             ("toolTip", "tooltip_changed"),
             ("icon", "icon_changed"),
-            ("enabled", "enabled_changed")
+            ("enabled", "enabled_changed"),
+            ("collapsible", "collapsible_changed"),
         ),
         default_role       = "internal",
         default_datatype   = "str",
