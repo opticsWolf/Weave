@@ -286,7 +286,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         else:
             # The new theme's palette is shorter — gracefully reset to default.
             log.debug(
-                f"Node '{self.header._title.toPlainText()}': header_color_index "
+                f"Node '{self.header.full_title()}': header_color_index "
                 f"{self._header_color_index} out of range for new theme palette "
                 f"(len={len(palette)}). Reverting to theme default."
             )

@@ -58,6 +58,11 @@ splitter was built with, and it goes back only once it has
 edge across it does not flip it on every pixel.  Each orientation keeps
 the pane sizes the user last gave it.
 
+``saveState()`` / ``restoreState()`` keep the pane sizes, not a restack:
+a state saved while stacked restores into the preferred orientation (its
+sizes kept for the stacked way), and the space the splitter has now
+decides again.
+
 A node needs nothing extra: a restacked splitter asks for more height,
 and the node grows to fit, as it does for any content change.
 
@@ -91,7 +96,9 @@ not -- it would turn the node wide and short.  Off by default.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QByteArray, QDataStream, QEvent, QObject, QPointF, QSize, Qt, Signal,
+)
 from PySide6.QtGui import (
     QEnterEvent, QPainter, QPaintEvent, QPalette, QPen, QResizeEvent,
     QShowEvent,
@@ -209,6 +216,31 @@ def _least(widget: QWidget) -> QSize:
     return QWidgetItem(widget).minimumSize()
 
 
+def _state_layout(state) -> tuple[Qt.Orientation, list[int]] | None:
+    """The orientation and pane sizes in a ``QSplitter.saveState()``.
+
+    The layout Qt writes: magic, version, the sizes (a count and one
+    int each), childrenCollapsible, handleWidth, opaqueResize, then the
+    orientation.  ``None`` for anything else.
+    """
+    stream = QDataStream(QByteArray(state))
+    stream.setVersion(QDataStream.Version.Qt_5_0)
+    if stream.readInt32() != 0xff:          # QSplitterPrivate's magic
+        return None
+    stream.readInt32()                      # version
+    count = stream.readInt32()
+    if not 0 <= count <= 1024:
+        return None
+    sizes = [stream.readInt32() for _ in range(count)]
+    stream.readBool()                       # childrenCollapsible
+    stream.readInt32()                      # handleWidth
+    stream.readBool()                       # opaqueResize
+    orientation = stream.readInt32()
+    if stream.status() != QDataStream.Status.Ok or orientation not in (1, 2):
+        return None
+    return Qt.Orientation(orientation), sizes
+
+
 class WeaveSplitter(QSplitter):
     """A ``QSplitter`` whose grip stays visible in every theme.
 
@@ -286,6 +318,42 @@ class WeaveSplitter(QSplitter):
         self._held_threshold = None
         super().setOrientation(orientation)
         self._check_restack()
+
+    def restoreState(self, state) -> bool:  # noqa: N802
+        """Restore the pane sizes; the orientation stays the splitter's own.
+
+        QSplitter's state carries the orientation it was saved in --
+        stacked, if it was saved while cramped -- and restoring it
+        bypasses :meth:`setOrientation`, so a splitter would come back
+        restacked with nothing to return it (with ``restack=False``,
+        for good).  A restack answers the space at hand, not a choice
+        to keep: sizes saved stacked are kept for the stacked way, the
+        splitter turns back to its preferred orientation, and the space
+        it has now decides again.
+        """
+        was_restacked = self.is_restacked()
+        before = self.sizes() if not was_restacked else None
+        saved = _state_layout(state)
+        ok = super().restoreState(state)
+        if ok and saved is not None and saved[0] != self._preferred:
+            orientation, sizes = saved
+            # Qt has already spread these across the other axis; the
+            # stacked way gets them as saved, the preferred way what it
+            # had before the restore.
+            self._saved_sizes[orientation] = sizes
+            self._flipping = True
+            try:
+                super().setOrientation(self._preferred)
+                keep = self._saved_sizes.get(self._preferred) or before
+                if keep and len(keep) == self.count() and sum(keep) > 0:
+                    self.setSizes(keep)
+            finally:
+                self._flipping = False
+        self._held_threshold = None
+        if self.is_restacked() != was_restacked:
+            self.restacked.emit(self.is_restacked())
+        self._check_restack()
+        return ok
 
     def restack_threshold(self) -> int | None:
         """The extent below which the splitter restacks, or ``None``.

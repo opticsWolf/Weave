@@ -459,9 +459,12 @@ class NodePortsMixin:
     # ------------------------------------------------------------------
 
     def _get_title_text(self) -> str:
-        """Safely retrieve the node's title string for log messages."""
+        """Safely retrieve the node's title string for log messages.
+
+        The full title: the one on screen is elided on a squeezed node.
+        """
         try:
-            return self.header._title.toPlainText()
+            return self.header.full_title()
         except Exception:
             return "<unknown>"
 

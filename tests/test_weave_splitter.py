@@ -664,6 +664,75 @@ def test_a_pane_hinting_its_own_size_still_lets_it_return(qapp_or_skip):
     assert held < 1200
 
 
+# ── saved state ──────────────────────────────────────────────────────
+
+def _saved_stacked(app):
+    """A state saved while restacked, and the stacked shares in it."""
+    host, splitter = _restacking(width=400)
+    app.processEvents()
+    assert splitter.is_restacked()
+    splitter.setSizes([250, 80, 38])
+    return splitter.saveState(), _shares(splitter.sizes())
+
+
+def test_a_state_saved_stacked_restores_side_by_side_with_room(qapp_or_skip):
+    state, _ = _saved_stacked(qapp_or_skip)
+    host, splitter = _restacking(width=800)
+    qapp_or_skip.processEvents()
+    flips = []
+    splitter.restacked.connect(flips.append)
+
+    assert splitter.restoreState(state)
+
+    assert splitter.orientation() == H
+    assert not splitter.is_restacked()
+    assert flips == []                  # it never showed stacked
+
+
+def test_a_state_saved_stacked_never_sticks_without_restack(qapp_or_skip):
+    """With restack off nothing would ever turn it back."""
+    state, _ = _saved_stacked(qapp_or_skip)
+    host, splitter = _restacking(restack=False, width=400)
+    qapp_or_skip.processEvents()
+
+    splitter.restoreState(state)
+
+    assert splitter.orientation() == H
+
+
+def test_a_state_saved_stacked_keeps_its_sizes_for_the_stacked_way(
+        qapp_or_skip):
+    state, tall = _saved_stacked(qapp_or_skip)
+    host, splitter = _restacking(width=800)
+    qapp_or_skip.processEvents()
+    splitter.restoreState(state)
+
+    assert _width(qapp_or_skip, host, splitter, 400) == V
+    assert _shares(splitter.sizes()) == pytest.approx(tall, abs=0.02)
+
+
+def test_a_cramped_splitter_restacks_after_a_restore(qapp_or_skip):
+    host, wide = _restacking(width=800)
+    qapp_or_skip.processEvents()
+    state = wide.saveState()
+    host, splitter = _restacking(width=400)
+    qapp_or_skip.processEvents()
+    assert splitter.is_restacked()
+
+    splitter.restoreState(state)
+
+    assert splitter.orientation() == V
+
+
+def test_a_bad_state_changes_nothing(qapp_or_skip):
+    host, splitter = _restacking(width=400)
+    qapp_or_skip.processEvents()
+
+    assert not splitter.restoreState(b"not a splitter state")
+
+    assert splitter.is_restacked()
+
+
 # ── only where the space is bounded ──────────────────────────────────
 
 def _stacked(width, height, *, bounded_only=False, in_scroll_area=False):

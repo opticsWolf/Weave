@@ -253,3 +253,10 @@ def test_a_label_never_goes_below_its_floor(qapp):
     node.inputs[0].set_label_room(0)
     assert label.get_width() >= label.floor_width() - 1
     assert label._text_lines[0].endswith(ELLIPSIS)
+
+
+def test_log_messages_name_the_node_by_its_full_title(qapp):
+    _canvas, node = _placed(qapp, title=LONG_TITLE)
+    _squeeze(qapp, node)
+    assert _shown_title(node) != LONG_TITLE
+    assert node._get_title_text() == LONG_TITLE
