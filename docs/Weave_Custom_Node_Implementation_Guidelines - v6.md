@@ -231,7 +231,9 @@ so the user can drag it narrower.  The shortest elision is the first
   beside the middle gap in proportion to their full widths, and neither
   side goes below its shortest elision.  An elided label shows its full
   text as a tooltip.  Keep the first words of a port name telling:
-  they are what stays.
+  they are what stays.  Two ports on one side that share their first
+  `label_min_chars` characters read the same when squeezed; the linter
+  flags them (WV207).
 
 ---
 
@@ -710,7 +712,8 @@ self._widget_core.register_widget("btn", self._btn, add_to_layout=False)
   button (`LabelCollapse.COLLAPSE_LABEL = False`,
   `weave.widgets.label_collapse`).  `SyncToolButton` does the same.
   Only the painting and the size change: `text()` and the mirrored value
-  stay the label.  Other wide widgets in the pane (a long checkbox or
+  stay the label.  A labelled button with no icon has nothing to
+  collapse to; the linter flags it (WV605).  Other wide widgets in the pane (a long checkbox or
   status text) still set its minimum width, so keep those short.
 
 ### 13.2 Updating Action Widgets
@@ -815,6 +818,12 @@ outer = WeaveSplitter(Qt.Orientation.Vertical, restack=True,
 Every restacking splitter measures what its scroll area's viewport shows
 of it, and never turns its panes side by side where their minimum widths
 do not fit across it.
+
+`saveState()` / `restoreState()` keep the pane sizes, not a restack: a
+state saved while stacked restores into the preferred orientation, and
+the space the splitter has now decides again.  The linter flags a plain
+`QSplitter` (WV606) and a vertical restacking splitter without
+`bounded_only` (WV607).
 
 ---
 
@@ -1246,6 +1255,10 @@ class NumpyMathNodeV6(ThreadedNode):
 | 24 | Selecting in a mirrored view doesn't update the dependent view | Node wiring exists only between source widgets. Add `action_signal`/`action_invoker` so the mirror interaction re-focuses the source (§20.4). |
 | 25 | Node renders without an icon — not even the default | Icon stem has no `<stem>.svg` in the resolved icon dir, or a `Path(__file__).parent`-style resource path broke when the module moved a package level (lint WV105). |
 | 26 | Node re-evaluates in an endless loop after connecting | A refresh method called from `on_evaluate_finished` fires `_notify_value_changed()` unconditionally. Notify only on real value change; use a display-state signal for mirror sync. |
+| 27 | A node cannot be dragged narrower than a button's label | The button has no icon to collapse to. Pass `initial_icon=` or add the label to `SEMANTIC_CATEGORIES` (§13.1; lint WV605). |
+| 28 | Two port labels read the same on a squeezed node | Their names share the first `label_min_chars` characters. Make them differ early (§4.3; lint WV207). |
+| 29 | A node with a stacked splitter turns wide and short | A vertical `restack=True` splitter starts cramped in a node and turns side by side. Pass `bounded_only=True` (§14.1; lint WV607). |
+| 30 | A splitter's grip is grey and ignores the theme | It is a plain `QSplitter`. Use `WeaveSplitter` (§14.1; lint WV606). |
 
 ---
 

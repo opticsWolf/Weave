@@ -42,6 +42,7 @@ python -m weave_lint widget path/to/widget.py
 | **WVW5xx** | Decorative/structural | Separators, dividers, headers |
 | **WVW6xx** | Widget misc | StyleManager, artifacts, logging |
 | **WVW7xx** | Context menus & proxy | QMenu, popup positioning |
+| **WVW8xx** | Sizing & layout | Collapsing buttons, splitters (shared with WV605–WV607) |
 
 ---
 
@@ -197,6 +198,13 @@ python -m weave_lint widget path/to/widget.py
 - **Trigger:** Datatype is not a builtin and is never registered via `PortRegistry.register()` anywhere in the project
 - **Fix:** Register custom types in plugin init (§16.3)
 - **Why:** The port will not type-check; custom types must be known to the registry
+
+#### WV207 — Ports on one side look the same once a squeezed node elides them
+- **Severity:** Info (strict/relaxed), Off (loose)
+- **Trigger:** Two co-reachable ports on the same side whose names share their first `label_min_chars` (6) characters, e.g. `wavelength_min` / `wavelength_max` (both `wavele…`)
+- **Fix:** Make the names differ early (`min_wavelength` / `max_wavelength`)
+- **Why:** A squeezed node elides port labels to that prefix (§4.3); the two then read the same and only the tooltip tells them apart
+- **Note:** Only co-reachable declarations are compared, as for WV205; an input and an output may share a prefix
 
 ### WV3xx — Threading / Compute
 
@@ -427,6 +435,26 @@ python -m weave_lint widget path/to/widget.py
 - **Trigger:** Decorative widget (separator, divider, header, QFrame) declares `read_value`, `write_value`, `value_signal`, or `action_signal` in `__mirror__`
 - **Fix:** Declare `clone` only — remove all value/action keys
 - **Why:** Value/action keys make the framework treat scenery as stateful, causing false persistence and restoration
+
+#### WV605 / WVW801 — Labelled button with no icon never collapses
+- **Severity:** Info (strict/relaxed), Off (loose)
+- **Trigger:** `SyncButton` / `SyncToolButton` built with a literal label that its `SEMANTIC_CATEGORIES` do not know, no `initial_icon`, and no `set_icon_name()` on it later in the module
+- **Fix:** Pass `initial_icon=`, add the label to the button's `SEMANTIC_CATEGORIES` (a generic verb belongs there), or opt out with `collapsible=False`
+- **Why:** A button collapses to its icon when its row gets too narrow, so a node can be dragged narrower than its labels (§13.1). Without an icon it keeps its label's width, and so do its row and the node or pane around it
+- **Note:** The label maps are read from `weave/widgets/sync_button.py` and `weave/library/sync_tool_button/widgets/sync_tool_button.py`; outside a Weave checkout the rule is silent. `show_icon=False` / `show_label=False` count as a choice
+
+#### WV606 / WVW802 — Plain QSplitter instead of WeaveSplitter
+- **Severity:** Warning (strict), Info (relaxed), Off (loose)
+- **Trigger:** A `QSplitter(...)` constructed (subclassing `QSplitter` is not flagged)
+- **Fix:** Use `weave.widgets.weave_splitter.WeaveSplitter`
+- **Why:** A plain splitter's grip follows no theme (a stylesheet freezes it at Qt's grey) and it cannot restack when its panes get cramped (§14.1)
+- **Note:** A standalone tool that imports nothing from Weave (`weave/themes/swatches.py`) carries a `noqa`
+
+#### WV607 / WVW803 — Stacked WeaveSplitter restacks without bounded_only
+- **Severity:** Warning (strict/relaxed), Info (loose)
+- **Trigger:** `WeaveSplitter(Qt.Orientation.Vertical, restack=<truthy constant>)` without `bounded_only=True`
+- **Fix:** Pass `bounded_only=True`, unless the splitter only ever lives in a pane
+- **Why:** A node is born at its content's minimum, so every restacking splitter in it starts out cramped. A stacked one turns side by side and makes the node wide and short (§14.1)
 
 ### WV7xx — Dynamic Structure
 
@@ -697,6 +725,12 @@ python -m weave_lint widget path/to/widget.py
 - **Why:** On the canvas, right-click over this widget will show no menu at all (`build_for` returns None)
 - **Note:** Heuristic — the registration may legitimately live in another module
 
+### WVW8xx — Sizing & Layout
+
+WVW801–WVW803 are the widget-domain codes of WV605–WV607 above: one
+implementation (`weave_lint/layout.py`), so a finding follows whichever
+linter a file is run through.
+
 ---
 
 ## Policy Resolution Order (for Linter Authors)
@@ -807,6 +841,21 @@ A button-like widget that receives `policy=ACTION` explicitly at `register_widge
 ---
 
 ## Changelog
+
+### 2026-09-25 — Sizing & layout rules
+
+**Added:**
+- WV207 — ports on one side that a squeezed node elides alike (§4.3).
+- WV605 / WVW801 — a labelled button with no icon never collapses (§13.1).
+- WV606 / WVW802 — a plain `QSplitter` where `WeaveSplitter` belongs (§14.1).
+- WV607 / WVW803 — a stacked `WeaveSplitter` that restacks without
+  `bounded_only` (§14.1).
+
+The shipped tree is clean of all four: six library and silk buttons got
+icons (`Rescan` joined both label maps), `NumpyANOVANode`'s inputs are
+`A`–`D` like its siblings', and the swatch tool's splitter carries a `noqa`.
+
+---
 
 ### 2026-09-19 — WV204 knows project-registered types; baselines are audited
 

@@ -450,14 +450,33 @@ class NumpyANOVANode(ThreadedNode):
     node_tags:         ClassVar[Optional[List[str]]] = ["numpy", "scipy", "anova", "variance", "f-test"]
     node_icon:         ClassVar[str]                 = "a-b"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
+    # api 2: the inputs are "A".."D" (were "Group A".."Group D", which a
+    # squeezed node elided to four identical "Group…" labels).
+    node_version: ClassVar[int] = 2
+    node_state_api: ClassVar[int] = 2
+
+    @staticmethod
+    def migrate_state(state: Dict[str, Any], from_version: int) -> Dict[str, Any]:
+        """api 1 → 2: "Group A".."Group D" are renamed "A".."D".
+
+        The ports are rebuilt from the saved list, so it is renamed here.
+        Connections are saved by port name outside the node's state and
+        are not migrated: a wire into a "Group" port is dropped, and the
+        load report names it.
+        """
+        for port in state.get("inputs") or ():
+            name = port.get("name") if isinstance(port, dict) else None
+            if isinstance(name, str) and name.startswith("Group "):
+                port["name"] = name[len("Group "):]
+        return state
 
     def __init__(self, title: str = "One-Way ANOVA", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 
-        self.add_input("Group A", datatype="ndarray")
-        self.add_input("Group B", datatype="ndarray")
-        self.add_input("Group C", datatype="ndarray")
-        self.add_input("Group D", datatype="ndarray")
+        self.add_input("A", datatype="ndarray")
+        self.add_input("B", datatype="ndarray")
+        self.add_input("C", datatype="ndarray")
+        self.add_input("D", datatype="ndarray")
 
         self.add_output("statistic", datatype="ndarray")
         self.add_output("p_value", datatype="ndarray")
@@ -526,7 +545,7 @@ class NumpyANOVANode(ThreadedNode):
 
         try:
             arrays = []
-            for group in ["Group A", "Group B", "Group C", "Group D"]:
+            for group in ["A", "B", "C", "D"]:
                 arr = inputs.get(group)
                 if arr is not None:
                     arrays.append(np.asarray(arr))

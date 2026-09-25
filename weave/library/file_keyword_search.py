@@ -108,7 +108,8 @@ class FileKeywordSearchNode(ThreadedManualNode):
         )
 
         # Action Button
-        self._search_btn = SyncButton(initial_text="Search Files")
+        self._search_btn = SyncButton(initial_text="Search Files",
+                                      initial_icon="search")
         self._search_btn.clicked.connect(self.execute)
         form.addRow(self._search_btn)
         # No role/policy: the QPushButton contract supplies INTERNAL + ACTION.

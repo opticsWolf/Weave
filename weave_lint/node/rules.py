@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
 from . import state_signature
+from .. import layout
 from .model import (
     # constants
     NODE_BASES,
@@ -491,6 +492,36 @@ def _add_port_calls_with_paths(fn: ast.FunctionDef):
 
     visit(fn.body, ())
     return results
+
+
+@rule("WV207", "ports on one side look the same once a squeezed node elides them",
+      "§4.3", IN, IN, X)
+def wv207(fm, r):
+    # A squeezed node elides port labels to their first label_min_chars
+    # characters -- the name's.  Two names on one side that share those
+    # read the same ("wavele…", "wavele…"), and only the tooltip tells
+    # them apart.  Only co-reachable declarations count (as for WV205):
+    # ports in exclusive branches never stand side by side.
+    for c in nodes(fm):
+        for m in c.methods.values():
+            seen: dict[tuple[str, str], list[tuple[str, tuple, int]]] = {}
+            for call, kind, name, path in _add_port_calls_with_paths(m.node):
+                if not name:
+                    continue
+                key = (kind, layout.elided_prefix(name))
+                clash = next(
+                    (other for other, opath, _ in seen.get(key, ())
+                     if other != name and (path[:len(opath)] == opath
+                                           or opath[:len(path)] == path)),
+                    None)
+                if clash is not None:
+                    side = "input" if kind == "add_input" else "output"
+                    r.emit(call.lineno, call.col_offset,
+                           f"'{c.name}': {side} ports '{clash}' and '{name}' "
+                           f"both elide to '{key[1]}…' when the node is "
+                           f"squeezed — make them differ within their first "
+                           f"{layout.LABEL_MIN_CHARS} characters")
+                seen.setdefault(key, []).append((name, path, call.lineno))
 
 
 @rule("WV206", "datatype refers to a custom type never registered in the project",
@@ -1319,6 +1350,26 @@ def wv604(fm, r):
                    f"'{c.name}' looks decorative but its __mirror__ declares "
                    f"{', '.join(forbidden)} — decorative widgets declare only "
                    f"`clone`")
+
+
+@rule("WV605", "labelled button with no icon never collapses", "§13.1",
+      IN, IN, X)
+def wv605(fm, r):
+    for lineno, col, msg in layout.iconless_buttons(fm.tree):
+        r.emit(lineno, col, msg)
+
+
+@rule("WV606", "plain QSplitter instead of WeaveSplitter", "§14.1", W, IN, X)
+def wv606(fm, r):
+    for lineno, col, msg in layout.plain_splitters(fm.tree):
+        r.emit(lineno, col, msg)
+
+
+@rule("WV607", "stacked WeaveSplitter restacks without bounded_only", "§14.1",
+      W, W, IN)
+def wv607(fm, r):
+    for lineno, col, msg in layout.unbounded_upright_restack(fm.tree):
+        r.emit(lineno, col, msg)
 
 
 # ═══════════════════════════ WV7xx — dynamic structure ════════════════════

@@ -694,3 +694,119 @@ def test_wv508_needs_the_widget_in_the_project():
     # Single-file lint: the widget class is invisible, so no evidence.
     diags = _lint(NODE_DOMAIN, NODE_OWNING_WIDGET, "owner_node.py")
     assert not [d for d in diags if d.code == "WV508"]
+
+
+# ── sizing & layout (WV207, WV605-WV607; WVW801-WVW803) ────────────────
+
+def _codes(domain, source: str, code: str) -> list:
+    return [d for d in _lint(domain, source, "layout_case.py") if d.code == code]
+
+
+PORTS_NODE = '''\
+from weave.node.base import ActiveNode
+
+
+class PortsNode(ActiveNode):
+    def __init__(self, dynamic=False, **kwargs):
+        super().__init__("Ports", **kwargs)
+        self.add_input("wavelength_min", datatype="float")
+        self.add_input("wavelength_max", datatype="float")
+        self.add_output("wavelength_min", datatype="float")
+        self.add_input("min_angle", datatype="float")
+        self.add_input("max_angle", datatype="float")
+        if dynamic:
+            self.add_input("thickness_top", datatype="float")
+        else:
+            self.add_input("thickness_bottom", datatype="float")
+'''
+
+
+def test_wv207_flags_ports_that_elide_alike_on_one_side():
+    diags = _codes(NODE_DOMAIN, PORTS_NODE, "WV207")
+    assert len(diags) == 1, [d.message for d in diags]
+    assert "'wavelength_min' and 'wavelength_max'" in diags[0].message
+    assert "'wavele…'" in diags[0].message
+
+
+def test_wv207_ignores_the_other_side_distinct_names_and_exclusive_branches():
+    # wavelength_min as an output, min_/max_angle, and the two thickness_*
+    # ports in exclusive branches: none of these is a finding.
+    only = PORTS_NODE.replace('        self.add_input("wavelength_max", '
+                              'datatype="float")\n', "")
+    assert not _codes(NODE_DOMAIN, only, "WV207")
+
+
+BUTTONS = '''\
+from weave.widgets.sync_button import SyncButton
+from weave.library.sync_tool_button.widgets.sync_tool_button import SyncToolButton
+
+
+def build():
+    bare = SyncButton(initial_text="Frobnicate")
+    known = SyncButton(initial_text="Save")
+    iconed = SyncButton(initial_text="Frobnicate", initial_icon="bolt")
+    chosen = SyncButton(initial_text="Frobnicate", collapsible=False)
+    hidden = SyncButton(initial_text="Frobnicate", show_icon=False)
+    later = SyncButton(initial_text="Frobnicate")
+    later.set_icon_name("bolt")
+    tool = SyncToolButton(initial_text="Frobnicate")
+    return bare, known, iconed, chosen, hidden, later, tool
+'''
+
+
+def test_wv605_flags_labelled_buttons_with_no_icon():
+    diags = _codes(NODE_DOMAIN, BUTTONS, "WV605")
+    assert sorted(d.lineno for d in diags) == [6, 13], [
+        (d.lineno, d.message) for d in diags]
+    assert "SyncToolButton('Frobnicate')" in diags[1].message
+
+
+def test_wv605_reads_the_label_maps_from_the_widget_modules():
+    from weave_lint.layout import iconed_labels
+    assert {"Save", "Add", "Rescan"} <= iconed_labels("SyncButton")
+    assert {"Edit", "Duplicate", "Rescan"} <= iconed_labels("SyncToolButton")
+
+
+SPLITTERS = '''\
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QSplitter
+from weave.widgets.weave_splitter import WeaveSplitter
+
+
+class MySplitter(QSplitter):
+    pass
+
+
+def build():
+    plain = QSplitter(Qt.Orientation.Vertical)
+    upright = WeaveSplitter(Qt.Orientation.Vertical, restack=True)
+    bounded = WeaveSplitter(Qt.Orientation.Vertical, restack=True,
+                            bounded_only=True)
+    beside = WeaveSplitter(Qt.Orientation.Horizontal, restack=True)
+    still = WeaveSplitter(Qt.Vertical, restack=False)
+    return plain, upright, bounded, beside, still
+'''
+
+
+def test_wv606_flags_a_plain_qsplitter_not_a_subclass():
+    assert [d.lineno for d in _codes(NODE_DOMAIN, SPLITTERS, "WV606")] == [11]
+
+
+def test_wv607_flags_only_the_unbounded_upright_restack():
+    assert [d.lineno for d in _codes(NODE_DOMAIN, SPLITTERS, "WV607")] == [12]
+
+
+def test_the_widget_domain_carries_the_layout_rules():
+    assert [d.lineno for d in _codes(WIDGET_DOMAIN, BUTTONS, "WVW801")] == [6, 13]
+    assert [d.lineno for d in _codes(WIDGET_DOMAIN, SPLITTERS, "WVW802")] == [11]
+    assert [d.lineno for d in _codes(WIDGET_DOMAIN, SPLITTERS, "WVW803")] == [12]
+
+
+def test_the_real_tree_is_clean_of_the_layout_rules():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        NODE_DOMAIN, [os.path.join(root, "weave")], STRICT,
+        {"WV207", "WV605", "WV606", "WV607"}, set(),
+        exclude=[".claude"])
+    assert not diags, ", ".join(
+        f"{d.path}:{d.lineno} {d.code}" for d in diags)

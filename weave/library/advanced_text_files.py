@@ -295,7 +295,8 @@ class AdvancedTextSaverNode(ThreadedManualNode):
         self._spin_delay.setSingleStep(0.5)
         form.addRow("Delay:", self._spin_delay)
 
-        self._btn_save = SyncButton(initial_text="Save Now")
+        self._btn_save = SyncButton(initial_text="Save Now",
+                                    initial_icon="device-floppy")
         # Route directly to the native execute command
         self._btn_save.clicked.connect(self.execute)
         form.addRow(self._btn_save)

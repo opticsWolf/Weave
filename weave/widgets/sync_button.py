@@ -158,6 +158,7 @@ class SyncButton(LabelCollapse, QPushButton):
             "Disconnect": ("plug-off", RED),
             "Evaluate":   ("bolt", None),
             "Refresh":    ("refresh", None),
+            "Rescan":     ("refresh", None),
             "Fit":        ("arrows-maximize", None),
             "Snap":       ("magnet", None),
             "Group":      ("folder-plus", None),

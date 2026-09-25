@@ -226,8 +226,8 @@
     "NumpyANOVANode": {
       "suite": "weave.plugins.numpy.nodes.hypothesis",
       "file": "weave/plugins/numpy/nodes/hypothesis.py",
-      "state_api": 1,
-      "signature": "sha256:b232c7a1bb55dbf7252f7ee2ff56b859e4fac270c4e600e3d78a992dfbf73389"
+      "state_api": 2,
+      "signature": "sha256:b494aed7a352ce14804e68f15a2cedaf468712902905d04fbc8f8e172a2191f9"
     },
     "NumpyAdvancedStatisticsNode": {
       "suite": "weave.plugins.numpy.nodes.statistics",
@@ -426,6 +426,12 @@
       "file": "weave/library/paths.py",
       "state_api": 1,
       "signature": "sha256:273858393bcc48fc39508dea9713c058335e5a97c0362010609ceb2e52f39478"
+    },
+    "PolarsTableViewNode": {
+      "suite": "weave.plugins.polars.nodes.tableview",
+      "file": "weave/plugins/polars/nodes/tableview.py",
+      "state_api": 1,
+      "signature": "sha256:c4af0ca38306c5822e3a119b0ca5f8ced118d9c853e6c9fe90c89b00b4582ba1"
     },
     "PoolMonitorNode": {
       "suite": "weave.plugins.silk.nodes.pool_monitor",
@@ -641,6 +647,10 @@
     },
     "PermissionFileTreeWidget": {
       "file": "weave/library/file_tree.py",
+      "signature": "sha256:c31f5f67bc016aedc978c137e8856aa5cc1e08a5362e1ba20c6ff81647d74a8c"
+    },
+    "PolarsTableWidget": {
+      "file": "weave/plugins/polars/widgets/polars_table.py",
       "signature": "sha256:c31f5f67bc016aedc978c137e8856aa5cc1e08a5362e1ba20c6ff81647d74a8c"
     },
     "ReportPanel": {

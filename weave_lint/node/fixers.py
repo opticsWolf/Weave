@@ -310,4 +310,31 @@ RULE_DOCS: dict[str, str] = {
              "modules and 'nodes/' subpackages, so a node placed elsewhere "
              "never registers and silently disappears from the palette. Move "
              "the class into the suite's 'nodes/' package.",
+    "WV207": "A squeezed node elides each port label to the first "
+             "label_min_chars characters of its name (6 by default, §4.3). "
+             "Two ports on one side whose names share those characters then "
+             "read the same, and only the tooltip tells them apart. Make "
+             "them differ early ('min_wavelength' / 'max_wavelength', not "
+             "'wavelength_min' / 'wavelength_max'). Only co-reachable "
+             "declarations are compared.",
+    "WV605": "A labelled SyncButton / SyncToolButton collapses to its icon "
+             "when its row gets too narrow, so a node can be dragged "
+             "narrower than its labels (§13.1). A button with no icon has "
+             "nothing to collapse to: it keeps its label's width, and so do "
+             "its row and the node or pane around it. Pass initial_icon=, "
+             "add the label to the button's SEMANTIC_CATEGORIES, or opt out "
+             "with collapsible=False.",
+    "WV606": "A plain QSplitter's grip follows no theme (a stylesheet "
+             "freezes it at Qt's default grey) and it cannot restack when "
+             "its panes get cramped. WeaveSplitter "
+             "(weave.widgets.weave_splitter) paints its grip from the live "
+             "palette and restacks with restack=True (§14.1). Standalone "
+             "tools that deliberately import nothing from Weave can noqa it.",
+    "WV607": "A node is born at its content's minimum, so every restacking "
+             "splitter in it starts out cramped. A side-by-side one stacks "
+             "and the node grows taller, which is the point; a stacked "
+             "(vertical) one turns side by side and makes the node wide and "
+             "short. bounded_only=True restacks only where the space is set "
+             "from outside, inside a scroll area's viewport such as a dock "
+             "pane (§14.1).",
 }

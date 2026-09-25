@@ -663,7 +663,7 @@ class MainWindow(QMainWindow):
         right_layout.addLayout(info_row)
 
         # Splitter for grid / json
-        splitter = QSplitter(Qt.Vertical)
+        splitter = QSplitter(Qt.Vertical)  # noqa: WV606 -- a standalone tool; imports no Weave widgets
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)

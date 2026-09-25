@@ -138,4 +138,24 @@ RULE_DOCS: dict[str, str] = {
     "WVW603": "A bare print() in widget code writes to stdout in production. "
               "Use the framework logger (get_logger) instead — it is "
               "level-controlled and routed.",
+    "WVW801": "A labelled SyncButton / SyncToolButton collapses to its icon "
+              "when its row gets too narrow, so a node can be dragged "
+              "narrower than its labels (§13.1). A button with no icon has "
+              "nothing to collapse to: it keeps its label's width, and so do "
+              "its row and the node or pane around it. Pass initial_icon=, "
+              "add the label to the button's SEMANTIC_CATEGORIES, or opt out "
+              "with collapsible=False.",
+    "WVW802": "A plain QSplitter's grip follows no theme (a stylesheet "
+              "freezes it at Qt's default grey) and it cannot restack when "
+              "its panes get cramped. WeaveSplitter "
+              "(weave.widgets.weave_splitter) paints its grip from the live "
+              "palette and restacks with restack=True (§14.1). Standalone "
+              "tools that deliberately import nothing from Weave can noqa it.",
+    "WVW803": "A node is born at its content's minimum, so every restacking "
+              "splitter in it starts out cramped. A side-by-side one stacks "
+              "and the node grows taller, which is the point; a stacked "
+              "(vertical) one turns side by side and makes the node wide and "
+              "short. bounded_only=True restacks only where the space is set "
+              "from outside, inside a scroll area's viewport such as a dock "
+              "pane (§14.1).",
 }

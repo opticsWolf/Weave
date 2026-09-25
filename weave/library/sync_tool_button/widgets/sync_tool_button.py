@@ -117,6 +117,7 @@ class SyncToolButton(LabelCollapse, QToolButton):
             "Fit":           ("arrows-maximize", None),
             "Fullscreen":    ("maximize", None),
             "Refresh":       ("refresh", None),
+            "Rescan":        ("refresh", None),
             "Reload":        ("reload", None),
             "Settings":      ("settings", None),
             "Preferences":   ("adjustments", None),

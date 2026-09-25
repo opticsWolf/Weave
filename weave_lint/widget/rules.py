@@ -18,6 +18,7 @@ import ast
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
+from .. import layout
 from .model import (
     # constants
     ACTION_Q_BASES,
@@ -919,3 +920,28 @@ def wvw703(fm, r):
                    f"never passed to widget_menus.register() in this module "
                    f"— on the canvas, right-click over this widget will "
                    f"show no menu at all (build_for returns None)")
+
+
+# ═══════════════════ WVW8xx — sizing & layout ═════════════════════════════
+#
+# Shared with the node domain (WV605-WV607): see weave_lint.layout.
+
+
+@rule("WVW801", "labelled button with no icon never collapses", "§13.1",
+      IN, IN, X)
+def wvw801(fm, r):
+    for lineno, col, msg in layout.iconless_buttons(fm.tree):
+        r.emit(lineno, col, msg)
+
+
+@rule("WVW802", "plain QSplitter instead of WeaveSplitter", "§14.1", W, IN, X)
+def wvw802(fm, r):
+    for lineno, col, msg in layout.plain_splitters(fm.tree):
+        r.emit(lineno, col, msg)
+
+
+@rule("WVW803", "stacked WeaveSplitter restacks without bounded_only", "§14.1",
+      W, W, IN)
+def wvw803(fm, r):
+    for lineno, col, msg in layout.unbounded_upright_restack(fm.tree):
+        r.emit(lineno, col, msg)
