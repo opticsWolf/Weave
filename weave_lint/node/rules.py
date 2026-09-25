@@ -886,6 +886,76 @@ def wv507(fm, r):
                        f"callbacks can fire into a half-destroyed node")
 
 
+def _init_self_widget_attrs(c: ClassInfo) -> dict[str, tuple[str, int]]:
+    """`self.X = Ctor(...)` in __init__ -> {X: (Ctor, lineno)}."""
+    out: dict[str, tuple[str, int]] = {}
+    init = c.method("__init__")
+    if not init:
+        return out
+    for stmt in ast.walk(init.node):
+        if not (isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call)):
+            continue
+        ctor = last_segment(dotted_name(stmt.value.func))
+        if not ctor:
+            continue
+        for tgt in stmt.targets:
+            if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name)                     and tgt.value.id == "self":
+                out.setdefault(tgt.attr, (ctor, stmt.lineno))
+    return out
+
+
+def _class_defines_cleanup(name: str, project) -> bool:
+    """True if project class *name* (or a project-local base) defines cleanup()."""
+    seen: set[str] = set()
+    todo = [name]
+    while todo:
+        cur = todo.pop()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        ci = project.class_infos.get(cur)
+        if ci is None:
+            continue
+        if "cleanup" in ci.methods:
+            return True
+        todo.extend(last_segment(b) or b for b in ci.bases)
+    return False
+
+
+@rule("WV508", "node owns a widget with a cleanup() hook but never calls it",
+      "§11.2", W, W, IN, heuristic=True)
+def wv508(fm, r):
+    project = fm.project
+    if project is None:
+        return
+    for c in nodes(fm):
+        owned = _init_self_widget_attrs(c)
+        if not owned:
+            continue
+        called: set[str] = set()
+        for ci in [c, *c.bases_resolved]:
+            m = ci.methods.get("cleanup")
+            if not m:
+                continue
+            for cl in m.calls:
+                parts = cl.func.split(".")
+                if len(parts) == 3 and parts[0] == "self"                         and parts[2] == "cleanup":
+                    called.add(parts[1])
+        for attr, (ctor, lineno) in sorted(owned.items()):
+            if attr in called or attr == c.widget_core_attr:
+                continue
+            if project.class_kinds.get(ctor) != "widget":
+                continue
+            if not _class_defines_cleanup(ctor, project):
+                continue
+            r.emit(lineno, 0,
+                   f"'{c.name}': self.{attr} is a {ctor}, which defines "
+                   f"cleanup(), but the node's cleanup() never calls "
+                   f"self.{attr}.cleanup() — WidgetCore does not forward "
+                   f"teardown to widgets, so its deferred work (timers, "
+                   f"subscriptions) can fire on the orphaned node")
+
+
 @rule("WV505", "restore_state() must restore values under suppress_signals()",
       "§11.1 / §18.12", E, E, W, heuristic=True)
 def wv505(fm, r):

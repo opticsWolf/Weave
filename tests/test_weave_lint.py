@@ -566,3 +566,131 @@ def test_check_baseline_exits_non_zero_on_a_stale_entry():
             env=dict(os.environ, PYTHONPATH=root), cwd=root)
         assert run.returncode == 1, run.stdout + run.stderr
         assert "obsolete baseline entries" in run.stdout
+
+
+# ── WVW604 / WV508: deferred widget work vs. node teardown ────────────
+#
+# A node torn down in the turn it was built still has its widgets'
+# deferred work queued; WidgetCore never forwards cleanup to widgets.
+# WVW604 makes the widget own a cancelling cleanup(); WV508 makes the
+# node call it.
+
+WIDGET_DEFERRED = '''\
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QWidget
+
+
+class DeferredWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        QTimer.singleShot(0, self, self._bootstrap)
+
+    def _bootstrap(self):
+        pass
+'''
+
+WIDGET_DEFERRED_WITH_CLEANUP = WIDGET_DEFERRED + '''
+    def cleanup(self):
+        self._closed = True
+'''
+
+WIDGET_PLAIN_SINGLESHOT = WIDGET_DEFERRED.replace(
+    "QTimer.singleShot(0, self, self._bootstrap)",
+    "QTimer.singleShot(0, self._bootstrap)")
+
+WIDGET_OWNED_TIMER = '''\
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QWidget
+
+
+class DebouncedWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._debounce = QTimer(self)
+        self._debounce.timeout.connect(self._fire)
+
+    def _fire(self):
+        pass
+
+    def cleanup(self):
+        pass
+'''
+
+WIDGET_OWNED_TIMER_STOPPED = WIDGET_OWNED_TIMER.replace(
+    "    def cleanup(self):\n        pass",
+    "    def cleanup(self):\n        self._debounce.stop()")
+
+
+def _wvw604(source: str) -> list:
+    return [d for d in _lint(WIDGET_DOMAIN, source, "w.py")
+            if d.code == "WVW604"]
+
+
+def test_wvw604_flags_context_singleshot_without_cleanup():
+    assert _wvw604(WIDGET_DEFERRED)
+
+
+def test_wvw604_accepts_context_singleshot_with_cleanup():
+    assert not _wvw604(WIDGET_DEFERRED_WITH_CLEANUP)
+
+
+def test_wvw604_ignores_plain_singleshot():
+    # The plain form is the label-pinning idiom: small, self-guarding.
+    assert not _wvw604(WIDGET_PLAIN_SINGLESHOT)
+
+
+def test_wvw604_flags_owned_timer_cleanup_never_stops():
+    diags = _wvw604(WIDGET_OWNED_TIMER)
+    assert diags and "_debounce" in diags[0].message
+
+
+def test_wvw604_accepts_owned_timer_stopped_in_cleanup():
+    assert not _wvw604(WIDGET_OWNED_TIMER_STOPPED)
+
+
+NODE_OWNING_WIDGET = '''\
+from weave.node.base import ActiveNode
+from deferred_widget import DeferredWidget
+
+
+class OwnerNode(ActiveNode):
+    def __init__(self, **kwargs):
+        super().__init__("Owner", **kwargs)
+        self._panel = DeferredWidget()
+
+    def cleanup(self):
+        super().cleanup()
+'''
+
+NODE_CALLING_WIDGET_CLEANUP = NODE_OWNING_WIDGET.replace(
+    "    def cleanup(self):\n        super().cleanup()",
+    "    def cleanup(self):\n        self._panel.cleanup()\n"
+    "        super().cleanup()")
+
+
+def _wv508(widget_src: str, node_src: str) -> list:
+    return [d for d in _lint_dir(NODE_DOMAIN, {
+        "deferred_widget.py": widget_src,
+        "owner_node.py": node_src,
+    }) if d.code == "WV508"]
+
+
+def test_wv508_flags_node_that_skips_widget_cleanup():
+    diags = _wv508(WIDGET_DEFERRED_WITH_CLEANUP, NODE_OWNING_WIDGET)
+    assert diags and "self._panel.cleanup()" in diags[0].message
+
+
+def test_wv508_accepts_node_that_calls_widget_cleanup():
+    assert not _wv508(WIDGET_DEFERRED_WITH_CLEANUP,
+                      NODE_CALLING_WIDGET_CLEANUP)
+
+
+def test_wv508_ignores_widget_without_cleanup():
+    # Nothing to call — WVW604 speaks for the widget instead.
+    assert not _wv508(WIDGET_DEFERRED, NODE_OWNING_WIDGET)
+
+
+def test_wv508_needs_the_widget_in_the_project():
+    # Single-file lint: the widget class is invisible, so no evidence.
+    diags = _lint(NODE_DOMAIN, NODE_OWNING_WIDGET, "owner_node.py")
+    assert not [d for d in diags if d.code == "WV508"]

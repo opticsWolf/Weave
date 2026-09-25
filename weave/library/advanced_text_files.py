@@ -229,6 +229,7 @@ class AdvancedTextLoaderNode(ThreadedNode):
     def cleanup(self) -> None:
         """Release resources safely."""
         self.cancel_compute()
+        self._btn_reload.cleanup()
         super().cleanup()
 
 
@@ -516,4 +517,5 @@ class AdvancedTextSaverNode(ThreadedManualNode):
         """Release resources safely."""
         self._auto_save_timer.stop()
         self.cancel_compute()
+        self._btn_save.cleanup()
         super().cleanup()

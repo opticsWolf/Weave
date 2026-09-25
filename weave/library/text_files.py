@@ -400,4 +400,5 @@ class TextFileSaveNode(ThreadedManualNode):
     def cleanup(self) -> None:
         """Release resources safely."""
         self.cancel_compute()
+        self._btn_save.cleanup()
         super().cleanup()

@@ -761,6 +761,58 @@ def wvw603(fm, r):
 # ═══════════ WVW3xx (cont.) — mirror display-state coverage ═════════════════
 
 
+def _is_self(expr: Optional[ast.AST]) -> bool:
+    return isinstance(expr, ast.Name) and expr.id == "self"
+
+
+@rule("WVW604", "widget arms deferred self-work but has no cleanup() that "
+                "cancels it", "§11.2", W, IN, X, heuristic=True)
+def wvw604(fm, r):
+    for c in widgets(fm):
+        # QTimer.singleShot(ms, self, callback): the context-object form,
+        # used when the callback does real work on this widget.
+        single_shots: list[int] = []
+        for m in c.methods.values():
+            for cl in m.calls:
+                if cl.tail == "singleShot" and len(cl.node.args) >= 3                         and _is_self(cl.node.args[1]):
+                    single_shots.append(cl.lineno)
+        # self.X = QTimer(self): an owned timer that can still fire.
+        timers: dict[str, int] = {}
+        init = c.method("__init__")
+        if init:
+            for n in ast.walk(init.node):
+                if not (isinstance(n, ast.Assign)
+                        and isinstance(n.value, ast.Call)
+                        and last_segment(dotted_name(n.value.func)) == "QTimer"
+                        and n.value.args and _is_self(n.value.args[0])):
+                    continue
+                for tgt in n.targets:
+                    attr = _self_attr(tgt)
+                    if attr:
+                        timers.setdefault(attr, n.lineno)
+        if not single_shots and not timers:
+            continue
+        cleanup = c.effective_method("cleanup")
+        if cleanup is None:
+            first = min(single_shots + list(timers.values()))
+            r.emit(first, 0,
+                   f"'{c.name}' arms deferred work on itself (singleShot "
+                   f"with self as context / an owned QTimer) but defines no "
+                   f"cleanup() — a node torn down before it fires runs it "
+                   f"on an orphaned widget tree; add cleanup() that cancels "
+                   f"it and call it from the node's cleanup() (WV508)")
+            continue
+        stopped = {cl.func.split(".")[1] for cl in cleanup.calls
+                   if cl.tail == "stop" and cl.func.count(".") == 2
+                   and cl.func.startswith("self.")}
+        for attr, ln in sorted(timers.items()):
+            if attr not in stopped:
+                r.emit(ln, 0,
+                       f"'{c.name}': timer self.{attr} is never stopped in "
+                       f"cleanup() — it can still fire after the owning "
+                       f"node is torn down")
+
+
 @rule("WVW309", "public display-state setters not covered by "
                 "display_properties", "§15 / §20", IN, IN, X, heuristic=True)
 def wvw309(fm, r):

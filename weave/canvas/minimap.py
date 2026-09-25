@@ -885,7 +885,13 @@ class CanvasMinimap(QGraphicsView):
             self._overlay = None
 
     def cleanup(self):
-        """Cleanup method to unregister from StyleManager."""
+        """Stop pending timers and unregister from StyleManager."""
+        try:
+            self._timer_show.stop()
+            self._timer_hide.stop()
+            self._repaint_timer.stop()
+        except RuntimeError:
+            pass  # already deleted: nothing left to fire
         self._style_manager.unregister(self, StyleCategory.MINIMAP)
 
 

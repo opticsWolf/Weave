@@ -314,6 +314,13 @@ python -m weave_lint widget path/to/widget.py
 - **Fix:** Mirror every `connect()` with a `disconnect()` in `cleanup()`
 - **Why:** A custom signal connected but never disconnected leaves a cross-thread callback that can fire into a half-destroyed node
 
+#### WV508 — Node owns a widget with a cleanup() hook but never calls it
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** `self.X = SomeWidget(...)` in `__init__`, where `SomeWidget` is a project widget class that defines `cleanup()` (itself or through a project-local base), and no `cleanup()` in the node's chain calls `self.X.cleanup()`
+- **Fix:** Call `self.X.cleanup()` in the node's `cleanup()`, before `super().cleanup()`
+- **Why:** WidgetCore does not forward teardown to registered widgets. A node removed in the same event-loop turn it was built in leaves the widget's deferred work (single-shot bootstraps, debounce timers, StyleManager subscriptions) queued. When that work fires, the node is unreachable garbage, and a collection during the callback can delete the widget tree under the running slot. This is the RII import widget crash from 2026-09 (Veil)
+- **Note:** Needs the widget class in the same lint run; widgets from other packages are invisible and never flagged. Pairs with WVW604
+
 #### WV520 — Node version metadata is coherent
 - **Severity:** Error (strict), Warning (relaxed), Info (loose)
 - **Trigger:** `node_version` / `node_state_api` declared as a non-int or `< 1`;
@@ -661,6 +668,13 @@ python -m weave_lint widget path/to/widget.py
 - **Trigger:** `print()` call in widget code
 - **Fix:** Use the framework logger (`get_logger`) instead
 - **Why:** `print()` writes to stdout in production and is not level-controlled
+
+#### WVW604 — Widget arms deferred self-work but has no cleanup() that cancels it
+- **Severity:** Warning (strict), Info (relaxed), Off (loose) — **heuristic**
+- **Trigger:** The widget calls `QTimer.singleShot(ms, self, callback)` (the context-object form) with no `cleanup()`, or owns `self.X = QTimer(self)` without `cleanup()` calling `self.X.stop()`
+- **Fix:** Add `cleanup()` that stops the owned timers and sets a closed flag the single-shot callback checks. The owning node must call it (WV508)
+- **Why:** The context object only cancels the callback once the widget is *deleted*; a node torn down before the callback fires leaves it to run on an orphaned widget tree (see WV508)
+- **Note:** The plain `QTimer.singleShot(ms, callback)` form is not flagged. It is the small, self-guarding label-sizing idiom
 
 ### WVW7xx — Context Menus & Proxy Embedding
 

@@ -265,4 +265,6 @@ class CountdownTimerNode(ThreadedManualNode):
                 self.node_streamed.disconnect(self._widget_core.apply_stream)
             except (RuntimeError, TypeError):
                 pass
+        self._btn_start_pause.cleanup()
+        self._btn_stop.cleanup()
         super().cleanup()  # MUST be last

@@ -327,4 +327,5 @@ class FileKeywordSearchNode(ThreadedManualNode):
             self.search_progress.disconnect(self._on_progress_update)
         except RuntimeError:
             pass
+        self._search_btn.cleanup()
         super().cleanup()
