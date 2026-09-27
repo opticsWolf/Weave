@@ -257,12 +257,29 @@ def split_baseline_key(entry: str) -> Optional[tuple[str, str, str]]:
     return (parts[0], parts[1], parts[2]) if len(parts) == 3 else None
 
 
+def _dump_baseline(path: str, data: dict) -> None:
+    """Write a baseline the way it is kept in the repo, so a rewrite
+    diffs only the entries it changed: UTF-8 text as is (an "—" stays
+    "—", not \\u2014; the \\u0000 key separators stay escaped, json
+    always escapes control characters), a closing newline, and the
+    file's own line endings (a CRLF checkout stays CRLF)."""
+    target = Path(path)
+    newline = "\n"
+    try:
+        if b"\r\n" in target.read_bytes():
+            newline = "\r\n"
+    except OSError:
+        pass                               # a new file: plain LF
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    target.write_bytes(text.replace("\n", newline).encode("utf-8"))
+
+
 def write_baseline(diags: list[Diagnostic], path: str) -> None:
     payload = {
         "version": 1,
         "entries": sorted({_baseline_key(d) for d in diags}),
     }
-    Path(path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    _dump_baseline(path, payload)
 
 
 def load_baseline(path: str) -> Optional[set[str]]:
@@ -323,5 +340,5 @@ def prune_baseline(path: str, stale: set[str]) -> int:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     before = list(data.get("entries", []))
     data["entries"] = [e for e in before if e not in stale]
-    Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+    _dump_baseline(path, data)
     return len(before) - len(data["entries"])

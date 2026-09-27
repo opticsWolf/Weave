@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from weave_lint.common import MODE_BY_NAME, Severity  # noqa: E402
@@ -534,6 +536,33 @@ def test_prune_baseline_drops_exactly_the_stale_entries():
         assert prune_baseline(path, {dead}) == 1
         with open(path, encoding="utf-8") as fh:
             assert json.load(fh)["entries"] == [live]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_prune_rewrites_only_the_dropped_lines(newline):
+    """A prune used to escape every non-ASCII character (— became
+    \\u2014), drop the closing newline and ignore the file's line
+    endings: a two-entry prune diffed the whole baseline."""
+    sep = chr(0)
+    keep = ["weave/a.py" + sep + "WV303" + sep + "slow — add cancellation",
+            "weave/b.py" + sep + "WV101" + sep + "ok"]
+    dead = "weave/a.py" + sep + "WV103" + sep + "drop me"
+    data = {"version": 1, "entries": [keep[0], dead, keep[1]]}
+    as_repo = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "baseline.json")
+        with open(path, "wb") as fh:
+            fh.write(as_repo.replace("\n", newline).encode("utf-8"))
+        before = open(path, "rb").read().split(newline.encode())
+        assert prune_baseline(path, {dead}) == 1
+        after = open(path, "rb").read().split(newline.encode())
+    dropped = [line for line in before if line not in after]
+    assert len(dropped) == 1 and b"drop me" in dropped[0]
+    assert [line for line in before if line in after] == after
+    assert "—".encode() in after[3]                # the first entry
+    assert b"\\u0000" in after[3]                  # separators stay escaped
+    if newline == "\n":
+        assert b"\r" not in b"".join(after)
 
 
 def test_check_baseline_without_a_baseline_is_a_usage_error():
