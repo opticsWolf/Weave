@@ -566,10 +566,18 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
                 if _pixmap is not None:
                     _ix = float(cfg.get('header_left_padding',
                                         cfg.get('header_h_padding', 10)))
-                    _iy = (self._height - _pixmap.height()) / 2.0
+                    # Logical height: the pixmap is oversampled (DPR 2).
+                    _iy = (self._height
+                           - _pixmap.deviceIndependentSize().height()) / 2.0
+                    painter.save()
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(Qt.BrushStyle.NoBrush)
+                    # Filtered, so a zoomed-out canvas shrinks the icon
+                    # smoothly instead of dropping pixels.
+                    painter.setRenderHint(
+                        QPainter.RenderHint.SmoothPixmapTransform, True)
                     painter.drawPixmap(QPointF(_ix, _iy), _pixmap)
+                    painter.restore()
 
         # Note: MinimizeButton and StateSlider are QGraphicsObject children and paint themselves
 

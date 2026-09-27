@@ -209,7 +209,7 @@ class PanelHeader(QWidget):
             return
 
         self._icon_label.setPixmap(pixmap)
-        self._icon_label.setFixedSize(pixmap.width(), pixmap.height())
+        self._icon_label.setFixedSize(pixmap.deviceIndependentSize().toSize())
         self._icon_label.show()
 
     def clear_node_icon(self) -> None:

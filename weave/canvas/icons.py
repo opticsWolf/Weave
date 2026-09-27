@@ -206,7 +206,7 @@ class MinimapIconProvider:
         """Return a tinted, stroke-weighted ``QPixmap`` for *btn_type*.
 
         The pixmap is square with side length ``config['icon_size']``
-        (logical pixels, DPR = 1).  Results are cached so repeated
+        (logical pixels, rasterised at DPR 2).  Results are cached so repeated
         calls are O(1).
 
         Parameters
@@ -258,9 +258,11 @@ class MinimapIconProvider:
         if pixmap is None:
             return
 
-        # Centre the pixmap inside the button rect
-        x = rect.x() + (rect.width()  - pixmap.width())  / 2.0
-        y = rect.y() + (rect.height() - pixmap.height()) / 2.0
+        # Centre the pixmap inside the button rect (logical size: the
+        # pixmap is oversampled)
+        size = pixmap.deviceIndependentSize()
+        x = rect.x() + (rect.width()  - size.width())  / 2.0
+        y = rect.y() + (rect.height() - size.height()) / 2.0
         painter.drawPixmap(QPointF(x, y), pixmap)
 
     def draw_minimized(
@@ -297,9 +299,10 @@ class MinimapIconProvider:
         if pixmap is None:
             return
 
-        # Centre the pixmap inside the viewport rect
-        cx = vp_rect.x() + (vp_rect.width()  - pixmap.width())  / 2.0
-        cy = vp_rect.y() + (vp_rect.height() - pixmap.height()) / 2.0
+        # Centre the pixmap inside the viewport rect (logical size)
+        logical = pixmap.deviceIndependentSize()
+        cx = vp_rect.x() + (vp_rect.width()  - logical.width())  / 2.0
+        cy = vp_rect.y() + (vp_rect.height() - logical.height()) / 2.0
         painter.drawPixmap(QPointF(cx, cy), pixmap)
 
     # ------------------------------------------------------------------

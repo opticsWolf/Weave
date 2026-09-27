@@ -56,8 +56,8 @@ Sizing architecture
 Menu methods (``for_menu``, ``for_menu_class``, ``for_menu_subclass``)
 dynamically query ``menu_icon_size()`` and pass the exact target to
 ``SvgIconLoader._render_svg()``, so the SVG is rasterized at the
-correct OS menu metric in a single pass — no bitmap resampling
-(``scale_pixmap_to_menu``) is needed after rendering.
+correct OS menu metric in a single pass (oversampled 2x per axis, DPR 2)
+— no bitmap resampling is needed after rendering.
 
 Architecture
 ------------
@@ -197,7 +197,7 @@ class NodeIconProvider:
     Menu methods dynamically query ``menu_icon_size()`` and pass the
     exact pixel count to ``SvgIconLoader._render_svg()``, so the SVG
     is rasterized at the correct resolution in a single pass — no
-    post-render ``scale_pixmap_to_menu()`` bitmap resampling is needed.
+    post-render bitmap resampling is needed.
 
     Parameters
     ----------

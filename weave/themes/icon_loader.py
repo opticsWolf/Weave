@@ -37,12 +37,13 @@ process.
 
 DPI awareness
 -------------
-Pass ``size`` as a logical pixel value.  ``_render_svg`` creates
-a pixmap of exactly *size* × *size* physical pixels with
-``devicePixelRatio`` = 1.  HiDPI is handled at the ``QIcon``
-level by the consuming provider (e.g. ``MenuIconProvider``
-queries ``menu_icon_size()`` and passes the exact target to the
-loader so no bitmap resampling is needed).
+Pass ``size`` as a logical pixel value.  ``_render_svg`` rasterises
+at ``ICON_OVERSAMPLE`` (2) times that per axis and tags the pixmap
+with the same ``devicePixelRatio``, so it still paints *size* ×
+*size* logical pixels but stays sharp on a scaled screen and on a
+zoomed canvas.  Measure such a pixmap with
+``deviceIndependentSize()``, never ``width()``/``height()`` (those
+are physical pixels).
 
 Color replacement strategy
 --------------------------
@@ -71,7 +72,7 @@ import re
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QStyle
@@ -79,6 +80,10 @@ from PySide6.QtWidgets import QApplication, QStyle
 from weave.logger import get_logger
 
 log = get_logger("IconLoader")
+
+#: Icons rasterise at this many times their logical size per axis
+#: (4x the pixels): sharp on a 125-150 % screen and on a zoomed canvas.
+ICON_OVERSAMPLE: int = 2
 
 
 # ============================================================================
@@ -195,35 +200,36 @@ class SvgIconLoader:
     @staticmethod
     def _render_svg(svg_data: bytes, size: int) -> QPixmap:
         """
-        Render *svg_data* into a square ``QPixmap`` of exactly *size* × *size*
-        physical pixels with ``devicePixelRatio`` = 1.
+        Render *svg_data* into a square ``QPixmap`` of *size* × *size*
+        logical pixels, rasterised at ``ICON_OVERSAMPLE`` times that per
+        axis (``devicePixelRatio`` = ``ICON_OVERSAMPLE``).
 
-        HiDPI is handled at the ``QIcon`` level by the consuming provider.
-        Each provider queries ``menu_icon_size()`` (or its own target size)
-        and passes the exact pixel count here, so no bitmap resampling is
-        ever needed after this call.
+        At 1x an icon blurred on any scaled screen (125 %) and on a
+        zoomed canvas; 2x per axis measured sharp from 75 % to the
+        canvas's maximum wheel zoom (266 %) on a 125 % screen, where
+        4x per axis only added a slight gain at 266 %.
 
         Parameters
         ----------
         svg_data : bytes
             UTF-8-encoded SVG XML.
         size : int
-            Physical pixel size (width = height).
+            Logical pixel size (width = height).
         """
-        renderer = QSvgRenderer(QByteArray(svg_data))
-        if not renderer.isValid():
-            log.warning("SvgIconLoader: renderer could not parse SVG data.")
-            fallback = QPixmap(QSize(size, size))
-            fallback.fill(Qt.GlobalColor.transparent)
-            return fallback
-
-        pixmap = QPixmap(QSize(size, size))
+        px = max(1, int(size)) * ICON_OVERSAMPLE
+        pixmap = QPixmap(QSize(px, px))
         pixmap.fill(Qt.GlobalColor.transparent)
 
-        painter = QPainter(pixmap)
-        renderer.render(painter)
-        painter.end()
+        renderer = QSvgRenderer(QByteArray(svg_data))
+        if renderer.isValid():
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            renderer.render(painter, QRectF(0, 0, px, px))
+            painter.end()
+        else:
+            log.warning("SvgIconLoader: renderer could not parse SVG data.")
 
+        pixmap.setDevicePixelRatio(ICON_OVERSAMPLE)
         return pixmap
 
     # ------------------------------------------------------------------
@@ -278,12 +284,6 @@ class SvgIconLoader:
 
         tinted  = self._tint_svg(self._svg_cache[key], color)
         pixmap  = self._render_svg(tinted.encode("utf-8"), size)
-
-        # NOTE: No scale_pixmap_to_menu() here.  The generic loader must
-        # respect the requested resolution (e.g. size=64 for node headers).
-        # Menu-specific scaling is the responsibility of each provider
-        # layer (MenuIconProvider, NodeIconProvider) which pass the exact
-        # menu_icon_size() as the *size* argument.
 
         # addPixmap() lets Qt inspect devicePixelRatio directly, so a
         # 32×32 pixmap with DPR=2 is correctly understood as a 16×16
@@ -354,44 +354,6 @@ def menu_icon_size() -> int:
         return 16
     return app.style().pixelMetric(
         QStyle.PixelMetric.PM_SmallIconSize, None, None
-    )
-
-def scale_pixmap_to_menu(pixmap: QPixmap) -> QPixmap:
-    """
-    Scale *pixmap* to exactly ``menu_icon_size()`` physical pixels.
-
-    ``_render_svg`` now produces pixmaps with DPR=1, so the physical
-    target is simply ``menu_icon_size()`` with no DPR multiplication.
-    ``QPixmap.scaled`` preserves the source DPR on the result, so no
-    manual ``setDevicePixelRatio`` is needed afterwards.
-
-    .. note::
-
-       This helper is retained for backwards compatibility but is no
-       longer called by ``SvgIconLoader.get()``.  Providers that need
-       menu-sized icons should pass ``menu_icon_size()`` as the *size*
-       argument to the loader directly, which avoids bitmap resampling
-       entirely.
-
-    Parameters
-    ----------
-    pixmap : QPixmap
-        Source pixmap from ``SvgIconLoader._render_svg``.
-
-    Returns
-    -------
-    QPixmap
-        Pixmap whose physical dimensions equal ``menu_icon_size()``.
-    """
-    target = menu_icon_size()
-
-    if pixmap.width() == target:
-        return pixmap
-
-    return pixmap.scaled(
-        QSize(target, target),
-        Qt.AspectRatioMode.KeepAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
     )
 
 
