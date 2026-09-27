@@ -85,8 +85,52 @@ MIRROR_ACTION_KEYS = {"action_signal"}
 MIRROR_ALL_KEYS = {
     "clone", "read_value", "write_value", "value_signal", "action_signal",
     "display_properties", "default_role", "default_datatype",
-    "suppress_on_write", "shared_model",
+    "suppress_on_write", "shared_model", "sync_selection", "view_state_sync",
+    "action_invoker", "default_policy",
 }
+
+# Qt meta properties every QWidget carries (QObject's objectName included).
+# The mirror resolver falls back to these when a display property has no
+# accessor pair, so a widget whose Qt surface is exactly QWidget (every
+# CompositeValueWidget) can have its display_properties checked in full.
+QWIDGET_PROPERTIES = frozenset({
+    "acceptDrops", "accessibleDescription", "accessibleIdentifier",
+    "accessibleName", "autoFillBackground", "baseSize", "childrenRect",
+    "childrenRegion", "contextMenuPolicy", "cursor", "enabled", "focus",
+    "focusPolicy", "font", "frameGeometry", "frameSize", "fullScreen",
+    "geometry", "height", "inputMethodHints", "isActiveWindow",
+    "layoutDirection", "locale", "maximized", "maximumHeight", "maximumSize",
+    "maximumWidth", "minimized", "minimumHeight", "minimumSize",
+    "minimumSizeHint", "minimumWidth", "modal", "mouseTracking",
+    "normalGeometry", "objectName", "palette", "pos", "rect", "size",
+    "sizeHint", "sizeIncrement", "sizePolicy", "statusTip", "styleSheet",
+    "tabletTracking", "toolTip", "toolTipDuration", "updatesEnabled",
+    "visible", "whatsThis", "width", "windowFilePath", "windowIcon",
+    "windowIconText", "windowModality", "windowModified", "windowOpacity",
+    "windowTitle", "x", "y",
+})
+
+# Bases whose Qt surface is exactly QWidget's: CompositeValueWidget adds
+# only its USER `value` Property.
+QWIDGET_SURFACE_BASES = {"QWidget", COMPOSITE_BASE}
+COMPOSITE_PROPERTIES = frozenset({"value"})
+
+# Qt item views: each brings selectionModel() and scroll bars.
+ITEM_VIEW_Q_BASES = {
+    "QAbstractItemView", "QTableView", "QTableWidget", "QTreeView",
+    "QTreeWidget", "QListView", "QListWidget", "QColumnView", "QUndoView",
+    "QHeaderView",
+}
+TREE_VIEW_Q_BASES = {"QTreeView", "QTreeWidget"}
+TABLE_VIEW_Q_BASES = {"QTableView", "QTableWidget"}
+# Everything with horizontalScrollBar() / verticalScrollBar().
+SCROLL_AREA_Q_BASES = ITEM_VIEW_Q_BASES | {
+    "QAbstractScrollArea", "QScrollArea", "QTextEdit", "QPlainTextEdit",
+    "QTextBrowser", "QGraphicsView", "QMdiArea",
+}
+# The state names wire_view_state_sync knows; it ignores any other.
+VIEW_STATE_NAMES = {"expanded", "collapsed", "horizontalScrollBar",
+                    "verticalScrollBar", "headerDataChanged"}
 
 # names that look like decorative / structural scenery (§14).
 DECORATIVE_NAME_RE = re.compile(r"(Separator|Divider|Header|Line|Spacer|Rule)",

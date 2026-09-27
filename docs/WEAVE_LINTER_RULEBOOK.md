@@ -639,6 +639,25 @@ python -m weave_lint widget path/to/widget.py
 - **Trigger:** CompositeValueWidget has public `set_*` methods (other than `set_value`) but its `__mirror__` declares no `display_properties`
 - **Fix:** Add `display_properties` entries for each public setter that feeds display state
 - **Why:** Without `display_properties` the panel mirror will not receive that state (reader/notify-signal/writer pattern). Informational only — state that is deliberately canvas-only (e.g. a picker's MRU history) can ignore this
+- **Note:** A `set_foo` setter is not what the mirror calls: display properties are named the Qt way (see WVW310)
+
+#### WVW310 — __mirror__ display property the mirror cannot read or write
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** A `display_properties` name with no reader (`name()` / `isName()`) or no writer (`setName()`, first letter capitalised and nothing else changed) on the class or its project bases, and no `Property` of that name. A snake_case name is always checked (Qt property names never contain `_`); a camelCase one only when the widget's Qt surface is plain `QWidget` (every `CompositeValueWidget`), against QWidget's own properties
+- **Fix:** Name it in camelCase with a matching pair (`libraryPath` with `libraryPath()` / `setLibraryPath()`, forwarding to `set_library_path()`), or drop the entry if the value payload already carries that state
+- **Why:** `wire_display_properties` skips a pair it cannot resolve with only a debug log, so the state never reaches a mirror and nothing says so. `library_path` looks for `setLibrary_path()`, never `set_library_path()`
+
+#### WVW311 — __mirror__ syncs view state the widget has no view surface for
+- **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
+- **Trigger:** `sync_selection=True` without an item-view base or a `selectionModel()`; `view_state_sync` naming `expanded`/`collapsed` without a tree-view base or `expanded`/`collapsed` signals plus `expand()`/`collapse()`; a scroll-bar state without a scroll-area base or the accessor; `headerDataChanged` without a table-view base or `horizontalHeader()`; or any state name the mirror does not know
+- **Fix:** A composite that wraps a view forwards each of these to the inner view
+- **Why:** The mirror looks each one up with `hasattr` and skips it when absent, so the sync silently does nothing. Skipped when a base outside the linted paths could supply them
+
+#### WVW312 — sync_selection widget swaps its model after construction
+- **Severity:** Info (strict/relaxed), Off (loose) — **heuristic**
+- **Trigger:** A widget with `sync_selection=True` calls `setModel()` outside `__init__`
+- **Fix:** Refill the model in place (`beginResetModel` / `endResetModel`) instead of swapping it
+- **Why:** Selection sync connects to the selection models current when the mirror is wired. A new model brings a new selection model, and sync stays on the old one until the mirror is rebuilt
 
 ### WVW4xx — Action Widgets
 
@@ -841,6 +860,23 @@ A button-like widget that receives `policy=ACTION` explicitly at `register_widge
 ---
 
 ## Changelog
+
+### 2026-09-27 — Mirror wiring rules
+
+**Added:**
+- WVW310 — a `display_properties` name the mirror cannot resolve to a
+  reader and a writer (§13.3 / §20).
+- WVW311 — `sync_selection` / `view_state_sync` on a widget that lacks, or
+  does not forward, the view surface they wire (§13).
+- WVW312 — a `sync_selection` widget that swaps its model after
+  construction (§13).
+
+WVW309's message now names the Qt naming convention. The shipped Weave and
+Silk trees are clean; Veil's material widgets named `library_path` (and
+`search_text`) — pairs that never wired — and its refractiveindex.info
+browser synced a tree it did not forward.
+
+---
 
 ### 2026-09-25 — Sizing & layout rules
 

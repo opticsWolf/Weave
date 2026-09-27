@@ -810,3 +810,225 @@ def test_the_real_tree_is_clean_of_the_layout_rules():
         exclude=[".claude"])
     assert not diags, ", ".join(
         f"{d.path}:{d.lineno} {d.code}" for d in diags)
+
+
+# ── mirror wiring (WVW310-WVW312) ─────────────────────────────────────
+
+
+MIRROR_PROPS = '''\
+from PySide6.QtCore import Property, Signal
+from PySide6.QtWidgets import QTreeWidget
+from weave.panel.mirror_contracts import MirrorContract
+from weave.widgets.composite_value import CompositeValueWidget
+
+
+class PathWidget(CompositeValueWidget):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: PathWidget(),
+        display_properties=[("library_path", "library_changed"),
+                            ("tableLayout", "layout_changed"),
+                            ("rootPaths", "roots_changed"),
+                            ("toolTip", "tip_changed"),
+                            ("shownTool", "tool_changed"),
+                            ("catalog", "catalog_changed"),
+                            ("scale", "scale_changed")],
+    )
+    library_changed = Signal(str)
+    layout_changed = Signal(dict)
+    roots_changed = Signal(list)
+    tip_changed = Signal(str)
+    tool_changed = Signal(object)
+    catalog_changed = Signal(list)
+    scale_changed = Signal(float)
+
+    def _get_scale(self):
+        return 1.0
+
+    def _set_scale(self, v):
+        pass
+
+    scale = Property(float, _get_scale, _set_scale)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+    def library_path(self):
+        return ""
+
+    def set_library_path(self, path):
+        pass
+
+    def tableLayout(self):
+        return {}
+
+    def setTableLayout(self, layout):
+        pass
+
+    def rootPaths(self):
+        return []
+
+    def setRootPath(self, paths):
+        pass
+
+    def isShownTool(self):
+        return True
+
+    def setShownTool(self, tool):
+        pass
+
+    def catalog(self):
+        return []
+
+
+class TreeWrapper(QTreeWidget):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: TreeWrapper(),
+        display_properties=[("headerHidden", "header_changed")],
+    )
+    header_changed = Signal(bool)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+'''
+
+
+def test_wvw310_flags_the_names_the_resolver_cannot_find():
+    diags = _codes(WIDGET_DOMAIN, MIRROR_PROPS, "WVW310")
+    # library_path: snake_case, no setLibrary_path.  rootPaths: the
+    # writer is misspelled.  catalog: reader only.  tableLayout, toolTip
+    # (a QWidget property), shownTool (is-reader), scale (a Property)
+    # and the QTreeWidget's headerHidden resolve.
+    assert [d.lineno for d in diags] == [10, 12, 15]
+    assert "'libraryPath' with libraryPath() / setLibraryPath()" in diags[0].message
+    assert "forwarding to set_library_path()" in diags[0].message
+    assert "setRootPaths()" in diags[1].message
+    assert "setCatalog()" in diags[2].message
+
+
+def test_wvw310_trusts_bases_it_cannot_see():
+    src = MIRROR_PROPS.replace("(CompositeValueWidget)", "(SomeWeaveBase)")
+    names = [d.message.split("'")[3]
+             for d in _codes(WIDGET_DOMAIN, src, "WVW310")]
+    # an unseen base may carry anything camelCase; snake_case never resolves
+    assert names == ["library_path"]
+
+
+VIEW_SYNC = '''\
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QTreeWidget, QTableView
+from weave.panel.mirror_contracts import MirrorContract
+from weave.widgets.composite_value import CompositeValueWidget
+
+
+class Wrapped(CompositeValueWidget):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: Wrapped(),
+        sync_selection=True,
+        view_state_sync=("expanded", "collapsed", "verticalScrollBar",
+                         "scrollBars"),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._tree = QTreeWidget()
+
+
+class Delegating(CompositeValueWidget):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: Delegating(),
+        sync_selection=True,
+        view_state_sync=("expanded", "collapsed", "verticalScrollBar"),
+    )
+    expanded = Signal(object)
+    collapsed = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._tree = QTreeWidget()
+
+    def selectionModel(self):
+        return self._tree.selectionModel()
+
+    def expand(self, index):
+        self._tree.expand(index)
+
+    def collapse(self, index):
+        self._tree.collapse(index)
+
+    def verticalScrollBar(self):
+        return self._tree.verticalScrollBar()
+
+
+class Table(QTableView):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: Table(),
+        sync_selection=True,
+        view_state_sync=("headerDataChanged", "expanded"),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+'''
+
+
+def test_wvw311_flags_a_wrapper_that_delegates_nothing():
+    diags = _codes(WIDGET_DOMAIN, VIEW_SYNC, "WVW311")
+    by_line = {d.lineno: d.message for d in diags}
+    assert "'scrollBars'" in by_line.pop(12)            # unknown state name
+    wrapped = by_line.pop(8)
+    for need in ("selectionModel()", "expand()/collapse()",
+                 "verticalScrollBar()"):
+        assert need in wrapped
+    # Delegating forwards all of it; a QTableView brings its header and
+    # selection model but is no tree, so 'expanded' finds no signal.
+    table = by_line.pop(47)
+    assert "'expanded'/'collapsed'" in table
+    assert "headerDataChanged" not in table and "selectionModel" not in table
+    assert not by_line
+
+
+def test_wvw311_trusts_bases_it_cannot_see():
+    src = VIEW_SYNC.replace("class Wrapped(CompositeValueWidget)",
+                            "class Wrapped(SpringTreeView)")
+    lines = [d.lineno for d in _codes(WIDGET_DOMAIN, src, "WVW311")]
+    assert 8 not in lines and 12 in lines
+
+
+MODEL_SWAP = '''\
+from PySide6.QtWidgets import QTableView
+from weave.panel.mirror_contracts import MirrorContract
+
+
+class Swapper(QTableView):
+    __mirror__ = MirrorContract(
+        clone=lambda src, _b: Swapper(),
+        sync_selection=True,
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setModel(None)
+
+    def reload(self, model):
+        self.setModel(model)
+'''
+
+
+def test_wvw312_flags_a_model_swapped_after_construction():
+    diags = _codes(WIDGET_DOMAIN, MODEL_SWAP, "WVW312")
+    assert [d.lineno for d in diags] == [16]
+    assert "Swapper.reload" in diags[0].message
+
+
+def test_wvw312_needs_selection_sync():
+    src = MODEL_SWAP.replace("        sync_selection=True,\n", "")
+    assert not _codes(WIDGET_DOMAIN, src, "WVW312")
+
+
+def test_the_real_tree_is_clean_of_the_mirror_wiring_rules():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    diags, _, _ = run_linter(
+        WIDGET_DOMAIN, [os.path.join(root, "weave")], STRICT,
+        {"WVW310", "WVW311", "WVW312"}, set(), exclude=[".claude"])
+    assert not diags, ", ".join(
+        f"{d.path}:{d.lineno} {d.code}" for d in diags)

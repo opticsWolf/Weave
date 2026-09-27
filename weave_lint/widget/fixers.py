@@ -100,6 +100,24 @@ RULE_DOCS: dict[str, str] = {
     "WVW308": "A __mirror__ value_signal that the widget never emits means the "
               "mirror is bound to a signal that never fires — the docked copy "
               "never observes a value change. Emit it from your setter.",
+    "WVW310": "The mirror resolves a display property the Qt way: reader "
+              "name() or isName(), writer setName() (first letter "
+              "capitalised, nothing else changed), else a Qt Property of "
+              "that name. An unresolved pair is skipped with only a debug "
+              "log. Name it in camelCase (libraryPath with libraryPath() / "
+              "setLibraryPath(), forwarding to set_library_path()) or drop "
+              "it if the value payload already carries the state.",
+    "WVW311": "sync_selection needs selectionModel(), view_state_sync "
+              "'expanded'/'collapsed' need expanded/collapsed signals plus "
+              "expand()/collapse(), the scroll-bar states need "
+              "horizontalScrollBar()/verticalScrollBar() and "
+              "'headerDataChanged' needs horizontalHeader(). A composite "
+              "that wraps a view must forward them to it, or the mirror "
+              "finds nothing to wire.",
+    "WVW312": "Selection sync connects to the selection models current when "
+              "the mirror is wired; setModel() after construction gives the "
+              "view a new one and sync stops. Refill the model in place "
+              "(beginResetModel/endResetModel) instead of swapping it.",
     "WVW401": "An action widget's __mirror__ needs action_signal (typically "
               "\"clicked\") so the dock mirror can forward clicks back to the "
               "source. value_signal alone mirrors the label but drops the "

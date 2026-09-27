@@ -1259,6 +1259,8 @@ class NumpyMathNodeV6(ThreadedNode):
 | 28 | Two port labels read the same on a squeezed node | Their names share the first `label_min_chars` characters. Make them differ early (§4.3; lint WV207). |
 | 29 | A node with a stacked splitter turns wide and short | A vertical `restack=True` splitter starts cramped in a node and turns side by side. Pass `bounded_only=True` (§14.1; lint WV607). |
 | 30 | A splitter's grip is grey and ignores the theme | It is a plain `QSplitter`. Use `WeaveSplitter` (§14.1; lint WV606). |
+| 31 | A display property never reaches the panel mirror | Its name is snake_case, so the resolver looks for `setLibrary_path()`. Name it `libraryPath` with `libraryPath()` / `setLibraryPath()` (§20.3; lint WVW310). |
+| 32 | Selection, expansion or scrolling doesn't follow in the mirror | The composite wraps a view but doesn't forward `selectionModel()` / `expanded` / the scroll bars, or it called `setModel()` after wiring (§20.3; lint WVW311, WVW312). |
 
 ---
 
@@ -1419,6 +1421,24 @@ writer = `setProp()` → Qt meta-property. The engine pushes once at wiring
 and re-pushes on every signal emission, with the mirror's signals blocked
 during the write (so emitting your notify signal inside the setter is
 safe).
+
+**Name it the Qt way.** `Prop` is the name with only its first letter
+capitalised, so a snake_case name never resolves: `library_path` looks
+for `setLibrary_path()`, not `set_library_path()`. An unresolved pair is
+skipped with nothing but a debug log. Use `libraryPath` with
+`libraryPath()` / `setLibraryPath()` forwarding to the node-facing setter,
+as `setCatalog` does above (lint WVW310). State the value payload already
+carries needs no display property at all.
+
+**Views inside a composite.** `sync_selection=True` wires
+`selectionModel()` on both ends, and `view_state_sync` wires
+`expanded`/`collapsed` (signals, plus `expand()`/`collapse()` on the
+mirror), `horizontalScrollBar()`/`verticalScrollBar()` and
+`horizontalHeader()`. A composite that wraps a view has none of these and
+must forward each to the inner view, or the sync silently does nothing
+(lint WVW311). Selection sync stays on the selection model current at
+wiring time, so refill the model in place rather than calling
+`setModel()` again (lint WVW312).
 
 **Order independence:** value and display state are pushed independently —
 the widget must render correctly whichever lands first. Keep selection

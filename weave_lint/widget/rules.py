@@ -23,10 +23,19 @@ from .model import (
     # constants
     ACTION_Q_BASES,
     ARTIFACT_RE,
+    COMPOSITE_BASE,
+    COMPOSITE_PROPERTIES,
     DECORATIVE_NAME_RE,
+    ITEM_VIEW_Q_BASES,
     MIRROR_ACTION_KEYS,
     MIRROR_VALUE_KEYS,
     QT_BUILTIN_SIGNALS,
+    QWIDGET_PROPERTIES,
+    QWIDGET_SURFACE_BASES,
+    SCROLL_AREA_Q_BASES,
+    TABLE_VIEW_Q_BASES,
+    TREE_VIEW_Q_BASES,
+    VIEW_STATE_NAMES,
     # severity / mode + shorthand
     Severity,
     Mode,
@@ -42,6 +51,7 @@ from .model import (
     # ast helpers
     _self_attr,
     dotted_name,
+    is_truthy_const,
     last_segment,
     str_const,
 )
@@ -580,6 +590,199 @@ def wvw308(fm, r):
                    f"observe a value change from this widget")
 
 
+
+# helpers for the mirror wiring rules (WVW310–312) ---------------------------
+
+
+def _chain(c: WidgetInfo) -> list[WidgetInfo]:
+    return [c, *c.bases_resolved]
+
+
+def _external_bases(c: WidgetInfo) -> set[str]:
+    """The bases along the chain that the linter could not resolve to a
+    project class: the Qt classes, plus any project class outside the
+    linted paths."""
+    resolved = {b.name for b in c.bases_resolved}
+    out: set[str] = set()
+    for ci in _chain(c):
+        for b in ci.bases:
+            short = last_segment(b) or b
+            if short not in resolved:
+                out.add(short)
+    return out
+
+
+def _surface_known(c: WidgetInfo) -> bool:
+    """Every base the linter cannot see is a Qt class (or the composite
+    base): nothing unseen can add methods, signals or properties."""
+    return all(b.startswith("Q") or b == COMPOSITE_BASE
+               for b in _external_bases(c))
+
+
+def _chain_methods(c: WidgetInfo) -> set[str]:
+    return {name for ci in _chain(c) for name in ci.methods}
+
+
+def _chain_properties(c: WidgetInfo) -> set[str]:
+    out = {p for ci in _chain(c) for p in ci.plain_properties}
+    if c.is_composite:
+        out |= COMPOSITE_PROPERTIES
+    return out
+
+
+def _cap(name: str) -> str:
+    return name[:1].upper() + name[1:]
+
+
+def _camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(_cap(p) for p in rest if p)
+
+
+@rule("WVW310", "__mirror__ display property the mirror cannot read or write",
+      "§13.3 / §20", W, W, IN, heuristic=True)
+def wvw310(fm, r):
+    """``wire_display_properties`` resolves each name the Qt way: the
+    reader is ``is{Name}()`` or ``{name}()``, the writer ``set{Name}()``
+    (first letter capitalised, nothing else changed), and either falls
+    back to a Qt ``Property`` of that name.  A pair it cannot resolve is
+    skipped with a debug log, so the state never reaches a mirror and
+    nothing says so.  The classic slip is a snake_case name:
+    ``library_path`` looks for ``setLibrary_path()``, never
+    ``set_library_path()``.
+
+    Qt property names never contain ``_``, so a snake_case name without
+    its accessors is certain to fail.  A camelCase name is only checked
+    when the widget's Qt surface is plain QWidget (every
+    CompositeValueWidget), where the Qt fallback's names are known."""
+    for c in widgets(fm):
+        if c.mirror is None:
+            continue
+        dp = c.mirror.keywords.get("display_properties")
+        if not isinstance(dp, (ast.List, ast.Tuple)):
+            continue  # WVW307
+        methods = _chain_methods(c)
+        props = _chain_properties(c)
+        qt_known = (_surface_known(c)
+                    and _external_bases(c) <= QWIDGET_SURFACE_BASES)
+        for el in dp.elts:
+            if not (isinstance(el, (ast.List, ast.Tuple)) and el.elts):
+                continue
+            name = str_const(el.elts[0])
+            if not name or name in props:
+                continue
+            missing = []
+            if f"is{_cap(name)}" not in methods and name not in methods:
+                missing.append(f"reader ({name}() or is{_cap(name)}())")
+            if f"set{_cap(name)}" not in methods:
+                missing.append(f"writer (set{_cap(name)}())")
+            if not missing:
+                continue
+            if "_" not in name and (not qt_known
+                                    or name in QWIDGET_PROPERTIES):
+                continue  # a Qt property may supply it
+            hint = ""
+            if "_" in name:
+                camel = _camel(name)
+                snake = f"set_{name}" if f"set_{name}" in methods else None
+                hint = (f" — name it the Qt way: '{camel}' with {camel}() / "
+                        f"set{_cap(camel)}()"
+                        + (f", forwarding to {snake}()" if snake else ""))
+            r.emit(getattr(el, "lineno", c.mirror.lineno),
+                   getattr(el, "col_offset", c.mirror.col),
+                   f"'{c.name}': display property '{name}' has no "
+                   f"{' and no '.join(missing)} and no Qt Property of that "
+                   f"name — the mirror skips the pair, so this state never "
+                   f"reaches a panel mirror{hint}")
+
+
+def _has_q_base(c: WidgetInfo, names: set[str]) -> bool:
+    return bool(_external_bases(c) & names)
+
+
+@rule("WVW311", "__mirror__ syncs view state the widget has no view surface "
+                "for", "§13", W, W, IN, heuristic=True)
+def wvw311(fm, r):
+    """``sync_selection`` wires ``selectionModel()`` on both ends and
+    ``view_state_sync`` wires ``expanded``/``collapsed`` signals, the
+    scroll bars and ``horizontalHeader()``.  Each is looked up with
+    ``hasattr`` and silently skipped when the widget lacks it, so a
+    composite that wraps a view must delegate them: ``selectionModel()``
+    returning the inner view's, ``expanded``/``collapsed`` re-emitted,
+    ``expand()``/``collapse()`` and the scroll bars forwarded.  A state
+    name outside the known set is ignored outright."""
+    for c in widgets(fm):
+        if c.mirror is None:
+            continue
+        kw = c.mirror.keywords
+        states = kw.get("view_state_sync")
+        wants_sel = is_truthy_const(kw.get("sync_selection"))
+        names: list[tuple[Optional[str], ast.AST]] = []
+        if isinstance(states, (ast.List, ast.Tuple)):
+            names = [(str_const(e), e) for e in states.elts]
+        if not wants_sel and not names:
+            continue
+        for name, e in names:
+            if name and name not in VIEW_STATE_NAMES:
+                r.emit(getattr(e, "lineno", c.mirror.lineno),
+                       getattr(e, "col_offset", c.mirror.col),
+                       f"'{c.name}': view_state_sync names '{name}', which "
+                       f"the mirror does not know and ignores — known: "
+                       f"{', '.join(sorted(VIEW_STATE_NAMES))}")
+        if not _surface_known(c):
+            continue
+        methods = _chain_methods(c)
+        signals = c.effective_signals()
+        missing: list[str] = []
+        if wants_sel and not (_has_q_base(c, ITEM_VIEW_Q_BASES)
+                              or "selectionModel" in methods):
+            missing.append("sync_selection needs selectionModel()")
+        wanted = {n for n, _e in names if n in VIEW_STATE_NAMES}
+        if wanted & {"expanded", "collapsed"} and not (
+                _has_q_base(c, TREE_VIEW_Q_BASES)
+                or ({"expanded", "collapsed"} <= signals
+                    and {"expand", "collapse"} <= methods)):
+            missing.append("'expanded'/'collapsed' need expanded/collapsed "
+                           "signals and expand()/collapse()")
+        for bar in ("horizontalScrollBar", "verticalScrollBar"):
+            if bar in wanted and not (_has_q_base(c, SCROLL_AREA_Q_BASES)
+                                      or bar in methods):
+                missing.append(f"'{bar}' needs {bar}()")
+        if "headerDataChanged" in wanted and not (
+                _has_q_base(c, TABLE_VIEW_Q_BASES)
+                or "horizontalHeader" in methods):
+            missing.append("'headerDataChanged' needs horizontalHeader()")
+        if missing:
+            r.emit(c.mirror.lineno, c.mirror.col,
+                   f"'{c.name}' lacks the view surface its "
+                   f"__mirror__ syncs: {'; '.join(missing)} — the mirror "
+                   f"finds nothing to wire and the sync silently does "
+                   f"nothing; a wrapper forwards them to its inner view")
+
+
+@rule("WVW312", "sync_selection widget swaps its model after construction",
+      "§13", IN, IN, X, heuristic=True)
+def wvw312(fm, r):
+    """Selection sync connects to the selection models current when the
+    mirror is wired.  ``setModel()`` gives a view a new selection model,
+    so a widget that swaps models later (a reload, a filter proxy set on
+    demand) stops syncing selection until the mirror is rebuilt.  Refill
+    the model in place (``beginResetModel``/``endResetModel``) instead."""
+    for c in widgets(fm):
+        if c.mirror is None or not is_truthy_const(
+                c.mirror.keywords.get("sync_selection")):
+            continue
+        for m in c.methods.values():
+            if m.name == "__init__":
+                continue
+            for call in m.calls:
+                if call.tail == "setModel":
+                    r.emit(call.lineno, call.col,
+                           f"'{c.name}.{m.name}' calls {call.func}() — the "
+                           f"view gets a new selection model and the "
+                           f"mirror's selection sync stays on the old one; "
+                           f"reset the model in place instead")
+
 # ═══════════════════════ WVW4xx — action widgets ══════════════════════════
 
 
@@ -840,7 +1043,9 @@ def wvw309(fm, r):
                    f"'{c.name}' feeds display state through public setters "
                    f"({names}) but its __mirror__ declares no "
                    f"display_properties — panel mirrors will not receive "
-                   f"that state (reader/notify-signal/writer pattern, §20)")
+                   f"that state (reader/notify-signal/writer pattern, §20; "
+                   f"Qt-style names: a 'fooBar' property needs fooBar() and "
+                   f"setFooBar(), a snake_case name never resolves)")
 
 
 # ═══════════ WVW7xx — context menus & proxy embedding ═══════════════════════
