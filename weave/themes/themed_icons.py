@@ -31,7 +31,8 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager, StyleCategory
-from weave.themes.icon_loader import SvgIconLoader, get_or_create_loader
+from weave.themes.icon_loader import (SvgIconLoader, get_or_create_loader,
+                                      oversampled_icon)
 
 log = get_logger("ThemedIcons")
 
@@ -110,15 +111,9 @@ def inject_stroke_width(svg: str, width: float) -> str:
 
 
 def icon_from_pixmap(pixmap: QPixmap) -> QIcon:
-    """Wrap *pixmap* in a ``QIcon`` via ``addPixmap``.
-
-    ``addPixmap()`` lets Qt inspect ``devicePixelRatio`` directly; the
-    ``QIcon(pixmap)`` constructor bypasses that bookkeeping on some
-    platform styles and can cause double-scaling.
-    """
-    icon = QIcon()
-    icon.addPixmap(pixmap)
-    return icon
+    """Wrap an oversampled *pixmap* in a ``QIcon`` that keeps its full
+    resolution on a zoomed canvas (see ``oversampled_icon``)."""
+    return oversampled_icon(pixmap)
 
 
 class ThemedIconProvider:

@@ -73,7 +73,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QIcon, QPixmap, QPainter
+from PySide6.QtGui import QIcon, QIconEngine, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QStyle
 
@@ -84,6 +84,56 @@ log = get_logger("IconLoader")
 #: Icons rasterise at this many times their logical size per axis
 #: (4x the pixels): sharp on a 125-150 % screen and on a zoomed canvas.
 ICON_OVERSAMPLE: int = 2
+
+
+class _OversampledIconEngine(QIconEngine):
+    """Hands out an oversampled icon at no less than ``ICON_OVERSAMPLE``.
+
+    A style asks an icon for a pixmap at the *screen's* scale (1.25 on a
+    125 % screen) and never at the canvas zoom: a button inside a node got
+    the 2x render shrunk to 20 px, which the zoom then stretched back up,
+    blurred.  Answering with the full render (DPR 2, same logical size)
+    lets the zoomed painter scale the real detail.  Outside the canvas
+    the painter shrinks it smoothly, so docks look the same.
+    """
+
+    def __init__(self, icon: QIcon) -> None:
+        super().__init__()
+        self._icon = icon
+
+    def scaledPixmap(self, size: QSize, mode: QIcon.Mode,  # noqa: N802
+                     state: QIcon.State, scale: float) -> QPixmap:
+        return self._icon.pixmap(size, max(scale, float(ICON_OVERSAMPLE)),
+                                 mode, state)
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode,
+               state: QIcon.State) -> QPixmap:
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def paint(self, painter: QPainter, rect, mode: QIcon.Mode,
+              state: QIcon.State) -> None:
+        self._icon.paint(painter, rect, mode=mode, state=state)
+
+    def actualSize(self, size: QSize, mode: QIcon.Mode,  # noqa: N802
+                   state: QIcon.State) -> QSize:
+        return self._icon.actualSize(size, mode, state)
+
+    def availableSizes(self, mode: QIcon.Mode = QIcon.Mode.Normal,  # noqa: N802
+                       state: QIcon.State = QIcon.State.Off) -> list:
+        return self._icon.availableSizes(mode, state)
+
+    def clone(self) -> "_OversampledIconEngine":
+        return _OversampledIconEngine(self._icon)
+
+
+def oversampled_icon(pixmap: QPixmap) -> QIcon:
+    """Wrap an oversampled *pixmap* (from ``_render_svg``) in a ``QIcon``
+    that keeps its full resolution wherever it is drawn."""
+    # addPixmap() keeps the pixmap's devicePixelRatio bookkeeping; the
+    # QIcon(pixmap) constructor can double-scale on some platform styles.
+    inner = QIcon()
+    inner.addPixmap(pixmap)
+    return QIcon(_OversampledIconEngine(inner))
 
 
 # ============================================================================
@@ -285,12 +335,7 @@ class SvgIconLoader:
         tinted  = self._tint_svg(self._svg_cache[key], color)
         pixmap  = self._render_svg(tinted.encode("utf-8"), size)
 
-        # addPixmap() lets Qt inspect devicePixelRatio directly, so a
-        # 32×32 pixmap with DPR=2 is correctly understood as a 16×16
-        # logical icon.  The QIcon(pixmap) constructor bypasses this
-        # bookkeeping on some platform styles and can cause double-scaling.
-        icon = QIcon()
-        icon.addPixmap(pixmap)
+        icon = oversampled_icon(pixmap)
 
         self._icon_cache[cache_key] = icon
         return icon
