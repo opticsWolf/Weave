@@ -109,7 +109,7 @@ RULE_DOCS: dict[str, str] = {
               "it if the value payload already carries the state.",
     "WVW311": "sync_selection needs selectionModel(), view_state_sync "
               "'expanded'/'collapsed' need expanded/collapsed signals plus "
-              "expand()/collapse(), the scroll-bar states need "
+              "expand()/collapse()/model(), the scroll-bar states need "
               "horizontalScrollBar()/verticalScrollBar() and "
               "'headerDataChanged' needs horizontalHeader(). A composite "
               "that wraps a view must forward them to it, or the mirror "

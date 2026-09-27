@@ -1432,13 +1432,22 @@ carries needs no display property at all.
 
 **Views inside a composite.** `sync_selection=True` wires
 `selectionModel()` on both ends, and `view_state_sync` wires
-`expanded`/`collapsed` (signals, plus `expand()`/`collapse()` on the
-mirror), `horizontalScrollBar()`/`verticalScrollBar()` and
-`horizontalHeader()`. A composite that wraps a view has none of these and
-must forward each to the inner view, or the sync silently does nothing
-(lint WVW311). Selection sync stays on the selection model current at
-wiring time, so refill the model in place rather than calling
+`expanded`/`collapsed` (signals, plus `expand()`/`collapse()`/`model()`),
+`horizontalScrollBar()`/`verticalScrollBar()` and `horizontalHeader()`,
+all in both directions. A composite that wraps a view has none of these
+and must forward each to the inner view, or the sync silently does
+nothing (lint WVW311). Selection sync stays on the selection model
+current at wiring time, so refill the model in place rather than calling
 `setModel()` again (lint WVW312).
+
+**Rows cross by position.** A clone usually builds its own model, so
+selected and expanded rows are matched by their (row, column) path, not
+passed as index objects. That holds only while both ends order their
+rows alike: a sortable view must sync its sort too (Veil's library does
+it through its `tableLayout` display property), and a reload must keep
+the sort the header shows. When the value already names the selected
+record, avoid reloading the data on every value write; a reload per
+click resets the model under the selection being synced.
 
 **Order independence:** value and display state are pushed independently —
 the widget must render correctly whichever lands first. Keep selection

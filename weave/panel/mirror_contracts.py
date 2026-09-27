@@ -22,7 +22,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
-from PySide6.QtCore import QMetaProperty, QItemSelectionModel, QModelIndex
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QMetaProperty, QModelIndex
 from PySide6.QtWidgets import (
     QWidget,
     QSpinBox, QDoubleSpinBox,
@@ -622,6 +622,38 @@ def _unwire_on_destroy(forwarders: List[Tuple[Any, Callable]],
         forwarders.append((end.destroyed, _unwire))
 
 
+def _remap_index(index: QModelIndex, model: Any) -> QModelIndex:
+    """*index* as the same position in *model*: its (row, column) chain
+    from the root, rebuilt there.  Invalid when *model* has no such
+    position; unchanged when it already belongs to *model*."""
+    if model is None or not index.isValid() or index.model() is model:
+        return index
+    path: List[Tuple[int, int]] = []
+    walk = index
+    while walk.isValid():
+        path.append((walk.row(), walk.column()))
+        walk = walk.parent()
+    out = QModelIndex()
+    for row, column in reversed(path):
+        if not (0 <= row < model.rowCount(out)
+                and 0 <= column < model.columnCount(out)):
+            return QModelIndex()
+        out = model.index(row, column, out)
+    return out
+
+
+def _remap_selection(selection: QItemSelection, model: Any) -> QItemSelection:
+    """*selection* rebuilt range by range in *model* (see
+    :func:`_remap_index`); ranges *model* cannot hold are dropped."""
+    out = QItemSelection()
+    for span in selection:
+        top = _remap_index(span.topLeft(), model)
+        bottom = _remap_index(span.bottomRight(), model)
+        if top.isValid() and bottom.isValid():
+            out.select(top, bottom)
+    return out
+
+
 def wire_selection_sync(
     spec: MirrorContract,
     source_widget: QWidget,
@@ -639,6 +671,13 @@ def wire_selection_sync(
     may die outside panel teardown, and a snapshotted model then raises
     on every click.  A dead end makes the forwarder a no-op, and its
     ``destroyed`` removes the forwarders outright.
+
+    Each end usually has its own model (a clone re-reads its data), so
+    indexes cross by position, never as objects: an index from the other
+    model would be kept as-is, holding onto a model it does not belong
+    to, and never matches a tree row.  Positions only agree while both
+    ends order their rows alike, which is why a sortable view syncs its
+    sort as well.
 
     Known limit: the connections sit on the selection models current at
     wire time, so a view that later calls ``setModel`` (and so gets a
@@ -665,19 +704,26 @@ def wire_selection_sync(
             return
         src = from_view.selectionModel()
         dst = to_view.selectionModel()
-        if src is None or dst is None:
+        if src is None or dst is None or dst.model() is None:
             return
         guard["active"] = True
         try:
-            sel = src.selection()
-            dst.select(sel, QItemSelectionModel.ClearAndSelect)
+            model = dst.model()
+            dst.select(_remap_selection(src.selection(), model),
+                       QItemSelectionModel.ClearAndSelect)
             # select() never moves current, but detail panes and
             # row actions anchor on it — carry it over (NoUpdate keeps
             # the just-synced selection untouched).
-            indexes = sel.indexes()
-            dst.setCurrentIndex(
-                indexes[0] if indexes else QModelIndex(),
-                QItemSelectionModel.NoUpdate)
+            # selectionChanged fires before currentChanged, so on a
+            # click the current index is still the previous row: trust
+            # it only while it sits inside the selection.
+            current = src.currentIndex()
+            picked = src.selectedIndexes()
+            if picked and not (current.isValid()
+                               and src.isSelected(current)):
+                current = picked[0]
+            dst.setCurrentIndex(_remap_index(current, model),
+                                QItemSelectionModel.NoUpdate)
         finally:
             guard["active"] = False
 
@@ -687,31 +733,15 @@ def wire_selection_sync(
     def _mir_to_src(*_args):
         _copy(mirror_widget, source_widget)
 
-    src_sel.selectionChanged.connect(_src_to_mir)
-    mir_sel.selectionChanged.connect(_mir_to_src)
-
-    forwarders: List[Tuple[Any, Callable]] = [
-        (src_sel.selectionChanged, _src_to_mir),
-        (mir_sel.selectionChanged, _mir_to_src),
-    ]
+    # currentChanged too: it lands after selectionChanged and carries
+    # the settled current row (and keyboard moves that select nothing).
+    forwarders: List[Tuple[Any, Callable]] = []
+    for model, slot in ((src_sel, _src_to_mir), (mir_sel, _mir_to_src)):
+        for signal in (model.selectionChanged, model.currentChanged):
+            signal.connect(slot)
+            forwarders.append((signal, slot))
     _unwire_on_destroy(forwarders, source_widget, mirror_widget)
     return forwarders
-
-
-def _blocked_call(target: Any, method: str, *args: Any) -> None:
-    """``target.method(*args)`` with *target*'s signals blocked.
-
-    A no-op when *target*'s C++ half is gone, so a forwarder that
-    outlives its target never raises.
-    """
-    if not _cpp_is_valid(target):
-        return
-    was = target.signalsBlocked()
-    target.blockSignals(True)
-    try:
-        getattr(target, method)(*args)
-    finally:
-        target.blockSignals(was)
 
 
 def wire_view_state_sync(
@@ -719,7 +749,15 @@ def wire_view_state_sync(
     source_widget: QWidget,
     mirror_widget: QWidget
 ) -> List[Tuple[Any, Callable]]:
-    """Proxies specific view state methods (scrolling, expanding) across the widgets.
+    """Mirror view state (scrolling, expansion, column widths) both ways.
+
+    Each state is forwarded in both directions under one reentrancy
+    guard, the way :func:`wire_selection_sync` works.  Never with the
+    target's signals blocked: a scroll area follows its bar through the
+    bar's ``valueChanged`` and a view lays out its columns on the
+    header's ``sectionResized``, so a silenced write moves the bar's
+    marker and leaves the content where it was.  Tree rows cross by
+    position (see :func:`_remap_index`).
 
     Every target is checked for liveness on each fire, and the
     forwarders are removed when either widget is destroyed — the same
@@ -729,49 +767,74 @@ def wire_view_state_sync(
         return []
 
     forwarders: List[Tuple[Any, Callable]] = []
+    guard = {"active": False}
 
-    for state in spec.view_state_sync:
-        if state in ("expanded", "collapsed") and hasattr(source_widget, "expanded"):
-            def _on_expanded(index, _mir=mirror_widget):
-                _blocked_call(_mir, "expand", index)
+    def _guarded(target: Any, method: str, *args: Any) -> None:
+        if guard["active"] or not _cpp_is_valid(target):
+            return
+        guard["active"] = True
+        try:
+            getattr(target, method)(*args)
+        finally:
+            guard["active"] = False
 
-            def _on_collapsed(index, _mir=mirror_widget):
-                _blocked_call(_mir, "collapse", index)
+    def _both_ways(get_signal: Callable[[Any], Any],
+                   apply: Callable[[Any, tuple], None]) -> None:
+        for sender, receiver in ((source_widget, mirror_widget),
+                                 (mirror_widget, source_widget)):
+            signal = get_signal(sender)
+            if signal is None:
+                continue
 
-            source_widget.expanded.connect(_on_expanded)
-            source_widget.collapsed.connect(_on_collapsed)
-            forwarders.extend([(source_widget.expanded, _on_expanded), (source_widget.collapsed, _on_collapsed)])
+            def _forward(*args, _to=receiver):
+                if _cpp_is_valid(_to):
+                    apply(_to, args)
 
-        elif state == "horizontalScrollBar" and hasattr(source_widget, "horizontalScrollBar"):
-            src_bar = source_widget.horizontalScrollBar()
-            mir_bar = mirror_widget.horizontalScrollBar()
-            if src_bar and mir_bar:
-                def _sync_h_scroll(val, _target=mir_bar):
-                    _blocked_call(_target, "setValue", val)
+            signal.connect(_forward)
+            forwarders.append((signal, _forward))
 
-                src_bar.valueChanged.connect(_sync_h_scroll)
-                forwarders.append((src_bar.valueChanged, _sync_h_scroll))
+    def _part(widget: Any, getter: str) -> Any:
+        accessor = getattr(widget, getter, None)
+        return accessor() if callable(accessor) else None
 
-        elif state == "verticalScrollBar" and hasattr(source_widget, "verticalScrollBar"):
-            src_bar = source_widget.verticalScrollBar()
-            mir_bar = mirror_widget.verticalScrollBar()
-            if src_bar and mir_bar:
-                def _sync_v_scroll(val, _target=mir_bar):
-                    _blocked_call(_target, "setValue", val)
+    states = set(spec.view_state_sync)
+    trees = all(hasattr(w, "expanded") and hasattr(w, "collapsed")
+                for w in (source_widget, mirror_widget))
+    if trees and states & {"expanded", "collapsed"}:
+        for signal_name, method in (("expanded", "expand"),
+                                    ("collapsed", "collapse")):
+            _both_ways(
+                lambda w, _s=signal_name: getattr(w, _s),
+                lambda to, args, _m=method: _guarded(
+                    to, _m, _remap_index(args[0], _model_of(to))))
 
-                src_bar.valueChanged.connect(_sync_v_scroll)
-                forwarders.append((src_bar.valueChanged, _sync_v_scroll))
+    for bar in ("horizontalScrollBar", "verticalScrollBar"):
+        if bar in states and all(_part(w, bar) is not None
+                                 for w in (source_widget, mirror_widget)):
+            _both_ways(
+                lambda w, _b=bar: _part(w, _b).valueChanged,
+                lambda to, args, _b=bar: _guarded(
+                    _part(to, _b), "setValue", args[0]))
 
-        elif state == "headerDataChanged" and hasattr(source_widget, "horizontalHeader"):
-            src_header = source_widget.horizontalHeader()
-            mir_header = mirror_widget.horizontalHeader()
-            if src_header and mir_header:
-                def _sync_section_resize(logicalIndex, oldSize, newSize, _target=mir_header):
-                    _blocked_call(_target, "resizeSection", logicalIndex, newSize)
-
-                src_header.sectionResized.connect(_sync_section_resize)
-                forwarders.append((src_header.sectionResized, _sync_section_resize))
+    if "headerDataChanged" in states and all(
+            _part(w, "horizontalHeader") is not None
+            for w in (source_widget, mirror_widget)):
+        _both_ways(
+            lambda w: _part(w, "horizontalHeader").sectionResized,
+            lambda to, args: _guarded(
+                _part(to, "horizontalHeader"), "resizeSection",
+                args[0], args[2]))
 
     if forwarders:
         _unwire_on_destroy(forwarders, source_widget, mirror_widget)
     return forwarders
+
+
+def _model_of(view: Any) -> Any:
+    """*view*'s model, or ``None`` (for a composite: its own ``model()``
+    forward, else nothing)."""
+    model = getattr(view, "model", None)
+    try:
+        return model() if callable(model) else None
+    except RuntimeError:
+        return None

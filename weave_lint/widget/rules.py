@@ -741,9 +741,9 @@ def wvw311(fm, r):
         if wanted & {"expanded", "collapsed"} and not (
                 _has_q_base(c, TREE_VIEW_Q_BASES)
                 or ({"expanded", "collapsed"} <= signals
-                    and {"expand", "collapse"} <= methods)):
+                    and {"expand", "collapse", "model"} <= methods)):
             missing.append("'expanded'/'collapsed' need expanded/collapsed "
-                           "signals and expand()/collapse()")
+                           "signals and expand()/collapse()/model()")
         for bar in ("horizontalScrollBar", "verticalScrollBar"):
             if bar in wanted and not (_has_q_base(c, SCROLL_AREA_Q_BASES)
                                       or bar in methods):

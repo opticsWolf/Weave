@@ -649,7 +649,7 @@ python -m weave_lint widget path/to/widget.py
 
 #### WVW311 — __mirror__ syncs view state the widget has no view surface for
 - **Severity:** Warning (strict/relaxed), Info (loose) — **heuristic**
-- **Trigger:** `sync_selection=True` without an item-view base or a `selectionModel()`; `view_state_sync` naming `expanded`/`collapsed` without a tree-view base or `expanded`/`collapsed` signals plus `expand()`/`collapse()`; a scroll-bar state without a scroll-area base or the accessor; `headerDataChanged` without a table-view base or `horizontalHeader()`; or any state name the mirror does not know
+- **Trigger:** `sync_selection=True` without an item-view base or a `selectionModel()`; `view_state_sync` naming `expanded`/`collapsed` without a tree-view base or `expanded`/`collapsed` signals plus `expand()`/`collapse()`/`model()`; a scroll-bar state without a scroll-area base or the accessor; `headerDataChanged` without a table-view base or `horizontalHeader()`; or any state name the mirror does not know
 - **Fix:** A composite that wraps a view forwards each of these to the inner view
 - **Why:** The mirror looks each one up with `hasattr` and skips it when absent, so the sync silently does nothing. Skipped when a base outside the linted paths could supply them
 

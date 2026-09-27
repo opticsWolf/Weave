@@ -275,3 +275,111 @@ def test_expected_teardown_failures_stay_quiet(qapp, caplog, recwarn):
 
     assert caplog.records == []
     assert [w for w in recwarn if issubclass(w.category, RuntimeWarning)] == []
+
+
+# ======================================================================
+# Separate models: indexes cross by position
+# ======================================================================
+
+def _spec(**kw):
+    from weave.panel.mirror_contracts import MirrorContract
+    return MirrorContract(clone=None, **kw)
+
+
+def _table(rows=40):
+    view = QTableView()
+    view.setModel(QStandardItemModel(rows, 2))
+    view.resize(240, 160)
+    view.show()
+    return view
+
+
+def _tree():
+    from PySide6.QtGui import QStandardItem
+    from PySide6.QtWidgets import QTreeView
+    model = QStandardItemModel()
+    for p in range(3):
+        parent = QStandardItem(f"p{p}")
+        for c in range(3):
+            parent.appendRow(QStandardItem(f"p{p}c{c}"))
+        model.appendRow(parent)
+    view = QTreeView()
+    view.setModel(model)
+    return view
+
+
+def test_selection_lands_in_the_receivers_own_model(qapp, slot_errors):
+    """Each end keeps indexes of its own model, never the other's."""
+    from weave.panel.mirror_contracts import wire_selection_sync
+    a, b = _table(), _table()
+    assert wire_selection_sync(_spec(sync_selection=True), a, b)
+    for origin, target, row in ((a, b, 3), (b, a, 7)):
+        _select_row(origin, row)
+        picked = target.selectionModel().selectedIndexes()
+        current = target.selectionModel().currentIndex()
+        assert {i.row() for i in picked} == {row}
+        assert all(i.model() is target.model() for i in picked)
+        assert current.row() == row and current.model() is target.model()
+    assert slot_errors == []
+
+
+def test_a_click_carries_the_new_current_row_not_the_old(qapp, slot_errors):
+    """selectionChanged fires before currentChanged: the receiver must
+    not take the origin's previous current row."""
+    from weave.panel.mirror_contracts import wire_selection_sync
+    a, b = _table(), _table()
+    wire_selection_sync(_spec(sync_selection=True), a, b)
+    a.selectRow(2)
+    b.selectRow(5)          # a click: selection and current together
+    assert a.selectionModel().currentIndex().row() == 5
+    assert _rows(a) == [5] and _rows(b) == [5]
+
+
+def test_tree_selection_and_expansion_follow_by_path(qapp, slot_errors):
+    from weave.panel.mirror_contracts import (wire_selection_sync,
+                                              wire_view_state_sync)
+    a, b = _tree(), _tree()
+    spec = _spec(sync_selection=True,
+                 view_state_sync=("expanded", "collapsed"))
+    wire_selection_sync(spec, a, b)
+    wire_view_state_sync(spec, a, b)
+    child = a.model().index(1, 0, a.model().index(2, 0))
+    a.selectionModel().select(child, QItemSelectionModel.ClearAndSelect)
+    picked = b.selectionModel().selectedIndexes()
+    assert [i.data() for i in picked] == ["p2c1"]
+    a.expand(a.model().index(1, 0))
+    assert b.isExpanded(b.model().index(1, 0))
+    b.collapse(b.model().index(1, 0))
+    assert not a.isExpanded(a.model().index(1, 0))
+    assert slot_errors == []
+
+
+@pytest.mark.parametrize("origin_is_source", [True, False])
+def test_scrolling_moves_the_other_views_content(qapp, slot_errors,
+                                                 origin_is_source):
+    """Both ways, and the content scrolls — not just the bar's marker
+    (a write with the bar's signals blocked never reached the view)."""
+    from PySide6.QtCore import QPoint
+    from weave.panel.mirror_contracts import wire_view_state_sync
+    a, b = _table(), _table()
+    wire_view_state_sync(_spec(view_state_sync=("verticalScrollBar",)),
+                         a, b)
+    qapp.processEvents()
+    origin, target = (a, b) if origin_is_source else (b, a)
+    origin.verticalScrollBar().setValue(12)
+    qapp.processEvents()
+    assert target.verticalScrollBar().value() == 12
+    assert target.indexAt(QPoint(4, 4)).row() == 12
+    assert slot_errors == []
+
+
+def test_column_widths_follow_and_lay_out(qapp, slot_errors):
+    from weave.panel.mirror_contracts import wire_view_state_sync
+    a, b = _table(), _table()
+    wire_view_state_sync(_spec(view_state_sync=("headerDataChanged",)),
+                         a, b)
+    b.horizontalHeader().resizeSection(0, 150)
+    qapp.processEvents()
+    assert a.columnWidth(0) == 150
+    assert a.columnViewportPosition(1) == 150
+    assert slot_errors == []

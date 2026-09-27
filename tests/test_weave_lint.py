@@ -955,6 +955,9 @@ class Delegating(CompositeValueWidget):
     def collapse(self, index):
         self._tree.collapse(index)
 
+    def model(self):
+        return self._tree.model()
+
     def verticalScrollBar(self):
         return self._tree.verticalScrollBar()
 
@@ -976,12 +979,12 @@ def test_wvw311_flags_a_wrapper_that_delegates_nothing():
     by_line = {d.lineno: d.message for d in diags}
     assert "'scrollBars'" in by_line.pop(12)            # unknown state name
     wrapped = by_line.pop(8)
-    for need in ("selectionModel()", "expand()/collapse()",
+    for need in ("selectionModel()", "expand()/collapse()/model()",
                  "verticalScrollBar()"):
         assert need in wrapped
     # Delegating forwards all of it; a QTableView brings its header and
     # selection model but is no tree, so 'expanded' finds no signal.
-    table = by_line.pop(47)
+    table = by_line.pop(50)
     assert "'expanded'/'collapsed'" in table
     assert "headerDataChanged" not in table and "selectionModel" not in table
     assert not by_line
