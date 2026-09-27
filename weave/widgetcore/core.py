@@ -23,7 +23,7 @@ debounce timers are owned by WidgetCore.
 from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Union
-from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QSize, QPointF
+from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QPointF
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
 from weave.contracts import EvalFenceHost
 from weave.logger import get_logger
