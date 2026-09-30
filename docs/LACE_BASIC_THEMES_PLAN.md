@@ -123,8 +123,8 @@ Both: **`body_gradient_enabled = False`** (solid body),
 | NODE `resize_handle_radius` / `width` | 4 / 2.0 | 10 / 3.0 | handle arc follows the corner |
 | NODE `resize_handle_offset` | −8 | −14 | ≈ −(radius + 4): smaller offsets let the arc poke out past the corner (seen in the stage-0 shots) |
 | NODE `connection_thickness` | 2 | 3 | |
-| PORT `radius` | 6 | 9 | |
-| PORT `inner_radius` | 3 | 5 | |
+| PORT `radius` | 8 | 9 | Basic keeps the dark theme's port size |
+| PORT `inner_radius` | 4 | 5 | |
 | PORT `offset` | 1 | 3 | |
 | TRACE `width` | 2.0 | 3.5 | |
 | TRACE `outline_width` | 0.75 | 1.25 | |

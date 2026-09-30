@@ -70,9 +70,9 @@ GEOMETRY_BASIC: ThemeDict = {
         "resize_handle_extend": 2,
         "connection_thickness": 2,
     },
-    StyleCategory.PORT: {
-        "radius": 6,
-        "inner_radius": 3,
+    StyleCategory.PORT: {     # the dark theme's (BASE_DEFAULTS) port size
+        "radius": 8,
+        "inner_radius": 4,
         "offset": 1,
     },
     StyleCategory.TRACE: {
