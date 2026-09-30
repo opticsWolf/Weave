@@ -8,6 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 """
 
 from typing import Dict, Any
+from weave.themes.basic_themes import PREVIEW_THEMES
 from weave.themes.core_theme import StyleCategory
 
 THEMES: Dict[str, Dict[StyleCategory, Dict[str, Any]]] = {
@@ -332,3 +333,7 @@ THEMES: Dict[str, Dict[StyleCategory, Dict[str, Any]]] = {
         },
     },
 }
+
+# Lace-basic previews (docs/LACE_BASIC_THEMES_PLAN.md, stage 0), offered
+# beside the hand-written themes above until the direction is settled.
+THEMES.update(PREVIEW_THEMES)

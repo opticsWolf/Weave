@@ -73,6 +73,7 @@ from lace.dock_theme import ThemeSpec, build_theme
 
 from weave.logger import get_logger
 from weave.themes.core_theme import BASE_DEFAULTS, StyleCategory
+from weave.themes.basic_themes import PREVIEW_THEMES
 from weave.themes.custom_theme import THEMES
 from weave.themes.styles import StyleManager
 
@@ -189,6 +190,8 @@ def register_weave_lace_themes() -> List[str]:
     """
     names: List[str] = []
     for weave_name in THEMES:
+        if weave_name in PREVIEW_THEMES:
+            continue    # Lace's own preset of the same name is the counterpart
         spec = derive_lace_spec(weave_name)
         if spec is None:
             continue
@@ -268,7 +271,11 @@ class LaceThemeBridge(QObject):
         Unknown weave themes (no registered counterpart) are skipped
         with a debug note — never a forced mismatch.
         """
-        lace_name = lace_theme_name(weave_name)
+        # Themes built from a Lace palette use that Lace preset directly.
+        if weave_name in PREVIEW_THEMES:
+            lace_name = weave_name
+        else:
+            lace_name = lace_theme_name(weave_name)
         if lace_name not in DOCK_THEMES:
             log.debug(
                 f"No lace counterpart registered for weave theme "
