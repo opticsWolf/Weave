@@ -164,6 +164,32 @@ The canvas theme submenu (`canvas/menu_submenus.py`) lists
 "Basics" and "Basics Neo", in Lace's dark → light order (taken from
 `THEME_GROUPS`), so the canvas menu and the Lace theme menu read the same.
 
+### 3.6a Widget style: LaceStyle instead of Fusion (done, lace-dock 0.8.4)
+
+Weave used to install Qt's Fusion (`AppThemeBridge`, app-wide) and hand
+node widgets a cached Fusion (`theme_mixin.get_proxy_style`). Both now
+install Lace's **LaceStyle** — a flat, vector-drawn `QProxyStyle` over
+Fusion (Lace `docs/theming_and_geometry.md` §12), which Lace recommends for
+widgets embedded in a `QGraphicsView`: vector paths stay sharp at any zoom.
+
+- `weave/themes/widget_style.py`: `create_widget_style(parent)` makes a
+  LaceStyle carrying the active dock theme's CORE tokens (`control_radius`,
+  `scrollbar`, `contrast`, `focus_width`, `outline_strength`,
+  `field_outline`, `splitter_length`) and keeps every style it made in step
+  through one subscriber on Lace's style manager — so the knobs follow a
+  theme switch with or without a `DockManager`.
+- `AppThemeBridge`: `APP_WIDGET_STYLE = "lace"`; any other value is still
+  a Qt style name (`"Fusion"`), `""` still skips.
+- `get_proxy_style()`: `PROXY_WIDGET_STYLE = "lace"`; the shared style is
+  parented to the `QApplication`.
+- Qt never propagates `setStyle` to children, and node containers carry
+  scoped stylesheets, so a node's leaf widgets paint with the **app**
+  style. LaceStyle therefore reaches them through `AppThemeBridge`; a host
+  that skips that bridge keeps its own app style inside nodes (unchanged
+  from the Fusion days).
+- `DockManager` keeps its default (`app_style=None`): the app style is
+  Weave's choice, made by `AppThemeBridge`.
+
 ### 3.7 Default theme and persisted names
 
 - `_DEFAULT_THEME` stays `"dark"` (Lace's `"default"` is also dark).

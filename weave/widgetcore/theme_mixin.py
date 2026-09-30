@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 widgets._theme — Mixin for theme/palette management inside proxy widgets.
 
 Encapsulates:
-- Fusion style caching and application.
+- Shared widget style (LaceStyle) caching and application.
 - Palette construction from node colours or global theme.
 - Proxy-root palette synchronisation.
 - StyleManager callback (``on_style_changed``).
@@ -41,7 +41,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget, QStyleFactory
+from PySide6.QtWidgets import QApplication, QWidget, QStyleFactory
 from PySide6.QtGui import QColor
 
 from weave.logger import get_logger
@@ -53,41 +53,46 @@ log = get_logger("ThemeMixin")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# Shared Fusion style instance
+# Shared widget style instance
 # ══════════════════════════════════════════════════════════════════════════════
 
-PROXY_WIDGET_STYLE: str = "Fusion"
-"""Qt style name applied to widgets inside nodes.  Must be a style that
-fully honours ``QPalette``."""
+PROXY_WIDGET_STYLE: str = "lace"
+"""Style applied to widgets inside nodes: ``"lace"`` is Lace's LaceStyle
+(vector-drawn, so embedded controls stay sharp at any canvas zoom; its
+knobs follow the dock theme), any other value a Qt style name.  Must be
+a style that fully honours ``QPalette``."""
 
-_fusion_style = None
+_proxy_style = None
 
 
 def get_proxy_style():
     """Return a cached QStyle instance for use inside proxy widgets.
 
-    Self-healing: ``QWidget.setStyle()`` transfers C++ ownership of the
-    style to the widget in PySide6, so destroying any styled widget
-    (e.g. deleting a node) can delete the shared C++ object out from
-    under this cache. Detect that with ``shiboken6.isValid`` and
-    recreate instead of handing out a dead wrapper.
+    The LaceStyle is parented to the ``QApplication`` so no single node
+    widget owns the shared C++ object.  Still self-healing: if the
+    object is destroyed anyway (``shiboken6.isValid`` is false), a fresh
+    one is made instead of handing out a dead wrapper.
     """
-    global _fusion_style
-    if _fusion_style is not None:
+    global _proxy_style
+    if _proxy_style is not None:
         import shiboken6
-        if not shiboken6.isValid(_fusion_style):
-            _fusion_style = None
-    if _fusion_style is None:
-        _fusion_style = QStyleFactory.create(PROXY_WIDGET_STYLE)
-        if _fusion_style is None:
+        if not shiboken6.isValid(_proxy_style):
+            _proxy_style = None
+    if _proxy_style is None:
+        if PROXY_WIDGET_STYLE.lower() == "lace":
+            from weave.themes.widget_style import create_widget_style
+            _proxy_style = create_widget_style(parent=QApplication.instance())
+        else:
+            _proxy_style = QStyleFactory.create(PROXY_WIDGET_STYLE)
+        if _proxy_style is None:
             log.warning(
                 f"QStyleFactory could not create '{PROXY_WIDGET_STYLE}' style. "
                 f"Available styles: {QStyleFactory.keys()}. "
                 f"Widget theming inside nodes may not work correctly."
             )
         else:
-            _fusion_style.setObjectName("fusion")
-    return _fusion_style
+            _proxy_style.setObjectName("weave_proxy_style")
+    return _proxy_style
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -116,7 +121,7 @@ class ThemeMixin:
     # ── Core palette application ─────────────────────────────────────────
 
     def _apply_container_background(self: QWidget) -> None:
-        """Apply Fusion style and palette to the widget.
+        """Apply the shared widget style and palette to the widget.
 
         ``WidgetCore`` itself is transparent (``autoFillBackground=False``).
         The palette is still built and applied so that interactive leaf
@@ -178,7 +183,7 @@ class ThemeMixin:
                 secure_node_transparency(root)
 
     def _apply_full_proxy_theme(self: QWidget) -> None:
-        """Post-patch theme setup: Fusion + palette on proxy root and children.
+        """Post-patch theme setup: widget style + palette on proxy root and children.
 
         Called by WidgetCore after ``_patch_parent_proxy`` succeeds.
         This is the primary installation point for ``secure_node_transparency``:

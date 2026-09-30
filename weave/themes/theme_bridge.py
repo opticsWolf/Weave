@@ -16,9 +16,10 @@ values into a full ``QPalette`` that is applied to either:
   (sidebars, property inspectors, toolbars) match the active theme, or
 - A specific ``QWidget`` subtree, if you only want to skin one panel.
 
-The bridge works best with the **Fusion** Qt style, which strictly
-honours ``QPalette`` colours on every platform.  Other platform styles
-(Windows, macOS) may partially ignore palette overrides.
+The bridge installs Lace's **LaceStyle** (a flat, vector-drawn Fusion
+that honours ``QPalette`` colours on every platform; see
+``weave.themes.widget_style``).  Platform styles (Windows, macOS) may
+partially ignore palette overrides.
 
 Usage
 -----
@@ -27,16 +28,16 @@ Usage
     from weave.themes.theme_bridge import AppThemeBridge
 
     app = QApplication(sys.argv)
-    bridge = AppThemeBridge()       # applies Fusion + skins the whole app
+    bridge = AppThemeBridge()       # applies LaceStyle + skins the whole app
 
     # … later, from anywhere:
-    apply_theme("warm")             # bridge auto-updates the palette
+    apply_theme("mocha")            # bridge auto-updates the palette
 
-    # Skip automatic Fusion (use whatever style the app already has):
+    # Skip automatic style application (keep the app's style):
     bridge = AppThemeBridge(style_name="")
 
-    # Use a different style:
-    bridge = AppThemeBridge(style_name="Windows")
+    # Use a stock Qt style instead:
+    bridge = AppThemeBridge(style_name="Fusion")
 
 Architecture
 ------------
@@ -63,6 +64,7 @@ from PySide6.QtWidgets import QApplication, QWidget, QStyleFactory
 
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.palette_bridge import resolve_theme_colors, build_theme_palette
+from weave.themes.widget_style import LACE_STYLE_NAME, create_widget_style
 
 from weave.logger import get_logger
 log = get_logger("AppThemeBridge")
@@ -71,14 +73,13 @@ log = get_logger("AppThemeBridge")
 # Default base style
 # ──────────────────────────────────────────────────────────────────────────────
 
-APP_WIDGET_STYLE: str = "Fusion"
-"""Qt style name applied to the application (or target widget) by the bridge.
+APP_WIDGET_STYLE: str = LACE_STYLE_NAME
+"""Style applied to the application (or target widget) by the bridge.
 
-Fusion is the only built-in Qt style that strictly honours every
-``QPalette`` role on all platforms.  Platform-native styles (Windows 11,
-macOS Aqua) silently ignore many palette overrides, which prevents the
-Weave theme from taking full effect on standard widgets such as sidebars,
-property panels and docked inspectors.
+``"lace"`` is Lace's LaceStyle, whose knobs follow the dock theme; any
+other value is a Qt style name (``"Fusion"``).  LaceStyle and Fusion
+strictly honour every ``QPalette`` role on all platforms; platform-native
+styles (Windows 11, macOS Aqua) silently ignore many palette overrides.
 
 Set this to ``""`` (empty string) before creating the bridge to skip
 automatic style application and rely on whatever style the application
@@ -96,7 +97,7 @@ class AppThemeBridge(QObject):
     so that standard Qt widgets match the active node-canvas theme.
 
     On construction the bridge optionally applies a palette-friendly Qt
-    style (default: **Fusion**) to the target.  This is necessary because
+    style (default: **LaceStyle**) to the target.  This is necessary because
     platform-native styles (Windows 11, macOS Aqua) ignore most
     ``QPalette`` roles, making theme colours invisible.
 
@@ -108,8 +109,8 @@ class AppThemeBridge(QObject):
     style_name : str | None
         Qt style to apply to the target before palette work.
         ``None`` (default) uses the module-level ``APP_WIDGET_STYLE``
-        constant (``"Fusion"``).  Pass ``""`` to skip automatic style
-        application entirely.
+        constant (``"lace"``, LaceStyle).  Pass ``""`` to skip automatic
+        style application entirely.
     parent : QObject | None
         Optional QObject parent for preventing premature garbage-collection.
     """
@@ -164,13 +165,17 @@ class AppThemeBridge(QObject):
         Parameters
         ----------
         style_name : str
-            Name of the Qt style to create (e.g. ``"Fusion"``).
-            If empty, no style is applied.
+            ``"lace"`` for LaceStyle, else the name of the Qt style to
+            create (e.g. ``"Fusion"``).  If empty, no style is applied.
         """
         if not style_name:
             return
 
-        style = QStyleFactory.create(style_name)
+        if style_name.lower() == LACE_STYLE_NAME:
+            # Parented to the target: setStyle() does not take ownership.
+            style = create_widget_style(parent=self._target)
+        else:
+            style = QStyleFactory.create(style_name)
         if style is None:
             log.warning(
                 f"QStyleFactory could not create '{style_name}' style. "
