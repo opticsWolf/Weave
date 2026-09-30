@@ -603,15 +603,42 @@ class ResizeHandle(ParentOwnedItem, QGraphicsObject):
         # createStroke works beautifully here because self._path is now continuous!
         return stroker.createStroke(self._path)
 
+    def _tint_source(self, source: str) -> Optional[QColor]:
+        """The node's current colour named by *source*, selection
+        highlight and custom colours included, or None if unknown."""
+        node = self._node
+        if source == 'outline' and hasattr(node, 'body'):
+            return node.body._outline_color
+        if source == 'header' and hasattr(node, 'header'):
+            return node.header._bg_color
+        if source == 'body' and hasattr(node, 'body'):
+            return node.body._bg_color
+        return None
+
+    def _grip_color(self, hover: bool) -> QColor:
+        """The grip colour, mixed toward the node's own colour when
+        ``resize_handle_tint_enabled`` is on."""
+        cfg = self._node._config
+        base = cfg['resize_handle_hover_color' if hover else 'resize_handle_color']
+        if not cfg.get('resize_handle_tint_enabled', False):
+            return base
+        src = self._tint_source(cfg.get('resize_handle_tint_source', 'outline'))
+        if src is None:
+            return base
+        t = max(0.0, min(1.0, float(cfg.get('resize_handle_tint_strength', 0.25))))
+        return QColor(
+            round(base.red() + (src.red() - base.red()) * t),
+            round(base.green() + (src.green() - base.green()) * t),
+            round(base.blue() + (src.blue() - base.blue()) * t),
+            base.alpha(),
+        )
+
     def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: Optional[QWidget] = None) -> None:
         cfg = self._node._config
 
-        if self._hovered or self._active:
-            color = cfg['resize_handle_hover_color']
-            width = cfg['resize_handle_hover_width']
-        else:
-            color = cfg['resize_handle_color']
-            width = cfg['resize_handle_width']
+        hover = self._hovered or self._active
+        color = self._grip_color(hover)
+        width = cfg['resize_handle_hover_width' if hover else 'resize_handle_width']
 
         pen = QPen(color, width)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)

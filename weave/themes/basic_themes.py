@@ -48,6 +48,11 @@ _SHARED: ThemeDict = {
         "body_gradient_enabled": False,
         "header_gradient_enabled": True,
         "header_bottom_line_enabled": True,
+        # The grip keeps its own colour, only nudged toward the node's
+        # outline (header-derived) colour.
+        "resize_handle_tint_enabled": True,
+        "resize_handle_tint_source": "outline",
+        "resize_handle_tint_strength": 0.25,
     },
 }
 

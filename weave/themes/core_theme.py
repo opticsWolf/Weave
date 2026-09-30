@@ -98,6 +98,11 @@ class NodeStyleSchema:
     resize_handle_hover_width: int = 4
     resize_handle_color: Optional[List[int]] = None
     resize_handle_hover_color: Optional[List[int]] = None
+    # Tint: mix the grip's colours toward one of the node's own live
+    # colours, so it follows custom header colours and selection.
+    resize_handle_tint_enabled: bool = False
+    resize_handle_tint_source: str = "outline"  # 'outline' | 'header' | 'body'
+    resize_handle_tint_strength: float = 0.25    # 0 = plain grip, 1 = source colour
 
     # Colors
     header_bg: Optional[List[int]] = None

@@ -75,6 +75,9 @@ class NodeConfigMixin:
                 'use_header_color_for_outline', 'link_header_body_outline',
                 'title_text_color', 'title_text_color_from_header',
                 'outline_derive_lightness', 'outline_derive_saturation',
+                'resize_handle_color', 'resize_handle_hover_color',
+                'resize_handle_tint_enabled', 'resize_handle_tint_source',
+                'resize_handle_tint_strength',
             }
             if kwargs.keys() & _COLOR_KEYS:
                 self._update_colors(is_selected=self.isSelected())
@@ -260,6 +263,10 @@ class NodeConfigMixin:
         else:
             self.header.set_colors(base_h_bg, base_h_outline, title_color_base)
             self.body.set_colors(base_b_bg, base_b_outline)
+
+        # A tinted resize grip reads these colours at paint time.
+        if hasattr(self, 'handle'):
+            self.handle.update()
 
     def _handle_selection_change(self, is_selected: bool):
         """Triggers color updates and styling changes when selection changes."""

@@ -86,7 +86,7 @@ because `StyleManager`, `lace_themes` and tests import it.
 | NODE `header_color_palette` | 12 hues rotated from `accent` at the accent's own saturation / value, so every header in a theme sits in the same key as the Lace accent |
 | NODE `sel_border_color` | `accent`, lifted on dark / deepened on light |
 | NODE `hover_glow_color` | `text` at reduced alpha |
-| NODE `resize_handle_*` | `border` → `text` mix |
+| NODE `resize_handle_*` | `border` → `text` mix, then tinted 25 % toward the node's live outline colour (`resize_handle_tint_enabled` / `_source` / `_strength`) |
 | NODE `minimize_btn_*` | `text` at three alphas |
 | PORT `inner_color` | `base` |
 | PORT `label_color` | `text` mixed 20 % toward `surface` |
@@ -121,7 +121,7 @@ Both: **`body_gradient_enabled = False`** (solid body),
 | NODE `hover_glow_width` | 4 | 7 | |
 | NODE `shadow_offset` / `blur_radius` | 2 / 5 | 4 / 10 | the card floats a little higher |
 | NODE `resize_handle_radius` / `width` | 4 / 2.0 | 10 / 3.0 | handle arc follows the corner |
-| NODE `resize_handle_offset` | −8 | −14 | ≈ −(radius + 4): smaller offsets let the arc poke out past the corner (seen in the stage-0 shots) |
+| NODE `resize_handle_offset` / `extend` | −4·√2 / 8 | −14 / 3 | basic: arc concentric with the body corner, long legs so the grip isn't a speck; neo: ≈ −(radius + 4) |
 | NODE `connection_thickness` | 2 | 3 | |
 | PORT `radius` | 8 | 9 | Basic keeps the dark theme's port size |
 | PORT `inner_radius` | 4 | 5 | |
