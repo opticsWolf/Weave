@@ -22,6 +22,7 @@ the dock chrome.  See ``docs/LACE_BASIC_THEMES_PLAN.md``.
 """
 
 import colorsys
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence
 
@@ -63,11 +64,14 @@ GEOMETRY_BASIC: ThemeDict = {
         "hover_glow_width": 4.0,
         "shadow_offset": 2.0,
         "shadow_blur_radius": 5.0,
+        # The grip traces the body's corner: same radius, arc centred on the
+        # corner's centre (the offset runs along the diagonal, hence √2).
+        # A 4px arc alone is a speck, so the straight legs carry the length.
         "resize_handle_radius": 4,
         "resize_handle_width": 2.0,
         "resize_handle_hover_width": 2.5,
-        "resize_handle_offset": -8,
-        "resize_handle_extend": 2,
+        "resize_handle_offset": -4 * math.sqrt(2),
+        "resize_handle_extend": 8,
         "connection_thickness": 2,
     },
     StyleCategory.PORT: {     # the dark theme's (BASE_DEFAULTS) port size
