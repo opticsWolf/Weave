@@ -36,10 +36,7 @@ def main():
     # (it would apply its initial theme and then silently stop syncing).
     try:
         from weave.themes.theme_bridge import AppThemeBridge
-        from weave.themes.lace_themes import (
-            LaceThemeBridge, register_weave_lace_themes,
-        )
-        register_weave_lace_themes()
+        from weave.themes.lace_themes import LaceThemeBridge
         theme_bridges = (AppThemeBridge(), LaceThemeBridge())
     except ImportError:
         theme_bridges = None

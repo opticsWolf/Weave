@@ -399,6 +399,24 @@ def _mix(a: QColor, b: QColor, t: float) -> QColor:
                   round(a.blue() + (b.blue() - a.blue()) * t))
 
 
+def _luma(c: QColor) -> float:
+    return 0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue()
+
+
+#: Least luminance the ``Light`` role sits above the body by.
+_LIGHT_MIN_LIFT = 14.0
+
+
+def _light_role(body: QColor) -> QColor:
+    """``body.lighter(150)``, but lifted toward white when that buys too
+    little: on a near-black body (Lace midnight) the multiplier barely
+    moves, and ``Light`` paints structure such as splitter grooves."""
+    light = QColor(body).lighter(150)
+    if _luma(light) - _luma(body) >= _LIGHT_MIN_LIFT:
+        return light
+    return _mix(body, QColor(255, 255, 255), _LIGHT_MIN_LIFT / max(1.0, 255.0 - _luma(body)))
+
+
 def alpha_blend(base: QColor, overlay: QColor) -> QColor:
     """Alpha-composite *overlay* over *base*, returning an opaque QColor.
 
@@ -592,7 +610,7 @@ def build_theme_palette(
     # Structural roles — NOT blended; these are for frame edges and
     # sunken/raised borders that should stay consistent.
     pal.setColor(QPalette.ColorRole.Mid,    QColor(c.body_bg).lighter(130))
-    pal.setColor(QPalette.ColorRole.Light,  QColor(c.body_bg).lighter(150))
+    pal.setColor(QPalette.ColorRole.Light,  _light_role(c.body_bg))
     pal.setColor(QPalette.ColorRole.Dark,   QColor(c.body_bg).darker(130))
     pal.setColor(QPalette.ColorRole.Shadow, QColor(0, 0, 0, 80))
 

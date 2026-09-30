@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.style_registry import register_style_category
+from weave.themes.basic_themes import Palette, mix_rgb, per_basic_theme
 from weave.panel import MirrorContract
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
@@ -54,29 +55,22 @@ _PLOTSTYLE_DARK_DEFAULTS: Dict[str, Any] = {
     "primary_line_color": [97, 175, 239, 255],
 }
 
-_PLOTSTYLE_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = {
-    "light": {
-        "bg_color":           [253, 253, 253, 255],
-        "fg_color":           [40, 42, 54, 255],
-        "axis_color":         [150, 155, 165, 255],
-        "grid_color":         [230, 235, 240, 255],
-        "primary_line_color": [40, 80, 180, 255],
-    },
-    "midnight": {
-        "bg_color":           [12, 14, 22, 255],
-        "fg_color":           [200, 205, 215, 255],
-        "axis_color":         [60, 65, 80, 255],
-        "grid_color":         [25, 28, 40, 255],
-        "primary_line_color": [110, 190, 255, 255],
-    },
-    "warm": {
-        "bg_color":           [38, 34, 30, 255],
-        "fg_color":           [230, 220, 200, 255],
-        "axis_color":         [115, 105, 95, 255],
-        "grid_color":         [55, 50, 45, 255],
-        "primary_line_color": [240, 140, 70, 255],
-    },
-}
+def _plot_colours(name: str, p: Palette, neo: bool) -> Dict[str, Any]:
+    """Plot colours from a Lace basic palette: the ground is the canvas
+    base (the page surface on light themes), the line the accent, lifted
+    on dark grounds."""
+    bg = p.surface if p.is_light else p.base
+    return {
+        "bg_color":           list(bg),
+        "fg_color":           list(p.text),
+        "axis_color":         mix_rgb(p.text, bg, 0.55),
+        "grid_color":         mix_rgb(bg, p.border, 0.8),
+        "primary_line_color": list(p.accent) if p.is_light
+                              else mix_rgb(p.accent, [255, 255, 255], 0.25),
+    }
+
+
+_PLOTSTYLE_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = per_basic_theme(_plot_colours)
 
 PLOTSTYLE = register_style_category(
     name="PLOTSTYLE",

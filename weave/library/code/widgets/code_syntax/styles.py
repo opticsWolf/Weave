@@ -14,6 +14,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
    from PySide6.QtGui import QFont
 
+from weave.themes.basic_themes import (
+    Palette, mix_rgb, per_basic_theme, with_alpha,
+)
 from weave.themes.style_registry import register_style_category
 
 __all__ = ["CodeSyntaxStyleSchema", "CODESYNTAX"]
@@ -114,56 +117,78 @@ _CODESYNTAX_DARK_DEFAULTS: Dict[str, Any] = {
     "diff_context_color": [150, 155, 165, 255],
 }
 
-_CODESYNTAX_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = {
-    "light": {
-        "bg_color":                [253, 253, 253, 255],
-        "fg_color":                [40, 42, 54, 255],
-        "selection_bg_color":      [180, 215, 250, 200],
-        "selection_fg_color":      [20, 22, 30, 255],
-        "current_line_color":      [0, 0, 0, 14],
-        "gutter_bg_color":         [244, 246, 248, 255],
-        "keyword_color":       [120, 30, 180, 255],
-        "builtin_color":       [0, 110, 130, 255],
-        "function_color":      [40, 80, 180, 255],
-        "string_color":        [10, 130, 30, 255],
-        "comment_color":       [130, 135, 145, 255],
-    },
-    "midnight": {
-        "bg_color":           [12, 14, 22,  255],
-        "gutter_bg_color":    [10, 12, 18,  255],
-        "keyword_color":      [200, 130, 220, 255],
-        "function_color":     [110, 190, 255, 255],
-        "string_color":       [160, 220, 130, 255],
-    },
-    "warm": {
-        "bg_color":                [38, 34, 30, 255],
-        "fg_color":                [230, 220, 200, 255],
-        "selection_bg_color":      [95, 65, 50, 160],
-        "selection_fg_color":      [255, 245, 230, 255],
-        "current_line_color":      [255, 255, 255, 12],
-        "gutter_bg_color":         [32, 28, 25, 255],
-        "gutter_fg_color":         [115, 105, 95, 255],
-        "gutter_active_fg_color":  [240, 180, 100, 255],
-        "gutter_separator_color":  [55, 50, 45, 255],
-        "caret_color":             [255, 210, 100, 255],
-        "match_bracket_bg_color":  [180, 120, 80, 90],
-        "keyword_color":       [240, 140, 70, 255],
-        "builtin_color":       [210, 170, 100, 255],
-        "type_color":          [180, 160, 120, 255],
-        "constant_color":      [215, 130, 100, 255],
-        "self_color":          [220, 110, 90, 255],
-        "class_color":         [235, 190, 100, 255],
-        "function_color":      [230, 180, 90, 255],
-        "function_call_color": [245, 200, 120, 255],
-        "decorator_color":     [200, 160, 100, 255],
-        "string_color":        [160, 175, 100, 255],
-        "docstring_color":     [135, 150, 90, 255],
-        "number_color":        [210, 130, 150, 255],
-        "comment_color":       [125, 115, 105, 255],
-        "operator_color":      [185, 175, 160, 255],
-        "punctuation_color":   [165, 155, 140, 255],
-    }
+# Token colours for light grounds; dark grounds use the defaults above.
+_LIGHT_TOKENS: Dict[str, Any] = {
+    "keyword_color":       [120, 30, 180, 255],
+    "builtin_color":       [0, 110, 130, 255],
+    "type_color":          [0, 110, 130, 255],
+    "constant_color":      [170, 90, 0, 255],
+    "self_color":          [180, 40, 60, 255],
+    "class_color":         [150, 90, 0, 255],
+    "function_color":      [40, 80, 180, 255],
+    "function_call_color": [40, 80, 180, 255],
+    "decorator_color":     [150, 90, 0, 255],
+    "string_color":        [10, 130, 30, 255],
+    "docstring_color":     [60, 120, 60, 255],
+    "number_color":        [170, 90, 0, 255],
+    "comment_color":       [120, 125, 135, 255],
+    "operator_color":      [70, 75, 90, 255],
+    "punctuation_color":   [90, 95, 105, 255],
+    "diff_added_bg":      [200, 240, 205, 160],
+    "diff_added_fg":      [20, 100, 40, 255],
+    "diff_removed_bg":    [250, 210, 210, 160],
+    "diff_removed_fg":    [150, 30, 30, 255],
+    "diff_header_bg":     [210, 225, 245, 160],
+    "diff_header_fg":     [30, 70, 140, 255],
+    "diff_meta_color":    [100, 105, 120, 255],
+    "diff_context_color": [110, 115, 125, 255],
 }
+
+# Mocha (the former warm theme) keeps warm's own token colours.
+_WARM_TOKENS: Dict[str, Any] = {
+    "keyword_color":       [240, 140, 70, 255],
+    "builtin_color":       [210, 170, 100, 255],
+    "type_color":          [180, 160, 120, 255],
+    "constant_color":      [215, 130, 100, 255],
+    "self_color":          [220, 110, 90, 255],
+    "class_color":         [235, 190, 100, 255],
+    "function_color":      [230, 180, 90, 255],
+    "function_call_color": [245, 200, 120, 255],
+    "decorator_color":     [200, 160, 100, 255],
+    "string_color":        [160, 175, 100, 255],
+    "docstring_color":     [135, 150, 90, 255],
+    "number_color":        [210, 130, 150, 255],
+    "comment_color":       [125, 115, 105, 255],
+    "operator_color":      [185, 175, 160, 255],
+    "punctuation_color":   [165, 155, 140, 255],
+}
+
+
+def _syntax_colours(name: str, p: Palette, neo: bool) -> Dict[str, Any]:
+    """Surface colours from a Lace basic palette, plus a token set."""
+    bg = p.surface if p.is_light else p.base
+    shade = [0, 0, 0] if p.is_light else [255, 255, 255]
+    out: Dict[str, Any] = {
+        "bg_color":               list(bg),
+        "fg_color":               list(p.text),
+        "selection_bg_color":     with_alpha(p.accent, 90 if p.is_light else 140),
+        "selection_fg_color":     list(p.text),
+        "current_line_color":     shade + [14],
+        "gutter_bg_color":        mix_rgb(bg, p.border, 0.25),
+        "gutter_fg_color":        mix_rgb(p.text, bg, 0.55),
+        "gutter_active_fg_color": list(p.text),
+        "gutter_separator_color": list(p.border),
+        "caret_color":            list(p.text),
+        "match_bracket_bg_color": with_alpha(p.accent, 90),
+    }
+    if p.is_light:
+        out.update(_LIGHT_TOKENS)
+    elif name == "mocha":
+        out.update(_WARM_TOKENS)
+    return out
+
+
+_CODESYNTAX_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = per_basic_theme(_syntax_colours)
 
 # Register at module-import time
 CODESYNTAX = register_style_category(

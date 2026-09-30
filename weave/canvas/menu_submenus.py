@@ -123,18 +123,29 @@ class SubmenuBuildersMixin:
             theme_menu.addAction(no_themes)
             return
 
-        for name in available:
-            # Pretty-print: "midnight" → "Midnight"
-            label = name.replace("_", " ").title()
-            action = QAction(label, theme_menu)
-            action.setCheckable(True)
-            action.setChecked(name == current)
-            # Use a theme-specific icon if one exists (e.g. "theme_warm"),
-            # otherwise fall back to the generic "theme" icon.
-            #if ic := (_icon(f"theme_{name}") or _icon("theme")):
-            #    action.setIcon(ic)
-            action.triggered.connect(partial(self._on_apply_theme, name))
-            theme_menu.addAction(action)
+        # Sections as in Lace's theme menu ("Basics", "Basics Neo"), dark
+        # to light; themes from plugins or files go last, under "Other".
+        from lace.dock_custom_theme import THEME_GROUPS
+        sections = []
+        placed = set()
+        for group in ("Basics", "Basics Neo"):
+            names = [n for n in THEME_GROUPS.get(group, ()) if n in available]
+            sections.append((group, names))
+            placed.update(names)
+        sections.append(("Other", [n for n in available if n not in placed]))
+
+        for group, names in sections:
+            if not names:
+                continue
+            theme_menu.addSection(group)
+            for name in names:
+                # Pretty-print: "mocha_neo" → "Mocha Neo"
+                label = name.replace("_", " ").title()
+                action = QAction(label, theme_menu)
+                action.setCheckable(True)
+                action.setChecked(name == current)
+                action.triggered.connect(partial(self._on_apply_theme, name))
+                theme_menu.addAction(action)
 
         theme_menu.addSeparator()
 

@@ -56,6 +56,8 @@ _SETTINGS_ORG  = "opticsWolf"
 _SETTINGS_APP  = "Weave"
 _SETTINGS_KEY  = "ui/active_theme"
 _DEFAULT_THEME = "dark"          # Hard fallback when everything else fails
+#: Retired theme names → their successors, for a persisted choice.
+_THEME_ALIASES = {"warm": "mocha"}
 
 # Workspace preference keys (persisted alongside the theme)
 _WS_GRID_TYPE        = "workspace/grid_type"
@@ -858,6 +860,7 @@ class StyleManager(QObject):
         third-party themes are available before the look-up is attempted.
         """
         persisted = self._load_persisted_theme_name()
+        persisted = _THEME_ALIASES.get(persisted, persisted)
 
         if persisted:
             if persisted in THEMES:

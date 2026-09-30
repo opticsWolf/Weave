@@ -1,59 +1,75 @@
 # -*- coding: utf-8 -*-
 """Weave themes built from Lace's basic palettes (docs/LACE_BASIC_THEMES_PLAN.md)."""
 
+import colorsys
+
 import pytest
-from lace.dock_custom_theme import THEME_SPECS
+from lace.color_science import contrast_ratio
+from lace.dock_custom_theme import THEME_GROUPS, THEME_SPECS
 
 from weave.themes.basic_themes import (
     BASIC_NAMES,
+    BASIC_THEMES,
     GEOMETRY_BASIC,
     GEOMETRY_NEO,
-    PREVIEW_THEMES,
+    TITLE_INK,
     build_basic_theme,
+    per_basic_theme,
+    theme_name,
 )
-from weave.themes.core_theme import StyleCategory
+from weave.themes.core_theme import BASE_DEFAULTS, StyleCategory
 from weave.themes.custom_theme import THEMES
+from weave.themes.warm_palettes import WARM_HEADER_PALETTE, WARM_TRACE_PALETTE
 
 C, N, P, T = (StyleCategory.CANVAS, StyleCategory.NODE,
               StyleCategory.PORT, StyleCategory.TRACE)
 
-
-def test_every_basic_name_is_a_lace_palette():
-    for name in BASIC_NAMES:
-        assert name in THEME_SPECS and f"{name}_neo" in THEME_SPECS
+ALL = [(name, neo) for neo in (False, True) for name in BASIC_NAMES]
+all_themes = pytest.mark.parametrize("name,neo", ALL, ids=[theme_name(*a) for a in ALL])
 
 
-def test_previews_are_offered_beside_the_existing_themes():
-    for name in PREVIEW_THEMES:
-        assert THEMES[name] is PREVIEW_THEMES[name]
-    for name in ("dark", "light", "midnight", "warm"):
-        assert name in THEMES
+def _hsv(c):
+    return colorsys.rgb_to_hsv(c[0] / 255, c[1] / 255, c[2] / 255)
 
 
-@pytest.mark.parametrize("name", BASIC_NAMES)
-@pytest.mark.parametrize("neo", [False, True])
+def _lum(c):
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def test_weave_themes_are_exactly_the_lace_basics():
+    lace = set(THEME_GROUPS["Basics"]) | set(THEME_GROUPS["Basics Neo"])
+    assert set(BASIC_THEMES) == lace
+    assert set(THEMES) == lace
+    assert "warm" not in THEMES
+
+
+def test_theme_order_follows_lace():
+    assert list(THEMES) == list(THEME_GROUPS["Basics"]) + list(THEME_GROUPS["Basics Neo"])
+
+
+@all_themes
 def test_palette_comes_from_lace(name, neo):
-    theme = build_basic_theme(name, neo)
+    theme = THEMES[theme_name(name, neo)]
     spec = THEME_SPECS[f"{name}_neo"]
     assert theme[C]["bg_color"][:3] == list(spec.base)[:3]
     assert theme[N]["body_bg"][:3] == list(spec.surface)[:3]
-    assert theme[N]["header_bg"][:3] == list(spec.accent)[:3]
+    assert theme[N]["body_text_color"][:3] == list(spec.text)[:3]
+    assert theme[N]["header_bg"] == theme[N]["header_color_palette"][0]
     assert theme[N]["outline_color"][3] == 255     # neo border, never the
                                                     # transparent classic one
 
 
-@pytest.mark.parametrize("name", BASIC_NAMES)
-@pytest.mark.parametrize("neo", [False, True])
+@all_themes
 def test_solid_body_gradient_header(name, neo):
-    node = build_basic_theme(name, neo)[N]
+    node = THEMES[theme_name(name, neo)][N]
     assert node["body_gradient_enabled"] is False
     assert node["header_gradient_enabled"] is True
 
 
-@pytest.mark.parametrize("neo", [False, True])
-def test_geometry_is_the_preset(neo):
+@all_themes
+def test_geometry_is_the_preset(name, neo):
     geometry = GEOMETRY_NEO if neo else GEOMETRY_BASIC
-    theme = build_basic_theme("mocha", neo)
+    theme = THEMES[theme_name(name, neo)]
     for category, values in geometry.items():
         for key, value in values.items():
             assert theme[category][key] == value
@@ -68,8 +84,80 @@ def test_neo_is_heavier_than_basic():
     assert n[T]["width"] > b[T]["width"]
 
 
-def test_header_palette_is_twelve_distinct_opaque_colours():
-    palette = build_basic_theme("mocha", False)[N]["header_color_palette"]
+@all_themes
+def test_header_palette_is_twelve_distinct_opaque_colours(name, neo):
+    palette = THEMES[theme_name(name, neo)][N]["header_color_palette"]
     assert len(palette) == 12
     assert len({tuple(c) for c in palette}) == 12
     assert all(c[3] == 255 for c in palette)
+
+
+@all_themes
+def test_title_reads_on_every_header(name, neo):
+    theme = THEMES[theme_name(name, neo)]
+    assert theme[N]["title_text_color"] == TITLE_INK
+    for c in theme[N]["header_color_palette"]:
+        assert contrast_ratio(TITLE_INK, c) >= 3.0
+
+
+@all_themes
+def test_body_text_reads_on_the_body(name, neo):
+    node = THEMES[theme_name(name, neo)][N]
+    if THEME_SPECS[name].is_light:
+        assert _lum(node["body_text_color"]) < _lum(node["body_bg"])
+    else:
+        assert _lum(node["body_text_color"]) > _lum(node["body_bg"])
+
+
+@pytest.mark.parametrize("name", [n for n in BASIC_NAMES if THEME_SPECS[n].is_light])
+def test_traces_stand_off_light_grounds(name):
+    theme = THEMES[name]
+    ground = theme[C]["bg_color"]
+    for c in theme[T]["trace_color_palette"]:
+        assert contrast_ratio(c, ground) >= 1.8
+
+
+def test_mocha_headers_sit_between_mocha_and_warm():
+    first = THEMES["mocha"][N]["header_color_palette"][0]
+    accent = THEME_SPECS["mocha_neo"].accent
+    for i in range(3):
+        lo, hi = sorted((accent[i], WARM_HEADER_PALETTE[0][i]))
+        assert lo - 1 <= first[i] <= hi + 1
+    assert first[:3] not in (list(accent)[:3], WARM_HEADER_PALETTE[0][:3])
+
+
+def test_mocha_traces_keep_the_type_hue_and_blend_toward_warm():
+    base = BASE_DEFAULTS[T]["trace_color_palette"]
+    traces = THEMES["mocha"][T]["trace_color_palette"]
+    assert len(traces) == len(base)
+    for i in (24, 59, 125, 166, 207):             # Bool, String, Int, Float, List
+        h, s, _ = _hsv(traces[i])
+        hb, sb, _ = _hsv(base[i])
+        _, sw, _ = _hsv(WARM_TRACE_PALETTE[i])
+        assert abs(h - hb) < 0.02
+        assert min(sb, sw) - 0.01 <= s <= max(sb, sw) + 0.01
+
+
+@pytest.mark.parametrize("name", ["mocha", "dark", "midnight"])
+@pytest.mark.parametrize("key,cat", [("header_color_palette", N), ("trace_color_palette", T)])
+def test_neo_colours_are_more_vibrant(name, key, cat):
+    basic = build_basic_theme(name, False)[cat][key]
+    neo = build_basic_theme(name, True)[cat][key]
+    # Near-greys can round to the same 8-bit colour; judge real colours.
+    chromatic = [(b, n) for b, n in zip(basic, neo) if _hsv(b)[1] > 0.25]
+    assert chromatic
+    assert all(_hsv(n)[1] > _hsv(b)[1] for b, n in chromatic)
+
+
+def test_per_basic_theme_covers_every_theme():
+    seen = per_basic_theme(lambda name, p, neo: {"name": name, "neo": neo})
+    assert set(seen) == set(THEMES)
+    assert seen["cream_neo"] == {"name": "cream", "neo": True}
+
+
+def test_custom_categories_have_every_theme():
+    from weave.library.code.widgets.code_syntax.styles import _CODESYNTAX_THEME_OVERRIDES
+    assert set(_CODESYNTAX_THEME_OVERRIDES) == set(THEMES)
+    assert _CODESYNTAX_THEME_OVERRIDES["cream"]["keyword_color"] != \
+        _CODESYNTAX_THEME_OVERRIDES["dark"].get("keyword_color")
+    assert _CODESYNTAX_THEME_OVERRIDES["mocha"]["keyword_color"] == [240, 140, 70, 255]

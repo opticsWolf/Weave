@@ -24,11 +24,13 @@ the dock chrome.  See ``docs/LACE_BASIC_THEMES_PLAN.md``.
 import colorsys
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Sequence
+from typing import Any, Callable, Dict, List, Sequence
 
+from lace.color_science import contrast_ratio
 from lace.dock_custom_theme import THEME_SPECS
 
-from weave.themes.core_theme import StyleCategory
+from weave.themes.core_theme import BASE_DEFAULTS, StyleCategory
+from weave.themes.warm_palettes import WARM_HEADER_PALETTE, WARM_TRACE_PALETTE
 
 ThemeDict = Dict[StyleCategory, Dict[str, Any]]
 
@@ -173,12 +175,12 @@ def palette_of(name: str) -> Palette:
     )
 
 
-def _mix(a: Sequence[int], b: Sequence[int], t: float, alpha: int = 255) -> List[int]:
+def mix_rgb(a: Sequence[int], b: Sequence[int], t: float, alpha: int = 255) -> List[int]:
     """*a* moved fraction *t* toward *b*, with an explicit alpha."""
     return [round(a[i] + (b[i] - a[i]) * t) for i in range(3)] + [alpha]
 
 
-def _with_alpha(c: Sequence[int], alpha: int) -> List[int]:
+def with_alpha(c: Sequence[int], alpha: int) -> List[int]:
     return [int(c[0]), int(c[1]), int(c[2]), alpha]
 
 
@@ -193,55 +195,157 @@ def _hue_palette(accent: Sequence[int], count: int = 12) -> List[List[int]]:
     return out
 
 
+def _hsv(c: Sequence[int]):
+    return colorsys.rgb_to_hsv(c[0] / 255, c[1] / 255, c[2] / 255)
+
+
+def _rgb(h: float, s: float, v: float, alpha: int = 255) -> List[int]:
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return [round(r * 255), round(g * 255), round(b * 255), alpha]
+
+
+#: Below this HSV saturation a colour counts as grey: its hue is noise.
+_GREY = 0.08
+
+
+def _blend_hsv(a: Sequence[int], b: Sequence[int], t: float,
+               keep_hue: bool = False) -> List[int]:
+    """*a* moved fraction *t* toward *b* in HSV, hue along the short arc.
+    ``keep_hue`` holds *a*'s hue and blends only saturation and value."""
+    ha, sa, va = _hsv(a)
+    hb, sb, vb = _hsv(b)
+    if sa < _GREY or sb < _GREY:
+        return mix_rgb(a, b, t)
+    if keep_hue:
+        h = ha
+    else:
+        dh = (hb - ha + 0.5) % 1.0 - 0.5
+        h = ha + dh * t
+    return _rgb(h, sa + (sb - sa) * t, va + (vb - va) * t)
+
+
+def _vivid(c: Sequence[int]) -> List[int]:
+    """*c* a notch more saturated and brighter: the neo look."""
+    h, s, v = _hsv(c)
+    if s < _GREY:
+        return _rgba(c)
+    return _rgb(h, s * _NEO_SATURATION, v * _NEO_VALUE, _rgba(c)[3])
+
+
+def _calm(c: Sequence[int]) -> List[int]:
+    """*c* with room left for neo's lift: saturation held under
+    1 / ``_NEO_SATURATION``, so a fully saturated palette (Lace ``dark``)
+    still reads a notch calmer on the Basic geometry than on Neo."""
+    h, s, v = _hsv(c)
+    cap = 1.0 / _NEO_SATURATION
+    if s <= cap:
+        return _rgba(c)
+    return _rgb(h, cap, v, _rgba(c)[3])
+
+
+def _geometry_tone(colours: List[List[int]], neo: bool) -> List[List[int]]:
+    return [_vivid(c) if neo else _calm(c) for c in colours]
+
+
+#: Neo's lift over basic for header and trace colours.
+_NEO_SATURATION = 1.12
+_NEO_VALUE = 1.03
+
+#: Palettes whose header and trace colours blend toward the warm theme's,
+#: and by how much.
+_WARM_BLEND = {"mocha": 0.5}
+
+
+#: Node titles are light on every basic theme: all eight Lace accents are
+#: mid-dark, whatever the ground.
+TITLE_INK = [240, 242, 246, 255]
+
+#: Minimum title-on-header contrast (bold title text, WCAG "large").
+_TITLE_CONTRAST = 3.0
+
+
+def _readable(c: Sequence[int], ink: Sequence[int] = TITLE_INK) -> List[int]:
+    """*c* darkened (HSV value) until *ink* reads on it: rotating the
+    accent's hue to yellow or green at the same value gives a header far
+    lighter than the accent."""
+    h, s, v = _hsv(c)
+    out = _rgba(c)
+    while contrast_ratio(ink, out) < _TITLE_CONTRAST and v > 0.2:
+        v -= 0.02
+        out = _rgb(h, s, v, out[3])
+    return out
+
+
+def _header_palette(name: str, p: Palette, neo: bool) -> List[List[int]]:
+    colours = _hue_palette(p.accent)
+    t = _WARM_BLEND.get(name)
+    if t is not None:
+        colours = [_blend_hsv(a, b, t) for a, b in zip(colours, WARM_HEADER_PALETTE, strict=True)]
+    return [_readable(c) for c in _geometry_tone(colours, neo)]
+
+
+def _trace_palette(name: str, neo: bool) -> List[List[int]]:
+    """Trace colours by port-type index.  Each index keeps the default
+    palette's hue, so types stay recognisable; the warm blend moves only
+    saturation and value (warm's own hues drift off the type colours)."""
+    base = BASE_DEFAULTS[StyleCategory.TRACE]["trace_color_palette"]
+    t = _WARM_BLEND.get(name)
+    if t is None:
+        colours = [_rgba(c) for c in base]
+    else:
+        # Warm carries 259 entries against the default's 256; the tail
+        # past the default's last index has no port type to colour.
+        colours = [_blend_hsv(c, w, t, keep_hue=True)
+                   for c, w in zip(base, WARM_TRACE_PALETTE, strict=False)]
+    return _geometry_tone(colours, neo)
+
+
 def _colours(p: Palette) -> ThemeDict:
     """The palette-driven (geometry-free) half of a theme."""
     light = p.is_light
-    ink = [20, 22, 26, 255] if light else [240, 242, 246, 255]
     shade = [0, 0, 0]
     return {
         StyleCategory.CANVAS: {
             "bg_color": list(p.base),
-            "grid_color": _mix(p.base, p.border, 0.55),
+            "grid_color": mix_rgb(p.base, p.border, 0.55),
         },
         StyleCategory.NODE: {
-            "header_bg": list(p.accent),
-            "header_color_palette": _hue_palette(p.accent),
             "body_bg": list(p.surface),
             "outline_color": list(p.border),
-            "title_text_color": ink,
+            "title_text_color": list(TITLE_INK),
             "body_text_color": list(p.text),
-            "sel_border_color": _mix(p.accent, [0, 0, 0] if light else [255, 255, 255], 0.2),
-            "hover_glow_color": _with_alpha(p.text, 200),
-            "resize_handle_color": _mix(p.border, p.text, 0.3),
-            "resize_handle_hover_color": _mix(p.border, p.text, 0.6),
-            "minimize_btn_normal_color": _with_alpha(p.text, 192),
-            "minimize_btn_hover_color": _with_alpha(p.text, 230),
-            "minimize_btn_minimized_color": _with_alpha(p.text, 160),
+            "sel_border_color": mix_rgb(p.accent, [0, 0, 0] if light else [255, 255, 255], 0.2),
+            "hover_glow_color": with_alpha(p.text, 200),
+            "resize_handle_color": mix_rgb(p.border, p.text, 0.3),
+            "resize_handle_hover_color": mix_rgb(p.border, p.text, 0.6),
+            "minimize_btn_normal_color": with_alpha(p.text, 192),
+            "minimize_btn_hover_color": with_alpha(p.text, 230),
+            "minimize_btn_minimized_color": with_alpha(p.text, 160),
             "header_bottom_line_shift": -30 if light else 40,
-            "hl_title_bright": -25 if light else 25,
+            "hl_title_bright": 25,          # the title ink is light everywhere
         },
         StyleCategory.PORT: {
             "inner_color": list(p.base),
-            "label_color": _mix(p.text, p.surface, 0.2),
+            "label_color": mix_rgb(p.text, p.surface, 0.2),
             "label_connected_color_shift": -40 if light else 40,
         },
         StyleCategory.TRACE: {
             "outline_color": shade + [32 if light else 64],
             "shadow_color": shade + [24 if light else 48],
-            "drag_color": _with_alpha(p.text, 200),
-            "drag_outline_color": _with_alpha(p.base, 64),
-            "drag_shadow_color": _with_alpha(p.base, 48),
+            "drag_color": with_alpha(p.text, 200),
+            "drag_outline_color": with_alpha(p.base, 64),
+            "drag_shadow_color": with_alpha(p.base, 48),
         },
         StyleCategory.MINIMAP: {
-            "bg_color": _with_alpha(p.surface, 200),
+            "bg_color": with_alpha(p.surface, 200),
             "border_color": list(p.border),
-            "lens_fill_color": _with_alpha(p.accent, 40),
-            "lens_border_color": _with_alpha(p.accent, 110),
-            "node_color": _mix(p.border, p.text, 0.25),
-            "icon_hover_color": _with_alpha(p.text, 30),
-            "active_icon_color": _mix(p.text, p.surface, 0.3),
-            "text_color": _mix(p.text, p.surface, 0.3),
-            "snap_color": _with_alpha(p.accent, 140),
+            "lens_fill_color": with_alpha(p.accent, 40),
+            "lens_border_color": with_alpha(p.accent, 110),
+            "node_color": mix_rgb(p.border, p.text, 0.25),
+            "icon_hover_color": with_alpha(p.text, 30),
+            "active_icon_color": mix_rgb(p.text, p.surface, 0.3),
+            "text_color": mix_rgb(p.text, p.surface, 0.3),
+            "snap_color": with_alpha(p.accent, 140),
         },
     }
 
@@ -258,12 +362,56 @@ def build_basic_theme(name: str, neo: bool) -> ThemeDict:
     """The Weave theme for Lace basic palette *name* on the Basic or Neo
     geometry."""
     geometry = GEOMETRY_NEO if neo else GEOMETRY_BASIC
-    return _merge(_colours(palette_of(name)), _SHARED, geometry)
+    p = palette_of(name)
+    headers = _header_palette(name, p, neo)
+    traces = _trace_palette(name, neo)
+    if p.is_light:
+        traces = [_on_ground(c, p.base) for c in traces]
+    hues: ThemeDict = {
+        StyleCategory.NODE: {
+            "header_bg": headers[0],
+            "header_color_palette": headers,
+        },
+        StyleCategory.TRACE: {"trace_color_palette": traces},
+    }
+    return _merge(_colours(p), hues, _SHARED, geometry)
 
 
-#: Themes offered while the direction is reviewed (plan stage 0).  Stage 1
-#: replaces this with all of BASIC_NAMES in both geometries.
-PREVIEW_THEMES: Dict[str, ThemeDict] = {
-    "mocha": build_basic_theme("mocha", neo=False),
-    "mocha_neo": build_basic_theme("mocha", neo=True),
+#: Minimum trace-on-canvas contrast on the light grounds.
+_TRACE_CONTRAST = 1.8
+
+
+def _on_ground(c: Sequence[int], ground: Sequence[int]) -> List[int]:
+    """*c* darkened until it stands off a light *ground*: the trace
+    palette is tuned for dark canvases (white exec lines, bright yellows)."""
+    h, s, v = _hsv(c)
+    out = _rgba(c)
+    while contrast_ratio(out, ground) < _TRACE_CONTRAST and v > 0.1:
+        v -= 0.03
+        out = _rgb(h, s, v, out[3])
+    return out
+
+
+def theme_name(name: str, neo: bool) -> str:
+    """Weave (and Lace) name of basic palette *name* on a geometry."""
+    return f"{name}_neo" if neo else name
+
+
+#: All sixteen themes: the basics dark → light, then their neo twins.
+BASIC_THEMES: Dict[str, ThemeDict] = {
+    theme_name(name, neo): build_basic_theme(name, neo)
+    for neo in (False, True) for name in BASIC_NAMES
 }
+
+
+def per_basic_theme(
+    fn: Callable[[str, Palette, bool], Dict[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """``{theme name: fn(palette name, palette, neo)}`` for all sixteen
+    themes — how a custom style category derives its per-theme overrides
+    from the same Lace palettes (see
+    ``style_registry.register_style_category``)."""
+    return {
+        theme_name(name, neo): fn(name, palette_of(name), neo)
+        for neo in (False, True) for name in BASIC_NAMES
+    }

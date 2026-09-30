@@ -1,8 +1,10 @@
 # Lace 0.8.2 Basic Themes in Weave — Implementation Plan
 
-Status: **preview stage** — two preview themes (`mocha`, `mocha_neo`) are in
-the tree to check the direction; the existing Weave themes (`dark`, `light`,
-`midnight`, `warm`) are untouched until the look is signed off.
+Status: **implemented** — Weave's built-in themes are the 16 Lace basics
+(`THEMES == BASIC_THEMES`); the hand-written `dark` / `light` / `midnight` /
+`warm` are gone (`warm` → `mocha` for a persisted choice), the dock bridge
+applies Lace's theme of the same name, and code-syntax / plot colours are
+derived from the same palettes.
 
 ## 1. Goal
 
@@ -81,9 +83,11 @@ because `StyleManager`, `lace_themes` and tests import it.
 | NODE `body_bg` | `surface` |
 | NODE `outline_color` | `border` (used when a node opts out of the header-derived outline) |
 | NODE `body_text_color` | `text` |
-| NODE `title_text_color` | near-white on dark themes, near-black on light ones; hue still follows the header (`title_text_color_from_header`) |
-| NODE `header_bg` | `accent` |
-| NODE `header_color_palette` | 12 hues rotated from `accent` at the accent's own saturation / value, so every header in a theme sits in the same key as the Lace accent |
+| NODE `title_text_color` | near-white on **every** theme (`TITLE_INK`): all eight Lace accents are mid-dark, light grounds included; hue still follows the header (`title_text_color_from_header`) |
+| NODE `header_bg` | the palette's first colour (≈ `accent`) |
+| NODE `header_color_palette` | 12 hues rotated from `accent` at the accent's own saturation / value; mocha blends 50 % toward the former warm theme's headers (`_WARM_BLEND`); each colour then darkened until the title ink reaches 3:1 contrast (a yellow at the accent's value is far lighter than the accent) |
+| TRACE `trace_color_palette` | `BASE_DEFAULTS`' type colours; mocha keeps each type's hue and blends saturation / value 50 % toward warm's; on light grounds each colour darkened to ≥ 1.8:1 against the canvas |
+| header / trace tone by geometry | Neo: saturation ×1.12, value ×1.03. Basic: saturation capped at 1/1.12, so even a fully saturated palette (Lace `dark`) is a notch calmer than its neo twin |
 | NODE `sel_border_color` | `accent`, lifted on dark / deepened on light |
 | NODE `hover_glow_color` | `text` at reduced alpha |
 | NODE `resize_handle_*` | `border` → `text` mix, then tinted 25 % toward the node's live outline colour (`resize_handle_tint_enabled` / `_source` / `_strength`) |
@@ -199,7 +203,20 @@ widgets embedded in a `QGraphicsView`: vector paths stay sharp at any zoom.
 
 ## 4. Stages
 
-### Stage 0 — preview (this commit)
+Stages 0–3 are done; stage 4's screenshot sheets were checked (16 themes,
+basic beside neo). Notes from the implementation:
+
+- `Light` palette role: `body.lighter(150)` barely moves on Lace
+  midnight's near-black body, so `palette_bridge._light_role` lifts it at
+  least 14 luminance toward white (splitter grooves stay visible).
+- `QPalette.Accent` is set alongside `Highlight` (LaceStyle's accent on
+  Qt ≥ 6.6), so node widgets keep the header colour.
+- The theme submenu has "Basics" / "Basics Neo" sections from Lace's
+  `THEME_GROUPS`, plus "Other" for plugin or file themes.
+- `basic_themes.per_basic_theme(fn)` builds a custom category's per-theme
+  overrides for all 16 names (code syntax, plot).
+
+### Stage 0 — preview
 
 - Add `weave/themes/basic_themes.py` with the palette reader, the two
   geometries and `build_basic_theme()`.

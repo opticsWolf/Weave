@@ -1,0 +1,46 @@
+# -*- coding: utf-8 -*-
+"""The dock chrome follows Weave's theme by name (LaceThemeBridge)."""
+
+import pytest
+from lace.dock_style_manager import DockStyleManager
+from PySide6.QtWidgets import QApplication
+
+from weave.themes.custom_theme import THEMES
+from weave.themes.lace_themes import LaceThemeBridge
+from weave.themes.styles import StyleManager
+
+
+@pytest.fixture
+def manager():
+    QApplication.instance() or QApplication([])
+    sm = StyleManager.instance()
+    previous = sm.current_theme
+    yield sm
+    sm.apply_theme(previous)
+
+
+def test_every_theme_lands_lace_on_the_same_name(manager):
+    bridge = LaceThemeBridge(sync_on_start=False)
+    try:
+        for name in THEMES:
+            assert manager.apply_theme(name)
+            assert DockStyleManager.instance().current_theme == name
+    finally:
+        del bridge
+
+
+def test_an_unknown_theme_leaves_the_chrome(manager):
+    bridge = LaceThemeBridge(sync_on_start=False)
+    try:
+        assert bridge.apply_for_weave_theme("mocha")
+        assert not bridge.apply_for_weave_theme("no_such_theme")
+        assert DockStyleManager.instance().current_theme == "mocha"
+    finally:
+        del bridge
+
+
+def test_a_persisted_warm_restores_as_mocha(manager, monkeypatch):
+    monkeypatch.setattr(StyleManager, "_load_persisted_theme_name",
+                        staticmethod(lambda: "warm"))
+    assert manager.restore_theme() == "mocha"
+    assert manager.current_theme == "mocha"
