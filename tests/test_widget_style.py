@@ -59,3 +59,21 @@ def test_tokens_follow_the_dock_theme(app):
     finally:
         apply_dock_theme("dark")
         style.deleteLater()
+
+
+def test_node_palette_accent_is_the_header_colour(app):
+    # LaceStyle's accent (checked, focus, progress) is the Accent role on
+    # Qt >= 6.6; a node's widgets must get the header colour there too.
+    from PySide6.QtGui import QColor, QPalette
+
+    from weave.themes.palette_bridge import build_theme_palette, resolve_node_colors
+
+    accent = getattr(QPalette.ColorRole, "Accent", None)
+    if accent is None:
+        pytest.skip("Qt without QPalette.Accent")
+    header = QColor(60, 200, 110)
+    colors = resolve_node_colors(header, QColor(46, 39, 35))
+    pal = build_theme_palette(window_color=colors.body_bg, colors=colors)
+    assert pal.color(QPalette.ColorRole.Highlight) == header
+    assert pal.color(accent) == header
+    assert pal.color(QPalette.ColorGroup.Disabled, accent) != header

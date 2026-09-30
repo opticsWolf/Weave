@@ -388,6 +388,17 @@ def is_light(color: QColor) -> bool:
             + 0.0722 * color.blue()) > 128.0
 
 
+#: ``QPalette.Accent`` (Qt >= 6.6), or None on older Qt.
+_ACCENT_ROLE = getattr(QPalette.ColorRole, "Accent", None)
+
+
+def _mix(a: QColor, b: QColor, t: float) -> QColor:
+    """*a* moved fraction *t* toward *b* (opaque)."""
+    return QColor(round(a.red() + (b.red() - a.red()) * t),
+                  round(a.green() + (b.green() - a.green()) * t),
+                  round(a.blue() + (b.blue() - a.blue()) * t))
+
+
 def alpha_blend(base: QColor, overlay: QColor) -> QColor:
     """Alpha-composite *overlay* over *base*, returning an opaque QColor.
 
@@ -566,6 +577,12 @@ def build_theme_palette(
 
     pal.setColor(QPalette.ColorRole.Highlight,       c.header_bg)
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
+    # LaceStyle takes its accent (checked, focus ring, progress, slider
+    # fill) from the Accent role on Qt >= 6.6, not from Highlight.
+    if _ACCENT_ROLE is not None:
+        pal.setColor(_ACCENT_ROLE, c.header_bg)
+        pal.setColor(QPalette.ColorGroup.Disabled, _ACCENT_ROLE,
+                     _mix(c.header_bg, window_color, 0.6))
 
     pal.setColor(QPalette.ColorRole.ToolTipBase, c.body_bg)
     pal.setColor(QPalette.ColorRole.ToolTipText, c.body_text)
