@@ -329,6 +329,8 @@ def _grid_colour(p: Palette) -> List[int]:
 #: body target wins and the grip stops there.  Hover is always a further step than rest, by at least
 #: ``GRIP_HOVER_STEP`` on the body.
 GRIP_REST = (3.5, 1.6)
+#: Light bodies wash a thin grip out at the same ratio: a stronger rest.
+GRIP_REST_LIGHT = (4.2, 1.6)
 GRIP_HOVER = (5.0, 1.3)
 GRIP_HOVER_STEP = 1.25
 
@@ -376,8 +378,9 @@ def _grip_step(p: Palette, outlines: Sequence[Sequence[int]],
 
 def _grip_colours(p: Palette, outlines: Sequence[Sequence[int]]) -> Dict[str, List[int]]:
     """Rest and hover grip colours: body toward text, far enough to stand
-    off the body and every outline (``GRIP_REST`` / ``GRIP_HOVER``)."""
-    rest = _grip_step(p, outlines, GRIP_REST)
+    off the body and every outline (``GRIP_REST`` / ``GRIP_REST_LIGHT`` /
+    ``GRIP_HOVER``)."""
+    rest = _grip_step(p, outlines, GRIP_REST_LIGHT if p.is_light else GRIP_REST)
     on_body = _grip_contrast(p, outlines, rest)[0]
     hover_target = (max(GRIP_HOVER[0], on_body * GRIP_HOVER_STEP), GRIP_HOVER[1])
     hover = _grip_step(p, outlines, hover_target, first=min(rest + 1, _GRIP_STEPS))

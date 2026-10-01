@@ -14,6 +14,7 @@ from weave.themes.basic_themes import (
     GEOMETRY_NEO,
     GRID_CONTRAST,
     GRIP_REST,
+    GRIP_REST_LIGHT,
     _grip_contrast,
     _outline_of,
     mix_rgb,
@@ -141,7 +142,7 @@ def test_grip_stands_off_body_and_outline(name, neo):
     if THEME_SPECS[name].is_light:
         # Light bodies and dark outlines squeeze the grip between them:
         # the body target holds, and hover never jumps to the text colour.
-        assert rest_body >= GRIP_REST[0]
+        assert rest_body >= GRIP_REST_LIGHT[0]
         assert hover_body < 6.0
     else:
         assert rest_body >= GRIP_REST[0] and rest_out >= GRIP_REST[1]
