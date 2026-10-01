@@ -50,12 +50,16 @@ def test_app_bridge_still_takes_a_qt_style_name(app):
 def test_tokens_follow_the_dock_theme(app):
     style = widget_style.create_widget_style(parent=app)
     try:
-        # The basics draw no field outline; their neo twins do.
+        # The basics keep their outlines, faint and at low contrast (Lace
+        # 0.8.5); their neo twins draw them stronger.
         apply_dock_theme("mocha")
-        assert style.field_outline is False
-        apply_dock_theme("mocha_neo")
         assert style.field_outline is True
-        assert widget_style.theme_style_tokens()["field_outline"] is True
+        assert style.outline_contrast == "low"
+        faint = style.outline_strength
+        apply_dock_theme("mocha_neo")
+        assert style.outline_strength > faint
+        assert style.outline_contrast == "auto"
+        assert widget_style.theme_style_tokens()["outline_contrast"] == "auto"
     finally:
         apply_dock_theme("dark")
         style.deleteLater()

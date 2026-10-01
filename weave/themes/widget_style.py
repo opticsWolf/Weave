@@ -14,7 +14,7 @@ with paths rather than pixmaps, so widgets embedded in the canvas through
 ``QGraphicsProxyWidget`` stay sharp at any zoom.
 
 Its shape knobs (control radius, scroll-bar mode, contrast floor, focus
-ring, outline strength, field outlines, splitter grip) are the active Lace
+ring, outline strength and contrast, field outlines, splitter grip) are the active Lace
 dock theme's CORE tokens.  Lace's ``DockThemeBridge`` pushes them into the
 style *it* paints its target with; the styles Weave creates here (the app
 style from ``AppThemeBridge`` and the shared node-widget style) are kept
@@ -44,6 +44,7 @@ _TOKEN_DEFAULTS = (
     ("focus_width", 2.0),
     ("outline_strength", 0.22),
     ("field_outline", True),
+    ("outline_contrast", "auto"),
     ("splitter_length", 50),
 )
 
