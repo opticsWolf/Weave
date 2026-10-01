@@ -815,9 +815,9 @@ class PortRegistry:
 #    240    PILImage        [217,  54, 163, 255]
 #     58    DateTime        [255, 210,  76, 255]
 #    237    Color           [255,  76, 210, 255]
-#     62    PathBase        [178, 156,  89, 255]
-#     63    FilePath        [190, 166,  95, 255]
-#     65    DirPath         [165, 144,  78, 255]
+#     53    PathBase        [200, 160, 100, 255]
+#     55    FilePath        [161, 127,  50, 255]
+#     52    DirPath         [216, 189, 162, 255]
 #     64    Enum            [217, 190,  54, 255]
 #     35    Regex           [255, 121,  76, 255]
 #     23    Error           [255,   0,   0, 255]
@@ -1204,7 +1204,7 @@ def setup_default_ports():
     # --- Base Path ---
     # Used for nodes that accept ANY path (files or folders, e.g., "Delete Path")
     PATH_BASE = _reg(
-        "PathBase", color_index=62, type_id=120, python_type=Path,
+        "PathBase", color_index=53, type_id=120, python_type=Path,
         base_type_id=0,
         default=lambda: Path("."),
         formatter=lambda p: str(p),
@@ -1215,7 +1215,7 @@ def setup_default_ports():
 
     # --- File Path ---
     FILEPATH = _reg(
-        "FilePath", color_index=63, type_id=121, python_type=Path,
+        "FilePath", color_index=55, type_id=121, python_type=Path,
         base_type_id=120, # Inherits from PathBase
         default=lambda: Path("file.txt"),
         validator=lambda p: not p.exists() or p.is_file(),
@@ -1228,7 +1228,7 @@ def setup_default_ports():
 
     # --- Directory Path ---
     DIRPATH = _reg(
-        "DirPath", color_index=65, type_id=122, python_type=Path,
+        "DirPath", color_index=52, type_id=122, python_type=Path,
         base_type_id=120, # Inherits from PathBase
         default=lambda: Path("."),
         validator=lambda p: not p.exists() or p.is_dir(),

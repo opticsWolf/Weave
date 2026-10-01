@@ -4,7 +4,7 @@
 import colorsys
 
 import pytest
-from lace.color_science import contrast_ratio
+from lace.color_science import contrast_ratio, relative_luminance
 from lace.dock_custom_theme import THEME_GROUPS, THEME_SPECS
 
 from weave.themes.basic_themes import (
@@ -153,7 +153,18 @@ def test_traces_stand_off_light_grounds(name):
     theme = THEMES[name]
     ground = theme[C]["bg_color"]
     for c in theme[T]["trace_color_palette"]:
-        assert contrast_ratio(c, ground) >= 1.8
+        if relative_luminance(c) > relative_luminance(ground):
+            assert contrast_ratio(c, ground) >= 1.4
+        else:
+            assert contrast_ratio(c, ground) >= 1.8
+
+
+def test_slate_yellows_stay_yellow():
+    # Darkening a yellow on slate's mid ground gives olive; it goes up instead.
+    traces = THEMES["slate"][T]["trace_color_palette"]
+    for index in (58, 59, 64):          # DateTime, String, Enum
+        h, s, v = colorsys.rgb_to_hsv(*(x / 255 for x in traces[index][:3]))
+        assert 40 <= h * 360 <= 60 and v == 1.0 and s > 0.8
 
 
 def _mean_saturation(theme):

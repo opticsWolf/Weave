@@ -26,7 +26,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Sequence
 
-from lace.color_science import contrast_ratio
+from lace.color_science import contrast_ratio, relative_luminance
 from lace.dock_custom_theme import THEME_SPECS
 
 from weave.themes.core_theme import BASE_DEFAULTS, StyleCategory
@@ -489,12 +489,23 @@ def build_basic_theme(name: str, neo: bool) -> ThemeDict:
 
 #: Minimum trace-on-canvas contrast on the light grounds.
 _TRACE_CONTRAST = 1.8
+#: A colour that stands off the ground by being *lighter* needs less: a
+#: bright yellow on a mid-grey canvas reads clearly at this ratio.
+_TRACE_CONTRAST_UP = 1.4
 
 
 def _on_ground(c: Sequence[int], ground: Sequence[int]) -> List[int]:
-    """*c* darkened until it stands off a light *ground*: the trace
-    palette is tuned for dark canvases (white exec lines, bright yellows)."""
+    """*c* placed so it stands off a light *ground*: the trace palette is
+    tuned for dark canvases (white exec lines, bright yellows).
+
+    A colour that can stand off the ground lighter goes to full value; any
+    other is darkened. Darkening a yellow on a mid ground (slate) gives
+    olive, where full value keeps it yellow."""
     h, s, v = _hsv(c)
+    bright = _rgb(h, s, 1.0, _rgba(c)[3])
+    if (relative_luminance(bright) > relative_luminance(ground)
+            and contrast_ratio(bright, ground) >= _TRACE_CONTRAST_UP):
+        return bright
     out = _rgba(c)
     while contrast_ratio(out, ground) < _TRACE_CONTRAST and v > 0.1:
         v -= 0.03

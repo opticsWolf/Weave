@@ -86,7 +86,7 @@ because `StyleManager`, `lace_themes` and tests import it.
 | NODE `title_text_color` | near-white on **every** theme (`TITLE_INK`): all eight Lace accents are mid-dark, light grounds included; hue still follows the header (`title_text_color_from_header`) |
 | NODE `header_bg` | the palette's first colour (≈ `accent`) |
 | NODE `header_color_palette` | 12 hues rotated from `accent` at the accent's own saturation / value; mocha blends 50 % toward the former warm theme's headers (`_WARM_BLEND`); each colour then darkened until the title ink reaches 3:1 contrast (a yellow at the accent's value is far lighter than the accent) |
-| TRACE `trace_color_palette` | `BASE_DEFAULTS`' type colours; mocha keeps each type's hue and blends saturation / value 50 % toward warm's; saturation lifted ×1.3 on slate / caramel and ×1.15 on neutral / cream / light (`_TRACE_VIVID`); on light grounds each colour darkened to ≥ 1.8:1 against the canvas |
+| TRACE `trace_color_palette` | `BASE_DEFAULTS`' type colours; mocha keeps each type's hue and blends saturation / value 50 % toward warm's; saturation lifted ×1.3 on slate / caramel and ×1.15 on neutral / cream / light (`_TRACE_VIVID`); on light grounds a colour that can stand off the canvas lighter goes to full value (≥ 1.4:1, keeps slate's yellows yellow), any other is darkened to ≥ 1.8:1 |
 | header / trace tone by geometry | Neo: saturation ×1.12, value ×1.03. Basic: saturation capped at 1/1.12, so even a fully saturated palette (Lace `dark`) is a notch calmer than its neo twin |
 | NODE `sel_border_color` | `accent`, lifted on dark / deepened on light |
 | NODE `hover_glow_color` | `text` at reduced alpha |
