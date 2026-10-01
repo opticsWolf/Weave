@@ -139,8 +139,10 @@ def test_grip_stands_off_body_and_outline(name, neo):
     hover_body, _ = _grip_seen(node, "resize_handle_hover_color")
     assert hover_body > rest_body * 1.2          # hover is a further step
     if THEME_SPECS[name].is_light:
-        # Light bodies and dark outlines squeeze the grip between them.
-        assert rest_body >= 2.5 and rest_out >= 1.15
+        # Light bodies and dark outlines squeeze the grip between them:
+        # the body target holds, and hover never jumps to the text colour.
+        assert rest_body >= GRIP_REST[0]
+        assert hover_body < 6.0
     else:
         assert rest_body >= GRIP_REST[0] and rest_out >= GRIP_REST[1]
 

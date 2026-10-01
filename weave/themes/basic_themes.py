@@ -325,8 +325,8 @@ def _grid_colour(p: Palette) -> List[int]:
 #: rest and on hover.  The grip runs along the body corner and across the
 #: outline, so it has to stand off both — for every header colour, since
 #: the outline is derived from the header.  On light themes the outline
-#: is darker than any grip can be, so hover trades outline contrast for
-#: body contrast.  Hover is always a further step than rest, by at least
+#: can sit on either side of the grip; where no step reaches both, the
+#: body target wins and the grip stops there.  Hover is always a further step than rest, by at least
 #: ``GRIP_HOVER_STEP`` on the body.
 GRIP_REST = (3.5, 1.6)
 GRIP_HOVER = (5.0, 1.3)
@@ -361,17 +361,17 @@ def _grip_contrast(p: Palette, outlines: Sequence[Sequence[int]],
 def _grip_step(p: Palette, outlines: Sequence[Sequence[int]],
                target: Sequence[float], first: int = 1) -> int:
     """The first step from *first* on that reaches *target* (on the body,
-    on the outlines); where none does, the step closest to both in
-    proportion."""
-    best, best_score = _GRIP_STEPS, -1.0
+    on the outlines); where none does, the first that reaches the body
+    target alone — never a jump past the outline to the text colour."""
+    body_only = None
     for i in range(first, _GRIP_STEPS + 1):
         on_body, on_outline = _grip_contrast(p, outlines, i)
-        if on_body >= target[0] and on_outline >= target[1]:
-            return i
-        score = min(on_body / target[0], on_outline / target[1])
-        if score > best_score:
-            best, best_score = i, score
-    return best
+        if on_body >= target[0]:
+            if on_outline >= target[1]:
+                return i
+            if body_only is None:
+                body_only = i
+    return _GRIP_STEPS if body_only is None else body_only
 
 
 def _grip_colours(p: Palette, outlines: Sequence[Sequence[int]]) -> Dict[str, List[int]]:
