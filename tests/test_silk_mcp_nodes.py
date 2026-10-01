@@ -90,8 +90,17 @@ def _run_checks() -> None:
     # An unconfigured node degrades: no session, no exception, wire intact.
     out = server.compute({"mcp_in": None})
     assert out["mcp"] is not None and out["mcp"].sessions == []
-    server.cleanup()
     print("PASS mcp node degrades when unconfigured")
+
+    # A String port takes pass-through wires (NdArray, List, ...): such a
+    # value is reported on the node, never truth-tested into a crash.
+    import numpy as np
+    for value in (np.array([]), np.array([1, 2]), ["python"]):
+        out = server.compute({"mcp_in": None, "command": value})
+        assert out["mcp"].sessions == []
+        assert "'command' needs text" in server._sync_status
+    server.cleanup()
+    print("PASS mcp node refuses non-text inputs without raising")
 
     # ── a session survives re-evaluation (D19) ──
     FakeToolset.opened = 0
