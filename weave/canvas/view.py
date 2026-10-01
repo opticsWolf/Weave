@@ -12,9 +12,13 @@ from PySide6.QtWidgets import (
     QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget
 )
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QTimer
-from PySide6.QtGui import QPainter, QMouseEvent, QColor
+from PySide6.QtGui import QPainter, QMouseEvent, QColor, QPaintEvent, QRegion
 
 from weave.themes.styles import get_style_manager, StyleCategory
+
+#: Logical pixels the exposed region of a paint event is grown by before
+#: the view picks the items to draw.  See CanvasView.paintEvent.
+EXPOSED_PAD = 2
 
 
 class CanvasView(QGraphicsView):
@@ -51,6 +55,24 @@ class CanvasView(QGraphicsView):
 
         self._apply_initial_styles()
         self.setViewportUpdateMode(QGraphicsView.BoundingRectViewportUpdate)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Paint with the exposed region grown by ``EXPOSED_PAD``.
+
+        On a fractional device-pixel ratio (125 %, 150 % scaling) the
+        backing store rounds a dirty rect outward to whole device pixels,
+        but the view picks items — and items such as text and proxy
+        widgets clip their own painting — by the unrounded logical rect.
+        The edge row then gets background without the item over it: a
+        faint line through titles and widget frames that stays until the
+        next repaint there.  Growing the exposed region lets those items
+        paint the edge; the painter is still clipped to the real dirty
+        region, so no extra pixels are written.
+        """
+        grown = QRegion()
+        for rect in event.region():
+            grown += rect.adjusted(-EXPOSED_PAD, -EXPOSED_PAD, EXPOSED_PAD, EXPOSED_PAD)
+        super().paintEvent(QPaintEvent(grown))
 
     def _apply_initial_styles(self):
         self.set_config(**self._get_canvas_config())
