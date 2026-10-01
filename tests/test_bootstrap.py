@@ -187,21 +187,15 @@ def test_a_dock_manager_passed_in_restores_the_saved_layout(
     """The dock chrome is the part of a session the canvas autosave
     never covered: with a dock manager handed in, wire_session restores
     the stored layout at install (and stops it on teardown)."""
-    from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMainWindow, QGraphicsScene
 
     from weave.bootstrap import wire_session
     from lace import DockManager, DockWidgetArea
     from weave.dockadapter import NodeDockAdapter
 
-    # Route the default settings store into a temp file: tests must not
-    # touch the user's real Weave settings.
-    ini = tmp_path / "dock_layout.ini"
-    real_qsettings = QSettings
-    monkeypatch.setattr(
-        "weave.dock_persistence.QSettings",
-        lambda *a, **k: real_qsettings(
-            str(ini), real_qsettings.Format.IniFormat))
+    # A store of this test's own: no layout left by an earlier test.
+    monkeypatch.setattr("weave.app_settings._ini_path",
+                        str(tmp_path / "dock_layout.ini"))
 
     # First run: close one dock, save on close (the real hook).
     win1 = QMainWindow()

@@ -16,7 +16,7 @@ import os
 from typing import Optional, List, Any
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
-from PySide6.QtCore import QSettings
+from weave.app_settings import app_settings
 
 from weave.canvas.commands.base import (
     CommandsBase, HAS_SERIALIZER, GraphSerializer, log,
@@ -44,7 +44,7 @@ class FileCommandsMixin(CommandsBase):
         # File history
         self._file_history: List[str] = []
         self._max_history_items: int = 10
-        self._settings = QSettings("opticsWolf", "Weave")
+        self._settings = app_settings()
         self._load_file_history()
 
     # =========================================================================

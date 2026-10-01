@@ -32,6 +32,7 @@ from contextlib import contextmanager
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtCore import Qt, QObject, Signal, QSettings
 
+from weave.app_settings import app_settings
 from weave.logger import get_logger
 log = get_logger("Stylemanager")
 
@@ -52,8 +53,6 @@ from weave.themes.style_registry import (
 # PERSISTENCE CONSTANTS
 # ============================================================================
 
-_SETTINGS_ORG  = "opticsWolf"
-_SETTINGS_APP  = "Weave"
 _SETTINGS_KEY  = "ui/active_theme"
 _DEFAULT_THEME = "dark"          # Hard fallback when everything else fails
 #: Retired theme names → their successors, for a persisted choice.
@@ -808,7 +807,7 @@ class StyleManager(QObject):
 
     @staticmethod
     def _settings() -> QSettings:
-        return QSettings(_SETTINGS_ORG, _SETTINGS_APP)
+        return app_settings()
 
     @staticmethod
     def _persist_theme(theme_name: str) -> None:

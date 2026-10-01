@@ -2,7 +2,7 @@
 """The dock chrome follows Weave's theme by name (LaceThemeBridge)."""
 
 import pytest
-from lace.dock_style_manager import DockStyleManager
+from lace.dock_style_manager import DockStyleManager, apply_dock_theme
 from PySide6.QtWidgets import QApplication
 
 from weave.themes.custom_theme import THEMES
@@ -20,7 +20,15 @@ def manager():
 
 
 def test_every_theme_lands_lace_on_the_same_name(manager):
-    bridge = LaceThemeBridge(sync_on_start=False)
+    # The hard start: Weave already on the first theme, so its apply below
+    # is skipped as "already active" and emits nothing, while Lace is
+    # elsewhere. Only the bridge's start-up sync can close that gap -- as
+    # in the app, where the bridge is built after Weave restored a theme.
+    first = next(iter(THEMES))
+    manager.apply_theme(first)
+    apply_dock_theme("mocha" if first != "mocha" else "dark")
+
+    bridge = LaceThemeBridge()
     try:
         for name in THEMES:
             assert manager.apply_theme(name)

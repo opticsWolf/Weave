@@ -35,9 +35,38 @@ decision has to be made explicit.
 from __future__ import annotations
 
 import gc
+import shutil
 import sys
+import tempfile
+from pathlib import Path
 
 import pytest
+
+_SETTINGS_DIR: str = ""
+
+
+def pytest_configure(config):
+    """Point Weave's settings store at a throwaway INI file for the run.
+
+    Every ``apply_theme`` persists the theme, and ``StyleManager`` boots
+    from the persisted one. Against the real store a run overwrote the
+    user's settings -- and started from whatever theme they (or the last
+    run) left there, so tests that assume the boot theme passed or failed
+    by machine. Set here, before any test module is imported, so even a
+    singleton built at collection time reads the empty file.
+    """
+    global _SETTINGS_DIR
+    try:
+        import weave.app_settings as store
+    except Exception:                      # a run without Qt installed
+        return
+    _SETTINGS_DIR = tempfile.mkdtemp(prefix="weave-test-settings-")
+    store._ini_path = str(Path(_SETTINGS_DIR) / "weave.ini")
+
+
+def pytest_unconfigure(config):
+    if _SETTINGS_DIR:
+        shutil.rmtree(_SETTINGS_DIR, ignore_errors=True)
 
 
 def _destroy_leftover_scenes() -> int:

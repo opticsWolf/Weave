@@ -39,7 +39,7 @@ Mechanism, deliberately small:
   rides along in a companion key (opt-out via
   ``persist_window_geometry=False``).
 
-Settings go to ``QSettings("opticsWolf", "Weave")`` — the same store
+Settings go to Weave's store (:func:`weave.app_settings.app_settings`) — the same store
 the file-ops recent history and the theme manager already use — under
 ``dock/layout`` (``dock/layout_window`` for the geometry).  A custom
 ``QSettings`` may be injected for tests or alternate stores.
@@ -56,6 +56,7 @@ from typing import Any, Optional
 from PySide6.QtCore import QEvent, QObject, QSettings
 from PySide6.QtWidgets import QWidget
 
+from weave.app_settings import app_settings
 from weave.dockadapter import NodeDockAdapter
 from weave.logger import get_logger
 
@@ -63,8 +64,6 @@ log = get_logger("DockPersistence")
 
 __all__ = ["DockLayoutPersistence", "install_dock_layout_persistence"]
 
-DEFAULT_ORG: str = "opticsWolf"
-DEFAULT_APP: str = "Weave"
 
 
 class DockLayoutPersistence(QObject):
@@ -91,7 +90,7 @@ class DockLayoutPersistence(QObject):
         self._dock_manager = dock_manager
         self._settings = (
             settings if settings is not None
-            else QSettings(DEFAULT_ORG, DEFAULT_APP)
+            else app_settings()
         )
         self._key = key
         self._geometry_key = f"{key}_window"
