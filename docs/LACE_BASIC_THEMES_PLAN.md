@@ -79,7 +79,7 @@ because `StyleManager`, `lace_themes` and tests import it.
 | Weave key | Source |
 |---|---|
 | CANVAS `bg_color` | `base` |
-| CANVAS `grid_color` | `base` moved toward `border` (~55 %) — visible, never louder than a node outline |
+| CANVAS `grid_color` | `base` moved toward `text` until 1.335:1 contrast (`GRID_CONTRAST`, as Weave's original dark theme had 1.34) — Lace's `border` sits only 1.07–1.2:1 off the base, too faint for the dots |
 | NODE `body_bg` | `surface` |
 | NODE `outline_color` | `border` (used when a node opts out of the header-derived outline) |
 | NODE `body_text_color` | `text` |

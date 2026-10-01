@@ -12,6 +12,7 @@ from weave.themes.basic_themes import (
     BASIC_THEMES,
     GEOMETRY_BASIC,
     GEOMETRY_NEO,
+    GRID_CONTRAST,
     TITLE_INK,
     build_basic_theme,
     per_basic_theme,
@@ -107,6 +108,13 @@ def test_body_text_reads_on_the_body(name, neo):
         assert _lum(node["body_text_color"]) < _lum(node["body_bg"])
     else:
         assert _lum(node["body_text_color"]) > _lum(node["body_bg"])
+
+
+@all_themes
+def test_grid_has_the_same_visible_contrast(name, neo):
+    canvas = THEMES[theme_name(name, neo)][C]
+    ratio = contrast_ratio(canvas["grid_color"], canvas["bg_color"])
+    assert GRID_CONTRAST <= ratio <= 1.35
 
 
 @pytest.mark.parametrize("name", [n for n in BASIC_NAMES if THEME_SPECS[n].is_light])

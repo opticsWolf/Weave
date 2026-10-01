@@ -300,6 +300,22 @@ def _trace_palette(name: str, neo: bool) -> List[List[int]]:
     return _geometry_tone(colours, neo)
 
 
+#: Grid-on-canvas contrast, as Weave's original dark theme had it (1.34).
+#: Lace's borders sit only a step off the base (1.07–1.2:1), too faint
+#: for 2px dots.
+GRID_CONTRAST = 1.335
+
+
+def _grid_colour(p: Palette) -> List[int]:
+    """The canvas base moved toward the text colour until the grid reaches
+    ``GRID_CONTRAST`` — the same visibility on every ground, in its tint."""
+    for i in range(1, 401):
+        c = mix_rgb(p.base, p.text, i / 400)
+        if contrast_ratio(c, p.base) >= GRID_CONTRAST:
+            return c
+    return mix_rgb(p.base, p.text, 1.0)
+
+
 def _colours(p: Palette) -> ThemeDict:
     """The palette-driven (geometry-free) half of a theme."""
     light = p.is_light
@@ -307,7 +323,7 @@ def _colours(p: Palette) -> ThemeDict:
     return {
         StyleCategory.CANVAS: {
             "bg_color": list(p.base),
-            "grid_color": mix_rgb(p.base, p.border, 0.55),
+            "grid_color": _grid_colour(p),
         },
         StyleCategory.NODE: {
             "body_bg": list(p.surface),
