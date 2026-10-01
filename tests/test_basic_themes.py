@@ -13,6 +13,10 @@ from weave.themes.basic_themes import (
     GEOMETRY_BASIC,
     GEOMETRY_NEO,
     GRID_CONTRAST,
+    GRIP_REST,
+    _grip_contrast,
+    _outline_of,
+    mix_rgb,
     TITLE_INK,
     build_basic_theme,
     per_basic_theme,
@@ -115,6 +119,30 @@ def test_grid_has_the_same_visible_contrast(name, neo):
     canvas = THEMES[theme_name(name, neo)][C]
     ratio = contrast_ratio(canvas["grid_color"], canvas["bg_color"])
     assert GRID_CONTRAST <= ratio <= 1.35
+
+
+def _grip_seen(node, key):
+    """Worst (body, outline) contrast of a grip colour over every header."""
+    from weave.themes.basic_themes import _SHARED
+    tint = _SHARED[N]["resize_handle_tint_strength"]
+    body = node["body_bg"]
+    outs = [_outline_of(h) for h in node["header_color_palette"]]
+    seen = [mix_rgb(node[key], o, tint) for o in outs]
+    return (min(contrast_ratio(s, body) for s in seen),
+            min(contrast_ratio(s, o) for s, o in zip(seen, outs)))
+
+
+@all_themes
+def test_grip_stands_off_body_and_outline(name, neo):
+    node = THEMES[theme_name(name, neo)][N]
+    rest_body, rest_out = _grip_seen(node, "resize_handle_color")
+    hover_body, _ = _grip_seen(node, "resize_handle_hover_color")
+    assert hover_body > rest_body * 1.2          # hover is a further step
+    if THEME_SPECS[name].is_light:
+        # Light bodies and dark outlines squeeze the grip between them.
+        assert rest_body >= 2.5 and rest_out >= 1.15
+    else:
+        assert rest_body >= GRIP_REST[0] and rest_out >= GRIP_REST[1]
 
 
 @pytest.mark.parametrize("name", [n for n in BASIC_NAMES if THEME_SPECS[n].is_light])

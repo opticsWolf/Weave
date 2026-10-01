@@ -90,7 +90,7 @@ because `StyleManager`, `lace_themes` and tests import it.
 | header / trace tone by geometry | Neo: saturation ×1.12, value ×1.03. Basic: saturation capped at 1/1.12, so even a fully saturated palette (Lace `dark`) is a notch calmer than its neo twin |
 | NODE `sel_border_color` | `accent`, lifted on dark / deepened on light |
 | NODE `hover_glow_color` | `text` at reduced alpha |
-| NODE `resize_handle_*` | `border` → `text` mix, then tinted 25 % toward the node's live outline colour (`resize_handle_tint_enabled` / `_source` / `_strength`) |
+| NODE `resize_handle_*` | `surface` moved toward `text` until the grip, after its 25 % tint toward the node's live outline (`resize_handle_tint_*`), stands off the body and every header-derived outline: rest 3.5 / 1.6:1, hover 5.0 / 1.3:1 and ≥ 1.25× rest (`GRIP_REST`, `GRIP_HOVER`); where no step reaches both (mid-light bodies against dark outlines) the best proportional compromise. Outline derivation (−25 L / −25 S) is pinned in `_SHARED` |
 | NODE `minimize_btn_*` | `text` at three alphas |
 | PORT `inner_color` | `base` |
 | PORT `label_color` | `text` mixed 20 % toward `surface` |

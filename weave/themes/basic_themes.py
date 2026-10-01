@@ -55,6 +55,11 @@ _SHARED: ThemeDict = {
         "resize_handle_tint_enabled": True,
         "resize_handle_tint_source": "outline",
         "resize_handle_tint_strength": 0.25,
+        # Outline from the header, as the schema default (the grip
+        # colours are chosen against it).
+        "use_header_color_for_outline": True,
+        "outline_derive_lightness": -25,
+        "outline_derive_saturation": -25,
     },
 }
 
@@ -316,6 +321,72 @@ def _grid_colour(p: Palette) -> List[int]:
     return mix_rgb(p.base, p.text, 1.0)
 
 
+#: Resize-grip contrast, (against the body, against the node outline), at
+#: rest and on hover.  The grip runs along the body corner and across the
+#: outline, so it has to stand off both — for every header colour, since
+#: the outline is derived from the header.  On light themes the outline
+#: is darker than any grip can be, so hover trades outline contrast for
+#: body contrast.  Hover is always a further step than rest, by at least
+#: ``GRIP_HOVER_STEP`` on the body.
+GRIP_REST = (3.5, 1.6)
+GRIP_HOVER = (5.0, 1.3)
+GRIP_HOVER_STEP = 1.25
+
+
+def _outline_of(header: Sequence[int]) -> List[int]:
+    """The outline a node derives from *header* (as
+    ``NodeConfigMixin._derive_outline_color`` does, in HSL)."""
+    node = _SHARED[StyleCategory.NODE]
+    h, l, s = colorsys.rgb_to_hls(*(v / 255 for v in header[:3]))
+    l = min(1.0, max(0.0, l + node["outline_derive_lightness"] / 255))
+    s = min(1.0, max(0.0, s + node["outline_derive_saturation"] / 255))
+    return [round(v * 255) for v in colorsys.hls_to_rgb(h, l, s)] + [255]
+
+
+_GRIP_STEPS = 200
+
+
+def _grip_contrast(p: Palette, outlines: Sequence[Sequence[int]],
+                   step: int) -> tuple:
+    """(worst contrast on the body, worst contrast on an outline) of the
+    grip *step*/``_GRIP_STEPS`` of the way from body to text, as drawn:
+    after its runtime tint toward each outline."""
+    tint = _SHARED[StyleCategory.NODE]["resize_handle_tint_strength"]
+    grip = mix_rgb(p.surface, p.text, step / _GRIP_STEPS)
+    seen = [mix_rgb(grip, o, tint) for o in outlines]
+    return (min(contrast_ratio(s, p.surface) for s in seen),
+            min(contrast_ratio(s, o) for s, o in zip(seen, outlines, strict=True)))
+
+
+def _grip_step(p: Palette, outlines: Sequence[Sequence[int]],
+               target: Sequence[float], first: int = 1) -> int:
+    """The first step from *first* on that reaches *target* (on the body,
+    on the outlines); where none does, the step closest to both in
+    proportion."""
+    best, best_score = _GRIP_STEPS, -1.0
+    for i in range(first, _GRIP_STEPS + 1):
+        on_body, on_outline = _grip_contrast(p, outlines, i)
+        if on_body >= target[0] and on_outline >= target[1]:
+            return i
+        score = min(on_body / target[0], on_outline / target[1])
+        if score > best_score:
+            best, best_score = i, score
+    return best
+
+
+def _grip_colours(p: Palette, outlines: Sequence[Sequence[int]]) -> Dict[str, List[int]]:
+    """Rest and hover grip colours: body toward text, far enough to stand
+    off the body and every outline (``GRIP_REST`` / ``GRIP_HOVER``)."""
+    rest = _grip_step(p, outlines, GRIP_REST)
+    on_body = _grip_contrast(p, outlines, rest)[0]
+    hover_target = (max(GRIP_HOVER[0], on_body * GRIP_HOVER_STEP), GRIP_HOVER[1])
+    hover = _grip_step(p, outlines, hover_target, first=min(rest + 1, _GRIP_STEPS))
+    return {
+        "resize_handle_color": mix_rgb(p.surface, p.text, rest / _GRIP_STEPS),
+        "resize_handle_hover_color": mix_rgb(p.surface, p.text, hover / _GRIP_STEPS),
+    }
+
+
 def _colours(p: Palette) -> ThemeDict:
     """The palette-driven (geometry-free) half of a theme."""
     light = p.is_light
@@ -332,8 +403,6 @@ def _colours(p: Palette) -> ThemeDict:
             "body_text_color": list(p.text),
             "sel_border_color": mix_rgb(p.accent, [0, 0, 0] if light else [255, 255, 255], 0.2),
             "hover_glow_color": with_alpha(p.text, 200),
-            "resize_handle_color": mix_rgb(p.border, p.text, 0.3),
-            "resize_handle_hover_color": mix_rgb(p.border, p.text, 0.6),
             "minimize_btn_normal_color": with_alpha(p.text, 192),
             "minimize_btn_hover_color": with_alpha(p.text, 230),
             "minimize_btn_minimized_color": with_alpha(p.text, 160),
@@ -387,6 +456,7 @@ def build_basic_theme(name: str, neo: bool) -> ThemeDict:
         StyleCategory.NODE: {
             "header_bg": headers[0],
             "header_color_palette": headers,
+            **_grip_colours(p, [_outline_of(h) for h in headers]),
         },
         StyleCategory.TRACE: {"trace_color_palette": traces},
     }
