@@ -260,6 +260,24 @@ _NEO_VALUE = 1.03
 #: and by how much.
 _WARM_BLEND = {"mocha": 0.5}
 
+#: Trace saturation lift per palette (before the geometry tone and the
+#: light-ground darkening).  Mid and light canvases mute the traces —
+#: they are darkened to stand off the ground — so these palettes start
+#: from more saturated colours.
+_TRACE_VIVID = {
+    "slate": 1.3, "caramel": 1.3,
+    "neutral": 1.15, "cream": 1.15, "light": 1.15,
+}
+
+
+def _saturate(c: Sequence[int], factor: float) -> List[int]:
+    """*c* with its saturation scaled by *factor* (capped at 1); greys
+    stay grey."""
+    h, s, v = _hsv(c)
+    if s < _GREY:
+        return _rgba(c)
+    return _rgb(h, min(1.0, s * factor), v, _rgba(c)[3])
+
 
 #: Node titles are light on every basic theme: all eight Lace accents are
 #: mid-dark, whatever the ground.
@@ -302,6 +320,9 @@ def _trace_palette(name: str, neo: bool) -> List[List[int]]:
         # past the default's last index has no port type to colour.
         colours = [_blend_hsv(c, w, t, keep_hue=True)
                    for c, w in zip(base, WARM_TRACE_PALETTE, strict=False)]
+    lift = _TRACE_VIVID.get(name)
+    if lift is not None:
+        colours = [_saturate(c, lift) for c in colours]
     return _geometry_tone(colours, neo)
 
 

@@ -156,6 +156,21 @@ def test_traces_stand_off_light_grounds(name):
         assert contrast_ratio(c, ground) >= 1.8
 
 
+def _mean_saturation(theme):
+    sats = [_hsv(c)[1] for c in THEMES[theme][T]["trace_color_palette"]]
+    chromatic = [s for s in sats if s > 0.25]
+    return sum(chromatic) / len(chromatic)
+
+
+@pytest.mark.parametrize("neo", [False, True])
+def test_mid_and_light_traces_are_lifted(neo):
+    sat = {n: _mean_saturation(theme_name(n, neo))
+           for n in ("dark", "slate", "caramel", "neutral", "cream", "light")}
+    # slate / caramel most, neutral / cream / light a little, dark not.
+    assert min(sat["slate"], sat["caramel"]) >         max(sat["neutral"], sat["cream"], sat["light"])
+    assert min(sat["neutral"], sat["cream"], sat["light"]) > sat["dark"] + 0.03
+
+
 def test_mocha_headers_sit_between_mocha_and_warm():
     first = THEMES["mocha"][N]["header_color_palette"][0]
     accent = THEME_SPECS["mocha_neo"].accent
