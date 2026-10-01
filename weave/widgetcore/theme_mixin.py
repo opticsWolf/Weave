@@ -13,7 +13,6 @@ Encapsulates:
 - Palette construction from node colours or global theme.
 - Proxy-root palette synchronisation.
 - StyleManager callback (``on_style_changed``).
-- QSS generation for fine-grained styling.
 - Container transparency (via ``secure_node_transparency``).
 
 How state-overlay transparency works
@@ -278,37 +277,3 @@ class ThemeMixin:
             ``_apply_container_background()``.
         """
         self._apply_container_background()
-
-    def refresh_widget_stylesheets(self: QWidget, *, extra_qss: str = "") -> None:
-        """Apply a scoped stylesheet for details QPalette cannot control.
-
-        .. note::
-            Prefer ``refresh_widget_palettes()`` for most cases.
-            QSS parsing is heavier and can cause micro-stutter when
-            nodes are moved/resized at high frame-rates.
-        """
-        from weave.themes.palette_bridge import resolve_theme_colors
-
-        c = resolve_theme_colors()
-        accent_hex = c.header_bg.name()
-        text_hex = c.body_text.name()
-        input_rgba = (
-            f"rgba({c.input_bg.red()}, {c.input_bg.green()}, "
-            f"{c.input_bg.blue()}, {c.input_bg.alpha()})"
-        )
-
-        qss = (
-            f"QLineEdit, QSpinBox, QDoubleSpinBox {{\n"
-            f"    background-color: {input_rgba};\n"
-            f"    border: 1px solid {accent_hex};\n"
-            f"    border-radius: 4px;\n"
-            f"    color: {text_hex};\n"
-            f"    padding: 2px;\n"
-            f"}}\n"
-            f"QComboBox::drop-down {{\n"
-            f"    border-left: 1px solid {accent_hex};\n"
-            f"}}\n"
-        )
-        if extra_qss:
-            qss += extra_qss
-        self.setStyleSheet(qss)
