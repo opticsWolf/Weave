@@ -766,6 +766,11 @@ Separators, headers, and custom dividers placed in the form layout (spanning row
 2. Store every constructor arg on `self` so the clone lambda can read it.
 3. Declare `clone` only — no `read_value` / `write_value` / `value_signal`.
 
+A separator has no look of its own: an `HLine` / `VLine` frame is
+drawn by Lace's style, and the node body's transparency filter leaves
+line frames alone, so a plain `QFrame(frameShape=QFrame.Shape.HLine)`
+shows the same line as `SeparatorLine`.
+
 ```python
 class SeparatorLine(QFrame):
     def __init__(self, margin: int = 2, parent=None):
@@ -793,7 +798,8 @@ assert isinstance(clone, type(my_widget)), "clone returned wrong type"
 
 A splitter in a node's form is dropped by the mirror walk; inside a
 composite widget it travels with the widget.  Use `WeaveSplitter`
-(`weave.widgets.weave_splitter`) for the themed grip, and
+(`weave.widgets.weave_splitter`) -- its grip is Lace's, drawn by the
+style like any Lace splitter -- and
 `restack=True` for a side-by-side splitter whose panes should stack when
 cramped -- a narrow dock or a narrow node alike:
 

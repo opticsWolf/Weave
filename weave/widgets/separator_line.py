@@ -9,6 +9,10 @@ SPDX-License-Identifier: LGPL-3.0-only
 separator_line.py
 -----------------
 A reusable horizontal separator for Weave node bodies.
+
+It has no look of its own: it is a plain ``HLine`` frame, and Lace's
+style draws it -- one flat stroke in Lace's outline colour, the same
+line as in any Lace panel, following every theme switch.
 """
 
 __all__ = ["SeparatorLine"]
@@ -20,9 +24,10 @@ from weave.panel.mirror_contracts import MirrorContract
 
 class SeparatorLine(QFrame):
     """
-    A reusable horizontal separator for Weave nodes.
-    Maintains visibility in both the node body and mirror panels
-    by opting out of the proxy's ContainerTransparencyFilter.
+    A reusable horizontal separator for Weave nodes, drawn by Lace.
+    Visible in both the node body and mirror panels: the proxy's
+    ContainerTransparencyFilter leaves line frames alone, and the
+    ``opaque_bg`` opt-out says so explicitly.
     """
 
     def __init__(self, margin: int = 4, parent: Optional[QWidget] = None) -> None:
@@ -34,12 +39,13 @@ class SeparatorLine(QFrame):
         self._margin = margin
 
         self.setFrameShape(QFrame.Shape.HLine)
-        self.setFrameShadow(QFrame.Shadow.Sunken)
+        # Plain: the shadow only ever meant a bevel, and Lace draws none.
+        self.setFrameShadow(QFrame.Shadow.Plain)
         self.setMinimumHeight((margin * 2) + 2)
 
-        # CRITICAL: Opt-out of WidgetCore's ContainerTransparencyFilter.
-        # Without this, palette_bridge.py forcibly applies "border: none"
-        # to all QFrames in the node to let the node body show through.
+        # Keep out of WidgetCore's ContainerTransparencyFilter, whose
+        # "border: none" would erase the line.  The filter already skips
+        # line frames; the opt-out states it for the reader (and WVW502).
         self.setProperty("opaque_bg", True)
 
     # ── Mirror contract ───────────────────────────────────────────────────

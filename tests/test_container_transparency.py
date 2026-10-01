@@ -289,6 +289,21 @@ def test_a_real_separator_line_survives_a_managed_ancestor(qapp_or_skip):
 # Scoping mechanics
 # ══════════════════════════════════════════════════════════════════════
 
+@pytest.mark.parametrize("shape", [QFrame.Shape.HLine, QFrame.Shape.VLine])
+def test_a_plain_line_frame_is_left_to_the_style(qapp_or_skip, shape):
+    """A bare ``QFrame(frameShape=HLine)`` -- as the countdown timer
+    uses -- is a separator, not a container: no sheet, so Lace draws it.
+    Sheeted, its ``border: none`` erased the line."""
+    host = _body()
+    line = QFrame(frameShape=shape)
+    host.layout().addWidget(line)
+
+    secure_node_transparency(host)
+    qapp_or_skip.processEvents()
+
+    assert line.styleSheet() == ""
+
+
 def test_each_managed_widget_gets_its_own_selector(qapp_or_skip):
     host = _body()
     first, second = QFrame(), QFrame()

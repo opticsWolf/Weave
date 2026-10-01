@@ -25,6 +25,17 @@ Every other role — ``Base``, ``Button``, ``Text``, ``Highlight``,
 structural colours, disabled state — is identical.  Changing the
 derivation here changes it everywhere.
 
+Surface roles come from Lace
+----------------------------
+The widgets inside nodes are drawn by Lace's ``LaceStyle``, and Weave's
+built-in themes *are* Lace themes of the same name.  So the surface
+roles — field (``Base``), zebra rows, buttons, the bevel tones and the
+shadow — are Lace's, read from that theme's ``PANEL`` tokens, and a node
+field looks like a field in a Lace panel.  A body that is not Lace's
+panel colour (a selected node, a custom body) keeps each role's OKLCH
+lightness offset from it.  Only a theme Lace has no counterpart for (a
+plugin or file theme) falls back to Weave's own derivation.
+
 Usage
 -----
 ::
@@ -58,7 +69,9 @@ propagation (which resets ``autoFillBackground``) via ``PaletteChange``.
 Opt-out
 ~~~~~~~
 Set ``widget.setProperty("opaque_bg", True)`` on any container that must
-keep its own solid background.  The filter skips such widgets.
+keep its own solid background.  The filter skips such widgets.  It also
+skips separator lines (``QFrame`` shaped ``HLine``/``VLine``): they are
+not containers, and Lace's style draws them.
 """
 
 from __future__ import annotations
@@ -83,6 +96,10 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QPlainTextEdit,
 )
+
+from lace.color_science import step, to_oklch
+from lace.dock_custom_theme import DOCK_THEMES
+from lace.dock_theme import DockStyleCategory
 
 from weave.themes.styles import StyleManager, StyleCategory
 
@@ -162,6 +179,9 @@ _scope_ids = itertools.count()
 #              attributes alone already make the gutter transparent.
 _NO_STYLESHEET_TYPES: tuple[type, ...] = (QLabel, QSplitter)
 
+# Frame shapes that make a QFrame a separator line rather than a container.
+_LINE_SHAPES = (QFrame.Shape.HLine, QFrame.Shape.VLine)
+
 # Property key used to flag widgets already managed by the filter.
 _MANAGED_PROP: str = "_tw_transparency_managed"
 
@@ -173,12 +193,17 @@ def _should_make_transparent(widget: QWidget) -> bool:
     - matches a known container type,
     - is NOT an interactive widget that inherits from a container base
       (e.g. QTextEdit → QFrame, QListView → QFrame),
-    - is NOT a top-level / popup window (e.g. QComboBox dropdown), and
+    - is NOT a top-level / popup window (e.g. QComboBox dropdown),
+    - is NOT a separator line (a ``QFrame`` shaped ``HLine``/``VLine``),
+      which is all border -- the style (Lace) draws it, and the sheet's
+      ``border: none`` would erase it, and
     - has not opted out via the ``opaque_bg`` dynamic property.
     """
     if widget.property("opaque_bg"):
         return False
     if not isinstance(widget, _TRANSPARENT_CONTAINER_TYPES):
+        return False
+    if isinstance(widget, QFrame) and widget.frameShape() in _LINE_SHAPES:
         return False
     if isinstance(widget, _OPAQUE_INTERACTIVE_TYPES):
         return False
@@ -449,6 +474,82 @@ def alpha_blend(base: QColor, overlay: QColor) -> QColor:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
+# Surface roles
+# ══════════════════════════════════════════════════════════════════════════════
+
+#: ThemeColors field -> Lace PANEL token, for the surfaces derived off the body.
+_LACE_SURFACES = (
+    ("input_bg", "input_bg"),
+    ("alternate_base", "alternate_base"),
+    ("button_bg", "button_bg"),
+    ("color_light", "color_light"),
+    ("color_mid", "color_mid"),
+    ("color_dark", "color_dark"),
+)
+
+
+def _rgba(color: QColor) -> list:
+    return [color.red(), color.green(), color.blue(), color.alpha()]
+
+
+def _lace_panel(theme_name: str) -> Optional[dict]:
+    """The PANEL tokens of Lace's theme named *theme_name*, if Lace has it.
+
+    Read from Lace's theme table, not its active theme: Weave rebuilds
+    palettes while it broadcasts a theme switch, which is *before* the
+    Lace bridge moves Lace's own theme (on ``theme_changed``).
+    """
+    theme = DOCK_THEMES.get(theme_name)
+    if not theme:
+        return None
+    panel = theme.get(DockStyleCategory.PANEL) or {}
+    if "bg_normal" not in panel or not all(t in panel for _, t in _LACE_SURFACES):
+        return None
+    return panel
+
+
+def surface_roles(body_bg: QColor) -> dict:
+    """Field, zebra, button, bevel and shadow colours for a *body_bg*.
+
+    Lace's own, from the Lace theme matching Weave's active one: exactly
+    its tokens when *body_bg* is Lace's panel colour, otherwise each token's
+    OKLCH lightness offset from that panel applied to *body_bg* (a selected
+    or custom-coloured node keeps the same field depth).
+    """
+    panel = _lace_panel(StyleManager.instance().current_theme)
+    if panel is None:
+        return _weave_surface_roles(body_bg)
+    panel_bg = list(panel["bg_normal"])
+    body = _rgba(body_bg)
+    same = body[:3] == panel_bg[:3]
+    panel_l = to_oklch(panel_bg)[0]
+    roles = {}
+    for field, token in _LACE_SURFACES:
+        lace = list(panel[token])
+        if same:
+            roles[field] = QColor(*lace)
+        else:
+            shifted = step(body, to_oklch(lace)[0] - panel_l)
+            roles[field] = QColor(*shifted[:3], lace[3] if len(lace) > 3 else 255)
+    roles["color_shadow"] = QColor(*panel.get("color_shadow", [0, 0, 0, 80]))
+    return roles
+
+
+def _weave_surface_roles(body_bg: QColor) -> dict:
+    """Weave's own derivation, for a theme Lace has no counterpart for."""
+    input_bg = QColor(body_bg).darker(120)
+    return {
+        "input_bg": input_bg,
+        "alternate_base": QColor(input_bg).darker(110),
+        "button_bg": QColor(input_bg),
+        "color_light": _light_role(body_bg),
+        "color_mid": QColor(body_bg).lighter(130),
+        "color_dark": QColor(body_bg).darker(130),
+        "color_shadow": QColor(0, 0, 0, 80),
+    }
+
+
+# ══════════════════════════════════════════════════════════════════════════════
 # Resolved theme colours
 # ══════════════════════════════════════════════════════════════════════════════
 
@@ -468,6 +569,12 @@ class ThemeColors:
     input_bg:         QColor
     disabled_text:    QColor
     placeholder_text: QColor
+    alternate_base:   QColor
+    button_bg:        QColor
+    color_light:      QColor
+    color_mid:        QColor
+    color_dark:       QColor
+    color_shadow:     QColor
 
 
 def resolve_theme_colors() -> ThemeColors:
@@ -494,8 +601,6 @@ def resolve_theme_colors() -> ThemeColors:
     if not isinstance(header_bg, QColor):
         header_bg = QColor(32, 64, 128)
 
-    input_bg = QColor(body_bg).darker(120)
-
     disabled_text = QColor(body_text)
     disabled_text.setAlpha(max(0, body_text.alpha() // 3))
 
@@ -507,9 +612,9 @@ def resolve_theme_colors() -> ThemeColors:
         body_bg=body_bg,
         body_text=body_text,
         header_bg=header_bg,
-        input_bg=input_bg,
         disabled_text=disabled_text,
         placeholder_text=placeholder_text,
+        **surface_roles(body_bg),
     )
 
 
@@ -522,15 +627,14 @@ def resolve_node_colors(
     """
     base = resolve_theme_colors()
     effective_body = body_bg if body_bg is not None else base.body_bg
-    effective_input = QColor(effective_body).darker(120)
     return ThemeColors(
         canvas_bg=base.canvas_bg,
         body_bg=effective_body,
         body_text=base.body_text,
         header_bg=header_bg,
-        input_bg=effective_input,
         disabled_text=base.disabled_text,
         placeholder_text=base.placeholder_text,
+        **surface_roles(effective_body),
     )
 
 
@@ -587,10 +691,10 @@ def build_theme_palette(
 
     # Interactive leaf-widget roles — blended with state overlay.
     pal.setColor(QPalette.ColorRole.Base,          _blend(c.input_bg))
-    pal.setColor(QPalette.ColorRole.AlternateBase, _blend(QColor(c.input_bg).darker(110)))
+    pal.setColor(QPalette.ColorRole.AlternateBase, _blend(c.alternate_base))
     pal.setColor(QPalette.ColorRole.Text,          c.body_text)
 
-    pal.setColor(QPalette.ColorRole.Button,     _blend(c.input_bg))
+    pal.setColor(QPalette.ColorRole.Button,     _blend(c.button_bg))
     pal.setColor(QPalette.ColorRole.ButtonText, c.body_text)
 
     pal.setColor(QPalette.ColorRole.Highlight,       c.header_bg)
@@ -609,10 +713,10 @@ def build_theme_palette(
 
     # Structural roles — NOT blended; these are for frame edges and
     # sunken/raised borders that should stay consistent.
-    pal.setColor(QPalette.ColorRole.Mid,    QColor(c.body_bg).lighter(130))
-    pal.setColor(QPalette.ColorRole.Light,  _light_role(c.body_bg))
-    pal.setColor(QPalette.ColorRole.Dark,   QColor(c.body_bg).darker(130))
-    pal.setColor(QPalette.ColorRole.Shadow, QColor(0, 0, 0, 80))
+    pal.setColor(QPalette.ColorRole.Mid,    c.color_mid)
+    pal.setColor(QPalette.ColorRole.Light,  c.color_light)
+    pal.setColor(QPalette.ColorRole.Dark,   c.color_dark)
+    pal.setColor(QPalette.ColorRole.Shadow, c.color_shadow)
 
     for role in (QPalette.ColorRole.Text,
                  QPalette.ColorRole.WindowText,

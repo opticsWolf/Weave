@@ -206,9 +206,11 @@ widgets embedded in a `QGraphicsView`: vector paths stay sharp at any zoom.
 Stages 0–3 are done; stage 4's screenshot sheets were checked (16 themes,
 basic beside neo). Notes from the implementation:
 
-- `Light` palette role: `body.lighter(150)` barely moves on Lace
-  midnight's near-black body, so `palette_bridge._light_role` lifts it at
-  least 14 luminance toward white (splitter grooves stay visible).
+- Surface roles (`Base`, `AlternateBase`, `Button`, `Light`, `Mid`,
+  `Dark`, `Shadow`) come from the Lace theme's `PANEL` tokens, so node
+  widgets match Lace panels; `_light_role` is only the fallback for a
+  theme Lace does not know.  Splitter grips and separator lines are
+  drawn by LaceStyle, with no Weave paint of their own.
 - `QPalette.Accent` is set alongside `Highlight` (LaceStyle's accent on
   Qt ≥ 6.6), so node widgets keep the header colour.
 - The theme submenu has "Basics" / "Basics Neo" sections from Lace's

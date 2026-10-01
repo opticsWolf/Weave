@@ -83,7 +83,7 @@ def test_narrowing_a_node_restacks_and_grows_it(qapp):
     assert node.splitter.is_restacked()
     # Three panes at 100 px minimum, stacked, plus two gutters.
     assert node._total_height > wide_height
-    assert node.splitter.height() >= 3 * 100 + 2 * 16
+    assert node.splitter.height() >= 3 * 100 + 2 * node.splitter.handleWidth()
 
     node.apply_resize(800, node._total_height)
     _settle(qapp)
