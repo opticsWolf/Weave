@@ -807,7 +807,7 @@ class PortRegistry:
 #    140    JSON            [ 59, 222, 195, 255]
 #    185    Bytes           [ 59,  86, 222, 255]
 #     17    Exec            [255, 255, 255, 255]
-#    135    NdArray         [  0, 255, 191, 255]
+#     89    NdArray         [127, 255,   0, 255]
 #     36    DataFrame       [222, 113,  59, 255]
 #    223    Image           [190,  54, 217, 255]
 #    222    QImage          [195,  59, 222, 255]
@@ -1036,7 +1036,7 @@ def setup_default_ports():
     try:
         import numpy as np
         NDARRAY = _reg(
-            "NdArray", color_index=135, type_id=80, python_type=np.ndarray,
+            "NdArray", color_index=89, type_id=80, python_type=np.ndarray,
             default=lambda: np.empty(0),
             formatter=lambda x: f"NdArray{x.shape} {x.dtype}",
             casts_to={
