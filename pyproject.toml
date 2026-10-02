@@ -7,6 +7,29 @@
 # - mypy: scoped to the typed core (contracts + Qt-free engine) so the
 #   output is actionable; widen `files` as more modules gain types.
 
+[project]
+# Weave's runtime requirements. Weave owns them; hosts (the Veil rig) and
+# plugins (Silk) install what is listed here rather than setting their own
+# floors for Weave's sake. Not built or released, so the version is a
+# placeholder.
+name = "weave"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+    "PySide6",
+    "numpy",
+    # 0.9.1: framed scroll areas round by fill and mask. Earlier versions
+    # paint their corners black inside a node (a QGraphicsProxyWidget).
+    "lace-dock>=0.9.1",
+]
+
+[project.optional-dependencies]
+# Imported lazily, only by the features named.
+plot = ["pyqtgraph"]          # the themed plot node and plot export
+polars = ["polars"]           # DataFrame ports
+image = ["pillow"]            # image ports
+subprocess = ["setproctitle"] # names worker processes
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100
