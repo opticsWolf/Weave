@@ -1,0 +1,494 @@
+# Node Groups — Proposal and Plan
+
+**Status:** proposal, nothing implemented yet.
+**Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
+body, split by splitters in roughly the layout the nodes had on the canvas. The
+group's ports stand in for the members' ports. A dialog configures the ports and
+the internal wiring. A group can be ungrouped again and mirrored to a dock panel.
+
+---
+
+## 1. The core decision: a group is a *view*, not a subgraph
+
+There are two ways to build this.
+
+**A. Subgraph group.** The group node owns its members and runs them itself.
+The members leave the canvas graph, and the group node is a real dataflow node
+whose `compute()` pulls through an inner graph.
+
+**B. View group (recommended).** The members stay real, live nodes on the canvas,
+with all their wires, and evaluate exactly as before. They are only *hidden*.
+The group node is a visual shell:
+
+- its body shows the members' own widgets, moved into a splitter layout;
+- its ports are *alias ports*, each standing in for one member port;
+- traces are drawn to the alias port instead of the hidden member port.
+
+B is the right choice for Weave, because almost everything it needs already exists:
+
+| Need | Already in Weave |
+|---|---|
+| Draw a trace to a port other than its real end | `NodePort.get_visual_target()`, used by minimized nodes' summary ports (`port.py:355`, `trace.py:288`) |
+| Hide / show single ports | `NodeGeometryMixin.set_port_visible()` |
+| Restacking splitter panes in a node body | `WeaveSplitter(restack=True)` |
+| Mirror a node's widgets into a dock | `NodePanel.bind_node()` |
+| Group several edits into one undo step | `UndoManager.begin_macro()` / `CompoundCommand` |
+| Port type compatibility | `PortType.can_connect_from()` |
+
+What B gets for free, and A would have to rebuild:
+
+- **The engine stays untouched.** There is no new evaluation path; dirty
+  propagation, barriers, threaded and multiprocess nodes, streams and pulses all
+  keep working.
+- **Headless runs and old files stay correct.** A saved file lists the members as
+  ordinary nodes and ordinary connections. The group is an extra `"groups"` record
+  that the headless loader simply ignores, so the graph computes the same with or
+  without the GUI.
+- **Ungrouping is trivial.** Nothing was rewired, so ungrouping only shows the
+  members again.
+- **Node behaviour stays the same.** Hot reload, ghosts (missing classes), widget
+  undo and interaction policies keep working, because every member is still the
+  node it was.
+
+The cost of B is that every place that walks "all nodes" must learn that a member
+of a group is hidden (§6). That list is finite, and a test can check it.
+
+A would only pay off for reusable, parameterised sub-graphs ("make this a
+component and drop it in five times"). That is a different feature, and a
+view group doesn't block it later (§9).
+
+---
+
+## 2. What the user sees
+
+### 2.1 Creating a group
+- Select two or more nodes, then use the right-click menu: **Group N Nodes**
+  (shortcut `Ctrl+G`).
+- The group appears where the selection's bounding box was. The members vanish,
+  and their widgets now sit in the group's body.
+- The group is titled "Group" (editable like any title), with the header colour of
+  the first member.
+
+### 2.2 The body
+- The members' widget areas are arranged by a **splitter tree** inferred from
+  their canvas layout (§4.2). Nodes side by side become a horizontal split,
+  nodes stacked become a vertical split, and nested arrangements give nested
+  splitters.
+- Each pane has a slim **caption**: the member's icon and title, tinted by its
+  state (ERROR, DISABLED, PASSTHROUGH, computing). Captions can be turned off in
+  the dialog.
+- The splitters are draggable and restack when the group gets narrow, like every
+  WeaveSplitter.
+
+### 2.3 Ports
+- **Exposed** ports are every member port *not* wired to another member. That
+  covers both ports wired to the outside and free ports.
+- **Internal** ports are member ports wired to each other. They are not exposed,
+  and the traces between them are hidden.
+- Exposed ports are listed on the group's edges, inputs left and outputs right,
+  in member order (top-left to bottom-right). Each label reads `Member · port`
+  by default and can be renamed in the dialog.
+- A free exposed port can be hidden in the dialog. A port wired to the outside
+  can't be hidden (the dialog greys the checkbox, with a tooltip explaining why).
+- Dragging a new wire to or from a group port wires the member port behind it.
+
+### 2.4 Header symbol and outline
+- A **group button** in the header, left of the minimize button (Tabler
+  `stack-2` icon), opens the configuration dialog.
+- **Double outline:** the normal outline plus a second stroke inset by a small gap
+  (theme tokens `group_outline_gap`, default 3 px, and `group_outline_width`).
+  Selection recolours both strokes. This reads as "group" at any zoom, is clearly
+  different from the selection highlight, and survives every theme because it
+  uses the outline colour. A thick outline could be mistaken for selection or
+  focus, which is why I'd avoid it.
+
+### 2.5 Right-click menu on a group node
+- **Configure Group…** opens the dialog.
+- **Ungroup** (`Ctrl+Shift+G`).
+- **Mirror to Panel** / **Add Inspector**: the existing items, which for a group
+  build a group panel (§2.8).
+- Duplicate and Delete work on the group and all its members.
+
+### 2.6 Configuration dialog
+A `FramelessLaceDialog` (Lace 0.9.0+, so it follows the theme), with three tabs:
+
+1. **Ports.** One row per member port:
+
+   | Show | Group label | Member | Port | Type | Direction | Wired to |
+   |---|---|---|---|---|---|---|
+
+   - **Wired to** is a combo box. For an input it offers `(exposed)` or any
+     *compatible* member output (filtered by `PortType.can_connect_from`); for an
+     output it shows its internal targets. Choosing a member output wires the two
+     internally, so the port drops out of the exposed list. Choosing `(exposed)`
+     removes that internal wire.
+   - Inputs already wired to the outside warn that rewiring them internally
+     replaces the outside wire, since an input takes one connection only.
+   - Rows can be reordered by dragging; the order is the group's port order.
+2. **Layout.** Show captions, reset the layout to the inferred one, and the
+   split orientation per level.
+3. **Members.** The member list. **Remove from group** gives one node back to
+   the canvas; the group dissolves if fewer than two members remain.
+
+There is an **Ungroup** button at the bottom left, and **OK / Cancel**. All
+changes are applied on OK as one undo step.
+
+### 2.7 Ungrouping
+Via the dialog or the right-click menu. The members reappear at their *original
+positions relative to the group*, so a group that was moved takes its members
+along. Their widgets go back into their own bodies, the hidden internal traces
+reappear, and the group node is removed. It is one undo step.
+
+### 2.8 Mirroring to a dock panel
+**Mirror to Panel** on a group opens a dock with a **group panel**:
+
+- the same splitter tree as the group, holding one `NodePanel` per member, each
+  bound to its member with all of NodePanel's sync behaviour;
+- captions as in the group;
+- splitters inside the dock restack to fit the dock (`bounded_only=True`).
+
+The panel follows group changes: members added or removed, or a layout reset,
+rebuild it. Ungrouping turns it into a stack of the members' panels, or closes it
+(see open question 3). Panel state is saved under the group's UUID.
+
+---
+
+## 3. Data model
+
+```python
+@dataclass
+class GroupPortEntry:
+    member: str            # member node UUID
+    port: str              # member port name
+    is_output: bool
+    label: str | None      # None → "Member · port"
+    visible: bool = True
+    order: int = 0
+
+@dataclass
+class SplitNode:                         # the layout tree
+    orientation: str | None = None       # "h" / "v"; None for a leaf
+    sizes: list[int] = field(default_factory=list)
+    children: list["SplitNode"] = field(default_factory=list)
+    member: str | None = None            # leaf: member node UUID
+
+@dataclass
+class GroupSpec:
+    uuid: str
+    title: str
+    pos: tuple[float, float]
+    size: tuple[float, float]
+    members: list[str]                           # node UUIDs
+    offsets: dict[str, tuple[float, float]]      # member pos − group pos
+    layout: SplitNode
+    ports: list[GroupPortEntry]
+    captions: bool = True
+    header_color_index: int | None = None
+    minimized: bool = False
+```
+
+The `GroupSpec` is the whole truth about a group. The `GroupNode` is built from
+it, the dialog edits a copy of it, undo stores two of them, and the file saves
+it. Members are referenced by UUID only, never by object, which is what makes
+hot reload, ghosts and undo safe (§6).
+
+**File format.** The top level gains `"groups": [GroupSpec, ...]`, written
+after `"connections"`. Member nodes and their connections are written exactly as
+today. `FORMAT_VERSION` goes up by one. Old files have no `"groups"`, so they load
+unchanged; a file with groups opened by an older Weave just shows the members
+ungrouped.
+
+---
+
+## 4. Architecture
+
+New package `weave/group/`:
+
+| Module | Contents |
+|---|---|
+| `model.py` | `GroupSpec`, `SplitNode`, `GroupPortEntry`; to/from dict; validation |
+| `layout.py` | `infer_layout(rects) -> SplitNode` (§4.2); `build_splitters(tree, panes)` |
+| `splitter.py` | `WeaveGroupSplitter(WeaveSplitter)` |
+| `ports.py` | `GroupPort(NodePort)`, alias port resolution |
+| `node.py` | `GroupNode(Node)` |
+| `body.py` | `GroupBody(QWidget)`: splitter tree of `MemberPane`s |
+| `ops.py` | `group_nodes()`, `ungroup()`, `apply_spec()`: the live operations |
+| `commands.py` | `GroupNodesCommand`, `UngroupCommand`, `EditGroupCommand` |
+| `dialog.py` | `GroupConfigDialog` |
+| `panel.py` | `GroupPanel` for docks |
+
+### 4.1 GroupNode
+- It subclasses `Node`, **not** `BaseControlNode`: it has no `compute()`, no
+  cache and no dirty flag. That keeps it out of the engine by construction.
+- It holds a `GroupSpec` and member references resolved by UUID through the
+  canvas index, and re-resolves them after hot reload and undo.
+- **State** is derived from the members:
+  - shown: the worst member state (ERROR > computing > DISABLED/PASSTHROUGH >
+    NORMAL), plus a computing pulse while any member computes;
+  - the header's state slider *sets* the state on all members, as one undo macro.
+- **Size:** its minimum is the `GroupBody` minimum, i.e. the sum of the member
+  panes' minimums plus the gutters. A member's `notify_content_changed()` is
+  forwarded to the group (members get a `_group` back-reference, which the
+  geometry mixin checks).
+- **Minimize** works like any node. The alias ports' visual target chains to the
+  group's summary ports (§4.4).
+
+### 4.2 Inferring the layout ("similar fashion as on the canvas")
+This uses a recursive guillotine cut over the member rectangles (an X-Y cut):
+
+1. Project all rectangles onto the X axis. If there is a gap that no rectangle
+   spans, cut there: this is a **horizontal** split (panes side by side).
+   Otherwise try Y: a **vertical** split.
+2. Recurse into each side. Split along the widest gaps first, so that three
+   columns become one 3-pane splitter, not nested 2-pane ones.
+3. **No clean gap** (the nodes overlap): sort by centre along the axis with the
+   larger spread, and cut at the largest jump between neighbouring centres.
+   Overlapping layouts thereby still give a sensible tree.
+4. Pane sizes start from the members' widths or heights on the canvas, scaled to
+   the group's size.
+
+This is a pure function on rectangles, so it gets a full unit-test table: rows,
+columns, an L-shape, a grid, overlaps and a single node.
+
+### 4.3 WeaveGroupSplitter and the body
+I'd add a thin subclass of `WeaveSplitter` rather than a parallel class, so the
+look and the restacking stay Lace's and shared. It adds:
+
+- **pane identity:** the member UUID per index, so `saveState()` and rebuilds
+  map sizes to members, not positions;
+- `setChildrenCollapsible(False)` and `restack=True`;
+- `to_tree()` / `from_tree()` for `SplitNode`.
+
+`GroupBody` builds the tree. Each leaf is a `MemberPane`: a caption plus the
+member's **live `WidgetCore`**, *moved* out of the member's proxy root into the
+pane. It is moved, not cloned, so every interaction policy, popup, pyqtgraph view
+and widget-undo binding keeps working unchanged. On ungroup the `WidgetCore`
+goes back into the member's `NodeWidgetHost` (`set_content` already does the
+reparenting).
+
+Points to handle when moving the widgets:
+
+- **Theme root:** `theme_mixin` sets attributes on the widget core's window
+  (`theme_mixin.py:159-263`). That window is now the *group's* proxy root, so
+  the `WidgetCore` must be re-themed after a move, and the group's
+  `_ProxyRoot`-equivalent must be translucent like every node's.
+- **Popup z-raise:** `NodeWidgetHost._on_popup_open` must raise the *group's*
+  host. The widget core finds its host through the window, not the node.
+- **Interaction router:** `NodeProxyWidget` resolves policies from the leaf
+  widget under the mouse (`components.py:641`), which works in any proxy. A test
+  should pin that member widgets still get their policies inside a group.
+
+### 4.4 Alias ports
+- A `GroupPort` is a `NodePort` on the group with `target` set to the member
+  port. It owns **no traces**: `connected_traces` stays empty and the real trace
+  stays on the member port. Like a summary port, it paints "connected" from
+  `target`'s traces.
+- A member port gets `_alias: GroupPort | None`. `get_visual_target()` becomes:
+  1. if `_alias` is set, return `_alias.get_visual_target()` (this chains to the
+     group's summary port when the group is minimized);
+  2. otherwise the existing minimized logic.
+
+  Traces already call `get_visual_target()` on both ends, so outside traces bend
+  to the group with no change to `NodeTrace`.
+- **Wiring through an alias:** `ConnectionFactory.create()` and the drag state
+  (`connection_drag.py:66`) resolve `GroupPort → target` before anything else.
+  A trace is therefore only ever created between real member ports, which keeps
+  serialization, undo and the engine unchanged.
+- **Moving the group** updates the traces of all aliased member ports (one
+  `update_path()` each, from `GroupNode.itemChange`).
+- **Internal traces**, where both ends are members, are hidden with
+  `setVisible(False)` and shown again on ungroup.
+
+### 4.5 Header button and double outline
+- `HeaderIconButton` is a small generalisation of `MinimizeButton` (hover,
+  themed icon colour, click signal). `MinimizeButton` becomes one instance of it,
+  and `GroupButton` a second. `NodeHeader` lays out a right-aligned list of
+  buttons instead of one.
+- `NodeHeader.paint` / `NodeBody.paint` get an `outline_style` (`"single"` /
+  `"double"`) from the node config. Double draws the existing path, then the
+  same path inset by `gap + width` (`QPainterPathStroker` or the rounded rect
+  rebuilt with a smaller radius). GroupNode sets `"double"`.
+
+### 4.6 Operations and undo
+`ops.py` holds the three live operations, each idempotent and driven only by
+specs:
+
+- `group_nodes(canvas, nodes) -> GroupSpec` infers the layout and ports, creates
+  the GroupNode, then hides the members, moves their widgets, hides internal
+  traces and sets the aliases.
+- `ungroup(canvas, spec)` reverses `group_nodes` exactly.
+- `apply_spec(canvas, old, new)` handles dialog edits:
+  - port labels, order and visibility;
+  - layout and captions;
+  - members removed;
+  - internal wiring, as the difference between the two specs' wire lists, using
+    the existing `AddConnectionCommand` / `RemoveConnectionsCommand`.
+
+Undo commands:
+
+- `GroupNodesCommand(spec)`: `redo` calls group, `undo` calls ungroup.
+- `UngroupCommand(spec)`: the reverse.
+- `EditGroupCommand(old, new)` wraps `apply_spec`. When wires change, it runs
+  inside an undo macro with the connection commands.
+
+Delete and duplicate of a group run as macros over the members plus a
+group command. `RemoveNodesCommand.undo` restores the members, then the group
+command rebuilds the group.
+
+### 4.7 Dock panel
+`GroupPanel(QWidget)` builds a `WeaveGroupSplitter` tree from the group's
+`SplitNode`, with a `NodePanel` bound to each member at each leaf:
+
+- `MenuControllers.cmd_mirror_node` and the dynamic inspector check for
+  `isinstance(node, GroupNode)` and build a `GroupPanel` in place of a
+  `NodePanel`;
+- the panel listens to `GroupNode.spec_changed` (rebuild) and to
+  `destroyed` / ungroup (close or fall back);
+- `get_panel_state` / `restore_panel_state` (`commands/panels.py`) save it with
+  `"kind": "group"` and the group UUID, restored after the groups.
+
+---
+
+## 5. Serialization and session
+
+- `Serializer.serialize` writes `"groups"` from each GroupNode's spec. The member
+  positions written are their *virtual* positions (group pos + offset), so a file
+  opened without group support lays them out correctly.
+- `deserialize` restores nodes, then connections, then groups (calling
+  `group_nodes` from the saved spec, without inferring), then panels. It skips
+  members that failed to load; a ghost member keeps its pane with the ghost's
+  body.
+- Session snapshots and recovery go through the same serializer, so they
+  need nothing extra.
+- The headless loader (`engine/serializer.py`) ignores `"groups"`. A test pins
+  that a grouped file computes the same headless.
+
+---
+
+## 6. Everything that walks "all nodes"
+
+These places need the "member of a group" rule: skip, forward to the group, or
+keep as is. Each gets a test.
+
+| Place | Rule |
+|---|---|
+| Select all, rubber band | Hidden items are not selectable, so nothing to do; just pin it |
+| Minimap | Skip hidden nodes (check it uses `isVisible`) |
+| Duplicate / clone (`node_manager.clone_nodes`) | Cloning a group clones its members plus a new spec with new UUIDs; a hidden member can't be selected alone |
+| Delete | Deleting a group deletes its members |
+| Hot reload (`canvas/hot_reload.py`) | It rebuilds a member as a new instance with the same UUID. Before the swap, `ungroup` the affected groups without an undo record; after it, regroup from the spec |
+| Static panels bound to a member | Stay bound; NodePanel follows the member node, which still exists |
+| Dynamic inspector on selection | A group selected → `GroupPanel` |
+| Focus / zoom-to-node, search | A hidden member resolves to its group |
+| Shake-to-disconnect | Applies to the group's alias ports through `target` |
+| Minimized members | Expanded first, and their stored size kept for ungroup |
+| `interaction_router` policies | Unchanged (§4.3), pinned by a test |
+| Orchestrator / agent tools that list nodes | List members with `group` = UUID; the group as an extra entry |
+
+---
+
+## 7. Phased plan
+
+Each phase ends usable and tested. Every phase is roughly one PR.
+
+**Phase 1 — model and layout (no UI).**
+- `model.py`, `layout.py` (X-Y cut), dict round-trips.
+- Tests: the layout table; spec validation.
+
+**Phase 2 — group, ungroup, body.**
+- `GroupNode`, `GroupBody`, `WeaveGroupSplitter`, `MemberPane`.
+- `ops.group_nodes` / `ungroup` on the live canvas: hide members, move widget
+  cores, hide internal traces.
+- Context menu "Group N Nodes" / "Ungroup"; `GroupNodesCommand` / `UngroupCommand`.
+- Tests:
+  - group/ungroup round-trip restores positions, widget parents, trace
+    visibility and widget values;
+  - undo/redo;
+  - evaluation results unchanged while grouped;
+  - interaction policies still fire inside the group.
+
+**Phase 3 — alias ports.**
+- `GroupPort`, `_alias`, the `get_visual_target` chain, resolving aliases in
+  `ConnectionFactory` and the drag state; trace updates on group move.
+- Tests:
+  - outside traces end at the group port;
+  - dragging onto a group port wires the member;
+  - minimized group chains to its summary ports;
+  - the hidden/visible rules.
+
+**Phase 4 — look.**
+- `HeaderIconButton` refactor plus `GroupButton`; the double outline and its
+  theme tokens; pane captions with state tint; derived state and the state
+  slider fan-out.
+- Tests: pixel checks for the double outline (like `test_node_frame_corners`),
+  state aggregation.
+
+**Phase 5 — configuration dialog.**
+- `GroupConfigDialog`: the three tabs; `apply_spec`; `EditGroupCommand` with
+  connection commands in one macro; "Remove from group".
+- Tests: each dialog edit applied and undone; incompatible ports not offered;
+  a connected port can't be hidden.
+
+**Phase 6 — persistence.**
+- Serializer `"groups"`, format version, ghost members, panel state kind
+  `group`, hot reload hooks, clone/duplicate/delete.
+- Tests:
+  - save → load round-trip;
+  - an old file loads;
+  - a grouped file runs the same headless;
+  - hot reload of a member's suite;
+  - duplicating a group.
+
+**Phase 7 — dock panel.**
+- `GroupPanel`; the mirror and inspector paths; follow spec changes; panel state.
+- Tests: the mirror shows every member's widgets; edits sync both ways; the
+  panel rebuilds on a member removed; it is restored from a file.
+
+**Phase 8 — docs.**
+- A user-facing section in the node guidelines, a `CHANGE_NOTES_NODE_GROUPS.md`,
+  and new menu icons (Tabler `stack-2`, `stack-pop`, `adjustments`, all MIT
+  like the existing set).
+
+---
+
+## 8. Risks
+
+- **Moving live widget cores between proxies** is the riskiest step: theming,
+  focus, popups and proxy size caches are involved. Phase 2 isolates it and pins
+  it with tests before anything builds on it. The fallback, if moving proves
+  fragile, is to clone like `NodePanel` does into the group body. That works for
+  every widget with a mirror contract, but loses pyqtgraph views and custom
+  widgets without one, which is why moving is preferred.
+- **Hidden-but-live nodes** might be picked up by some code that walks
+  `scene.items()` without a visibility check. §6 is the known list; a test that
+  greps for `scene().items()` / `canvas.nodes` users keeps it honest.
+- **Port count:** a group of many nodes can expose dozens of ports. The dialog's
+  hide toggle covers this, and free ports could start hidden
+  (open question 2).
+
+---
+
+## 9. Later, not in this plan
+
+- **Nested groups:** a pane that is itself a group. The split tree allows it,
+  but it needs alias chains of more than one level and rules for
+  ungroup-one-level. It is left out of v1, so a group can't be a member.
+- **Reusable components:** save a group as a template and instantiate it with
+  fresh UUIDs. This is a view group plus clone, close to what "Duplicate" will
+  already do.
+- **Collapsing inner panes:** show a member as its caption only.
+
+---
+
+## 10. Open questions
+
+1. **Pane captions on by default?** I'd say yes, because without them the
+   widgets lose which node they belong to. The dialog can turn them off.
+2. **Exposing free ports:** expose all non-internal ports visibly (as you
+   described), or expose only ports wired to the outside and show free ones as
+   hidden rows in the dialog? I'd show all of them, as you asked; the dialog can
+   hide them.
+3. **A mirrored group that gets ungrouped:** should its dock close, or turn into
+   separate member panels?
+4. **Group title:** "Group" by default, or built from the member titles
+   ("Group: Source + Filter + Plot")?
