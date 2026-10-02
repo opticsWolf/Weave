@@ -24,7 +24,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING, Union
 from PySide6.QtCore import Signal, QObject, QEvent, QTimer, QPointF
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QCheckBox, QRadioButton, QFormLayout
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QLayout, QFormLayout
 from weave.contracts import EvalFenceHost
 from weave.logger import get_logger
 from weave.themes.styles import StyleManager, StyleCategory
@@ -248,9 +248,6 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
                 router = getattr(scene, "interaction_router", None) if scene else None
                 if router:
                     router.register_policy(type(widget), interaction_policy)
-
-        if not isinstance(widget, (QCheckBox, QRadioButton)):
-            widget.setAutoFillBackground(True)
 
         if add_to_layout and self.layout() is not None:
             self.layout().addWidget(widget)

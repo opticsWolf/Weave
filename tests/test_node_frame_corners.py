@@ -1,13 +1,11 @@
 # -*- coding: utf-8 -*-
-"""A framed scroll area in a node (a text edit) gets its corners capped in
-the node body's colour, not black.
+"""A framed scroll area in a node (a text edit) shows the node body through
+its rounded corners, not black, in every state.
 
-Lace rounds a text edit's frame by painting the backdrop over the square
-viewport's corners.  It finds the backdrop by walking up the ancestors, and
-in a node that walk ends at the proxy root -- a translucent window -- which
-reads as "nothing behind": the corners were cleared to transparent, and the
-scene showed them black.  The proxy root names the node body through Lace's
-``chrome_fill`` hook.
+Lace rounds the frame by masking the viewport and painting its fill beneath,
+so the corners are whatever lies behind the text edit.  In a node that is the
+body under its state overlay -- as long as nothing between them fills in an
+untinted colour, which is why registered widgets do not autofill.
 """
 
 import os
@@ -82,12 +80,15 @@ def test_corners_follow_selection(scene):
     assert _close(corner, body), (corner, body)
 
 
-def test_corners_follow_the_state_tint(scene):
-    # ERROR: a tint at full opacity.  DISABLED / PASSTHROUGH also fade the
-    # node, and a solid cap painted at that opacity cannot match a body
-    # that has the canvas blended in -- close, not exact, so not pinned.
+@pytest.mark.parametrize("state", [NodeState.ERROR, NodeState.DISABLED, NodeState.PASSTHROUGH])
+def test_corners_follow_the_state_tint(scene, state):
+    # The tinted (and, for DISABLED / PASSTHROUGH, faded) body shows behind
+    # the widgets too: the body pixel beside the editor changes with the
+    # state, and the corner matches it.
     node, view = scene
-    node.set_state(NodeState.ERROR)
+    _, plain = _corner_and_body(node, view)
+    node.set_state(state)
     pump(80)
     corner, body = _corner_and_body(node, view)
+    assert not _close(body, plain), (body, plain)
     assert _close(corner, body), (corner, body)

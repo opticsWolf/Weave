@@ -643,33 +643,6 @@ class NodeProxyWidget(ParentOwnedItem, QGraphicsProxyWidget):
             event.accept()
 
 
-class _ProxyRoot(QWidget):
-    """The proxy's root widget: transparent, with the node body behind it.
-
-    In the proxy it is a window, and a translucent one, so Lace's
-    ``backdrop_color`` would read "nothing behind" and cap a framed scroll
-    area's rounded corners (a text edit's) with transparent -- which the
-    scene shows as black.  ``chrome_fill`` is Lace's hook for an ancestor
-    to name what is really behind it: the node body, under its state
-    overlay.  Read on every paint, so selection and state changes follow.
-    """
-
-    def __init__(self, node: 'Node') -> None:
-        super().__init__()
-        self._node = node
-
-    def chrome_fill(self) -> Optional[QColor]:
-        from weave.themes.palette_bridge import alpha_blend
-        body = getattr(self._node, 'body', None)
-        color = getattr(body, '_bg_color', None)
-        if not isinstance(color, QColor):
-            return None
-        overlay = getattr(self._node, '_overlay_color', None)
-        if isinstance(overlay, QColor) and overlay.alpha() > 0:
-            return alpha_blend(color, overlay)
-        return QColor(color.red(), color.green(), color.blue())
-
-
 class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
     """Transparent host for the ``QGraphicsProxyWidget`` that contains the
     node's embedded Qt widgets (``WidgetCore``).
@@ -694,7 +667,7 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
         self._rect = QRectF()
 
         self._proxy = NodeProxyWidget(self)
-        self._widget = _ProxyRoot(parent)
+        self._widget = QWidget()
         # The proxy root container must NOT have a stylesheet.
         # Stylesheets in Qt override QPalette for the widget and ALL
         # descendants.
