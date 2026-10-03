@@ -540,6 +540,34 @@ def rename_spec(spec: GroupSpec, names: Mapping[str, str], *,
     )
 
 
+def adopt_sizes(layout: SplitNode, sized: Optional[SplitNode]) -> SplitNode:
+    """A copy of *layout* that takes its sizes from *sized* where they fit.
+
+    For a group's dock panel, which keeps its own pane sizes beside the
+    group's (§9).  *layout* stays the authority on the shape: a split
+    takes *sized*'s sizes only where *sized* has a split at the same place
+    with the same orientation and the same members in each pane.  Members
+    missing from *layout* are pruned from *sized* first, so removing one
+    keeps the sizes of the splits it was not part of.
+    """
+    result = copy.deepcopy(layout)
+    if sized is not None:
+        sized = prune_layout(sized, set(layout.members()))
+    if sized is not None:
+        _adopt(result, sized)
+    return result
+
+
+def _adopt(layout: SplitNode, sized: SplitNode) -> None:
+    if layout.is_leaf or sized.is_leaf or layout.orientation != sized.orientation:
+        return
+    if [c.members() for c in layout.children] != [c.members() for c in sized.children]:
+        return
+    layout.sizes = list(sized.sizes)
+    for child, sized_child in zip(layout.children, sized.children, strict=True):
+        _adopt(child, sized_child)
+
+
 def splits_of(layout: SplitNode) -> List[SplitNode]:
     """Every split in *layout*, outermost first (depth-first)."""
     if layout.is_leaf:

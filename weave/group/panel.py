@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from weave.group.body import MemberCaption
-from weave.group.model import SplitNode, prune_layout
+from weave.group.model import SplitNode, adopt_sizes, prune_layout
 from weave.group.splitter import WeaveGroupSplitter, build_splitters
 from weave.logger import get_logger
 from weave.panel.core import NodePanel
@@ -39,7 +39,12 @@ __all__ = ["GroupPanel"]
 class GroupPanel(QWidget):
     """The group's layout, one member ``NodePanel`` per pane."""
 
-    def __init__(self, group: Any, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, group: Any, parent: Optional[QWidget] = None, *,
+                 sizes_from: Optional[SplitNode] = None) -> None:
+        """*sizes_from* is the dock's own layout from an earlier build:
+        its pane sizes are kept where its shape still fits the group's
+        (:func:`~weave.group.model.adopt_sizes`).  The group's layout
+        decides the shape, and the two never write to each other."""
         super().__init__(parent)
         spec = group.current_spec()
         self.group_uid: str = group.unique_id
@@ -80,6 +85,7 @@ class GroupPanel(QWidget):
             self._connect(member.title_changed, caption.title.setText)
 
         layout = prune_layout(spec.layout, self.panes) or SplitNode.leaf("")
+        layout = adopt_sizes(layout, sizes_from)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         if self.panes:

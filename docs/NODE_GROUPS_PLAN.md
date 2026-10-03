@@ -1,7 +1,9 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–6
-done; phases 7–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–8
+done. Follow-ups in §9: panel state and dock pane sizes done; the header
+contrast guard and the button galleries deferred; the frozen group mirror
+still open (§7, after phase 8).
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -380,7 +382,9 @@ command rebuilds the group.
   members that failed to load; a ghost member keeps its pane with the ghost's
   body.
 - Session snapshots and recovery go through the same serializer, so they
-  need nothing extra.
+  need nothing extra. That includes the `"panels"` section (format 4.2,
+  §9 "Saving panel state"): an autosave, a relaunch handoff and a
+  recovery carry the open panels like a save does.
 - The headless loader (`engine/serializer.py`) ignores `"groups"`. A test pins
   that a grouped file computes the same headless.
 
@@ -874,38 +878,77 @@ Each phase ends usable and tested. Every phase is roughly one PR.
 
 ### To be implemented
 
-- **Saving panel state.** `get_panel_state` / `restore_panel_state`
-  (`canvas/commands/panels.py`) capture and rebuild open mirrors and pinned
-  inspectors, groups included (by group UUID). Nothing calls them: not the
-  serializer, the session, the example app or Veil. So which panels are
-  open is lost on every load. To do:
-  - write the panel state with the file (or with the session) and restore
-    it after the groups;
-  - place the rebuilt docks. Lace's layout (`dock_persistence`) is
-    app-wide and restored at boot, before any mirror dock exists, and it
-    skips docks it can't find. So a mirror's place is lost too. Either
-    re-apply the saved Lace layout after the panels are rebuilt, or save a
-    per-file layout alongside the panel state. Docks already have stable
-    objectNames (`weave:node_panel:<uuid>`, `weave:group_panel:<uuid>`,
-    `weave:inspector:<title>`).
-  - Tests: a file with a group mirror, a node mirror and a pinned
-    inspector reopens all three, in place.
-- **Storing splitter sizes in a group's dock panel.** Checked in phase 8:
-  - The group's own splitter sizes and orientation **are** stored, in the
-    spec's layout (`test_dragged_splitter_sizes_load_as_they_were`).
-  - A `GroupPanel` builds its splitters from the group's layout, and sizes
-    changed in the dock are **not** stored. They are lost when the panel
-    rebuilds (any edit of the group), on reload, and whenever the panel is
-    reopened. To do:
-    - keep the dock's sizes with the panel state (per group UUID, a
-      `SplitNode` from `GroupPanel.to_tree()`), separate from the group's
-      own layout, so the canvas and the dock can differ;
-    - reapply them on a rebuild where the tree's members still match, and
-      fall back to the group's layout otherwise;
-    - decide whether a dock resize should ever write back to the group (an
-      option; it would be an undoable edit).
-  - Tests: drag a dock splitter, edit the group, and the dock keeps its
-    sizes; save and load, and they come back.
+- **Saving panel state.** *Done.* Open panels are part of the document.
+  - **Format 4.2:** `GraphSerializer.serialize` writes a `"panels"`
+    section from `get_panel_state` (`canvas/commands/panels.py`), found
+    through the canvas's command provider (`commands_for`). `deserialize`
+    calls `restore_panel_state` after the restore batch, so after nodes,
+    connections and groups, with the live widgets awake. A failure costs
+    the panels, never the graph. A bare canvas (no provider) writes no
+    section.
+  - **Autosave:** the session snapshot, the relaunch handoff and recovery
+    all go through the serializer, so they carry the panels with no extra
+    code. Opening, moving or closing a panel does not make the document
+    dirty (like the viewport), so it alone triggers no autosave; the next
+    snapshot or save picks it up.
+  - **What an entry holds:** the title; whether the dock is `hidden`; for
+    an inspector its objectName (`name`), pin and pinned node or group;
+    for a mirror its node or group UUID; for any panel showing a group its
+    own pane layout (`group_layout`, below).
+  - **Placement:** with any panel open, `"layout"` holds the Lace dock
+    layout (`DockManager.save_state`, as a JSON object). After the panels
+    are rebuilt, the layout is re-applied, so each comes back where it was,
+    hidden ones hidden. Lace matches by objectName: mirrors by node/group
+    UUID, and a restored inspector keeps its saved name
+    (`_add_dynamic_panel(title, object_name)`; a name already in use falls
+    back to a numbered one). During the restore the docks carry the
+    `_hiding` guard, so one Lace hides isn't taken for a user close and
+    discarded.
+  - **Host docks:** the layout covers the host's docks too (canvas, log),
+    as they were at save time. That is the price of one Lace layout; a
+    file with no panels writes no layout and leaves the docks alone. A
+    host dock the layout doesn't know (Lace would close it) is re-opened
+    at its home area (`cmd_toggle_host_panel`).
+  - **Boot order:** `wire_session` now restores the app-wide dock layout
+    (`dock_persistence`) *before* the handoff or recovery, so a recovered
+    session's own layout is applied last.
+  - **Found on the way:** with the canvas dock tabbed behind another tab,
+    Lace parks it with no parent, so `view.window()` was the dock and
+    `_get_main_window` found no window: no panel could be added, and a
+    closed one stayed in Lace as a deleted object. It now falls back to
+    the canvas dock's manager and that manager's parent window.
+  - Tests: `tests/test_panel_state_file.py` (a file reopens a group
+    mirror, a node mirror and two inspectors, one pinned; a mirror tabbed
+    with the canvas comes back there; a hidden panel stays hidden; a file
+    without panels leaves the docks alone; the autosave snapshot carries
+    the panels and recovery reopens them; the window is found with the
+    canvas tab behind).
+- **Storing splitter sizes in a group's dock panel.** *Done.* The dock's
+  pane sizes are the dock's: a layout property, so they never write back
+  to the group, and the group's never reach the dock.
+  - Before: the group's own sizes and orientation were stored in the
+    spec's layout (`test_dragged_splitter_sizes_load_as_they_were`), but a
+    `GroupPanel` built its splitters from that layout every time, so sizes
+    dragged in the dock were lost on any edit of the group, on reload and
+    on reopen.
+  - Now each `NodePanel` keeps its own pane layout per group UUID
+    (`_group_layouts`, a `SplitNode` from `GroupPanel.to_tree()`), taken
+    when its group view is dropped (an edit rebuilds the group) and passed
+    to the next `GroupPanel` (`sizes_from`).
+  - `adopt_sizes(layout, sized)` (`group/model.py`): the group's layout
+    stays the authority on the shape, and a split takes the dock's sizes
+    only where the dock has a split at the same place with the same
+    orientation and the same members per pane. The saved tree is pruned
+    to the current members first, so removing a member keeps the sizes
+    of the splits it wasn't part of. An orientation changed in the dialog
+    goes through, at the group's sizes.
+  - Saved with the panel state (`group_layout`), restored through
+    `NodePanel.set_group_layout`.
+  - Tests: in `tests/test_panel_state_file.py`, dock sizes survive an
+    edit of the group, which keeps its own layout; dragging the group's
+    splitter on the canvas leaves the dock alone; dock sizes come back from
+    a file; and `adopt_sizes` takes sizes of the same shape, keeps the
+    layout on another shape, and fits after a member left.
 - **Canvas: 1 px white border on light themes.** *Fixed in Weave;* the
   Lace side is a backlog note (below).
   - Source: `CanvasView` is a `QGraphicsView`, so it keeps `QFrame`'s

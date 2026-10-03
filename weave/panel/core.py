@@ -140,6 +140,8 @@ class NodePanel(
         self._lifetime_scene: Optional[Any] = None
         # A bound group's view (GroupViewMixin).
         self._group_view: Optional[Any] = None
+        # This panel's own pane layout per group UUID, kept across rebuilds.
+        self._group_layouts: dict[str, Any] = {}
 
         # Mirror storage
         self._mirrors: dict[str, QWidget] = {}

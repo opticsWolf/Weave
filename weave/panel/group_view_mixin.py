@@ -52,6 +52,31 @@ class GroupViewMixin:
         """The ``GroupPanel`` shown for a bound group, or ``None``."""
         return self._group_view
 
+    # ── The panel's own pane layout ────────────────────────────────────
+    #
+    # Pane sizes dragged in the dock belong to the dock, not the group
+    # (NODE_GROUPS_PLAN §9): they are kept per group UUID across rebuilds
+    # (any edit of the group) and saved with the panel state, and neither
+    # side writes to the other.
+
+    def group_layout(self) -> Optional[Any]:
+        """The shown group's pane layout (a ``SplitNode``), or ``None``."""
+        view = self._group_view
+        if view is not None and _cpp_is_valid(view):
+            return view.to_tree()
+        return None
+
+    def set_group_layout(self, layout: Any) -> None:
+        """Use *layout*'s pane sizes for the shown group, where its shape
+        fits the group's; rebuilds the view."""
+        group = self._node
+        view = self._group_view
+        if group is None or view is None:
+            return
+        self._drop_group_view()
+        self._group_layouts[view.group_uid] = layout
+        self._build_group_view(group)
+
     def _build_group_view(self, group: Any) -> None:
         from weave.group.panel import GroupPanel
 
@@ -64,7 +89,8 @@ class GroupViewMixin:
             dummy.deleteLater()
         layout = QVBoxLayout(self._body)
         layout.setContentsMargins(0, 0, 0, 0)
-        view = GroupPanel(group, self._body)
+        view = GroupPanel(group, self._body,
+                          sizes_from=self._group_layouts.get(group.unique_id))
         layout.addWidget(view)
         self._group_view = view
 
@@ -72,6 +98,9 @@ class GroupViewMixin:
         view, self._group_view = self._group_view, None
         if view is None or not _cpp_is_valid(view):
             return
+        tree = view.to_tree()
+        if tree is not None:
+            self._group_layouts[view.group_uid] = tree
         view.release()
         view.hide()
         view.deleteLater()

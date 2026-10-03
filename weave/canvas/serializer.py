@@ -110,8 +110,9 @@ class GraphSerializer:
     # format is unchanged, so files written under "3.0" still load
     # correctly — the deserializer doesn't gate behaviour on version.
     # 4.1 adds the "groups" list (docs/NODE_GROUPS_PLAN.md §5); a file
-    # without it simply has no groups.
-    FORMAT_VERSION = "4.1"
+    # without it simply has no groups.  4.2 adds "panels": the open dock
+    # panels, their pane layouts and the dock layout (NODE_GROUPS_PLAN §9).
+    FORMAT_VERSION = "4.2"
 
     def __init__(self, registry_map: Dict[str, type]) -> None:
         """
@@ -179,8 +180,39 @@ class GraphSerializer:
         # Serialize connections using the unified map
         data["connections"] = self._serialize_connections(canvas, node_id_map)
         data["groups"] = [g.current_spec().to_dict() for g in groups_on(canvas)]
+        panels = self._serialize_panels(canvas)
+        if panels is not None:
+            data["panels"] = panels
 
         return self._format_output(data)
+
+    @staticmethod
+    def _panel_provider(canvas):
+        """The object holding *canvas*'s dock-panel commands, or None."""
+        if canvas is None:
+            return None
+        from weave.canvas.session import commands_for
+        provider = commands_for(canvas)
+        if provider is None or not hasattr(provider, "get_panel_state"):
+            return None
+        return provider
+
+    def _serialize_panels(self, canvas) -> Optional[Dict[str, Any]]:
+        """The open dock panels: mirrors, inspectors and where they sit.
+
+        Part of the document (docs/NODE_GROUPS_PLAN.md §9), so a save, an
+        autosave and a relaunch all carry it.  None without a command
+        provider (a bare canvas); a failure costs the panels, never the
+        graph.
+        """
+        provider = self._panel_provider(canvas)
+        if provider is None:
+            return None
+        try:
+            return provider.get_panel_state()
+        except Exception as e:  # noqa: BLE001 — the graph matters, not the panels
+            log.warning(f"Could not serialize the dock panels: {e}")
+            return None
 
     def _serialize_meta(self) -> Dict[str, Any]:
         """Serialize metadata about the graph.
@@ -456,6 +488,10 @@ class GraphSerializer:
             # Restore view state if provided
             if "view" in parsed_data and view is not None:
                 self._restore_view(view, parsed_data["view"])
+
+        # Panels after the batch: they mirror live widgets, and a panel
+        # built inside the restore would see the graph half-woken.
+        self._restore_panels(canvas, parsed_data.get("panels"), node_map)
 
         for line in report.summary_lines():
             log.warning(line)
@@ -780,6 +816,18 @@ class GraphSerializer:
 
             except Exception as e:
                 log.warning(f"Failed to restore connection: {e}")
+
+    def _restore_panels(self, canvas, panels, node_map: Dict[str, Any]) -> None:
+        """Reopen the saved dock panels, after the nodes and groups."""
+        if not isinstance(panels, dict):
+            return
+        provider = self._panel_provider(canvas)
+        if provider is None:
+            return
+        try:
+            provider.restore_panel_state(panels, node_map)
+        except Exception as e:  # noqa: BLE001 — the graph is loaded either way
+            log.warning(f"Could not restore the dock panels: {e}")
 
     def _restore_view(self, view, view_data) -> None:
         """Put the viewport back where it was.

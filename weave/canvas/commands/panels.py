@@ -44,12 +44,22 @@ class PanelCommandsMixin(CommandsBase):
         self._static_docks: Dict[str, Any] = {}
 
     def _get_main_window(self) -> Optional[QMainWindow]:
-        """Return the QMainWindow that owns the first view, or None."""
+        """Return the QMainWindow that owns the first view, or None.
+
+        A canvas dock that is not its area's current tab is parked by
+        Lace with no parent, so the view's window is then the dock
+        itself; the window is found through the dock's manager instead.
+        """
         view = self._get_view()
         if view is None:
             return None
         widget = view.window()
-        return widget if isinstance(widget, QMainWindow) else None
+        if isinstance(widget, QMainWindow):
+            return widget
+        dock = self._get_canvas_dock()
+        manager = dock.dock_manager() if dock is not None else None
+        owner = manager.parent() if manager is not None else None
+        return owner if isinstance(owner, QMainWindow) else None
 
     def _get_dock_adapter_class(self):
         """Deferred import to avoid circular dependencies."""
@@ -84,20 +94,34 @@ class PanelCommandsMixin(CommandsBase):
         automatically ("Inspector", "Inspector (2)", …) using the
         lowest available number.
         """
+        self._add_dynamic_panel()
+
+    def _add_dynamic_panel(self, title: Optional[str] = None,
+                           object_name: Optional[str] = None) -> Optional[Any]:
+        """:meth:`cmd_add_dynamic_panel`, returning the dock.  Restoring a
+        saved panel passes its *title* and *object_name* (its identity in
+        a saved dock layout)."""
         DockAdapter = self._get_dock_adapter_class()
         main_win = self._get_main_window()
         if main_win is None:
             log.warning("Cannot add dynamic panel: no QMainWindow found.")
-            return
+            return None
         manager = self._get_dock_manager()
         if manager is None:
             log.warning("Cannot add dynamic panel: no lace DockManager.")
-            return
+            return None
 
-        title = self._next_dock_title("Inspector")
+        taken = object_name or (f"weave:inspector:{title}" if title else None)
+        if taken and manager.find_dock_widget(taken) is not None:
+            # A saved inspector whose name is in use (a load beside open
+            # panels): numbered like a new one rather than a clash in Lace.
+            title = object_name = None
+        title = title or self._next_dock_title("Inspector")
         dock = DockAdapter.create_dynamic(
             title, self._canvas, parent=main_win,
         )
+        if object_name:
+            dock.setObjectName(object_name)
 
         from lace import DockWidgetArea
         # Split beside the most recently added open dynamic dock's area
@@ -113,6 +137,7 @@ class PanelCommandsMixin(CommandsBase):
         dock.dock_closed.connect(lambda: self._on_dynamic_dock_closed(dock))
         dock.destroyed.connect(lambda: self._dynamic_docks_discard(dock))
         self._dynamic_docks.append(dock)
+        return dock
 
     # Keep the old name as an alias so existing menu wiring works.
     cmd_show_dynamic_panel = cmd_add_dynamic_panel
@@ -439,17 +464,30 @@ class PanelCommandsMixin(CommandsBase):
         ``uuid_map`` that the serializer builds during deserialization.
         A group is no node record: its panels are saved with
         ``"kind": "group"`` and the group's UUID, and restored from the
-        groups on the canvas.
+        groups on the canvas.  A panel showing a group also saves its own
+        pane layout (``group_layout``), which is the dock's, not the
+        group's.
+
+        Every entry records whether its dock is ``hidden``.  With any
+        panel open, ``layout`` holds the Lace dock layout, so the panels
+        come back where they were (:meth:`restore_panel_state`).
         """
         dynamic: List[Dict[str, Any]] = []
         for dock in self._dynamic_docks:
-            entry: Dict[str, Any] = {"title": dock.windowTitle()}
+            if not _cpp_is_valid(dock):
+                continue
             panel = dock.panel
-            entry["pinned"] = panel.is_pinned
+            entry: Dict[str, Any] = {
+                "title": dock.windowTitle(),
+                "name": dock.objectName(),
+                "hidden": dock.is_closed(),
+                "pinned": panel.is_pinned,
+            }
             # If pinned to a node, record the serializer-assigned ID.
             if panel.is_pinned and panel.node is not None:
                 if _is_group(panel.node):
                     entry["pinned_group_uuid"] = panel.node.unique_id
+                    self._save_group_layout(entry, panel)
                 else:
                     ser_id = get_node_uid(panel.node)
                     if ser_id:
@@ -458,15 +496,18 @@ class PanelCommandsMixin(CommandsBase):
 
         static: List[Dict[str, Any]] = []
         for _internal_id, dock in self._static_docks.items():
-            node = dock.node
+            node = dock.node if _cpp_is_valid(dock) else None
             if node is None:
                 continue
             if _is_group(node):
-                static.append({
+                entry = {
                     "kind": "group",
                     "group_uuid": node.unique_id,
                     "title": dock.windowTitle(),
-                })
+                    "hidden": dock.is_closed(),
+                }
+                self._save_group_layout(entry, dock.panel)
+                static.append(entry)
                 continue
             ser_id = get_node_uid(node)
             if not ser_id:
@@ -474,12 +515,35 @@ class PanelCommandsMixin(CommandsBase):
             static.append({
                 "node_uuid": ser_id,
                 "title": dock.windowTitle(),
+                "hidden": dock.is_closed(),
             })
 
-        return {
+        state: Dict[str, Any] = {
             "dynamic": dynamic,
             "static": static,
         }
+        layout = self._save_dock_layout() if (dynamic or static) else None
+        if layout is not None:
+            state["layout"] = layout
+        return state
+
+    @staticmethod
+    def _save_group_layout(entry: Dict[str, Any], panel: Any) -> None:
+        tree = panel.group_layout()
+        if tree is not None:
+            entry["group_layout"] = tree.to_dict()
+
+    def _save_dock_layout(self) -> Optional[Dict[str, Any]]:
+        """The Lace dock layout as a dict, or None without a manager."""
+        manager = self._get_dock_manager()
+        if manager is None:
+            return None
+        import json
+        try:
+            return json.loads(self._get_dock_adapter_class().save_layout(manager))
+        except Exception as e:  # noqa: BLE001 — Lace raises LayoutError subclasses
+            log.warning(f"Could not save the dock layout with the panels: {e}")
+            return None
 
     def restore_panel_state(
         self, data: Dict[str, Any], uuid_map: Dict[str, Any]
@@ -494,16 +558,24 @@ class PanelCommandsMixin(CommandsBase):
 
         Group panels are found by group UUID on the canvas, so this runs
         after the groups are restored (the serializer restores them last).
+
+        Placement: with a saved ``layout``, the Lace layout is re-applied
+        once the panels exist, so each comes back where it was (and
+        hidden ones stay hidden).  Lace matches docks by objectName, which
+        is stable for every panel.  The layout covers the host's docks
+        too, as they were when the file was saved; a host dock the layout
+        does not know is re-opened at its home area rather than closed.
+        Without a layout, panels go to their default places and the
+        ``hidden`` flags are applied.
         """
+        restored: List[tuple] = []
+
         # ── Dynamic inspectors ───────────────────────────────────────
         for entry in data.get("dynamic", []):
-            self.cmd_add_dynamic_panel()
-            dock = self._dynamic_docks[-1]  # the one we just created
-
-            # Override the auto-generated title with the saved one.
-            saved_title = entry.get("title")
-            if saved_title:
-                dock.setWindowTitle(saved_title)
+            dock = self._add_dynamic_panel(entry.get("title"), entry.get("name"))
+            if dock is None:
+                continue
+            restored.append((dock, entry))
 
             # Re-pin if the saved panel was pinned to a specific node.
             if entry.get("pinned"):
@@ -515,6 +587,7 @@ class PanelCommandsMixin(CommandsBase):
                     dock.panel.bind_node(node, static=False)
                     dock.panel._header.set_pin_checked(True)
                     dock.panel._on_pin_toggled(True)
+                    self._restore_group_layout(dock.panel, entry)
 
         # ── Static panels ────────────────────────────────────────────
         for entry in data.get("static", []):
@@ -535,9 +608,67 @@ class PanelCommandsMixin(CommandsBase):
             internal_id = self._node_uuid_str(node)
             dock = self._static_docks.get(internal_id) if internal_id else None
             if dock is not None:
+                restored.append((dock, entry))
                 saved_title = entry.get("title")
                 if saved_title:
                     dock.setWindowTitle(saved_title)
+                self._restore_group_layout(dock.panel, entry)
+
+        if not restored:
+            return
+        layout = data.get("layout")
+        if not (isinstance(layout, dict) and self._restore_dock_layout(layout)):
+            for dock, entry in restored:
+                if entry.get("hidden"):
+                    dock.hide_dock()
+
+    @staticmethod
+    def _restore_group_layout(panel: Any, entry: Dict[str, Any]) -> None:
+        saved = entry.get("group_layout")
+        if not isinstance(saved, dict) or panel.group_view is None:
+            return
+        from weave.group.model import SplitNode
+        try:
+            tree = SplitNode.from_dict(saved)
+        except (TypeError, ValueError, AttributeError) as e:
+            log.warning(f"Ignoring an unreadable group panel layout: {e}")
+            return
+        panel.set_group_layout(tree)
+
+    def _restore_dock_layout(self, layout: Dict[str, Any]) -> bool:
+        """Re-apply a saved Lace layout; True when Lace took it.
+
+        Lace closes every dock its layout does not mention.  An open host
+        dock the file never knew (the host gained it since) is put back
+        at its home area instead (:meth:`cmd_toggle_host_panel`).
+        """
+        manager = self._get_dock_manager()
+        if manager is None:
+            return False
+        import json
+        known = set(layout.get("widget_states", {}) or {})
+        unknown = [d for name, d in manager.dock_widgets_map().items()
+                   if name not in known and not d.is_closed()]
+        # A panel the layout has hidden is hidden, not closed: with the
+        # guard hide_dock uses, so it keeps its node and stays registered.
+        DockAdapter = self._get_dock_adapter_class()
+        ours = [d for d in manager.dock_widgets_map().values()
+                if isinstance(d, DockAdapter)]
+        for dock in ours:
+            dock._hiding = True
+        try:
+            ok = bool(DockAdapter.restore_layout(manager, json.dumps(layout)))
+        except Exception as e:  # noqa: BLE001 — Lace raises LayoutError subclasses
+            log.warning(f"Could not restore the saved dock layout: {e}")
+            ok = False
+        finally:
+            for dock in ours:
+                if _cpp_is_valid(dock):
+                    dock._hiding = False
+        for dock in unknown:
+            if _cpp_is_valid(dock) and dock.is_closed():
+                self.cmd_toggle_host_panel(dock, True)
+        return ok
 
     # ── Private helpers ──────────────────────────────────────────────────
 

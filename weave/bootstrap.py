@@ -111,6 +111,16 @@ def wire_session(app, window, canvas, *,
     provider = commands_for(canvas)
     session = WeaveSession()
 
+    # 1b. The dock chrome: restore the last saved layout now (docks must
+    #     already exist — Lace re-attaches by objectName) and save it on
+    #     close.  Before any restore below: a recovered graph brings its
+    #     own panels and the dock layout they were saved in, and the
+    #     app-wide layout applied after it would move them again.
+    if dock_manager is not None:
+        from weave.dock_persistence import install_dock_layout_persistence
+        session.dock_layout = install_dock_layout_persistence(
+            window, dock_manager, parent=parent)
+
     # 2 and 3.  A handoff is not a crash: it is restored without asking,
     #    and it is the *only* candidate, so the crash listing never has
     #    a chance to offer the same work twice.
@@ -130,16 +140,6 @@ def wire_session(app, window, canvas, *,
         # before it hands off; without the reference it would leave one
         # behind and the replacement would offer it back as a crash.
         provider._autosave = session.persistence.autosave
-
-    # 4b. The dock chrome: restore the last saved layout now (docks must
-    #     already exist — Lace re-attaches by objectName) and save it on
-    #     close.  Independent of the canvas-side steps above, but part
-    #     of the same "a restart looks like the session it replaced"
-    #     contract.
-    if dock_manager is not None:
-        from weave.dock_persistence import install_dock_layout_persistence
-        session.dock_layout = install_dock_layout_persistence(
-            window, dock_manager, parent=parent)
 
     session.loaded = _load_suites(suites, session.quarantine, provider)
     session.loaded += _load_pinned(suites, session.quarantine, provider)

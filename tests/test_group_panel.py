@@ -244,8 +244,10 @@ def test_panel_state_saves_a_group_by_its_uuid(host):
     dock = _mirror(commands, group)
     dock.setWindowTitle("My group")
     state = commands.get_panel_state()
-    assert state["static"] == [{"kind": "group", "group_uuid": group.unique_id,
-                                "title": "My group"}]
+    [entry] = state["static"]
+    assert entry["kind"] == "group" and entry["group_uuid"] == group.unique_id
+    assert entry["title"] == "My group" and entry["hidden"] is False
+    assert entry["group_layout"]["orientation"] in ("h", "v")
 
     commands.cmd_close_all_panels()
     pump(20)
