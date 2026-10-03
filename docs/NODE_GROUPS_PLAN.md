@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phase 1
-done; phases 2–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1
+and 2 done; phases 3–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -417,7 +417,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     40 random arrangements) and `tests/test_group_model.py` (titles, ports,
     build, JSON round trip, every validation rule).
 
-**Phase 2 — group, ungroup, body.**
+**Phase 2 — group, ungroup, body.** *Done.*
 - `GroupNode`, `GroupBody`, `WeaveGroupSplitter`, `MemberPane`.
 - `ops.group_nodes` / `ungroup` on the live canvas: hide members, move widget
   cores, hide internal traces.
@@ -428,6 +428,50 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - undo/redo;
   - evaluation results unchanged while grouped;
   - interaction policies still fire inside the group.
+- As built:
+  - `weave/group/splitter.py`: `WeaveGroupSplitter` (restacking, not
+    collapsible, `to_tree()`), and `build_splitters(tree, panes)`, which
+    tags each pane with its member UUID. It lives here, not in the Qt-free
+    `layout.py`.
+  - `weave/group/body.py`: `MemberPane` (caption plus the adopted member
+    widgets: `adopt()` / `release()`) and `GroupBody` (the pane tree,
+    `set_captions()`, `to_tree()`).
+  - `weave/group/node.py`: `GroupNode(Node)`, built from a spec;
+    `current_spec()` reads position, size, title and the live layout back.
+    **Hidden members follow the group:** moving the group moves each member
+    to group position plus offset, so a member's own position is always
+    where ungrouping puts it, and anything reading it (saving, the minimap)
+    is right. `GroupCores` stands in for `_widget_core`: the canvas asks it
+    what is under the mouse, and it answers from the group's proxy, with
+    bindings resolved through the member core that owns the widget hit.
+  - `weave/group/ops.py`: `group_nodes(canvas, nodes, spec=None)` and
+    `ungroup(canvas, group) -> spec`. A member's content widgets are lifted
+    out of its proxy-root layout as they are (usually its `WidgetCore`) and
+    re-themed after every move. They are re-themed with the core's
+    `_patch_parent_proxy` and `_apply_full_proxy_theme`, then the member's
+    `_update_colors`.
+  - `weave/group/commands.py`: `GroupNodesCommand` / `UngroupCommand`,
+    holding specs and resolving by UUID. Undo and redo rebuild a group as it
+    stood when last dissolved (moved, resized, splitters dragged).
+  - Canvas wiring:
+    - `cmd_group_selected` / `cmd_ungroup` / `cmd_ungroup_selected` with
+      Ctrl+G / Ctrl+Shift+G;
+    - menu items, with the layout icons until phase 8's `stack-2`;
+    - "Add Inspector" / "Mirror to Panel" hidden on a group until phase 7;
+    - `notify_content_changed` on a member forwards to its group;
+    - `ItemResolver.resolve_node_at` finds any `Node`, so a group's
+      widgets get presses.
+  - Interim behaviour until phase 6:
+    - delete dissolves the group first and deletes the members, in one
+      macro;
+    - duplicate skips groups;
+    - clear-canvas ungroups first;
+    - the serializer skips group nodes, so a saved file has the members
+      ungrouped and in place.
+  - Outside traces still end at the hidden member ports until phase 3's
+    alias ports.
+  - Tests: `tests/test_group_ops.py`, including delete-then-undo: the
+    members come back as new instances and the group rebuilds over them.
 
 **Phase 3 — alias ports.**
 - `GroupPort`, `_alias`, the `get_visual_target` chain, resolving aliases in

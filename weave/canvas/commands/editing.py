@@ -36,6 +36,19 @@ class EditCommandsMixin(CommandsBase):
         )
         self.cmd_close_all_panels()
 
+        # Groups first: their bodies hold the members' widgets.
+        from weave.group.ops import groups_on
+        groups = groups_on(self._canvas)
+        if groups:
+            self._undo_manager.begin_macro("Clear canvas")
+            try:
+                for group in groups:
+                    self.cmd_ungroup(group)
+                self.cmd_clear_canvas()
+            finally:
+                self._undo_manager.end_macro()
+            return
+
         # Collect all movable, non-trace nodes currently on the canvas.
         all_nodes = [
             item for item in self._canvas.items()
@@ -94,15 +107,26 @@ class EditCommandsMixin(CommandsBase):
 
         selected_nodes = self._get_movable_selected()
         if root_node in selected_nodes and len(selected_nodes) > 1:
-            cloned = self._canvas.clone_nodes(selected_nodes)
+            nodes = selected_nodes
         else:
-            cloned = self._canvas.clone_nodes([root_node])
+            nodes = [root_node]
+        nodes = self._without_groups(nodes)
+        if not nodes:
+            return
+        cloned = self._canvas.clone_nodes(nodes)
 
         self._push_duplicate_commands(cloned)
 
+    @staticmethod
+    def _without_groups(nodes):
+        """*nodes* minus group nodes, which can't be duplicated yet
+        (NODE_GROUPS_PLAN phase 6)."""
+        from weave.group.node import is_group_node
+        return [n for n in nodes if not is_group_node(n)]
+
     def cmd_duplicate_selected(self) -> None:
         """Duplicate all currently selected movable nodes."""
-        nodes = self._get_movable_selected()
+        nodes = self._without_groups(self._get_movable_selected())
         if not nodes:
             return
         cloned = self._canvas.clone_nodes(nodes)
@@ -141,6 +165,48 @@ class EditCommandsMixin(CommandsBase):
             nodes_to_delete = [root_node]
 
         self._remove_nodes(nodes_to_delete)
+
+    # ── Groups (docs/NODE_GROUPS_PLAN.md) ────────────────────────────
+
+    def can_group_selected(self) -> bool:
+        from weave.group.ops import can_group
+        return can_group(self._get_movable_selected())
+
+    def cmd_group_selected(self):
+        """Group the selected nodes into one group node (undoable).
+
+        Returns the group node, or ``None`` if the selection can't be
+        grouped.
+        """
+        from weave.group.commands import GroupNodesCommand
+        from weave.group.ops import group_nodes
+        nodes = self._get_movable_selected()
+        if not self.can_group_selected():
+            return None
+        group = group_nodes(self._canvas, nodes)
+        self._undo_manager.push(GroupNodesCommand(group.current_spec()))
+        return group
+
+    def cmd_ungroup(self, group) -> None:
+        """Dissolve *group* back into its members (undoable)."""
+        from weave.group.commands import UngroupCommand
+        from weave.group.ops import ungroup
+        spec = ungroup(self._canvas, group)
+        self._undo_manager.push(UngroupCommand(spec))
+
+    def cmd_ungroup_selected(self) -> int:
+        """Dissolve every selected group. Returns how many."""
+        from weave.group.node import is_group_node
+        groups = [n for n in self._get_movable_selected() if is_group_node(n)]
+        if len(groups) > 1:
+            self._undo_manager.begin_macro(f"Ungroup {len(groups)} groups")
+        try:
+            for group in groups:
+                self.cmd_ungroup(group)
+        finally:
+            if len(groups) > 1:
+                self._undo_manager.end_macro()
+        return len(groups)
 
     def cmd_delete_selected(self) -> int:
         """Delete all currently selected movable nodes. Returns deletion count."""
@@ -285,7 +351,25 @@ class EditCommandsMixin(CommandsBase):
     # =========================================================================
 
     def _remove_nodes(self, nodes: List[QGraphicsItem]) -> int:
-        """Remove nodes via Canvas.remove_node (emits ``node_removed``). Returns count."""
+        """Remove nodes via Canvas.remove_node (emits ``node_removed``). Returns count.
+
+        A group is dissolved first and its members deleted with the rest,
+        all as one undo step: the group's body holds the members' widgets,
+        which must go back to them before anything is removed.
+        """
+        from weave.group.node import is_group_node
+        groups = [n for n in nodes if is_group_node(n) and n.scene() == self._canvas]
+        if groups:
+            self._undo_manager.begin_macro(f"Delete {len(nodes)} nodes")
+            try:
+                rest = [n for n in nodes if not is_group_node(n)]
+                for group in groups:
+                    rest.extend(group.members.values())
+                    self.cmd_ungroup(group)
+                return self._remove_nodes(rest) + len(groups)
+            finally:
+                self._undo_manager.end_macro()
+
         from weave.canvas.undo_commands import (
             RemoveNodesCommand, capture_node_snapshot, capture_node_connections,
         )

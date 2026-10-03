@@ -37,6 +37,8 @@ _SHORTCUTS = (
     (Qt.Key.Key_Backspace, False, False, False, "cmd_disconnect_selected"),
     (Qt.Key.Key_D, True, False, False, "cmd_duplicate_selected"),
     (Qt.Key.Key_A, True, False, False, "cmd_select_all"),
+    (Qt.Key.Key_G, True, True, False, "cmd_ungroup_selected"),
+    (Qt.Key.Key_G, True, False, False, "cmd_group_selected"),
     (Qt.Key.Key_S, True, True, False, "cmd_save_as"),
     (Qt.Key.Key_S, True, False, False, "cmd_save"),
     (Qt.Key.Key_N, True, False, False, "cmd_new"),

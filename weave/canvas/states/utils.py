@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QPointF, QElapsedTimer
 from PySide6.QtGui import QTransform
 
-from weave.node.base import BaseControlNode
+from weave.node.core import Node
 from weave.node.port import NodePort
 from weave.node.trace import DragTrace, NodeTrace
 
@@ -191,15 +191,20 @@ class ItemResolver:
         if port is None:
             return None
         front = ItemResolver.resolve_node_at(scene, scene_pos)
-        owner = ItemResolver._walk_up(port, BaseControlNode)
+        owner = ItemResolver._walk_up(port, Node)
         if front is not None and owner is not None and owner is not front:
             return None
         return port
 
     @staticmethod
-    def resolve_node_at(scene, scene_pos: QPointF) -> Optional[BaseControlNode]:
-        """Convenience: find a node at *scene_pos*."""
-        return ItemResolver.resolve_at(scene, scene_pos, BaseControlNode)
+    def resolve_node_at(scene, scene_pos: QPointF) -> Optional[Node]:
+        """Convenience: find a node at *scene_pos*.
+
+        Any ``Node``, not only dataflow nodes: a group node
+        (``weave.group``) is a plain ``Node`` whose body holds widgets.
+        Hidden items (a group's members) are never hit.
+        """
+        return ItemResolver.resolve_at(scene, scene_pos, Node)
 
     # ------------------------------------------------------------------
     @staticmethod

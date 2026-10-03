@@ -531,7 +531,15 @@ class NodeGeometryMixin:
         the notification is queued and replayed by ``_on_anim_finished``
         once the node is expanded again, so content changes made while
         minimised still re-fit the node.
+
+        A member of a group has lent its content to the group's body, so
+        the notification goes to the group (``docs/NODE_GROUPS_PLAN.md``
+        §4.1).
         """
+        group = getattr(self, '_group', None)
+        if group is not None:
+            group.notify_content_changed()
+            return
         if self.is_minimized:
             self._pending_content_notify = True
             return

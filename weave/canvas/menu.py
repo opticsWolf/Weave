@@ -216,6 +216,22 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         if ic := _icon("square-minus"): delete_action.setIcon(ic)
         menu.addAction(delete_action)
 
+        # Action: Group / Ungroup (docs/NODE_GROUPS_PLAN.md §2.1, §2.5)
+        from weave.group.node import is_group_node
+        root_is_group = is_group_node(root_node)
+        if root_is_group:
+            ungroup_action = QAction("Ungroup", menu)
+            ungroup_action.setShortcut("Ctrl+Shift+G")
+            ungroup_action.triggered.connect(lambda: self.cmd_ungroup(root_node))
+            if ic := _icon("layout-off"): ungroup_action.setIcon(ic)
+            menu.addAction(ungroup_action)
+        elif is_multi_selection and self.can_group_selected():
+            group_action = QAction(f"Group {node_count} Nodes", menu)
+            group_action.setShortcut("Ctrl+G")
+            group_action.triggered.connect(self.cmd_group_selected)
+            if ic := _icon("layout"): group_action.setIcon(ic)
+            menu.addAction(group_action)
+
         menu.addSeparator()
 
         # Action: Undo
@@ -237,14 +253,15 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         menu.addSeparator()
 
         # Action: Add Inspector (creates a new dynamic dock)
-        if not is_multi_selection:
+        # A group mirrors as a group panel, which is NODE_GROUPS_PLAN phase 7.
+        if not is_multi_selection and not root_is_group:
             add_insp = QAction("Add Inspector", menu)
             add_insp.triggered.connect(self.cmd_add_dynamic_panel)
             if ic := _icon("eye-plus"): add_insp.setIcon(ic)
             menu.addAction(add_insp)
 
         # Action: Mirror to Panel (static dock)
-        if not is_multi_selection:
+        if not is_multi_selection and not root_is_group:
             if self.has_static_panel(root_node):
                 remove_panel = QAction("Remove Panel", menu)
                 remove_panel.triggered.connect(

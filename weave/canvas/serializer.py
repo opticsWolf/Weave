@@ -158,8 +158,15 @@ class GraphSerializer:
             data["view"] = self._serialize_view(view)
 
         # Serialize nodes
+        from weave.group.node import is_group_node
         node_id_map: Dict[Any, str] = {}
         for item in canvas.items():
+            # Group nodes are views over their members, which are saved
+            # as ordinary nodes; the "groups" record is phase 6 of
+            # docs/NODE_GROUPS_PLAN.md.  Until then a saved file opens
+            # with the members ungrouped, in place.
+            if is_group_node(item):
+                continue
             if isinstance(item, Node) and hasattr(item, 'get_state'):
                 serialized_node = self._serialize_node(item)
                 data["nodes"].append(serialized_node)
