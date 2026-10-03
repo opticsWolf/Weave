@@ -107,7 +107,7 @@ def test_a_saved_group_loads_as_it_was(rig, new_canvas):
     saved = group.current_spec()
 
     data = _save(canvas)
-    assert data["meta"]["version"] == GraphSerializer.FORMAT_VERSION == "4.2"
+    assert data["meta"]["version"] == GraphSerializer.FORMAT_VERSION == "4.3"
     assert [g["uuid"] for g in data["groups"]] == [saved.uuid]
     assert saved.uuid not in {n["id"] for n in data["nodes"]}, "the group is no node record"
 

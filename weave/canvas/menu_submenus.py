@@ -249,6 +249,63 @@ class SubmenuBuildersMixin:
         self._build_trace_style_submenu(styles_menu)
 
     # ==========================================================================
+    # LAYOUTS SUBMENU
+    # ==========================================================================
+
+    def _build_layouts_submenu(self, parent_menu: QMenu) -> None:
+        """
+        Append a "Layouts" submenu to *parent_menu* (commands/layouts.py).
+
+        Contains:
+        - Add Layout…       (disabled once the file holds the most)
+        - Replace Current   (disabled without an active layout)
+        - Manage Layouts…   (disabled without layouts)
+        - separator
+        - one checkable entry per layout, the active one checked, with
+          its Ctrl+1…9 shortcut shown
+        """
+        from weave.canvas.commands.layouts import MAX_LAYOUTS
+
+        layouts_menu = parent_menu.addMenu("Layouts")
+        if ic := _icon("layout"): layouts_menu.setIcon(ic)
+
+        names = self.layout_names
+        active = self.active_layout
+
+        add = QAction("Add Layout…", layouts_menu)
+        add.setEnabled(self.can_add_layout())
+        if not add.isEnabled():
+            add.setToolTip(f"A file holds at most {MAX_LAYOUTS} layouts.")
+        add.triggered.connect(self.cmd_add_layout)
+        if ic := _icon("plus"): add.setIcon(ic)
+        layouts_menu.addAction(add)
+
+        replace = QAction("Replace Current", layouts_menu)
+        replace.setEnabled(active is not None)
+        if active is not None:
+            replace.setText(f"Replace “{active}”")
+        replace.triggered.connect(self.cmd_replace_current_layout)
+        if ic := _icon("replace"): replace.setIcon(ic)
+        layouts_menu.addAction(replace)
+
+        manage = QAction("Manage Layouts…", layouts_menu)
+        manage.setEnabled(bool(names))
+        manage.triggered.connect(self.cmd_manage_layouts)
+        if ic := _icon("settings"): manage.setIcon(ic)
+        layouts_menu.addAction(manage)
+
+        if not names:
+            return
+        layouts_menu.addSeparator()
+        for index, name in enumerate(names):
+            action = QAction(name, layouts_menu)
+            action.setCheckable(True)
+            action.setChecked(name == active)
+            action.setShortcut(f"Ctrl+{index + 1}")
+            action.triggered.connect(partial(self.cmd_apply_layout, name))
+            layouts_menu.addAction(action)
+
+    # ==========================================================================
     # PANELS SUBMENU
     # ==========================================================================
 

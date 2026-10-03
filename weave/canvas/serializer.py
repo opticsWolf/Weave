@@ -112,7 +112,7 @@ class GraphSerializer:
     # 4.1 adds the "groups" list (docs/NODE_GROUPS_PLAN.md §5); a file
     # without it simply has no groups.  4.2 adds "panels": the open dock
     # panels, their pane layouts and the dock layout (NODE_GROUPS_PLAN §9).
-    FORMAT_VERSION = "4.2"
+    FORMAT_VERSION = "4.3"
 
     def __init__(self, registry_map: Dict[str, type]) -> None:
         """
@@ -209,7 +209,11 @@ class GraphSerializer:
         if provider is None:
             return None
         try:
-            return provider.get_panel_state()
+            state = provider.get_panel_state()
+            layouts = getattr(provider, "get_layout_state", None)
+            if callable(layouts):
+                state.update(layouts())
+            return state
         except Exception as e:  # noqa: BLE001 — the graph matters, not the panels
             log.warning(f"Could not serialize the dock panels: {e}")
             return None
@@ -818,14 +822,22 @@ class GraphSerializer:
                 log.warning(f"Failed to restore connection: {e}")
 
     def _restore_panels(self, canvas, panels, node_map: Dict[str, Any]) -> None:
-        """Reopen the saved dock panels, after the nodes and groups."""
-        if not isinstance(panels, dict):
-            return
+        """Reopen the saved dock panels, after the nodes and groups.
+
+        With session layouts (commands/layouts.py) the provider takes the
+        file's layouts too, and opens the active one's panels; it is
+        called even without a panels section, so the previous document's
+        layouts go.
+        """
         provider = self._panel_provider(canvas)
         if provider is None:
             return
         try:
-            provider.restore_panel_state(panels, node_map)
+            restore_document = getattr(provider, "restore_document_panels", None)
+            if callable(restore_document):
+                restore_document(panels, node_map)
+            elif isinstance(panels, dict):
+                provider.restore_panel_state(panels, node_map)
         except Exception as e:  # noqa: BLE001 — the graph is loaded either way
             log.warning(f"Could not restore the dock panels: {e}")
 

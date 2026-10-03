@@ -3,7 +3,8 @@
 **Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–8
 done. Follow-ups in §9: panel state and dock pane sizes done; the header
 contrast guard and the button galleries deferred; the frozen group mirror
-fixed, and a grouped node's panels are let go (§7, after phase 8).
+fixed, and a grouped node's panels are let go (§7, after phase 8); session
+layouts done.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -1233,52 +1234,59 @@ All six fail without the change.
   - Tests: switching the category resizes the node and shows only that
     group, in the node and in a mirror; "All" shows every label; a saved
     file restores the selection.
-- **Session views: several saved layouts per graph file.** *Deferred.*
-  Builds on "Saving panel state" (above), which keeps one layout, the one
-  open at save time.
-  - **What a view is:** a named snapshot of the panel state: which
-    mirrors and inspectors are open, pinned and hidden, each group
-    panel's pane sizes, and the Lace layout. The panel set has to be
-    stored with the layout, not the layout alone: Lace re-attaches docks
-    by objectName and closes the ones its layout doesn't mention. So a
-    view whose mirror isn't open would lose that mirror's place, and a
-    mirror open but not in the view would be closed.
-  - **File format:** a `"views"` list in the `"panels"` section, each
-    `{"name": ..., <get_panel_state() output>}`, plus the name of the
-    active view, if any. The top-level panel state stays "the layout as it
-    was at save time", which is what a load opens. That bumps
-    `FORMAT_VERSION`. Autosave and recovery carry views through the
-    serializer like the rest.
-  - **Applying a view:** close the panels the view doesn't have, open
-    the ones it lacks, then run `restore_panel_state`'s placement step,
-    including the `_hiding` guard and re-opening unknown host docks.
-    Mirrors of nodes or groups that no longer exist are skipped (logged).
-    Undo: none. A view is chrome, like the viewport, and applying one
-    doesn't make the document dirty. Saving, renaming or deleting a view
-    does, since the view list is file content.
-  - **Right-click menu:** in the canvas menu's *Panels* submenu
-    (`menu_submenus.py`, `_build_panels_submenu`), a *Views* submenu:
-    - *Save Current View…*: asks for a name, and offers to overwrite an
-      existing one;
-    - one entry per saved view that applies it, the active one checked;
-    - *Update "<active>"*, plus *Rename View…* and *Delete View…*.
-  - **Lace perspectives:** `DockManager` has `add_perspective` /
-    `open_perspective`, but they hold the Lace layout only, in memory,
-    keyed app-wide. They miss the panel set and the per-file scope, so
-    views are kept in Weave's panel state. A view's layout blob is the
-    same `save_state()` output.
-  - **Open questions:**
-    - Does a view also store the viewport (zoom and centre)? Cheap, and
-      it makes "views" literal.
-    - Should a view save the app's own docks (canvas, log) too? One Lace
-      layout covers them, so leaving them out means filtering the blob.
-    - Should a default view be applied on load instead of the save-time
-      layout?
-    - A keyboard shortcut per view (Ctrl+1…9)?
-  - Tests: save two views with different mirrors and placements; applying
-    each gives its panels in their places and closes the others; views
-    survive save/load and an autosave recovery; a view naming a deleted
-    node skips it; applying a view leaves the document clean.
+- **Session layouts: several saved layouts per graph file.** *Done
+  (2026-10-03).* Builds on "Saving panel state" (above). Code:
+  `weave/canvas/commands/layouts.py` (`LayoutCommandsMixin`,
+  `LayoutListCommand`), `weave/canvas/layouts_dialog.py`; tests in
+  `tests/test_session_layouts.py`.
+  - **What a layout is:** a named snapshot of `get_panel_state(with_layout=True)`:
+    which mirrors and inspectors are open, pinned and hidden, each group
+    panel's pane sizes, and the Lace layout. That layout covers the
+    host's docks (canvas, log, …) too, so a layout arranges the whole
+    window. The panel set is stored with the layout because Lace
+    re-attaches docks by objectName and closes the ones its layout
+    doesn't mention. No viewport.
+  - **Right-click menu:** a *Layouts* submenu after *Panels*:
+    - *Add Layout…*: asks for a name (unique, not empty) and saves the
+      current panels; disabled once the file holds 9;
+    - *Replace "<active>"*: saves the current panels over the active
+      layout;
+    - *Manage Layouts…*: a dialog to rename (in place or with the
+      button), duplicate, move up or down (the order is Ctrl+1…9) and
+      remove; nothing changes until OK, then it is one undo step. The
+      active layout follows its original entry; removed, there is none;
+    - one checkable entry per layout, the active one checked, showing
+      its shortcut.
+  - **Ctrl+1…9** apply the first to ninth layout (`states/default.py`,
+    next to Alt+1…9 for recent files). At most 9 layouts per file.
+  - **Applying:** close every panel, reopen the layout's, then run the
+    placement step with `place_always` (the layout applies even when no
+    panel came back, for the host docks). Not undoable and not dirtying:
+    a layout is chrome, like the viewport. The applied layout becomes the
+    *active* one.
+  - **Missing nodes:** a layout keeps its entries for nodes that are
+    gone; applying it skips them. A mirror of a deleted node or group
+    isn't opened (Lace logs and ignores the dock its layout names). A
+    mirror of a node that is now a group member isn't opened either (a
+    member has no panel of its own). A pinned inspector whose node is
+    gone opens unpinned and follows the selection. If the node comes
+    back (undo), the next apply opens its mirror again, since the entry
+    is keyed by the node's serializer id. *Replace* rewrites the entry
+    from what is open.
+  - **List edits** (add, replace, rename, duplicate, move, remove) are
+    file content: each is one `LayoutListCommand` on the undo stack, and
+    makes the document dirty.
+  - **File format** (`FORMAT_VERSION` 4.3): the `"panels"` section gains
+    `"layouts"` (`[{"name": ..., "panels": <panel state>}]`) and
+    `"active_layout"`. A load applies the active layout in place of the
+    save-time panels; without one, the save-time panels as before. A
+    file without layouts clears the previous document's, and so does
+    *New*. Bad entries (empty or repeated names, no panel state) are
+    skipped, and anything past the ninth is dropped. Autosave and
+    recovery carry the layouts through the serializer.
+  - **Lace perspectives** (`add_perspective` / `open_perspective`) were not
+    used: they hold the Lace layout only, in memory, app-wide, and miss
+    the panel set and the per-file scope.
 
 ---
 

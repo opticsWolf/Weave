@@ -71,6 +71,9 @@ class FileCommandsMixin(CommandsBase):
         # the user had opened *before* choosing New.
         self._current_filepath = None
         self._load_report = None
+        clear_layouts = getattr(self, "_clear_layouts", None)
+        if callable(clear_layouts):
+            clear_layouts()
         self._undo_manager.clear()
         log.info("New canvas created with default settings")
 

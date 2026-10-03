@@ -543,6 +543,11 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
                 self._cmd(cmd_name)
                 return True
 
+        # Ctrl+1…9: the file's session layouts (commands/layouts.py).
+        if ctrl and not (alt or shift) and Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
+            self._cmd("cmd_apply_layout_by_index", key - Qt.Key.Key_1)
+            return True
+
         if alt and Qt.Key.Key_1 <= key <= Qt.Key.Key_9:
             self._cmd("cmd_open_recent_by_index", key - Qt.Key.Key_1)
             return True

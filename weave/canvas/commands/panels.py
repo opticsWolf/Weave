@@ -494,7 +494,7 @@ class PanelCommandsMixin(CommandsBase):
 
     # ── Panel state serialization ────────────────────────────────────────
 
-    def get_panel_state(self) -> Dict[str, Any]:
+    def get_panel_state(self, *, with_layout: bool = False) -> Dict[str, Any]:
         """Capture the current dock panel configuration.
 
         Returns a JSON-safe dict describing every live dynamic and
@@ -511,8 +511,9 @@ class PanelCommandsMixin(CommandsBase):
         group's.
 
         Every entry records whether its dock is ``hidden``.  With any
-        panel open, ``layout`` holds the Lace dock layout, so the panels
-        come back where they were (:meth:`restore_panel_state`).
+        panel open, or *with_layout*, ``layout`` holds the Lace dock
+        layout, so the panels come back where they were
+        (:meth:`restore_panel_state`).
         """
         dynamic: List[Dict[str, Any]] = []
         for dock in self._dynamic_docks:
@@ -564,7 +565,9 @@ class PanelCommandsMixin(CommandsBase):
             "dynamic": dynamic,
             "static": static,
         }
-        layout = self._save_dock_layout() if (dynamic or static) else None
+        # A session layout keeps the dock layout even with no panel open:
+        # it arranges the host's docks too (commands/layouts.py).
+        layout = self._save_dock_layout() if (dynamic or static or with_layout) else None
         if layout is not None:
             state["layout"] = layout
         return state
@@ -588,7 +591,8 @@ class PanelCommandsMixin(CommandsBase):
             return None
 
     def restore_panel_state(
-        self, data: Dict[str, Any], uuid_map: Dict[str, Any]
+        self, data: Dict[str, Any], uuid_map: Dict[str, Any], *,
+        place_always: bool = False,
     ) -> None:
         """Recreate dock panels from a previously saved state.
 
@@ -597,6 +601,9 @@ class PanelCommandsMixin(CommandsBase):
             uuid_map: Mapping of serialized node-UUID strings to live
                       node instances (provided by the serializer after
                       all nodes have been restored).
+            place_always: Apply the saved ``layout`` even when no panel
+                      came back (a session layout arranges the host's
+                      docks too).
 
         Group panels are found by group UUID on the canvas, so this runs
         after the groups are restored (the serializer restores them last).
@@ -656,7 +663,7 @@ class PanelCommandsMixin(CommandsBase):
                     dock.setWindowTitle(saved_title)
                 self._restore_group_layout(dock.panel, entry)
 
-        if not restored:
+        if not restored and not place_always:
             return
         layout = data.get("layout")
         if not (isinstance(layout, dict) and self._restore_dock_layout(layout)):

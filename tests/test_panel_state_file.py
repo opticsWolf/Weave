@@ -82,7 +82,7 @@ def test_a_file_reopens_mirrors_and_inspectors(host, tmp_path):
 
     data = _round_trip(commands, canvas, tmp_path)
 
-    assert data["meta"]["version"] == "4.2"
+    assert data["meta"]["version"] == "4.3"
     assert {"dynamic", "static", "layout"} <= set(data["panels"])
     loaded = find_group(canvas, group.unique_id)
     assert _static(commands, loaded).panel.node is loaded

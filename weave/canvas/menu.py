@@ -435,6 +435,9 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         # --- Panels submenu ---
         self._build_panels_submenu(menu)
 
+        # --- Layouts submenu ---
+        self._build_layouts_submenu(menu)
+
         menu.addSeparator()
 
         if not HAS_REGISTRY or NODE_REGISTRY is None:
