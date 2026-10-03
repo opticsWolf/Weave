@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 from typing import Dict, Any, Optional
 from PySide6.QtWidgets import (
-    QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget
+    QFrame, QGraphicsView, QGraphicsScene, QGraphicsItem, QGraphicsProxyWidget
 )
 from PySide6.QtCore import Qt, QEvent, QPointF, QRectF, QTimer
 from PySide6.QtGui import QPainter, QMouseEvent, QColor, QPaintEvent, QRegion
@@ -42,6 +42,10 @@ class CanvasView(QGraphicsView):
         self._style_manager = get_style_manager()
         self._style_manager.register(self, StyleCategory.CANVAS)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # Edge to edge in any host.  QFrame's default StyledPanel keeps a
+        # 1 px margin; Lace draws no frame round dock content, so the
+        # margin showed the view's Base fill (white on light themes).
+        self.setFrameShape(QFrame.Shape.NoFrame)
 
         self._current_zoom = 1.0
         self._config: Dict[str, Any] = {}

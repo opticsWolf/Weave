@@ -906,7 +906,8 @@ Each phase ends usable and tested. Every phase is roughly one PR.
       option; it would be an undoable edit).
   - Tests: drag a dock splitter, edit the group, and the dock keeps its
     sizes; save and load, and they come back.
-- **Canvas: 1 px white border on light themes.** Assessed, not fixed.
+- **Canvas: 1 px white border on light themes.** *Fixed in Weave;* the
+  Lace side is a backlog note (below).
   - Source: `CanvasView` is a `QGraphicsView`, so it keeps `QFrame`'s
     default `StyledPanel` frame (`lineWidth` 1, `frameWidth` 1). Lace sets
     `dockWidgetContent` on a dock's content widget, and LaceStyle's
@@ -923,9 +924,28 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     The fallback `_weave_surface_roles` (`palette_bridge.py`) does the
     same for `color_mid`, using `lighter(130)`. Anything that draws a
     bevel from those roles is invisible on light themes.
-  - Fix: `self.setFrameShape(QFrame.Shape.NoFrame)` in `CanvasView`, one
-    line. Or, in Lace, return a frame width of 0 for dock content whose
-    frame it skips, so every dock-hosted scroll area loses the ring.
+  - Measured on the default dark theme too: a `#131415` ring against the
+    canvas' `#1e2128`, faint but there.
+  - **Done:** `CanvasView` sets `QFrame.Shape.NoFrame`, so the canvas runs
+    edge to edge in any host (a Lace dock, Veil, no dock). Tests:
+    `tests/test_canvas_view_frame.py` (frame width 0, and the four edge
+    pixels are the scene background inside a Lace dock).
+  - **Lace backlog (not Weave's fix):** LaceStyle decides at paint time
+    that dock content gets no frame ("the card is its frame"), but still
+    reserves the frame's width, so the two disagree. Most docked views
+    don't show it, because their viewport is filled with Base and so is
+    the gap. Views painting something else (a graphics scene, a custom
+    viewport) get the ring. A fix in Lace would return a frame width of 0
+    for dock content whose frame it skips. Two catches:
+    - `QFrame` caches its frame width and recomputes only on a frame-style
+      or style change, while Lace sets `dockWidgetContent` in
+      `DockWidget.set_widget`, after the widget is built. Lace would have
+      to force the recompute there, and again in `take_widget` when the
+      widget leaves the dock.
+    - It has to agree with the rounded-area modes (`_rounded_area.py`:
+      `cap` for inset content, `frame` for non-dock areas).
+    Shipping it needs a Lace release and a floor bump in Weave's
+    `pyproject`. The `CanvasView` line stays either way.
 - **Light themes: a selected node's body goes too light.** Assessed, not
   fixed.
   - Source: `_update_colors` (`node/config_mixin.py`) lightens the body by
