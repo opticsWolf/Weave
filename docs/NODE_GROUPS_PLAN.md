@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10); nothing
-implemented yet.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phase 1
+done; phases 2–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -74,8 +74,8 @@ view group doesn't block it later (§9).
   member names, never inside one. Names are added while they fit; if any are
   left out, the title ends in ` + …`, and the ` + …` counts toward the 64.
   Example: `Group: Source + Filter + Plot + …`. The first name is always
-  included; if it alone is longer than the limit, it is the one name cut by
-  letter, ending in `…`.
+  included whole: if it alone is longer than the limit, the title is longer
+  than 64 rather than cut inside a name.
 - The title is set once at creation. Later member changes don't rename a group,
   so a title the user edited is never overwritten.
 
@@ -402,9 +402,20 @@ keep as is. Each gets a test.
 
 Each phase ends usable and tested. Every phase is roughly one PR.
 
-**Phase 1 — model and layout (no UI).**
+**Phase 1 — model and layout (no UI).** *Done.*
 - `model.py`, `layout.py` (X-Y cut), dict round-trips.
 - Tests: the layout table; spec validation.
+- As built, all Qt-free and on mypy's checked list:
+  - `weave/group/model.py`: `GroupSpec`, `SplitNode`, `GroupPortEntry`, with
+    `to_dict` / `from_dict` (versioned, `SPEC_VERSION = 1`) and `problems()` /
+    `validate()`, which list every problem at once (`GroupSpecError`).
+    Also the title rule (`group_title`), port inference (`infer_ports`) and
+    `build_spec`, which assembles a new group's spec from rectangles, titles,
+    ports and wires. Phase 2 calls `build_spec` with what it reads off the canvas.
+  - `weave/group/layout.py`: `infer_layout`.
+  - Tests: `tests/test_group_layout.py` (the case table, sizes, determinism,
+    40 random arrangements) and `tests/test_group_model.py` (titles, ports,
+    build, JSON round trip, every validation rule).
 
 **Phase 2 — group, ungroup, body.**
 - `GroupNode`, `GroupBody`, `WeaveGroupSplitter`, `MemberPane`.

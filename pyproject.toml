@@ -71,6 +71,8 @@ files = [
     "weave/_lazy.py",
     "weave/_discovery.py",
     "weave/registry",
+    "weave/group/model.py",
+    "weave/group/layout.py",
     "weave/logger.py",
     "weave_lint",
 ]
