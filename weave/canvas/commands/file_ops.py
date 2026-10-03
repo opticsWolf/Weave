@@ -188,7 +188,13 @@ class FileCommandsMixin(CommandsBase):
         self.cmd_open()
 
     def load_file(self, filepath: str) -> None:
-        """Public API: load from a specific path."""
+        """Public API: load from a specific path.
+
+        Closes the open panels first, as File → Open does: the file
+        brings its own, and a panel left open (pinned ones included)
+        would otherwise outlive the document it belonged to.
+        """
+        self.cmd_close_all_panels()
         self._do_load(filepath)
 
     def save_file(self, filepath: str) -> None:

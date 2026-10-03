@@ -182,11 +182,26 @@ def test_loading_a_file_without_pins_leaves_no_tabs(host, tmp_path):
     commands.save_file(str(plain))
     _pin(commands, _mirror_sink(commands, sink), RIGHT)
 
-    commands._clear_canvas_silent()                 # as File → Open does
     commands.load_file(str(plain))
     _quiet(canvas)
     pump(30)
     assert _pins(commands) == {} and _tabs(commands) == 0
+    assert commands.node_dock_panels() == []
+
+
+def test_load_file_closes_docked_panels_too(host, tmp_path):
+    commands, canvas, group, *_rest, sink = host
+    plain = tmp_path / "plain.json"
+    commands.save_file(str(plain))
+    _mirror_sink(commands, sink)
+    commands.cmd_add_dynamic_panel()
+    pump(20)
+    assert len(commands.node_dock_panels()) == 2
+
+    commands.load_file(str(plain))
+    _quiet(canvas)
+    pump(30)
+    assert commands.node_dock_panels() == []
 
 
 def test_the_autosave_snapshot_carries_a_pin(host, tmp_path):
