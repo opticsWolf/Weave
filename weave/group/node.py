@@ -31,7 +31,7 @@ import copy
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QTimer
-from PySide6.QtGui import QColor, QFontMetrics
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
@@ -387,14 +387,13 @@ class GroupNode(Node):
     def _set_caption_icons(self) -> None:
         """Each caption shows its member's icon with the header's metrics:
         the title font's height, and a stroke that follows its weight."""
-        base = float(self._config.get('header_icon_default_width', 1.5))
+        base = self.caption_icon_stroke()
         for uid, member in self.members.items():
-            caption = self.group_body.pane(uid).caption
-            font = caption.title.font()
-            size = max(10, QFontMetrics(font).height())
-            weight = font.weight()
-            stroke = base * (max(100, int(getattr(weight, "value", weight))) / 400.0)
-            caption.set_icon(type(member), size, stroke)
+            self.group_body.pane(uid).caption.show_icon_of(type(member), base)
+
+    def caption_icon_stroke(self) -> float:
+        """The header's icon stroke, before the font weight scales it."""
+        return float(self._config.get('header_icon_default_width', 1.5))
 
     # ── Qt ───────────────────────────────────────────────────────────
 

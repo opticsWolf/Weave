@@ -317,7 +317,7 @@ def test_menu_offers_group_and_ungroup(rig):
     assert "Group 2 Nodes" in _menu_texts(canvas, src)
     group = canvas._context_menu_provider.cmd_group_selected()
     texts = _menu_texts(canvas, group)
-    assert "Ungroup" in texts and "Mirror to Panel" not in texts
+    assert "Ungroup" in texts and "Mirror to Panel" in texts   # phase 7
 
 
 # ── Interaction ─────────────────────────────────────────────────────

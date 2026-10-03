@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Dict, List, Mapping, Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from weave.group.model import SplitNode
@@ -118,6 +118,16 @@ class MemberCaption(QWidget):
     def set_icon(self, node_cls: Optional[type], size: int, stroke: float) -> None:
         """The member's icon: *node_cls*'s, as its header draws it."""
         self.icon.set_icon(node_cls, size, stroke)
+
+    def show_icon_of(self, node_cls: Optional[type], base_stroke: float) -> None:
+        """*node_cls*'s icon with the header's metrics: the title font's
+        height, and *base_stroke* (``header_icon_default_width``) scaled
+        by its weight."""
+        font = self.title.font()
+        size = max(10, QFontMetrics(font).height())
+        weight = font.weight()
+        stroke = base_stroke * (max(100, int(getattr(weight, "value", weight))) / 400.0)
+        self.set_icon(node_cls, size, stroke)
 
     def tint(self) -> Optional[QColor]:
         return QColor(self._tint) if self._tint is not None else None

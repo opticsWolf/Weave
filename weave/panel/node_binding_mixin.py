@@ -62,8 +62,9 @@ class NodeBindingMixin:
         if self._node is not None:
             self._unbind_internal()
 
-        wc = getattr(node, "_widget_core", None)
-        if wc is None:
+        group = self._is_group(node)
+        wc = self._mirrored_core(node)
+        if wc is None and not group:
             log.warning(
                 f"Node '{self._node_title(node)}' has no _widget_core; panel will be empty."
             )
@@ -86,8 +87,11 @@ class NodeBindingMixin:
             self._header.set_pin_visible(False)
             self.dock_title_changed.emit(title)
 
-        # Build Mirrors (Delegated to MirrorManagerMixin)
-        if hasattr(self, '_build_mirrors'):
+        # Build Mirrors (Delegated to MirrorManagerMixin); a group shows
+        # its members' panels instead (GroupViewMixin).
+        if group:
+            self._build_group_view(node)
+        elif hasattr(self, '_build_mirrors'):
             self._build_mirrors()
 
         # Show state badge
@@ -148,7 +152,7 @@ class NodeBindingMixin:
             return
 
         node = self._node
-        wc = getattr(node, "_widget_core", None)
+        wc = self._mirrored_core(node)
 
         # Disconnect WidgetCore signals
         if wc is not None:
@@ -189,6 +193,7 @@ class NodeBindingMixin:
         self._unwatch_node_lifetime(node)
 
         # Tear down mirrors (Delegated to MirrorManagerMixin)
+        self._drop_group_view()
         if hasattr(self, '_tear_down_mirrors'):
             self._tear_down_mirrors()
 
@@ -220,6 +225,7 @@ class NodeBindingMixin:
         if scene is not None and hasattr(scene, "node_removed"):
             try:
                 scene.node_removed.connect(self._on_scene_node_removed)
+                self._lifetime_scene = scene
             except (RuntimeError, TypeError):
                 pass
 
@@ -237,18 +243,18 @@ class NodeBindingMixin:
                 node.destroyed.disconnect(self._on_linked_node_destroyed)
             except (RuntimeError, TypeError):
                 pass
+        self._release_lifetime_scene()
 
-            scene = None
+    def _release_lifetime_scene(self) -> None:
+        """Stop listening to the watched scene's ``node_removed`` -- the
+        scene recorded when watching began, since the node may have left
+        it by now."""
+        scene, self._lifetime_scene = self._lifetime_scene, None
+        if scene is not None and _cpp_is_valid(scene):
             try:
-                scene = node.scene()
-            except RuntimeError:
+                scene.node_removed.disconnect(self._on_scene_node_removed)
+            except (RuntimeError, TypeError):
                 pass
-
-            if scene is not None and hasattr(scene, "node_removed"):
-                try:
-                    scene.node_removed.disconnect(self._on_scene_node_removed)
-                except (RuntimeError, TypeError):
-                    pass
 
     @Slot(bool)
     def _on_pin_toggled(self, pinned: bool) -> None:
@@ -277,25 +283,12 @@ class NodeBindingMixin:
         was_static = self._static
 
         # Cleanup watching
-        watching = self._watching_lifetime
         self._watching_lifetime = False
-
-        if watching and self._node is not None and _cpp_is_valid(self._node):
-            scene = None
-            try:
-                scene = self._node.scene()
-            except RuntimeError:
-                pass
-
-            if scene is not None and hasattr(scene, "node_removed"):
-                try:
-                    scene.node_removed.disconnect(self._on_scene_node_removed)
-                except (RuntimeError, TypeError):
-                    pass
+        self._release_lifetime_scene()
 
         # Disconnect signals from dying node
         node = self._node
-        wc = getattr(node, "_widget_core", None) if node is not None else None
+        wc = self._mirrored_core(node)
 
         if wc is not None and _cpp_is_valid(node):
             for sig_name, slot in [
@@ -330,6 +323,7 @@ class NodeBindingMixin:
                     pass
 
         # Tear down UI
+        self._drop_group_view()
         if hasattr(self, '_tear_down_mirrors'):
             self._tear_down_mirrors()
 
@@ -353,9 +347,13 @@ class NodeBindingMixin:
 
     @Slot(QGraphicsItem)
     def _on_scene_node_removed(self, item: QGraphicsItem) -> None:
-        """Handle scene node removal."""
+        """Handle scene node removal.  A group may come back (see
+        ``GroupViewMixin._on_group_left_scene``)."""
         if item is self._node:
-            self._on_linked_node_destroyed()
+            if self._is_group(item):
+                self._on_group_left_scene(item)
+            else:
+                self._on_linked_node_destroyed()
 
     @Slot(object, object)
     def _on_node_state_changed(self, _old_state, new_state) -> None:
@@ -370,6 +368,21 @@ class NodeBindingMixin:
             self.dock_title_changed.emit(new_title)
         else:
             self._header.set_title(new_title)
+
+    @staticmethod
+    def _is_group(node) -> bool:
+        if node is None:
+            return False
+        from weave.group.node import is_group_node
+        return is_group_node(node)
+
+    @classmethod
+    def _mirrored_core(cls, node):
+        """The ``WidgetCore`` the panel mirrors: the node's own.  A group
+        has none of its own -- its members' panels mirror theirs."""
+        if node is None or cls._is_group(node):
+            return None
+        return getattr(node, "_widget_core", None)
 
     @staticmethod
     def _node_title(node: "Node") -> str:

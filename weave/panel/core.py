@@ -69,7 +69,7 @@ Upstream data arrives / user edits node widget
 """
 
 from __future__ import annotations
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -78,6 +78,7 @@ from PySide6.QtWidgets import (
 )
 
 # Import Mixins
+from weave.panel.group_view_mixin import GroupViewMixin
 from weave.panel.mirror_manager_mixin import MirrorManagerMixin
 from weave.panel.node_binding_mixin import NodeBindingMixin
 from weave.panel.undo_redo_mixin import UndoRedoInterceptorMixin
@@ -93,6 +94,7 @@ log = get_logger("NodePanel")
 
 
 class NodePanel(
+    GroupViewMixin,
     MirrorManagerMixin,
     NodeBindingMixin,
     UndoRedoInterceptorMixin,
@@ -134,6 +136,10 @@ class NodePanel(
         self._static: bool = False
         self._pinned: bool = False
         self._watching_lifetime: bool = False
+        # The scene whose node_removed is watched (the node may have left it).
+        self._lifetime_scene: Optional[Any] = None
+        # A bound group's view (GroupViewMixin).
+        self._group_view: Optional[Any] = None
 
         # Mirror storage
         self._mirrors: dict[str, QWidget] = {}
@@ -160,6 +166,7 @@ class NodePanel(
         sep.setFrameShadow(QFrame.Shadow.Sunken)
         sep.setFixedHeight(1)
         root.addWidget(sep)
+        self._header_sep = sep
 
         # Scrollable body
         self._scroll = QScrollArea(self)
@@ -201,6 +208,12 @@ class NodePanel(
     ) -> None:
         """Register a per-panel custom mirror contract."""
         self._custom_contracts[widget_type] = contract
+
+    def set_header_visible(self, visible: bool) -> None:
+        """Show or hide the header and its separator (a member's panel
+        inside a group panel has a caption instead)."""
+        self._header.setVisible(visible)
+        self._header_sep.setVisible(visible)
 
     # --------------------------------------------------------------------- #
     #  Dynamic body-layout switching (used by MirrorManagerMixin)

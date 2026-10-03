@@ -14,7 +14,7 @@ save/restore for the serializer.
 """
 
 import re
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, cast
 
 from PySide6.QtWidgets import QGraphicsItem, QMainWindow
 
@@ -26,6 +26,11 @@ try:
 except ImportError:
     def _cpp_is_valid(obj) -> bool:
         return True
+
+
+def _is_group(node: Any) -> bool:
+    from weave.group.node import is_group_node
+    return is_group_node(node)
 
 
 class PanelCommandsMixin(CommandsBase):
@@ -403,6 +408,9 @@ class PanelCommandsMixin(CommandsBase):
         Node references use the serializer's ``unique_id`` attribute
         (not the internal ``_node_uuid``) so they align with the
         ``uuid_map`` that the serializer builds during deserialization.
+        A group is no node record: its panels are saved with
+        ``"kind": "group"`` and the group's UUID, and restored from the
+        groups on the canvas.
         """
         dynamic: List[Dict[str, Any]] = []
         for dock in self._dynamic_docks:
@@ -411,15 +419,25 @@ class PanelCommandsMixin(CommandsBase):
             entry["pinned"] = panel.is_pinned
             # If pinned to a node, record the serializer-assigned ID.
             if panel.is_pinned and panel.node is not None:
-                ser_id = get_node_uid(panel.node)
-                if ser_id:
-                    entry["pinned_node_uuid"] = ser_id
+                if _is_group(panel.node):
+                    entry["pinned_group_uuid"] = panel.node.unique_id
+                else:
+                    ser_id = get_node_uid(panel.node)
+                    if ser_id:
+                        entry["pinned_node_uuid"] = ser_id
             dynamic.append(entry)
 
         static: List[Dict[str, Any]] = []
         for _internal_id, dock in self._static_docks.items():
             node = dock.node
             if node is None:
+                continue
+            if _is_group(node):
+                static.append({
+                    "kind": "group",
+                    "group_uuid": node.unique_id,
+                    "title": dock.windowTitle(),
+                })
                 continue
             ser_id = get_node_uid(node)
             if not ser_id:
@@ -444,6 +462,9 @@ class PanelCommandsMixin(CommandsBase):
             uuid_map: Mapping of serialized node-UUID strings to live
                       node instances (provided by the serializer after
                       all nodes have been restored).
+
+        Group panels are found by group UUID on the canvas, so this runs
+        after the groups are restored (the serializer restores them last).
         """
         # ── Dynamic inspectors ───────────────────────────────────────
         for entry in data.get("dynamic", []):
@@ -456,8 +477,10 @@ class PanelCommandsMixin(CommandsBase):
                 dock.setWindowTitle(saved_title)
 
             # Re-pin if the saved panel was pinned to a specific node.
-            if entry.get("pinned") and "pinned_node_uuid" in entry:
-                node = uuid_map.get(entry["pinned_node_uuid"])
+            if entry.get("pinned"):
+                node = self._saved_panel_node(
+                    entry.get("pinned_group_uuid"), entry.get("pinned_node_uuid"),
+                    uuid_map)
                 if node is not None:
                     # Bind to the node, then toggle the pin on.
                     dock.panel.bind_node(node, static=False)
@@ -466,10 +489,11 @@ class PanelCommandsMixin(CommandsBase):
 
         # ── Static panels ────────────────────────────────────────────
         for entry in data.get("static", []):
-            ser_node_id = entry.get("node_uuid")
+            group_id = entry.get("group_uuid") if entry.get("kind") == "group" else None
+            ser_node_id = group_id or entry.get("node_uuid")
             if ser_node_id is None:
                 continue
-            node = uuid_map.get(ser_node_id)
+            node = self._saved_panel_node(group_id, entry.get("node_uuid"), uuid_map)
             if node is None:
                 log.debug(
                     f"restore_panel_state: node {ser_node_id[:12]}… not found "
@@ -488,9 +512,24 @@ class PanelCommandsMixin(CommandsBase):
 
     # ── Private helpers ──────────────────────────────────────────────────
 
+    def _saved_panel_node(self, group_uuid: Optional[str], node_uuid: Optional[str],
+                          uuid_map: Dict[str, Any]) -> Optional[Any]:
+        """The node a saved panel showed: a group by its UUID on the
+        canvas, any other node through *uuid_map*."""
+        if group_uuid:
+            from weave.group.ops import find_group
+            return find_group(self._canvas, group_uuid)
+        return uuid_map.get(node_uuid) if node_uuid else None
+
     @staticmethod
     def _node_uuid_str(node: QGraphicsItem) -> Optional[str]:
-        """Extract a string UUID from a node, or None."""
+        """Extract a string UUID from a node, or None.
+
+        A group is keyed by its spec's UUID: editing it rebuilds the
+        group node under the same UUID, and its mirror follows.
+        """
+        if _is_group(node):
+            return f"group:{cast(Any, node).unique_id}"
         if hasattr(node, 'get_uuid_string'):
             return node.get_uuid_string()
         if hasattr(node, '_node_uuid'):

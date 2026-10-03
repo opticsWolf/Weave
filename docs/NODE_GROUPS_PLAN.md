@@ -714,11 +714,51 @@ Each phase ends usable and tested. Every phase is roughly one PR.
 - Tests: `tests/test_group_members.py`; the outline tests in
   `tests/test_group_look.py` check the open path.
 
-**Phase 7 — dock panel.**
+**Phase 7 — dock panel.** *Done.*
 - `GroupPanel`; the mirror and inspector paths; follow spec changes; panel state
   (kind `group`, moved here from phase 6).
 - Tests: the mirror shows every member's widgets; edits sync both ways; the
   panel rebuilds on a member removed; it is restored from a file.
+- As built:
+  - **No second dock type.** A `NodePanel` bound to a group shows a
+    `GroupPanel` in its body in place of mirrors
+    (`weave/panel/group_view_mixin.py`). The dock adapter, header, pin,
+    static mode and dock title are the node panel's own, so "Mirror to
+    Panel" and the inspector need no group branch. A group's
+    `_widget_core` (`GroupCores`) carries no WidgetCore signals, so the
+    binding mixin mirrors no core for a group (`_mirrored_core`).
+  - **`weave/group/panel.py`:** `GroupPanel` builds the group's live layout
+    (`current_spec().layout`) with `build_splitters(..., bounded_only=True)`.
+    Each pane is a `MemberCaption` (icon, title, state tint, as in the
+    group; hidden when the spec turns captions off) over a `NodePanel`
+    bound to the member, with its header hidden
+    (`NodePanel.set_header_visible`). `release()` unbinds them. Member
+    signals go to bound methods only, so PySide cuts them if the panel
+    dies first.
+  - **Following the group.** An edit, hot reload or rehydration rebuilds
+    the group node under the same UUID in one call. A panel watching a
+    group (a mirror, or a pinned inspector) therefore waits one
+    event-loop turn when the group leaves the canvas, then rebinds to the
+    group with that UUID, keeping static and pinned. With none (ungroup,
+    delete, undo of grouping), it lets go as for a deleted node: a
+    mirror's dock closes. There is no `spec_changed` signal; the rebuild
+    is the change.
+  - **Identity:** the static-dock registry keys a group by
+    `group:<spec uuid>` (`_node_uuid_str`), and its dock's objectName is
+    `weave:group_panel:<spec uuid>`, so a rebuilt group keeps its dock and
+    its saved layout slot.
+  - **Panel state:** `get_panel_state` saves a group mirror as
+    `{"kind": "group", "group_uuid", "title"}`, and a pinned inspector on
+    a group as `pinned_group_uuid`. `restore_panel_state` finds them with
+    `find_group`, so it runs after the groups are restored. Nothing in
+    Weave or Veil calls these two yet; the host saves and restores panel
+    state.
+  - **Fixes on the way:** the panel remembers the scene whose
+    `node_removed` it watches (`_lifetime_scene`) and disconnects from that
+    scene, not from `node.scene()`, which is `None` once the node has left.
+    The canvas menu offers "Add Inspector" and "Mirror to Panel" on a
+    group.
+  - Tests: `tests/test_group_panel.py`.
 
 **Phase 8 — docs.**
 - A user-facing section in the node guidelines, a `CHANGE_NOTES_NODE_GROUPS.md`,

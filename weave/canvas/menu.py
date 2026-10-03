@@ -257,15 +257,15 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         menu.addSeparator()
 
         # Action: Add Inspector (creates a new dynamic dock)
-        # A group mirrors as a group panel, which is NODE_GROUPS_PLAN phase 7.
-        if not is_multi_selection and not root_is_group:
+        # A group shows as a group panel (NodePanel's group view).
+        if not is_multi_selection:
             add_insp = QAction("Add Inspector", menu)
             add_insp.triggered.connect(self.cmd_add_dynamic_panel)
             if ic := _icon("eye-plus"): add_insp.setIcon(ic)
             menu.addAction(add_insp)
 
         # Action: Mirror to Panel (static dock)
-        if not is_multi_selection and not root_is_group:
+        if not is_multi_selection:
             if self.has_static_panel(root_node):
                 remove_panel = QAction("Remove Panel", menu)
                 remove_panel.triggered.connect(

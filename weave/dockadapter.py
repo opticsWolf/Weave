@@ -293,7 +293,12 @@ class NodeDockAdapter(DockWidget):
             node_id = node.get_uuid_string()
         elif hasattr(node, "_node_uuid"):
             node_id = str(node._node_uuid)
-        dock.setObjectName(f"weave:node_panel:{node_id if node_id else title}")
+        from weave.group.node import is_group_node
+        if is_group_node(node):
+            # A group keeps its UUID when an edit rebuilds its node.
+            dock.setObjectName(f"weave:group_panel:{node.unique_id}")
+        else:
+            dock.setObjectName(f"weave:node_panel:{node_id if node_id else title}")
 
         # Apply node-level dock hints *before* binding so size
         # constraints are in effect when the panel is first laid out.
