@@ -1295,7 +1295,7 @@ All six fail without the change.
     used: they hold the Lace layout only, in memory, app-wide, and miss
     the panel set and the per-file scope.
 
-- **Sidebar pinning: done** (2026-10-03, needs lace-dock 0.9.3).
+- **Sidebar pinning: done** (2026-10-03, needs lace-dock 0.9.4).
   Every dock panel can be pinned to a sidebar, the canvas included.
   - **Sides:** left and right only. `enable_sidebar_pinning(manager)`
     (`weave/canvas/commands/panels.py`) calls Lace's
@@ -1326,9 +1326,9 @@ All six fail without the change.
     added the file's nodes to the ones already there and left the panels
     open, pinned or docked, past the document they belonged to.
   - **Tests:** `tests/test_sidebar_pinning.py`.
-  - **Lace follow-up:** a queued `_show_if_any_tab` can run after the
-    window's tab buttons are deleted and print a `RuntimeError`;
-    harmless, written up in Lace's `sidebar-pinning-fixes.md` §10.
+  - **Lace 0.9.4** fixed a queued `_show_if_any_tab` running after the
+    window's tab buttons were deleted (a harmless `RuntimeError` at
+    teardown; Lace's `sidebar-pinning-fixes.md` §10).
 
 ---
 

@@ -20,7 +20,7 @@ dependencies = [
     "numpy",
     # 0.9.1: framed scroll areas round by fill and mask. Earlier versions
     # paint their corners black inside a node (a QGraphicsProxyWidget).
-    "lace-dock>=0.9.3",
+    "lace-dock>=0.9.4",
 ]
 
 [project.optional-dependencies]

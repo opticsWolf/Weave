@@ -96,7 +96,6 @@ def test_host_docks_and_the_canvas_are_pinnable(qapp):
         assert dock.features() & DockWidgetFeature.pinnable
     assert manager.pin_dock_widget(canvas_dock, LEFT)
     assert manager.pinned_dock_widgets() == {canvas_dock: LEFT}
-    pump(5)   # Lace's queued tab show, before the window goes
     assert canvas_dock not in commands.host_docks(), "still not in Dock Panels"
 
 
@@ -297,7 +296,6 @@ def test_toggling_a_pinned_host_dock_keeps_it_pinned(qapp):
     assert not log_dock.is_closed()
     assert manager.pinned_dock_widgets() == {log_dock: RIGHT}
     assert log_dock.dock_area_widget() is None
-    pump(5)
 
 
 # ── App start ───────────────────────────────────────────────────────
@@ -317,7 +315,6 @@ def test_app_start_restores_a_pinned_host_dock(qapp, tmp_path, monkeypatch):
     commands1.enable_sidebar_pinning(mgr1)
     assert mgr1.pin_dock_widget(log1, RIGHT)
     DockLayoutPersistence(win1, mgr1).save()
-    pump(5)
 
     win2, mgr2, commands2, log2 = _build_host()
     session = wire_session(None, win2, commands2._canvas, directory=tmp_path,
