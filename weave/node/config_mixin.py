@@ -264,9 +264,13 @@ class NodeConfigMixin:
             self.header.set_colors(base_h_bg, base_h_outline, title_color_base)
             self.body.set_colors(base_b_bg, base_b_outline)
 
-        # A tinted resize grip reads these colours at paint time.
+        # A tinted resize grip and the inner outline read these colours at
+        # paint time.
         if hasattr(self, 'handle'):
             self.handle.update()
+        inner = getattr(self, '_inner_outline', None)
+        if inner is not None:
+            inner.update()
 
     def _handle_selection_change(self, is_selected: bool):
         """Triggers color updates and styling changes when selection changes."""

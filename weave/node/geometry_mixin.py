@@ -798,6 +798,11 @@ class NodeGeometryMixin:
         self._cached_sel_path = QPainterPath()
         self._cached_sel_path.addRoundedRect(sel_rect, sel_rad, sel_rad)
 
+        # 5. Inner outline (outline_style "double")
+        inner = getattr(self, '_inner_outline', None)
+        if inner is not None:
+            inner.set_frame(w, h, eff_r)
+
         # 5. Computing Pulse Glow Path
         computing_extra = self._config['computing_glow_extra_offset']
         computing_off = glow_off + computing_extra
@@ -868,6 +873,26 @@ class NodeGeometryMixin:
     # ------------------------------------------------------------------
     # Minimize / Maximize Animation
     # ------------------------------------------------------------------
+
+    def set_outline_style(self, style: str) -> None:
+        """``"single"`` (every node) or ``"double"``: a second stroke
+        inside the outline, which marks a node group."""
+        if style not in ("single", "double"):
+            raise ValueError(f"outline style must be 'single' or 'double', not {style!r}")
+        inner = getattr(self, '_inner_outline', None)
+        if style == "double" and inner is None:
+            from weave.node.components import InnerOutline
+            self._inner_outline = InnerOutline(self)
+            self._recalculate_paths()
+        elif style == "single" and inner is not None:
+            self._inner_outline = None
+            inner.setParentItem(None)
+            if inner.scene() is not None:
+                inner.scene().removeItem(inner)
+
+    @property
+    def outline_style(self) -> str:
+        return "double" if getattr(self, '_inner_outline', None) is not None else "single"
 
     def toggle_minimize(self):
         """Triggers the minimize/maximize animation."""

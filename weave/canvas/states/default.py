@@ -108,6 +108,14 @@ class NodeButtonHandler:
         header = node.header
         uid = get_node_uid(node)
 
+        # Header buttons with their own action (a group's); the minimize
+        # button has none -- it is handled below, with undo.
+        if hasattr(header, "button_at"):
+            button = header.button_at(local_pos, self._HIT_PAD_BTN)
+            if button is not None and button.on_click is not None:
+                button.click()
+                return True
+
         if hasattr(header, "get_minimize_btn_rect"):
             btn = header.get_minimize_btn_rect()
             if not btn.isEmpty():
@@ -124,10 +132,15 @@ class NodeButtonHandler:
                 hit = slider.adjusted(-self._HIT_PAD_SLIDER, -self._HIT_PAD_SLIDER, self._HIT_PAD_SLIDER, self._HIT_PAD_SLIDER)
                 if hit.contains(local_pos):
                     from weave.canvas.undo_commands import NodePropertyCommand
-                    old = getattr(node, "_state", None)
+                    # A group's slider sets its members' states: record those,
+                    # all in one command.
+                    targets = node.state_targets() if hasattr(node, "state_targets") else [node]
+                    olds = [(t, getattr(t, "_state", None)) for t in targets]
                     node.cycle_state()
-                    new = getattr(node, "_state", None)
-                    state._push_cmd(NodePropertyCommand([(uid, old, new)], "set_state", "Cycle state"))
+                    changes = [(get_node_uid(t), old, getattr(t, "_state", None)) for t, old in olds]
+                    changes = [c for c in changes if c[1] != c[2]]
+                    if changes:
+                        state._push_cmd(NodePropertyCommand(changes, "set_state", "Cycle state"))
                     return True
 
         return False

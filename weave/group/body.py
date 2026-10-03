@@ -20,12 +20,67 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Optional
 
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from weave.group.model import SplitNode
 from weave.group.splitter import WeaveGroupSplitter, build_splitters
 
-__all__ = ["MemberPane", "GroupBody"]
+__all__ = ["MemberCaption", "MemberPane", "GroupBody"]
+
+
+class MemberCaption(QWidget):
+    """A pane's caption: the member's icon and title, on a tint that
+    shows the member's state (none while it is NORMAL)."""
+
+    def __init__(self, title: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._tint: Optional[QColor] = None
+        row = QHBoxLayout(self)
+        row.setContentsMargins(4, 1, 4, 1)
+        row.setSpacing(4)
+        self.icon = QLabel()
+        self.icon.setVisible(False)
+        row.addWidget(self.icon)
+        self.title = QLabel(title)
+        self.title.setObjectName("groupMemberCaption")
+        font = self.title.font()
+        font.setBold(True)
+        self.title.setFont(font)
+        row.addWidget(self.title, 1)
+
+    def text(self) -> str:
+        return self.title.text()
+
+    def set_icon(self, pixmap: Optional[QPixmap]) -> None:
+        if pixmap is None or pixmap.isNull():
+            self.icon.clear()
+            self.icon.setVisible(False)
+        else:
+            self.icon.setPixmap(pixmap)
+            self.icon.setVisible(True)
+
+    def tint(self) -> Optional[QColor]:
+        return QColor(self._tint) if self._tint is not None else None
+
+    def set_tint(self, color: Optional[QColor]) -> None:
+        """Fill the caption with *color* (translucent), or nothing."""
+        if color is not None and color.alpha() == 0:
+            color = None
+        if color != self._tint:
+            self._tint = QColor(color) if color is not None else None
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        if self._tint is not None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._tint)
+            painter.drawRoundedRect(QRectF(self.rect()), 3, 3)
+            painter.end()
+        super().paintEvent(event)
 
 
 class MemberPane(QWidget):
@@ -39,15 +94,11 @@ class MemberPane(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        self.caption = QLabel(title)
-        self.caption.setObjectName("groupMemberCaption")
-        font = self.caption.font()
-        font.setBold(True)
-        self.caption.setFont(font)
+        self.caption = MemberCaption(title)
         layout.addWidget(self.caption)
 
     def set_title(self, title: str) -> None:
-        self.caption.setText(title)
+        self.caption.title.setText(title)
 
     def set_caption_visible(self, visible: bool) -> None:
         self.caption.setVisible(visible)

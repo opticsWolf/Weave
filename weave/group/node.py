@@ -28,9 +28,11 @@ that reads it (saving, the minimap) sees the right place.
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF
+from PySide6.QtGui import QColor, QFontMetrics, QPalette
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
@@ -38,12 +40,36 @@ from weave.group.model import GroupPortEntry, GroupSpec, default_port_label
 from weave.group.ports import make_group_port
 from weave.logger import get_logger
 from weave.node.core import Node
+from weave.node.enums import NodeState
+from weave.node.icons import get_node_icon_provider
 from weave.node.port import NodePort
+from weave.node.subcomponents import IconButton
 from weave.widgetcore.proxy_mixin import ProxyMixin
 
 log = get_logger("GroupNode")
 
-__all__ = ["GroupNode", "GroupCores", "is_group_node"]
+__all__ = ["GroupNode", "GroupCores", "is_group_node", "derived_state"]
+
+#: The group button's icon (Tabler ``stack-2``).
+GROUP_ICON = str(Path(__file__).resolve().parents[1] / "resources" / "menu_icons" / "stack-2.svg")
+
+#: How loudly a member state shows on the group, loudest last.
+_STATE_RANK = {
+    NodeState.NORMAL: 0,
+    NodeState.PASSTHROUGH: 1,
+    NodeState.DISABLED: 2,
+    NodeState.COMPUTING: 3,
+    NodeState.ERROR: 4,
+}
+
+#: The states the header's slider cycles through.
+_USER_STATES = (NodeState.NORMAL, NodeState.PASSTHROUGH, NodeState.DISABLED)
+
+
+def derived_state(states: Iterable[NodeState]) -> NodeState:
+    """The state a group shows for its members' *states*: the worst
+    (ERROR > computing > DISABLED > PASSTHROUGH > NORMAL)."""
+    return max(states, key=lambda s: _STATE_RANK.get(s, 0), default=NodeState.NORMAL)
 
 
 def is_group_node(item: Any) -> bool:
@@ -109,6 +135,15 @@ class GroupNode(Node):
         self._widget_core = GroupCores(self)
         if spec.header_color_index is not None:
             self.set_header_color_by_index(spec.header_color_index)
+        self.set_outline_style("double")
+        self.group_button = IconButton(self.header, GROUP_ICON, on_click=self.configure,
+                                       tooltip="Configure group")
+        self.header.add_button(self.group_button)
+
+    def configure(self) -> None:
+        """The group button's action: the configuration dialog
+        (``docs/NODE_GROUPS_PLAN.md`` phase 5).  Until then, nothing."""
+        log.debug(f"group {self._spec.title!r}: configuration dialog not built yet")
 
     # ── Members ──────────────────────────────────────────────────────
 
@@ -141,6 +176,10 @@ class GroupNode(Node):
                 port._alias = alias
                 if not entry.visible:
                     alias.setVisible(False)
+        for member in self.members.values():
+            member.state_changed.connect(self._on_member_state)
+        self._set_caption_icons()
+        self._refresh_state()
         self._follow()
         self.auto_resize()
         self.update_geometry()
@@ -155,6 +194,11 @@ class GroupNode(Node):
         for alias in self.alias_ports():
             if alias._stands_for._alias is alias:
                 alias._stands_for._alias = None
+        for member in self.members.values():
+            try:
+                member.state_changed.disconnect(self._on_member_state)
+            except (RuntimeError, TypeError):
+                pass
         members, self.members = self.members, {}
         return members
 
@@ -217,6 +261,76 @@ class GroupNode(Node):
         spec.minimized = bool(self.is_minimized)
         return spec
 
+    # ── State ────────────────────────────────────────────────────────
+    #
+    # The group shows its members' worst state, and its slider sets the
+    # state of every member.  The members keep their own states: the
+    # engine sees them, not the group.
+
+    def state_targets(self) -> List[Node]:
+        """The nodes a state change on the group applies to."""
+        return list(self.members.values())
+
+    def set_state(self, state: NodeState) -> None:
+        """Set *state* on every member; the group then shows it.
+
+        Only the user states fan out; COMPUTING and ERROR belong to a
+        member's own evaluation.
+        """
+        if state not in _USER_STATES:
+            log.debug(f"group {self._spec.title!r}: {state} is not set on members")
+            return
+        for member in self.state_targets():
+            member.set_state(state)
+        self._refresh_state()
+
+    def cycle_state(self, reverse: bool = False) -> None:
+        """The slider: NORMAL → PASSTHROUGH → DISABLED for all members,
+        from the state the group shows.  From ERROR it lands on NORMAL."""
+        if self._state == NodeState.ERROR:
+            self.set_state(NodeState.NORMAL)
+            return
+        base = self._state if self._state in _USER_STATES else NodeState.NORMAL
+        step = -1 if reverse else 1
+        self.set_state(_USER_STATES[(_USER_STATES.index(base) + step) % len(_USER_STATES)])
+
+    def _on_member_state(self, _old: Any = None, _new: Any = None) -> None:
+        self._refresh_state()
+
+    def _refresh_state(self) -> None:
+        """Show the members' worst state and tint each caption."""
+        for uid, member in self.members.items():
+            self.group_body.pane(uid).caption.set_tint(self.state_tint(member.state))
+        shown = derived_state(m.state for m in self.members.values())
+        if shown != self._state:
+            super().set_state(shown)
+
+    def state_tint(self, state: NodeState) -> Optional[QColor]:
+        """A caption's tint for a member in *state*: the state's overlay,
+        or for a computing member its icon colour, faint."""
+        visuals = self._config.get('state_visuals', {}).get(state.name, {})
+        if state == NodeState.COMPUTING:
+            color = _as_color(visuals.get('icon_color'))
+            if color is not None:
+                color.setAlpha(72)
+            return color
+        color = _as_color(visuals.get('overlay'))
+        return color if color is not None and color.alpha() > 0 else None
+
+    def _set_caption_icons(self) -> None:
+        provider = get_node_icon_provider()
+        width = float(self._config.get('header_icon_default_width', 1.5))
+        for uid, member in self.members.items():
+            caption = self.group_body.pane(uid).caption
+            color = caption.title.palette().color(QPalette.ColorRole.WindowText).name()
+            size = max(10, QFontMetrics(caption.title.font()).height())
+            try:
+                pixmap = provider.for_header_pixmap(type(member), color, size, width)
+            except Exception as e:  # an icon is decoration: never fail grouping
+                log.debug(f"caption icon for {uid} skipped: {e}")
+                pixmap = None
+            caption.set_icon(pixmap)
+
     # ── Qt ───────────────────────────────────────────────────────────
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value):
@@ -224,3 +338,12 @@ class GroupNode(Node):
                 and getattr(self, "members", None)):
             self._follow()
         return super().itemChange(change, value)
+
+
+def _as_color(value: Any) -> Optional[QColor]:
+    """A theme colour as a fresh QColor (the theme may give a list)."""
+    if isinstance(value, QColor):
+        return QColor(value)
+    if isinstance(value, (list, tuple)) and len(value) >= 3:
+        return QColor(*[int(v) for v in value[:4]])
+    return None

@@ -89,6 +89,8 @@ class NodeStyleSchema:
     minimize_btn_minimized_color: Optional[List[int]] = None
     minimize_btn_border_width: float = 0.0
     minimize_btn_border_color: Optional[List[int]] = None
+    # Space between header buttons (a group's button left of minimize)
+    header_button_spacing: int = 6
 
     # Resize Handle
     resize_handle_radius: int = 10
@@ -182,6 +184,10 @@ class NodeStyleSchema:
     border_width: float = 1.5
     connection_thickness: int = 3
     link_header_body_outline: bool = True
+    # Double outline (a node group): a second stroke inside the outline,
+    # group_outline_gap px clear of it, in the outline's colour.
+    group_outline_gap: float = 3.0
+    group_outline_width: float = 1.5
 
     # Font
     font_family: str = "Segoe UI"

@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–3
-done; phases 4–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–4
+done; phases 5–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -516,12 +516,57 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - Tests: `tests/test_group_ports.py`. Real drags onto and from a group
     port use the interaction harness.
 
-**Phase 4 — look.**
+**Phase 4 — look.** *Done.*
 - `HeaderIconButton` refactor plus `GroupButton`; the double outline and its
   theme tokens; pane captions with state tint; derived state and the state
   slider fan-out.
 - Tests: pixel checks for the double outline (like `test_node_frame_corners`),
   state aggregation.
+- As built:
+  - **Header buttons** (`weave/node/subcomponents.py`):
+    - `HeaderIconButton` holds the geometry, hover and an optional
+      `on_click`;
+    - `MinimizeButton` is one, unchanged in look;
+    - `IconButton` paints a tinted SVG, in the title's colour, brighter on
+      hover;
+    - the group's button is an `IconButton` with Tabler `stack-2`, added
+      now rather than in phase 8 because the button needs it.
+  - **`NodeHeader`** lays out `_buttons` right to left (minimize first,
+    `add_button` puts more to its left, `header_button_spacing` apart).
+    `chrome_width()` counts them all.
+  - **Clicks:** `button_at()` hit-tests; the nearest wins where padded
+    areas overlap. `NodeButtonHandler` runs a button's `on_click`; the
+    minimize button has none and keeps its undo path.
+  - **Double outline:**
+    - `Node.set_outline_style("double")` adds an `InnerOutline` item
+      (`weave/node/components.py`). It is a rounded rect `border_width / 2 +
+      group_outline_gap + group_outline_width / 2` inside the frame.
+    - `_recalculate_paths` keeps it on the frame through resize and
+      minimize. It takes the body's or, minimized, the header's outline
+      colour, so selection recolours it.
+    - Its shape is empty, so it never takes a click.
+    - It is one item over the whole frame, rather than a mode in
+      `NodeHeader.paint` / `NodeBody.paint`, so the stroke is one
+      continuous path.
+    - Theme tokens: `group_outline_gap` (3 px) and `group_outline_width`
+      (1.5 px) in `NodeStyleSchema`.
+  - **Derived state** (`weave/group/node.py`):
+    - `derived_state()` ranks ERROR > COMPUTING > DISABLED > PASSTHROUGH >
+      NORMAL.
+    - The group listens to each member's `state_changed` and shows the
+      worst state through the plain `Node` visuals: overlay, opacity, and
+      the computing pulse.
+    - `GroupNode.set_state` sets the user states (NORMAL / PASSTHROUGH /
+      DISABLED) on every member and ignores COMPUTING / ERROR.
+      `cycle_state` cycles from the state the group shows.
+    - The slider click records the members' changes, from
+      `state_targets()`, as one `NodePropertyCommand`, so one undo step.
+  - **Captions:** `MemberCaption` shows the member's node icon and title on
+    a tint: the state's overlay colour, or for a computing member its
+    icon colour at alpha 72.
+  - **Configure** (the group button) is a no-op until phase 5's dialog.
+  - Tests: `tests/test_group_look.py`, including a pixel check of the
+    inner stroke.
 
 **Phase 5 — configuration dialog.**
 - `GroupConfigDialog`: the three tabs; `apply_spec`; `EditGroupCommand` with

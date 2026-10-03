@@ -12,7 +12,7 @@ and context menu handling now managed at the canvas level.
 Includes StateSlider: An interactive toggle switch for node state.
 """
 import math
-from typing import Optional, Tuple, TYPE_CHECKING
+from typing import List, Optional, Tuple, TYPE_CHECKING
 #from enum import Enum
 from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsProxyWidget, QWidget, QVBoxLayout,
@@ -27,7 +27,7 @@ from PySide6.QtGui import (
 from weave.node.enums import NodeState, highlight_colors
 from weave.node.item_ownership import ParentOwnedItem
 from weave.node.subcomponents import (
-    StateSlider, MinimizeButton, EditableTitle
+    StateSlider, HeaderIconButton, MinimizeButton, EditableTitle
     )
 from weave.node.icons import get_node_icon_provider
 from weave.widgets.label_collapse import labelled_minimum_size
@@ -125,7 +125,7 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
 
     __slots__ = (
         '_node', '_width', '_title', '_bg_color', '_outline_color',
-        '_height', '_minimize_btn', '_state_slider',
+        '_height', '_minimize_btn', '_buttons', '_state_slider',
         '_shape_path', '_outline_path', '_bottom_line_path',
         '_is_selected',
     )
@@ -160,6 +160,9 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
 
         # Create the MinimizeButton - visual component with hover states
         self._minimize_btn = MinimizeButton(self)
+        # Header buttons, right to left: the minimize button first, then
+        # any a node adds (add_button), each to the left of the last.
+        self._buttons: List[HeaderIconButton] = [self._minimize_btn]
 
         # Create the StateSlider - No longer passing height directly to constructor
         self._state_slider = StateSlider(self)
@@ -220,8 +223,8 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
     def chrome_width(self) -> float:
         """The header's width that is not the title's room.
 
-        Padding, the node icon, the state slider and the minimise
-        button, with the spacing between them: the header's width less
+        Padding, the node icon, the state slider and the header
+        buttons, with the spacing between them: the header's width less
         this is what the title may use.
         """
         cfg = self._node._config
@@ -233,8 +236,39 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
                 + title_slider_spacing / 2
                 + self._state_slider.boundingRect().width()
                 + slider_minimize_spacing
-                + cfg['minimize_btn_size']
+                + self._buttons_width()
                 + right_padding)
+
+    def _buttons_width(self) -> float:
+        buttons = getattr(self, '_buttons', [])
+        spacing = self._node._config.get('header_button_spacing', 6)
+        return (sum(b.size() for b in buttons)
+                + spacing * max(0, len(buttons) - 1))
+
+    def add_button(self, button: HeaderIconButton) -> None:
+        """Show *button* left of the header's other buttons."""
+        self._buttons.append(button)
+        self._recalculate_layout()
+
+    def buttons(self) -> List[HeaderIconButton]:
+        """The header buttons, right to left."""
+        return list(self._buttons)
+
+    def button_at(self, pos: QPointF, pad: float = 0.0) -> Optional[HeaderIconButton]:
+        """The button under *pos* (header coordinates), hit areas grown
+        by *pad*; the nearest one where padded areas overlap."""
+        best, best_d = None, None
+        for button in getattr(self, '_buttons', []):
+            if not button.isVisible():
+                continue
+            rect = QRectF(button.pos() + button.boundingRect().topLeft(),
+                          button.boundingRect().size())
+            if rect.isEmpty() or not rect.adjusted(-pad, -pad, pad, pad).contains(pos):
+                continue
+            d = (rect.center() - pos).manhattanLength()
+            if best_d is None or d < best_d:
+                best, best_d = button, d
+        return best
 
     def title_room(self, full: bool) -> float:
         """Header width that shows the title: whole (*full*, capped) or at
@@ -272,9 +306,9 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         # Update slider since it uses our outline color
         if hasattr(self, '_state_slider'):
             self._state_slider.update()
-        # Update minimize button
-        if hasattr(self, '_minimize_btn'):
-            self._minimize_btn.update()
+        # The buttons: the icon buttons take the title colour
+        for button in getattr(self, '_buttons', []):
+            button.update()
         self.update()
 
     def sync_state_slider(self, state: NodeState, animate: bool = True) -> None:
@@ -359,8 +393,8 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         # Update sub-component configs before layout positioning
         if hasattr(self, '_state_slider'):
             self._state_slider.update_config()
-        if hasattr(self, '_minimize_btn'):
-            self._minimize_btn.update_config()
+        for button in getattr(self, '_buttons', []):
+            button.update_config()
 
         # --- 1. Load Configuration ---
         left_padding = cfg.get('header_left_padding', 'header_h_padding')
@@ -378,9 +412,6 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         slider_bounds = self._state_slider.boundingRect()
         slider_y = (self._height - slider_bounds.height()) / 2
 
-        btn_size = cfg['minimize_btn_size']
-        btn_y = (self._height - btn_size) / 2
-
         title_y = (self._height - self._title.boundingRect().height()) / 2
 
         # --- 2b. Header Icon Reserved Space ---
@@ -388,13 +419,14 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         # Icon height matches the font metrics height for optical alignment.
         _icon_reserved = self._icon_reserved()
 
-        # --- 3. Position Button (Primary Anchor) ---
-        btn_x = self._width - right_padding - btn_size
-        btn_rect = QRectF(0, 0, btn_size, btn_size)
-
-        if hasattr(self, '_minimize_btn'):
-            self._minimize_btn.set_rect(btn_rect)
-            self._minimize_btn.setPos(btn_x, btn_y)
+        # --- 3. Position the Buttons (Primary Anchor), right to left ---
+        btn_spacing = cfg.get('header_button_spacing', 6)
+        btn_x = self._width - right_padding
+        for i, button in enumerate(getattr(self, '_buttons', [])):
+            size = button.size()
+            btn_x -= size + (btn_spacing if i else 0)
+            button.set_rect(QRectF(0, 0, size, size))
+            button.setPos(btn_x, (self._height - size) / 2)
 
         # --- 4. Position Slider (Button-Anchored) ---
         slider_x = btn_x - slider_minimize_spacing - slider_bounds.width()
@@ -937,3 +969,66 @@ class NodeBody(ParentOwnedItem, QGraphicsItem):
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self._outline_path)
+
+
+class InnerOutline(ParentOwnedItem, QGraphicsItem):
+    """The inner stroke of a node's double outline (a node group).
+
+    A rounded rect inside the node's frame, ``group_outline_gap`` clear of
+    the outline and ``group_outline_width`` wide, in the outline's colour
+    -- so selection recolours it with the outline.  It paints above the
+    header and body and takes no mouse input: its shape is empty.
+    ``Node.set_outline_style("double")`` makes one; the node's
+    ``_recalculate_paths`` keeps it on the frame, minimized or not.
+    """
+
+    def __init__(self, node: 'Node'):
+        super().__init__(node)
+        self._node = node
+        self._path = QPainterPath()
+        self._rect = QRectF()
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setAcceptHoverEvents(False)
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+
+    def inset(self) -> float:
+        """Distance from the frame's edge to the inner stroke's centre."""
+        cfg = self._node._config
+        return (cfg['border_width'] / 2.0 + cfg['group_outline_gap']
+                + cfg['group_outline_width'] / 2.0)
+
+    def set_frame(self, width: float, height: float, radius: float) -> None:
+        """Follow the node's frame: *width* x *height*, corner *radius*."""
+        inset = self.inset()
+        rect = QRectF(0, 0, width, height).adjusted(inset, inset, -inset, -inset)
+        path = QPainterPath()
+        if rect.width() > 0 and rect.height() > 0:
+            r = max(0.0, min(radius - inset, rect.height() / 2, rect.width() / 2))
+            path.addRoundedRect(rect, r, r)
+        pad = self._node._config['group_outline_width']
+        bounds = rect.adjusted(-pad, -pad, pad, pad) if not path.isEmpty() else QRectF()
+        if bounds != self._rect and self.scene():
+            self.prepareGeometryChange()
+        self._rect = bounds
+        self._path = path
+        self.update()
+
+    def color(self) -> QColor:
+        part = self._node.header if self._node.is_minimized else self._node.body
+        return part._outline_color
+
+    def boundingRect(self) -> QRectF:
+        return self._rect
+
+    def shape(self) -> QPainterPath:
+        return QPainterPath()   # never hit: clicks go to what lies beneath
+
+    def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: Optional[QWidget] = None) -> None:
+        if self._path.isEmpty():
+            return
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.color(), self._node._config['group_outline_width'])
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(self._path)

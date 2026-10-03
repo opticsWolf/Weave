@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 """
 
 import math
-from typing import Optional, TYPE_CHECKING
+from typing import Callable, Dict, Optional, Tuple, TYPE_CHECKING
 from PySide6.QtWidgets import (
     QGraphicsItem, QWidget,
     QGraphicsTextItem, QStyleOptionGraphicsItem, QGraphicsObject,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QRectF, QPointF, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
     QPainter, QColor, QPen, QPainterPath, QFont, QTextCursor,
-    QPainterPathStroker, QBrush
+    QPainterPathStroker, QBrush, QPixmap
 )
 
 from weave.node.enums import NodeState, highlight_colors
@@ -228,68 +228,47 @@ class StateSlider(ParentOwnedItem, QGraphicsObject):
         painter.drawEllipse(knob_rect)
 
 
-class MinimizeButton(ParentOwnedItem, QGraphicsObject):
-    """
-    A visual minimize button for nodes with hover states and different appearances
-    based on node's minimized state.
+class HeaderIconButton(ParentOwnedItem, QGraphicsObject):
+    """A small round button in a node header: geometry, hover and a click.
 
-    The button changes appearance when:
-    - Hovered (different color)
-    - When the node is minimized vs expanded
+    Clicks never reach the item (it accepts no mouse buttons); the canvas
+    state machine hit-tests ``NodeHeader.button_at`` and calls
+    :meth:`click`.  A button with no ``on_click`` is handled by the state
+    machine itself (the minimize button, which records undo).
+    Subclasses paint.
     """
 
-    def __init__(self, parent: 'NodeHeader'):
+    def __init__(self, parent: 'NodeHeader', on_click: Optional[Callable[[], None]] = None):
         super().__init__()
         self.setParentItem(parent)  # not the ctor: see _PARENTING
         self._header = parent
         self._node = parent._node
+        self.on_click = on_click
 
-        # State tracking
         self._hovered = False
-        self._is_minimized = False
-
         # Geometry setup - will be calculated by parent during layout
         self._rect = QRectF()
+        self._btn_radius = 0.0
 
-        # Configure initial state
         self.update_config()
         self.setAcceptHoverEvents(True)
         # CRITICAL: Don't accept mouse buttons - let clicks pass through to canvas state machine
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self.setZValue(5)  # Should appear above other elements but below text
 
+    def size(self) -> float:
+        """The button's diameter."""
+        return float(self._node._config['minimize_btn_size'])
+
     def update_config(self) -> None:
-        """
-        Refreshes button properties from the node's configuration.
-        Must be called whenever config changes to update visuals.
-        """
-        cfg = self._node._config
+        """Refresh from the node's configuration."""
         if self.scene():
             self.prepareGeometryChange()
-
-        # Load settings for button appearance
-        btn_size = cfg['minimize_btn_size']
-        self._btn_radius = btn_size / 2.0
-
-        # Colors based on configuration - no fallback needed now that schema provides all defaults
-        self._normal_color = cfg['minimize_btn_normal_color']
-        self._hover_color = cfg['minimize_btn_hover_color']
-        self._minimized_color = cfg['minimize_btn_minimized_color']
-
-        # Additional configuration options
-        self._border_width = cfg['minimize_btn_border_width']
-        self._border_color = cfg['minimize_btn_border_color']
-
-        # Update rect based on current size
+        self._btn_radius = self.size() / 2.0
         if not self._rect.isEmpty():
             center = self._rect.center()
-            self._rect = QRectF(
-                center.x() - self._btn_radius,
-                center.y() - self._btn_radius,
-                self._btn_radius * 2,
-                self._btn_radius * 2
-            )
-
+            self._rect = QRectF(center.x() - self._btn_radius, center.y() - self._btn_radius,
+                                self._btn_radius * 2, self._btn_radius * 2)
         self.update()
 
     def boundingRect(self) -> QRectF:
@@ -300,9 +279,9 @@ class MinimizeButton(ParentOwnedItem, QGraphicsObject):
         path = QPainterPath()
         center = self._rect.center()
         path.addEllipse(center.x() - self._btn_radius,
-                       center.y() - self._btn_radius,
-                       self._btn_radius * 2,
-                       self._btn_radius * 2)
+                        center.y() - self._btn_radius,
+                        self._btn_radius * 2,
+                        self._btn_radius * 2)
         return path
 
     def set_rect(self, rect: QRectF) -> None:
@@ -311,19 +290,11 @@ class MinimizeButton(ParentOwnedItem, QGraphicsObject):
             if self.scene():
                 self.prepareGeometryChange()
             self._rect = rect
-            # Keep the center of circle at same position (if we want to maintain aspect ratio)
             self.update()
 
-    def sync_to_minimized_state(self, is_minimized: bool) -> None:
-        """
-        Syncs button appearance with node's minimized state.
-
-        Args:
-            is_minimized: True if node is currently minimized
-        """
-        if self._is_minimized != is_minimized:
-            self._is_minimized = is_minimized
-            self.update()
+    def click(self) -> None:
+        if self.on_click is not None:
+            self.on_click()
 
     def hoverEnterEvent(self, event) -> None:
         """Handle mouse enter event for hover feedback."""
@@ -338,6 +309,51 @@ class MinimizeButton(ParentOwnedItem, QGraphicsObject):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.update()
         super().hoverLeaveEvent(event)
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        pass
+
+
+class MinimizeButton(HeaderIconButton):
+    """
+    A visual minimize button for nodes with hover states and different appearances
+    based on node's minimized state.
+
+    The button changes appearance when:
+    - Hovered (different color)
+    - When the node is minimized vs expanded
+    """
+
+    def __init__(self, parent: 'NodeHeader'):
+        super().__init__(parent)
+        self._is_minimized = False
+
+    def update_config(self) -> None:
+        """
+        Refreshes button properties from the node's configuration.
+        Must be called whenever config changes to update visuals.
+        """
+        cfg = self._node._config
+        # Colors based on configuration - no fallback needed now that schema provides all defaults
+        self._normal_color = cfg['minimize_btn_normal_color']
+        self._hover_color = cfg['minimize_btn_hover_color']
+        self._minimized_color = cfg['minimize_btn_minimized_color']
+
+        # Additional configuration options
+        self._border_width = cfg['minimize_btn_border_width']
+        self._border_color = cfg['minimize_btn_border_color']
+        super().update_config()
+
+    def sync_to_minimized_state(self, is_minimized: bool) -> None:
+        """
+        Syncs button appearance with node's minimized state.
+
+        Args:
+            is_minimized: True if node is currently minimized
+        """
+        if self._is_minimized != is_minimized:
+            self._is_minimized = is_minimized
+            self.update()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         """
@@ -376,6 +392,76 @@ class MinimizeButton(ParentOwnedItem, QGraphicsObject):
             self._btn_radius * 2,
             self._btn_radius * 2
         )
+
+
+class IconButton(HeaderIconButton):
+    """A header button showing an SVG icon, tinted like the title text.
+
+    *icon_path* is an SVG file (a Tabler-style ``currentColor`` icon).
+    The icon is a little larger than the minimize dot, so it reads at
+    the same weight; hovering brightens it.
+    """
+
+    #: Icon size relative to ``minimize_btn_size``.
+    ICON_SCALE = 1.4
+
+    def __init__(self, parent: 'NodeHeader', icon_path: str,
+                 on_click: Optional[Callable[[], None]] = None, tooltip: str = ""):
+        super().__init__(parent, on_click)
+        self._icon_path = icon_path
+        if tooltip:
+            self.setToolTip(tooltip)
+
+    def size(self) -> float:
+        return round(super().size() * self.ICON_SCALE)
+
+    def _color(self) -> QColor:
+        color = self._header._title.defaultTextColor()
+        if self._hovered:
+            shift = self._node._config.get('state_slider_highlight_color_shift', 10)
+            color = highlight_colors(color, shift * 3)
+        return color
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        if self._rect.isEmpty():
+            return
+        cfg = self._node._config
+        pixmap = header_icon_pixmap(self._icon_path, self._color().name(),
+                                    int(self.size()),
+                                    float(cfg.get('header_icon_default_width', 1.5)))
+        if pixmap is None:
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        size = pixmap.deviceIndependentSize()
+        center = self._rect.center()
+        painter.drawPixmap(QPointF(center.x() - size.width() / 2,
+                                   center.y() - size.height() / 2), pixmap)
+        painter.restore()
+
+
+_header_icon_cache: Dict[Tuple[str, str, int, str], Optional[QPixmap]] = {}
+
+
+def header_icon_pixmap(icon_path: str, color_hex: str, size: int,
+                       stroke_width: float) -> Optional[QPixmap]:
+    """*icon_path* (an SVG file) tinted *color_hex*, *size* px square."""
+    key = (icon_path, color_hex, size, f"{stroke_width:.3g}")
+    if key not in _header_icon_cache:
+        from pathlib import Path
+
+        from weave.themes.icon_loader import SvgIconLoader, get_or_create_loader
+        from weave.themes.themed_icons import inject_stroke_width
+
+        path = Path(icon_path)
+        loader = get_or_create_loader(path.parent)
+        svg = loader._svg_cache.get(path.stem.lower())
+        pixmap = None
+        if svg is not None:
+            svg = inject_stroke_width(SvgIconLoader._tint_svg(svg, color_hex), stroke_width)
+            pixmap = SvgIconLoader._render_svg(svg.encode("utf-8"), size)
+        _header_icon_cache[key] = pixmap
+    return _header_icon_cache[key]
 
 
 class EditableTitle(ParentOwnedItem, QGraphicsTextItem):
