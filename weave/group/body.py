@@ -20,14 +20,77 @@ from __future__ import annotations
 
 from typing import Dict, List, Mapping, Optional
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from weave.group.model import SplitNode
 from weave.group.splitter import WeaveGroupSplitter, build_splitters
+from weave.logger import get_logger
+from weave.node.icons import get_node_icon_provider
 
-__all__ = ["MemberCaption", "MemberPane", "GroupBody"]
+log = get_logger("GroupBody")
+
+__all__ = ["CaptionIcon", "MemberCaption", "MemberPane", "GroupBody"]
+
+
+class CaptionIcon(QWidget):
+    """A member's icon in its pane caption, drawn the way the node header
+    draws its own (``NodeHeader.paint``): the icon provider's
+    ``for_header_pixmap``, tinted with the caption's text colour, painted
+    with smooth filtering.
+
+    The colour is read when painting, once the caption's stylesheet has
+    reached its palette.
+    """
+
+    def __init__(self, color_of: QWidget, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._color_of = color_of
+        self._node_cls: Optional[type] = None
+        self._size = 0
+        self._stroke = 0.0
+        self.setVisible(False)
+
+    def set_icon(self, node_cls: Optional[type], size: int, stroke: float) -> None:
+        """Show *node_cls*'s icon at *size* logical px with *stroke*, or
+        none (``None``, or a class without an icon)."""
+        self._node_cls, self._size, self._stroke = node_cls, int(size), stroke
+        shown = node_cls is not None and self.pixmap() is not None
+        if not shown:
+            self._node_cls, self._size = None, 0
+        self.setFixedSize(self._size, self._size)
+        self.setVisible(shown)
+        self.update()
+
+    def has_icon(self) -> bool:
+        return self._node_cls is not None
+
+    def sizeHint(self) -> QSize:
+        return QSize(self._size, self._size)
+
+    def pixmap(self) -> Optional[QPixmap]:
+        """The provider's header pixmap, in the caption's text colour."""
+        if self._node_cls is None:
+            return None
+        widget = self._color_of
+        color = widget.palette().color(widget.foregroundRole()).name()
+        try:
+            return get_node_icon_provider().for_header_pixmap(
+                self._node_cls, color, self._size, self._stroke)
+        except Exception as e:  # an icon is decoration: never fail a paint
+            log.debug(f"caption icon skipped: {e}")
+            return None
+
+    def paintEvent(self, event) -> None:
+        pixmap = self.pixmap()
+        if pixmap is None or pixmap.isNull():
+            return
+        painter = QPainter(self)
+        # As the header: filtered, so a zoomed canvas scales it smoothly.
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawPixmap(QPointF(0, 0), pixmap)
+        painter.end()
 
 
 class MemberCaption(QWidget):
@@ -40,26 +103,21 @@ class MemberCaption(QWidget):
         row = QHBoxLayout(self)
         row.setContentsMargins(4, 1, 4, 1)
         row.setSpacing(4)
-        self.icon = QLabel()
-        self.icon.setVisible(False)
-        row.addWidget(self.icon)
         self.title = QLabel(title)
         self.title.setObjectName("groupMemberCaption")
         font = self.title.font()
         font.setBold(True)
         self.title.setFont(font)
+        self.icon = CaptionIcon(self.title)
+        row.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.title, 1)
 
     def text(self) -> str:
         return self.title.text()
 
-    def set_icon(self, pixmap: Optional[QPixmap]) -> None:
-        if pixmap is None or pixmap.isNull():
-            self.icon.clear()
-            self.icon.setVisible(False)
-        else:
-            self.icon.setPixmap(pixmap)
-            self.icon.setVisible(True)
+    def set_icon(self, node_cls: Optional[type], size: int, stroke: float) -> None:
+        """The member's icon: *node_cls*'s, as its header draws it."""
+        self.icon.set_icon(node_cls, size, stroke)
 
     def tint(self) -> Optional[QColor]:
         return QColor(self._tint) if self._tint is not None else None
@@ -144,8 +202,18 @@ class MemberPane(QWidget):
 
 
 def _expands_vertically(widget: QWidget) -> bool:
-    policy = widget.sizePolicy().verticalPolicy()
-    return bool(policy.value & QSizePolicy.PolicyFlag.ExpandFlag.value)
+    """Whether a layout would give *widget* spare height: its own policy
+    expands, or it may grow and its layout holds something that expands
+    (a table in a widget core's form, say).  Qt's own rule
+    (``QWidgetItem::expandingDirections``)."""
+    policy = widget.sizePolicy()
+    vertical = policy.verticalPolicy().value
+    if vertical & QSizePolicy.PolicyFlag.ExpandFlag.value:
+        return True
+    layout = widget.layout()
+    return bool(layout is not None
+                and vertical & QSizePolicy.PolicyFlag.GrowFlag.value
+                and layout.expandingDirections() & Qt.Orientation.Vertical)
 
 
 class GroupBody(QWidget):

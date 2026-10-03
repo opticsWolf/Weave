@@ -31,7 +31,7 @@ import copy
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QTimer
-from PySide6.QtGui import QColor, QFontMetrics, QPalette
+from PySide6.QtGui import QColor, QFontMetrics
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
@@ -40,7 +40,6 @@ from weave.group.ports import make_group_port
 from weave.logger import get_logger
 from weave.node.core import Node
 from weave.node.enums import NodeState
-from weave.node.icons import get_node_icon_provider
 from weave.node.port import NodePort
 from weave.node.subcomponents import RingButton
 from weave.widgetcore.proxy_mixin import ProxyMixin
@@ -158,6 +157,20 @@ class GroupNode(Node):
         """Take *members* (UUID → node, already hidden) and alias their
         exposed ports onto the group's edges."""
         self.members = dict(members)
+        self._make_aliases()
+        for member in self.members.values():
+            member.state_changed.connect(self._on_member_state)
+            member.port_added.connect(self._on_member_ports)
+            member.port_removed.connect(self._on_member_ports)
+        self._set_caption_icons()
+        self._refresh_state()
+        self._follow()
+        self.auto_resize()
+        self.update_geometry()
+        self._update_all_connected_traces()
+
+    def _make_aliases(self) -> None:
+        """One port on the group's edge per spec entry."""
         titles = {uid: m.header.full_title() for uid, m in self.members.items()}
         for is_output in (False, True):
             for entry in self._spec.ports_on(is_output):
@@ -176,16 +189,65 @@ class GroupNode(Node):
                 if hasattr(self, "_overlay_color"):
                     alias.set_state_overlay(self._overlay_color)
                 port._alias = alias
-                if not entry.visible:
+                if not entry.visible or self.is_minimized:
                     alias.setVisible(False)
-        for member in self.members.values():
-            member.state_changed.connect(self._on_member_state)
-        self._set_caption_icons()
-        self._refresh_state()
-        self._follow()
-        self.auto_resize()
-        self.update_geometry()
-        self._update_all_connected_traces()
+
+    def _drop_aliases(self) -> None:
+        for alias, _entry in self._port_entries:
+            target = alias._stands_for
+            if target is not None and target._alias is alias:
+                target._alias = None
+            self._detach_port(alias)
+        self._port_entries = []
+
+    # ── Members whose ports change ───────────────────────────────────
+    #
+    # A member may add or remove ports while grouped: dynamic port
+    # counts, or a port count set by an input value.  The group's ports
+    # follow, by the rule grouping uses (``model.reconcile_ports``):
+    # existing entries keep their label, visibility and place, a new
+    # port goes last on its side, a removed one goes.  Deferred one
+    # event-loop turn, so a burst of changes syncs once.
+
+    def _on_member_ports(self, _port=None) -> None:
+        if getattr(self, "_port_sync_pending", False):
+            return
+        self._port_sync_pending = True
+        QTimer.singleShot(0, self._deferred_port_sync)
+
+    def _deferred_port_sync(self) -> None:
+        self._port_sync_pending = False
+        try:
+            if self.members and self.scene() is not None:
+                self.sync_ports()
+        except RuntimeError as e:   # the group went away meanwhile
+            log.debug(f"group port sync skipped: {e}")
+
+    def sync_ports(self) -> bool:
+        """Bring the group's ports in line with its members' ports.
+        Returns whether anything changed."""
+        from weave.group.edit import wired_outside
+        from weave.group.model import reconcile_ports
+        from weave.group.ops import _ports, _wires
+
+        wires = _wires(self.members)
+        members = self._spec.members
+        ports = reconcile_ports(self._spec.ports, members,
+                                {uid: _ports(m, uid) for uid, m in self.members.items()},
+                                wires)
+        for entry in ports:
+            if not entry.visible and wired_outside(entry.member, entry.port,
+                                                   entry.is_output, members, wires):
+                entry.visible = True
+        live = [(alias._stands_for, entry) for alias, entry in self._port_entries]
+        if (_key(ports) == _key(self._spec.ports)
+                and all(_owns(port) for port, _entry in live)):
+            return False
+        self._spec.ports = ports
+        self._drop_aliases()
+        self._make_aliases()
+        self._rebuild_after_port_change()
+        return True
 
     def detach_members(self) -> Dict[str, Node]:
         """Let go of the members: their ports are their own again.
@@ -197,10 +259,13 @@ class GroupNode(Node):
             if alias._stands_for._alias is alias:
                 alias._stands_for._alias = None
         for member in self.members.values():
-            try:
-                member.state_changed.disconnect(self._on_member_state)
-            except (RuntimeError, TypeError):
-                pass
+            for signal, slot in ((member.state_changed, self._on_member_state),
+                                 (member.port_added, self._on_member_ports),
+                                 (member.port_removed, self._on_member_ports)):
+                try:
+                    signal.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
         members, self.members = self.members, {}
         return members
 
@@ -320,18 +385,16 @@ class GroupNode(Node):
         return color if color is not None and color.alpha() > 0 else None
 
     def _set_caption_icons(self) -> None:
-        provider = get_node_icon_provider()
-        width = float(self._config.get('header_icon_default_width', 1.5))
+        """Each caption shows its member's icon with the header's metrics:
+        the title font's height, and a stroke that follows its weight."""
+        base = float(self._config.get('header_icon_default_width', 1.5))
         for uid, member in self.members.items():
             caption = self.group_body.pane(uid).caption
-            color = caption.title.palette().color(QPalette.ColorRole.WindowText).name()
-            size = max(10, QFontMetrics(caption.title.font()).height())
-            try:
-                pixmap = provider.for_header_pixmap(type(member), color, size, width)
-            except Exception as e:  # an icon is decoration: never fail grouping
-                log.debug(f"caption icon for {uid} skipped: {e}")
-                pixmap = None
-            caption.set_icon(pixmap)
+            font = caption.title.font()
+            size = max(10, QFontMetrics(font).height())
+            weight = font.weight()
+            stroke = base * (max(100, int(getattr(weight, "value", weight))) / 400.0)
+            caption.set_icon(type(member), size, stroke)
 
     # ── Qt ───────────────────────────────────────────────────────────
 
@@ -340,6 +403,20 @@ class GroupNode(Node):
                 and getattr(self, "members", None)):
             self._follow()
         return super().itemChange(change, value)
+
+
+def _key(entries: Iterable[GroupPortEntry]) -> List[Tuple[Any, ...]]:
+    """Port entries, comparable regardless of list order."""
+    return sorted((e.is_output, e.order, e.member, e.port, e.label, e.visible)
+                  for e in entries)
+
+
+def _owns(port: Optional[NodePort]) -> bool:
+    """Whether *port* is still one of its node's ports."""
+    if port is None:
+        return False
+    node = port.node
+    return port in (node.outputs if port.is_output else node.inputs)
 
 
 def _as_color(value: Any) -> Optional[QColor]:

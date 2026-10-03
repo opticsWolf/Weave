@@ -974,9 +974,11 @@ class NodeBody(ParentOwnedItem, QGraphicsItem):
 class InnerOutline(ParentOwnedItem, QGraphicsItem):
     """The inner stroke of a node's double outline (a node group).
 
-    A rounded rect inside the node's body, ``group_outline_gap`` clear of
-    the outline and of the header, ``group_outline_width`` wide, in the
-    body outline's colour -- so selection recolours it with the outline.
+    A line inside the node's body, ``group_outline_gap`` clear of the
+    outline: down one side, round the bottom corners and up the other,
+    its ends straight against the header, which closes the frame.
+    ``group_outline_width`` wide, in the body outline's colour -- so
+    selection recolours it with the outline.
     The header stays plain, and a minimized node, which has no body,
     shows none.  It paints above the body and takes no mouse input: its
     shape is empty.  ``Node.set_outline_style("double")`` makes one; the
@@ -1002,11 +1004,19 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         """Follow the node's frame: *width* x *height*, corner *radius*,
         with the body starting at *top* (the header's height)."""
         inset = self.inset()
-        rect = QRectF(0, top, width, height - top).adjusted(inset, inset - self._border(), -inset, -inset)
+        # Open at the top: the sides run straight up and end at the
+        # header's edge, which closes the frame.
+        rect = QRectF(0, top, width, height - top).adjusted(inset, 0, -inset, -inset)
         path = QPainterPath()
         if rect.width() > 0 and rect.height() > 0:
-            r = max(0.0, min(radius - inset, rect.height() / 2, rect.width() / 2))
-            path.addRoundedRect(rect, r, r)
+            r = max(0.0, min(radius - inset, rect.height(), rect.width() / 2))
+            left, right, bottom = rect.left(), rect.right(), rect.bottom()
+            path.moveTo(left, rect.top())
+            path.lineTo(left, bottom - r)
+            path.arcTo(QRectF(left, bottom - 2 * r, 2 * r, 2 * r), 180, 90)
+            path.lineTo(right - r, bottom)
+            path.arcTo(QRectF(right - 2 * r, bottom - 2 * r, 2 * r, 2 * r), 270, 90)
+            path.lineTo(right, rect.top())
         pad = self._node._config['group_outline_width']
         bounds = rect.adjusted(-pad, -pad, pad, pad) if not path.isEmpty() else QRectF()
         if bounds != self._rect and self.scene():
@@ -1014,10 +1024,6 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         self._rect = bounds
         self._path = path
         self.update()
-
-    def _border(self) -> float:
-        """Half the outline: the header's edge is the body's top, unstroked."""
-        return self._node._config['border_width'] / 2.0
 
     def color(self) -> QColor:
         return self._node.body._outline_color
@@ -1034,6 +1040,7 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         pen = QPen(self.color(), self._node._config['group_outline_width'])
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)   # the ends meet the header square
         painter.setPen(pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(self._path)

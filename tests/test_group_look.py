@@ -108,11 +108,16 @@ def test_a_group_has_a_double_outline(grouped):
     inset = cfg['border_width'] / 2 + cfg['group_outline_gap'] + cfg['group_outline_width'] / 2
     rect = inner._path.boundingRect()
     assert rect.left() == pytest.approx(inset)
-    # In the body only: clear of the header by the same gap.
-    top = group.header.get_height() + cfg['group_outline_gap'] + cfg['group_outline_width'] / 2
-    assert rect.top() == pytest.approx(top)
+    # In the body only: the sides end straight at the header's edge.
+    header = group.header.get_height()
+    assert rect.top() == pytest.approx(header)
     assert rect.right() == pytest.approx(group._width - inset)
     assert rect.bottom() == pytest.approx(group._total_height - inset)
+    path = inner._path
+    first, last = path.elementAt(0), path.elementAt(path.elementCount() - 1)
+    assert (first.x, first.y) == pytest.approx((inset, header))
+    assert (last.x, last.y) == pytest.approx((group._width - inset, header))
+    assert first.isMoveTo() and path.elementAt(1).isLineTo()   # open: no top edge
     assert inner.shape().isEmpty()
 
 
@@ -172,7 +177,7 @@ def test_the_inner_stroke_is_gone_when_minimized(grouped):
     assert inner._path.isEmpty() and inner.boundingRect().isEmpty()
     _toggle_minimize(group)
     assert not inner._path.isEmpty()
-    assert inner._path.boundingRect().top() > group.header.get_height()
+    assert inner._path.boundingRect().top() == pytest.approx(group.header.get_height())
 
 
 # ── Derived state ───────────────────────────────────────────────────
