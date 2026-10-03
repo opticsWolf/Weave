@@ -688,6 +688,32 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - **Panel state kind `group`:** moved to phase 7, with the panel.
   - Tests: `tests/test_group_persistence.py`.
 
+**Fixes after phase 6.** *Done.*
+- **Caption icons** are drawn as the node header draws its own: the icon
+  provider's `for_header_pixmap` (cached, rendered at its oversample), sized
+  from the caption font's height, stroke from `header_icon_default_width`
+  and the font weight, tinted with the caption's text colour read at paint
+  time, painted with smooth filtering (`body.CaptionIcon`). There is no
+  separate icon path for groups.
+- **Stretching members** (a table in a widget core's form, say) take a pane's
+  spare height again. `_expands_vertically` follows Qt's own rule
+  (`QWidgetItem::expandingDirections`): the widget's policy expands, or it
+  may grow and its layout holds something that expands. Other members stay
+  at the top over a stretch.
+- **Inner outline** is an open U: its sides run straight up into the
+  header's lower edge, with flat caps, instead of closing in a rounded top.
+- **Members whose ports change** while grouped (a dynamic port count, or a
+  count set by an input value): the group listens to each member's
+  `port_added` / `port_removed` and, one event-loop turn later (a burst
+  syncs once), `GroupNode.sync_ports` reconciles its spec's ports by the
+  grouping rule (`model.reconcile_ports`). Existing entries keep their
+  label, visibility and place; a new port goes last on its side; a removed
+  one goes; a port wired outside is forced visible. The aliases are rebuilt
+  only when something changed. A minimized group keeps new ports hidden.
+  `current_spec()`, the dialog and saves see the synced ports.
+- Tests: `tests/test_group_members.py`; the outline tests in
+  `tests/test_group_look.py` check the open path.
+
 **Phase 7 — dock panel.**
 - `GroupPanel`; the mirror and inspector paths; follow spec changes; panel state
   (kind `group`, moved here from phase 6).
