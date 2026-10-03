@@ -1016,14 +1016,17 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     2.2 / 2.4 today and 3.0 with option A alone. So the minimum costs
     about 0.4–0.5 of contrast on the headers at the floor, in exchange
     for a selection that always shows.
-  - Open choices for the build:
-    - Is the minimum fixed at 8, or a theme key (for example
-      `hl_header_min`)?
-    - Which colour decides "dark title text"? The selected title, after
-      `hl_title_bright`. With `title_text_color_from_header`, the title
-      takes the header's hue, which doesn't change the decision.
-    - Does the same direction rule apply to `hl_title_bright`? It
-      brightens the title, which is wrong for dark title text.
+  - Decided:
+    - The minimum is a theme key, `hl_header_min` (NODE category,
+      `NodeStyleSchema`), default `8`. It applies to the size of the lift,
+      in either direction.
+    - The *selected* title colour (after `hl_title_bright`) decides "dark
+      title text", and it is the colour the contrast floor is measured
+      against. With `title_text_color_from_header`, the title takes the
+      header's hue, which doesn't change the decision.
+  - Still open: does the same direction rule apply to `hl_title_bright`?
+    It brightens the title, which is wrong for dark title text, and it
+    feeds the decision above.
   - Tests: per theme, every header's selected contrast meets the floor
     (option A) or the minimum lift holds (option B); a light custom
     header with dark text darkens when selected and doesn't clip; an
