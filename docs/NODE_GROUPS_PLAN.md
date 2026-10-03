@@ -946,8 +946,8 @@ Each phase ends usable and tested. Every phase is roughly one PR.
       `cap` for inset content, `frame` for non-dock areas).
     Shipping it needs a Lace release and a floor bump in Weave's
     `pyproject`. The `CanvasView` line stays either way.
-- **Light themes: a selected node's body goes too light.** Assessed, not
-  fixed.
+- **Light themes: a selected node's body goes too light.** *Fixed* (the
+  header is still open, below).
   - Source: `_update_colors` (`node/config_mixin.py`) lightens the body by
     `hl_body_bg` (HSL lightness, `highlight_colors` in `node/enums.py`).
     The default in `core_theme.py` is `+5`, and `hl_header_bg` is `+15`.
@@ -956,16 +956,25 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     widget field in the body follows the body, because `surface_roles`
     keeps the field depth relative to the body, so the whole node goes
     flat white. On `cream`, `#fcf9f3` goes to `#fefdfc`.
-  - The theme value exists: `hl_body_bg`, per theme, in the NODE category,
-    and negative values work (darker). Set it in `_colours` for
-    `p.is_light`, as is already done for `header_bottom_line_shift` and
-    `label_connected_color_shift`: for example `"hl_body_bg": -6 if light
-    else 5`. A selected light node then darkens slightly, which matches
-    how light UIs show selection. Consider `hl_header_bg` too (`+15`
-    lightens the light themes' pale headers a lot), and leave the
-    selection border (`sel_border_color`) to carry the selection.
-  - Affects every light palette (`light`, `cream`, `neutral`, `caramel`),
-    on both the basic and the neo geometry.
+  - **Done:** no theme overrode `hl_body_bg`, so all used `+5`. The default
+    is now `+6`, and `body_highlight_offset` (`node/enums.py`) guards
+    near-white bodies by their HSL lightness: above 240 the lift is at
+    most `+3`, and above 244 the body darkens by `3` instead. A theme
+    offset of zero or below is left alone. `_update_colors` applies it.
+    Results:
+
+    | palette | body | offset | selected |
+    |---|---|---|---|
+    | light | `#f9f9fc` (L 251) | −3 | `#f6f6fa` |
+    | cream | `#fcf9f3` (L 248) | −3 | `#fbf7ef` |
+    | neutral | `#d2d3d6` (L 212) | +6 | `#d8d9dc` |
+    | caramel | `#d9d6cf` (L 212) | +6 | `#dedcd6` |
+    | dark | `#191a1b` (L 26) | +6 | `#1f2021` |
+
+    The guard reads the body colour, so a custom near-white body colour
+    on any theme gets it too. Tests: `tests/test_body_highlight.py`.
+  - Still open: `hl_header_bg` (`+15`) lifts the light themes' pale
+    headers a lot. The same guard could apply there.
 - **Button galleries: show one group of buttons at a time.** The two
   gallery nodes, `SyncButtonGalleryNode` (`library/sync_button_test.py`)
   and `SyncToolButtonGalleryNode`

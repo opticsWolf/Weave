@@ -19,7 +19,7 @@ Handles:
 from typing import Optional, Dict, Any
 from PySide6.QtGui import QColor
 
-from weave.node.enums import highlight_colors
+from weave.node.enums import body_highlight_offset, highlight_colors
 from weave.themes.styles import StyleManager, StyleCategory
 
 from weave.logger import get_logger
@@ -253,7 +253,8 @@ class NodeConfigMixin:
 
         if is_selected:
             h_bg = highlight_colors(base_h_bg, cfg['hl_header_bg'], cfg.get('hl_header_sat', 0))
-            b_bg = highlight_colors(base_b_bg, cfg['hl_body_bg'])
+            b_bg = highlight_colors(
+                base_b_bg, body_highlight_offset(base_b_bg, cfg['hl_body_bg']))
             h_outline = highlight_colors(base_h_outline, cfg['hl_outline'])
             b_outline = highlight_colors(base_b_outline, cfg['hl_outline'])
             t_color = highlight_colors(title_color_base, cfg['hl_title_bright'])
