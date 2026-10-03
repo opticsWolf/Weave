@@ -237,7 +237,9 @@ def bind_window_modified(window, canvas) -> Callable[[], None]:
 
     Qt renders it from a ``[*]`` placeholder in the window title, so a
     title without one shows nothing — which is a host decision, not an
-    error, and is logged rather than corrected.
+    error, and is logged rather than corrected.  The marker is only set
+    while the title has the placeholder (checked each time: a host may
+    retitle its window), since Qt warns on every call otherwise.
 
     Returns a callable that unbinds again.
     """
@@ -251,7 +253,8 @@ def bind_window_modified(window, canvas) -> Callable[[], None]:
 
     def _sync(mgr) -> None:
         try:
-            window.setWindowModified(mgr.is_dirty)
+            if "[*]" in window.windowTitle():
+                window.setWindowModified(mgr.is_dirty)
         except RuntimeError:            # the window went away first
             manager.remove_change_listener(_sync)
 

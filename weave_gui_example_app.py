@@ -51,7 +51,8 @@ def main():
 
     # ── Main window + Lace dock manager ──────────────────────────────
     win = QMainWindow()
-    win.setWindowTitle("Weave — Lace Dock Demo")
+    # [*] is where Qt shows the unsaved-changes marker ("*").
+    win.setWindowTitle("Weave — Lace Dock Demo[*]")
 
     manager = DockManager(win)
     win.setCentralWidget(manager._root)
