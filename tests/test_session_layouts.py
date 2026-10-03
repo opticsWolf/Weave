@@ -42,10 +42,24 @@ def _node(canvas, uid):
     return next(i for i in canvas.items() if getattr(i, "unique_id", None) == uid)
 
 
+def _settle(commands) -> None:
+    """Let the undo macro close, so the next edit is its own user action.
+
+    The macro closes after two stable event-loop ticks; a fixed pump
+    could fall short on a loaded machine.
+    """
+    undo = commands._canvas.undo_manager
+    for _ in range(200):
+        pump(5)
+        if not undo.in_macro:
+            return
+    raise AssertionError("the undo macro never closed")
+
+
 def _add(commands, name: str) -> bool:
-    """Add a layout, then let the undo macro close (one user action)."""
+    """Add a layout as one user action."""
     added = commands.add_layout(name)
-    pump(5)
+    _settle(commands)
     return added
 
 
@@ -226,7 +240,7 @@ def test_replace_current_saves_over_the_active_layout(host):
     commands.cmd_mirror_node(sink)
     pump(20)
     commands.cmd_replace_current_layout()
-    pump(5)
+    _settle(commands)
     commands.cmd_close_all_panels()
     commands.apply_layout("View")
     pump(20)
@@ -240,15 +254,15 @@ def test_list_edits_are_undoable_and_dirty(host):
     assert canvas.undo_manager.is_dirty
     _add(commands, "B")
     canvas.undo_manager.undo()
-    pump(5)
+    _settle(commands)
     assert commands.layout_names == ["A"]
     assert commands.active_layout == "A"
     canvas.undo_manager.undo()
-    pump(5)
+    _settle(commands)
     assert commands.layout_names == []
     assert commands.active_layout is None
     canvas.undo_manager.redo()
-    pump(5)
+    _settle(commands)
     assert commands.layout_names == ["A"]
 
 
@@ -274,7 +288,7 @@ def test_the_manage_dialog_renames_duplicates_moves_and_removes(host):
     assert [name for name, *_ in entries] == ["Detail copy", "Detail"]
 
     commands.edit_layouts(entries)
-    pump(5)
+    _settle(commands)
     assert commands.layout_names == ["Detail copy", "Detail"]
     assert commands.active_layout == "Detail"     # the original, renamed
     commands.apply_layout("Detail copy")
@@ -404,17 +418,96 @@ def test_the_autosave_snapshot_carries_the_layouts(host, tmp_path):
 
 # ── The menu ────────────────────────────────────────────────────────
 
-def test_the_menu_lists_the_layouts(host):
+def _layouts_menu(commands):
+    """(parent, Layouts submenu); keep the parent alive while asking."""
     from PySide6.QtWidgets import QMenu
-
-    commands, *_rest = host
-    _add(commands, "A")
-    _add(commands, "B")
     menu = QMenu()
     commands._build_layouts_submenu(menu)
     [sub] = [a.menu() for a in menu.actions() if a.menu()]
+    return menu, sub
+
+
+def _dock_panels(sub):
+    [docks] = [a.menu() for a in sub.actions() if a.menu()]
+    assert docks.title() == "Dock Panels"
+    return docks
+
+
+def test_the_menu_holds_the_panel_verbs_and_the_layouts(host):
+    commands, *_rest = host
+    _add(commands, "A")
+    _add(commands, "B")
+    _parent, sub = _layouts_menu(commands)
     texts = [a.text() for a in sub.actions() if not a.isSeparator()]
-    assert texts == ["Add Layout…", "Replace “B”", "Manage Layouts…", "A", "B"]
+    assert texts == [
+        "Dock Panels",
+        "Add Inspector", "Show All Inspectors", "Hide All Inspectors",
+        "Show All Panels", "Hide All Panels", "Close All Panels",
+        "Add Layout…", "Replace “B”", "Manage Layouts…",
+        "A", "B",
+    ]
     checked = [a.text() for a in sub.actions() if a.isChecked()]
     assert checked == ["B"]
     assert sub.actions()[-2].shortcut().toString() == "Ctrl+1"
+
+
+def test_the_canvas_menu_has_no_panels_submenu(host):
+    from PySide6.QtCore import QPointF
+
+    commands, *_rest = host
+    menu = commands.create_menu(QPointF(0.0, 0.0))
+    titles = [a.text() for a in menu.actions() if a.menu()]
+    assert "Layouts" in titles and "Panels" not in titles
+
+
+def test_dock_panels_lists_inspectors_then_mirrors_not_the_canvas(host):
+    commands, canvas, group, *_rest, sink = host
+    _inspector(commands)
+    _mirror(commands, group)
+    commands.cmd_mirror_node(sink)
+    pump(20)
+    _parent, sub = _layouts_menu(commands)
+    titles = [a.text() for a in _dock_panels(sub).actions()]
+    assert titles[0] == "Inspector"
+    assert titles[1:] == [_static(commands, group).windowTitle(), "Sink"]
+    assert "Canvas" not in titles
+    assert all(a.isCheckable() and a.isChecked() for a in _dock_panels(sub).actions())
+
+
+def test_dock_panels_is_disabled_with_only_the_canvas(host):
+    commands, *_rest = host
+    _parent, sub = _layouts_menu(commands)
+    docks = _dock_panels(sub)
+    assert not docks.isEnabled() and not docks.actions()
+
+
+def test_unchecking_a_mirror_hides_it_and_keeps_its_node(host):
+    commands, canvas, *_rest, sink = host
+    commands.cmd_mirror_node(sink)
+    pump(20)
+    dock = _static(commands, sink)
+    _parent, sub = _layouts_menu(commands)
+    [entry] = _dock_panels(sub).actions()
+
+    entry.setChecked(False)
+    pump(20)
+    assert dock.is_closed()
+    assert _static(commands, sink) is dock and dock.panel.node is sink
+
+    _parent, sub = _layouts_menu(commands)
+    [entry] = _dock_panels(sub).actions()
+    assert not entry.isChecked()
+    entry.setChecked(True)
+    pump(20)
+    assert not dock.is_closed() and dock.panel.node is sink
+
+
+def test_a_hidden_inspector_is_shown_again(host):
+    commands, *_rest = host
+    dock = _inspector(commands)
+    commands.cmd_set_dock_panel_visible(dock, False)
+    pump(20)
+    assert dock.is_closed() and dock in commands.dynamic_docks
+    commands.cmd_set_dock_panel_visible(dock, True)
+    pump(20)
+    assert not dock.is_closed()

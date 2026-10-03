@@ -12,7 +12,7 @@ Demonstrates a **fully-docked** layout on the `lace-dock` system:
   non-closable, but movable and floatable.
 - A **logger pane** in the bottom area displays live log output.
 - Additional inspector / pinned docks are created by the panel commands
-  (Canvas menu → Panels) and placed through the same manager.
+  (Canvas menu → Layouts) and placed through the same manager.
 - A full Weave session is wired in one call — autosave, the
   unsaved-changes close guard, crash recovery, the dock-layout save on
   close and restore at boot — via ``wire_session``.
@@ -72,8 +72,9 @@ def main():
     log_dock.set_features(
         DockWidgetFeature.movable | DockWidgetFeature.floatable
     )
-    # Where Panels -> Log puts it back when it is re-opened after having
-    # been closed (a closed dock is restored with no dock area at all).
+    # Where Layouts -> Dock Panels -> Log puts it back when it is
+    # re-opened after having been closed (a closed dock is restored with
+    # no dock area at all).
     log_dock.weave_home_area = DockWidgetArea.bottom
     manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
@@ -91,7 +92,7 @@ def main():
     # the shutdown handlers wire_session installed.
 
     # ── 1) Dynamic dock — follows canvas selection ───────────────────
-    #     (normally created via the Canvas menu → Panels; shown here
+    #     (normally created via the Canvas menu → Layouts; shown here
     #     un-commented for the demo)
     #
     # from weave.dockadapter import NodeDockAdapter

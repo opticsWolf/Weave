@@ -334,13 +334,13 @@ offered to open it again. The pane was not removed; it was unreachable.
 
 **The rule this establishes: anything that can be closed must be
 listed somewhere that is still reachable when it is closed.** For docks
-that place is the canvas context menu → **Panels**, which now ends its
-list with one checkable **Show ‹dock›** per host dock, under its own
-separator. Last rather than first, because everything above acts on
-inspectors — which Weave creates and destroys on demand — while these
-act on the host's fixed furniture, which only appears and disappears.
-The label carries the verb so the entry reads as an instruction while
-unchecked, which is the state someone is in when they come looking.
+that place is the canvas context menu → **Layouts → Dock Panels**: one
+checkable entry per dock panel, checked while it shows. Weave's own
+panels (inspectors, then node mirrors) come first; the host docks follow
+under their own separator, because Weave creates and destroys its panels
+on demand while the host's are fixed furniture that only appears and
+disappears. Unchecking hides a panel without closing it (a mirror keeps
+its node). The canvas's own dock is never listed.
 
 `PanelCommandsMixin.host_docks()` decides what appears. It takes the
 manager's `dock_widgets_map()` and drops two kinds:

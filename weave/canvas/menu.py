@@ -432,10 +432,7 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
 
         menu.addSeparator()
 
-        # --- Panels submenu ---
-        self._build_panels_submenu(menu)
-
-        # --- Layouts submenu ---
+        # --- Layouts submenu: dock panels and their arrangement ---
         self._build_layouts_submenu(menu)
 
         menu.addSeparator()

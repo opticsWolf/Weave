@@ -254,12 +254,22 @@ class SubmenuBuildersMixin:
 
     def _build_layouts_submenu(self, parent_menu: QMenu) -> None:
         """
-        Append a "Layouts" submenu to *parent_menu* (commands/layouts.py).
+        Append a "Layouts" submenu to *parent_menu*: everything about the
+        dock panels and their arrangement (commands/panels.py,
+        commands/layouts.py).
 
         Contains:
-        - Add Layout…       (disabled once the file holds the most)
-        - Replace Current   (disabled without an active layout)
-        - Manage Layouts…   (disabled without layouts)
+        - Dock Panels ▸        one checkable entry per panel (see
+                               :meth:`_build_dock_panels_submenu`)
+        - separator
+        - Add Inspector
+        - Show All Inspectors / Hide All Inspectors
+        - separator
+        - Show All Panels / Hide All Panels / Close All Panels
+        - separator
+        - Add Layout…          (disabled once the file holds the most)
+        - Replace "<active>"   (disabled without an active layout)
+        - Manage Layouts…      (disabled without layouts)
         - separator
         - one checkable entry per layout, the active one checked, with
           its Ctrl+1…9 shortcut shown
@@ -269,6 +279,55 @@ class SubmenuBuildersMixin:
         layouts_menu = parent_menu.addMenu("Layouts")
         if ic := _icon("layout"): layouts_menu.setIcon(ic)
 
+        self._build_dock_panels_submenu(layouts_menu)
+        layouts_menu.addSeparator()
+
+        # ── Inspectors ───────────────────────────────────────────────
+        add_insp = QAction("Add Inspector", layouts_menu)
+        add_insp.triggered.connect(self.cmd_add_dynamic_panel)
+        if ic := _icon("eye-plus"): add_insp.setIcon(ic)
+        layouts_menu.addAction(add_insp)
+
+        has_inspectors = bool(self._dynamic_docks)
+
+        show_insp = QAction("Show All Inspectors", layouts_menu)
+        show_insp.setEnabled(has_inspectors)
+        show_insp.triggered.connect(self.cmd_show_all_dynamic_panels)
+        if ic := _icon("eye-check"): show_insp.setIcon(ic)
+        layouts_menu.addAction(show_insp)
+
+        hide_insp = QAction("Hide All Inspectors", layouts_menu)
+        hide_insp.setEnabled(has_inspectors)
+        hide_insp.triggered.connect(self.cmd_hide_all_dynamic_panels)
+        if ic := _icon("eye-off"): hide_insp.setIcon(ic)
+        layouts_menu.addAction(hide_insp)
+
+        layouts_menu.addSeparator()
+
+        # ── Bulk show / hide / close ─────────────────────────────────
+        has_any = has_inspectors or bool(self._static_docks)
+
+        show_all = QAction("Show All Panels", layouts_menu)
+        show_all.setEnabled(has_any)
+        show_all.triggered.connect(self.cmd_show_all_panels)
+        if ic := _icon("layout"): show_all.setIcon(ic)
+        layouts_menu.addAction(show_all)
+
+        hide_all = QAction("Hide All Panels", layouts_menu)
+        hide_all.setEnabled(has_any)
+        hide_all.triggered.connect(self.cmd_hide_all_panels)
+        if ic := _icon("layout-off"): hide_all.setIcon(ic)
+        layouts_menu.addAction(hide_all)
+
+        close_all = QAction("Close All Panels", layouts_menu)
+        close_all.setEnabled(has_any)
+        close_all.triggered.connect(self.cmd_close_all_panels)
+        if ic := _icon("square-x"): close_all.setIcon(ic)
+        layouts_menu.addAction(close_all)
+
+        layouts_menu.addSeparator()
+
+        # ── Session layouts ──────────────────────────────────────────
         names = self.layout_names
         active = self.active_layout
 
@@ -305,100 +364,38 @@ class SubmenuBuildersMixin:
             action.triggered.connect(partial(self.cmd_apply_layout, name))
             layouts_menu.addAction(action)
 
-    # ==========================================================================
-    # PANELS SUBMENU
-    # ==========================================================================
-
-    def _build_panels_submenu(self, parent_menu: QMenu) -> None:
+    def _build_dock_panels_submenu(self, parent_menu: QMenu) -> None:
         """
-        Append a "Panels" submenu to *parent_menu*.
+        Append a "Dock Panels" submenu: one checkable entry per dock
+        panel, checked while it shows.  Unchecking hides the panel
+        without closing it (a mirror keeps its node); checking shows it
+        again.
 
-        Contains:
-        - Add Inspector        (always — creates a new dynamic dock)
-        - Show All Inspectors  (if any exist)
-        - Hide All Inspectors  (if any exist)
-        - separator
-        - Show All Panels
-        - Hide All Panels
-        - separator
-        - Close All Panels
-        - separator
-        - "Show <dock>", checkable, one per host dock — see below
+        Inspectors and node mirrors come first, then -- under their own
+        separator -- the host's docks (the log pane, anything an embedder
+        adds).  Those are the way back to a host dock that was closed:
+        nothing else in the UI re-opens one.  The canvas's own dock is
+        never listed (closing it would take this menu with it).
         """
-        panels_menu = parent_menu.addMenu("Panels")
-        if ic := _icon("layout-2"): panels_menu.setIcon(ic)
+        docks_menu = parent_menu.addMenu("Dock Panels")
+        if ic := _icon("layout-2"): docks_menu.setIcon(ic)
 
-        # ── Inspectors ───────────────────────────────────────────────
-        add_insp = QAction("Add Inspector", panels_menu)
-        add_insp.triggered.connect(self.cmd_add_dynamic_panel)
-        if ic := _icon("eye-plus"): add_insp.setIcon(ic)
-        panels_menu.addAction(add_insp)
-
-        has_inspectors = bool(self._dynamic_docks)
-
-        show_insp = QAction("Show All Inspectors", panels_menu)
-        show_insp.setEnabled(has_inspectors)
-        show_insp.triggered.connect(self.cmd_show_all_dynamic_panels)
-        if ic := _icon("eye-check"): show_insp.setIcon(ic)
-        panels_menu.addAction(show_insp)
-
-        hide_insp = QAction("Hide All Inspectors", panels_menu)
-        hide_insp.setEnabled(has_inspectors)
-        hide_insp.triggered.connect(self.cmd_hide_all_dynamic_panels)
-        if ic := _icon("eye-off"): hide_insp.setIcon(ic)
-        panels_menu.addAction(hide_insp)
-
-        panels_menu.addSeparator()
-
-        # ── Bulk show / hide / close ─────────────────────────────────
-        has_any = has_inspectors or bool(self._static_docks)
-
-        show_all = QAction("Show All Panels", panels_menu)
-        show_all.setEnabled(has_any)
-        show_all.triggered.connect(self.cmd_show_all_panels)
-        if ic := _icon("layout"): show_all.setIcon(ic)
-        panels_menu.addAction(show_all)
-
-        hide_all = QAction("Hide All Panels", panels_menu)
-        hide_all.setEnabled(has_any)
-        hide_all.triggered.connect(self.cmd_hide_all_panels)
-        if ic := _icon("layout-off"): hide_all.setIcon(ic)
-        panels_menu.addAction(hide_all)
-
-        panels_menu.addSeparator()
-
-        close_all = QAction("Close All Panels", panels_menu)
-        close_all.setEnabled(has_any)
-        close_all.triggered.connect(self.cmd_close_all_panels)
-        if ic := _icon("square-x"): close_all.setIcon(ic)
-        panels_menu.addAction(close_all)
-
-        # ── Host docks ────────────────────────────────────────
-        # A closed dock is a dock the user cannot get back: the layout
-        # persists "closed": true, the restore honours it, and nothing
-        # else in the UI offers to re-open it. These toggles are that
-        # offer. The canvas's own dock is excluded by host_docks() —
-        # closing it would take this menu with it.
-        #
-        # Last in the submenu, under their own separator: everything
-        # above acts on inspectors, which Weave creates and destroys on
-        # demand, while these act on the host's fixed furniture, which
-        # only ever appears and disappears. "Show X" rather than a bare
-        # "X" so the entry reads as an instruction while unchecked —
-        # which is the state someone is in when they go looking for it.
-        host_docks = self.host_docks()
-        if host_docks:
-            panels_menu.addSeparator()
-        for dock in host_docks:
-            act = QAction(f"Show {dock.windowTitle()}", panels_menu)
-            act.setCheckable(True)
-            act.setChecked(not dock.is_closed())
-            act.toggled.connect(
-                lambda checked, d=dock: self.cmd_toggle_host_panel(d, checked)
-            )
-            # No icon: a checkable QAction renders its check mark in the
-            # icon column, and an icon there replaces it.
-            panels_menu.addAction(act)
+        groups = [self.node_dock_panels(), self.host_docks()]
+        groups = [group for group in groups if group]
+        docks_menu.setEnabled(bool(groups))
+        for i, group in enumerate(groups):
+            if i:
+                docks_menu.addSeparator()
+            for dock in group:
+                act = QAction(dock.windowTitle(), docks_menu)
+                act.setCheckable(True)
+                act.setChecked(not dock.is_closed())
+                act.toggled.connect(
+                    lambda checked, d=dock: self.cmd_set_dock_panel_visible(d, checked)
+                )
+                # No icon: a checkable QAction renders its check mark in
+                # the icon column, and an icon there replaces it.
+                docks_menu.addAction(act)
 
     # ==========================================================================
     # HEADER COLOR HANDLER

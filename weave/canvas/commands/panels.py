@@ -445,6 +445,31 @@ class PanelCommandsMixin(CommandsBase):
             if not isinstance(dock, DockAdapter) and dock is not canvas_dock
         ]
 
+    def node_dock_panels(self) -> List[Any]:
+        """Weave's own dock panels: the inspectors, then the node mirrors,
+        each in the order they were opened."""
+        docks = list(self._dynamic_docks) + list(self._static_docks.values())
+        return [dock for dock in docks if _cpp_is_valid(dock)]
+
+    def cmd_set_dock_panel_visible(self, dock: Any, visible: bool) -> None:
+        """Show or hide one dock panel (Layouts → Dock Panels).
+
+        Hiding is not closing: an inspector or mirror keeps its node and
+        stays registered (:meth:`NodeDockAdapter.hide_dock`), so showing
+        it again brings it back as it was.  A host dock goes through
+        :meth:`cmd_toggle_host_panel`, which knows the way back for one
+        a saved layout left closed.
+        """
+        if not _cpp_is_valid(dock):
+            return
+        if isinstance(dock, self._get_dock_adapter_class()):
+            if visible:
+                dock.show_dock()
+            else:
+                dock.hide_dock()
+            return
+        self.cmd_toggle_host_panel(dock, visible)
+
     def cmd_toggle_host_panel(self, dock: Any, visible: bool) -> None:
         """Show or hide a host dock.
 

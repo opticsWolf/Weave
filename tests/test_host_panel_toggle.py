@@ -6,7 +6,8 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: LGPL-3.0-only
 
-Panels -> host-dock toggles: the way back from a closed dock.
+Layouts -> Dock Panels, the host-dock toggles: the way back from a closed
+dock.
 
 A dock the user closes is written into the persisted layout as
 ``"closed": true`` and restored that way on the next run, with no dock
@@ -183,43 +184,62 @@ def test_a_normal_close_keeps_the_dock_in_its_area(qapp):
     assert not log_dock.is_closed()
 
 
-def _panel_actions(commands) -> list:
-    """The Panels submenu's actions.
+def _dock_panel_actions(commands) -> list:
+    """The Layouts → Dock Panels submenu's actions.
 
     The parent QMenu is kept alive for the call: letting it fall out of
     scope deletes the submenu with it, and every question asked of the
     actions afterwards raises.
     """
     menu = QMenu()
-    commands._build_panels_submenu(menu)
-    actions = list(menu.actions()[0].menu().actions())
+    commands._build_layouts_submenu(menu)
+    layouts = menu.actions()[0].menu()
+    docks = layouts.actions()[0].menu()
+    assert docks.title() == "Dock Panels"
+    actions = list(docks.actions())
     menu.deleteLater()
     return actions
 
 
-def test_show_log_is_the_last_entry_under_a_separator(qapp):
-    """The toggles close the Panels submenu, off on their own."""
+def test_the_log_is_listed_under_dock_panels(qapp):
+    """Host docks are listed by their bare title, checkable; the canvas
+    is not listed."""
     _win, _mgr, commands, _log = _build_host()
 
-    actions = _panel_actions(commands)
-    last = actions[-1]
+    actions = _dock_panel_actions(commands)
 
-    assert last.text() == "Show Log"
-    assert last.isCheckable()
-    assert actions[-2].isSeparator(), (
-        "the host toggles are their own group -- everything above them "
-        "acts on inspectors"
-    )
+    assert [a.text() for a in actions] == ["Log"]
+    assert actions[0].isCheckable()
 
 
-def test_the_show_log_check_state_tracks_the_dock(qapp):
+def test_host_docks_follow_weaves_panels_under_a_separator(qapp):
+    _win, _mgr, commands, _log = _build_host()
+    commands.cmd_add_dynamic_panel()
+
+    actions = _dock_panel_actions(commands)
+
+    assert [a.text() for a in actions if not a.isSeparator()] == ["Inspector", "Log"]
+    assert actions[1].isSeparator()
+    commands.cmd_close_all_panels()
+
+
+def test_the_log_check_state_tracks_the_dock(qapp):
     """An entry that reports the wrong state is worse than no entry."""
     _win, _mgr, commands, log_dock = _build_host()
 
-    assert _panel_actions(commands)[-1].isChecked()
+    assert _dock_panel_actions(commands)[-1].isChecked()
 
     commands.cmd_toggle_host_panel(log_dock, False)
-    assert not _panel_actions(commands)[-1].isChecked()
+    assert not _dock_panel_actions(commands)[-1].isChecked()
+
+
+def test_unchecking_the_log_hides_it_and_checking_shows_it(qapp):
+    _win, _mgr, commands, log_dock = _build_host()
+
+    _dock_panel_actions(commands)[-1].setChecked(False)
+    assert log_dock.is_closed()
+    _dock_panel_actions(commands)[-1].setChecked(True)
+    assert not log_dock.is_closed()
 
 
 def test_plugins_sits_above_browse_nodes(qapp):

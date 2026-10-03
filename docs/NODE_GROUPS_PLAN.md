@@ -1246,7 +1246,14 @@ All six fail without the change.
     window. The panel set is stored with the layout because Lace
     re-attaches docks by objectName and closes the ones its layout
     doesn't mention. No viewport.
-  - **Right-click menu:** a *Layouts* submenu after *Panels*:
+  - **Right-click menu:** a *Layouts* submenu, which also took over
+    the old *Panels* submenu (2026-10-03):
+    - *Dock Panels ▸*: one checkable entry per dock panel, checked while
+      it shows; unchecking hides it without closing it. Inspectors and
+      mirrors first, then the host docks (the Log) under a separator. The
+      canvas dock is not listed;
+    - the former *Panels* verbs: *Add Inspector*, *Show/Hide All
+      Inspectors*, *Show/Hide All Panels*, *Close All Panels*;
     - *Add Layout…*: asks for a name (unique, not empty) and saves the
       current panels; disabled once the file holds 9;
     - *Replace "<active>"*: saves the current panels over the active
