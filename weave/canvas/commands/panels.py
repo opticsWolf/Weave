@@ -42,6 +42,45 @@ class PanelCommandsMixin(CommandsBase):
         self._dynamic_docks: List[Any] = []
         # Static docks keyed by node UUID string — one per node.
         self._static_docks: Dict[str, Any] = {}
+        # A node that joins a group loses its panels (see
+        # _release_member_panels); plain scenes have no node_added.
+        node_added = getattr(self._canvas, "node_added", None)
+        if node_added is not None:
+            node_added.connect(self._on_node_added_for_panels)
+
+    # ── Grouped nodes ────────────────────────────────────────────────────
+    #
+    # A node that joins a group stays in the scene, hidden, so no
+    # node_removed reaches its panels: they are let go here, as for a
+    # deleted node.  A mirror closes; an inspector unpins and follows the
+    # selection (the group).  Ungrouping does not bring them back.
+
+    def _on_node_added_for_panels(self, item: Any) -> None:
+        if not _is_group(item):
+            return
+        # group_nodes adds the group before it takes its members: look
+        # one event-loop turn later.  Bound to the canvas, so dropped if
+        # the canvas goes first.
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._canvas, lambda: self._release_member_panels(item))
+
+    def _release_member_panels(self, group: Any) -> None:
+        """Let go of every dock panel bound to a member of *group*."""
+        if not _cpp_is_valid(group):
+            return
+        members = {id(m) for m in getattr(group, "members", {}).values()}
+        if not members:
+            return
+        docks = list(self._static_docks.values()) + list(self._dynamic_docks)
+        for dock in docks:
+            panel = getattr(dock, "panel", None) if _cpp_is_valid(dock) else None
+            if panel is not None and _cpp_is_valid(panel) and id(panel.node) in members:
+                panel._on_linked_node_destroyed()
+
+    @staticmethod
+    def _is_member(node: Any) -> bool:
+        """Whether *node* is a member of a group (hidden in its body)."""
+        return getattr(node, "_group", None) is not None
 
     def _get_main_window(self) -> Optional[QMainWindow]:
         """Return the QMainWindow that owns the first view, or None.
@@ -241,6 +280,9 @@ class PanelCommandsMixin(CommandsBase):
         The dock title is numbered if another dock with the same base
         title already exists (e.g. "Float", "Float (2)").
         """
+        if self._is_member(node):
+            log.debug("Not mirroring a group member: mirror its group.")
+            return
         DockAdapter = self._get_dock_adapter_class()
         main_win = self._get_main_window()
         if main_win is None:
@@ -675,11 +717,13 @@ class PanelCommandsMixin(CommandsBase):
     def _saved_panel_node(self, group_uuid: Optional[str], node_uuid: Optional[str],
                           uuid_map: Dict[str, Any]) -> Optional[Any]:
         """The node a saved panel showed: a group by its UUID on the
-        canvas, any other node through *uuid_map*."""
+        canvas, any other node through *uuid_map*.  A group member has no
+        panel of its own (None)."""
         if group_uuid:
             from weave.group.ops import find_group
             return find_group(self._canvas, group_uuid)
-        return uuid_map.get(node_uuid) if node_uuid else None
+        node = uuid_map.get(node_uuid) if node_uuid else None
+        return None if node is None or self._is_member(node) else node
 
     @staticmethod
     def _node_uuid_str(node: QGraphicsItem) -> Optional[str]:

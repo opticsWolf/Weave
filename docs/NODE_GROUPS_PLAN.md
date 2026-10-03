@@ -3,8 +3,7 @@
 **Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–8
 done. Follow-ups in §9: panel state and dock pane sizes done; the header
 contrast guard and the button galleries deferred; the frozen group mirror
-still open, with a plan and a likely cause (§7, after phase 8), as is
-closing a member's mirror when its node is grouped.
+fixed, and a grouped node's panels are let go (§7, after phase 8).
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -834,7 +833,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   had no parent, so a recalculation scheduled by a view resize (closing
   panels resizes the canvas) could fire on a deleted canvas.
 - Tests: `tests/test_dock_close_hide.py`.
-- **"Frozen" group mirror: not reproduced.** Tried on the real platform
+- **"Frozen" group mirror: not reproduced** (at first; see below). Tried on the real platform
   with window-routed input: basic and library nodes, the context menu's
   *Mirror to Panel*, edits, undo, re-mirror, and hide then re-mirror,
   before and after the fix. A sweep groups each of the 80 registered node
@@ -843,7 +842,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   have been the broken dock state above, or a Veil node. Open until there
   are steps to reproduce.
 
-### The frozen dock: plan (2026-10-03)
+### The frozen dock (2026-10-03): fixed
 
 **What the user sees.**
 
@@ -861,7 +860,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
 - Once a group has been mirrored, mirrors of plain nodes freeze too. The
   state is app-wide and stays.
 
-**Likely root cause.**
+**Root cause.**
 
 The small window is a widget that has no parent yet being shown.
 
@@ -903,120 +902,80 @@ The small window is a widget that has no parent yet being shown.
    - The sweep checked the mirrored widgets, which still work, and not
      the dock title bar.
 
-**Other causes to rule out, if the above doesn't hold.**
+**Confirmed on Windows** (scratch script, real `windows` platform; Lace's
+frame theme on, then off):
 
-- A mouse grab left behind (`grabMouse`) by Lace's floating or drag code
-  when the transient window activates. Check
-  `QWidget.mouseGrabber()` after a mirror.
-- Lace's `focusChanged` handler (`DockManager._on_app_focus_changed`)
-  being confused by focus moving to the transient window.
-- An application event filter that eats mouse events. `NodePanel`
-  installs one (undo/redo) per panel. It only acts on `KeyPress`, but the
-  member panels of a group add one each, and released panels may never be
-  removed. That's a leak, but not likely a freeze.
+| Step                     | Shown as windows    | Native widgets (theme on) | Theme off |
+|--------------------------|---------------------|---------------------------|-----------|
+| plain mirror             | none                | 0                         | 0         |
+| group mirror             | 3 × `MemberCaption` | 44                        | 0         |
+| plain mirror after group | (node body only)    | 49                        | 0         |
 
-**What to look into, in order.**
+- The 44 native widgets include `DockContainerWidget`, `DockAreaWidget`,
+  `DockAreaTitleBar`, `DockSplitter` and `SideBarContainer`.
+- No mouse grab was left behind, so the other suspects (a grab, the focus
+  handler, the undo/redo filters) are ruled out.
+- With the fix, all three steps show no window and leave 0 native
+  widgets.
 
-1. **Confirm on Windows**, using a scratch script on the real platform:
-   - Before and after mirroring one group, record:
-     - `QApplication.topLevelWidgets()`;
-     - every widget with `testAttribute(Qt.WA_NativeWindow)` or
-       `internalWinId() != 0`, under the main window;
-     - `QWidget.mouseGrabber()`.
-   - Then repeat with `NativeFrameTheme` uninstalled
-     (`uninstall_native_frame_theme()`). If there are no native children
-     and no freeze, the cause is confirmed.
-2. **Find every parentless show** on the mirror path: `GroupPanel`,
-   `GroupViewMixin._build_group_view`, `MirrorManagerMixin` (cloned
-   labels and separators), `NodePanel._recreate_body_layout`, and
-   `PanelHeader`.
-   - Log `Show` events on top-level widgets during a mirror, for example
-     with an application event filter in the scratch script.
-3. **Fix in Weave:**
-   - Build the caption, the member `NodePanel` and the pane with their
-     parent: `MemberCaption(title, pane)` and `NodePanel(pane)`. Or set
-     visibility only once they're in a layout, using
-     `setHidden(not captions)` after `column.addWidget`.
-   - Make the `GroupPanel` the parent of each pane before
-     `build_splitters`.
-4. **Harden in Lace** (a separate Lace change; Weave stays the consumer).
-   `NativeFrameTheme.eventFilter` should leave a widget alone if it is a
-   window only because it has no parent yet:
-   - skip `Qt.WindowType.Widget` windows, i.e. a plain widget with no
-     window flags; `wants_native_frame` already rejects most types, but a
-     parentless `QWidget` has `windowType() == Qt.Window`;
-   - or wait one event-loop turn and check `isWindow()` again before
-     calling `winId()`.
-   - This protects every app from a stray parentless `show()`.
-5. **Recovery:** a session that has already gone native only recovers by
-   restarting. Say so in the release note; don't try to "un-native"
-   widgets.
+**Done:**
 
-**Tests.**
+- **The fix.** `GroupPanel` creates each pane with the panel as its
+  parent, then the caption and the member's `NodePanel` inside the pane.
+  The caption's visibility is set only once it is in its layout. The
+  member panels of `GroupPanel` were the only widgets on the mirror path
+  that were shown without a parent.
+- **Node bodies opt out.** A node's body widget (the proxy root in
+  `weave/node/components.py`) is a window only to Qt, so it is themed
+  like one: Lace called DWM on every node body. It now sets
+  `laceNativeFrame = False`. Qt still gives it a window handle of its
+  own, but Lace leaves it alone.
+- **Recovery:** a session that already froze stays frozen until the app
+  restarts.
 
-- *Offscreen, in `tests/test_group_panel.py`:*
-  - No top-level window is shown while a group is mirrored. An
-    application event filter records `Show` on any `isWindow()` widget
-    other than the main window, then `_mirror(commands, group)`; assert
-    none were recorded. Do the same for `_inspector` with a group
-    selected, deselected and selected again.
-  - No native children after a group mirror: monkeypatch
-    `lace.native_frame._has_dwm` to `True` and `_dwm_set` and
-    `_frame_changed` to no-ops, so `winId()` really runs. Mirror a group.
-    Assert no widget under the dock manager has `WA_NativeWindow`.
-  - A plain-node mirror after a group mirror: same patch. Assert the new
-    dock and its area aren't native.
-  - Every `MemberCaption`, member `NodePanel` and pane in a `GroupPanel`
-    has a parent chain up to the panel from construction on. This is a
-    unit test on `GroupPanel(group)` with a parent widget.
-- *Lace:* `NativeFrameTheme` doesn't call `winId()` on a parentless plain
-  `QWidget` that is shown and then reparented.
-- *Manual, Windows:* mirror a group into a mirror and into an inspector.
-  Check:
-  - no small window flashes;
-  - the dock's title bar drags, its buttons click, and its tab can be
-    undocked;
-  - then a plain-node mirror behaves the same.
-  - Repeat with Veil nodes in the group.
+**Open (Lace).** `NativeFrameTheme` should not call `winId()` on a widget
+that is a window only because it has no parent yet: one shown and then
+reparented in the same event-loop turn, or one embedded in a
+`QGraphicsProxyWidget`. Any app that shows a parentless widget can freeze
+its docks this way. That change belongs in the Lace repo, then a
+`lace-dock` floor bump here.
 
-### A member's mirror when its node is grouped
+**Tests** (`tests/test_group_member_panels.py`):
 
-**Missing feature.** When a node that has a mirror is grouped, its
-mirror stays open.
+- Mirroring a group shows no window. An inspector on a group (selected,
+  deselected, selected again) shows none either.
+- With Lace's frame theme running as on Windows (`_has_dwm` patched to
+  True, the DWM calls no-ops, so `winId()` really runs), a group mirror
+  leaves no native widget. A plain mirror after it doesn't either.
+- These four fail without the fix.
 
-- `group_nodes` (`weave/group/ops.py`) hides the member and moves its
-  widgets into the group's body, but the member never leaves the scene.
-- So `node_removed` never fires, and the panel's lifetime watch
-  (`NodePanel._on_scene_node_removed`) doesn't see the change.
-- The mirror stays bound to a node that is now part of a group, and its
-  widgets mirror a body that is no longer the node's.
+### A member's mirror when its node is grouped: done
 
-**Plan.**
+When a node joins a group it stays in the scene, hidden. No
+`node_removed` reaches its panels, so its mirror used to stay open.
 
-- When nodes are grouped (`cmd_group_selected`, the redo of a group, and
-  a group restored from a file or undo), close the mirror dock of each
-  member through `_close_and_discard`, as for a deleted node.
-- An inspector shown on a member follows selection, which is now the
-  group, and so rebinds. Unpin a pinned inspector and let it follow
-  selection. Hidden mirrors of members close too.
-- Put the hook in the command layer, not in `group_nodes`: ops stays
-  free of Qt panels. For example, a `_close_member_panels(group)` in
-  `weave/canvas/commands/panels.py` called after each `group_nodes`
-  call site.
-- Undoing the group (an ungroup) doesn't bring the mirror back, as with
-  a deleted node whose deletion is undone.
-- The saved "panels" section can't hold a member's mirror after this.
-  On load, drop any static entry whose node is a group member.
+- The panel commands listen to the canvas's `node_added`. One event-loop
+  turn after a group arrives (`group_nodes` adds the group before it takes
+  its members), every dock panel bound to a member is let go through the
+  panel's own `_on_linked_node_destroyed`, as for a deleted node.
+  - A mirror closes and leaves `_static_docks`, hidden or not.
+  - An inspector unpins and follows the selection, which is now the
+    group.
+- This covers grouping, redo, an edit rebuild, undo of an ungroup, and a
+  group loaded from a file.
+- `cmd_mirror_node` doesn't mirror a group member. A file's panel entry
+  for a member is skipped on load (`_saved_panel_node`).
+- Undoing the group doesn't bring the mirror back.
 
-**Tests** (`tests/test_dock_close_hide.py` or `tests/test_group_panel.py`):
+**Tests** (`tests/test_group_member_panels.py`):
 
-- Mirror a node, group it with another: its dock is gone from
-  `_static_docks` and closed.
-- A hidden mirror of a member is discarded too.
-- A pinned inspector on a member is unpinned and follows the group.
-- Undo the group: no mirror comes back, and nothing raises.
-- A file with a member's static entry (hand-edited) loads without
-  reopening it.
+- a mirror closes, and a hidden one goes too;
+- a pinned inspector unpins and follows the group;
+- undo brings no mirror back;
+- a member is not mirrored;
+- a file's entry for a member is not reopened.
+
+All six fail without the change.
 
 ---
 

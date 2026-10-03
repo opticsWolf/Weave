@@ -61,21 +61,25 @@ class GroupPanel(QWidget):
             member = group.members.get(uid)
             if member is None:
                 continue
-            caption = MemberCaption(_title(member))
-            caption.setVisible(spec.captions)
-            caption.set_title_font(font)
-            caption.show_icon_of(type(member), base)
-            caption.set_tint(self._tint_of(member.state))
-            panel = NodePanel()
-            panel.set_header_visible(False)
-            panel.bind_node(member, static=False)
-
-            pane = QWidget()
+            # Every widget has its parent from the start: a parentless
+            # widget that is shown is a top-level window for a moment,
+            # and Lace's native-frame theme gives it a native handle that
+            # makes the whole dock native, which stops the dock's title
+            # bar taking clicks (NODE_GROUPS_PLAN §7, the frozen dock).
+            pane = QWidget(self)
             column = QVBoxLayout(pane)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(2)
+            caption = MemberCaption(_title(member), pane)
+            caption.set_title_font(font)
+            caption.show_icon_of(type(member), base)
+            caption.set_tint(self._tint_of(member.state))
+            panel = NodePanel(pane)
+            panel.set_header_visible(False)
+            panel.bind_node(member, static=False)
             column.addWidget(caption)
             column.addWidget(panel, 1)
+            caption.setVisible(spec.captions)
             self.panes[uid] = pane
             self.captions[uid] = caption
             self.panels[uid] = panel

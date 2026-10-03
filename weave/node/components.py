@@ -707,6 +707,9 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
         # False, so the QPainter-drawn node body shows through.
         self._widget.setLayout(QVBoxLayout())
         self._widget.layout().setContentsMargins(0, 0, 0, 0)
+        # Embedded in the scene, it is a window only to Qt: it has no OS
+        # frame for Lace's native-frame theme to colour.
+        self._widget.setProperty("laceNativeFrame", False)
         self._proxy.setWidget(self._widget)
 
         # Focus routing for interactive widgets
