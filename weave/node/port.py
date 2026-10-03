@@ -35,12 +35,42 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
     renders them visually.
     """
 
-    # No __slots__: shiboken (PySide6 6.11) corrupts memory when a slotted
-    # QGraphicsItem subclass is subclassed again, and GroupPort
-    # (weave.group.ports) subclasses this.
+    __slots__ = (
+        '_uuid',                 # Memory slot for UUIDMixin
+        'node',
+        'name',
+        'is_output',
+        'color',
+        'datatype',
+        'port_type',
+        'radius',
+        'connected_traces',
+        '_is_highlighted',
+        '_brush_default',
+        '_brush_highlight',
+        '_cached_path',
+        '_inner_path',
+        '_boundingRect',
+        # Connection State Visuals
+        '_temp_brush',
+        '_temp_opacity',
+        '_is_connection_active',
+        '_temp_inner_brush',
+        # Port Area Extensions
+        'port_description',
+        '_label',
+        'cfg',
+        '_style_manager',
+        '_state_overlay_color',  # New attribute for state overlay color
+        'is_summary_port',       # True for dummy ports on minimized nodes
+        '_auto_disable',         # When True, disables matching widget on connection
+        '_alias',                # The group port standing in for this one, if grouped
+        '_stands_for',           # On a group's port: the member port it stands in for
+    )
 
     def __init__(self, parent: 'Node', name: str, datatype: str, is_output: bool,
-                 port_description: str = "", existing_uuid: Optional[str] = None):
+                 port_description: str = "", existing_uuid: Optional[str] = None,
+                 stands_for: Optional['NodePort'] = None):
         # Must call super().__init__ before any Python attribute assignments
         # to ensure the PySide6 C++ wrapper is fully instantiated first.
         super().__init__(parent)
@@ -58,6 +88,9 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         # Set while the node is a hidden member of a group: the group's
         # alias port that traces end at instead (weave.group.ports).
         self._alias: Optional['NodePort'] = None
+        # Set on a group's port: the hidden member port it stands in for.
+        # It owns no traces; wiring to it wires that port.
+        self._stands_for: Optional['NodePort'] = stands_for
         self._is_highlighted = False
         self._auto_disable: bool = False
 
@@ -211,7 +244,9 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
         type_display = getattr(self.port_type, 'name', self.datatype)
 
-        if self.port_description:
+        if self._stands_for is not None:
+            label_text = self.name          # a group label: ``Member · port``
+        elif self.port_description:
             label_text = f"{self.name} - {self.port_description}"
         else:
             label_text = f"{self.name} ({type_display})"
@@ -584,8 +619,10 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
     def _stands_for_connections(self) -> bool:
         """Whether the port paints as connected without traces of its own:
-        a summary port whose real ports have traces.  A group's alias port
-        (``weave.group.ports``) answers for its member port."""
+        a summary port whose real ports have traces, or a group's port whose
+        member port has (``weave.group.ports``)."""
+        if self._stands_for is not None:
+            return bool(self._stands_for.connected_traces)
         return self.is_summary_port and self._has_real_connections()
 
     def _has_real_connections(self) -> bool:

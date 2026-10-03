@@ -221,7 +221,7 @@ New package `weave/group/`:
 | `model.py` | `GroupSpec`, `SplitNode`, `GroupPortEntry`; to/from dict; validation |
 | `layout.py` | `infer_layout(rects) -> SplitNode` (§4.2); `build_splitters(tree, panes)` |
 | `splitter.py` | `WeaveGroupSplitter(WeaveSplitter)` |
-| `ports.py` | `GroupPort(NodePort)`, alias port resolution |
+| `ports.py` | `make_group_port` / `is_group_port`: plain `NodePort`s that stand in for member ports |
 | `node.py` | `GroupNode(Node)` |
 | `body.py` | `GroupBody(QWidget)`: splitter tree of `MemberPane`s |
 | `ops.py` | `group_nodes()`, `ungroup()`, `apply_spec()`: the live operations |
@@ -291,11 +291,12 @@ Points to handle when moving the widgets:
   should pin that member widgets still get their policies inside a group.
 
 ### 4.4 Alias ports
-- A `GroupPort` is a `NodePort` on the group with `target` set to the member
-  port. It owns **no traces**: `connected_traces` stays empty and the real trace
-  stays on the member port. Like a summary port, it paints "connected" from
-  `target`'s traces.
-- A member port gets `_alias: GroupPort | None`. `get_visual_target()` becomes:
+- A group port is a plain `NodePort` on the group with `_stands_for` set to the
+  member port. It owns **no traces**: `connected_traces` stays empty and the
+  real trace stays on the member port. Like a summary port, it paints
+  "connected" from the member port's traces.
+- A member port gets `_alias: NodePort | None`, the group port. Its
+  `get_visual_target()` becomes:
   1. if `_alias` is set, return `_alias.get_visual_target()` (this chains to the
      group's summary port when the group is minimized);
   2. otherwise the existing minimized logic.
@@ -303,7 +304,8 @@ Points to handle when moving the widgets:
   Traces already call `get_visual_target()` on both ends, so outside traces bend
   to the group with no change to `NodeTrace`.
 - **Wiring through an alias:** `ConnectionFactory.create()` and the drag state
-  (`connection_drag.py:66`) resolve `GroupPort → target` before anything else.
+  (`connection_drag.py:66`) resolve a group port to its member port before
+  anything else.
   A trace is therefore only ever created between real member ports, which keeps
   serialization, undo and the engine unchanged.
 - **Moving the group** updates the traces of all aliased member ports (one
@@ -475,7 +477,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     members come back as new instances and the group rebuilds over them.
 
 **Phase 3 — alias ports.** *Done.*
-- `GroupPort`, `_alias`, the `get_visual_target` chain, resolving aliases in
+- Group ports, `_alias`, the `get_visual_target` chain, resolving aliases in
   `ConnectionFactory` and the drag state; trace updates on group move.
 - Tests:
   - outside traces end at the group port;
@@ -483,17 +485,20 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - minimized group chains to its summary ports;
   - the hidden/visible rules.
 - As built:
-  - `weave/group/ports.py`: `GroupPort(NodePort)` holds its `member_port`
-    and spec `entry`. It owns no traces, is labelled with the group label
-    alone, and lights as connected when its member port is.
+  - `weave/group/ports.py`: `make_group_port` builds a plain `NodePort` whose
+    `_stands_for` is the member port. It owns no traces, is labelled with the
+    group label alone, and lights as connected when its member port is.
+    It is not a subclass: shiboken (PySide6 6.11) corrupts memory when a
+    slotted `QGraphicsItem` subclass such as `NodePort` is subclassed again.
+    `GroupNode.entry_of(port)` gives a port's spec entry.
   - `NodePort`:
     - `_alias` is checked first in `get_visual_target()`, so a member
       port forwards to its alias and, when the group is minimized, on to
       the group's summary port;
     - `add_trace` / `remove_trace` repaint the alias;
-    - `NodePort` lost its `__slots__`, because shiboken (PySide6 6.11)
-      corrupts memory when a slotted `QGraphicsItem` subclass is
-      subclassed again.
+    - `_stands_for` (a constructor argument) marks a group port: its
+      label and connected look come from it, and `resolve_alias`
+      follows it.
   - `GroupNode.attach_members` builds one alias per spec entry, in spec
     order, and hides the ones whose entry is not visible. A minimize/expand
     keeps those hidden. `detach_members` clears the aliases.

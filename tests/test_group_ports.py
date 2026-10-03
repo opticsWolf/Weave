@@ -17,7 +17,8 @@ from PySide6.QtCore import QAbstractAnimation, QDeadlineTimer, QPointF  # noqa: 
 from test_group_ops import _Double, _quiet, _Sink, _Source  # noqa: E402
 
 from weave.group.ops import group_nodes, ungroup  # noqa: E402
-from weave.group.ports import GroupPort  # noqa: E402
+from weave.group.ports import is_group_port  # noqa: E402
+from weave.node.port import NodePort  # noqa: E402
 from weave.node.port_utils import ConnectionFactory, PortUtils  # noqa: E402
 
 
@@ -68,9 +69,10 @@ def test_group_ports_alias_the_exposed_member_ports(rig):
 
     # src.out and dbl.in are wired to each other: internal.
     assert group.inputs == []
-    assert [p.member_port for p in group.outputs] == [dbl.outputs[0]]
+    assert [p._stands_for for p in group.outputs] == [dbl.outputs[0]]
     alias = group.outputs[0]
-    assert isinstance(alias, GroupPort)
+    assert is_group_port(alias) and type(alias) is NodePort
+    assert group.entry_of(alias).port == "out"
     assert alias.name == "Double · out"
     assert dbl.outputs[0]._alias is alias
     assert src.outputs[0]._alias is None
@@ -82,7 +84,7 @@ def test_an_output_feeding_inside_and_outside_stays_exposed(rig):
     ConnectionFactory.create(canvas, src.outputs[0], spare.inputs[0])
     group = group_nodes(canvas, [src, dbl])
     pump(50)
-    assert {p.member_port for p in group.outputs} == {src.outputs[0], dbl.outputs[0]}
+    assert {p._stands_for for p in group.outputs} == {src.outputs[0], dbl.outputs[0]}
 
 
 def test_outside_traces_end_at_the_group_port(rig):
@@ -104,7 +106,7 @@ def test_an_input_alias_carries_the_outside_trace(rig):
     group = group_nodes(canvas, [dbl, sink])
     pump(50)
 
-    assert [p.member_port for p in group.inputs] == [dbl.inputs[0]]
+    assert [p._stands_for for p in group.inputs] == [dbl.inputs[0]]
     assert group.outputs == []
     _start, end = _ends(inner)
     assert _near(end, group.inputs[0].get_scene_center())
@@ -185,8 +187,8 @@ def test_group_ports_do_not_wire_to_each_other(rig):
     group = group_nodes(canvas, [src, dbl, extra])
     pump(50)
 
-    group_in = next(p for p in group.inputs if p.member_port is extra.inputs[0])
-    group_out = next(p for p in group.outputs if p.member_port is dbl.outputs[0])
+    group_in = next(p for p in group.inputs if p._stands_for is extra.inputs[0])
+    group_out = next(p for p in group.outputs if p._stands_for is dbl.outputs[0])
     assert not PortUtils.are_compatible(group_out, group_in)
     assert ConnectionFactory.create(canvas, group_out, group_in) is None
 

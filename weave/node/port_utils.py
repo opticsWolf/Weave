@@ -125,11 +125,11 @@ class PortUtils:
     def resolve_alias(port: 'NodePort') -> 'NodePort':
         """The real port behind *port*.
 
-        A group's alias port (``weave.group.ports.GroupPort``) stands in
-        for a hidden member port and owns no traces; wiring to it wires
-        the member port.  Any other port is its own real port.
+        A group's port (``weave.group.ports``) stands in for a hidden
+        member port and owns no traces; wiring to it wires the member
+        port.  Any other port is its own real port.
         """
-        member = getattr(port, 'member_port', None)
+        member = getattr(port, '_stands_for', None)
         return member if member is not None else port
 
     @staticmethod

@@ -34,10 +34,11 @@ from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
-from weave.group.model import GroupSpec, default_port_label
-from weave.group.ports import GroupPort
+from weave.group.model import GroupPortEntry, GroupSpec, default_port_label
+from weave.group.ports import make_group_port
 from weave.logger import get_logger
 from weave.node.core import Node
+from weave.node.port import NodePort
 from weave.widgetcore.proxy_mixin import ProxyMixin
 
 log = get_logger("GroupNode")
@@ -101,6 +102,8 @@ class GroupNode(Node):
         self._spec = copy.deepcopy(spec)
         #: member UUID → live member node; filled by ``ops.group_nodes``.
         self.members: Dict[str, Node] = {}
+        #: The group's ports, each with its spec entry, in spec order.
+        self._port_entries: List[Tuple[NodePort, GroupPortEntry]] = []
         self.group_body = GroupBody(spec.layout, titles, captions=spec.captions)
         self.set_content_widget(self.group_body)
         self._widget_core = GroupCores(self)
@@ -130,7 +133,8 @@ class GroupNode(Node):
                     continue
                 label = entry.label or default_port_label(
                     titles.get(entry.member, entry.member), entry.port)
-                alias = GroupPort(self, entry, port, label)
+                alias = make_group_port(self, port, label)
+                self._port_entries.append((alias, entry))
                 (self.outputs if is_output else self.inputs).append(alias)
                 if hasattr(self, "_overlay_color"):
                     alias.set_state_overlay(self._overlay_color)
@@ -149,30 +153,36 @@ class GroupNode(Node):
         removed.  Returns the members.
         """
         for alias in self.alias_ports():
-            if alias.member_port._alias is alias:
-                alias.member_port._alias = None
+            if alias._stands_for._alias is alias:
+                alias._stands_for._alias = None
         members, self.members = self.members, {}
         return members
 
-    def alias_ports(self) -> List[GroupPort]:
-        return [p for p in self.inputs + self.outputs if isinstance(p, GroupPort)]
+    def alias_ports(self) -> List[NodePort]:
+        return [port for port, _entry in self._port_entries]
+
+    def entry_of(self, port: NodePort) -> Optional[GroupPortEntry]:
+        """The spec entry behind one of the group's ports."""
+        for alias, entry in self._port_entries:
+            if alias is port:
+                return entry
+        return None
 
     def _set_ports_visible(self, visible: bool):
         """Minimize hides every port and expanding shows every port; a
         port the spec hides stays hidden."""
         super()._set_ports_visible(visible)
         if visible:
-            for alias in self.alias_ports():
-                if not alias.entry.visible:
+            for alias, entry in self._port_entries:
+                if not entry.visible:
                     alias.setVisible(False)
 
     def _update_all_connected_traces(self):
         """The group's own traces (none) and every trace on an aliased
         member port: they end at the group."""
         super()._update_all_connected_traces()
-        for alias in getattr(self, "inputs", []) + getattr(self, "outputs", []):
-            member_port = getattr(alias, "member_port", None)
-            for trace in list(getattr(member_port, "connected_traces", [])):
+        for alias, _entry in getattr(self, "_port_entries", []):
+            for trace in list(alias._stands_for.connected_traces):
                 try:
                     trace.update_path()
                 except (RuntimeError, AttributeError) as e:
