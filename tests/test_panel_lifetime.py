@@ -124,18 +124,19 @@ def _build_host():
 # A panel dying before its node
 # ======================================================================
 
-def test_a_node_outliving_its_static_panel_dies_quietly(qapp, slot_errors):
+def test_a_node_outliving_its_static_panel_dies_quietly(qapp, slot_errors,
+                                                        delete_dock):
     node = _TextNode()
     dock = NodeDockAdapter.create_static("P", node)
 
-    shiboken6.delete(dock)
+    delete_dock(dock)
     shiboken6.delete(node)
     _drain(qapp)
 
     assert slot_errors == []
 
 
-def test_a_dead_panel_is_cut_from_the_node_signals(qapp, slot_errors):
+def test_a_dead_panel_is_cut_from_the_node_signals(qapp, slot_errors, delete_dock):
     """PySide's auto-disconnect of bound methods, which the panel relies on.
 
     Wrapping a slot in a plain function (a lambda, a relay) would lose
@@ -149,7 +150,7 @@ def test_a_dead_panel_is_cut_from_the_node_signals(qapp, slot_errors):
     dock = NodeDockAdapter.create_static("P", node)
     assert _receivers(wc, "value_changed") > base["value_changed"]
 
-    shiboken6.delete(dock)
+    delete_dock(dock)
 
     for name, count in base.items():
         assert _receivers(wc, name) == count, name
@@ -157,7 +158,7 @@ def test_a_dead_panel_is_cut_from_the_node_signals(qapp, slot_errors):
     assert slot_errors == []
 
 
-def test_a_dead_panel_leaves_the_scene_signal_too(qapp, slot_errors):
+def test_a_dead_panel_leaves_the_scene_signal_too(qapp, slot_errors, delete_dock):
     _win, commands, canvas = _build_host()
     node = _TextNode()
     canvas.addItem(node)
@@ -165,7 +166,7 @@ def test_a_dead_panel_leaves_the_scene_signal_too(qapp, slot_errors):
     dock = NodeDockAdapter.create_static("P", node)
     assert _receivers(canvas, "node_removed") == base + 1
 
-    shiboken6.delete(dock)
+    delete_dock(dock)
 
     assert _receivers(canvas, "node_removed") == base
     assert slot_errors == []

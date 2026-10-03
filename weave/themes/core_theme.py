@@ -190,6 +190,9 @@ class NodeStyleSchema:
     group_outline_gap: float = 3.0
     group_outline_width: float = 1.5
     group_outline_opacity: float = 0.67
+    # Its corners follow the frame's (radius less the inset), plus this:
+    # on a small frame radius they would otherwise come out square.
+    group_outline_radius_extra: float = 0.0
 
     # Font
     font_family: str = "Segoe UI"

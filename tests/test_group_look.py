@@ -212,7 +212,10 @@ def test_the_inner_stroke_shows_in_pixels(grouped):
     on_stroke = _rgb(img, view, QPointF(left + inset, y))
     in_gap = _rgb(img, view, QPointF(left + gap, y))
     assert _dist(on_stroke, outline) < _dist(in_gap, outline)
-    assert _dist(on_stroke, outline) < 60
+    # The stroke is the outline at group_outline_opacity over the body.
+    a = group._inner_outline.pen_color().alphaF()
+    blend = tuple(o * a + g * (1 - a) for o, g in zip(outline, in_gap, strict=True))
+    assert _dist(on_stroke, blend) < 30
 
 
 def test_selection_recolours_the_inner_stroke(grouped):
@@ -237,6 +240,33 @@ def test_the_inner_stroke_is_a_third_less_opaque(grouped):
     group._config['group_outline_opacity'] = 1.0
     assert inner.pen_color() == outline
     group._config['group_outline_opacity'] = 0.67
+
+
+def _inner_corner_radius(group) -> float:
+    path = group._inner_outline._path
+    bottom = path.boundingRect().bottom()
+    return bottom - path.elementAt(1).y      # the left side ends r above it
+
+
+@pytest.mark.parametrize("theme, expected", [
+    ("dark", lambda radius, inset: 1.0),                  # 4 < 4.25: just the extra
+    ("dark_neo", lambda radius, inset: radius - inset),   # concentric
+])
+def test_the_inner_stroke_corners_are_rounded(grouped, theme, expected):
+    from weave.themes.styles import StyleManager
+
+    _canvas, _view, group, _src, _dbl, _sink = grouped
+    sm = StyleManager.instance()
+    previous = sm.current_theme
+    try:
+        sm.apply_theme(theme)
+        pump(20)
+        cfg = group._config
+        r = _inner_corner_radius(group)
+        assert r == pytest.approx(expected(cfg['radius'], group._inner_outline.inset()))
+        assert r > 0
+    finally:
+        sm.apply_theme(previous)
 
 
 def test_the_inner_stroke_is_gone_when_minimized(grouped):

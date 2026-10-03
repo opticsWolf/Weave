@@ -1010,7 +1010,9 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         rect = QRectF(0, top, width, height - top).adjusted(inset, 0, -inset, -inset)
         path = QPainterPath()
         if rect.width() > 0 and rect.height() > 0:
-            r = max(0.0, min(radius - inset, rect.height(), rect.width() / 2))
+            extra = float(self._node._config.get('group_outline_radius_extra', 0.0))
+            r = max(0.0, min(max(0.0, radius - inset) + extra,
+                             rect.height(), rect.width() / 2))
             left, right, bottom = rect.left(), rect.right(), rect.bottom()
             path.moveTo(left, rect.top())
             path.lineTo(left, bottom - r)

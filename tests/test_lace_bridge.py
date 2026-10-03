@@ -47,8 +47,9 @@ def test_an_unknown_theme_leaves_the_chrome(manager):
         del bridge
 
 
-def test_a_persisted_warm_restores_as_mocha(manager, monkeypatch):
+def test_a_persisted_retired_theme_falls_back_to_the_default(manager, monkeypatch):
+    # The old hand-written "warm" is gone, with no alias.
     monkeypatch.setattr(StyleManager, "_load_persisted_theme_name",
                         staticmethod(lambda: "warm"))
-    assert manager.restore_theme() == "mocha"
-    assert manager.current_theme == "mocha"
+    assert manager.restore_theme() == manager.default_theme
+    assert manager.current_theme == manager.default_theme

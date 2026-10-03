@@ -153,3 +153,23 @@ def _drain_qt_between_tests():
     gc.collect()
     if app is not None:
         app.processEvents()
+
+
+@pytest.fixture
+def delete_dock():
+    """Delete a dock's C++ half the way a test means to: ``delete_dock(dock)``.
+
+    For a dock never placed in a dock area.  Its tab then has no parent,
+    and Lace keeps a wrapper on the spacer beside a tab's icon; freeing
+    the dock from C++ with an icon set corrupted the heap when the
+    collector later took the tab (Lace: tab-icon-spacer-heap-corruption.md).
+    The icon goes first, which takes the spacer with it.
+    """
+    import shiboken6
+    from PySide6.QtGui import QIcon
+
+    def delete(dock) -> None:
+        if shiboken6.isValid(dock):
+            dock.set_icon(QIcon())
+            shiboken6.delete(dock)
+    return delete

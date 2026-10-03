@@ -1385,8 +1385,10 @@ All six fail without the change.
     inspector the eye (`widget_icons/eye.svg`). `NodeIconProvider.
     for_tab` draws them as the header does: its unselected stroke
     (`header_icon_stroke`), from the SVG at exactly the size and screen
-    scale the tab asks (`_SvgIconEngine`; Lace's tab label draws the
-    pixmap unfiltered, so an oversampled one came out rough). The tint
+    scale the tab asks (`_exact_scale_icon`: pixmaps at Lace's
+    `tab_icon_size` times every screen scale and the common ones; Lace's
+    tab label draws the pixmap unfiltered, so an oversampled one came out
+    rough). The tint
     is Lace's active tab text (`tab_icon_color`): one colour, since a
     `QIcon` cannot follow the tab's active/dimmed states as Lace's
     named icons do. Refreshed on every bind (an edited group is a new
@@ -1394,6 +1396,15 @@ All six fail without the change.
   - **Tests:** `tests/test_group_look.py` (shape, size),
     `tests/test_group_panel.py` (mirror and inspector tabs, colour,
     render scale).
+  - **Lace bug found by the tab icons (2026-10-04):** with an icon set,
+    deleting a dock that was never placed in a dock area (from C++) corrupted
+    the heap when the collector later took its parentless tab. Lace
+    holds a wrapper on the C++-owned spacer beside the icon
+    (`_icon_spacer`). The full suite died in a teardown. Written up for
+    Lace in `Lace/tab-icon-spacer-heap-corruption.md`, with a
+    reproducer. Weave's tests delete such docks with the `delete_dock`
+    fixture (`tests/conftest.py`), which clears the icon first. The app
+    is unaffected because its docks always sit in a manager.
 
 ---
 

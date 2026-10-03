@@ -171,6 +171,12 @@ def tab_icon_color() -> str:
     return resolve_theme_text_color(FALLBACK_ICON_COLOR)
 
 
+def tab_icon_size() -> int:
+    """The side Lace draws a tab's icon at (``tab_icon_size``)."""
+    size = get_dock_style_manager().get_all(DockStyleCategory.TAB).get("tab_icon_size")
+    return int(size) if isinstance(size, (int, float)) and size > 0 else 16
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # Enums
 # ══════════════════════════════════════════════════════════════════════════════
@@ -854,13 +860,14 @@ class NodeDockAdapter(DockWidget):
                   else StyleManager.instance().get_all(StyleCategory.NODE))
         stroke = header_icon_stroke(config)
         color = tab_icon_color()
+        sizes = (tab_icon_size(),)
         provider = get_node_icon_provider()
         icon = None
         if self._mode == DockMode.STATIC:
             if node is not None:
-                icon = provider.for_tab(icon_class_of(node), color, stroke)
+                icon = provider.for_tab(icon_class_of(node), color, stroke, sizes)
         else:
-            icon = provider.for_tab_file(INSPECTOR_ICON, color, stroke)
+            icon = provider.for_tab_file(INSPECTOR_ICON, color, stroke, sizes)
         self.set_icon(icon if icon is not None else QIcon())
 
     @Slot(str)

@@ -33,6 +33,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QPainter, QPen, QBrush
 from PySide6.QtWidgets import QWidget, QLabel, QVBoxLayout, QFrame
 
+from weave.themes.basic_themes import Palette, mix_rgb, per_basic_theme
 from weave.themes.styles import StyleManager
 from weave.themes.style_registry import (
     CustomStyleCategory,
@@ -66,6 +67,19 @@ class StatusBadgeStyleSchema:
     font_weight: Union[str, int, QFont.Weight] = "DemiBold"
 
 
+def _badge_colours(name: str, p: Palette, neo: bool) -> dict:
+    """The badge on a basic palette: its surface, text and border; the
+    idle dot halfway to the text, the state dots darker on light grounds."""
+    return {
+        "bg_color": list(p.surface),
+        "text_color": list(p.text),
+        "border_color": list(p.border),
+        "dot_idle_color": mix_rgb(p.text, p.surface, 0.5),
+        "dot_active_color": [86, 156, 64, 255] if p.is_light else [152, 195, 121, 255],
+        "dot_error_color": [200, 80, 80, 255] if p.is_light else [224, 108, 117, 255],
+    }
+
+
 # Register at module-import time so the schema is available before any
 # StatusBadgeWidget gets constructed. The returned token is what we'll pass
 # to ``StyleManager.get(...)``, ``StyleManager.register(...)``, etc.
@@ -77,18 +91,10 @@ STATUS_BADGE_CATEGORY: CustomStyleCategory = register_style_category(
     defaults={
         # Empty: dataclass field defaults are already correct for dark mode.
     },
-    # Per-theme overrides. Themes that omit this category fall back to
+    # Per-theme overrides, one per built-in theme, derived from its Lace
+    # palette.  A theme that omits this category falls back to
     # ``defaults`` automatically.
-    theme_overrides={
-        "light": {
-            "bg_color": [253, 253, 253, 255],
-            "text_color": [30, 30, 30, 255],
-            "border_color": [220, 220, 220, 255],
-            "dot_idle_color": [150, 150, 150, 255],
-            "dot_active_color": [86, 156, 64, 255],
-            "dot_error_color": [200, 80, 80, 255],
-        },
-    },
+    theme_overrides=per_basic_theme(_badge_colours),
 )
 
 
@@ -264,14 +270,13 @@ class StatusBadgeWidget(QWidget):
 SIMPLE_PANEL_CATEGORY: CustomStyleCategory = register_style_category(
     name="SIMPLE_PANEL",
     schema_cls=GenericWidgetStyleSchema,
-    theme_overrides={
-        "light": {
-            "bg_color": [253, 253, 253, 255],
-            "fg_color": [30, 30, 30, 255],
-            "border_color": [220, 220, 220, 255],
-            "panel_color": [245, 245, 245, 255],
-        },
-    },
+    theme_overrides=per_basic_theme(lambda _name, p, _neo: {
+        "bg_color": list(p.surface),
+        "fg_color": list(p.text),
+        "border_color": list(p.border),
+        "panel_color": mix_rgb(p.surface, p.base, 0.5),
+        "accent_color": list(p.accent),
+    }),
 )
 
 

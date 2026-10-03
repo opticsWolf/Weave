@@ -15,7 +15,6 @@ from weave.themes.basic_themes import (
     GRID_CONTRAST,
     GRIP_REST,
     GRIP_REST_LIGHT,
-    _grip_contrast,
     _outline_of,
     mix_rgb,
     TITLE_INK,
@@ -130,7 +129,7 @@ def _grip_seen(node, key):
     outs = [_outline_of(h) for h in node["header_color_palette"]]
     seen = [mix_rgb(node[key], o, tint) for o in outs]
     return (min(contrast_ratio(s, body) for s in seen),
-            min(contrast_ratio(s, o) for s, o in zip(seen, outs)))
+            min(contrast_ratio(s, o) for s, o in zip(seen, outs, strict=True)))
 
 
 @all_themes
@@ -209,7 +208,7 @@ def test_neo_colours_are_more_vibrant(name, key, cat):
     basic = build_basic_theme(name, False)[cat][key]
     neo = build_basic_theme(name, True)[cat][key]
     # Near-greys can round to the same 8-bit colour; judge real colours.
-    chromatic = [(b, n) for b, n in zip(basic, neo) if _hsv(b)[1] > 0.25]
+    chromatic = [(b, n) for b, n in zip(basic, neo, strict=True) if _hsv(b)[1] > 0.25]
     assert chromatic
     assert all(_hsv(n)[1] > _hsv(b)[1] for b, n in chromatic)
 
@@ -226,3 +225,35 @@ def test_custom_categories_have_every_theme():
     assert _CODESYNTAX_THEME_OVERRIDES["cream"]["keyword_color"] != \
         _CODESYNTAX_THEME_OVERRIDES["dark"].get("keyword_color")
     assert _CODESYNTAX_THEME_OVERRIDES["mocha"]["keyword_color"] == [240, 140, 70, 255]
+
+
+def test_every_registered_category_covers_every_theme():
+    # The registrations that ship with Weave, imported so they register.
+    import weave.library.code.widgets.code_syntax.styles  # noqa: F401
+    import weave.library.pyqt_theme_plot  # noqa: F401
+    import weave.widgets.example_custom_widget  # noqa: F401
+    from weave.themes.style_registry import _theme_overrides_for, get_registered
+
+    registered = set(get_registered())
+    assert {c.name for c in registered} >= {
+        "CODESYNTAX", "PLOTSTYLE", "STATUS_BADGE", "SIMPLE_PANEL"}
+    for theme in THEMES:
+        assert set(_theme_overrides_for(theme)) >= registered, theme
+
+
+@all_themes
+def test_plot_series_stand_off_the_ground(name, neo):
+    from weave.library.pyqt_theme_plot import (
+        _PLOTSTYLE_THEME_OVERRIDES, SERIES_CONTRAST, SERIES_COUNT)
+
+    style = _PLOTSTYLE_THEME_OVERRIDES[theme_name(name, neo)]
+    series = style["series_colors"]
+    assert len(series) == SERIES_COUNT and style["primary_line_color"] == series[0]
+    assert all(contrast_ratio(c[:3], style["bg_color"][:3]) >= SERIES_CONTRAST
+               for c in series)
+    hues = [round(_hsv(c)[0] * 360) for c in series]
+    assert len(set(hues)) == SERIES_COUNT
+    # Neighbours sit far apart on the hue circle.
+    gaps = [min(abs(a - b), 360 - abs(a - b)) for a, b in zip(hues, hues[1:], strict=False)]
+    assert min(gaps) > 90
+    assert style["line_width"] == (2.5 if neo else 2.0)

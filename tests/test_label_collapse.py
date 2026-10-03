@@ -395,7 +395,7 @@ def test_a_toolbutton_in_its_icon_only_gallery_is_untouched(qapp):
 
 # ── the gallery ──────────────────────────────────────────────────────
 
-def test_the_gallery_switch_reaches_every_button_and_its_mirror(qapp):
+def test_the_gallery_switch_reaches_every_button_and_its_mirror(qapp, delete_dock):
     import shiboken6
 
     from weave.dockadapter import NodeDockAdapter
@@ -414,7 +414,7 @@ def test_the_gallery_switch_reaches_every_button_and_its_mirror(qapp):
         assert not any(b.is_collapsible() for b in node._buttons)
         assert not any(m.is_collapsible() for m in mirrors)
     finally:
-        shiboken6.delete(dock)
+        delete_dock(dock)
         shiboken6.delete(node)
 
 

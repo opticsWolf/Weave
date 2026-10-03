@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pyqtgraph as pg
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, ClassVar
+from typing import Any, Dict, List, Optional, ClassVar, Sequence
 
 from PySide6.QtGui import QColor, QCursor
 from PySide6.QtCore import Property, Signal, Qt, QTimer
@@ -26,7 +26,11 @@ from PySide6.QtWidgets import QVBoxLayout, QSizePolicy
 
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.themes.style_registry import register_style_category
-from weave.themes.basic_themes import Palette, mix_rgb, per_basic_theme
+from lace.color_science import contrast_ratio
+
+from weave.themes.basic_themes import (
+    Palette, geometry_tone, hue_palette, mix_rgb, palette_of, per_basic_theme,
+)
 from weave.panel import MirrorContract
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
@@ -44,29 +48,49 @@ class PlotStyleSchema:
     bg_color:           Optional[List[int]] = None
     fg_color:           Optional[List[int]] = None
     axis_color:         Optional[List[int]] = None
-    grid_color:         Optional[List[int]] = None
     primary_line_color: Optional[List[int]] = None
+    #: One colour per series, cycled; the first is the primary line.
+    series_colors:      Optional[List[List[int]]] = None
+    line_width:         float = 2.0
 
-_PLOTSTYLE_DARK_DEFAULTS: Dict[str, Any] = {
-    "bg_color":           [32, 35, 40, 255],
-    "fg_color":           [220, 222, 230, 255],
-    "axis_color":         [90, 96, 110, 255],
-    "grid_color":         [40, 44, 52, 255],
-    "primary_line_color": [97, 175, 239, 255],
-}
+
+#: Series hues, as many as a plot usually carries.  Walked with a
+#: stride of 3 (coprime to 8), so neighbouring series sit 135° apart.
+SERIES_COUNT = 8
+_SERIES_STRIDE = 3
+#: Every line against the plot's ground, as for traces on the canvas.
+SERIES_CONTRAST = 3.0
+
+
+def _stand_off(c: List[int], bg: Sequence[int], light_ground: bool) -> List[int]:
+    """*c* darkened (light ground) or lightened (dark ground) in HSV value
+    and saturation until it reaches ``SERIES_CONTRAST`` against *bg*."""
+    out = list(c)
+    target = [0, 0, 0, 255] if light_ground else [255, 255, 255, 255]
+    t = 0.0
+    while contrast_ratio(out[:3], bg[:3]) < SERIES_CONTRAST and t < 1.0:
+        t += 0.05
+        out = mix_rgb(c, target, t)
+    return out
+
 
 def _plot_colours(name: str, p: Palette, neo: bool) -> Dict[str, Any]:
     """Plot colours from a Lace basic palette: the ground is the canvas
-    base (the page surface on light themes), the line the accent, lifted
-    on dark grounds."""
+    base (the page surface on light themes); the series start at the
+    accent and spread round the hue circle, toned like the theme's
+    headers and traces (a notch more vivid on Neo), each standing off
+    the ground."""
     bg = p.surface if p.is_light else p.base
+    hues = geometry_tone(hue_palette(p.accent, SERIES_COUNT), neo)
+    order = [(i * _SERIES_STRIDE) % SERIES_COUNT for i in range(SERIES_COUNT)]
+    series = [_stand_off(hues[i], bg, p.is_light) for i in order]
     return {
         "bg_color":           list(bg),
         "fg_color":           list(p.text),
         "axis_color":         mix_rgb(p.text, bg, 0.55),
-        "grid_color":         mix_rgb(bg, p.border, 0.8),
-        "primary_line_color": list(p.accent) if p.is_light
-                              else mix_rgb(p.accent, [255, 255, 255], 0.25),
+        "primary_line_color": series[0],
+        "series_colors":      series,
+        "line_width":         2.5 if neo else 2.0,
     }
 
 
@@ -75,7 +99,8 @@ _PLOTSTYLE_THEME_OVERRIDES: Dict[str, Dict[str, Any]] = per_basic_theme(_plot_co
 PLOTSTYLE = register_style_category(
     name="PLOTSTYLE",
     schema_cls=PlotStyleSchema,
-    defaults=_PLOTSTYLE_DARK_DEFAULTS,
+    # Outside the built-in themes (a plugin's own): the basic dark look.
+    defaults=_plot_colours("dark", palette_of("dark"), False),
     theme_overrides=_PLOTSTYLE_THEME_OVERRIDES,
 )
 
@@ -326,12 +351,17 @@ class ThemeAwarePlotWidget(pg.PlotWidget):
 
     def _get_pen_for_series(self, index: int) -> Any:
         sm = StyleManager.instance()
-        line_color = _to_qcolor(sm.get(PLOTSTYLE, "primary_line_color"), "blue")
-
-        h, s, l, a = line_color.getHslF()
-        h = (h + (index * 0.618033988749895)) % 1.0
-        derived_color = QColor.fromHslF(h, s, l, a)
-        return pg.mkPen(color=derived_color, width=2)
+        width = float(sm.get(PLOTSTYLE, "line_width") or 2.0)
+        series = sm.get(PLOTSTYLE, "series_colors") or []
+        if series:
+            color = _to_qcolor(series[index % len(series)], "blue")
+        else:
+            # A style without a series list: turn the primary round the
+            # hue circle by the golden angle.
+            color = _to_qcolor(sm.get(PLOTSTYLE, "primary_line_color"), "blue")
+            h, s, l, a = color.getHslF()
+            color = QColor.fromHslF((h + index * 0.618033988749895) % 1.0, s, l, a)
+        return pg.mkPen(color=color, width=width)
 
 # --- 3. Node Integration ---
 

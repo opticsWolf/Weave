@@ -299,3 +299,30 @@ warnings when the bridge applies each theme.
 - **Canvas grid contrast** on the mid-tone `slate` / `caramel` / `neutral`
   grounds — may need a per-theme grid mix.
 - **Custom node colours** (`_custom_header_bg`) are unaffected by themes.
+
+## 8. Follow-up: the old themes fully gone (2026-10-04)
+
+- **Startup showed the retired dark.** `StyleManager` began with
+  `_current_theme = "dark"` over the bare schema defaults, which are the
+  old hand-written dark (radius 10, 1.5 px border, …), and `_boot()` marks
+  itself initialised before `restore_theme()`. Restoring a persisted
+  `dark` then skipped as "already active": the basic `dark` theme was never
+  applied. The manager now starts with no theme (`""`), so the restore
+  always applies one in full.
+- **`warm` → `mocha` alias removed** (no backwards compatibility kept): a
+  persisted `warm` falls back to the default like any unknown name.
+- **Example widgets** (`widgets/example_custom_widget.py`: `STATUS_BADGE`,
+  `SIMPLE_PANEL`) had overrides for the old `light` only; they derive all
+  16 from the palettes with `per_basic_theme`, as code-syntax and the plot.
+  `test_every_registered_category_covers_every_theme` holds every shipped
+  custom category to all 16 names.
+- **Plot (`PLOTSTYLE`).** Series colours per theme: 8 hues spread from the
+  accent (`hue_palette`, toned basic/neo with `geometry_tone`), walked with
+  stride 3 so neighbouring series sit 135° apart, each lifted or darkened
+  to 3:1 against the plot ground; the first is the primary line. Lines are
+  2 px on basic, 2.5 px on neo. The unused `grid_color` is gone and the
+  category's fallback defaults are the basic `dark` palette's, not the old
+  dark's.
+- **Group inner outline:** `group_outline_radius_extra` (NODE, default 0)
+  adds to the concentric corner radius; basic sets 1 px (its 4 px frame
+  radius is smaller than the 4.25 px inset, so the corners came out square).

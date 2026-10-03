@@ -85,6 +85,9 @@ GEOMETRY_BASIC: ThemeDict = {
         "resize_handle_offset": -4 * math.sqrt(2),
         "resize_handle_extend": 8,
         "connection_thickness": 2,
+        # The group's inner outline sits 4.25px in, past the 4px radius:
+        # concentric, its corners would be square.
+        "group_outline_radius_extra": 1.0,
     },
     StyleCategory.PORT: {     # the dark theme's (BASE_DEFAULTS) port size
         "radius": 8,
@@ -123,6 +126,7 @@ GEOMETRY_NEO: ThemeDict = {
         "resize_handle_offset": -14,
         "resize_handle_extend": 3,
         "connection_thickness": 3,
+        "group_outline_radius_extra": 0.0,
     },
     StyleCategory.PORT: {
         "radius": 9,
@@ -189,7 +193,7 @@ def with_alpha(c: Sequence[int], alpha: int) -> List[int]:
     return [int(c[0]), int(c[1]), int(c[2]), alpha]
 
 
-def _hue_palette(accent: Sequence[int], count: int = 12) -> List[List[int]]:
+def hue_palette(accent: Sequence[int], count: int = 12) -> List[List[int]]:
     """*count* header colours at the accent's saturation and value, evenly
     spaced in hue starting from the accent itself."""
     h, s, v = colorsys.rgb_to_hsv(accent[0] / 255, accent[1] / 255, accent[2] / 255)
@@ -248,7 +252,7 @@ def _calm(c: Sequence[int]) -> List[int]:
     return _rgb(h, cap, v, _rgba(c)[3])
 
 
-def _geometry_tone(colours: List[List[int]], neo: bool) -> List[List[int]]:
+def geometry_tone(colours: List[List[int]], neo: bool) -> List[List[int]]:
     return [_vivid(c) if neo else _calm(c) for c in colours]
 
 
@@ -300,11 +304,11 @@ def _readable(c: Sequence[int], ink: Sequence[int] = TITLE_INK) -> List[int]:
 
 
 def _header_palette(name: str, p: Palette, neo: bool) -> List[List[int]]:
-    colours = _hue_palette(p.accent)
+    colours = hue_palette(p.accent)
     t = _WARM_BLEND.get(name)
     if t is not None:
         colours = [_blend_hsv(a, b, t) for a, b in zip(colours, WARM_HEADER_PALETTE, strict=True)]
-    return [_readable(c) for c in _geometry_tone(colours, neo)]
+    return [_readable(c) for c in geometry_tone(colours, neo)]
 
 
 def _trace_palette(name: str, neo: bool) -> List[List[int]]:
@@ -323,7 +327,7 @@ def _trace_palette(name: str, neo: bool) -> List[List[int]]:
     lift = _TRACE_VIVID.get(name)
     if lift is not None:
         colours = [_saturate(c, lift) for c in colours]
-    return _geometry_tone(colours, neo)
+    return geometry_tone(colours, neo)
 
 
 #: Grid-on-canvas contrast, as Weave's original dark theme had it (1.34).

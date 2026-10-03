@@ -107,10 +107,12 @@ from __future__ import annotations
 
 import inspect
 from pathlib import Path
-from typing import Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, Optional, Sequence, Tuple, TYPE_CHECKING
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QIconEngine, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QRectF, Qt
+from PySide6.QtGui import (
+    QColor, QFont, QGuiApplication, QIcon, QPainter, QPixmap,
+)
 from PySide6.QtSvg import QSvgRenderer
 
 from weave.themes.icon_loader import (
@@ -599,20 +601,23 @@ class NodeIconProvider:
     # ------------------------------------------------------------------
 
     def for_tab(self, node_cls: "NodeCls", color_hex: str,
-                stroke_width: float) -> Optional[QIcon]:
+                stroke_width: float,
+                sizes: Sequence[int] = (16,)) -> Optional[QIcon]:
         """A dock-tab ``QIcon`` for *node_cls* (``node_icon``): tinted
         *color_hex* (the tab's text), with the header's stroke, rendered
-        from the SVG at exactly the size and screen scale asked for."""
+        from the SVG at exactly each of *sizes* and the screen scales."""
         icon_path = self._resolve_full_path(node_cls, "node_icon", "node_icon_path")
         if icon_path is None:
             return None
-        return self.for_tab_file(icon_path, color_hex, stroke_width)
+        return self.for_tab_file(icon_path, color_hex, stroke_width, sizes)
 
     def for_tab_file(self, icon_path: str, color_hex: str,
-                     stroke_width: float) -> Optional[QIcon]:
+                     stroke_width: float,
+                     sizes: Sequence[int] = (16,)) -> Optional[QIcon]:
         """:meth:`for_tab` for an SVG file named by its path."""
         color     = color_hex
-        cache_key = (icon_path, color, f"{stroke_width:.3g}")
+        sizes     = tuple(sorted(set(sizes)))
+        cache_key = (icon_path, color, f"{stroke_width:.3g}", sizes)
         if cache_key in self._tab_cache:
             return self._tab_cache[cache_key]
 
@@ -621,50 +626,44 @@ class NodeIconProvider:
             return None
         svg  = SvgIconLoader._tint_svg(svg, color)
         svg  = inject_stroke_width(svg, stroke_width)
-        icon = QIcon(_SvgIconEngine(svg.encode("utf-8")))
+        icon = _exact_scale_icon(svg.encode("utf-8"), sizes)
 
         self._tab_cache[cache_key] = icon
         return icon
 
 
-class _SvgIconEngine(QIconEngine):
-    """Renders its SVG at exactly the size and scale asked for.
+#: Screen scales a tab icon is pre-rendered at, besides the screens' own.
+TAB_ICON_SCALES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
+
+
+def _exact_scale_icon(svg: bytes, sizes: Sequence[int]) -> QIcon:
+    """A ``QIcon`` holding the SVG rendered at exactly each of *sizes*
+    and each screen scale, so the pixmap a tab asks for is never resampled.
 
     A dock tab's label draws the pixmap as it gets it, unfiltered: an
     oversampled render (``icon_from_pixmap``) came out shrunk pixel by
     pixel, rougher than the same icon in the node header, which filters.
+    (Not a Python ``QIconEngine``: Qt clones and frees engines on its
+    own, a lifetime best kept out of Python.)
     """
-
-    def __init__(self, svg: bytes) -> None:
-        super().__init__()
-        self._svg = svg
-
-    def scaledPixmap(self, size: QSize, mode: QIcon.Mode,  # noqa: N802
-                     state: QIcon.State, scale: float) -> QPixmap:
-        scale = max(scale, 1.0)
-        pixmap = QPixmap(QSize(max(1, round(size.width() * scale)),
-                               max(1, round(size.height() * scale))))
-        pixmap.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        QSvgRenderer(QByteArray(self._svg)).render(painter, QRectF(pixmap.rect()))
-        painter.end()
-        pixmap.setDevicePixelRatio(scale)
-        return pixmap
-
-    def pixmap(self, size: QSize, mode: QIcon.Mode,
-               state: QIcon.State) -> QPixmap:
-        return self.scaledPixmap(size, mode, state, 1.0)
-
-    def paint(self, painter: QPainter, rect, mode: QIcon.Mode,
-              state: QIcon.State) -> None:
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        QSvgRenderer(QByteArray(self._svg)).render(painter, QRectF(rect))
-        painter.restore()
-
-    def clone(self) -> "_SvgIconEngine":
-        return _SvgIconEngine(self._svg)
+    scales = set(TAB_ICON_SCALES)
+    app = QGuiApplication.instance()
+    if app is not None:
+        scales.update(s.devicePixelRatio() for s in QGuiApplication.screens())
+    renderer = QSvgRenderer(QByteArray(svg))
+    icon = QIcon()
+    for size in sizes:
+        for scale in sorted(scales):
+            px = max(1, round(size * scale))
+            pixmap = QPixmap(px, px)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            renderer.render(painter, QRectF(pixmap.rect()))
+            painter.end()
+            pixmap.setDevicePixelRatio(scale)
+            icon.addPixmap(pixmap)
+    return icon
 
 
 def header_icon_stroke(config: dict) -> float:

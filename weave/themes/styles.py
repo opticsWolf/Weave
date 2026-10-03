@@ -55,8 +55,6 @@ from weave.themes.style_registry import (
 
 _SETTINGS_KEY  = "ui/active_theme"
 _DEFAULT_THEME = "dark"          # Hard fallback when everything else fails
-#: Retired theme names → their successors, for a persisted choice.
-_THEME_ALIASES = {"warm": "mocha"}
 
 # Workspace preference keys (persisted alongside the theme)
 _WS_GRID_TYPE        = "workspace/grid_type"
@@ -402,7 +400,12 @@ class StyleManager(QObject):
         self._subscribers: Dict[Any, WeakSet] = {
             cat: WeakSet() for cat in all_cats
         }
-        self._current_theme = "dark"
+        # No theme yet: the schemas hold their bare defaults until
+        # ``_boot()`` restores one.  Naming them "dark" made restoring a
+        # persisted "dark" skip as already active, which left the bare
+        # defaults (the retired hand-written dark: radius 10, 1.5px
+        # border) on screen instead of the basic "dark" theme.
+        self._current_theme = ""
         self._dict_cache: Dict[Any, Optional[Dict[str, Any]]] = {
             cat: None for cat in all_cats
         }
@@ -410,26 +413,6 @@ class StyleManager(QObject):
         self._pending_changes: Dict[Any, Dict[str, Any]] = {
             cat: {} for cat in all_cats
         }
-
-        # Apply runtime-registry theme overrides for the initial theme.
-        # ``_boot()`` will re-run ``apply_theme`` for the persisted theme
-        # if it differs, so this handles both cases:
-        #   (a) Persisted theme is "dark" → apply_theme short-circuits, but
-        #       this loop has already applied any custom dark overrides.
-        #   (b) Persisted theme is something else → apply_theme runs fully
-        #       and re-applies overrides via the standard path; our pre-applied
-        #       values get reset by _reset_to_defaults() and then re-applied.
-        # Either way the end state is correct.
-        for _cat, _overrides in _theme_overrides_for(self._current_theme).items():
-            if _cat in self._schemas:
-                for _k, _v in _overrides.items():
-                    if hasattr(self._schemas[_cat], _k):
-                        setattr(
-                            self._schemas[_cat],
-                            _k,
-                            _deep_coerce_for_storage(_v),
-                        )
-                self._dict_cache[_cat] = None
 
         self._initialized = False   # Set True after discover + restore in _boot()
 
@@ -859,7 +842,6 @@ class StyleManager(QObject):
         third-party themes are available before the look-up is attempted.
         """
         persisted = self._load_persisted_theme_name()
-        persisted = _THEME_ALIASES.get(persisted, persisted)
 
         if persisted:
             if persisted in THEMES:
