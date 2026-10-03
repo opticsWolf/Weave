@@ -972,8 +972,62 @@ Each phase ends usable and tested. Every phase is roughly one PR.
 
     The guard reads the body colour, so a custom near-white body colour
     on any theme gets it too. Tests: `tests/test_body_highlight.py`.
-  - Still open: `hl_header_bg` (`+15`) lifts the light themes' pale
-    headers a lot. The same guard could apply there.
+  - The header is a separate item (next).
+- **Selected node header: contrast guard.** *Deferred; two options to
+  build together.*
+  - **Findings (a correction of an earlier note):** the light themes'
+    headers are not pale. Every basic and neo theme uses saturated
+    mid-lightness headers (HSL lightness 71–118), so the `+15` lift
+    (`hl_header_bg`, with `hl_header_sat` `+25`) never clips. A lightness
+    guard like the body's would never trigger. The cost is title
+    contrast, on every theme, dark included:
+    - `basic_themes.py` darkens each header until the title ink
+      (`TITLE_INK`, `#f0f2f6`) reaches `_TITLE_CONTRAST` (3.0:1, WCAG
+      large text), so many headers sit right at the floor;
+    - selecting adds `+15` / `+25`, and even with the title brightened to
+      `#ffffff` (`hl_title_bright` `+25`), the worst header drops to about
+      2.2:1 (basic) / 2.4:1 (neo);
+    - the greens, yellows and teals are hit (light: teal `#119c98` 3.0 →
+      2.0 against the resting ink); blues and purples have room;
+    - the saturation boost alone never breaks the floor (worst 3.03).
+  - **Option A: contrast guard.** When selected, lift the header by the
+    most lightness, up to `hl_header_bg`, that keeps the selected title at
+    `_TITLE_CONTRAST` or better. Keep the saturation boost. A helper
+    `header_highlight_offset(header, title, b_offset, s_offset)` beside
+    `body_highlight_offset` (`node/enums.py`) steps the lift down from
+    the theme value until Lace's `contrast_ratio` passes; `_update_colors`
+    computes the selected title colour first and passes it. It covers
+    custom header colours too, which can be anything. An offset of zero
+    or below is left as the theme set it.
+  - **Option B: direction and a minimum lift.**
+    - The lift moves the header *away from its title*: lighter under
+      light title text (all current themes), darker under dark title text
+      (a light custom header, or a theme with dark titles). A light
+      header with dark text darkens when selected and never clips to
+      white; a very dark header with light text never clips to black.
+    - The guard of option A may reduce the lift, in either direction,
+      but never below 8 (`+8` lighter, `-8` darker), so every selected
+      header still visibly changes. The minimum wins over the contrast
+      floor.
+  - **Measured with both** (floor 3.0, minimum 8, 12 headers per theme):
+    7 keep the full `+15` (blues, reds, purples; 6 on dark basic, plus one
+    at `+13` on dark neo). The other 5 get `+8`. The worst selected
+    contrast is then 2.53–2.60 (basic) and 2.75–2.81 (neo), against about
+    2.2 / 2.4 today and 3.0 with option A alone. So the minimum costs
+    about 0.4–0.5 of contrast on the headers at the floor, in exchange
+    for a selection that always shows.
+  - Open choices for the build:
+    - Is the minimum fixed at 8, or a theme key (for example
+      `hl_header_min`)?
+    - Which colour decides "dark title text"? The selected title, after
+      `hl_title_bright`. With `title_text_color_from_header`, the title
+      takes the header's hue, which doesn't change the decision.
+    - Does the same direction rule apply to `hl_title_bright`? It
+      brightens the title, which is wrong for dark title text.
+  - Tests: per theme, every header's selected contrast meets the floor
+    (option A) or the minimum lift holds (option B); a light custom
+    header with dark text darkens when selected and doesn't clip; an
+    offset of zero or below is left alone.
 - **Button galleries: show one group of buttons at a time.** The two
   gallery nodes, `SyncButtonGalleryNode` (`library/sync_button_test.py`)
   and `SyncToolButtonGalleryNode`
