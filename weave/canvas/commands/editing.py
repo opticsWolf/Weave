@@ -218,9 +218,10 @@ class EditCommandsMixin(CommandsBase):
     def cmd_disconnect_selected(self) -> int:
         """Disconnect all traces from selected nodes without deleting them.
 
-        Returns the number of traces removed.
+        Returns the number of traces removed.  A group's are the traces on
+        its alias ports' members, i.e. its wires to the outside.
         """
-        from weave.node.port_utils import ConnectionFactory
+        from weave.node.port_utils import ConnectionFactory, PortUtils
         from weave.canvas.undo_commands import RemoveConnectionsCommand
 
         selected = self._canvas.selectedItems()
@@ -242,7 +243,7 @@ class EditCommandsMixin(CommandsBase):
         for node in nodes:
             for port_attr in ('inputs', 'outputs'):
                 for port in getattr(node, port_attr, []):
-                    for trace in list(getattr(port, 'connected_traces', [])):
+                    for trace in list(getattr(PortUtils.resolve_alias(port), 'connected_traces', [])):
                         if id(trace) in seen:
                             continue
                         seen.add(id(trace))

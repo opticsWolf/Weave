@@ -7,7 +7,7 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: LGPL-3.0-only
 """
 
-from weave.node.port_utils import ConnectionFactory
+from weave.node.port_utils import ConnectionFactory, PortUtils
 from weave.canvas.states.utils import ItemResolver, get_movable_nodes
 from weave.logger import get_logger
 
@@ -40,7 +40,7 @@ class ShakeGestureRouter:
         for node in nodes:
             for attr in ("inputs", "outputs"):
                 for port in getattr(node, attr, []):
-                    for trace in list(getattr(port, "connected_traces", [])):
+                    for trace in list(getattr(PortUtils.resolve_alias(port), "connected_traces", [])):
                         if trace not in traces:
                             traces.add(trace)
                             target = getattr(trace, "target", None)

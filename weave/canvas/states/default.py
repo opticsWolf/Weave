@@ -24,7 +24,7 @@ from weave.canvas.states.utils import (
     ItemResolver, OptimizedShakeRecognizer, StylableStateMixin, get_movable_nodes
 )
 from weave.canvas.commands import CanvasCommandsMixin
-from weave.node.port_utils import ConnectionFactory
+from weave.node.port_utils import ConnectionFactory, PortUtils
 from weave.node.port import NodePort
 from weave.node.trace import DragTrace, NodeTrace
 from weave.canvas.undo_commands import get_node_uid
@@ -71,8 +71,11 @@ class PortHandler:
         if getattr(port, "is_summary_port", False):
             return False
 
-        if not port.is_output and port.connected_traces:
-            trace = port.connected_traces[0]
+        # A group's alias port drags from the member port behind it; the
+        # alias itself stays the pressed port for the detach distance.
+        real = PortUtils.resolve_alias(port)
+        if not real.is_output and real.connected_traces:
+            trace = real.connected_traces[0]
             source = trace.source
             if source:
                 state.request_transition(
@@ -84,7 +87,7 @@ class PortHandler:
                 event.accept()
                 return True
 
-        state.request_transition("connection_drag", start_port=port)
+        state.request_transition("connection_drag", start_port=real)
         event.accept()
         return True
 

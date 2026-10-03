@@ -122,6 +122,17 @@ class PortUtils:
     # ==========================================================================
 
     @staticmethod
+    def resolve_alias(port: 'NodePort') -> 'NodePort':
+        """The real port behind *port*.
+
+        A group's alias port (``weave.group.ports.GroupPort``) stands in
+        for a hidden member port and owns no traces; wiring to it wires
+        the member port.  Any other port is its own real port.
+        """
+        member = getattr(port, 'member_port', None)
+        return member if member is not None else port
+
+    @staticmethod
     def get_node(port: 'NodePort') -> Optional[Any]:
         """
         Get the parent node of a port.
@@ -186,6 +197,10 @@ class PortUtils:
         Returns:
             True if ports can be connected.
         """
+        # A group's alias ports are judged as the member ports they stand for.
+        port_a = PortUtils.resolve_alias(port_a)
+        port_b = PortUtils.resolve_alias(port_b)
+
         # Rule 1: Can't connect to self
         if port_a is port_b:
             return False
@@ -194,6 +209,12 @@ class PortUtils:
         node_a = PortUtils.get_node(port_a)
         node_b = PortUtils.get_node(port_b)
         if node_a is not None and node_b is not None and node_a is node_b:
+            return False
+
+        # Rule 2b: Members of one group are wired to each other in the
+        # group's dialog, not by dragging between its own ports.
+        group_a = getattr(node_a, '_group', None)
+        if group_a is not None and group_a is getattr(node_b, '_group', None):
             return False
 
         # Rule 3: Must be opposite types (output → input)
@@ -495,6 +516,11 @@ class PortFinder:
             if getattr(item, 'is_summary_port', False):
                 continue
 
+            # Hidden ports (a grouped member's, a hidden port) can't be
+            # dropped on; a group's alias port stands in for a member's.
+            if not item.isVisible():
+                continue
+
             # Check compatibility using the unified method
             if not PortUtils.are_compatible(source_port, item, check_existing=check_existing):
                 continue
@@ -545,6 +571,10 @@ class ConnectionFactory:
             from weave.node.trace import NodeTrace
         except ImportError:
             return None
+
+        # A trace only ever joins real ports: an alias wires its member.
+        port_a = PortUtils.resolve_alias(port_a)
+        port_b = PortUtils.resolve_alias(port_b)
 
         # Optional validation
         if validate and not PortUtils.are_compatible(port_a, port_b):

@@ -340,16 +340,23 @@ def infer_ports(members: Sequence[str],
     """The member ports a new group exposes, all visible.
 
     Every port not wired to another member is exposed, whether it is
-    wired to the outside or free (``docs/NODE_GROUPS_PLAN.md`` §2.3).
+    wired to the outside or free (``docs/NODE_GROUPS_PLAN.md`` §2.3).  An
+    output wired both to a member and to the outside is exposed too.
     Order: by member in *members* order, then each member's own port
     order, counted separately for inputs and outputs.
     """
     inside = set(members)
     internal = set()
+    outward = set()
     for w in wires:
         if w.src_member in inside and w.dst_member in inside:
             internal.add(PortRef(w.src_member, w.src_port, True))
             internal.add(PortRef(w.dst_member, w.dst_port, False))
+        elif w.src_member in inside:
+            outward.add(PortRef(w.src_member, w.src_port, True))
+    # An output that also feeds the outside stays exposed: its outside
+    # traces need a port on the group to end at.
+    internal -= outward
 
     entries: List[GroupPortEntry] = []
     order = {False: 0, True: 0}

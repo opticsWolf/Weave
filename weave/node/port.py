@@ -35,36 +35,9 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
     renders them visually.
     """
 
-    __slots__ = (
-        '_uuid',                 # Memory slot for UUIDMixin
-        'node',
-        'name',
-        'is_output',
-        'color',
-        'datatype',
-        'port_type',
-        'radius',
-        'connected_traces',
-        '_is_highlighted',
-        '_brush_default',
-        '_brush_highlight',
-        '_cached_path',
-        '_inner_path',
-        '_boundingRect',
-        # Connection State Visuals
-        '_temp_brush',
-        '_temp_opacity',
-        '_is_connection_active',
-        '_temp_inner_brush',
-        # Port Area Extensions
-        'port_description',
-        '_label',
-        'cfg',
-        '_style_manager',
-        '_state_overlay_color',  # New attribute for state overlay color
-        'is_summary_port',       # True for dummy ports on minimized nodes
-        '_auto_disable'          # When True, disables matching widget on connection
-    )
+    # No __slots__: shiboken (PySide6 6.11) corrupts memory when a slotted
+    # QGraphicsItem subclass is subclassed again, and GroupPort
+    # (weave.group.ports) subclasses this.
 
     def __init__(self, parent: 'Node', name: str, datatype: str, is_output: bool,
                  port_description: str = "", existing_uuid: Optional[str] = None):
@@ -82,6 +55,9 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         # Marks dummy ports used when a node is minimized.
         # Summary ports block connection dragging entirely.
         self.is_summary_port: bool = False
+        # Set while the node is a hidden member of a group: the group's
+        # alias port that traces end at instead (weave.group.ports).
+        self._alias: Optional['NodePort'] = None
         self._is_highlighted = False
         self._auto_disable: bool = False
 
@@ -356,7 +332,12 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         """
         Returns the port that should be used for visual connection endpoints.
         Enables port forwarding (e.g., summary ports in minimized nodes).
+
+        A grouped member's port forwards to its alias on the group, and on
+        from there: to the group's summary port when the group is minimized.
         """
+        if self._alias is not None:
+            return self._alias.get_visual_target()
         if hasattr(self.node, 'is_minimized') and self.node.is_minimized:
             if self.is_output:
                 return getattr(self.node, '_summary_output', self)
@@ -392,6 +373,8 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
         self.refresh_label_style()
         self.update()
+        if self._alias is not None:
+            self._alias.update()
 
     def remove_trace(self, trace: 'NodeTrace') -> None:
         if trace in self.connected_traces:
@@ -404,6 +387,8 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
             self.refresh_label_style()
             self.update()
+            if self._alias is not None:
+                self._alias.update()
 
     def get_connections(self) -> List['NodeTrace']:
         """Returns a copy of the connected traces list."""
@@ -597,6 +582,12 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
         return QColor(r, g, b, base_color.alpha())
 
+    def _stands_for_connections(self) -> bool:
+        """Whether the port paints as connected without traces of its own:
+        a summary port whose real ports have traces.  A group's alias port
+        (``weave.group.ports``) answers for its member port."""
+        return self.is_summary_port and self._has_real_connections()
+
     def _has_real_connections(self) -> bool:
         """Check whether the real ports this summary port represents have traces."""
         real_ports = getattr(self.node, 'outputs' if self.is_output else 'inputs', [])
@@ -640,7 +631,7 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
             # Check if this is a summary (dummy) port on a minimised node
             # that stands in for real ports which DO have connections.
             # If so, draw a full circle in the port's own colour.
-            if self.is_summary_port and self._has_real_connections():
+            if self._stands_for_connections():
                 painter.setBrush(own_brush)
                 painter.drawEllipse(QPointF(0, 0), self.radius, self.radius)
             else:
@@ -705,7 +696,7 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
             else:
                 base_inner = self.cfg['inner_color']
 
-            if self.connected_traces or (self.is_summary_port and self._has_real_connections()):
+            if self.connected_traces or self._stands_for_connections():
                 final_inner = self._highlight_colors(base_inner, self.cfg['highlight'], 0)
             else:
                 final_inner = base_inner

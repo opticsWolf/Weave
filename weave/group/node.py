@@ -11,7 +11,8 @@ The group node (``docs/NODE_GROUPS_PLAN.md`` §4.1).
 A ``GroupNode`` is a visual shell over live members: a ``Node``, not a
 ``BaseControlNode``, so it has no ``compute()`` and the engine never
 sees it.  Its body is a :class:`~weave.group.body.GroupBody` holding the
-members' own widget cores.  It is built from a
+members' own widget cores, and its ports are alias ports
+(:mod:`weave.group.ports`) for the members' exposed ports.  It is built from a
 :class:`~weave.group.model.GroupSpec` and reads its live state back into
 one (:meth:`GroupNode.current_spec`).
 
@@ -27,15 +28,19 @@ that reads it (saving, the minimap) sees the right place.
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
-from weave.group.model import GroupSpec
+from weave.group.model import GroupSpec, default_port_label
+from weave.group.ports import GroupPort
+from weave.logger import get_logger
 from weave.node.core import Node
 from weave.widgetcore.proxy_mixin import ProxyMixin
+
+log = get_logger("GroupNode")
 
 __all__ = ["GroupNode", "GroupCores", "is_group_node"]
 
@@ -108,6 +113,70 @@ class GroupNode(Node):
     def spec(self) -> GroupSpec:
         """The spec the group was built from (do not edit in place)."""
         return self._spec
+
+    def attach_members(self, members: Mapping[str, Node]) -> None:
+        """Take *members* (UUID → node, already hidden) and alias their
+        exposed ports onto the group's edges."""
+        self.members = dict(members)
+        titles = {uid: m.header.full_title() for uid, m in self.members.items()}
+        for is_output in (False, True):
+            for entry in self._spec.ports_on(is_output):
+                member = self.members.get(entry.member)
+                port = (member.find_port(entry.port, is_output=is_output)
+                        if member is not None else None)
+                if port is None:
+                    log.warning(f"group {self._spec.title!r}: member port "
+                                f"{entry.member}.{entry.port} not found; not exposed")
+                    continue
+                label = entry.label or default_port_label(
+                    titles.get(entry.member, entry.member), entry.port)
+                alias = GroupPort(self, entry, port, label)
+                (self.outputs if is_output else self.inputs).append(alias)
+                if hasattr(self, "_overlay_color"):
+                    alias.set_state_overlay(self._overlay_color)
+                port._alias = alias
+                if not entry.visible:
+                    alias.setVisible(False)
+        self._follow()
+        self.auto_resize()
+        self.update_geometry()
+        self._update_all_connected_traces()
+
+    def detach_members(self) -> Dict[str, Node]:
+        """Let go of the members: their ports are their own again.
+
+        The alias ports stay (owning no traces) until the group node is
+        removed.  Returns the members.
+        """
+        for alias in self.alias_ports():
+            if alias.member_port._alias is alias:
+                alias.member_port._alias = None
+        members, self.members = self.members, {}
+        return members
+
+    def alias_ports(self) -> List[GroupPort]:
+        return [p for p in self.inputs + self.outputs if isinstance(p, GroupPort)]
+
+    def _set_ports_visible(self, visible: bool):
+        """Minimize hides every port and expanding shows every port; a
+        port the spec hides stays hidden."""
+        super()._set_ports_visible(visible)
+        if visible:
+            for alias in self.alias_ports():
+                if not alias.entry.visible:
+                    alias.setVisible(False)
+
+    def _update_all_connected_traces(self):
+        """The group's own traces (none) and every trace on an aliased
+        member port: they end at the group."""
+        super()._update_all_connected_traces()
+        for alias in getattr(self, "inputs", []) + getattr(self, "outputs", []):
+            member_port = getattr(alias, "member_port", None)
+            for trace in list(getattr(member_port, "connected_traces", [])):
+                try:
+                    trace.update_path()
+                except (RuntimeError, AttributeError) as e:
+                    log.debug(f"group trace update skipped: {e}")
 
     def member_cores(self):
         cores = []

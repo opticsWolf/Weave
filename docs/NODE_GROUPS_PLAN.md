@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1
-and 2 done; phases 3–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–3
+done; phases 4–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -95,7 +95,8 @@ view group doesn't block it later (§9).
   covers both ports wired to the outside and free ports, and all of them start
   **visible**.
 - **Internal** ports are member ports wired to each other. They are not exposed,
-  and the traces between them are hidden.
+  and the traces between them are hidden. An output that feeds both a member and
+  the outside stays exposed, so its outside traces have a port to end at.
 - Exposed ports are listed on the group's edges, inputs left and outputs right,
   in member order (top-left to bottom-right). Each label reads `Member · port`
   by default and can be renamed in the dialog.
@@ -468,12 +469,12 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     - clear-canvas ungroups first;
     - the serializer skips group nodes, so a saved file has the members
       ungrouped and in place.
-  - Outside traces still end at the hidden member ports until phase 3's
-    alias ports.
+  - Phase 3 made outside traces end at the group's alias ports; before it
+    they ended at the hidden member ports.
   - Tests: `tests/test_group_ops.py`, including delete-then-undo: the
     members come back as new instances and the group rebuilds over them.
 
-**Phase 3 — alias ports.**
+**Phase 3 — alias ports.** *Done.*
 - `GroupPort`, `_alias`, the `get_visual_target` chain, resolving aliases in
   `ConnectionFactory` and the drag state; trace updates on group move.
 - Tests:
@@ -481,6 +482,34 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - dragging onto a group port wires the member;
   - minimized group chains to its summary ports;
   - the hidden/visible rules.
+- As built:
+  - `weave/group/ports.py`: `GroupPort(NodePort)` holds its `member_port`
+    and spec `entry`. It owns no traces, is labelled with the group label
+    alone, and lights as connected when its member port is.
+  - `NodePort`:
+    - `_alias` is checked first in `get_visual_target()`, so a member
+      port forwards to its alias and, when the group is minimized, on to
+      the group's summary port;
+    - `add_trace` / `remove_trace` repaint the alias;
+    - `NodePort` lost its `__slots__`, because shiboken (PySide6 6.11)
+      corrupts memory when a slotted `QGraphicsItem` subclass is
+      subclassed again.
+  - `GroupNode.attach_members` builds one alias per spec entry, in spec
+    order, and hides the ones whose entry is not visible. A minimize/expand
+    keeps those hidden. `detach_members` clears the aliases.
+  - Traces on aliased member ports are redrawn when the group moves.
+  - `PortUtils.resolve_alias` maps a group port to its member port:
+    - `ConnectionFactory.create` and `are_compatible` resolve both ends, so a
+      trace only ever joins real ports;
+    - `are_compatible` refuses two ports of the same group (internal wiring
+      is the dialog's job, phase 5);
+    - the press-on-port drag state, the shake gesture and "Disconnect"
+      resolve aliases too.
+  - `PortFinder` skips hidden ports.
+  - `infer_ports` keeps exposed an output that feeds both a member and the
+    outside (§2.3).
+  - Tests: `tests/test_group_ports.py`. Real drags onto and from a group
+    port use the interaction harness.
 
 **Phase 4 — look.**
 - `HeaderIconButton` refactor plus `GroupButton`; the double outline and its

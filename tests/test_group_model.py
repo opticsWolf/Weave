@@ -75,6 +75,14 @@ def test_ports_wired_between_members_are_internal():
         ("a", "x", False), ("b", "gain", False), ("b", "y", True)]
 
 
+def test_an_output_feeding_a_member_and_the_outside_is_exposed():
+    wires = [Wire("a", "out", "b", "in"), Wire("a", "out", "outside", "i")]
+    exposed = [(p.member, p.port, p.is_output)
+               for p in infer_ports(["a", "b"], PORTS, wires)]
+    assert ("a", "out", True) in exposed
+    assert ("b", "in", False) not in exposed
+
+
 def test_ports_wired_outside_and_free_ports_are_both_exposed_and_visible():
     wires = [Wire("outside", "o", "a", "x"), Wire("b", "y", "outside", "i")]
     exposed = infer_ports(["a", "b"], PORTS, wires)

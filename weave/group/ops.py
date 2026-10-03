@@ -11,7 +11,8 @@ Grouping and ungrouping on the live canvas (``docs/NODE_GROUPS_PLAN.md``
 
 :func:`group_nodes` builds a :class:`~weave.group.node.GroupNode` over
 the given members: it hides them, moves their content widgets into the
-group's panes and hides the traces between them.  :func:`ungroup`
+group's panes, hides the traces between them and aliases the members'
+other ports onto the group, so outside traces end there.  :func:`ungroup`
 reverses it exactly and removes the group node.  Nothing is rewired and
 nothing is recomputed: the members stay live nodes throughout.
 
@@ -209,8 +210,7 @@ def group_nodes(canvas, nodes: Sequence[Any],
         member.setVisible(False)
     for trace in _internal_traces(members):
         trace.setVisible(False)
-    group.members = members
-    group._follow()
+    group.attach_members(members)
     for member in members.values():
         _retheme(member)
 
@@ -230,17 +230,18 @@ def ungroup(canvas, group: GroupNode) -> GroupSpec:
     Returns the group's spec as it stood, which regroups it exactly.
     """
     spec = group.current_spec()
-    members = dict(group.members)
+    positions = {uid: group.member_pos(uid) for uid in group.members}
+    members = group.detach_members()
     for uid, member in members.items():
         _give_content(member, group.group_body.pane(uid).release())
         member._group = None
-        member.setPos(*group.member_pos(uid))
+        member.setPos(*positions[uid])
         member.setVisible(True)
-    group.members = {}
     for trace in _internal_traces(members):
         trace.setVisible(True)
-        if hasattr(trace, "update_path"):
-            trace.update_path()
+    for member in members.values():
+        # Traces that ended at the group's ports end at the member again.
+        member._update_all_connected_traces()
 
     canvas.remove_node(group)
     for member in members.values():

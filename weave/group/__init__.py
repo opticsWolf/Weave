@@ -34,6 +34,7 @@ __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
     "infer_layout": "weave.group.layout:infer_layout",
     "GroupNode": "weave.group.node:GroupNode",
     "is_group_node": "weave.group.node:is_group_node",
+    "GroupPort": "weave.group.ports:GroupPort",
     "GroupBody": "weave.group.body:GroupBody",
     "MemberPane": "weave.group.body:MemberPane",
     "WeaveGroupSplitter": "weave.group.splitter:WeaveGroupSplitter",
