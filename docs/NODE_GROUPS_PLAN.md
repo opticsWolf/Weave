@@ -1329,6 +1329,17 @@ All six fail without the change.
   - **Lace 0.9.4** fixed a queued `_show_if_any_tab` running after the
     window's tab buttons were deleted (a harmless `RuntimeError` at
     teardown; Lace's `sidebar-pinning-fixes.md` §10).
+  - **Frozen docks after *Add Layout…* (Lace 0.9.5):** the name dialog is
+    a frameless Lace dialog, a child of the main window, and
+    qframelesswindow calls `winId()` in its constructor. Qt then made
+    the dialog's sibling, the main window's `DockContainerWidget`,
+    native as well, and the docks took no clicks for the rest of the
+    session (the same symptom as the frozen dock in §7). Any Lace dialog
+    on the main window did it. Lace 0.9.5 sets
+    `AA_DontCreateNativeWidgetSiblings` in `DockManager`; Weave's floor
+    is 0.9.5. Test: `test_add_layout_leaves_the_docks_alien`
+    (`tests/test_session_layouts.py`). Write-up:
+    `Lace/native-sibling-freeze.md`.
 
 ---
 

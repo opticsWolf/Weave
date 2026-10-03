@@ -17,8 +17,9 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
-from PySide6.QtCore import QEvent, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QKeyEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from interaction_harness import pump  # noqa: E402
 from lace import DockWidgetArea  # noqa: E402
@@ -511,3 +512,32 @@ def test_a_hidden_inspector_is_shown_again(host):
     commands.cmd_set_dock_panel_visible(dock, True)
     pump(20)
     assert not dock.is_closed()
+
+
+def _accept_modal(app) -> None:
+    """Accept the modal dialog once it is up."""
+    dialog = app.activeModalWidget()
+    if dialog is None:
+        QTimer.singleShot(20, lambda: _accept_modal(app))
+    else:
+        dialog.accept()
+
+
+def test_add_layout_leaves_the_docks_alien(host):
+    """The name dialog is a frameless Lace dialog that takes a native
+    handle as it is built.  Before lace-dock 0.9.5, Qt made its sibling,
+    the main window's dock container, native too, and the docks stopped
+    taking clicks for the rest of the session."""
+    commands, *_rest, sink = host
+    commands.cmd_mirror_node(sink)
+    pump(20)
+    app = QApplication.instance()
+    QTimer.singleShot(0, lambda: _accept_modal(app))
+    commands.cmd_add_layout()
+    pump(20)
+    assert commands.layout_names == ["Layout 1"]
+    window = commands._get_main_window()
+    natives = [type(w).__name__ for w in window.findChildren(QWidget)
+               if w.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+               and not w.isWindow()]
+    assert natives == []
