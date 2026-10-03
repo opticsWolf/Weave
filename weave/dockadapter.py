@@ -43,8 +43,9 @@ Dock modes
 DYNAMIC
     Follows canvas selection.  When the user clicks a node, the panel
     rebuilds its mirrors for that node.  Clicking empty space clears
-    the panel.  Closing the dock only hides it — reopen from the
-    Window menu or ``dock.show()`` and it resumes following selection.
+    the panel.  ``hide_dock()`` / ``show_dock()`` hide and re-show it,
+    following selection again.  Closing it (its close button) removes
+    it: the panel commands take it out of Lace and delete it.
 
     The area title bar shows a generic label (e.g. "Inspector").
     The *panel header* shows the node name.
@@ -53,7 +54,8 @@ STATIC
     Permanently bound to one specific node.  If the linked node is
     deleted (removed from the scene or garbage-collected), the dock
     automatically closes and cleans up.  Closing the dock manually
-    also unlinks from the node.
+    also unlinks from the node, and the dock is removed.  Hiding it
+    (``hide_dock()``) keeps it linked.
 
     The dock title shows the **node name** (updated if renamed).
     The panel header's title row is hidden to avoid redundancy.
@@ -132,6 +134,7 @@ from PySide6.QtWidgets import (
 )
 
 from lace import DockWidget, DockWidgetArea, DockWidgetFeature
+from shiboken6 import isValid as _cpp_is_valid
 
 if TYPE_CHECKING:
     from weave.node.core import Node
@@ -193,6 +196,8 @@ class NodeDockAdapter(DockWidget):
 
         self._mode: DockMode = DockMode.DYNAMIC
         self._selection_scene: Optional[QGraphicsScene] = None
+        # True while hide_dock() closes the dock through Lace.
+        self._hiding = False
 
         # Forward panel signals
         self._panel.node_bound.connect(self.node_bound)
@@ -481,20 +486,40 @@ class NodeDockAdapter(DockWidget):
         Lace 0.7 does not auto-show a widget when it is added to the
         manager, so this is the explicit dock-level show: it re-opens a
         closed area, makes the dock the current tab of its area, and
-        shows the frame.  A dock that has never been placed in a manager
-        is shown directly.
+        shows the frame.  A dock hidden by :meth:`hide_dock` is re-opened
+        through Lace.  A dock that has never been placed in a manager is
+        shown directly.
         """
         area = self.dock_area_widget()
         if area is None:
             super().show()
+            return
+        if self.is_closed():
+            self.toggle_view(True)
             return
         if not area.isVisible():
             area.toggle_view(True)
         area.set_current_dock_widget(self)
 
     def hide_dock(self) -> None:
-        """Hide the dock content without unlinking (non-destructive)."""
-        super().hide()
+        """Hide the dock without unlinking it (non-destructive).
+
+        Hidden through Lace, like its close button, so the tab goes and
+        an area left with no open dock hides; hiding only the frame left
+        the area showing an empty, stale tab.  Unlike a close, the panel
+        keeps its node and the dock stays registered: :meth:`show_dock`
+        brings it back as it was.
+        """
+        if self.dock_area_widget() is None:
+            super().hide()
+            return
+        if self.is_closed():
+            return
+        self._hiding = True
+        try:
+            self.toggle_view(False)
+        finally:
+            self._hiding = False
 
     def close_dock(self) -> None:
         """Close the dock through Lace (tab hidden, ``closed`` emitted)."""
@@ -520,7 +545,12 @@ class NodeDockAdapter(DockWidget):
         The static lock is released and ``dock_closed`` lets external
         managers drop their references; the dock itself is removed and
         destroyed by whoever owns the registry (PanelCommands).
+
+        A :meth:`hide_dock` closes through Lace too, but is no close:
+        the panel keeps its node and nobody is told.
         """
+        if self._hiding:
+            return
         if self._mode == DockMode.STATIC:
             self._panel.unbind()
         else:
@@ -604,9 +634,9 @@ class NodeDockAdapter(DockWidget):
                         geo.get("height", self.height()))
 
         if state.get("visible", True):
-            self.show()
+            self.show_dock()
         else:
-            self.hide()
+            self.hide_dock()
 
     @staticmethod
     def save_layout(dock_manager: Any) -> str:
@@ -686,6 +716,11 @@ class NodeDockAdapter(DockWidget):
         explicitly locked it to a specific node via the pin toggle.
         """
         if self._selection_scene is None:
+            return
+        if not _cpp_is_valid(self._selection_scene):
+            # The canvas went first (a host tearing down); a deferred
+            # sync or a late show must not call into it.
+            self._selection_scene = None
             return
 
         # A pinned panel ignores selection until the user unpins.

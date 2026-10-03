@@ -805,6 +805,39 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   spec, so it applies and undoes with the rest of the edit.
 - Tests: `tests/test_group_icon.py`.
 
+**After phase 8 — hiding and closing panels.** *Done.*
+- Reported: hiding or closing an inspector or a mirror left Lace drawing
+  stale title bars, or in a broken state.
+- **Hiding** (`NodeDockAdapter.hide_dock`) used `QWidget.hide` on the dock
+  only. Its Lace area stayed up with a tab and no content. It now goes
+  through `toggle_view(False)`, which hides the area too. The node link is
+  kept, and `dock_closed` is not emitted (`_hiding` guard). `show_dock`
+  reopens a closed dock with `toggle_view(True)`.
+- **Closing** (the tab's close button) left the dock in Lace, closed and
+  unbound, while Weave forgot it. The orphan kept its area, and the next
+  mirror of the node added a second dock under the same objectName. Now
+  `_on_static_dock_closed` / `_on_dynamic_dock_closed` take a closed dock
+  out of the manager (`remove_dock_widget`, only if the name still maps to
+  that dock) and delete it, deferred one event pass. Close-all, a deleted
+  node and an ungroup go through the same `_close_and_discard`.
+- **Placement:** a new mirror or inspector docks beside the last *open*
+  one (`_open_area_of`), not into a hidden area.
+- Mirroring a hidden mirror shows the same dock again.
+- **Teardown order:** the deferred discard is bound to the canvas, an
+  inspector skips its selection sync once its canvas is deleted, and the
+  canvas orchestrator's debounce timer is owned by the scene. That timer
+  had no parent, so a recalculation scheduled by a view resize (closing
+  panels resizes the canvas) could fire on a deleted canvas.
+- Tests: `tests/test_dock_close_hide.py`.
+- **"Frozen" group mirror: not reproduced.** Tried on the real platform
+  with window-routed input: basic and library nodes, the context menu's
+  *Mirror to Panel*, edits, undo, re-mirror, and hide then re-mirror,
+  before and after the fix. A sweep groups each of the 80 registered node
+  types with an Int node, mirrors the group and checks that every mirrored
+  widget is enabled, visible, sized and hit-testable: no failures. It may
+  have been the broken dock state above, or a Veil node. Open until there
+  are steps to reproduce.
+
 ---
 
 ## 8. Risks
@@ -873,6 +906,46 @@ Each phase ends usable and tested. Every phase is roughly one PR.
       option; it would be an undoable edit).
   - Tests: drag a dock splitter, edit the group, and the dock keeps its
     sizes; save and load, and they come back.
+- **Canvas: 1 px white border on light themes.** Assessed, not fixed.
+  - Source: `CanvasView` is a `QGraphicsView`, so it keeps `QFrame`'s
+    default `StyledPanel` frame (`lineWidth` 1, `frameWidth` 1). Lace sets
+    `dockWidgetContent` on a dock's content widget, and LaceStyle's
+    `PE_Frame` (`lace/style/_primitives.py`, `frame`) then paints nothing,
+    since "the card is its frame". The frame's 1 px margin stays reserved,
+    though, and shows the view's own fill, `QPalette.Base`. On light
+    themes Base is `#ffffff` against the canvas' `#eeeef1`; on dark themes
+    Base sits close to the canvas colour, so the ring is hard to see.
+  - Measured: the edge pixels are `#ffffff`; with `NoFrame` they match the
+    canvas background.
+  - Not the cause, but related: on light themes `QPalette.Mid` and `Dark`
+    come out white as well, because Lace's light themes step `color_mid`
+    and `color_dark` *lighter* off the panel (`dock_theme.py`, `d = -1`).
+    The fallback `_weave_surface_roles` (`palette_bridge.py`) does the
+    same for `color_mid`, using `lighter(130)`. Anything that draws a
+    bevel from those roles is invisible on light themes.
+  - Fix: `self.setFrameShape(QFrame.Shape.NoFrame)` in `CanvasView`, one
+    line. Or, in Lace, return a frame width of 0 for dock content whose
+    frame it skips, so every dock-hosted scroll area loses the ring.
+- **Light themes: a selected node's body goes too light.** Assessed, not
+  fixed.
+  - Source: `_update_colors` (`node/config_mixin.py`) lightens the body by
+    `hl_body_bg` (HSL lightness, `highlight_colors` in `node/enums.py`).
+    The default in `core_theme.py` is `+5`, and `hl_header_bg` is `+15`.
+    The basic/neo themes (`basic_themes.py`, `_colours`) don't override
+    them. On `light` the body `#f9f9fc` (L 251) clips to `#ffffff`. Every
+    widget field in the body follows the body, because `surface_roles`
+    keeps the field depth relative to the body, so the whole node goes
+    flat white. On `cream`, `#fcf9f3` goes to `#fefdfc`.
+  - The theme value exists: `hl_body_bg`, per theme, in the NODE category,
+    and negative values work (darker). Set it in `_colours` for
+    `p.is_light`, as is already done for `header_bottom_line_shift` and
+    `label_connected_color_shift`: for example `"hl_body_bg": -6 if light
+    else 5`. A selected light node then darkens slightly, which matches
+    how light UIs show selection. Consider `hl_header_bg` too (`+15`
+    lightens the light themes' pale headers a lot), and leave the
+    selection border (`sel_border_color`) to carry the selection.
+  - Affects every light palette (`light`, `cream`, `neutral`, `caramel`),
+    on both the basic and the neo geometry.
 
 ---
 

@@ -48,8 +48,9 @@ class CanvasOrchestrator:
         if not QApplication.instance():
             raise RuntimeError("QApplication must be initialized before CanvasOrchestrator.")
 
-        # Debounced resize timer
-        self._resize_timer = QTimer()
+        # Debounced resize timer; owned by the scene, so a pending
+        # recalculation dies with it instead of firing on a dead canvas.
+        self._resize_timer = QTimer(scene)
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(debounce_ms)
         self._resize_timer.timeout.connect(self.recalculate_bounds)

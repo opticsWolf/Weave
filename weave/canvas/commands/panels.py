@@ -89,12 +89,6 @@ class PanelCommandsMixin(CommandsBase):
         if main_win is None:
             log.warning("Cannot add dynamic panel: no QMainWindow found.")
             return
-
-        DockAdapter = self._get_dock_adapter_class()
-        main_win = self._get_main_window()
-        if main_win is None:
-            log.warning("Cannot add dynamic panel: no QMainWindow found.")
-            return
         manager = self._get_dock_manager()
         if manager is None:
             log.warning("Cannot add dynamic panel: no lace DockManager.")
@@ -106,21 +100,17 @@ class PanelCommandsMixin(CommandsBase):
         )
 
         from lace import DockWidgetArea
-        if self._dynamic_docks:
-            # Split beside the most recently added dynamic dock's area
-            # (Lace derives the split orientation from the area).
-            target = self._dynamic_docks[-1]
-            manager.add_dock_widget(
-                DockWidgetArea.left, dock,
-                target_area=target.dock_area_widget(),
-            )
-        else:
-            # First one gets added normally
-            manager.add_dock_widget(DockWidgetArea.left, dock)
+        # Split beside the most recently added open dynamic dock's area
+        # (Lace derives the split orientation from the area); the first
+        # one, or one with only hidden docks before it, goes left.
+        manager.add_dock_widget(
+            DockWidgetArea.left, dock,
+            target_area=self._open_area_of(self._dynamic_docks),
+        )
         dock.show_dock()  # Lace 0.7 does not auto-show on add
 
-        # When the user closes via the tab/area close button, remove from
-        # the list.
+        # Closed (tab/area close button): out of the list, out of Lace.
+        dock.dock_closed.connect(lambda: self._on_dynamic_dock_closed(dock))
         dock.destroyed.connect(lambda: self._dynamic_docks_discard(dock))
         self._dynamic_docks.append(dock)
 
@@ -140,16 +130,64 @@ class PanelCommandsMixin(CommandsBase):
 
     def cmd_remove_all_dynamic_panels(self) -> None:
         """Destroy all dynamic inspector panels."""
-        manager = self._get_dock_manager()
         for dock in list(self._dynamic_docks):
-            try:
-                if manager is not None:
-                    manager.remove_dock_widget(dock)
-                dock.close_dock()
-                dock.deleteLater()
-            except RuntimeError:
-                pass
+            self._close_and_discard(dock)
         self._dynamic_docks.clear()
+
+    def _on_dynamic_dock_closed(self, dock) -> None:
+        """An inspector's close button: drop it, and take it out of Lace
+        once Lace has finished closing it."""
+        self._dynamic_docks_discard(dock)
+        self._discard_dock_later(dock)
+
+    # ── Dock disposal ────────────────────────────────────────────────────
+    #
+    # A closed dock is taken out of Lace and deleted.  Lace keeps a closed
+    # dock in its area for re-opening, but Weave has already let go of it
+    # (unbound, out of the registry): left there it was an orphan in the
+    # layout, and mirroring the node again added a second dock under the
+    # same objectName beside it.  Hiding (hide_dock) is not closing.
+
+    def _discard_dock(self, dock) -> None:
+        """Take *dock* out of Lace and delete it; once per dock."""
+        if not _cpp_is_valid(dock) or getattr(dock, "_weave_discarded", False):
+            return
+        dock._weave_discarded = True
+        manager = self._get_dock_manager()
+        try:
+            if manager is not None and manager.find_dock_widget(dock.objectName()) is dock:
+                manager.remove_dock_widget(dock)
+            dock.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _discard_dock_later(self, dock) -> None:
+        """:meth:`_discard_dock` one event-loop turn later: from inside a
+        Lace close, which is still using the dock.  Bound to the canvas:
+        dropped if the canvas goes first (a host tearing down)."""
+        from PySide6.QtCore import QTimer
+        if _cpp_is_valid(self._canvas):
+            QTimer.singleShot(0, self._canvas, lambda: self._discard_dock(dock))
+
+    def _close_and_discard(self, dock) -> None:
+        """Close *dock* (its panel lets go), then discard it."""
+        if not _cpp_is_valid(dock):
+            return
+        try:
+            dock.close_dock()
+        except RuntimeError:
+            pass
+        self._discard_dock(dock)
+
+    @staticmethod
+    def _open_area_of(docks: List[Any]) -> Optional[Any]:
+        """The area of the last of *docks* that is open, or None."""
+        for dock in reversed(docks):
+            if _cpp_is_valid(dock) and not dock.is_closed():
+                area = dock.dock_area_widget()
+                if area is not None:
+                    return area
+        return None
 
     # Backward-compatible alias used by cmd_close_all_panels.
     cmd_remove_dynamic_panel = cmd_remove_all_dynamic_panels
@@ -195,7 +233,7 @@ class PanelCommandsMixin(CommandsBase):
         if existing is not None:
             problem = self._static_dock_problem(existing, node)
             if problem is None:
-                existing.show()
+                existing.show_dock()
                 existing.raise_()
                 return
             log.warning(
@@ -217,26 +255,22 @@ class PanelCommandsMixin(CommandsBase):
         from lace import DockWidgetArea
 
         dock = DockAdapter.create_static(title, node, parent=main_win)
-        if self._static_docks:
-            # Split relative to the last static dock added (Lace derives
-            # the orientation from the area).
-            last_dock = list(self._static_docks.values())[-1]
-            manager.add_dock_widget(
-                DockWidgetArea.left, dock,
-                target_area=last_dock.dock_area_widget(),
-            )
-        else:
-            # Add to the left area if it's the first static panel
-            manager.add_dock_widget(DockWidgetArea.left, dock)
+        # Split relative to the last open static dock (Lace derives the
+        # orientation from the area); the first one goes left.
+        manager.add_dock_widget(
+            DockWidgetArea.left, dock,
+            target_area=self._open_area_of(list(self._static_docks.values())),
+        )
         dock.show_dock()  # Lace 0.7 does not auto-show on add
 
         # Clean up when the node is deleted.
         dock.panel.linked_node_lost.connect(
             lambda _id=node_id: self._unregister_static_dock(_id)
         )
-        # Clean up when the user clicks the dock's close (X) button.
+        # Clean up when the user clicks the dock's close (X) button: out
+        # of the registry, and out of Lace once its close is done.
         dock.dock_closed.connect(
-            lambda _id=node_id: self._unregister_static_dock(_id, destroy=False)
+            lambda _id=node_id, _d=dock: self._on_static_dock_closed(_id, _d)
         )
         # ...and when the dock dies some other way (a parent teardown, a
         # host deleting it): forget it, so it is never re-shown dead.
@@ -244,6 +278,10 @@ class PanelCommandsMixin(CommandsBase):
             lambda *_a, _id=node_id, _d=dock: self._forget_static_dock(_id, _d)
         )
         self._static_docks[node_id] = dock
+
+    def _on_static_dock_closed(self, node_id: str, dock) -> None:
+        self._forget_static_dock(node_id, dock)
+        self._discard_dock_later(dock)
 
     def _forget_static_dock(self, node_id: str, dock) -> None:
         """Drop *dock* from the registry if it is still the one there."""
@@ -254,11 +292,11 @@ class PanelCommandsMixin(CommandsBase):
     def _static_dock_problem(dock, node) -> Optional[str]:
         """Why *dock* cannot be re-shown for *node*, or None if it can.
 
-        A static dock stays registered after its close button (it is kept
-        for re-showing), so it can go bad in between: deleted underneath,
-        unbound from its node, or built while the node had bindings the
-        panel failed to mirror.  Re-showing such a dock used to leave an
-        empty, silent panel.
+        A static dock stays registered while it is hidden (``hide_dock``),
+        so it can go bad in between: deleted underneath, unbound from its
+        node, or built while the node had bindings the panel failed to
+        mirror.  Re-showing such a dock used to leave an empty, silent
+        panel.  (Its close button discards it.)
         """
         if not _cpp_is_valid(dock):
             return "was deleted"
@@ -287,21 +325,12 @@ class PanelCommandsMixin(CommandsBase):
 
         Args:
             node_id:  The node UUID string key.
-            destroy:  If True, call close() + deleteLater() on the dock.
-                      Set to False when called from dock_closed (the dock
-                      is already closing itself — calling close() again
-                      would re-enter closeEvent).
+            destroy:  If True, close the dock, take it out of Lace and
+                      delete it.  False only forgets it.
         """
         dock = self._static_docks.pop(node_id, None)
         if dock is not None and destroy:
-            try:
-                manager = self._get_dock_manager()
-                if manager is not None:
-                    manager.remove_dock_widget(dock)
-                dock.close_dock()
-                dock.deleteLater()
-            except RuntimeError:
-                pass
+            self._close_and_discard(dock)
 
     def has_static_panel(self, node: QGraphicsItem) -> bool:
         """Return True if a static panel already exists for *node*."""
