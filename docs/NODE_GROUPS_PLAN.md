@@ -925,20 +925,21 @@ frame theme on, then off):
   The caption's visibility is set only once it is in its layout. The
   member panels of `GroupPanel` were the only widgets on the mirror path
   that were shown without a parent.
-- **Node bodies opt out.** A node's body widget (the proxy root in
-  `weave/node/components.py`) is a window only to Qt, so it is themed
-  like one: Lace called DWM on every node body. It now sets
-  `laceNativeFrame = False`. Qt still gives it a window handle of its
-  own, but Lace leaves it alone.
 - **Recovery:** a session that already froze stays frozen until the app
   restarts.
 
-**Open (Lace).** `NativeFrameTheme` should not call `winId()` on a widget
-that is a window only because it has no parent yet: one shown and then
-reparented in the same event-loop turn, or one embedded in a
-`QGraphicsProxyWidget`. Any app that shows a parentless widget can freeze
-its docks this way. That change belongs in the Lace repo, then a
-`lace-dock` floor bump here.
+**Fixed in Lace 0.9.2** (Weave's floor is now `lace-dock>=0.9.2`).
+`apply_native_frame` reads the handle with `internalWinId()` and never
+creates one. The damage came from the `WinIdChange` event that Qt sends
+while it reparents a widget: the old handle is already gone, but the
+widget still reports `isWindow()`, and `winId()` made a new, native one.
+Lace also skips widgets embedded in a `QGraphicsScene`, such as node
+bodies. That replaces the `laceNativeFrame = False` opt-out on them,
+which Weave had for a while.
+
+On Windows with 0.9.2 and the old `GroupPanel`, the captions still flash
+as windows, but no widget goes native. Weave's own fix stays, since it
+also stops the flash.
 
 **Tests** (`tests/test_group_member_panels.py`):
 
