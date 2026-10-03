@@ -39,8 +39,8 @@ from weave.logger import get_logger
 
 log = get_logger("GroupEdit")
 
-__all__ = ["GroupEdit", "apply_edit", "wired_outside", "member_wires", "member_ports",
-           "REMOVED_GAP"]
+__all__ = ["GroupEdit", "apply_edit", "fit_spec", "wired_outside", "member_wires",
+           "member_ports", "REMOVED_GAP"]
 
 #: Space between the group and the members removed from it, set below it.
 REMOVED_GAP = 40.0
@@ -127,7 +127,7 @@ def apply_edit(canvas, group: GroupNode, edit: GroupEdit, manager) -> Optional[G
             log.info(f"group {old.title!r} dissolved: {len(keep)} member(s) left")
             return None
 
-        spec = _final_spec(edit.spec, {m: members[m] for m in keep})
+        spec = fit_spec(edit.spec, {m: members[m] for m in keep})
         rebuilt = group_nodes(canvas, [members[m] for m in spec.members], spec)
         manager.push(GroupNodesCommand(rebuilt.current_spec()))
         return rebuilt
@@ -141,7 +141,7 @@ def _live_members(canvas, spec: GroupSpec) -> Dict[str, Any]:
     return {uid: index[uid] for uid in spec.members if uid in index}
 
 
-def _final_spec(edited: GroupSpec, kept: Dict[str, Any]) -> GroupSpec:
+def fit_spec(edited: GroupSpec, kept: Dict[str, Any]) -> GroupSpec:
     """*edited* over the *kept* members, its ports following the wiring
     as it is now.  A port wired to the outside can't stay hidden."""
     spec = restrict_spec(edited, kept)

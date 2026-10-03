@@ -127,6 +127,9 @@ class LoadReport:
 
     resolutions: List[Resolution] = field(default_factory=list)
     dropped_connections: List[str] = field(default_factory=list)
+    #: Node groups that could not be restored as saved: dropped (their
+    #: members stay, ungrouped) or restored without missing members.
+    group_notes: List[str] = field(default_factory=list)
 
     def add(self, res: Resolution) -> None:
         self.resolutions.append(res)
@@ -145,7 +148,8 @@ class LoadReport:
 
     @property
     def is_clean(self) -> bool:
-        return not self.needs_attention and not self.dropped_connections
+        return (not self.needs_attention and not self.dropped_connections
+                and not self.group_notes)
 
     def summary_lines(self) -> List[str]:
         """Report lines, most severe first.  Empty when nothing happened."""
@@ -161,6 +165,9 @@ class LoadReport:
         if self.dropped_connections:
             lines.append(f"CONNECTIONS DROPPED ({len(self.dropped_connections)}):")
             lines.extend(f"  • {c}" for c in self.dropped_connections)
+        if self.group_notes:
+            lines.append(f"GROUPS ({len(self.group_notes)}):")
+            lines.extend(f"  • {g}" for g in self.group_notes)
         return lines
 
     def to_dict(self) -> Dict[str, Any]:
@@ -178,6 +185,7 @@ class LoadReport:
                 for r in self.needs_attention
             ],
             "dropped_connections": list(self.dropped_connections),
+            "group_notes": list(self.group_notes),
         }
 
 

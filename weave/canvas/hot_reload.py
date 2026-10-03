@@ -265,6 +265,11 @@ def _apply_swaps(canvas,
         log.debug("No evaluation context for the swap: %r", exc)
 
     with batch:
+        # A group holds its members' widgets: dissolve the groups over
+        # the nodes about to be rebuilt, and rebuild them after.
+        from weave.group.persist import dissolve_touching, regroup
+        group_specs = dissolve_touching(canvas, (s.uid for s in swaps))
+
         index = _node_index(canvas)
 
         for swap in swaps:
@@ -330,6 +335,8 @@ def _apply_swaps(canvas,
                                          validate=True, trigger_compute=True)
             except Exception as exc:  # noqa: BLE001 — report, do not abort
                 outcome.dropped_connections.append(f"{label} ({exc})")
+
+        regroup(canvas, group_specs)
 
     if hasattr(canvas, "update"):
         canvas.update()

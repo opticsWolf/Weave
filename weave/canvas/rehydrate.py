@@ -125,9 +125,15 @@ def rehydrate_placeholders(canvas, registry=None,
     if not records:
         return report
 
-    # 2. Capture the wires before the placeholders go.  Connections are
-    #    recorded by node id and port name, so they survive the swap.
+    # 2. Dissolve the groups over placeholders about to be rebuilt (a
+    #    group holds its members' widgets); they are rebuilt at the end.
     from weave.canvas.serializer import _get_node_id
+    from weave.group.persist import dissolve_touching, regroup
+
+    group_specs = dissolve_touching(canvas, (_get_node_id(n) for n in records))
+
+    # 3. Capture the wires before the placeholders go.  Connections are
+    #    recorded by node id and port name, so they survive the swap.
 
     id_map = {item: _get_node_id(item) for item in canvas.items()
               if hasattr(item, "get_state") and hasattr(item, "unique_id")}
@@ -177,6 +183,8 @@ def rehydrate_placeholders(canvas, registry=None,
 
         if report.revived:
             serializer._restore_connections(connections, canvas, node_map)
+
+        regroup(canvas, group_specs)
 
     for line in report.summary_lines():
         log.info(line)

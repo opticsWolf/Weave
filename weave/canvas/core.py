@@ -12,7 +12,7 @@ A high-performance PySide6 node-graph canvas with state-machine-based
 interaction, atomic state transitions, and O(1) port dimming.
 """
 
-from typing import Optional, Tuple, List, Type
+from typing import Dict, Optional, Tuple, List, Type
 import itertools
 import uuid
 
@@ -243,8 +243,10 @@ class Canvas(QGraphicsScene):
         except Exception as e:
             log.error(f"Failed to spawn {node_cls.__name__}: {e}")
 
-    def clone_nodes(self, nodes: List[QGraphicsItem]) -> List[QGraphicsItem]:
-        return self._node_manager.clone_nodes(nodes)
+    def clone_nodes(self, nodes: List[QGraphicsItem],
+                    clone_map: Optional[Dict[QGraphicsItem, QGraphicsItem]] = None,
+                    ) -> List[QGraphicsItem]:
+        return self._node_manager.clone_nodes(nodes, clone_map)
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
         super().drawBackground(painter, rect)

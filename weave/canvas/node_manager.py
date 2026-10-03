@@ -171,7 +171,9 @@ class NodeManager:
     # CLONE
     # =========================================================================
 
-    def clone_nodes(self, nodes: List[QGraphicsItem]) -> List[QGraphicsItem]:
+    def clone_nodes(self, nodes: List[QGraphicsItem],
+                    clone_map: Optional[Dict[QGraphicsItem, QGraphicsItem]] = None,
+                    ) -> List[QGraphicsItem]:
         """
         Clone a list of nodes using state serialization.
 
@@ -195,6 +197,9 @@ class NodeManager:
 
         Args:
             nodes: List of nodes to be cloned.
+            clone_map: If given, filled with original → clone for every
+                node cloned (duplicating a group needs to know which
+                clone is whose).
 
         Returns:
             List of newly created and positioned node clones.
@@ -234,6 +239,9 @@ class NodeManager:
             if len(new_nodes) > 1:
                 log.debug(f"Reconstructing connections for {len(new_nodes)} nodes...")
                 self._reconstruct_connections(original_to_clone)
+
+        if clone_map is not None:
+            clone_map.update(original_to_clone)
 
         # Update UI selection to the new clones
         self._scene.clearSelection()

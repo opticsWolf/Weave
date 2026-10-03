@@ -297,12 +297,7 @@ def test_undoing_a_group_delete_brings_back_the_group(rig, monkeypatch):
     assert member._widget_core.get_proxy() is group.widget_host._proxy
 
 
-def test_a_group_is_not_duplicated_yet(rig):
-    canvas, _view, src, dbl, _sink, _i, _o = rig
-    group = group_nodes(canvas, [src, dbl])
-    before = len(canvas._node_manager.nodes)
-    canvas._context_menu_provider.cmd_duplicate(group)
-    assert len(canvas._node_manager.nodes) == before
+# Duplicating a group: tests/test_group_persistence.py (phase 6).
 
 
 # ── The menu ────────────────────────────────────────────────────────

@@ -110,27 +110,47 @@ class EditCommandsMixin(CommandsBase):
             nodes = selected_nodes
         else:
             nodes = [root_node]
-        nodes = self._without_groups(nodes)
-        if not nodes:
-            return
-        cloned = self._canvas.clone_nodes(nodes)
-
-        self._push_duplicate_commands(cloned)
-
-    @staticmethod
-    def _without_groups(nodes):
-        """*nodes* minus group nodes, which can't be duplicated yet
-        (NODE_GROUPS_PLAN phase 6)."""
-        from weave.group.node import is_group_node
-        return [n for n in nodes if not is_group_node(n)]
+        self._duplicate(nodes)
 
     def cmd_duplicate_selected(self) -> None:
         """Duplicate all currently selected movable nodes."""
-        nodes = self._without_groups(self._get_movable_selected())
-        if not nodes:
+        self._duplicate(self._get_movable_selected())
+
+    def _duplicate(self, nodes) -> None:
+        """Clone *nodes* as one undo step.  A group is duplicated as
+        clones of its members grouped the same way."""
+        from weave.group.node import is_group_node
+
+        groups = [n for n in nodes if is_group_node(n)]
+        plain = [n for n in nodes if not is_group_node(n)]
+        for group in groups:
+            plain.extend(group.members.values())
+        if not plain:
             return
-        cloned = self._canvas.clone_nodes(nodes)
-        self._push_duplicate_commands(cloned)
+        if not groups:
+            self._push_duplicate_commands(self._canvas.clone_nodes(plain))
+            return
+
+        from weave.group.commands import GroupNodesCommand
+        from weave.group.persist import duplicate_groups
+
+        self._undo_manager.begin_macro("Duplicate")
+        try:
+            clone_map: dict = {}
+            cloned = self._canvas.clone_nodes(plain, clone_map)
+            self._push_duplicate_commands(cloned)
+            copies = duplicate_groups(self._canvas, groups, clone_map)
+            for dup in copies:
+                self._undo_manager.push(GroupNodesCommand(dup.current_spec()))
+        finally:
+            self._undo_manager.end_macro()
+
+        self._canvas.clearSelection()
+        for node in cloned:
+            if getattr(node, "_group", None) is None:
+                node.setSelected(True)
+        for dup in copies:
+            dup.setSelected(True)
 
     def _push_duplicate_commands(self, cloned) -> None:
         """Push AddNodeCommands (one compound if several) for cloned nodes."""

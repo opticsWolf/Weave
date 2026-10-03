@@ -36,7 +36,7 @@ __all__ = [
     "GroupSpecError", "PortRef", "Wire",
     "GroupPortEntry", "SplitNode", "GroupSpec",
     "group_title", "default_port_label", "infer_ports", "build_spec",
-    "prune_layout", "restrict_spec", "reconcile_ports", "splits_of",
+    "prune_layout", "restrict_spec", "reconcile_ports", "splits_of", "rename_spec",
 ]
 
 #: Version of the spec's dict form, written with every spec.
@@ -503,6 +503,32 @@ def reconcile_ports(entries: Sequence[GroupPortEntry],
             result.extend(replace(e) for e in side)
             result.extend(replace(e, order=start + k) for k, e in enumerate(new))
     return result
+
+
+def _rename_layout(layout: SplitNode, names: Mapping[str, str]) -> SplitNode:
+    if layout.is_leaf:
+        return SplitNode.leaf(names[layout.member])
+    return SplitNode.split(layout.orientation,
+                           [_rename_layout(c, names) for c in layout.children],
+                           list(layout.sizes))
+
+
+def rename_spec(spec: GroupSpec, names: Mapping[str, str], *,
+                uuid: Optional[str] = None,
+                shift: Tuple[float, float] = (0.0, 0.0)) -> GroupSpec:
+    """A copy of *spec* over other members: each member UUID ``m`` becomes
+    ``names[m]`` everywhere.  The copy gets *uuid* (a new one if not
+    given) and its position moved by *shift*.  For duplicating a group.
+    """
+    return replace(
+        copy.deepcopy(spec),
+        uuid=uuid or str(_uuid.uuid4()),
+        pos=(spec.pos[0] + shift[0], spec.pos[1] + shift[1]),
+        members=[names[m] for m in spec.members],
+        offsets={names[m]: off for m, off in spec.offsets.items()},
+        layout=_rename_layout(spec.layout, names),
+        ports=[replace(p, member=names[p.member]) for p in spec.ports],
+    )
 
 
 def splits_of(layout: SplitNode) -> List[SplitNode]:

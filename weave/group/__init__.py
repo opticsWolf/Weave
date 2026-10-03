@@ -46,4 +46,6 @@ __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
     "GroupEdit": "weave.group.edit:GroupEdit",
     "apply_edit": "weave.group.edit:apply_edit",
     "GroupConfigDialog": "weave.group.dialog:GroupConfigDialog",
+    "restore_groups": "weave.group.persist:restore_groups",
+    "duplicate_groups": "weave.group.persist:duplicate_groups",
 })

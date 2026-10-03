@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–5
-done; phases 6–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–6
+done; phases 7–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -229,6 +229,7 @@ New package `weave/group/`:
 | `ops.py` | `group_nodes()`, `ungroup()`: the live operations |
 | `commands.py` | `GroupNodesCommand`, `UngroupCommand` |
 | `edit.py` | `GroupEdit`, `apply_edit()`: the dialog's changes as one undo step |
+| `persist.py` | restoring groups after a load, a hot reload, a rehydration; duplicating |
 | `dialog.py` | `GroupConfigDialog` |
 | `panel.py` | `GroupPanel` for docks |
 
@@ -470,7 +471,8 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     - `notify_content_changed` on a member forwards to its group;
     - `ItemResolver.resolve_node_at` finds any `Node`, so a group's
       widgets get presses.
-  - Interim behaviour until phase 6:
+  - Interim behaviour until phase 6 (superseded there: duplicate copies
+    groups, the serializer writes them; delete and clear-canvas stay):
     - delete dissolves the group first and deletes the members, in one
       macro;
     - duplicate skips groups;
@@ -638,7 +640,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     dialog's controls, applied, undone and redone; the menu and the
     button), model tests in `tests/test_group_model.py`.
 
-**Phase 6 — persistence.**
+**Phase 6 — persistence.** *Done.*
 - Serializer `"groups"`, format version, ghost members, panel state kind
   `group`, hot reload hooks, clone/duplicate/delete.
 - Tests:
@@ -647,9 +649,48 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - a grouped file runs the same headless;
   - hot reload of a member's suite;
   - duplicating a group.
+- As built:
+  - **Serializer:** `FORMAT_VERSION` 4.1. `serialize` writes `"groups"`, one
+    `GroupSpec.to_dict()` per group; the group node itself is no node record,
+    and members are saved as ordinary nodes at their place in the group.
+    `deserialize` restores the groups last, inside the restore batch, after
+    nodes and wires. A file without `"groups"` has no groups.
+  - **`weave/group/persist.py`:** one path for every rebuild.
+    - `restore_group(canvas, spec, nodes)` fits the spec to the members
+      that are there (`edit.fit_spec`, formerly `_final_spec`): a missing
+      member loses its pane and ports; ports follow the wiring as loaded,
+      and one wired outside is forced visible. Fewer than two members, or
+      a spec that does not fit: not restored, members stay ungrouped.
+    - `restore_groups` reads the records; an unreadable one (a newer spec
+      version, say) is skipped. Problems go to `LoadReport.group_notes`
+      (new; listed under "GROUPS" in the load summary).
+    - `dissolve_touching` / `regroup`: ungroup, without undo, the groups over
+      nodes about to be rebuilt, and regroup them afterwards from the spec.
+    - `duplicate_groups` groups the clones of each group's members under a
+      spec renamed with `model.rename_spec` (new UUID, members mapped,
+      moved by the clone offset).
+  - **Ghost members** group like any node (`GhostNode` is a
+    `BaseControlNode`). A re-save writes the group unchanged.
+  - **Hot reload:** `_apply_swaps` (redo and undo alike) dissolves and
+    regroups around the swap. A port the new code adds shows on the group;
+    after undo the group keeps the height it grew to, like any resized node.
+  - **Rehydration:** `rehydrate_placeholders` does the same around the
+    placeholders it rebuilds.
+  - **Duplicate:** `cmd_duplicate` / `cmd_duplicate_selected` expand a group
+    to its members, clone them (`clone_nodes(..., clone_map)`, new) and group
+    the copies: one undo step (`AddNodeCommand`s, then `GroupNodesCommand`).
+    Delete and clear-canvas keep phase 2's dissolve-first macro, now pinned
+    by a delete-then-undo test.
+  - **Headless:** the headless format (`engine/serializer.py`) is separate
+    and never reads canvas files, so "runs the same headless" is tested as:
+    a grouped file computes the same results loaded with and without its
+    groups.
+  - **Panel state kind `group`:** moved to phase 7, with the panel.
+  - Tests: `tests/test_group_persistence.py`.
 
 **Phase 7 — dock panel.**
-- `GroupPanel`; the mirror and inspector paths; follow spec changes; panel state.
+- `GroupPanel`; the mirror and inspector paths; follow spec changes; panel state
+  (kind `group`, moved here from phase 6).
 - Tests: the mirror shows every member's widgets; edits sync both ways; the
   panel rebuilds on a member removed; it is restored from a file.
 

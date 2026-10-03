@@ -109,7 +109,9 @@ class GraphSerializer:
     # Bumped to 4.0 to track Contract-First produced state.  The wire
     # format is unchanged, so files written under "3.0" still load
     # correctly — the deserializer doesn't gate behaviour on version.
-    FORMAT_VERSION = "4.0"
+    # 4.1 adds the "groups" list (docs/NODE_GROUPS_PLAN.md §5); a file
+    # without it simply has no groups.
+    FORMAT_VERSION = "4.1"
 
     def __init__(self, registry_map: Dict[str, type]) -> None:
         """
@@ -159,12 +161,12 @@ class GraphSerializer:
 
         # Serialize nodes
         from weave.group.node import is_group_node
+        from weave.group.ops import groups_on
         node_id_map: Dict[Any, str] = {}
         for item in canvas.items():
             # Group nodes are views over their members, which are saved
-            # as ordinary nodes; the "groups" record is phase 6 of
-            # docs/NODE_GROUPS_PLAN.md.  Until then a saved file opens
-            # with the members ungrouped, in place.
+            # as ordinary nodes (at their place inside the group); the
+            # group itself is its spec, in "groups".
             if is_group_node(item):
                 continue
             if isinstance(item, Node) and hasattr(item, 'get_state'):
@@ -176,6 +178,7 @@ class GraphSerializer:
 
         # Serialize connections using the unified map
         data["connections"] = self._serialize_connections(canvas, node_id_map)
+        data["groups"] = [g.current_spec().to_dict() for g in groups_on(canvas)]
 
         return self._format_output(data)
 
@@ -443,6 +446,12 @@ class GraphSerializer:
                 parsed_data.get("connections", []), canvas, node_map,
                 report=report,
             )
+
+            # Groups last: they need their members and the wiring.
+            if canvas is not None:
+                from weave.group.persist import restore_groups
+                restore_groups(canvas, parsed_data.get("groups", []), node_map,
+                               report.group_notes)
 
             # Restore view state if provided
             if "view" in parsed_data and view is not None:
