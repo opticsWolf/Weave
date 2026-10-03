@@ -1097,6 +1097,52 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - Tests: switching the category resizes the node and shows only that
     group, in the node and in a mirror; "All" shows every label; a saved
     file restores the selection.
+- **Session views: several saved layouts per graph file.** *Deferred.*
+  Builds on "Saving panel state" (above), which keeps one layout, the one
+  open at save time.
+  - **What a view is:** a named snapshot of the panel state: which
+    mirrors and inspectors are open, pinned and hidden, each group
+    panel's pane sizes, and the Lace layout. The panel set has to be
+    stored with the layout, not the layout alone: Lace re-attaches docks
+    by objectName and closes the ones its layout doesn't mention. So a
+    view whose mirror isn't open would lose that mirror's place, and a
+    mirror open but not in the view would be closed.
+  - **File format:** a `"views"` list in the `"panels"` section, each
+    `{"name": ..., <get_panel_state() output>}`, plus the name of the
+    active view, if any. The top-level panel state stays "the layout as it
+    was at save time", which is what a load opens. That bumps
+    `FORMAT_VERSION`. Autosave and recovery carry views through the
+    serializer like the rest.
+  - **Applying a view:** close the panels the view doesn't have, open
+    the ones it lacks, then run `restore_panel_state`'s placement step,
+    including the `_hiding` guard and re-opening unknown host docks.
+    Mirrors of nodes or groups that no longer exist are skipped (logged).
+    Undo: none. A view is chrome, like the viewport, and applying one
+    doesn't make the document dirty. Saving, renaming or deleting a view
+    does, since the view list is file content.
+  - **Right-click menu:** in the canvas menu's *Panels* submenu
+    (`menu_submenus.py`, `_build_panels_submenu`), a *Views* submenu:
+    - *Save Current View…*: asks for a name, and offers to overwrite an
+      existing one;
+    - one entry per saved view that applies it, the active one checked;
+    - *Update "<active>"*, plus *Rename View…* and *Delete View…*.
+  - **Lace perspectives:** `DockManager` has `add_perspective` /
+    `open_perspective`, but they hold the Lace layout only, in memory,
+    keyed app-wide. They miss the panel set and the per-file scope, so
+    views are kept in Weave's panel state. A view's layout blob is the
+    same `save_state()` output.
+  - **Open questions:**
+    - Does a view also store the viewport (zoom and centre)? Cheap, and
+      it makes "views" literal.
+    - Should a view save the app's own docks (canvas, log) too? One Lace
+      layout covers them, so leaving them out means filtering the blob.
+    - Should a default view be applied on load instead of the save-time
+      layout?
+    - A keyboard shortcut per view (Ctrl+1…9)?
+  - Tests: save two views with different mirrors and placements; applying
+    each gives its panels in their places and closes the others; views
+    survive save/load and an autosave recovery; a view naming a deleted
+    node skips it; applying a view leaves the document clean.
 
 ---
 
