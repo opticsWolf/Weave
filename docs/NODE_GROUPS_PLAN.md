@@ -1,6 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** proposal, nothing implemented yet.
+**Status:** plan agreed (open questions settled 2026-10-03, §10); nothing
+implemented yet.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -66,8 +67,17 @@ view group doesn't block it later (§9).
   (shortcut `Ctrl+G`).
 - The group appears where the selection's bounding box was. The members vanish,
   and their widgets now sit in the group's body.
-- The group is titled "Group" (editable like any title), with the header colour of
-  the first member.
+- The group is titled from its members, `Group: Source + Filter + Plot`, in
+  member order (top-left to bottom-right). The title is editable like any title.
+  Its header colour is the first member's.
+- **Title length:** at most 64 characters (`GROUP_TITLE_MAX`), cut at whole
+  member names, never inside one. Names are added while they fit; if any are
+  left out, the title ends in ` + …`, and the ` + …` counts toward the 64.
+  Example: `Group: Source + Filter + Plot + …`. The first name is always
+  included; if it alone is longer than the limit, it is the one name cut by
+  letter, ending in `…`.
+- The title is set once at creation. Later member changes don't rename a group,
+  so a title the user edited is never overwritten.
 
 ### 2.2 The body
 - The members' widget areas are arranged by a **splitter tree** inferred from
@@ -75,14 +85,15 @@ view group doesn't block it later (§9).
   nodes stacked become a vertical split, and nested arrangements give nested
   splitters.
 - Each pane has a slim **caption**: the member's icon and title, tinted by its
-  state (ERROR, DISABLED, PASSTHROUGH, computing). Captions can be turned off in
-  the dialog.
+  state (ERROR, DISABLED, PASSTHROUGH, computing). Captions are **on by
+  default** and can be turned off in the dialog.
 - The splitters are draggable and restack when the group gets narrow, like every
   WeaveSplitter.
 
 ### 2.3 Ports
 - **Exposed** ports are every member port *not* wired to another member. That
-  covers both ports wired to the outside and free ports.
+  covers both ports wired to the outside and free ports, and all of them start
+  **visible**.
 - **Internal** ports are member ports wired to each other. They are not exposed,
   and the traces between them are hidden.
 - Exposed ports are listed on the group's edges, inputs left and outputs right,
@@ -148,8 +159,8 @@ reappear, and the group node is removed. It is one undo step.
 - splitters inside the dock restack to fit the dock (`bounded_only=True`).
 
 The panel follows group changes: members added or removed, or a layout reset,
-rebuild it. Ungrouping turns it into a stack of the members' panels, or closes it
-(see open question 3). Panel state is saved under the group's UUID.
+rebuild it. Ungrouping, or deleting the group, **closes the dock**. Panel state
+is saved under the group's UUID.
 
 ---
 
@@ -463,8 +474,8 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   `scene.items()` without a visibility check. §6 is the known list; a test that
   greps for `scene().items()` / `canvas.nodes` users keeps it honest.
 - **Port count:** a group of many nodes can expose dozens of ports. The dialog's
-  hide toggle covers this, and free ports could start hidden
-  (open question 2).
+  hide toggle covers this. Free ports start visible (§10, decision 2), so a
+  large group may need a few clicks in the dialog to tidy up.
 
 ---
 
@@ -477,18 +488,22 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   fresh UUIDs. This is a view group plus clone, close to what "Duplicate" will
   already do.
 - **Collapsing inner panes:** show a member as its caption only.
+- **Ungrouping a mirrored group into member panels:** an option (a setting, or
+  a choice in the dialog's Ungroup) to turn the group's dock into one panel per
+  member instead of closing it. `GroupPanel` already holds one `NodePanel` per
+  member, so this means handing them over to separate docks, placed where the
+  group's dock was.
 
 ---
 
-## 10. Open questions
+## 10. Decisions
 
-1. **Pane captions on by default?** I'd say yes, because without them the
-   widgets lose which node they belong to. The dialog can turn them off.
-2. **Exposing free ports:** expose all non-internal ports visibly (as you
-   described), or expose only ports wired to the outside and show free ones as
-   hidden rows in the dialog? I'd show all of them, as you asked; the dialog can
-   hide them.
-3. **A mirrored group that gets ungrouped:** should its dock close, or turn into
-   separate member panels?
-4. **Group title:** "Group" by default, or built from the member titles
-   ("Group: Source + Filter + Plot")?
+Settled with the user on 2026-10-03:
+
+1. **Pane captions:** on by default; the dialog can turn them off (§2.2).
+2. **Free ports:** every non-internal port is exposed and visible; the dialog
+   can hide free ones (§2.3).
+3. **Ungrouping a mirrored group:** its dock closes (§2.8). Splitting it into
+   member panels is deferred (§9).
+4. **Group title:** `Group: ` plus the member titles joined by ` + `, at most
+   64 characters, cut at whole names with a trailing ` + …` (§2.1).
