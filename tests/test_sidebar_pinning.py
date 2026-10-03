@@ -197,11 +197,14 @@ def test_load_file_closes_docked_panels_too(host, tmp_path):
     commands.cmd_add_dynamic_panel()
     pump(20)
     assert len(commands.node_dock_panels()) == 2
+    before = sum(1 for i in canvas.items() if hasattr(i, "unique_id"))
 
     commands.load_file(str(plain))
     _quiet(canvas)
     pump(30)
     assert commands.node_dock_panels() == []
+    # The file replaces the graph rather than adding a second copy.
+    assert sum(1 for i in canvas.items() if hasattr(i, "unique_id")) == before
 
 
 def test_the_autosave_snapshot_carries_a_pin(host, tmp_path):

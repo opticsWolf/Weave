@@ -190,11 +190,12 @@ class FileCommandsMixin(CommandsBase):
     def load_file(self, filepath: str) -> None:
         """Public API: load from a specific path.
 
-        Closes the open panels first, as File → Open does: the file
-        brings its own, and a panel left open (pinned ones included)
-        would otherwise outlive the document it belonged to.
+        Clears the canvas and closes the open panels first, as File →
+        Open does: the file replaces the document, and a node or panel
+        (pinned ones included) left over would outlive the document it
+        belonged to.
         """
-        self.cmd_close_all_panels()
+        self._clear_canvas_silent()
         self._do_load(filepath)
 
     def save_file(self, filepath: str) -> None:

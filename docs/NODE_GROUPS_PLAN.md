@@ -1321,8 +1321,9 @@ All six fail without the change.
     re-dock a pinned host dock. The *Dock Panels* check marks, *Show /
     Hide All* and re-mirroring a pinned node keep the pin; *Close All
     Panels* leaves no sidebar tab behind.
-  - **`load_file` closes the open panels** first, as File → Open does
-    (it calls `_clear_canvas_silent`). Before, the public API left them
+  - **`load_file` clears the canvas and closes the open panels** first,
+    as File → Open does (`_clear_canvas_silent`). Before, the public API
+    added the file's nodes to the ones already there and left the panels
     open, pinned or docked, past the document they belonged to.
   - **Tests:** `tests/test_sidebar_pinning.py`.
   - **Lace follow-up:** a queued `_show_if_any_tab` can run after the
