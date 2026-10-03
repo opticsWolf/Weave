@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Slot
 from PySide6.QtWidgets import QGraphicsItem
+
+from weave.node.icons import icon_class_of
 #from PySide6.QtGui import QGraphicsItem
 
 if TYPE_CHECKING:
@@ -77,7 +79,7 @@ class NodeBindingMixin:
         if not static:
             self._header.set_static_mode(False)
             self._header.set_title(title)
-            self._header.update_node_icon(type(node))
+            self._header.update_node_icon(icon_class_of(node))
             self._header.set_pin_visible(True)
             self._header.set_pin_checked(False)
         else:

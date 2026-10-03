@@ -13,7 +13,8 @@ Three tabs edit a copy of the group's spec and a plan of rewiring:
 * **Ports** -- one row per member port.  Exposed ports can be shown or
   hidden, renamed and reordered; a member input can be wired to a
   compatible member output, or set back to exposed.
-* **Layout** -- captions, the inferred layout, each split's orientation.
+* **Layout** -- the header icon (the group's or a member's), captions,
+  the inferred layout, each split's orientation.
 * **Members** -- give a member back to the canvas.
 
 Nothing touches the canvas until OK: :meth:`GroupConfigDialog.edit`
@@ -41,6 +42,7 @@ from weave.group.model import (
     splits_of,
 )
 from weave.group.node import GroupNode
+from weave.node.icons import get_node_icon_provider
 
 __all__ = ["GroupConfigDialog", "EXPOSED", "COLUMNS"]
 
@@ -92,6 +94,7 @@ class GroupConfigDialog(FramelessLaceDialog):
         self._original = copy.deepcopy(group.current_spec())
         self._spec = copy.deepcopy(self._original)
         self._titles = {uid: _title(n) for uid, n in group.members.items()}
+        self._classes = {uid: type(n) for uid, n in group.members.items()}
         self._sizes = {uid: (float(n._width), float(n._total_height))
                        for uid, n in group.members.items()}
         self._ports: Dict[str, List[_PortInfo]] = {
@@ -417,6 +420,14 @@ class GroupConfigDialog(FramelessLaceDialog):
     def _build_layout_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
+        self.icon_combo = QComboBox()
+        self.icon_combo.setToolTip("The icon in the group's header")
+        self.icon_combo.currentIndexChanged.connect(
+            lambda _i: self.set_icon(self.icon_combo.currentData() or None))
+        icon_form = QFormLayout()
+        icon_form.addRow("Header icon:", self.icon_combo)
+        layout.addLayout(icon_form)
+
         self.captions_check = QCheckBox("Show captions above the member panes")
         self.captions_check.setChecked(self._spec.captions)
         self.captions_check.toggled.connect(self._set_captions)
@@ -439,10 +450,36 @@ class GroupConfigDialog(FramelessLaceDialog):
     def _set_captions(self, on: bool) -> None:
         self._spec.captions = bool(on)
 
+    def set_icon(self, member: Optional[str]) -> None:
+        """Show *member*'s icon in the group's header; None for the
+        group icon."""
+        self._spec.icon = member
+
+    def icon_choices(self) -> List[Optional[str]]:
+        """The icon combo's entries: None (the group icon), then members."""
+        return [self.icon_combo.itemData(i) or None for i in range(self.icon_combo.count())]
+
+    def _refresh_icon_combo(self) -> None:
+        combo = self.icon_combo
+        provider = get_node_icon_provider()
+        options = [("", "Group", GroupNode)]
+        options += [(m, self._titles.get(m, m), self._classes[m]) for m in self.kept()]
+        combo.blockSignals(True)
+        combo.clear()
+        for key, text, cls in options:
+            icon = provider.for_menu(cls)
+            if icon is not None:
+                combo.addItem(icon, text, key)
+            else:
+                combo.addItem(text, key)
+        combo.setCurrentIndex(max(0, combo.findData(self._spec.icon or "")))
+        combo.blockSignals(False)
+
     def orientation_combos(self) -> List[QComboBox]:
         return self._orientation_combos
 
     def _refresh_layout(self) -> None:
+        self._refresh_icon_combo()
         form = self._splits_form
         while form.rowCount():
             form.removeRow(0)

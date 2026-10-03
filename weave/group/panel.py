@@ -50,6 +50,7 @@ class GroupPanel(QWidget):
         self._connections: List[Tuple[Any, Any]] = []
         self._uid_of: Dict[int, str] = {}
 
+        font = group.caption_font()
         base = group.caption_icon_stroke()
         for uid in spec.layout.members():
             member = group.members.get(uid)
@@ -57,6 +58,7 @@ class GroupPanel(QWidget):
                 continue
             caption = MemberCaption(_title(member))
             caption.setVisible(spec.captions)
+            caption.set_title_font(font)
             caption.show_icon_of(type(member), base)
             caption.set_tint(self._tint_of(member.state))
             panel = NodePanel()

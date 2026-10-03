@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Dict, List, Mapping, Optional
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from weave.group.model import SplitNode
@@ -105,15 +105,17 @@ class MemberCaption(QWidget):
         row.setSpacing(4)
         self.title = QLabel(title)
         self.title.setObjectName("groupMemberCaption")
-        font = self.title.font()
-        font.setBold(True)
-        self.title.setFont(font)
         self.icon = CaptionIcon(self.title)
         row.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.title, 1)
 
     def text(self) -> str:
         return self.title.text()
+
+    def set_title_font(self, font: QFont) -> None:
+        """The title's font (a node header's); call before
+        :meth:`show_icon_of`, whose metrics follow it."""
+        self.title.setFont(font)
 
     def set_icon(self, node_cls: Optional[type], size: int, stroke: float) -> None:
         """The member's icon: *node_cls*'s, as its header draws it."""

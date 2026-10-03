@@ -29,7 +29,7 @@ from weave.node.item_ownership import ParentOwnedItem
 from weave.node.subcomponents import (
     StateSlider, HeaderIconButton, MinimizeButton, EditableTitle
     )
-from weave.node.icons import get_node_icon_provider
+from weave.node.icons import get_node_icon_provider, icon_class_of
 from weave.widgets.label_collapse import labelled_minimum_size
 
 # Forward declaration (as in original)
@@ -284,7 +284,7 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
     def _icon_reserved(self) -> float:
         """Horizontal space left of the title for the node icon."""
         cfg = self._node._config
-        if cfg.get('header_icon', True) and getattr(type(self._node), 'node_icon', None):
+        if cfg.get('header_icon', True) and getattr(icon_class_of(self._node), 'node_icon', None):
             fm = QFontMetrics(self._title.font())
             icon_h = max(10, fm.height())
             icon_spacing = cfg.get('header_item_spacing', 10)
@@ -582,7 +582,7 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
         # Stroke weight scales with the live title font weight so Normal,
         # Bold, and ExtraBold headers all feel visually consistent.
         if cfg.get('header_icon', True):
-            _node_cls = type(self._node)
+            _node_cls = icon_class_of(self._node)
             if getattr(_node_cls, 'node_icon', None):
                 _fm       = QFontMetrics(self._title.font())
                 _icon_h   = max(10, _fm.height())

@@ -28,10 +28,11 @@ that reads it (saving, the minimap) sees the right place.
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
 from weave.group.body import GroupBody
@@ -116,6 +117,8 @@ class GroupNode(Node):
     """A node whose body shows its members' widgets."""
 
     node_name = "Group"
+    node_icon = "stack-2"
+    node_icon_path = str(Path(__file__).parent.parent / "resources" / "node_icons")
 
     def __init__(self, spec: GroupSpec, titles: Mapping[str, str]) -> None:
         super().__init__(title=spec.title)
@@ -384,12 +387,32 @@ class GroupNode(Node):
         color = _as_color(visuals.get('overlay'))
         return color if color is not None and color.alpha() > 0 else None
 
+    def icon_class(self) -> type:
+        """The class whose icon the header shows: the chosen member's
+        (``spec.icon``), or the group's own."""
+        # The header asks while Node.__init__ runs, before the spec is set.
+        spec = getattr(self, "_spec", None)
+        members = getattr(self, "members", {})
+        member = members.get(spec.icon) if spec is not None and spec.icon else None
+        return type(member) if member is not None else type(self)
+
     def _set_caption_icons(self) -> None:
-        """Each caption shows its member's icon with the header's metrics:
-        the title font's height, and a stroke that follows its weight."""
+        """Each caption shows its member's icon and title in the header's
+        unselected style: its font, and the icon's height and stroke."""
+        font = self.caption_font()
         base = self.caption_icon_stroke()
         for uid, member in self.members.items():
-            self.group_body.pane(uid).caption.show_icon_of(type(member), base)
+            caption = self.group_body.pane(uid).caption
+            caption.set_title_font(font)
+            caption.show_icon_of(type(member), base)
+
+    def caption_font(self) -> QFont:
+        """The header title's font as it is when not selected."""
+        cfg = self._config
+        font = QFont(cfg['font_family'], cfg['font_size'])
+        font.setWeight(cfg['font_weight'])
+        font.setItalic(cfg['font_italic'])
+        return font
 
     def caption_icon_stroke(self) -> float:
         """The header's icon stroke, before the font weight scales it."""

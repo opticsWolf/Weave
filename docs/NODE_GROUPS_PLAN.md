@@ -783,6 +783,28 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     saves and loads, and compares the shares. Sizes changed inside a
     group's *dock panel* are not stored (§9).
 
+**After phase 8 — header icon and caption style.** *Done.*
+- **Captions in the header's style:** a pane caption's title no longer
+  forces bold. `GroupNode.caption_font()` builds the node header's
+  unselected title font from the node config (`font_family`, `font_size`,
+  `font_weight`, `font_italic`); `MemberCaption.set_title_font` applies
+  it, in the group body and in `GroupPanel`, before `show_icon_of`, so the
+  icon's size and stroke follow the same font.
+- **Group icon:** `GroupNode.node_icon = "stack-2"` with its own
+  `node_icon_path` (`GroupNode` derives from `core.Node`, which has no icon
+  attributes); `stack-2.svg` copied into `weave/resources/node_icons`.
+- **Choosing the icon:** `GroupSpec.icon` (a member UUID, or `None` for
+  the group icon) is saved in the spec, must name a member, is dropped by
+  `restrict_spec` when its member leaves and renamed by `rename_spec`.
+  `GroupNode.icon_class()` returns the chosen member's class or
+  `GroupNode`. `weave.node.icons.icon_class_of(node)` asks a node for
+  `icon_class()` and falls back to its type; `NodeHeader` (`paint`,
+  `_icon_reserved`) and the panel header use it.
+- **Dialog:** the Layout tab has a *Header icon* combo: "Group", then each
+  kept member with its icon and title. The choice goes into the edited
+  spec, so it applies and undoes with the rest of the edit.
+- Tests: `tests/test_group_icon.py`.
+
 ---
 
 ## 8. Risks

@@ -624,3 +624,13 @@ def get_node_icon_provider(
         )
 
     return _node_icon_provider
+
+
+def icon_class_of(node: object) -> type:
+    """The class whose ``node_icon`` stands for *node* in its header.
+
+    A node's own class, unless it names another through ``icon_class()``
+    (a group shows its own icon or one of its members').
+    """
+    chooser = getattr(node, "icon_class", None)
+    return chooser() if callable(chooser) else type(node)

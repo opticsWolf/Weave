@@ -34,7 +34,11 @@ Every group operation is one undo step.
 - **Shortcuts:** Ctrl+G groups the selection, Ctrl+Shift+G ungroups the
   selected groups.
 - **Look:** a double outline (the inner stroke runs in the body and ends
-  straight at the header), a ring button in the header, captions per pane.
+  straight at the header), a ring button in the header, captions per pane
+  in the node header's (unselected) title style.
+- **Header icon:** a group shows the group icon (`stack-2`) by default.
+  The dialog's Layout tab can pick a member's icon instead; the choice is
+  saved with the group.
 - **Ports:** every member port that isn't wired between members is exposed
   and visible. The dialog can hide free ports; a port wired outside can't
   be hidden. When a member adds or removes ports while grouped, the
@@ -86,7 +90,7 @@ Most nodes need nothing. Check §21 of the guidelines if your node:
 `tests/test_group_model.py`, `test_group_layout.py`, `test_group_ops.py`,
 `test_group_ports.py`, `test_group_look.py`, `test_group_fixes.py`,
 `test_group_dialog.py`, `test_group_persistence.py`,
-`test_group_members.py`, `test_group_panel.py`.
+`test_group_members.py`, `test_group_panel.py`, `test_group_icon.py`.
 
 ## Known limits and follow-ups
 

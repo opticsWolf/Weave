@@ -207,6 +207,9 @@ class GroupSpec:
     captions: bool = True
     header_color_index: Optional[int] = None
     minimized: bool = False
+    #: The member whose icon the group's header shows; None for the
+    #: group icon.
+    icon: Optional[str] = None
 
     def problems(self) -> List[str]:
         """Every way this spec is not a valid group (empty when valid)."""
@@ -241,6 +244,8 @@ class GroupSpec:
             if entry.ref in seen:
                 found.append(f"port {entry.port!r} of {entry.member!r} is exposed twice")
             seen.add(entry.ref)
+        if self.icon is not None and self.icon not in members:
+            found.append(f"the icon's member {self.icon!r} is not a member")
         if self.size[0] < 0 or self.size[1] < 0:
             found.append("a group's size cannot be negative")
         return found
@@ -271,6 +276,7 @@ class GroupSpec:
             "captions": self.captions,
             "header_color_index": self.header_color_index,
             "minimized": self.minimized,
+            "icon": self.icon,
         }
 
     @classmethod
@@ -297,6 +303,7 @@ class GroupSpec:
                 captions=bool(data.get("captions", True)),
                 header_color_index=data.get("header_color_index"),
                 minimized=bool(data.get("minimized", False)),
+                icon=None if data.get("icon") is None else str(data["icon"]),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise GroupSpecError([f"malformed spec data: {exc!r}"]) from exc
@@ -467,6 +474,7 @@ def restrict_spec(spec: GroupSpec, keep: Collection[str]) -> GroupSpec:
         offsets={m: spec.offsets[m] for m in members},
         layout=layout if layout is not None else SplitNode(),
         ports=[replace(p) for p in spec.ports if p.member in keep],
+        icon=spec.icon if spec.icon in members else None,
     )
 
 
@@ -528,6 +536,7 @@ def rename_spec(spec: GroupSpec, names: Mapping[str, str], *,
         offsets={names[m]: off for m, off in spec.offsets.items()},
         layout=_rename_layout(spec.layout, names),
         ports=[replace(p, member=names[p.member]) for p in spec.ports],
+        icon=names[spec.icon] if spec.icon is not None else None,
     )
 
 
