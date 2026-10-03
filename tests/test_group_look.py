@@ -170,6 +170,19 @@ def test_selection_recolours_the_inner_stroke(grouped):
     assert selected == group.body._outline_color and selected != plain
 
 
+def test_the_inner_stroke_is_a_third_less_opaque(grouped):
+    _canvas, _view, group, _src, _dbl, _sink = grouped
+    inner = group._inner_outline
+    assert group._config['group_outline_opacity'] == pytest.approx(0.67)
+    outline, pen = inner.color(), inner.pen_color()
+    assert pen.rgb() == outline.rgb()
+    assert pen.alphaF() == pytest.approx(outline.alphaF() * 0.67, abs=1 / 255)
+
+    group._config['group_outline_opacity'] = 1.0
+    assert inner.pen_color() == outline
+    group._config['group_outline_opacity'] = 0.67
+
+
 def test_the_inner_stroke_is_gone_when_minimized(grouped):
     _canvas, _view, group, _src, _dbl, _sink = grouped
     inner = group._inner_outline

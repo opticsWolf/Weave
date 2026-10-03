@@ -978,7 +978,8 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
     outline: down one side, round the bottom corners and up the other,
     its ends straight against the header, which closes the frame.
     ``group_outline_width`` wide, in the body outline's colour -- so
-    selection recolours it with the outline.
+    selection recolours it with the outline -- with its alpha scaled by
+    ``group_outline_opacity``.
     The header stays plain, and a minimized node, which has no body,
     shows none.  It paints above the body and takes no mouse input: its
     shape is empty.  ``Node.set_outline_style("double")`` makes one; the
@@ -1028,6 +1029,13 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
     def color(self) -> QColor:
         return self._node.body._outline_color
 
+    def pen_color(self) -> QColor:
+        """:meth:`color` with its alpha scaled by ``group_outline_opacity``."""
+        color = QColor(self.color())
+        opacity = self._node._config.get('group_outline_opacity', 1.0)
+        color.setAlphaF(color.alphaF() * max(0.0, min(1.0, float(opacity))))
+        return color
+
     def boundingRect(self) -> QRectF:
         return self._rect
 
@@ -1038,7 +1046,7 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         if self._path.isEmpty():
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(self.color(), self._node._config['group_outline_width'])
+        pen = QPen(self.pen_color(), self._node._config['group_outline_width'])
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         pen.setCapStyle(Qt.PenCapStyle.FlatCap)   # the ends meet the header square
         painter.setPen(pen)

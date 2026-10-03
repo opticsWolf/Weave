@@ -560,8 +560,10 @@ Each phase ends usable and tested. Every phase is roughly one PR.
       there is no body and it vanishes. It takes the body's outline colour,
       so selection recolours it.
     - Its shape is empty, so it never takes a click.
-    - Theme tokens: `group_outline_gap` (3 px) and `group_outline_width`
-      (1.5 px) in `NodeStyleSchema`.
+    - Theme tokens: `group_outline_gap` (3 px), `group_outline_width`
+      (1.5 px) and `group_outline_opacity` (0.67: the outline colour's
+      alpha times 0.67, a third less opaque; 2026-10-03) in
+      `NodeStyleSchema`.
   - **Derived state** (`weave/group/node.py`):
     - `derived_state()` ranks ERROR > COMPUTING > DISABLED > PASSTHROUGH >
       NORMAL.

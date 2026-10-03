@@ -185,9 +185,11 @@ class NodeStyleSchema:
     connection_thickness: int = 3
     link_header_body_outline: bool = True
     # Double outline (a node group): a second stroke inside the outline,
-    # group_outline_gap px clear of it, in the outline's colour.
+    # group_outline_gap px clear of it, in the outline's colour at
+    # group_outline_opacity times its alpha (1.0: as opaque as the outline).
     group_outline_gap: float = 3.0
     group_outline_width: float = 1.5
+    group_outline_opacity: float = 0.67
 
     # Font
     font_family: str = "Segoe UI"
