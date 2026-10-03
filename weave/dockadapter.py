@@ -126,28 +126,49 @@ Whole-layout persistence is owned by the dock manager:
 from __future__ import annotations
 
 from enum import Enum, auto
+from pathlib import Path
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal, Slot, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QWidget, QGraphicsScene,
 )
 
-from lace import DockWidget, DockWidgetArea, DockWidgetFeature
+from lace import (
+    DockStyleCategory, DockWidget, DockWidgetArea, DockWidgetFeature, get_dock_style_manager,
+)
 from shiboken6 import isValid as _cpp_is_valid
 
 if TYPE_CHECKING:
     from weave.node.core import Node
 
 from weave.logger import get_logger
-from weave.node.icons import get_node_icon_provider, icon_class_of
+from weave.node.icons import get_node_icon_provider, header_icon_stroke, icon_class_of
 from weave.panel.dock_properties import DockProperties
 from weave.panel.mirror_contracts import MirrorContract
 from weave.panel.core import NodePanel
-from weave.themes.styles import StyleManager
+from weave.themes.styles import StyleCategory, StyleManager
+from weave.themes.themed_icons import FALLBACK_ICON_COLOR, resolve_theme_text_color
 
 log = get_logger("NodeDockAdapter")
+
+#: An inspector's tab icon.
+INSPECTOR_ICON = str(Path(__file__).parent / "resources" / "widget_icons" / "eye.svg")
+
+
+def tab_icon_color() -> str:
+    """The colour Lace gives an active tab's text, and its own icons.
+
+    One colour for every tab: a ``QIcon`` handed to a tab cannot follow
+    its active and dimmed states the way Lace's own named icons do.
+    """
+    styles = get_dock_style_manager().get_all(DockStyleCategory.TAB)
+    for key in ("text_active", "text_normal"):
+        color = styles.get(key)
+        if isinstance(color, QColor) and color.isValid():
+            return color.name()
+    return resolve_theme_text_color(FALLBACK_ICON_COLOR)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -220,6 +241,7 @@ class NodeDockAdapter(DockWidget):
         # group comes back as a new node) and in the new theme's tint.
         self._panel.node_bound.connect(self._refresh_icon)
         StyleManager.instance().theme_changed.connect(self._on_theme_changed)
+        get_dock_style_manager().style_changed.connect(self._on_dock_style_changed)
 
         # Lace closes through ``toggle_view`` → ``closed``; hook the same
         # cleanup the QDockWidget adapter used to do in ``closeEvent``.
@@ -262,6 +284,7 @@ class NodeDockAdapter(DockWidget):
         # Pin a deterministic name so save/restore round-trips hold.
         dock.setObjectName(f"weave:inspector:{title}")
         dock._bind_to_selection(scene)
+        dock._refresh_icon()
         return dock
 
     @classmethod
@@ -816,26 +839,38 @@ class NodeDockAdapter(DockWidget):
         self.setWindowTitle(new_title)
 
     # ──────────────────────────────────────────────────────────────────────
-    # Tab icon — a static dock shows its node's icon
+    # Tab icon — a mirror shows its node's icon, an inspector the eye
     # ──────────────────────────────────────────────────────────────────────
 
     @Slot()
     def _refresh_icon(self, *_args: object) -> None:
-        """Show the bound node's icon in a mirror's tab, tinted like the
-        menus' icons.  An inspector, which follows the selection, keeps
-        a plain tab."""
+        """A mirror's tab shows its node's icon, an inspector's the eye;
+        both drawn as a node header draws its icon (its stroke), in the
+        tab's text colour."""
         if not _cpp_is_valid(self):
             return
         node = self._panel.node
+        config = (node._config if node is not None
+                  else StyleManager.instance().get_all(StyleCategory.NODE))
+        stroke = header_icon_stroke(config)
+        color = tab_icon_color()
+        provider = get_node_icon_provider()
         icon = None
-        if self._mode == DockMode.STATIC and node is not None:
-            icon = get_node_icon_provider().for_menu(icon_class_of(node))
+        if self._mode == DockMode.STATIC:
+            if node is not None:
+                icon = provider.for_tab(icon_class_of(node), color, stroke)
+        else:
+            icon = provider.for_tab_file(INSPECTOR_ICON, color, stroke)
         self.set_icon(icon if icon is not None else QIcon())
 
     @Slot(str)
     def _on_theme_changed(self, _theme_name: str) -> None:
         # After the provider has dropped its icons in the old tint.
         QTimer.singleShot(0, self._refresh_icon)
+
+    def _on_dock_style_changed(self, category: object, _changes: object) -> None:
+        if category == DockStyleCategory.TAB and _cpp_is_valid(self):
+            QTimer.singleShot(0, self._refresh_icon)
 
     # ──────────────────────────────────────────────────────────────────────
     # Static-mode: linked node lost

@@ -146,12 +146,26 @@ def test_captions_follow_the_spec(host):
 
 # ── Following the group ─────────────────────────────────────────────
 
-def test_the_mirror_tab_shows_the_node_icon(host):
-    from weave.node.icons import get_node_icon_provider, icon_class_of
+def _tab_icon(group):
+    from weave.dockadapter import tab_icon_color
+    from weave.node.icons import get_node_icon_provider, header_icon_stroke, icon_class_of
 
+    return get_node_icon_provider().for_tab(
+        icon_class_of(group), tab_icon_color(), header_icon_stroke(group._config))
+
+
+def _strongest_pixel(icon):
+    from PySide6.QtCore import QSize
+
+    img = icon.pixmap(QSize(16, 16), 1.0).toImage()
+    return max((img.pixelColor(x, y) for x in range(16) for y in range(16)),
+               key=lambda c: c.alpha())
+
+
+def test_the_mirror_tab_shows_the_node_icon(host):
     commands, canvas, group, src, dbl, extra, _sink = host
     dock = _mirror(commands, group)
-    expected = get_node_icon_provider().for_menu(icon_class_of(group))
+    expected = _tab_icon(group)
     assert expected is not None and not dock.icon().isNull()
     assert dock.icon().cacheKey() == expected.cacheKey()
 
@@ -163,12 +177,47 @@ def test_the_mirror_tab_shows_the_node_icon(host):
     assert dock.icon().cacheKey() == expected.cacheKey()
 
 
-def test_an_inspector_tab_has_no_icon(host):
+def test_a_tab_icon_takes_the_tab_text_colour(host):
+    from lace import DockStyleCategory, get_dock_style_manager
+
+    commands, _canvas, group, *_ = host
+    dock = _mirror(commands, group)
+    text = get_dock_style_manager().get(DockStyleCategory.TAB, "text_active")
+    pixel = _strongest_pixel(dock.icon())
+    assert pixel.alpha() > 200
+    assert all(abs(a - b) <= 3 for a, b in zip(pixel.getRgb()[:3], text.getRgb()[:3],
+                                               strict=True))
+
+
+def test_an_inspector_tab_shows_the_eye(host):
+    from weave.dockadapter import INSPECTOR_ICON, tab_icon_color
+    from weave.node.icons import get_node_icon_provider, header_icon_stroke
+
     commands, canvas, group, *_ = host
     dock = _inspector(commands)
+    eye = get_node_icon_provider().for_tab_file(
+        INSPECTOR_ICON, tab_icon_color(), header_icon_stroke(group._config))
+    assert eye is not None and dock.icon().cacheKey() == eye.cacheKey()
     _select(canvas, group)
     pump(20)
-    assert dock.panel.node is group and dock.icon().isNull()
+    assert dock.panel.node is group and dock.icon().cacheKey() == eye.cacheKey()
+
+
+def test_a_tab_icon_renders_at_the_size_and_scale_asked(host):
+    from PySide6.QtCore import QSize
+
+    from weave.group.node import GroupNode
+    from weave.node.icons import get_node_icon_provider
+
+    icon = get_node_icon_provider().for_tab(GroupNode, "#ffffff", 1.5)
+    assert icon is not None
+    for scale, px in ((1.0, 16), (1.25, 20), (2.0, 32)):
+        pixmap = icon.pixmap(QSize(16, 16), scale)
+        assert (pixmap.width(), pixmap.devicePixelRatio()) == (px, scale)
+        # Drawn, not blank.
+        img = pixmap.toImage()
+        assert any(img.pixelColor(x, y).alpha() > 0
+                   for x in range(px) for y in range(px))
 
 
 def test_the_mirror_follows_an_edit(host):

@@ -1380,13 +1380,20 @@ All six fail without the change.
     rounded square turned 45°, as wide and tall as the minimize circle
     (the side makes up for the corners' rounding), with minimize's
     colours, border and hover (a colour change, no growth).
-  - **Mirror tabs:** a static `NodeDockAdapter` shows its node's icon
-    (`icon_class_of`, so a group's chosen member icon) in its tab, from
-    `NodeIconProvider.for_menu`, tinted like the menus. It is set on
-    every bind (an edited group is a new node) and again after a theme
-    change. Inspectors keep a plain tab.
+  - **Tab icons:** a static `NodeDockAdapter` (a mirror) shows its
+    node's icon (`icon_class_of`, so a group's chosen member icon), an
+    inspector the eye (`widget_icons/eye.svg`). `NodeIconProvider.
+    for_tab` draws them as the header does: its unselected stroke
+    (`header_icon_stroke`), from the SVG at exactly the size and screen
+    scale the tab asks (`_SvgIconEngine`; Lace's tab label draws the
+    pixmap unfiltered, so an oversampled one came out rough). The tint
+    is Lace's active tab text (`tab_icon_color`): one colour, since a
+    `QIcon` cannot follow the tab's active/dimmed states as Lace's
+    named icons do. Refreshed on every bind (an edited group is a new
+    node), on a Weave theme change and on a Lace TAB style change.
   - **Tests:** `tests/test_group_look.py` (shape, size),
-    `tests/test_group_panel.py` (mirror and inspector tabs).
+    `tests/test_group_panel.py` (mirror and inspector tabs, colour,
+    render scale).
 
 ---
 

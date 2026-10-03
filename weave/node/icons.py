@@ -109,7 +109,9 @@ import inspect
 from pathlib import Path
 from typing import Dict, Optional, Tuple, TYPE_CHECKING
 
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QIconEngine, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 
 from weave.themes.icon_loader import (
     SvgIconLoader,
@@ -228,6 +230,9 @@ class NodeIconProvider:
         # Pixmap cache for direct header rendering (tinted + stroke-width injected).
         # key: (icon_path, color_hex, size_px, stroke_width_key)
         self._header_pixmap_cache: Dict[Tuple[str, str, int, str], QPixmap] = {}
+        # Size-free icons for dock tabs (tinted + stroke-width injected).
+        # key: (icon_path, color_hex, stroke_width_key)
+        self._tab_cache: Dict[Tuple[str, str, str], QIcon] = {}
 
         # Paths that failed to load — sentinel avoids retrying.
         self._miss_paths: Dict[str, object] = {}
@@ -249,6 +254,7 @@ class NodeIconProvider:
         self._menu_cache.clear()
         self._header_cache.clear()
         self._header_pixmap_cache.clear()
+        self._tab_cache.clear()
         log.debug(
             f"NodeIconProvider: tint caches flushed for theme '{_theme_name}'."
         )
@@ -587,6 +593,89 @@ class NodeIconProvider:
 
         self._header_pixmap_cache[cache_key] = pixmap
         return pixmap
+
+    # ------------------------------------------------------------------
+    # Dock tabs (drawn like the header, at whatever size the tab asks)
+    # ------------------------------------------------------------------
+
+    def for_tab(self, node_cls: "NodeCls", color_hex: str,
+                stroke_width: float) -> Optional[QIcon]:
+        """A dock-tab ``QIcon`` for *node_cls* (``node_icon``): tinted
+        *color_hex* (the tab's text), with the header's stroke, rendered
+        from the SVG at exactly the size and screen scale asked for."""
+        icon_path = self._resolve_full_path(node_cls, "node_icon", "node_icon_path")
+        if icon_path is None:
+            return None
+        return self.for_tab_file(icon_path, color_hex, stroke_width)
+
+    def for_tab_file(self, icon_path: str, color_hex: str,
+                     stroke_width: float) -> Optional[QIcon]:
+        """:meth:`for_tab` for an SVG file named by its path."""
+        color     = color_hex
+        cache_key = (icon_path, color, f"{stroke_width:.3g}")
+        if cache_key in self._tab_cache:
+            return self._tab_cache[cache_key]
+
+        svg = self._load_raw(icon_path)
+        if svg is None:
+            return None
+        svg  = SvgIconLoader._tint_svg(svg, color)
+        svg  = inject_stroke_width(svg, stroke_width)
+        icon = QIcon(_SvgIconEngine(svg.encode("utf-8")))
+
+        self._tab_cache[cache_key] = icon
+        return icon
+
+
+class _SvgIconEngine(QIconEngine):
+    """Renders its SVG at exactly the size and scale asked for.
+
+    A dock tab's label draws the pixmap as it gets it, unfiltered: an
+    oversampled render (``icon_from_pixmap``) came out shrunk pixel by
+    pixel, rougher than the same icon in the node header, which filters.
+    """
+
+    def __init__(self, svg: bytes) -> None:
+        super().__init__()
+        self._svg = svg
+
+    def scaledPixmap(self, size: QSize, mode: QIcon.Mode,  # noqa: N802
+                     state: QIcon.State, scale: float) -> QPixmap:
+        scale = max(scale, 1.0)
+        pixmap = QPixmap(QSize(max(1, round(size.width() * scale)),
+                               max(1, round(size.height() * scale))))
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        QSvgRenderer(QByteArray(self._svg)).render(painter, QRectF(pixmap.rect()))
+        painter.end()
+        pixmap.setDevicePixelRatio(scale)
+        return pixmap
+
+    def pixmap(self, size: QSize, mode: QIcon.Mode,
+               state: QIcon.State) -> QPixmap:
+        return self.scaledPixmap(size, mode, state, 1.0)
+
+    def paint(self, painter: QPainter, rect, mode: QIcon.Mode,
+              state: QIcon.State) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        QSvgRenderer(QByteArray(self._svg)).render(painter, QRectF(rect))
+        painter.restore()
+
+    def clone(self) -> "_SvgIconEngine":
+        return _SvgIconEngine(self._svg)
+
+
+def header_icon_stroke(config: dict) -> float:
+    """The stroke a node header draws its icon with when not selected:
+    ``header_icon_default_width`` scaled by the title's font weight."""
+    font = QFont()
+    font.setWeight(config['font_weight'])
+    weight = font.weight()
+    weight_int = int(getattr(weight, "value", weight))
+    base = float(config.get('header_icon_default_width', 1.5))
+    return base * (max(100, weight_int) / 400.0)
 
 
 # ============================================================================
