@@ -166,7 +166,7 @@ class NodeStyleSchema:
     # Highlight Offsets
     hl_header_bg: int = 15
     hl_header_sat: int = 25
-    hl_body_bg: int = 6     # eased on near-white bodies (body_highlight_offset)
+    hl_body_bg: int = 5     # inverted on near-white bodies (body_highlight_offset)
     hl_outline: int = 10
     hl_title_bright: int = 25
 

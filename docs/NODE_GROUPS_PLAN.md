@@ -957,19 +957,18 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     keeps the field depth relative to the body, so the whole node goes
     flat white. On `cream`, `#fcf9f3` goes to `#fefdfc`.
   - **Done:** no theme overrode `hl_body_bg`, so all used `+5`. The default
-    is now `+6`, and `body_highlight_offset` (`node/enums.py`) guards
-    near-white bodies by their HSL lightness: above 240 the lift is at
-    most `+3`, and above 244 the body darkens by `3` instead. A theme
-    offset of zero or below is left alone. `_update_colors` applies it.
-    Results:
+    stays `+5`, and `body_highlight_offset` (`node/enums.py`) guards
+    near-white bodies by their HSL lightness: above 244 the body darkens
+    by `4` instead. A theme offset of zero or below is left alone.
+    `_update_colors` applies it. Results:
 
     | palette | body | offset | selected |
     |---|---|---|---|
-    | light | `#f9f9fc` (L 251) | −3 | `#f6f6fa` |
-    | cream | `#fcf9f3` (L 248) | −3 | `#fbf7ef` |
-    | neutral | `#d2d3d6` (L 212) | +6 | `#d8d9dc` |
-    | caramel | `#d9d6cf` (L 212) | +6 | `#dedcd6` |
-    | dark | `#191a1b` (L 26) | +6 | `#1f2021` |
+    | light | `#f9f9fc` (L 251) | −4 | `#f4f4fa` |
+    | cream | `#fcf9f3` (L 248) | −4 | `#fbf6ed` |
+    | neutral | `#d2d3d6` (L 212) | +5 | `#d7d8db` |
+    | caramel | `#d9d6cf` (L 212) | +5 | `#dddbd5` |
+    | dark | `#191a1b` (L 26) | +5 | `#1e1f20` |
 
     The guard reads the body colour, so a custom near-white body colour
     on any theme gets it too. Tests: `tests/test_body_highlight.py`.
