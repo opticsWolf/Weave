@@ -325,7 +325,7 @@ Points to handle when moving the widgets:
 ### 4.5 Header button and double outline
 - `HeaderIconButton` is a small generalisation of `MinimizeButton` (hover,
   themed icon colour, click signal). `MinimizeButton` becomes one instance of it,
-  and `RingButton` (the group's) a second. `NodeHeader` lays out a right-aligned list of
+  and `DiamondButton` (the group's) a second. `NodeHeader` lays out a right-aligned list of
   buttons instead of one.
 - `NodeHeader.paint` / `NodeBody.paint` get an `outline_style` (`"single"` /
   `"double"`) from the node config. Double draws the existing path, then the
@@ -542,9 +542,10 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     - `HeaderIconButton` holds the geometry, hover and an optional
       `on_click`;
     - `MinimizeButton` is one, unchanged in look;
-    - `RingButton` is the group's: a ring with a dot, painted in the
-      minimize button's colours; on hover it takes the hover colour and
-      the dot fills the ring. (A first cut drew Tabler `stack-2` as a
+    - `DiamondButton` is the group's: a filled diamond (a rounded square
+      turned 45°, corners on the button's circle), painted like the
+      minimize button: its colours and border, the hover colour on hover
+      (2026-10-04; it was a ring with a dot before). (A first cut drew Tabler `stack-2` as a
       tinted SVG; a painted glyph matches minimize and the slider.)
   - **`NodeHeader`** lays out `_buttons` right to left (minimize first,
     `add_button` puts more to its left, `header_button_spacing` apart).

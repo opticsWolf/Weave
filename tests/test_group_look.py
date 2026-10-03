@@ -21,7 +21,7 @@ from test_group_ports import _toggle_minimize  # noqa: E402
 from weave.engine.enums import NodeState  # noqa: E402
 from weave.group.node import derived_state  # noqa: E402
 from weave.group.ops import group_nodes  # noqa: E402
-from weave.node.subcomponents import MinimizeButton, RingButton  # noqa: E402
+from weave.node.subcomponents import MinimizeButton, DiamondButton  # noqa: E402
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def _center(item) -> QPointF:
 def test_the_group_button_sits_left_of_minimize(grouped):
     _canvas, _view, group, src, _dbl, _sink = grouped
     buttons = group.header.buttons()
-    assert [type(b) for b in buttons] == [MinimizeButton, RingButton]
+    assert [type(b) for b in buttons] == [MinimizeButton, DiamondButton]
     minimize, group_btn = buttons
     assert group_btn is group.group_button
     assert _center(group_btn).x() < _center(minimize).x()
@@ -58,6 +58,46 @@ def test_the_group_button_sits_left_of_minimize(grouped):
     assert slider.right() <= group_btn.pos().x()
     # A plain node keeps its one button.
     assert [type(b) for b in src.header.buttons()] == [MinimizeButton]
+
+
+def _render_button(button):
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    rect = button.boundingRect()
+    img = QImage(int(rect.width()) + 2, int(rect.height()) + 2,
+                 QImage.Format.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    painter.translate(-rect.left() + 1, -rect.top() + 1)
+    button.paint(painter, None)
+    painter.end()
+    center = button._rect.center() - rect.topLeft() + QPointF(1, 1)
+    return img, center
+
+
+def _rgba(c):
+    return (c.red(), c.green(), c.blue(), c.alpha())
+
+
+def _opaque(img, x: float, y: float) -> bool:
+    return img.pixelColor(int(x), int(y)).alpha() > 128
+
+
+def test_the_group_button_is_a_filled_diamond(grouped):
+    _canvas, _view, group, _src, _dbl, _sink = grouped
+    button = group.group_button
+    reach = button._btn_radius * 0.6
+    for hovered, color in ((False, button._normal_color), (True, button._hover_color)):
+        button._hovered = hovered
+        img, c = _render_button(button)
+        # Filled to the centre in the minimize button's colour, the same
+        # size either way; along the axes (its corners) it reaches
+        # further than along the diagonals (its sides).
+        center = img.pixelColor(int(c.x()), int(c.y()))
+        assert _dist(_rgba(center), _rgba(color)) <= 4
+        assert _opaque(img, c.x() + reach, c.y()) and _opaque(img, c.x(), c.y() - reach)
+        assert not _opaque(img, c.x() + reach, c.y() - reach)
+    button._hovered = False
 
 
 def test_the_group_button_widens_the_header_chrome(grouped):

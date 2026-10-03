@@ -42,7 +42,7 @@ from weave.logger import get_logger
 from weave.node.core import Node
 from weave.node.enums import NodeState
 from weave.node.port import NodePort
-from weave.node.subcomponents import RingButton
+from weave.node.subcomponents import DiamondButton
 from weave.widgetcore.proxy_mixin import ProxyMixin
 
 log = get_logger("GroupNode")
@@ -134,7 +134,7 @@ class GroupNode(Node):
         if spec.header_color_index is not None:
             self.set_header_color_by_index(spec.header_color_index)
         self.set_outline_style("double")
-        self.group_button = RingButton(self.header, on_click=self.configure,
+        self.group_button = DiamondButton(self.header, on_click=self.configure,
                                        tooltip="Configure group")
         self.header.add_button(self.group_button)
 

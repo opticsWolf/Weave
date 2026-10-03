@@ -394,17 +394,16 @@ class MinimizeButton(HeaderIconButton):
         )
 
 
-class RingButton(HeaderIconButton):
-    """A header button drawn as a ring with a dot: the group's settings.
+class DiamondButton(HeaderIconButton):
+    """A header button drawn as a diamond: the group's settings.
 
-    It is the minimize button's size and colours, so the two read as a
-    pair: a ring in the normal colour, with a small dot inside.  On hover
-    the ring takes the hover colour and the dot grows to fill it.
+    A filled square with rounded corners, turned by 45°, its corners on
+    the button's circle.  It is painted like the minimize button, so the
+    two read as a pair: its colours and border, the hover colour on hover.
     """
 
-    #: The ring's stroke and the resting dot, relative to the diameter.
-    RING_WIDTH = 0.22
-    DOT_SCALE = 0.30
+    #: The corner radius, relative to a side.
+    CORNER_SCALE = 0.25
 
     def __init__(self, parent: 'NodeHeader', on_click: Optional[Callable[[], None]] = None,
                  tooltip: str = ""):
@@ -416,6 +415,8 @@ class RingButton(HeaderIconButton):
         cfg = self._node._config
         self._normal_color = cfg['minimize_btn_normal_color']
         self._hover_color = cfg['minimize_btn_hover_color']
+        self._border_width = cfg['minimize_btn_border_width']
+        self._border_color = cfg['minimize_btn_border_color']
         super().update_config()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
@@ -423,19 +424,19 @@ class RingButton(HeaderIconButton):
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         color = self._hover_color if self._hovered else self._normal_color
-        d = self._btn_radius * 2
-        pen_w = max(1.0, d * self.RING_WIDTH)
-        center = self._rect.center()
+        side = self._btn_radius * math.sqrt(2)
+        r = side * self.CORNER_SCALE
 
-        ring_r = self._btn_radius - pen_w / 2
-        painter.setPen(QPen(color, pen_w))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(center, ring_r, ring_r)
-
-        dot_r = (ring_r - pen_w / 2) if self._hovered else d * self.DOT_SCALE / 2
-        painter.setPen(Qt.PenStyle.NoPen)
+        painter.save()
+        painter.translate(self._rect.center())
+        painter.rotate(45)
+        if self._border_width > 0 and self._border_color.alpha() != 0:
+            painter.setPen(QPen(self._border_color, self._border_width))
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(color)
-        painter.drawEllipse(center, dot_r, dot_r)
+        painter.drawRoundedRect(QRectF(-side / 2, -side / 2, side, side), r, r)
+        painter.restore()
 
 
 class EditableTitle(ParentOwnedItem, QGraphicsTextItem):
