@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 from enum import Enum
 from typing import Dict, Optional, Type, Any
-from PySide6.QtWidgets import QWidget, QGraphicsItem, QGraphicsProxyWidget
+from PySide6.QtWidgets import QWidget, QGraphicsItem, QGraphicsProxyWidget, QGraphicsTextItem
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 
@@ -152,6 +152,13 @@ class InteractionRouter:
             return focus_item.scene() == self.canvas and focus_item.isVisible()
 
         return False
+
+    def is_text_editing(self) -> bool:
+        """True while a text item on the canvas (a node title) is being
+        edited: its keys, Backspace and Delete included, are its own."""
+        focus_item = self.canvas.focusItem()
+        return (isinstance(focus_item, QGraphicsTextItem)
+                and bool(focus_item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable))
 
     def get_active_proxy(self) -> Optional[QGraphicsProxyWidget]:
         for node in self._locked_nodes:

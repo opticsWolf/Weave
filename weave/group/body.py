@@ -22,7 +22,7 @@ from typing import Dict, List, Mapping, Optional
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from weave.group.model import SplitNode
 from weave.group.splitter import WeaveGroupSplitter, build_splitters
@@ -108,12 +108,20 @@ class MemberPane(QWidget):
         return list(self._content)
 
     def adopt(self, widgets: List[QWidget]) -> None:
-        """Take *widgets* (in order) into the pane, below the caption."""
+        """Take *widgets* (in order) into the pane, below the caption.
+
+        They sit at the top of the pane: a widget that wants to grow
+        vertically (an expanding size policy) takes the spare height,
+        otherwise a stretch under the last one does.
+        """
         layout = self.layout()
+        self._drop_stretch()
         for widget in widgets:
-            layout.addWidget(widget)
+            layout.addWidget(widget, 1 if _expands_vertically(widget) else 0)
             widget.show()
             self._content.append(widget)
+        if not any(_expands_vertically(w) for w in self._content):
+            layout.addStretch(1)
 
     def release(self) -> List[QWidget]:
         """Give back the member widgets, out of the pane's layout.
@@ -124,7 +132,20 @@ class MemberPane(QWidget):
         widgets, self._content = self._content, []
         for widget in widgets:
             layout.removeWidget(widget)
+        self._drop_stretch()
         return widgets
+
+    def _drop_stretch(self) -> None:
+        layout = self.layout()
+        for i in reversed(range(layout.count())):
+            item = layout.itemAt(i)
+            if item.spacerItem() is not None:
+                layout.takeAt(i)
+
+
+def _expands_vertically(widget: QWidget) -> bool:
+    policy = widget.sizePolicy().verticalPolicy()
+    return bool(policy.value & QSizePolicy.PolicyFlag.ExpandFlag.value)
 
 
 class GroupBody(QWidget):

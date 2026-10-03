@@ -175,16 +175,31 @@ class EditCommandsMixin(CommandsBase):
     def cmd_group_selected(self):
         """Group the selected nodes into one group node (undoable).
 
-        Returns the group node, or ``None`` if the selection can't be
-        grouped.
+        Grouping enables every bypassed or disabled member; undo gives
+        each its state back.  Returns the group node, or ``None`` if the
+        selection can't be grouped.
         """
+        from weave.canvas.undo_commands import NodePropertyCommand
+        from weave.engine.enums import NodeState
         from weave.group.commands import GroupNodesCommand
         from weave.group.ops import group_nodes
         nodes = self._get_movable_selected()
         if not self.can_group_selected():
             return None
-        group = group_nodes(self._canvas, nodes)
-        self._undo_manager.push(GroupNodesCommand(group.current_spec()))
+        off = (NodeState.PASSTHROUGH, NodeState.DISABLED)
+        enabled = [(get_node_uid(n), n.state, NodeState.NORMAL)
+                   for n in nodes if n.state in off]
+        self._undo_manager.begin_macro(f"Group {len(nodes)} nodes")
+        try:
+            for node in nodes:
+                if node.state in off:
+                    node.set_state(NodeState.NORMAL)
+            if enabled:
+                self._undo_manager.push(NodePropertyCommand(enabled, "set_state", "Enable members"))
+            group = group_nodes(self._canvas, nodes)
+            self._undo_manager.push(GroupNodesCommand(group.current_spec()))
+        finally:
+            self._undo_manager.end_macro()
         return group
 
     def cmd_ungroup(self, group) -> None:

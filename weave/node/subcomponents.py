@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 """
 
 import math
-from typing import Callable, Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Callable, Optional, TYPE_CHECKING
 from PySide6.QtWidgets import (
     QGraphicsItem, QWidget,
     QGraphicsTextItem, QStyleOptionGraphicsItem, QGraphicsObject,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QRectF, QPointF, Property, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import (
     QPainter, QColor, QPen, QPainterPath, QFont, QTextCursor,
-    QPainterPathStroker, QBrush, QPixmap
+    QPainterPathStroker, QBrush
 )
 
 from weave.node.enums import NodeState, highlight_colors
@@ -394,74 +394,48 @@ class MinimizeButton(HeaderIconButton):
         )
 
 
-class IconButton(HeaderIconButton):
-    """A header button showing an SVG icon, tinted like the title text.
+class RingButton(HeaderIconButton):
+    """A header button drawn as a ring with a dot: the group's settings.
 
-    *icon_path* is an SVG file (a Tabler-style ``currentColor`` icon).
-    The icon is a little larger than the minimize dot, so it reads at
-    the same weight; hovering brightens it.
+    It is the minimize button's size and colours, so the two read as a
+    pair: a ring in the normal colour, with a small dot inside.  On hover
+    the ring takes the hover colour and the dot grows to fill it.
     """
 
-    #: Icon size relative to ``minimize_btn_size``.
-    ICON_SCALE = 1.4
+    #: The ring's stroke and the resting dot, relative to the diameter.
+    RING_WIDTH = 0.22
+    DOT_SCALE = 0.30
 
-    def __init__(self, parent: 'NodeHeader', icon_path: str,
-                 on_click: Optional[Callable[[], None]] = None, tooltip: str = ""):
+    def __init__(self, parent: 'NodeHeader', on_click: Optional[Callable[[], None]] = None,
+                 tooltip: str = ""):
         super().__init__(parent, on_click)
-        self._icon_path = icon_path
         if tooltip:
             self.setToolTip(tooltip)
 
-    def size(self) -> float:
-        return round(super().size() * self.ICON_SCALE)
-
-    def _color(self) -> QColor:
-        color = self._header._title.defaultTextColor()
-        if self._hovered:
-            shift = self._node._config.get('state_slider_highlight_color_shift', 10)
-            color = highlight_colors(color, shift * 3)
-        return color
+    def update_config(self) -> None:
+        cfg = self._node._config
+        self._normal_color = cfg['minimize_btn_normal_color']
+        self._hover_color = cfg['minimize_btn_hover_color']
+        super().update_config()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
         if self._rect.isEmpty():
             return
-        cfg = self._node._config
-        pixmap = header_icon_pixmap(self._icon_path, self._color().name(),
-                                    int(self.size()),
-                                    float(cfg.get('header_icon_default_width', 1.5)))
-        if pixmap is None:
-            return
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        size = pixmap.deviceIndependentSize()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = self._hover_color if self._hovered else self._normal_color
+        d = self._btn_radius * 2
+        pen_w = max(1.0, d * self.RING_WIDTH)
         center = self._rect.center()
-        painter.drawPixmap(QPointF(center.x() - size.width() / 2,
-                                   center.y() - size.height() / 2), pixmap)
-        painter.restore()
 
+        ring_r = self._btn_radius - pen_w / 2
+        painter.setPen(QPen(color, pen_w))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(center, ring_r, ring_r)
 
-_header_icon_cache: Dict[Tuple[str, str, int, str], Optional[QPixmap]] = {}
-
-
-def header_icon_pixmap(icon_path: str, color_hex: str, size: int,
-                       stroke_width: float) -> Optional[QPixmap]:
-    """*icon_path* (an SVG file) tinted *color_hex*, *size* px square."""
-    key = (icon_path, color_hex, size, f"{stroke_width:.3g}")
-    if key not in _header_icon_cache:
-        from pathlib import Path
-
-        from weave.themes.icon_loader import SvgIconLoader, get_or_create_loader
-        from weave.themes.themed_icons import inject_stroke_width
-
-        path = Path(icon_path)
-        loader = get_or_create_loader(path.parent)
-        svg = loader._svg_cache.get(path.stem.lower())
-        pixmap = None
-        if svg is not None:
-            svg = inject_stroke_width(SvgIconLoader._tint_svg(svg, color_hex), stroke_width)
-            pixmap = SvgIconLoader._render_svg(svg.encode("utf-8"), size)
-        _header_icon_cache[key] = pixmap
-    return _header_icon_cache[key]
+        dot_r = (ring_r - pen_w / 2) if self._hovered else d * self.DOT_SCALE / 2
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(center, dot_r, dot_r)
 
 
 class EditableTitle(ParentOwnedItem, QGraphicsTextItem):

@@ -393,7 +393,7 @@ class Canvas(QGraphicsScene):
             event.accept()
             return
 
-        if self.interaction_router.is_widget_active():
+        if self.interaction_router.is_widget_active() or self.interaction_router.is_text_editing():
             super().keyPressEvent(event)
             event.accept()
             self.interaction_router.request_update()

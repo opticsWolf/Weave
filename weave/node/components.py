@@ -974,12 +974,13 @@ class NodeBody(ParentOwnedItem, QGraphicsItem):
 class InnerOutline(ParentOwnedItem, QGraphicsItem):
     """The inner stroke of a node's double outline (a node group).
 
-    A rounded rect inside the node's frame, ``group_outline_gap`` clear of
-    the outline and ``group_outline_width`` wide, in the outline's colour
-    -- so selection recolours it with the outline.  It paints above the
-    header and body and takes no mouse input: its shape is empty.
-    ``Node.set_outline_style("double")`` makes one; the node's
-    ``_recalculate_paths`` keeps it on the frame, minimized or not.
+    A rounded rect inside the node's body, ``group_outline_gap`` clear of
+    the outline and of the header, ``group_outline_width`` wide, in the
+    body outline's colour -- so selection recolours it with the outline.
+    The header stays plain, and a minimized node, which has no body,
+    shows none.  It paints above the body and takes no mouse input: its
+    shape is empty.  ``Node.set_outline_style("double")`` makes one; the
+    node's ``_recalculate_paths`` keeps it on the body.
     """
 
     def __init__(self, node: 'Node'):
@@ -997,10 +998,11 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         return (cfg['border_width'] / 2.0 + cfg['group_outline_gap']
                 + cfg['group_outline_width'] / 2.0)
 
-    def set_frame(self, width: float, height: float, radius: float) -> None:
-        """Follow the node's frame: *width* x *height*, corner *radius*."""
+    def set_frame(self, width: float, height: float, radius: float, top: float = 0.0) -> None:
+        """Follow the node's frame: *width* x *height*, corner *radius*,
+        with the body starting at *top* (the header's height)."""
         inset = self.inset()
-        rect = QRectF(0, 0, width, height).adjusted(inset, inset, -inset, -inset)
+        rect = QRectF(0, top, width, height - top).adjusted(inset, inset - self._border(), -inset, -inset)
         path = QPainterPath()
         if rect.width() > 0 and rect.height() > 0:
             r = max(0.0, min(radius - inset, rect.height() / 2, rect.width() / 2))
@@ -1013,9 +1015,12 @@ class InnerOutline(ParentOwnedItem, QGraphicsItem):
         self._path = path
         self.update()
 
+    def _border(self) -> float:
+        """Half the outline: the header's edge is the body's top, unstroked."""
+        return self._node._config['border_width'] / 2.0
+
     def color(self) -> QColor:
-        part = self._node.header if self._node.is_minimized else self._node.body
-        return part._outline_color
+        return self._node.body._outline_color
 
     def boundingRect(self) -> QRectF:
         return self._rect

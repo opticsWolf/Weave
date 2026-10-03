@@ -105,10 +105,12 @@ view group doesn't block it later (§9).
 - Dragging a new wire to or from a group port wires the member port behind it.
 
 ### 2.4 Header symbol and outline
-- A **group button** in the header, left of the minimize button (Tabler
-  `stack-2` icon), opens the configuration dialog.
-- **Double outline:** the normal outline plus a second stroke inset by a small gap
-  (theme tokens `group_outline_gap`, default 3 px, and `group_outline_width`).
+- A **group button** in the header, left of the minimize button (a painted
+  ring with a dot, in the minimize button's colours), opens the configuration
+  dialog.
+- **Double outline:** the normal outline plus a second stroke round the body,
+  inset by a small gap (theme tokens `group_outline_gap`, default 3 px, and
+  `group_outline_width`). The header stays plain.
   Selection recolours both strokes. This reads as "group" at any zoom, is clearly
   different from the selection highlight, and survives every theme because it
   uses the outline colour. A thick outline could be mistaken for selection or
@@ -316,7 +318,7 @@ Points to handle when moving the widgets:
 ### 4.5 Header button and double outline
 - `HeaderIconButton` is a small generalisation of `MinimizeButton` (hover,
   themed icon colour, click signal). `MinimizeButton` becomes one instance of it,
-  and `GroupButton` a second. `NodeHeader` lays out a right-aligned list of
+  and `RingButton` (the group's) a second. `NodeHeader` lays out a right-aligned list of
   buttons instead of one.
 - `NodeHeader.paint` / `NodeBody.paint` get an `outline_style` (`"single"` /
   `"double"`) from the node config. Double draws the existing path, then the
@@ -517,7 +519,7 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     port use the interaction harness.
 
 **Phase 4 — look.** *Done.*
-- `HeaderIconButton` refactor plus `GroupButton`; the double outline and its
+- `HeaderIconButton` refactor plus the group button; the double outline and its
   theme tokens; pane captions with state tint; derived state and the state
   slider fan-out.
 - Tests: pixel checks for the double outline (like `test_node_frame_corners`),
@@ -527,10 +529,10 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     - `HeaderIconButton` holds the geometry, hover and an optional
       `on_click`;
     - `MinimizeButton` is one, unchanged in look;
-    - `IconButton` paints a tinted SVG, in the title's colour, brighter on
-      hover;
-    - the group's button is an `IconButton` with Tabler `stack-2`, added
-      now rather than in phase 8 because the button needs it.
+    - `RingButton` is the group's: a ring with a dot, painted in the
+      minimize button's colours; on hover it takes the hover colour and
+      the dot fills the ring. (A first cut drew Tabler `stack-2` as a
+      tinted SVG; a painted glyph matches minimize and the slider.)
   - **`NodeHeader`** lays out `_buttons` right to left (minimize first,
     `add_button` puts more to its left, `header_button_spacing` apart).
     `chrome_width()` counts them all.
@@ -539,15 +541,14 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     minimize button has none and keeps its undo path.
   - **Double outline:**
     - `Node.set_outline_style("double")` adds an `InnerOutline` item
-      (`weave/node/components.py`). It is a rounded rect `border_width / 2 +
-      group_outline_gap + group_outline_width / 2` inside the frame.
-    - `_recalculate_paths` keeps it on the frame through resize and
-      minimize. It takes the body's or, minimized, the header's outline
-      colour, so selection recolours it.
+      (`weave/node/components.py`). It is a rounded rect round the body,
+      `border_width / 2 + group_outline_gap + group_outline_width / 2`
+      inside the frame and `group_outline_gap + group_outline_width / 2`
+      below the header.
+    - `_recalculate_paths` keeps it on the body through resize. Minimized,
+      there is no body and it vanishes. It takes the body's outline colour,
+      so selection recolours it.
     - Its shape is empty, so it never takes a click.
-    - It is one item over the whole frame, rather than a mode in
-      `NodeHeader.paint` / `NodeBody.paint`, so the stroke is one
-      continuous path.
     - Theme tokens: `group_outline_gap` (3 px) and `group_outline_width`
       (1.5 px) in `NodeStyleSchema`.
   - **Derived state** (`weave/group/node.py`):
@@ -567,6 +568,17 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   - **Configure** (the group button) is a no-op until phase 5's dialog.
   - Tests: `tests/test_group_look.py`, including a pixel check of the
     inner stroke.
+  - Follow-ups (`tests/test_group_fixes.py`):
+    - `cmd_group_selected` enables every bypassed or disabled member; the
+      state changes and the grouping are one undo step, and undo gives
+      each member its state back.
+    - Member widgets sit at the top of their pane: `MemberPane.adopt`
+      adds a stretch under them unless one has an expanding vertical
+      size policy, which then takes the spare height.
+    - Unrelated, found on the way: the canvas' key shortcuts ran while a
+      node title was being edited, so Backspace disconnected and Delete
+      deleted. `InteractionRouter.is_text_editing()` now hands the keys
+      to the title first.
 
 **Phase 5 — configuration dialog.**
 - `GroupConfigDialog`: the three tabs; `apply_spec`; `EditGroupCommand` with

@@ -801,7 +801,8 @@ class NodeGeometryMixin:
         # 5. Inner outline (outline_style "double")
         inner = getattr(self, '_inner_outline', None)
         if inner is not None:
-            inner.set_frame(w, h, eff_r)
+            # The body only: minimized, the frame is all header and it vanishes.
+            inner.set_frame(w, h, eff_r, top=min(self.header.get_height(), h))
 
         # 5. Computing Pulse Glow Path
         computing_extra = self._config['computing_glow_extra_offset']

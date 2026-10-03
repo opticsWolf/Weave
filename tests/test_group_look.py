@@ -21,7 +21,7 @@ from test_group_ports import _toggle_minimize  # noqa: E402
 from weave.engine.enums import NodeState  # noqa: E402
 from weave.group.node import derived_state  # noqa: E402
 from weave.group.ops import group_nodes  # noqa: E402
-from weave.node.subcomponents import IconButton, MinimizeButton  # noqa: E402
+from weave.node.subcomponents import MinimizeButton, RingButton  # noqa: E402
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def _center(item) -> QPointF:
 def test_the_group_button_sits_left_of_minimize(grouped):
     _canvas, _view, group, src, _dbl, _sink = grouped
     buttons = group.header.buttons()
-    assert [type(b) for b in buttons] == [MinimizeButton, IconButton]
+    assert [type(b) for b in buttons] == [MinimizeButton, RingButton]
     minimize, group_btn = buttons
     assert group_btn is group.group_button
     assert _center(group_btn).x() < _center(minimize).x()
@@ -108,6 +108,9 @@ def test_a_group_has_a_double_outline(grouped):
     inset = cfg['border_width'] / 2 + cfg['group_outline_gap'] + cfg['group_outline_width'] / 2
     rect = inner._path.boundingRect()
     assert rect.left() == pytest.approx(inset)
+    # In the body only: clear of the header by the same gap.
+    top = group.header.get_height() + cfg['group_outline_gap'] + cfg['group_outline_width'] / 2
+    assert rect.top() == pytest.approx(top)
     assert rect.right() == pytest.approx(group._width - inset)
     assert rect.bottom() == pytest.approx(group._total_height - inset)
     assert inner.shape().isEmpty()
@@ -129,7 +132,7 @@ def _rgb(img, view, scene_pos: QPointF):
 
 
 def _dist(a, b) -> int:
-    return sum(abs(x - y) for x, y in zip(a, b))
+    return sum(abs(x - y) for x, y in zip(a, b, strict=True))
 
 
 def test_the_inner_stroke_shows_in_pixels(grouped):
@@ -162,14 +165,14 @@ def test_selection_recolours_the_inner_stroke(grouped):
     assert selected == group.body._outline_color and selected != plain
 
 
-def test_the_inner_stroke_follows_a_minimize(grouped):
+def test_the_inner_stroke_is_gone_when_minimized(grouped):
     _canvas, _view, group, _src, _dbl, _sink = grouped
-    _toggle_minimize(group)
     inner = group._inner_outline
-    cfg = group._config
-    inset = cfg['border_width'] / 2 + cfg['group_outline_gap'] + cfg['group_outline_width'] / 2
-    assert inner._path.boundingRect().bottom() == pytest.approx(group.header.get_height() - inset)
-    assert inner.color() == group.header._outline_color
+    _toggle_minimize(group)
+    assert inner._path.isEmpty() and inner.boundingRect().isEmpty()
+    _toggle_minimize(group)
+    assert not inner._path.isEmpty()
+    assert inner._path.boundingRect().top() > group.header.get_height()
 
 
 # ── Derived state ───────────────────────────────────────────────────

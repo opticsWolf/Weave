@@ -28,7 +28,6 @@ that reads it (saving, the minimap) sees the right place.
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from PySide6.QtCore import QPointF
@@ -43,15 +42,12 @@ from weave.node.core import Node
 from weave.node.enums import NodeState
 from weave.node.icons import get_node_icon_provider
 from weave.node.port import NodePort
-from weave.node.subcomponents import IconButton
+from weave.node.subcomponents import RingButton
 from weave.widgetcore.proxy_mixin import ProxyMixin
 
 log = get_logger("GroupNode")
 
 __all__ = ["GroupNode", "GroupCores", "is_group_node", "derived_state"]
-
-#: The group button's icon (Tabler ``stack-2``).
-GROUP_ICON = str(Path(__file__).resolve().parents[1] / "resources" / "menu_icons" / "stack-2.svg")
 
 #: How loudly a member state shows on the group, loudest last.
 _STATE_RANK = {
@@ -136,7 +132,7 @@ class GroupNode(Node):
         if spec.header_color_index is not None:
             self.set_header_color_by_index(spec.header_color_index)
         self.set_outline_style("double")
-        self.group_button = IconButton(self.header, GROUP_ICON, on_click=self.configure,
+        self.group_button = RingButton(self.header, on_click=self.configure,
                                        tooltip="Configure group")
         self.header.add_button(self.group_button)
 
