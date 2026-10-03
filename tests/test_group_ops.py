@@ -132,12 +132,102 @@ def test_grouping_hides_members_and_shows_their_widgets(rig):
     assert group.isSelected() and not src.isSelected()
 
 
+class _Painter:
+    """Records the blocks the minimap draws; everything else is a no-op."""
+
+    def __init__(self) -> None:
+        self.blocks: list = []
+
+    def drawRoundedRect(self, rect, *_radii) -> None:
+        self.blocks.append(rect)
+
+    def __getattr__(self, _name):
+        return lambda *a, **k: None
+
+
+def test_the_minimap_draws_the_group_not_its_members(rig):
+    from weave.canvas.minimap import CanvasMinimap
+
+    canvas, view, src, dbl, sink, _i, _o = rig
+    minimap = CanvasMinimap(view)
+    try:
+        before = _Painter()
+        minimap._draw_blocks(before)
+        assert len(before.blocks) == 3
+
+        group = group_nodes(canvas, [src, dbl])
+        pump(20)
+        after = _Painter()
+        minimap._draw_blocks(after)
+        assert after.blocks == [n.sceneBoundingRect() for n in canvas.items()
+                                if n in (group, sink)]
+    finally:
+        minimap.cleanup()
+        minimap.deleteLater()
+
+
 def test_group_is_titled_from_members_and_coloured_like_the_first(rig):
     canvas, _view, src, dbl, _sink, _i, _o = rig
     src.set_header_color_by_index(2)
     group = group_nodes(canvas, [src, dbl])
     assert group.header.full_title() == "Group: Source + Double"
     assert group.get_header_color_index() == 2
+
+
+def test_the_group_takes_the_top_left_members_colour_whatever_the_order(rig):
+    canvas, _view, src, dbl, _sink, _i, _o = rig          # src is top-left
+    src.set_header_color_by_index(2)
+    dbl.set_header_color_by_index(4)
+    group = group_nodes(canvas, [dbl, src])
+    assert group.get_header_color_index() == 2
+
+
+def test_grouping_gives_the_members_the_groups_colour_undoably(rig):
+    canvas, _view, src, dbl, _sink, _i, _o = rig
+    commands = canvas._context_menu_provider
+    src.set_header_color_by_index(2)
+    dbl.set_header_color_by_index(4)
+    dbl.setSelected(True)                                 # selection order is not
+    src.setSelected(True)                                 # what decides
+    group = commands.cmd_group_selected()
+    _quiet(canvas)
+    assert group.get_header_color_index() == 2
+    assert dbl.get_header_color_index() == 2 and src.get_header_color_index() == 2
+
+    assert canvas.undo_manager.undo()                     # one step, colours too
+    _quiet(canvas)
+    assert groups_on(canvas) == []
+    assert dbl.get_header_color_index() == 4 and src.get_header_color_index() == 2
+
+    assert canvas.undo_manager.redo()
+    _quiet(canvas)
+    assert groups_on(canvas)[0].get_header_color_index() == 2
+    assert dbl.get_header_color_index() == 2
+
+
+def test_recolouring_the_group_recolours_its_members(rig):
+    canvas, _view, src, dbl, _sink, _i, _o = rig
+    commands = canvas._context_menu_provider
+    src.setSelected(True)
+    dbl.setSelected(True)
+    group = commands.cmd_group_selected()
+    _quiet(canvas)
+    old = group.get_header_color_index()
+
+    commands._on_change_header_color_by_index([group], 5)
+    _quiet(canvas)
+    assert [n.get_header_color_index() for n in (group, src, dbl)] == [5, 5, 5]
+    assert group.current_spec().header_color_index == 5
+
+    assert canvas.undo_manager.undo()
+    _quiet(canvas)
+    assert [n.get_header_color_index() for n in (group, src, dbl)] == [old, old, old]
+
+    assert canvas.undo_manager.redo()
+    _quiet(canvas)
+    commands.cmd_ungroup(groups_on(canvas)[0])
+    _quiet(canvas)
+    assert src.get_header_color_index() == 5 and dbl.get_header_color_index() == 5
 
 
 def test_body_splits_like_the_canvas(rig):

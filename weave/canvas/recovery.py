@@ -105,7 +105,7 @@ def restore_snapshot(snapshot: Snapshot, canvas, commands=None) -> bool:
         return False
 
     provider._load_report = getattr(serializer, "last_report", None)
-    provider._current_filepath = snapshot.origin_path
+    provider.current_filepath = snapshot.origin_path
 
     manager = getattr(canvas, "undo_manager", None)
     if manager is not None:

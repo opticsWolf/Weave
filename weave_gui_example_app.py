@@ -51,8 +51,9 @@ def main():
 
     # ── Main window + Lace dock manager ──────────────────────────────
     win = QMainWindow()
-    # [*] is where Qt shows the unsaved-changes marker ("*").
-    win.setWindowTitle("Weave — Lace Dock Demo[*]")
+    # wire_session puts the graph's file name and the unsaved-changes
+    # marker in front: "graph.json* — Weave — Lace Dock Demo".
+    win.setWindowTitle("Weave — Lace Dock Demo")
 
     manager = DockManager(win)
     win.setCentralWidget(manager._root)

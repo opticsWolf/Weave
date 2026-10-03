@@ -551,6 +551,10 @@ class CanvasMinimap(QGraphicsView):
             header = getattr(item, 'header', None)
             if header is None:
                 continue
+            # Hidden nodes aren't on the canvas: a group's members are
+            # hidden while the group stands in for them.
+            if not item.isVisible():
+                continue
 
             # Fill by header colour: the per-node override if set, else the
             # node's resolved header background, else the theme default.

@@ -247,7 +247,8 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         node = ItemResolver.resolve_node_at(self.canvas, scene_pos)
         if node is None or node.isSelected():
             return
-        if not (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
+        additive = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        if not (event.modifiers() & additive):
             self.canvas.clearSelection()
         node.setSelected(True)
 

@@ -329,7 +329,21 @@ class GroupNode(Node):
         spec.title = self.header.full_title() or spec.title
         spec.layout = self.group_body.to_tree()
         spec.minimized = bool(self.is_minimized)
+        spec.header_color_index = self.get_header_color_index()
         return spec
+
+    # ── Colour ───────────────────────────────────────────────────────
+
+    def set_header_color_by_index(self, index: Optional[int]) -> None:
+        """Colour the group's header, and its members' headers with it.
+
+        The members share the group's colour (grouping gave them its
+        colour), so they come back out of an ungroup in it.  An undo of
+        the change goes through here too and gives them the old one.
+        """
+        super().set_header_color_by_index(index)
+        for member in getattr(self, "members", {}).values():
+            member.set_header_color_by_index(index)
 
     # ── State ────────────────────────────────────────────────────────
     #

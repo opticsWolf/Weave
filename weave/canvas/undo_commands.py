@@ -451,21 +451,29 @@ class NodePropertyCommand(UndoCommand):
 
     def undo(self, canvas):
         for uid, old_val, _new_val in self._changes:
-            node = resolve_node_by_uuid(canvas, uid)
-            if node:
-                if self._method == 'set_state':
-                    node.set_state(old_val)
-                elif self._method == 'set_config':
-                    node.set_config(header_bg=old_val)
+            self._apply(resolve_node_by_uuid(canvas, uid), old_val)
 
     def redo(self, canvas):
         for uid, _old_val, new_val in self._changes:
-            node = resolve_node_by_uuid(canvas, uid)
-            if node:
-                if self._method == 'set_state':
-                    node.set_state(new_val)
-                elif self._method == 'set_config':
-                    node.set_config(header_bg=new_val)
+            self._apply(resolve_node_by_uuid(canvas, uid), new_val)
+
+    def _apply(self, node, value) -> None:
+        """Call the node's ``self._method`` with *value*.
+
+        ``set_config`` takes the header colour as a keyword; any other
+        method (``set_state``, ``set_header_color_by_index``, ...) takes
+        the value as its one argument.
+        """
+        if not node:
+            return
+        if self._method == 'set_config':
+            node.set_config(header_bg=value)
+            return
+        method = getattr(node, self._method, None)
+        if callable(method):
+            method(value)
+        else:
+            log.warning(f"NodePropertyCommand: node has no {self._method}()")
 
 
 class WidgetValueCommand(UndoCommand):

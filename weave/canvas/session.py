@@ -56,6 +56,7 @@ __all__ = [
     "CEILING_MS",
     "SessionAutosave",
     "bind_window_modified",
+    "bind_window_title",
     "confirm_unsaved_changes",
     "install_close_guard",
     "install_session_persistence",
@@ -263,6 +264,44 @@ def bind_window_modified(window, canvas) -> Callable[[], None]:
     return lambda: manager.remove_change_listener(_sync)
 
 
+def bind_window_title(window, canvas) -> Callable[[], None]:
+    """Show the document's file name in *window*'s title.
+
+    The title becomes ``"<file name>[*] — <host title>"`` (``Untitled``
+    before the first save), where the host title is the one the window
+    had when bound, without its own ``[*]``.  The ``[*]`` lets the
+    modified marker show (:func:`bind_window_modified`).  It follows
+    Save As, Open, New and a recovered session.
+
+    Returns a callable that unbinds again and gives the window back its
+    host title.
+    """
+    provider = commands_for(canvas)
+    if provider is None or not hasattr(provider, "add_filepath_listener"):
+        return lambda: None
+    original = window.windowTitle()
+    host_title = original.replace("[*]", "").strip()
+
+    def _sync(path: Optional[str]) -> None:
+        name = Path(path).name if path else "Untitled"
+        title = f"{name}[*] — {host_title}" if host_title else f"{name}[*]"
+        try:
+            window.setWindowTitle(title)
+        except RuntimeError:            # the window went away first
+            provider.remove_filepath_listener(_sync)
+
+    def _unbind() -> None:
+        provider.remove_filepath_listener(_sync)
+        try:
+            window.setWindowTitle(original)
+        except RuntimeError:
+            pass
+
+    provider.add_filepath_listener(_sync)
+    _sync(provider.current_filepath)
+    return _unbind
+
+
 # ─────────────────────────── closing a modified session ───────────────────
 
 
@@ -360,9 +399,11 @@ class SessionPersistence:
     autosave: SessionAutosave
     guard: QObject
     unbind_marker: Callable[[], None]
+    unbind_title: Callable[[], None] = lambda: None
 
     def stop(self) -> None:
         self.unbind_marker()
+        self.unbind_title()
         self.autosave.stop()
 
 
@@ -370,7 +411,8 @@ def install_session_persistence(window, canvas, *,
                                 directory: Optional[Path] = None,
                                 recover: bool = True,
                                 parent=None) -> SessionPersistence:
-    """Autosave, the modified marker and the close guard, in one call.
+    """Autosave, the file name and modified marker in the window title,
+    and the close guard, in one call.
 
     The whole of §3.12 from a host's point of view.  Call it once per
     window, after the canvas has its command provider.  Recovery is
@@ -384,5 +426,7 @@ def install_session_persistence(window, canvas, *,
 
     autosave = SessionAutosave(canvas, directory=directory, parent=window)
     guard = install_close_guard(window, canvas, autosave)
+    # The title first: it puts in the [*] the marker shows in.
+    unbind_title = bind_window_title(window, canvas)
     unbind = bind_window_modified(window, canvas)
-    return SessionPersistence(autosave, guard, unbind)
+    return SessionPersistence(autosave, guard, unbind, unbind_title)

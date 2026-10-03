@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""The window-modified marker follows the dirty flag (canvas/session.py).
+"""The window title: the file name and the modified marker (canvas/session.py).
 
-Qt shows it from a ``[*]`` placeholder in the window title and warns on
-every ``setWindowModified`` when the title has none; a host without the
-placeholder chose not to show the marker, so Weave leaves it alone.
+Qt shows the marker from a ``[*]`` placeholder in the window title and
+warns on every ``setWindowModified`` when the title has none; a host
+without the placeholder chose not to show the marker, so Weave leaves it
+alone.  ``bind_window_title`` puts the file name and the placeholder in
+front of the host's title.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 from PySide6.QtCore import qInstallMessageHandler  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow  # noqa: E402
 
-from weave.canvas.session import bind_window_modified  # noqa: E402
+from interaction_harness import make_canvas_and_view, pump  # noqa: E402
+from weave.canvas.session import bind_window_modified, bind_window_title  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -90,3 +93,62 @@ def test_a_placeholder_added_later_is_honoured(qapp, qt_messages):
     assert window.isWindowModified()
     unbind()
     assert not [m for m in qt_messages if "[*]" in m]
+
+
+# ── The file name ───────────────────────────────────────────────────
+
+@pytest.fixture
+def titled(qapp):
+    canvas, view = make_canvas_and_view()
+    window = QMainWindow()
+    window.setWindowTitle("Weave — Demo[*]")
+    window.show()
+    unbind_title = bind_window_title(window, canvas)
+    unbind_marker = bind_window_modified(window, canvas)
+    yield window, canvas._context_menu_provider, unbind_title
+    unbind_marker()
+    unbind_title()
+    view.close()
+    window.close()
+
+
+def test_an_unsaved_document_is_untitled(titled):
+    window, _commands, _unbind = titled
+    assert window.windowTitle() == "Untitled[*] — Weave — Demo"
+
+
+def test_save_open_and_new_show_in_the_title(titled, tmp_path):
+    window, commands, _unbind = titled
+    path = tmp_path / "graph.json"
+    commands.save_file(str(path))
+    assert window.windowTitle() == "graph.json[*] — Weave — Demo"
+    other = tmp_path / "other.json"
+    commands.save_file(str(other))
+    commands.load_file(str(path))
+    pump(20)
+    assert window.windowTitle() == "graph.json[*] — Weave — Demo"
+    commands.cmd_new()
+    assert window.windowTitle() == "Untitled[*] — Weave — Demo"
+
+
+def test_the_marker_shows_next_to_the_file_name(titled, qt_messages):
+    from test_group_ops import _quiet
+    from weave.library.basic import IntInputNode
+
+    window, commands, _unbind = titled
+    canvas = commands._canvas
+    assert not window.isWindowModified()
+    node = IntInputNode()
+    canvas.add_node(node, (0, 0))
+    commands._on_change_header_color_by_index([node], 1)      # an undo step
+    _quiet(canvas)
+    assert canvas.undo_manager.is_dirty and window.isWindowModified()
+    canvas.undo_manager.mark_clean()
+    assert not window.isWindowModified()
+    assert not [m for m in qt_messages if "[*]" in m]
+
+
+def test_unbinding_gives_the_host_its_title_back(titled):
+    window, _commands, unbind = titled
+    unbind()
+    assert window.windowTitle() == "Weave — Demo[*]"

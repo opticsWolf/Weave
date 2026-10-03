@@ -13,7 +13,7 @@ Document lifecycle: new / save / open, the recent-file history
 """
 
 import os
-from typing import Optional, List, Any
+from typing import Any, Callable, List, Optional
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from weave.app_settings import app_settings
@@ -32,6 +32,8 @@ class FileCommandsMixin(CommandsBase):
     def _init_file_commands(self) -> None:
         """Initialise file-management state. Called by ``_init_commands``."""
         self._current_filepath: Optional[str] = None
+        #: Called with the new path (None: untitled) when it changes.
+        self._filepath_listeners: List[Callable[[Optional[str]], None]] = []
         self._serializer: Optional[Any] = None
 
         #: Report from the most recent load.  A load that degraded or
@@ -69,7 +71,7 @@ class FileCommandsMixin(CommandsBase):
         # A new document has no file and no history.  Leaving the old
         # path in place meant the next Save silently overwrote the file
         # the user had opened *before* choosing New.
-        self._current_filepath = None
+        self.current_filepath = None
         self._load_report = None
         clear_layouts = getattr(self, "_clear_layouts", None)
         if callable(clear_layouts):
@@ -173,7 +175,20 @@ class FileCommandsMixin(CommandsBase):
 
     @current_filepath.setter
     def current_filepath(self, path: Optional[str]) -> None:
+        if path == self._current_filepath:
+            return
         self._current_filepath = path
+        for listener in list(self._filepath_listeners):
+            listener(path)
+
+    def add_filepath_listener(self, fn: Callable[[Optional[str]], None]) -> None:
+        """Call *fn* with the new path whenever the document's file
+        changes (save as, open, New, a recovered session)."""
+        self._filepath_listeners.append(fn)
+
+    def remove_filepath_listener(self, fn: Callable[[Optional[str]], None]) -> None:
+        if fn in self._filepath_listeners:
+            self._filepath_listeners.remove(fn)
 
     def save(self) -> None:
         """Public API: save the current graph (programmatic access)."""
@@ -219,7 +234,7 @@ class FileCommandsMixin(CommandsBase):
         )
 
         if success:
-            self._current_filepath = filepath
+            self.current_filepath = filepath
             self._add_to_file_history(filepath)
             # The document and the file now agree; the dirty flag is
             # derived from this mark (HOT_RELOAD_PLAN §3.12).
@@ -243,7 +258,7 @@ class FileCommandsMixin(CommandsBase):
         self._load_report = getattr(serializer, "last_report", None)
 
         if success:
-            self._current_filepath = filepath
+            self.current_filepath = filepath
             self._add_to_file_history(filepath)
             self._undo_manager.clear()
             self._undo_manager.wire_existing_nodes()

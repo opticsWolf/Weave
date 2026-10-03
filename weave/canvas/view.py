@@ -215,7 +215,29 @@ class CanvasView(QGraphicsView):
             self._start_panning(event)
             return
 
-        super().mousePressEvent(event)
+        self._dispatch_press(event)
+
+    @staticmethod
+    def _shift_as_ctrl(event: QMouseEvent) -> Optional[QMouseEvent]:
+        """Shift+left click selects like Ctrl+left click: it adds a node
+        to the selection, or takes a selected one out (a Shift rubber band
+        adds too).  Qt selects on Ctrl only, so the event gets Ctrl added;
+        Shift stays on it, since Shift still inverts grid snapping while
+        the nodes are dragged.  None when the event needs no change."""
+        mods = event.modifiers()
+        if (event.button() != Qt.MouseButton.LeftButton
+                or not mods & Qt.KeyboardModifier.ShiftModifier
+                or mods & Qt.KeyboardModifier.ControlModifier):
+            return None
+        return QMouseEvent(event.type(), event.position(), event.globalPosition(),
+                           event.button(), event.buttons(),
+                           mods | Qt.KeyboardModifier.ControlModifier)
+
+    def _dispatch_press(self, event: QMouseEvent) -> None:
+        mapped = self._shift_as_ctrl(event)
+        super().mousePressEvent(mapped or event)
+        if mapped is not None:
+            event.setAccepted(mapped.isAccepted())
 
     def mouseMoveEvent(self, event: QMouseEvent):
         # ScrollHandDrag handles the coordinate translation automatically
@@ -225,7 +247,10 @@ class CanvasView(QGraphicsView):
         if event.button() == Qt.MouseButton.MiddleButton and self._is_panning:
             self._stop_panning(event)
             return
-        super().mouseReleaseEvent(event)
+        mapped = self._shift_as_ctrl(event)
+        super().mouseReleaseEvent(mapped or event)
+        if mapped is not None:
+            event.setAccepted(mapped.isAccepted())
 
     def _start_panning(self, event: QMouseEvent):
         """Drive ``ScrollHandDrag`` from the middle button.

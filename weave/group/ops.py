@@ -122,10 +122,16 @@ def _spec_for(nodes: Sequence[Any]) -> GroupSpec:
     spec = build_spec(rects, {uid: _title(n) for uid, n in members.items()},
                       {uid: _ports(n, uid) for uid, n in members.items()},
                       _wires(members))
-    first = members[spec.members[0]]
+    first = color_source(nodes)
     if hasattr(first, "get_header_color_index"):
         spec.header_color_index = first.get_header_color_index()
     return spec
+
+
+def color_source(nodes: Sequence[Any]) -> Any:
+    """The node a new group takes its header colour from: the top-left
+    one (topmost, then leftmost), the first in reading order."""
+    return min(nodes, key=lambda n: (n.pos().y(), n.pos().x()))
 
 
 # ── Moving the member widgets ───────────────────────────────────────

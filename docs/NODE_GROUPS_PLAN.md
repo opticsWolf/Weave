@@ -72,7 +72,9 @@ view group doesn't block it later (§9).
   and their widgets now sit in the group's body.
 - The group is titled from its members, `Group: Source + Filter + Plot`, in
   member order (top-left to bottom-right). The title is editable like any title.
-  Its header colour is the first member's.
+  Its header colour is the top-left member's (topmost, then leftmost,
+  whatever the selection order), and the other members take it too;
+  recolouring the group recolours them (2026-10-04, below).
 - **Title length:** at most 64 characters (`GROUP_TITLE_MAX`), cut at whole
   member names, never inside one. Names are added while they fit; if any are
   left out, the title ends in ` + …`, and the ` + …` counts toward the 64.
@@ -1342,6 +1344,35 @@ All six fail without the change.
     is 0.9.5. Test: `test_add_layout_leaves_the_docks_alien`
     (`tests/test_session_layouts.py`). Write-up:
     `Lace/native-sibling-freeze.md`.
+
+- **Group colour, minimap, Shift+click, file name in the title: done**
+  (2026-10-04).
+  - **Group colour:** a new group takes the header colour of its
+    top-left member (`group.ops.color_source`: smallest y, then x), and
+    `cmd_group_selected` gives the other members the same colour, as a
+    `NodePropertyCommand` inside the group's undo macro (undo gives
+    each its colour back). Selection order is not tracked, on purpose.
+    `GroupNode.set_header_color_by_index` recolours the members with
+    the group, so they come out of an ungroup in its colour, and
+    `current_spec()` now carries the colour (a regroup by undo/redo
+    kept the colour from creation before).
+  - **Undoing a header colour change** never worked, on any node:
+    `NodePropertyCommand` only knew `set_state` and `set_config` and
+    ignored `set_header_color_by_index`. It now calls the named method
+    for anything but `set_config`.
+  - **Minimap:** `_draw_blocks` drew every node, hidden or not, so a
+    group's members still showed under it. Hidden nodes are skipped.
+  - **Shift+left click** selects like Ctrl+left click: it adds a node
+    or takes a selected one out, and a Shift rubber band adds.
+    `CanvasView` adds Ctrl to a Shift+left press and release (Shift
+    stays on the event: it still inverts grid snapping while dragging).
+  - **Window title:** `bind_window_title` (installed with the session)
+    makes it `"<file name>[*] — <host title>"`, `Untitled` before the
+    first save. The provider's `current_filepath` setter notifies
+    listeners (`add_filepath_listener`); Save As, Open, New and a
+    recovered session all go through it.
+  - **Tests:** `tests/test_group_ops.py` (colour, minimap),
+    `tests/test_shift_click.py`, `tests/test_window_modified.py`.
 
 ---
 

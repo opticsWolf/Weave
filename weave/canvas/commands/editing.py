@@ -196,7 +196,9 @@ class EditCommandsMixin(CommandsBase):
         """Group the selected nodes into one group node (undoable).
 
         Grouping enables every bypassed or disabled member; undo gives
-        each its state back.  Returns the group node, or ``None`` if the
+        each its state back.  The group takes the header colour of its
+        top-left member, and so do the other members (undo gives each
+        its colour back).  Returns the group node, or ``None`` if the
         selection can't be grouped.
         """
         from weave.canvas.undo_commands import NodePropertyCommand
@@ -216,11 +218,33 @@ class EditCommandsMixin(CommandsBase):
                     node.set_state(NodeState.NORMAL)
             if enabled:
                 self._undo_manager.push(NodePropertyCommand(enabled, "set_state", "Enable members"))
+            recoloured = self._match_group_color(nodes)
+            if recoloured:
+                self._undo_manager.push(NodePropertyCommand(
+                    recoloured, "set_header_color_by_index", "Colour members"))
             group = group_nodes(self._canvas, nodes)
             self._undo_manager.push(GroupNodesCommand(group.current_spec()))
         finally:
             self._undo_manager.end_macro()
         return group
+
+    @staticmethod
+    def _match_group_color(nodes) -> list:
+        """Give *nodes* the header colour the group will have (that of
+        the top-left node, ``group.ops.color_source``).
+
+        Returns ``(uid, old, new)`` palette-index changes for the nodes
+        that changed.
+        """
+        from weave.group.ops import color_source
+        index = getattr(color_source(nodes), "_header_color_index", None)
+        changes = []
+        for node in nodes:
+            old = getattr(node, "_header_color_index", None)
+            if old != index and hasattr(node, "set_header_color_by_index"):
+                node.set_header_color_by_index(index)
+                changes.append((get_node_uid(node), old, index))
+        return changes
 
     def cmd_ungroup(self, group) -> None:
         """Dissolve *group* back into its members (undoable)."""
