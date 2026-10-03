@@ -100,6 +100,22 @@ def test_the_group_button_is_a_filled_diamond(grouped):
     button._hovered = False
 
 
+def _extent(img, c: QPointF) -> tuple[int, int]:
+    """The opaque run's width along the centre row and height along the
+    centre column."""
+    row = [x for x in range(img.width()) if _opaque(img, x, c.y())]
+    col = [y for y in range(img.height()) if _opaque(img, c.x(), y)]
+    return row[-1] - row[0] + 1, col[-1] - col[0] + 1
+
+
+def test_the_diamond_is_as_big_as_the_minimize_circle(grouped):
+    _canvas, _view, group, _src, _dbl, _sink = grouped
+    minimize, diamond = group.header.buttons()
+    circle = _extent(*_render_button(minimize))
+    square = _extent(*_render_button(diamond))
+    assert all(abs(a - b) <= 1 for a, b in zip(circle, square, strict=True))
+
+
 def test_the_group_button_widens_the_header_chrome(grouped):
     _canvas, _view, group, src, _dbl, _sink = grouped
     cfg = group._config

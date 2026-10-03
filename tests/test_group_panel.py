@@ -146,6 +146,31 @@ def test_captions_follow_the_spec(host):
 
 # ── Following the group ─────────────────────────────────────────────
 
+def test_the_mirror_tab_shows_the_node_icon(host):
+    from weave.node.icons import get_node_icon_provider, icon_class_of
+
+    commands, canvas, group, src, dbl, extra, _sink = host
+    dock = _mirror(commands, group)
+    expected = get_node_icon_provider().for_menu(icon_class_of(group))
+    assert expected is not None and not dock.icon().isNull()
+    assert dock.icon().cacheKey() == expected.cacheKey()
+
+    # An edited group is a new node: its mirror keeps the icon.
+    spec = restrict_spec(group.current_spec(), [src.unique_id, dbl.unique_id])
+    commands.cmd_edit_group(group, GroupEdit(spec=spec, removed=[extra.unique_id]))
+    _quiet(canvas)
+    pump(20)
+    assert dock.icon().cacheKey() == expected.cacheKey()
+
+
+def test_an_inspector_tab_has_no_icon(host):
+    commands, canvas, group, *_ = host
+    dock = _inspector(commands)
+    _select(canvas, group)
+    pump(20)
+    assert dock.panel.node is group and dock.icon().isNull()
+
+
 def test_the_mirror_follows_an_edit(host):
     commands, canvas, group, src, dbl, extra, _sink = host
     dock = _mirror(commands, group)

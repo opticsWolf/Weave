@@ -129,6 +129,7 @@ from enum import Enum, auto
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal, Slot, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QGraphicsScene,
 )
@@ -140,9 +141,11 @@ if TYPE_CHECKING:
     from weave.node.core import Node
 
 from weave.logger import get_logger
+from weave.node.icons import get_node_icon_provider, icon_class_of
 from weave.panel.dock_properties import DockProperties
 from weave.panel.mirror_contracts import MirrorContract
 from weave.panel.core import NodePanel
+from weave.themes.styles import StyleManager
 
 log = get_logger("NodeDockAdapter")
 
@@ -212,6 +215,11 @@ class NodeDockAdapter(DockWidget):
 
         # When the node is renamed in static mode, update the dock title.
         self._panel.dock_title_changed.connect(self._on_dock_title_changed)
+
+        # A mirror's tab shows its node's icon: on every bind (an edited
+        # group comes back as a new node) and in the new theme's tint.
+        self._panel.node_bound.connect(self._refresh_icon)
+        StyleManager.instance().theme_changed.connect(self._on_theme_changed)
 
         # Lace closes through ``toggle_view`` → ``closed``; hook the same
         # cleanup the QDockWidget adapter used to do in ``closeEvent``.
@@ -312,6 +320,7 @@ class NodeDockAdapter(DockWidget):
             dock._apply_dock_properties(dock_props)
 
         dock._panel.bind_node(node, static=True)
+        dock._refresh_icon()
         return dock
 
     # ──────────────────────────────────────────────────────────────────────
@@ -339,6 +348,7 @@ class NodeDockAdapter(DockWidget):
             dock_props = getattr(node, "dock_properties", None)
             if isinstance(dock_props, DockProperties):
                 self._apply_dock_properties(dock_props)
+            self._refresh_icon()
 
     def unbind(self) -> None:
         """Unbind from the current node."""
@@ -804,6 +814,28 @@ class NodeDockAdapter(DockWidget):
     def _on_dock_title_changed(self, new_title: str) -> None:
         """The node was renamed — update the dock's title."""
         self.setWindowTitle(new_title)
+
+    # ──────────────────────────────────────────────────────────────────────
+    # Tab icon — a static dock shows its node's icon
+    # ──────────────────────────────────────────────────────────────────────
+
+    @Slot()
+    def _refresh_icon(self, *_args: object) -> None:
+        """Show the bound node's icon in a mirror's tab, tinted like the
+        menus' icons.  An inspector, which follows the selection, keeps
+        a plain tab."""
+        if not _cpp_is_valid(self):
+            return
+        node = self._panel.node
+        icon = None
+        if self._mode == DockMode.STATIC and node is not None:
+            icon = get_node_icon_provider().for_menu(icon_class_of(node))
+        self.set_icon(icon if icon is not None else QIcon())
+
+    @Slot(str)
+    def _on_theme_changed(self, _theme_name: str) -> None:
+        # After the provider has dropped its icons in the old tint.
+        QTimer.singleShot(0, self._refresh_icon)
 
     # ──────────────────────────────────────────────────────────────────────
     # Static-mode: linked node lost

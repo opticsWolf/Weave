@@ -1375,6 +1375,19 @@ All six fail without the change.
   - **Tests:** `tests/test_group_ops.py` (colour, minimap),
     `tests/test_shift_click.py`, `tests/test_window_modified.py`.
 
+- **Diamond group button, node icon on mirror tabs: done** (2026-10-04).
+  - **Group button:** `DiamondButton` (was `RingButton`) paints a filled
+    rounded square turned 45°, as wide and tall as the minimize circle
+    (the side makes up for the corners' rounding), with minimize's
+    colours, border and hover (a colour change, no growth).
+  - **Mirror tabs:** a static `NodeDockAdapter` shows its node's icon
+    (`icon_class_of`, so a group's chosen member icon) in its tab, from
+    `NodeIconProvider.for_menu`, tinted like the menus. It is set on
+    every bind (an edited group is a new node) and again after a theme
+    change. Inspectors keep a plain tab.
+  - **Tests:** `tests/test_group_look.py` (shape, size),
+    `tests/test_group_panel.py` (mirror and inspector tabs).
+
 ---
 
 ## 10. Decisions

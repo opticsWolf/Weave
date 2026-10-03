@@ -397,8 +397,8 @@ class MinimizeButton(HeaderIconButton):
 class DiamondButton(HeaderIconButton):
     """A header button drawn as a diamond: the group's settings.
 
-    A filled square with rounded corners, turned by 45°, its corners on
-    the button's circle.  It is painted like the minimize button, so the
+    A filled square with rounded corners, turned by 45°, as wide and tall
+    as the minimize circle.  It is painted like the minimize button, so the
     two read as a pair: its colours and border, the hover colour on hover.
     """
 
@@ -424,7 +424,9 @@ class DiamondButton(HeaderIconButton):
             return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         color = self._hover_color if self._hovered else self._normal_color
-        side = self._btn_radius * math.sqrt(2)
+        # As wide and tall as the minimize circle: a corner's rounding
+        # pulls its tip in by r·(√2 − 1), so the side makes up for it.
+        side = self._btn_radius / (1 / math.sqrt(2) - self.CORNER_SCALE * (math.sqrt(2) - 1))
         r = side * self.CORNER_SCALE
 
         painter.save()
