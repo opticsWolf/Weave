@@ -125,6 +125,29 @@ def test_a_saved_group_loads_as_it_was(rig, new_canvas):
     assert loaded.members[src.unique_id].spin.parent() is not None
 
 
+def _shares(splitter) -> list:
+    sizes = splitter.sizes()
+    return [s / sum(sizes) for s in sizes]
+
+
+def test_dragged_splitter_sizes_load_as_they_were(rig, new_canvas):
+    canvas, group, *_ = rig
+    root = group.group_body.root
+    total = sum(root.sizes())
+    root.setSizes([int(total * 0.7)] + [int(total * 0.3 / (root.count() - 1))]
+                  * (root.count() - 1))
+    pump(30)
+    before = _shares(root)
+    assert before[0] == pytest.approx(0.7, abs=0.05)
+
+    target = new_canvas()
+    _load(target, _save(canvas))
+    [loaded] = groups_on(target)
+    pump(30)
+    assert loaded.group_body.to_tree().orientation == group.group_body.to_tree().orientation
+    assert _shares(loaded.group_body.root) == pytest.approx(before, abs=0.03)
+
+
 def test_a_minimized_group_loads_minimized(rig, new_canvas):
     canvas, group, *_ = rig
     group.toggle_minimize()

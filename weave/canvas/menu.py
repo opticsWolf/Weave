@@ -222,18 +222,18 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         if root_is_group:
             configure_action = QAction("Configure Group…", menu)
             configure_action.triggered.connect(lambda: self.cmd_configure_group(root_node))
-            if ic := _icon("stack-2"): configure_action.setIcon(ic)
+            if ic := _icon("adjustments"): configure_action.setIcon(ic)
             menu.addAction(configure_action)
             ungroup_action = QAction("Ungroup", menu)
             ungroup_action.setShortcut("Ctrl+Shift+G")
             ungroup_action.triggered.connect(lambda: self.cmd_ungroup(root_node))
-            if ic := _icon("layout-off"): ungroup_action.setIcon(ic)
+            if ic := _icon("stack-pop"): ungroup_action.setIcon(ic)
             menu.addAction(ungroup_action)
         elif is_multi_selection and self.can_group_selected():
             group_action = QAction(f"Group {node_count} Nodes", menu)
             group_action.setShortcut("Ctrl+G")
             group_action.triggered.connect(self.cmd_group_selected)
-            if ic := _icon("layout"): group_action.setIcon(ic)
+            if ic := _icon("stack-2"): group_action.setIcon(ic)
             menu.addAction(group_action)
 
         menu.addSeparator()

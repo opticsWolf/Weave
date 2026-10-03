@@ -28,6 +28,7 @@
 18. [Pitfall Checklist](#18--pitfall-checklist)
 19. [Quick Decision Tables](#19--quick-decision-tables)
 20. [Composite Widgets: Context Menus & Panel Mirroring](#20--composite-widgets-context-menus--panel-mirroring-new)
+21. [Your Node Inside a Group](#21--your-node-inside-a-group)
 
 ---
 
@@ -1505,5 +1506,103 @@ its display sync updates the dependent widget's mirror.
   break when a module moves between package levels — prefer
   `parent.parent` anchored at the package root, and re-verify after any
   repackaging (this exact bug cost every node its icon once).
+
+---
+
+## §21 — Your Node Inside a Group
+
+Users can group nodes (select two or more, **Ctrl+G** or *Group N Nodes*). A
+group is a view over its members, not a copy: every member stays a live
+node that evaluates, saves and undoes as before. What changes is where its
+widgets are shown. This section lists what a node author has to keep true
+for a node to work as a member. The design is in
+`docs/NODE_GROUPS_PLAN.md`; the change notes are
+`docs/CHANGE_NOTES_NODE_GROUPS.md`.
+
+### 21.1 What the user sees
+
+* The members are hidden. The group shows one pane per member in a
+  splitter tree arranged like the members were on the canvas, each pane
+  with a caption: the node's icon (`node_icon`, §20.5) and title, tinted by
+  the member's state.
+* The group's ports stand for the members' ports that are wired outside
+  the group or not wired at all. Ports wired between members are internal
+  and hidden. A port's label defaults to `Member · port`; the
+  configuration dialog (the group button in the header, or *Configure
+  Group…*) renames, hides and reorders ports, rewires inputs between
+  members, switches captions and the layout, and removes members.
+* The group's state slider sets every member's state; the group shows the
+  worst state among its members.
+* *Mirror to Panel* and the inspector show a group as its layout with one
+  member panel per pane (§20.3 mirroring applies per member).
+* *Ungroup* (**Ctrl+Shift+G**) puts the members back where the group
+  says they belong, with their widgets, values and wires. Every group
+  operation is one undo step.
+* A group cannot be a member of another group.
+
+### 21.2 Your WidgetCore moves; it is not cloned
+
+Grouping moves the member's live `WidgetCore` out of the member's proxy
+into the group's, and ungrouping moves it back. Bindings, interaction
+policies (§12.3), popups and plot views keep working because they are the
+same objects.
+
+* **Do not cache** the proxy, the proxy's root widget or a parent widget
+  of your core. Ask for them when you need them:
+  `self._widget_core.get_proxy()`.
+* Do not assume the core's top-level parent is your node's body.
+* Popups follow §20.2 (parentless menu at `QCursor.pos()`), which is
+  correct inside a group too.
+
+### 21.3 Sizing inside a pane
+
+Member widgets sit at the top of their pane. A widget takes the pane's
+spare height only if a layout would stretch it — Qt's own rule: its
+vertical size policy expands, or it may grow and its layout holds
+something that expands.
+
+* A table, plot, text view or list that should fill the pane needs a
+  vertical `Expanding` policy (Qt's views have one by default). A form
+  that holds such a widget stretches with it.
+* Fixed-height content needs nothing: it stays at the top over a
+  stretch.
+
+### 21.4 Dynamic ports
+
+A member may add or remove ports while grouped (§15): a dynamic port
+count, or a count set by an input value. The group follows through
+`port_added` / `port_removed`, one event-loop turn later, so a burst of
+changes syncs once. Existing group ports keep their label, visibility
+and place; a new port goes last on its side.
+
+* Add and remove ports **only** through `add_input` / `add_output` and
+  `remove_port` / `remove_ports`. Anything that edits `self.inputs` or
+  `self.outputs` directly bypasses the signals; the group, undo and
+  geometry miss it.
+* Change structure on the GUI thread, never inside `compute()` — a
+  `ThreadedNode` computes on a worker. When a port count is driven by an
+  *input value*, resize on the GUI thread when the value arrives, and
+  make `compute()` agree with the ports that exist.
+* Keep port names stable across save, load and hot reload: the group
+  refers to member ports by name.
+
+### 21.5 Serialization, hot reload and state
+
+* Members are saved as ordinary node records; the group is saved as its
+  spec in the file's `"groups"` list. Nothing in `get_state` /
+  `restore_state` needs to know about groups.
+* Hot reload rebuilds a member as a new instance with the same UUID; the
+  group is dissolved and rebuilt around it. A port the new code adds shows
+  on the group, and a port it drops leaves.
+* `set_state` on the group fans out to the members; a member's own
+  COMPUTING and ERROR states stay its own.
+
+### 21.6 Checklist
+
+* [ ] No cached proxy, proxy root or parent widget (§21.2).
+* [ ] Widgets that should fill the pane expand vertically (§21.3).
+* [ ] Ports change only through the port API, on the GUI thread (§21.4).
+* [ ] Port names are stable (§21.4).
+* [ ] `node_icon` resolves, so the caption shows an icon (§20.5).
 
 ---

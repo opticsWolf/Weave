@@ -760,10 +760,28 @@ Each phase ends usable and tested. Every phase is roughly one PR.
     group.
   - Tests: `tests/test_group_panel.py`.
 
-**Phase 8 — docs.**
+**Phase 8 — docs.** *Done.*
 - A user-facing section in the node guidelines, a `CHANGE_NOTES_NODE_GROUPS.md`,
   and new menu icons (Tabler `stack-2`, `stack-pop`, `adjustments`, all MIT
   like the existing set).
+- As built:
+  - **Guidelines §21, "Your Node Inside a Group":** what the user sees, the
+    moved (not cloned) WidgetCore and what not to cache, sizing inside a
+    pane, dynamic ports (port API only, GUI thread, stable names),
+    serialization and hot reload, and a checklist.
+  - **`docs/CHANGE_NOTES_NODE_GROUPS.md`:** the feature, the user-visible
+    changes (menu, shortcuts, look, ports, panels, file format 4.1), what
+    node authors check, a code map, the tests, and the known limits.
+  - **Menu icons:** `stack-pop.svg` and `adjustments.svg` added to
+    `weave/resources/menu_icons` (`stack-2` was there). *Group N Nodes*
+    uses `stack-2` (was `layout`), *Ungroup* `stack-pop` (was
+    `layout-off`), *Configure Group…* `adjustments` (was `stack-2`).
+  - **Splitter sizes, checked:** a group's own splitter sizes are stored.
+    `current_spec().layout` reads the live splitters (`to_tree`, restack
+    aware), and the file saves that spec. A new test,
+    `test_dragged_splitter_sizes_load_as_they_were`, drags a splitter,
+    saves and loads, and compares the shares. Sizes changed inside a
+    group's *dock panel* are not stored (§9).
 
 ---
 
@@ -798,6 +816,41 @@ Each phase ends usable and tested. Every phase is roughly one PR.
   member instead of closing it. `GroupPanel` already holds one `NodePanel` per
   member, so this means handing them over to separate docks, placed where the
   group's dock was.
+
+### To be implemented
+
+- **Saving panel state.** `get_panel_state` / `restore_panel_state`
+  (`canvas/commands/panels.py`) capture and rebuild open mirrors and pinned
+  inspectors, groups included (by group UUID). Nothing calls them: not the
+  serializer, the session, the example app or Veil. So which panels are
+  open is lost on every load. To do:
+  - write the panel state with the file (or with the session) and restore
+    it after the groups;
+  - place the rebuilt docks. Lace's layout (`dock_persistence`) is
+    app-wide and restored at boot, before any mirror dock exists, and it
+    skips docks it can't find. So a mirror's place is lost too. Either
+    re-apply the saved Lace layout after the panels are rebuilt, or save a
+    per-file layout alongside the panel state. Docks already have stable
+    objectNames (`weave:node_panel:<uuid>`, `weave:group_panel:<uuid>`,
+    `weave:inspector:<title>`).
+  - Tests: a file with a group mirror, a node mirror and a pinned
+    inspector reopens all three, in place.
+- **Storing splitter sizes in a group's dock panel.** Checked in phase 8:
+  - The group's own splitter sizes and orientation **are** stored, in the
+    spec's layout (`test_dragged_splitter_sizes_load_as_they_were`).
+  - A `GroupPanel` builds its splitters from the group's layout, and sizes
+    changed in the dock are **not** stored. They are lost when the panel
+    rebuilds (any edit of the group), on reload, and whenever the panel is
+    reopened. To do:
+    - keep the dock's sizes with the panel state (per group UUID, a
+      `SplitNode` from `GroupPanel.to_tree()`), separate from the group's
+      own layout, so the canvas and the dock can differ;
+    - reapply them on a rebuild where the tree's members still match, and
+      fall back to the group's layout otherwise;
+    - decide whether a dock resize should ever write back to the group (an
+      option; it would be an undoable edit).
+  - Tests: drag a dock splitter, edit the group, and the dock keeps its
+    sizes; save and load, and they come back.
 
 ---
 
