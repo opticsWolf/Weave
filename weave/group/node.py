@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, QTimer
 from PySide6.QtGui import QColor, QFontMetrics, QPalette
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsProxyWidget, QWidget
 
@@ -138,8 +138,14 @@ class GroupNode(Node):
 
     def configure(self) -> None:
         """The group button's action: the configuration dialog
-        (``docs/NODE_GROUPS_PLAN.md`` phase 5).  Until then, nothing."""
-        log.debug(f"group {self._spec.title!r}: configuration dialog not built yet")
+        (``docs/NODE_GROUPS_PLAN.md`` §2.6)."""
+        provider = getattr(self.scene(), "_context_menu_provider", None)
+        if provider is None:
+            log.debug(f"group {self._spec.title!r}: no canvas to configure on")
+            return
+        # After the click that asked for it: a modal loop inside the
+        # canvas' mouse handling would leave the gesture half done.
+        QTimer.singleShot(0, lambda: provider.cmd_configure_group(self))
 
     # ── Members ──────────────────────────────────────────────────────
 

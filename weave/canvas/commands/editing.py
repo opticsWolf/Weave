@@ -209,6 +209,23 @@ class EditCommandsMixin(CommandsBase):
         spec = ungroup(self._canvas, group)
         self._undo_manager.push(UngroupCommand(spec))
 
+    def cmd_configure_group(self, group) -> None:
+        """Open *group*'s configuration dialog; OK applies it as one undo step."""
+        from weave.group.dialog import GroupConfigDialog
+        views = self._canvas.views()
+        parent = views[0].window() if views else None
+        dialog = GroupConfigDialog(group, parent)
+        if dialog.exec():
+            self.cmd_edit_group(group, dialog.edit())
+
+    def cmd_edit_group(self, group, edit):
+        """Apply a :class:`~weave.group.edit.GroupEdit` (undoable).
+
+        Returns the rebuilt group, or ``None`` if it was dissolved.
+        """
+        from weave.group.edit import apply_edit
+        return apply_edit(self._canvas, group, edit, self._undo_manager)
+
     def cmd_ungroup_selected(self) -> int:
         """Dissolve every selected group. Returns how many."""
         from weave.group.node import is_group_node

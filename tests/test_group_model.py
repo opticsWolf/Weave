@@ -13,7 +13,8 @@ import pytest
 
 from weave.group.model import (GROUP_TITLE_MAX, SPEC_VERSION, GroupPortEntry, GroupSpec,
                                GroupSpecError, PortRef, SplitNode, Wire, build_spec,
-                               default_port_label, group_title, infer_ports)
+                               default_port_label, group_title, infer_ports, prune_layout,
+                               reconcile_ports, restrict_spec, splits_of)
 
 
 # ── Titles ──────────────────────────────────────────────────────────
@@ -231,3 +232,70 @@ def test_exposed_ports_sort_by_order_per_side():
                   GroupPortEntry("b", "y", True, order=5)]
     assert [p.port for p in spec.ports_on(False)] == ["gain", "x"]
     assert [p.port for p in spec.ports_on(True)] == ["y"]
+
+
+# ── Editing (the configuration dialog) ──────────────────────────────
+
+def _tree():
+    """h[ a, v[ b, c ] ]"""
+    return SplitNode.split("h", [SplitNode.leaf("a"),
+                                 SplitNode.split("v", [SplitNode.leaf("b"), SplitNode.leaf("c")],
+                                                 [10, 20])],
+                           [100, 200])
+
+
+def test_pruning_collapses_a_split_left_with_one_pane():
+    pruned = prune_layout(_tree(), {"a", "c"})
+    assert pruned == SplitNode.split("h", [SplitNode.leaf("a"), SplitNode.leaf("c")], [100, 200])
+    assert prune_layout(_tree(), {"b"}) == SplitNode.leaf("b")
+    assert prune_layout(_tree(), set()) is None
+    assert prune_layout(_tree(), {"a", "b", "c"}) == _tree()
+
+
+def test_splits_are_listed_outermost_first():
+    tree = _tree()
+    assert [s.orientation for s in splits_of(tree)] == ["h", "v"]
+    assert splits_of(SplitNode.leaf("a")) == []
+
+
+def test_restricting_a_spec_drops_a_member_everywhere():
+    spec = GroupSpec(uuid="g", title="G", pos=(0, 0), size=(10, 10),
+                     members=["a", "b", "c"], offsets={"a": (0, 0), "b": (5, 0), "c": (5, 5)},
+                     layout=_tree(),
+                     ports=[GroupPortEntry("a", "x", False), GroupPortEntry("c", "y", True)])
+    cut = restrict_spec(spec, ["a", "b"])
+    assert cut.members == ["a", "b"] and set(cut.offsets) == {"a", "b"}
+    assert cut.layout.members() == ["a", "b"]
+    assert [p.member for p in cut.ports] == ["a"]
+    assert cut.problems() == []
+    assert spec.members == ["a", "b", "c"]          # the original is untouched
+
+
+def _refs():
+    return {"a": [PortRef("a", "in", False), PortRef("a", "out", True)],
+            "b": [PortRef("b", "in", False), PortRef("b", "out", True)]}
+
+
+def test_reconcile_keeps_entries_and_follows_the_wiring():
+    entries = [GroupPortEntry("b", "in", False, label="B in", visible=False, order=0),
+               GroupPortEntry("a", "in", False, order=1),
+               GroupPortEntry("a", "out", True, order=0),
+               GroupPortEntry("b", "out", True, order=1)]
+    # Wire a.out -> b.in: both drop out.
+    wired = reconcile_ports(entries, ["a", "b"], _refs(), [Wire("a", "out", "b", "in")])
+    assert [(e.member, e.port, e.order) for e in wired] == [("a", "in", 0), ("b", "out", 0)]
+    # Unwire again: they come back last on their side, fresh.
+    free = reconcile_ports(wired, ["a", "b"], _refs(), [])
+    assert [(e.member, e.port, e.order, e.label) for e in free] == [
+        ("a", "in", 0, None), ("b", "in", 1, None), ("b", "out", 0, None), ("a", "out", 1, None)]
+
+
+def test_reconcile_without_renumbering_restores_an_offered_entry():
+    original = [GroupPortEntry("b", "in", False, label="B in", order=0),
+                GroupPortEntry("a", "in", False, order=1)]
+    wired = reconcile_ports(original, ["a", "b"], _refs(), [Wire("a", "out", "b", "in")],
+                            renumber=False)
+    assert [(e.port, e.order) for e in wired if not e.is_output] == [("in", 1)]
+    back = reconcile_ports(wired + original, ["a", "b"], _refs(), [], renumber=False)
+    inputs = sorted((e for e in back if not e.is_output), key=lambda e: e.order)
+    assert [(e.member, e.label, e.order) for e in inputs] == [("b", "B in", 0), ("a", None, 1)]

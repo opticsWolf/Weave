@@ -220,6 +220,10 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
         from weave.group.node import is_group_node
         root_is_group = is_group_node(root_node)
         if root_is_group:
+            configure_action = QAction("Configure Group…", menu)
+            configure_action.triggered.connect(lambda: self.cmd_configure_group(root_node))
+            if ic := _icon("stack-2"): configure_action.setIcon(ic)
+            menu.addAction(configure_action)
             ungroup_action = QAction("Ungroup", menu)
             ungroup_action.setShortcut("Ctrl+Shift+G")
             ungroup_action.triggered.connect(lambda: self.cmd_ungroup(root_node))

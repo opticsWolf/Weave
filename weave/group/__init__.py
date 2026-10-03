@@ -43,4 +43,7 @@ __getattr__, __dir__, __all__ = lazy_exports(__name__, globals(), {
     "ungroup": "weave.group.ops:ungroup",
     "GroupNodesCommand": "weave.group.commands:GroupNodesCommand",
     "UngroupCommand": "weave.group.commands:UngroupCommand",
+    "GroupEdit": "weave.group.edit:GroupEdit",
+    "apply_edit": "weave.group.edit:apply_edit",
+    "GroupConfigDialog": "weave.group.dialog:GroupConfigDialog",
 })

@@ -16,23 +16,27 @@ objects, so a spec survives hot reload, ghosts and undo unchanged.
 Also here, all pure: the title rule (:func:`group_title`), which member
 ports a group exposes (:func:`infer_ports`), and :func:`build_spec`,
 which puts a new group's spec together from what the canvas knows about
-the selected nodes.
+the selected nodes.  For the configuration dialog: :func:`restrict_spec`
+drops members, :func:`reconcile_ports` follows a change of wiring, and
+:func:`splits_of` lists the layout's splits.
 
 No Qt: positions and sizes are plain tuples.
 """
 
 from __future__ import annotations
 
+import copy
 import uuid as _uuid
-from dataclasses import dataclass, field
-from typing import (Any, Dict, Iterator, List, Mapping, NamedTuple, Optional,
-                    Sequence, Tuple)
+from dataclasses import dataclass, field, replace
+from typing import (Any, Collection, Dict, Iterator, List, Mapping, NamedTuple,
+                    Optional, Sequence, Tuple)
 
 __all__ = [
     "GROUP_TITLE_MAX", "SPEC_VERSION",
     "GroupSpecError", "PortRef", "Wire",
     "GroupPortEntry", "SplitNode", "GroupSpec",
     "group_title", "default_port_label", "infer_ports", "build_spec",
+    "prune_layout", "restrict_spec", "reconcile_ports", "splits_of",
 ]
 
 #: Version of the spec's dict form, written with every spec.
@@ -425,3 +429,87 @@ def build_spec(rects: Mapping[str, Sequence[float]],
         ports=infer_ports(members, member_ports, wires),
         header_color_index=header_color_index,
     ).validate()
+
+
+# ── Editing a group ─────────────────────────────────────────────────
+
+def prune_layout(layout: SplitNode, keep: Collection[str]) -> Optional[SplitNode]:
+    """*layout* with only the panes of members in *keep*.
+
+    A split left with one pane becomes that pane, and one left with none
+    goes; ``None`` when no pane is left at all.
+    """
+    if layout.is_leaf:
+        return copy.deepcopy(layout) if layout.member in keep else None
+    children: List[SplitNode] = []
+    sizes: List[int] = []
+    for child, size in zip(layout.children, layout.sizes, strict=True):
+        pruned = prune_layout(child, keep)
+        if pruned is not None:
+            children.append(pruned)
+            sizes.append(size)
+    if not children:
+        return None
+    if len(children) == 1:
+        return children[0]
+    return SplitNode.split(layout.orientation, children, sizes)
+
+
+def restrict_spec(spec: GroupSpec, keep: Collection[str]) -> GroupSpec:
+    """A copy of *spec* over the members in *keep* only: their panes,
+    offsets and exposed ports.  Not validated: with fewer than two
+    members left it is no group, and the caller dissolves it."""
+    members = [m for m in spec.members if m in keep]
+    layout = prune_layout(spec.layout, members)
+    return replace(
+        copy.deepcopy(spec),
+        members=members,
+        offsets={m: spec.offsets[m] for m in members},
+        layout=layout if layout is not None else SplitNode(),
+        ports=[replace(p) for p in spec.ports if p.member in keep],
+    )
+
+
+def reconcile_ports(entries: Sequence[GroupPortEntry],
+                    members: Sequence[str],
+                    member_ports: Mapping[str, Sequence[PortRef]],
+                    wires: Sequence[Wire], *, renumber: bool = True) -> List[GroupPortEntry]:
+    """The exposed ports once the members or their wiring changed.
+
+    Which ports are exposed follows :func:`infer_ports`.  A port that
+    stays exposed keeps its entry: label, visibility and place.  A newly
+    exposed one goes last on its side, visible.  *entries* may hold more
+    than one entry for a port; the first wins.
+
+    With *renumber*, orders are renumbered from 0 on each side.  Without,
+    kept entries keep their order values, so an entry offered again later
+    (the dialog's undo of a choice) slots back where it was.
+    """
+    wanted = infer_ports(members, member_ports, wires)
+    wanted_refs = {e.ref for e in wanted}
+    kept: Dict[PortRef, GroupPortEntry] = {}
+    for e in entries:
+        if e.ref in wanted_refs and e.ref not in kept:
+            kept[e.ref] = e
+    result: List[GroupPortEntry] = []
+    for is_output in (False, True):
+        side = sorted((e for e in kept.values() if e.is_output == is_output),
+                      key=lambda e: e.order)
+        new = [e for e in wanted if e.is_output == is_output and e.ref not in kept]
+        if renumber:
+            result.extend(replace(e, order=k) for k, e in enumerate(side + new))
+        else:
+            start = max((e.order for e in side), default=-1) + 1
+            result.extend(replace(e) for e in side)
+            result.extend(replace(e, order=start + k) for k, e in enumerate(new))
+    return result
+
+
+def splits_of(layout: SplitNode) -> List[SplitNode]:
+    """Every split in *layout*, outermost first (depth-first)."""
+    if layout.is_leaf:
+        return []
+    found = [layout]
+    for child in layout.children:
+        found.extend(splits_of(child))
+    return found

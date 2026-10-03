@@ -1,7 +1,7 @@
 # Node Groups — Proposal and Plan
 
-**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–4
-done; phases 5–8 to do.
+**Status:** plan agreed (open questions settled 2026-10-03, §10). Phases 1–5
+done; phases 6–8 to do.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -226,8 +226,9 @@ New package `weave/group/`:
 | `ports.py` | `make_group_port` / `is_group_port`: plain `NodePort`s that stand in for member ports |
 | `node.py` | `GroupNode(Node)` |
 | `body.py` | `GroupBody(QWidget)`: splitter tree of `MemberPane`s |
-| `ops.py` | `group_nodes()`, `ungroup()`, `apply_spec()`: the live operations |
-| `commands.py` | `GroupNodesCommand`, `UngroupCommand`, `EditGroupCommand` |
+| `ops.py` | `group_nodes()`, `ungroup()`: the live operations |
+| `commands.py` | `GroupNodesCommand`, `UngroupCommand` |
+| `edit.py` | `GroupEdit`, `apply_edit()`: the dialog's changes as one undo step |
 | `dialog.py` | `GroupConfigDialog` |
 | `panel.py` | `GroupPanel` for docks |
 
@@ -344,6 +345,9 @@ Undo commands:
 
 - `GroupNodesCommand(spec)`: `redo` calls group, `undo` calls ungroup.
 - `UngroupCommand(spec)`: the reverse.
+- *As built (phase 5):* no `apply_spec` / `EditGroupCommand`. `edit.apply_edit`
+  records a macro of existing commands instead: ungroup, the connection
+  commands, a move for removed members, regroup. See phase 5 below.
 - `EditGroupCommand(old, new)` wraps `apply_spec`. When wires change, it runs
   inside an undo macro with the connection commands.
 
@@ -580,11 +584,59 @@ Each phase ends usable and tested. Every phase is roughly one PR.
       deleted. `InteractionRouter.is_text_editing()` now hands the keys
       to the title first.
 
-**Phase 5 — configuration dialog.**
+**Phase 5 — configuration dialog.** *Done.*
 - `GroupConfigDialog`: the three tabs; `apply_spec`; `EditGroupCommand` with
   connection commands in one macro; "Remove from group".
 - Tests: each dialog edit applied and undone; incompatible ports not offered;
   a connected port can't be hidden.
+- As built:
+  - **`weave/group/dialog.py`**: `GroupConfigDialog(FramelessLaceDialog)`.
+    It edits a copy of the spec plus a simulated wire list; nothing touches
+    the canvas before OK. `edit()` returns a `GroupEdit`.
+    - **Ports:** one row per member port. Exposed ports come first, in
+      group order (inputs, then outputs), then the internal ones.
+      - Show is greyed for an internal port, and for one wired outside,
+        with a tooltip saying why.
+      - The label edit has the default `Member · port` as placeholder.
+      - "Wired to": for an input, a combo of `(exposed)` plus every
+        datatype-compatible output of the other members
+        (`PortUtils.check_datatype_compatibility`); for an output, its
+        internal targets.
+      - An input wired from outside reads `(exposed — wired from
+        outside)` with a ⚠ tooltip: wiring it inside replaces that wire.
+      - Picking an input's original choice again restores its original
+        wire and entry, so it is no change.
+      - Reordering uses Move up / Move down buttons rather than dragging
+        rows: simpler, and testable.
+    - **Layout:** captions, "Reset to the inferred layout" (from the
+      members' offsets and sizes), and a Side by side / Stacked combo per
+      split, outermost first (`model.splits_of`).
+    - **Members:** "Remove from group" drops the member's pane and
+      ports at once; its wires to the others become outside wires, so
+      their ports are exposed. With fewer than two left, OK dissolves.
+    - **Ungroup** (bottom left) accepts with `dissolve` set.
+  - **`weave/group/edit.py`**: `apply_edit(canvas, group, edit, manager)`.
+    No `apply_spec` / `EditGroupCommand`: one macro of commands that exist
+    already, so undo and redo replay tested paths:
+    1. `UngroupCommand`;
+    2. `RemoveConnectionsCommand` / `AddConnectionCommand` for the
+       rewired inputs (an input takes one wire, so whatever fed it goes);
+    3. `MoveNodesCommand`: removed members set down in a row
+       `REMOVED_GAP` below the group;
+    4. `GroupNodesCommand` from the edited spec. Its ports are reconciled
+       with the wiring as it now is, and a port wired outside is forced
+       visible.
+    An edit that changes nothing records nothing.
+  - **`model.py`**: `prune_layout`, `restrict_spec`, `reconcile_ports`
+    (the inference rule, keeping each surviving entry's label, visibility
+    and place; `renumber=False` for the dialog), `splits_of`.
+  - **Canvas:** `cmd_configure_group` (opens the dialog; OK applies) and
+    `cmd_edit_group`; "Configure Group…" in a group's context menu; the
+    group button calls `GroupNode.configure`, deferred one event-loop turn
+    so the modal dialog doesn't run inside the click.
+  - Tests: `tests/test_group_dialog.py` (every tab's edits through the
+    dialog's controls, applied, undone and redone; the menu and the
+    button), model tests in `tests/test_group_model.py`.
 
 **Phase 6 — persistence.**
 - Serializer `"groups"`, format version, ghost members, panel state kind
