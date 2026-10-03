@@ -487,9 +487,16 @@ class NodeDockAdapter(DockWidget):
         manager, so this is the explicit dock-level show: it re-opens a
         closed area, makes the dock the current tab of its area, and
         shows the frame.  A dock hidden by :meth:`hide_dock` is re-opened
-        through Lace.  A dock that has never been placed in a manager is
-        shown directly.
+        through Lace.  A dock pinned to a sidebar slides out of it (it has
+        no area by design).  A dock that has never been placed in a
+        manager is shown directly.
         """
+        if self._in_sidebar():
+            if self.is_closed():
+                self.toggle_view(True)
+            else:
+                self.dock_manager().sidebar_manager.show_widget(self)
+            return
         area = self.dock_area_widget()
         if area is None:
             super().show()
@@ -508,9 +515,10 @@ class NodeDockAdapter(DockWidget):
         an area left with no open dock hides; hiding only the frame left
         the area showing an empty, stale tab.  Unlike a close, the panel
         keeps its node and the dock stays registered: :meth:`show_dock`
-        brings it back as it was.
+        brings it back as it was.  A pinned dock is hidden the same way:
+        Lace hides its sidebar tab.
         """
-        if self.dock_area_widget() is None:
+        if self.dock_area_widget() is None and not self._in_sidebar():
             super().hide()
             return
         if self.is_closed():
@@ -520,6 +528,11 @@ class NodeDockAdapter(DockWidget):
             self.toggle_view(False)
         finally:
             self._hiding = False
+
+    def _in_sidebar(self) -> bool:
+        """Whether this dock is pinned to a sidebar of its manager."""
+        manager = self.dock_manager()
+        return manager is not None and bool(manager.is_dock_widget_pinned(self))
 
     def close_dock(self) -> None:
         """Close the dock through Lace (tab hidden, ``closed`` emitted)."""

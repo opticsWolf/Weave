@@ -63,6 +63,7 @@ def main():
     canvas_dock.set_widget(view)
     canvas_dock.set_features(
         DockWidgetFeature.movable | DockWidgetFeature.floatable
+        | DockWidgetFeature.pinnable   # to a left or right sidebar
     )
     manager.add_dock_widget(DockWidgetArea.center, canvas_dock)
 
@@ -71,6 +72,7 @@ def main():
     log_dock.set_widget(LogPane())
     log_dock.set_features(
         DockWidgetFeature.movable | DockWidgetFeature.floatable
+        | DockWidgetFeature.pinnable   # to a left or right sidebar
     )
     # Where Layouts -> Dock Panels -> Log puts it back when it is
     # re-opened after having been closed (a closed dock is restored with

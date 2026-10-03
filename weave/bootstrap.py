@@ -117,6 +117,11 @@ def wire_session(app, window, canvas, *,
     #     own panels and the dock layout they were saved in, and the
     #     app-wide layout applied after it would move them again.
     if dock_manager is not None:
+        # Sidebars before the restore: it re-pins the panels that were
+        # pinned, onto the sides allowed by then.
+        enable = getattr(provider, "enable_sidebar_pinning", None)
+        if callable(enable):
+            enable(dock_manager)
         from weave.dock_persistence import install_dock_layout_persistence
         session.dock_layout = install_dock_layout_persistence(
             window, dock_manager, parent=parent)

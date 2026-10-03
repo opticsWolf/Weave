@@ -4,7 +4,7 @@
 done. Follow-ups in §9: panel state and dock pane sizes done; the header
 contrast guard and the button galleries deferred; the frozen group mirror
 fixed, and a grouped node's panels are let go (§7, after phase 8); session
-layouts done.
+layouts and sidebar pinning done.
 **Goal:** "melt" selected nodes into one group node. Their widgets sit in a single
 body, split by splitters in roughly the layout the nodes had on the canvas. The
 group's ports stand in for the members' ports. A dialog configures the ports and
@@ -1294,6 +1294,37 @@ All six fail without the change.
   - **Lace perspectives** (`add_perspective` / `open_perspective`) were not
     used: they hold the Lace layout only, in memory, app-wide, and miss
     the panel set and the per-file scope.
+
+- **Sidebar pinning: done** (2026-10-03, needs lace-dock 0.9.3).
+  Every dock panel can be pinned to a sidebar, the canvas included.
+  - **Sides:** left and right only. `enable_sidebar_pinning(manager)`
+    (`weave/canvas/commands/panels.py`) calls Lace's
+    `set_sidebar_areas({left, right})`, which also shows each dock
+    area's pin button, and adds `pinnable` to the host's docks (the Log
+    and the canvas). Inspectors and mirrors are pinnable already. A pin
+    asked for on another side goes to the closest allowed one.
+  - **When:** once per manager, before any layout is restored, so a
+    restored pin lands on an allowed side. `wire_session` calls it
+    before the app-start restore; `_get_dock_manager` calls it for a
+    host that doesn't use `wire_session`. The example app also creates
+    its Canvas and Log docks `pinnable`.
+  - **Persistence:** a pin is part of the Lace layout (its `sidebars`
+    section), and Lace 0.9.3 treats that section as authoritative on
+    restore. So a pin rides along wherever the layout goes: named
+    session layouts, the graph file, the autosave snapshot and the
+    app-wide layout restored at start. A layout without pins unpins.
+    A pinned panel that was hidden stays hidden.
+  - **Show and hide:** `NodeDockAdapter.show_dock` / `hide_dock` go
+    through the sidebar for a pinned dock (open its overlay, or
+    `toggle_view`) instead of `QWidget.show()` / `hide()`, which would
+    float it outside the sidebar. `cmd_toggle_host_panel` doesn't
+    re-dock a pinned host dock. The *Dock Panels* check marks, *Show /
+    Hide All* and re-mirroring a pinned node keep the pin; *Close All
+    Panels* leaves no sidebar tab behind.
+  - **Tests:** `tests/test_sidebar_pinning.py`.
+  - **Lace follow-up:** a queued `_show_if_any_tab` can run after the
+    window's tab buttons are deleted and print a `RuntimeError`;
+    harmless, written up in Lace's `sidebar-pinning-fixes.md` §10.
 
 ---
 

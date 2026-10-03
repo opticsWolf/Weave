@@ -122,6 +122,8 @@ class PanelCommandsMixin(CommandsBase):
                 "No lace DockManager on the main window — dock placement "
                 "unavailable. Host the manager as 'win.dock_manager'."
             )
+        elif not getattr(manager, "_weave_sidebar_pinning", False):
+            self.enable_sidebar_pinning(manager)
         return manager
 
     # ── Dynamic (Inspector) panels ───────────────────────────────────────
@@ -410,6 +412,48 @@ class PanelCommandsMixin(CommandsBase):
     # belongs when it is re-opened from nowhere (see cmd_toggle_host_panel).
     HOME_AREA_ATTR = "weave_home_area"
 
+    # ── Sidebar pinning ──────────────────────────────────────────────
+
+    #: The sides a dock panel can be pinned to (Lace sidebars).
+    SIDEBAR_SIDES = ("left", "right")
+
+    def enable_sidebar_pinning(self, manager: Any = None) -> bool:
+        """Let every dock panel pin to a left or right sidebar.
+
+        Turns the sidebars on in Lace (which shows each dock area's pin
+        button) and makes the host's docks pinnable, the canvas dock
+        included; Weave's own inspectors and mirrors are pinnable
+        already.  A host dock added later is pinnable only if the host
+        says so.
+
+        Done once per manager, before any layout is restored (a restore
+        moves a pin on a side that is not allowed to the closest one
+        that is): :func:`weave.bootstrap.wire_session` calls it before
+        the app-start restore, and :meth:`_get_dock_manager` for hosts
+        that don't use it.  False without a manager, or with a Lace too
+        old to limit the sides.
+        """
+        manager = manager if manager is not None else self._get_dock_manager()
+        if manager is None or not hasattr(manager, "set_sidebar_areas"):
+            return False
+        manager._weave_sidebar_pinning = True
+        from lace import DockWidget, DockWidgetArea, DockWidgetFeature
+        manager.set_sidebar_areas([DockWidgetArea[side] for side in self.SIDEBAR_SIDES])
+        DockAdapter = self._get_dock_adapter_class()
+        for dock in manager.dock_widgets_map().values():
+            if isinstance(dock, DockAdapter):
+                continue
+            DockWidget.set_features(dock, dock.features() | DockWidgetFeature.pinnable)
+        return True
+
+    @staticmethod
+    def _is_pinned(dock: Any) -> bool:
+        """Whether *dock* sits in a Lace sidebar."""
+        try:
+            return bool(dock.is_in_sidebar())
+        except (AttributeError, RuntimeError):
+            return False
+
     def _get_canvas_dock(self) -> Optional[Any]:
         """The dock that holds the canvas view, if the view lives in one.
 
@@ -479,12 +523,14 @@ class PanelCommandsMixin(CommandsBase):
         it in a floating window.  That is a surprising place for a panel
         the user only asked to see again, so it is first re-attached: to
         its ``weave_home_area`` when the host declared one, otherwise to
-        the bottom.  A dock that still has its area is left where it is.
+        the bottom.  A dock that still has its area is left where it is,
+        and so is a pinned one: it has no area by design, and showing it
+        slides it out of its sidebar.
         """
         if not visible:
             dock.toggle_view(False)
             return
-        if dock.dock_area_widget() is None:
+        if dock.dock_area_widget() is None and not self._is_pinned(dock):
             manager = self._get_dock_manager()
             if manager is not None:
                 from lace import DockWidgetArea
