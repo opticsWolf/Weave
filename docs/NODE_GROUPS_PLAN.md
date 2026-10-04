@@ -1402,9 +1402,10 @@ All six fail without the change.
     holds a wrapper on the C++-owned spacer beside the icon
     (`_icon_spacer`). The full suite died in a teardown. Written up for
     Lace in `Lace/tab-icon-spacer-heap-corruption.md`, with a
-    reproducer. Weave's tests delete such docks with the `delete_dock`
-    fixture (`tests/conftest.py`), which clears the icon first. The app
-    is unaffected because its docks always sit in a manager.
+    reproducer. The app was unaffected because its docks always sit in
+    a manager. Fixed in Lace 0.9.7: the gap is now a widget, not a
+    held spacer item. Weave's Lace floor is 0.9.7, and the interim
+    `delete_dock` test fixture (which cleared the icon first) is gone.
 
 ---
 
