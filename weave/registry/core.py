@@ -661,5 +661,23 @@ def register_node(cls: Type[NodeClsT]) -> Type[NodeClsT]:
             node_description = "Performs trigonometric calculations"  # Optional
             node_tags = ["sin", "cos", "tan"]  # Optional
             ...
+
+    A declarative :class:`weave.spec.NodeDef` is registered as the class
+    its host generates (see :mod:`weave.spec.registration`); the
+    decorated name stays bound to the definition itself.
     """
+    if _is_node_def(cls):
+        from weave.spec.registration import materialize
+        active_registry().register(materialize(cls))
+        return cls
     return active_registry().register(cls)
+
+
+def _is_node_def(cls: Any) -> bool:
+    """Is *cls* a declarative definition?  Avoids importing weave.spec
+    for the common case: a definition module has already imported it."""
+    import sys
+    spec = sys.modules.get("weave.spec.definition")
+    if spec is None:
+        return False
+    return isinstance(cls, type) and issubclass(cls, spec.NodeDef)

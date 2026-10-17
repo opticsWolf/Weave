@@ -124,6 +124,7 @@ def test_bulk_delete_restore_widget_nodes():
     from weave.canvas.undo_commands import resolve_node_by_uuid
     from weave.library.basic import FloatInputNode
     from weave.library.countdown_timer import CountdownTimerNode
+    from weave.spec.registration import canvas_class
     from weave.evalcontext import get_eval_context
 
     canvas = Canvas()
@@ -137,7 +138,7 @@ def test_bulk_delete_restore_widget_nodes():
         canvas.add_node(n, (i * 140, 0))
         nodes.append(n)
 
-    timer = CountdownTimerNode()
+    timer = canvas_class(CountdownTimerNode)()
     canvas.add_node(timer, (0, 200))
     nodes.append(timer)
     _process_events(200)

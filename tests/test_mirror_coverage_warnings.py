@@ -11,10 +11,12 @@ What a mirror panel leaves out, it says.
 * **A binding without a mirror contract** was skipped at debug level:
   the dock simply lacked the node's control, with nothing in the log.
   Bindings are structural, so it warns now, like a failed clone.
-* **A decorative widget with children** (a ``QSplitter`` and whatever
-  it holds) was dropped whole and silently by the layout walk.  Leaves
-  -- labels, separators -- stay quiet; containers warn, naming any
-  bound ports that went with them.
+* **A decorative widget with children** was dropped whole and silently
+  by the layout walk.  Splitters, group boxes and plain containers are
+  mirrored now (``weave/panel/mirror_reconcile.py``); what is left -- a
+  tab widget, a scroll area -- warns, naming any bound ports, which are
+  shown at the end of the panel instead of being lost.  Leaves -- labels,
+  separators -- stay quiet.
 
 Neither fires anywhere in the Weave, Silk or Veil suites or across the
 registered library nodes (counted before raising the level), so the
@@ -30,7 +32,7 @@ import pytest
 QT = pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
 from PySide6.QtWidgets import (  # noqa: E402
-    QApplication, QFormLayout, QLabel, QLineEdit, QSplitter, QWidget,
+    QApplication, QFormLayout, QLabel, QLineEdit, QTabWidget, QWidget,
 )
 
 from weave.dockadapter import NodeDockAdapter  # noqa: E402
@@ -114,31 +116,49 @@ def test_contracted_bindings_stay_quiet(qapp, caplog):
 def test_a_dropped_container_is_reported_with_its_bound_ports(qapp,
                                                               caplog):
     def build(wc, form):
-        splitter = QSplitter()
+        tabs = QTabWidget()
         edit = QLineEdit("inside")
-        splitter.addWidget(QLabel("left"))
-        splitter.addWidget(edit)
-        form.addRow(splitter)
+        tabs.addTab(QLabel("left"), "A")
+        tabs.addTab(edit, "B")
+        form.addRow(tabs)
         _bind(wc, "inside", edit)
 
-    _dock, messages = _mirror(caplog, build)
+    dock, messages = _mirror(caplog, build)
 
-    assert any("No mirror for QSplitter" in m
-               and "including bound port(s) inside" in m
+    assert any("No mirror for QTabWidget" in m
+               and "bound port(s) inside are shown at its end" in m
                for m in messages), messages
+    # ... and the bound port is not lost: it is appended to the panel.
+    assert "inside" in dock.panel._mirrors
+    assert dock.panel._body.layout().indexOf(dock.panel._mirrors["inside"]) >= 0
 
 
 def test_a_dropped_container_without_bindings_still_warns(qapp, caplog):
     def build(_wc, form):
-        box = QSplitter()
-        box.addWidget(QLabel("a"))
-        box.addWidget(QLabel("b"))
-        form.addRow(box)
+        tabs = QTabWidget()
+        tabs.addTab(QLabel("a"), "A")
+        tabs.addTab(QLabel("b"), "B")
+        form.addRow(tabs)
 
     _dock, messages = _mirror(caplog, build)
 
-    assert any("No mirror for QSplitter" in m and "bound port" not in m
+    assert any("No mirror for QTabWidget" in m and "bound port" not in m
                for m in messages), messages
+
+
+def test_a_dropped_container_warns_once(qapp, caplog):
+    """A re-sync (after a reshape) does not repeat the warning."""
+    def build(_wc, form):
+        tabs = QTabWidget()
+        tabs.addTab(QLabel("a"), "A")
+        form.addRow(tabs)
+
+    dock, messages = _mirror(caplog, build)
+    assert len([m for m in messages if "QTabWidget" in m]) == 1
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="NodePanel"):
+        dock.panel._run_mirror_reconcile()
+    assert caplog.records == []
 
 
 def test_a_dropped_leaf_stays_quiet(qapp, caplog):

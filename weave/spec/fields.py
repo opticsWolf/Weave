@@ -1,0 +1,299 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+Declarations a node definition is built from — no Qt, no engine.
+
+A node's ports and its user-editable state are *data*: what exists, its
+type, its default, its range.  How that data is shown (a ``QComboBox``
+on the canvas today, something else in another front end tomorrow) is
+the renderer's business, not the node's.  Everything here is a frozen
+dataclass so a definition can be inspected, hashed, diffed and — in
+time — handed across a language boundary without running any of it.
+
+Three groups:
+
+* **Ports** — :class:`Input`, :class:`Output`.
+* **Controls** — named, user-facing state.  Value controls
+  (:class:`Float`, :class:`Int`, :class:`Bool`, :class:`Choice`,
+  :class:`Text`) are persisted and reach ``compute()`` through its
+  ``inputs`` dict.  A value control whose name matches an
+  :class:`Input` is that port's fallback while the port is unconnected
+  (the ``BIDIRECTIONAL`` role); any other is node-local configuration
+  (``INTERNAL``).  :class:`Display` and :class:`Progress` are read-only
+  readouts written with ``ctx.display()``; :class:`Action` is a button.
+* **Layout** — :class:`Separator`, :class:`Heading`: presentation only,
+  never named, never persisted.
+"""
+from __future__ import annotations
+
+from dataclasses import KW_ONLY, dataclass, field
+from typing import Any, ClassVar, Optional, Tuple, Union
+
+__all__ = [
+    "Input", "Output",
+    "Control", "ValueControl",
+    "Float", "Int", "Bool", "Choice", "Text",
+    "Display", "Progress", "Action",
+    "LayoutItem", "Separator", "Heading", "Dynamic",
+    "Role",
+]
+
+
+class Role:
+    """Binding role names, spelled as the canvas ``PortRole`` members.
+
+    Plain strings rather than an import of ``PortRole``: that enum lives
+    in the Qt widget layer, and the engine only ever compares
+    ``role.name`` anyway.
+    """
+    INTERNAL = "INTERNAL"
+    BIDIRECTIONAL = "BIDIRECTIONAL"
+    DISPLAY = "DISPLAY"
+    ACTION = "ACTION"
+
+
+# ───────────────────────────── ports ──────────────────────────────────────
+
+@dataclass(frozen=True)
+class Input:
+    """A graph input port."""
+    name: str
+    datatype: str = "any"
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class Output:
+    """A graph output port."""
+    name: str
+    datatype: str = "any"
+    description: str = ""
+
+
+# ───────────────────────────── controls ───────────────────────────────────
+
+ShowWhen = Optional[Tuple[str, Any]]
+
+
+@dataclass(frozen=True)
+class Control:
+    """Base of every named, user-facing item.
+
+    ``label`` is the row caption (without a trailing colon — front ends
+    add their own punctuation); ``None`` gives a full-width row.
+
+    ``show_when=("mode", "arange")`` shows the control only while the
+    control ``mode`` holds ``"arange"``; a tuple of values matches any
+    of them: ``("mode", ("a", "b"))``.
+    """
+    name: str
+    label: Optional[str] = None
+    _: KW_ONLY
+    description: str = ""
+    show_when: ShowWhen = None
+
+    #: Value type handed to the binding layer (registry identifiers).
+    datatype: ClassVar[str] = "any"
+    #: Stable kind tag — what a renderer dispatches on.
+    kind: ClassVar[str] = "control"
+    #: Whether the value is saved with the graph and reaches ``compute()``.
+    persisted: ClassVar[bool] = False
+
+    def show_values(self) -> Tuple[Any, ...]:
+        """The trigger values that show this control (``()`` if always shown)."""
+        if self.show_when is None:
+            return ()
+        _trigger, values = self.show_when
+        return tuple(values) if isinstance(values, (tuple, list, set, frozenset)) else (values,)
+
+    @property
+    def show_trigger(self) -> Optional[str]:
+        return None if self.show_when is None else self.show_when[0]
+
+
+@dataclass(frozen=True)
+class ValueControl(Control):
+    """A control holding persisted, user-edited state."""
+    _: KW_ONLY
+    #: Coalesce rapid edits: evaluation fires this many ms after the last one.
+    debounce_ms: int = 0
+
+    #: Value controls are persisted and reach ``compute()``.
+    persisted: ClassVar[bool] = True
+
+    def initial(self) -> Any:
+        """The value a fresh node starts with."""
+        return getattr(self, "default", None)
+
+
+@dataclass(frozen=True)
+class Float(ValueControl):
+    """A floating-point number."""
+    _: KW_ONLY
+    default: float = 0.0
+    minimum: float = -1e9
+    maximum: float = 1e9
+    decimals: int = 3
+    step: float = 1.0
+    suffix: str = ""
+
+    datatype: ClassVar[str] = "float"
+    kind: ClassVar[str] = "float"
+
+
+@dataclass(frozen=True)
+class Int(ValueControl):
+    """An integer."""
+    _: KW_ONLY
+    default: int = 0
+    minimum: int = -2_147_483_647
+    maximum: int = 2_147_483_647
+    step: int = 1
+    suffix: str = ""
+
+    datatype: ClassVar[str] = "int"
+    kind: ClassVar[str] = "int"
+
+
+@dataclass(frozen=True)
+class Bool(ValueControl):
+    """An on/off flag."""
+    _: KW_ONLY
+    default: bool = False
+    text: str = ""
+
+    datatype: ClassVar[str] = "bool"
+    kind: ClassVar[str] = "bool"
+
+
+OptionSpec = Union[str, Tuple[str, Any]]
+
+
+@dataclass(frozen=True)
+class Choice(ValueControl):
+    """One value out of a fixed list.
+
+    ``options`` entries are either a plain string (shown and stored as
+    itself) or a ``(label, value)`` pair (``label`` shown, ``value``
+    stored and handed to ``compute()``).
+    """
+    _: KW_ONLY
+    options: Tuple[OptionSpec, ...] = ()
+    default: Any = None
+
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "choice"
+
+    def __post_init__(self) -> None:
+        # Accept any iterable (a list is the natural thing to write) but
+        # store a tuple, so the dataclass stays hashable and immutable.
+        object.__setattr__(self, "options", tuple(
+            tuple(o) if isinstance(o, list) else o for o in self.options))
+
+    def pairs(self) -> Tuple[Tuple[str, Any], ...]:
+        """``(label, value)`` for every option."""
+        return tuple((o, o) if isinstance(o, str) else (str(o[0]), o[1])
+                     for o in self.options)
+
+    def values(self) -> Tuple[Any, ...]:
+        return tuple(value for _label, value in self.pairs())
+
+    def initial(self) -> Any:
+        if self.default is not None:
+            return self.default
+        values = self.values()
+        return values[0] if values else None
+
+
+@dataclass(frozen=True)
+class Text(ValueControl):
+    """A single line of free text.
+
+    Debounced by default: a value that changes on every keystroke would
+    otherwise schedule an evaluation per character.
+    """
+    _: KW_ONLY
+    default: str = ""
+    placeholder: str = ""
+    debounce_ms: int = 300
+
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "text"
+
+
+@dataclass(frozen=True)
+class Display(Control):
+    """A read-only text readout, written with ``ctx.display()``.
+
+    Never persisted and never an input: it is recomputed on every run.
+    ``muted`` renders it de-emphasised (the usual status-line look).
+    """
+    _: KW_ONLY
+    default: str = ""
+    muted: bool = True
+
+    persisted: ClassVar[bool] = False
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "display"
+
+
+@dataclass(frozen=True)
+class Progress(Control):
+    """A read-only progress readout taking values in ``0.0 … 1.0``."""
+    _: KW_ONLY
+    default: float = 0.0
+
+    persisted: ClassVar[bool] = False
+    datatype: ClassVar[str] = "float"
+    kind: ClassVar[str] = "progress"
+
+
+@dataclass(frozen=True)
+class Action(Control):
+    """A button.  Clicking calls ``definition.<on_click>(ui)`` on the main thread.
+
+    ``label`` is the button text, not a row caption.
+    """
+    _: KW_ONLY
+    on_click: str = ""
+    enabled: bool = True
+
+    persisted: ClassVar[bool] = False
+    datatype: ClassVar[str] = "any"
+    kind: ClassVar[str] = "action"
+
+
+# ───────────────────────────── layout ─────────────────────────────────────
+
+@dataclass(frozen=True)
+class LayoutItem:
+    """Presentation-only item: never named, never persisted."""
+    kind: ClassVar[str] = "layout"
+
+
+@dataclass(frozen=True)
+class Separator(LayoutItem):
+    """A horizontal rule."""
+    kind: ClassVar[str] = "separator"
+
+
+@dataclass(frozen=True)
+class Heading(LayoutItem):
+    """A section heading."""
+    text: str = field(default="")
+    kind: ClassVar[str] = "heading"
+
+
+@dataclass(frozen=True)
+class Dynamic(LayoutItem):
+    """Where a dynamic node's ``structure()`` controls are placed.
+
+    At most one per definition; without it they go after the static
+    controls.  Renders nothing itself.
+    """
+    kind: ClassVar[str] = "dynamic"

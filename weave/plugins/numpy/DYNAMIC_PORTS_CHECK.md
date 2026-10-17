@@ -1,6 +1,7 @@
 # Numpy plugin: check dynamic port creation
 
-**Status:** open. Reported 2026-10-03 while making node groups follow
+**Status:** open for `NumpyArrayNode` and `range_nd`; the slicer is
+resolved (see *Update* at the end). Reported 2026-10-03 while making node groups follow
 members whose ports change (`GroupNode.sync_ports`, see
 `docs/NODE_GROUPS_PLAN.md`, "Fixes after phase 6").
 
@@ -83,3 +84,40 @@ Check every numpy node that adds or removes ports or widgets at runtime:
 - The same node inside a group (`group_nodes`): changing `dims` updates the
   group's ports (`tests/test_group_members.py` shows the pattern).
 - Repeat the relevant cases for `range_nd` and the slicer node.
+
+## Update (2026-10-16): slicer converted
+
+`NumpyArraySlicerNode` is now a declarative dynamic node
+(`docs/DECLARATIVE_NODES.md`, "Dynamic structure").  What that settles
+for it:
+
+- **Data drives the structure on the GUI thread.**
+  - The array's shape is reduced to `{"shape": [...]}`; the host reshapes
+    after each run from the values gathered on the main thread.
+  - The shape is saved with the node, so a loaded graph shows its
+    dimensions before data arrives.
+- **Rows are keyed, not positional.** There is no `rowCount() - n`
+  arithmetic.
+- **Ports and bindings come and go together.**
+  - Changes go only through the port API, so `port_added` and
+    `port_removed` fire.
+  - A dimension that returns gets its values back, and with them anything
+    undo needs.
+- **Fixed on the way.** The per-dimension Index / Start / Stop / Step
+  values never reached `compute()`: they were `BIDIRECTIONAL` with no
+  ports. They are now node-local controls and work.
+- **Covered by tests.**
+  - `tests/test_spec_dynamic.py`: load an old file, compute parity with
+    the hand-written node, the slicer fix, reshape on ndim change.
+  - `tests/test_spec_groups.py`: data-driven controls while grouped.
+
+`NumpyArrayNode` and `range_nd` are the count pattern, the same as
+`multi_output`, which is converted and covered for every case in *Tests
+to add*:
+
+- spinbox count;
+- wired count, where the control does not move;
+- one clamp for structure and output;
+- undo that restores port, wire and value;
+- save/load;
+- in a group.

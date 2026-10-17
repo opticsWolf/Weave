@@ -1,0 +1,93 @@
+{
+  "format": "weave-headless-1.0",
+  "nodes": [
+    {
+      "id": "4c3f7ab78f9e46bf93349807c268ba71",
+      "class": "HeadlessNode",
+      "title": "x",
+      "inputs": [],
+      "outputs": [
+        [
+          "out",
+          "any"
+        ]
+      ],
+      "state": {
+        "source_values": {
+          "out": 9.0
+        }
+      }
+    },
+    {
+      "id": "a2975fd6788d494eb41de9a04f54ac55",
+      "class": "PythonArithmeticNode",
+      "title": "x + 7",
+      "inputs": [
+        [
+          "A",
+          "float"
+        ],
+        [
+          "B",
+          "float"
+        ]
+      ],
+      "outputs": [
+        [
+          "result",
+          "float"
+        ]
+      ],
+      "state": {
+        "widget_data": {
+          "op": "Add (A + B)",
+          "B": 7.0
+        }
+      }
+    },
+    {
+      "id": "1f226f6b33654dcd8cd60f010e6ae077",
+      "class": "PythonUnaryMathNode",
+      "title": "sqrt",
+      "inputs": [
+        [
+          "val",
+          "float"
+        ]
+      ],
+      "outputs": [
+        [
+          "result",
+          "float"
+        ]
+      ],
+      "state": {
+        "widget_data": {
+          "op": "Sqrt"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "source": [
+        "4c3f7ab78f9e46bf93349807c268ba71",
+        "out"
+      ],
+      "target": [
+        "a2975fd6788d494eb41de9a04f54ac55",
+        "A"
+      ]
+    },
+    {
+      "source": [
+        "a2975fd6788d494eb41de9a04f54ac55",
+        "result"
+      ],
+      "target": [
+        "1f226f6b33654dcd8cd60f010e6ae077",
+        "val"
+      ]
+    }
+  ]
+}

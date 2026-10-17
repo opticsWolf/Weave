@@ -13,7 +13,17 @@ from datetime import datetime
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import ClassVar, Dict, Optional, Type, Tuple, Union, Callable, Any
-from PySide6.QtGui import QColor, QImage, QPixmap
+
+# Qt-backed port types (QImage, QPixmap, Color) exist only where Qt does.
+# Everything else in this module -- the type table, the cast table and
+# ``convert_for_port`` -- is plain Python, and the Qt-free engine reaches
+# it on every input gather, so a missing PySide6 must not break import.
+try:
+    from PySide6.QtGui import QColor, QImage, QPixmap
+    HAS_QT = True
+except ImportError:  # headless install
+    QColor = QImage = QPixmap = None  # type: ignore[assignment,misc]
+    HAS_QT = False
 
 from weave.logger import get_logger
 log = get_logger("PortRegistry")
@@ -1098,29 +1108,30 @@ def setup_default_ports():
         formatter=lambda x: "Image"
     )
 
-    # --- QImage (PySide6) ---
-    QIMAGE = _reg(
-        "QImage", color_index=222, type_id=101, python_type=QImage,
-        base_type_id=100,
-        default=QImage,
-        formatter=lambda x: f"QImage({x.width()}×{x.height()})" if isinstance(x, QImage) else str(x),
-        casts_to={
-            102: lambda img: QPixmap.fromImage(img),   # QImage -> QPixmap
-            60: lambda img: _qimage_to_bytes(img),     # QImage -> Bytes
-        }
-    )
+    if HAS_QT:
+        # --- QImage (PySide6) ---
+        QIMAGE = _reg(
+            "QImage", color_index=222, type_id=101, python_type=QImage,
+            base_type_id=100,
+            default=QImage,
+            formatter=lambda x: f"QImage({x.width()}×{x.height()})" if isinstance(x, QImage) else str(x),
+            casts_to={
+                102: lambda img: QPixmap.fromImage(img),   # QImage -> QPixmap
+                60: lambda img: _qimage_to_bytes(img),     # QImage -> Bytes
+            }
+        )
 
-    # --- QPixmap (PySide6) ---
-    QPIXMAP = _reg(
-        "QPixmap", color_index=217, type_id=102, python_type=QPixmap,
-        base_type_id=100,
-        default=QPixmap,
-        formatter=lambda x: f"QPixmap({x.width()}×{x.height()})" if isinstance(x, QPixmap) else str(x),
-        casts_to={
-            101: lambda px: px.toImage(),              # QPixmap -> QImage
-            60: lambda px: _qimage_to_bytes(px.toImage()),
-        }
-    )
+        # --- QPixmap (PySide6) ---
+        QPIXMAP = _reg(
+            "QPixmap", color_index=217, type_id=102, python_type=QPixmap,
+            base_type_id=100,
+            default=QPixmap,
+            formatter=lambda x: f"QPixmap({x.width()}×{x.height()})" if isinstance(x, QPixmap) else str(x),
+            casts_to={
+                101: lambda px: px.toImage(),              # QPixmap -> QImage
+                60: lambda px: _qimage_to_bytes(px.toImage()),
+            }
+        )
 
     # --- PIL Image (optional) ---
     try:
@@ -1137,8 +1148,9 @@ def setup_default_ports():
         )
 
         # PIL <-> QImage cross-casts
-        _cast[(103, 101)] = lambda img: _pil_to_qimage(img)
-        _cast[(101, 103)] = lambda img: _qimage_to_pil(img)
+        if HAS_QT:
+            _cast[(103, 101)] = lambda img: _pil_to_qimage(img)
+            _cast[(101, 103)] = lambda img: _qimage_to_pil(img)
 
         # PIL <-> NdArray (if numpy available)
         if 80 in PortRegistry._by_id:
@@ -1185,21 +1197,22 @@ def setup_default_ports():
     )
     _cast[(30, 110)] = lambda s: datetime.fromisoformat(s)
 
-    # --- Color (QColor) ---
-    COLOR = _reg(
-        "Color", color_index=237, type_id=115, python_type=QColor,
-        default=lambda: QColor(255, 255, 255),
-        formatter=lambda c: c.name() if isinstance(c, QColor) else str(c),
-        casts_to={
-            30: lambda c: c.name(),
-            41: lambda c: [c.red(), c.green(), c.blue(), c.alpha()],
-            42: lambda c: (c.red(), c.green(), c.blue(), c.alpha()),
-            50: lambda c: {"r": c.red(), "g": c.green(), "b": c.blue(), "a": c.alpha()},
-        }
-    )
-    _cast[(30, 115)] = _string_to_color        # String -> Color
-    _cast[(41, 115)] = _sequence_to_color      # List   -> Color
-    _cast[(42, 115)] = _sequence_to_color      # Tuple  -> Color
+    if HAS_QT:
+        # --- Color (QColor) ---
+        COLOR = _reg(
+            "Color", color_index=237, type_id=115, python_type=QColor,
+            default=lambda: QColor(255, 255, 255),
+            formatter=lambda c: c.name() if isinstance(c, QColor) else str(c),
+            casts_to={
+                30: lambda c: c.name(),
+                41: lambda c: [c.red(), c.green(), c.blue(), c.alpha()],
+                42: lambda c: (c.red(), c.green(), c.blue(), c.alpha()),
+                50: lambda c: {"r": c.red(), "g": c.green(), "b": c.blue(), "a": c.alpha()},
+            }
+        )
+        _cast[(30, 115)] = _string_to_color        # String -> Color
+        _cast[(41, 115)] = _sequence_to_color      # List   -> Color
+        _cast[(42, 115)] = _sequence_to_color      # Tuple  -> Color
 
     # --- Base Path ---
     # Used for nodes that accept ANY path (files or folders, e.g., "Delete Path")

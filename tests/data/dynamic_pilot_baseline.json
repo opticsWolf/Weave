@@ -1,0 +1,177 @@
+{
+ "AdvancedPathNode": [
+  {
+   "inputs": {
+    "filename": "f.txt",
+    "folder": "/tmp/x"
+   },
+   "mode": "Join",
+   "result": {
+    "path_out": {
+     "path": "/tmp/x/f.txt"
+    }
+   }
+  },
+  {
+   "inputs": {
+    "path_in": "/a/b/c.tar.gz"
+   },
+   "mode": "Split",
+   "result": {
+    "filename_out": "c.tar.gz",
+    "folder_out": {
+     "path": "/a/b"
+    }
+   }
+  },
+  {
+   "inputs": {
+    "path_in": "/a/b/c.tar.gz"
+   },
+   "mode": "Resolve Name",
+   "result": {
+    "extension": ".gz",
+    "filename_out": "c.tar.gz",
+    "stem": "c.tar"
+   }
+  },
+  {
+   "inputs": {
+    "path_in": "/a/../b"
+   },
+   "mode": "Resolve Absolute",
+   "result": {
+    "path_out": {
+     "path": "/b"
+    }
+   }
+  },
+  {
+   "inputs": {
+    "filename": "x",
+    "folder": null
+   },
+   "mode": "Join",
+   "result": {
+    "path_out": null
+   }
+  }
+ ],
+ "MultiBoolOutputNode": {
+  "bool_0": true,
+  "bool_1": false,
+  "bool_2": true
+ },
+ "MultiFloatOutputNode": {
+  "float_0": 2.5,
+  "float_1": -1.0,
+  "float_2": 7.0
+ },
+ "MultiIntOutputNode": {
+  "int_0": 3,
+  "int_1": 4,
+  "int_2": 5
+ },
+ "MultiTextOutputNode": {
+  "text_0": "a",
+  "text_1": "b",
+  "text_2": "c"
+ },
+ "NumpyArraySlicerNode": {
+  "result": {
+   "dtype": "int64",
+   "ndarray": [
+    [
+     [
+      0,
+      1,
+      2,
+      3
+     ],
+     [
+      4,
+      5,
+      6,
+      7
+     ],
+     [
+      8,
+      9,
+      10,
+      11
+     ]
+    ],
+    [
+     [
+      12,
+      13,
+      14,
+      15
+     ],
+     [
+      16,
+      17,
+      18,
+      19
+     ],
+     [
+      20,
+      21,
+      22,
+      23
+     ]
+    ]
+   ]
+  },
+  "shape": [
+   2,
+   3,
+   4
+  ]
+ },
+ "TypeAdapterNode": [
+  {
+   "in": 3.0,
+   "out": 3.0,
+   "type": "float"
+  },
+  {
+   "in": 7,
+   "out": 7,
+   "type": "float"
+  },
+  {
+   "in": true,
+   "out": true,
+   "type": "float"
+  },
+  {
+   "in": "s",
+   "out": "s",
+   "type": "string"
+  },
+  {
+   "in": [
+    1
+   ],
+   "out": [
+    1
+   ],
+   "type": "list"
+  },
+  {
+   "in": {
+    "a": 1
+   },
+   "out": {
+    "a": 1
+   },
+   "type": "json"
+  },
+  {
+   "in": null,
+   "out": null,
+   "type": "any"
+  }
+ ]
+}

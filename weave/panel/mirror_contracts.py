@@ -22,9 +22,9 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QMetaProperty, QModelIndex
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QMetaProperty, QModelIndex, QObject
 from PySide6.QtWidgets import (
-    QWidget,
+    QWidget, QAbstractItemView, QHeaderView, QItemDelegate, QStyledItemDelegate,
     QSpinBox, QDoubleSpinBox,
     QLineEdit, QTextEdit, QPlainTextEdit, QTextBrowser,
     QComboBox, QCheckBox, QRadioButton, QSlider, QDial, QScrollBar,
@@ -49,6 +49,8 @@ __all__ = [
     "wire_action_proxy",
     "wire_display_properties",
     "wire_shared_model",
+    "wire_view_setup",
+    "clone_delegate",
     "wire_selection_sync",
     "disconnect_pairs",
     "wire_view_state_sync",
@@ -573,6 +575,130 @@ def wire_shared_model(
         model = source_widget.model()
         if model is not None:
             mirror_widget.setModel(model)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Item-view setup: how cells are edited and laid out
+# ──────────────────────────────────────────────────────────────────────────────
+
+class _ReadOnlyDelegate(QStyledItemDelegate):
+    """Paints like the default delegate and opens no editor.
+
+    Stands in for a source delegate the mirror cannot copy, so a cell the
+    node edits through a validating editor is never edited in the panel
+    through an unvalidated default one.
+    """
+
+    def createEditor(self, parent, option, index):  # noqa: N802 -- Qt override
+        return None
+
+
+_UNCLONABLE_REPORTED: set = set()
+
+
+def clone_delegate(delegate: Any, view: QAbstractItemView) -> Optional[Any]:
+    """A copy of *delegate* for *view*, or ``None`` if it cannot be copied.
+
+    Qt warns against sharing one delegate between views (each view may
+    get the other's ``closeEditor``), so every mirror gets its own:
+
+    1. ``delegate.clone_for(view)`` -- the explicit protocol; a delegate
+       with constructor arguments should define it;
+    2. a stock ``QStyledItemDelegate`` / ``QItemDelegate`` -- a new one,
+       sharing the item-editor factory;
+    3. a subclass constructible without arguments -- a new instance with
+       the source's plain-Python attributes copied over (Qt objects among
+       them, such as a reference to the source view, are not).
+    """
+    if delegate is None:
+        return None
+    clone_for = getattr(delegate, "clone_for", None)
+    if callable(clone_for):
+        return clone_for(view)
+    kind = type(delegate)
+    if kind in (QStyledItemDelegate, QItemDelegate):
+        copy = kind(view)
+        factory = delegate.itemEditorFactory()
+        if factory is not None:
+            copy.setItemEditorFactory(factory)
+        return copy
+    try:
+        copy = kind()
+    except TypeError:
+        return None
+    copy.setParent(view)
+    for name, value in vars(delegate).items():
+        if not isinstance(value, QObject):
+            setattr(copy, name, value)
+    return copy
+
+
+def _mirror_delegate(delegate: Any, view: QAbstractItemView, where: str) -> Any:
+    copy = clone_delegate(delegate, view)
+    if copy is not None:
+        return copy
+    kind = type(delegate)
+    if kind not in _UNCLONABLE_REPORTED:
+        _UNCLONABLE_REPORTED.add(kind)
+        log.warning(
+            f"Cannot copy item delegate {kind.__name__} ({where}) for a mirror; "
+            f"those cells are read-only in the panel. Give the delegate a "
+            f"clone_for(view) method to edit them there too.")
+    return _ReadOnlyDelegate(view)
+
+
+def _copy_header(src: Optional[QHeaderView], dst: Optional[QHeaderView]) -> None:
+    if src is None or dst is None:
+        return
+    dst.setVisible(not src.isHidden())
+    dst.setStretchLastSection(src.stretchLastSection())
+    dst.setDefaultSectionSize(src.defaultSectionSize())
+    dst.setSectionsMovable(src.sectionsMovable())
+    for section in range(min(src.count(), dst.count())):
+        dst.setSectionHidden(section, src.isSectionHidden(section))
+        mode = src.sectionResizeMode(section)
+        dst.setSectionResizeMode(section, mode)
+        if mode == QHeaderView.ResizeMode.Interactive or mode == QHeaderView.ResizeMode.Fixed:
+            dst.resizeSection(section, src.sectionSize(section))
+
+
+def wire_view_setup(source_widget: QWidget, mirror_widget: QWidget) -> None:
+    """Make a mirror item view edit and lay out cells as its source does.
+
+    Called once the mirror shares the source's model (a model swap resets
+    a view's header sections).  Copies the edit triggers -- a stock clone
+    edits on any key press, so a read-only node table became editable in
+    the panel -- every item delegate (view-wide, per column, per row; see
+    :func:`clone_delegate`), and the header layout: visibility, hidden
+    sections, resize modes and sizes.  Live column resizes are forwarded
+    afterwards by :func:`wire_view_state_sync`.
+    """
+    src, dst = source_widget, mirror_widget
+    if not (isinstance(src, QAbstractItemView) and isinstance(dst, QAbstractItemView)):
+        return
+    dst.setEditTriggers(src.editTriggers())
+    dst.setTabKeyNavigation(src.tabKeyNavigation())
+    view_delegate = src.itemDelegate()
+    if view_delegate is not None and type(view_delegate) is not QStyledItemDelegate:
+        dst.setItemDelegate(_mirror_delegate(view_delegate, dst, "view"))
+    model = src.model()
+    if model is not None:
+        for column in range(model.columnCount()):
+            delegate = src.itemDelegateForColumn(column)
+            if delegate is not None:
+                dst.setItemDelegateForColumn(
+                    column, _mirror_delegate(delegate, dst, f"column {column}"))
+        for row in range(model.rowCount()):
+            delegate = src.itemDelegateForRow(row)
+            if delegate is not None:
+                dst.setItemDelegateForRow(
+                    row, _mirror_delegate(delegate, dst, f"row {row}"))
+    for header in ("horizontalHeader", "verticalHeader", "header"):
+        getter_src, getter_dst = getattr(src, header, None), getattr(dst, header, None)
+        if callable(getter_src) and callable(getter_dst):
+            _copy_header(getter_src(), getter_dst())
+    if hasattr(src, "wordWrap") and hasattr(dst, "setWordWrap"):
+        dst.setWordWrap(src.wordWrap())
+
 
 # Graceful degradation for shiboken6, as in ``panel/node_binding_mixin``.
 try:

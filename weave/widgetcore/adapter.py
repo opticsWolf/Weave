@@ -113,6 +113,42 @@ def generic_get(widget: QWidget, default: Any = None) -> Any:
     return default
 
 
+def _same_value(data: Any, value: Any) -> bool:
+    """Item data equal to *value*, without Python's ``True == 1`` conflation."""
+    if isinstance(data, bool) or isinstance(value, bool):
+        return type(data) is type(value) and data == value
+    try:
+        return bool(data == value)
+    except Exception:
+        return False
+
+
+def _combo_index_for(widget: QComboBox, value: Any) -> int:
+    """The item a written *value* selects, or ``-1``.
+
+    Mirrors :func:`generic_get`, which reads an item's userData when it
+    has one and its text otherwise, so whatever was read (and saved) is
+    written back to the same item:
+
+    1. an item whose **userData** equals *value* — checked first, and
+       type-strictly, because ``True`` is an ``int`` in Python: the old
+       ``isinstance(value, int)`` branch sent ``True`` to index 1, which
+       in a ``("True", True), ("False", False)`` combo is "False";
+    2. a plain ``int`` (not ``bool``) in range, as an index — the legacy
+       contract for text-only combos;
+    3. an item whose **text** is ``str(value)``.
+    """
+    if value is not None:
+        for i in range(widget.count()):
+            data = widget.itemData(i)
+            if data is not None and _same_value(data, value):
+                return i
+    if isinstance(value, int) and not isinstance(value, bool) \
+            and 0 <= value < widget.count():
+        return value
+    return widget.findText(str(value))
+
+
 def generic_set(
     widget: QWidget,
     value: Any,
@@ -155,16 +191,11 @@ def generic_set(
             widget.setValue(float(value) if value is not None else 0.0)
 
         elif isinstance(widget, QComboBox):
-            if isinstance(value, int):
-                widget.setCurrentIndex(value)
-            else:
-                idx = widget.findData(value)
-                if idx < 0:
-                    idx = widget.findText(str(value))
-                if idx >= 0:
-                    widget.setCurrentIndex(idx)
-                elif widget.isEditable():
-                    widget.setEditText(str(value))
+            idx = _combo_index_for(widget, value)
+            if idx >= 0:
+                widget.setCurrentIndex(idx)
+            elif widget.isEditable():
+                widget.setEditText(str(value))
 
         elif isinstance(widget, QCheckBox):
             if isinstance(value, str):

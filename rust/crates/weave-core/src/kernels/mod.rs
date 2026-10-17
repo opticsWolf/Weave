@@ -1,0 +1,61 @@
+//! Native kernels and the catalog that finds them.
+//!
+//! A catalog entry is a kind (`"weave.math.arithmetic"`), the class name
+//! graph files save (`"PythonArithmeticNode"`, so a file written by the
+//! Python engine loads here), a [`NodeSpec`] and a constructor.  A
+//! `NodeDef` opts into a native kernel with `rust_kernel = "<kind>"`; the
+//! Python bindings then run this kernel with the definition's ports and
+//! controls, and fall back to the Python `compute` where none exists.
+
+pub mod core;
+pub mod math;
+
+use std::collections::HashMap;
+
+use crate::node::{Kernel, NodeSpec};
+
+pub type Make = fn() -> Box<dyn Kernel>;
+
+#[derive(Clone)]
+pub struct Entry {
+    pub kind: &'static str,
+    pub spec: NodeSpec,
+    pub make: Make,
+}
+
+#[derive(Clone, Default)]
+pub struct Catalog {
+    by_kind: HashMap<String, Entry>,
+    kind_of_class: HashMap<String, String>,
+}
+
+impl Catalog {
+    /// The kernels that ship with the core.
+    pub fn builtin() -> Self {
+        let mut c = Catalog::default();
+        for entry in core::entries().into_iter().chain(math::entries()) {
+            c.add(entry);
+        }
+        c
+    }
+
+    pub fn add(&mut self, entry: Entry) {
+        self.kind_of_class.insert(entry.spec.class_name.clone(), entry.kind.to_string());
+        self.by_kind.insert(entry.kind.to_string(), entry);
+    }
+
+    pub fn get(&self, kind: &str) -> Option<&Entry> {
+        self.by_kind.get(kind)
+    }
+
+    /// The entry a saved class name refers to.
+    pub fn for_class(&self, class_name: &str) -> Option<&Entry> {
+        self.kind_of_class.get(class_name).and_then(|k| self.by_kind.get(k))
+    }
+
+    pub fn kinds(&self) -> Vec<&str> {
+        let mut kinds: Vec<&str> = self.by_kind.keys().map(String::as_str).collect();
+        kinds.sort_unstable();
+        kinds
+    }
+}

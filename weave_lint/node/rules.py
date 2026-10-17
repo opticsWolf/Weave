@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
+from contextvars import ContextVar
 from typing import Callable, Iterable, Optional
 
 from . import state_signature
@@ -62,6 +63,20 @@ class RuleMeta:
 
 RULES: dict[str, RuleMeta] = {}
 
+#: Rules about code a declarative node (weave.spec.NodeDef) does not
+#: contain because the canvas host writes it once for every such node:
+#: the base-class choice, the __init__ construction recipe, signal
+#: wiring, the on_evaluate_finished / cleanup / restore discipline, and
+#: imperative visibility.  ``nodes()`` hides spec classes from these.
+SPEC_EXEMPT = frozenset({
+    "WV102",                                   # base is NodeDef by design
+    "WV111", "WV112", "WV113", "WV114", "WV115", "WV116", "WV117", "WV120",
+    "WV501", "WV502", "WV503", "WV504", "WV505", "WV506", "WV507", "WV508",
+    "WV512", "WV513", "WV514",
+})
+
+_CURRENT_RULE: ContextVar[Optional[str]] = ContextVar("weave_lint_rule", default=None)
+
 
 class Reporter:
     """Passed to a rule; emit() stamps the rule's code + resolved severity."""
@@ -87,16 +102,26 @@ def rule(code: str, name: str, section: str,
          strict: Severity, relaxed: Severity, loose: Severity,
          heuristic: bool = False):
     def deco(fn: Callable) -> Callable:
+        def run(fm, r, _fn=fn, _code=code):
+            token = _CURRENT_RULE.set(_code)
+            try:
+                return _fn(fm, r)
+            finally:
+                _CURRENT_RULE.reset(token)
+        run.__name__ = fn.__name__
+        run.__doc__ = fn.__doc__
         RULES[code] = RuleMeta(code, name, section,
                                {Mode.STRICT: strict, Mode.RELAXED: relaxed,
                                 Mode.LOOSE: loose},
-                               fn, heuristic)
+                               run, heuristic)
         return fn
     return deco
 
 
 def nodes(fm: FileModel) -> Iterable[ClassInfo]:
-    return (c for c in fm.classes if c.kind == "node")
+    skip_spec = _CURRENT_RULE.get() in SPEC_EXEMPT
+    return (c for c in fm.classes
+            if c.kind == "node" and not (skip_spec and c.is_spec))
 
 
 def widgets(fm: FileModel) -> Iterable[ClassInfo]:
@@ -622,9 +647,13 @@ def wv303(fm, r):
         comp = c.method("compute")
         if not comp:
             continue
-        if "is_compute_cancelled" not in comp.call_tails:
+        if c.is_spec and not c.is_threaded:
+            continue    # nothing can cancel a main-thread declarative run
+        poll = "is_cancelled" if c.is_spec else "is_compute_cancelled"
+        if poll not in comp.call_tails:
+            where = "ctx.is_cancelled()" if c.is_spec else "is_compute_cancelled()"
             r.emit(comp.lineno, 0,
-                   f"'{c.name}.compute()' never checks is_compute_cancelled() "
+                   f"'{c.name}.compute()' never checks {where} "
                    f"— add cooperative cancellation at chunk boundaries")
 
 
@@ -1144,7 +1173,8 @@ def wv520(fm, r):
         has_migrate = c.method("migrate_state") is not None
 
         # 2. a class that owns its state shape must own its number
-        custom_state = c.method("get_state") or c.method("restore_state")
+        custom_state = c.method("get_state") or c.method(
+            "set_state" if c.is_spec else "restore_state")
         if custom_state is not None and "node_state_api" not in c.classvars:
             r.emit(custom_state.lineno, 0,
                    f"'{c.name}' overrides {custom_state.name}() but does not "

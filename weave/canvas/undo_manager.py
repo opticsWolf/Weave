@@ -110,6 +110,9 @@ class UndoManager:
 
         self._connected_cores: Dict[int, Tuple[Any, Any]] = {}
         self._port_slots: Dict[int, Tuple[Any, Any, Any]] = {}
+        # id(node) -> (wc, registered slot, unregistered slot): baselines for
+        # widgets a node registers after it was wired (dynamic controls).
+        self._registration_slots: Dict[int, Tuple[Any, Any, Any]] = {}
 
         self._active_node_uuids: Set[str] = set()
         self._widget_baselines: Dict[Tuple[str, str], Any] = {}
@@ -1028,6 +1031,13 @@ class UndoManager:
                 existing = self._port_slots.get(id(node), (node, None, None))
                 self._port_slots[id(node)] = (node, existing[1], pr_slot)
 
+            if hasattr(wc, 'widget_registered') and hasattr(wc, 'widget_unregistered'):
+                reg_slot = self._make_widget_registered_slot(node_uuid, wc)
+                unreg_slot = self._make_widget_unregistered_slot(node_uuid)
+                wc.widget_registered.connect(reg_slot)
+                wc.widget_unregistered.connect(unreg_slot)
+                self._registration_slots[id(node)] = (wc, reg_slot, unreg_slot)
+
             _dbg(f"_wire_node: {node_uuid[:8]} "
                  f"bindings={list(wc.bindings().keys())}")
         except (RuntimeError, TypeError):
@@ -1107,6 +1117,46 @@ class UndoManager:
 
         return _on_port_added
 
+    def _make_widget_registered_slot(self, node_uuid: str, wc):
+        """Baseline a widget registered after the node was wired.
+
+        Without one, the widget's first edit only *stores* a baseline and
+        records no command (see ``_make_widget_slot``), so the first change
+        to a control a node adds at runtime — a dynamic count's value rows,
+        a slicer's per-dimension controls — could not be undone.  The
+        ``port_added`` slot only covers bindings named after a port.
+        """
+        def _on_widget_registered(port_name: str = ""):
+            if not port_name or wc is None:
+                return
+            try:
+                val = wc.get_port_value(port_name)
+            except Exception:
+                return
+            self._widget_baselines[(node_uuid, port_name)] = val
+            _dbg(f"widget_registered baseline: {node_uuid[:8]}:{port_name} = {val!r}")
+
+        return _on_widget_registered
+
+    def _make_widget_unregistered_slot(self, node_uuid: str):
+        def _on_widget_unregistered(port_name: str = ""):
+            if port_name:
+                self._widget_baselines.pop((node_uuid, port_name), None)
+
+        return _on_widget_unregistered
+
+    def _disconnect_registration_slots(self, key: int) -> None:
+        entry = self._registration_slots.pop(key, None)
+        if entry is None:
+            return
+        wc, reg_slot, unreg_slot = entry
+        for signal_name, slot in (("widget_registered", reg_slot),
+                                  ("widget_unregistered", unreg_slot)):
+            try:
+                getattr(wc, signal_name).disconnect(slot)
+            except (RuntimeError, TypeError, AttributeError):
+                pass
+
     def _make_port_removed_slot(self, node_uuid: str):
         def _on_port_removed(port):
             port_name = getattr(port, 'name', '')
@@ -1121,6 +1171,8 @@ class UndoManager:
         return _on_port_removed
 
     def _disconnect_all_cores(self) -> None:
+        for key in list(self._registration_slots):
+            self._disconnect_registration_slots(key)
         for wc, slot in self._connected_cores.values():
             try:
                 wc.value_changed.disconnect(slot)
@@ -1159,6 +1211,7 @@ class UndoManager:
         self._wire_node(node)
 
     def _on_node_removed(self, node) -> None:
+        self._disconnect_registration_slots(id(node))
         entry = self._connected_cores.pop(id(node), None)
         if entry is not None:
             wc, slot = entry

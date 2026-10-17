@@ -1,0 +1,426 @@
+//! Engine semantics, rule by rule against `weave/engine/dataflow.py`.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use weave_core::engine::{CastHook, Engine, Event, NodeId, Pulled};
+use weave_core::kernels::Catalog;
+use weave_core::node::{
+    Context, DisabledBehavior, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role,
+};
+use weave_core::serial;
+use weave_core::value::{Value, ValueMap};
+
+fn out(name: &str, v: impl Into<Value>) -> Result<KernelOutput, KernelError> {
+    Ok(KernelOutput::Map(ValueMap::from([(name.to_string(), v.into())])))
+}
+
+/// A source emitting `value`, counting its runs.
+fn source(eng: &mut Engine, value: f64, runs: Arc<AtomicUsize>) -> NodeId {
+    let spec = NodeSpec::new("Src").output("out", "float").param("v", Role::Internal, value);
+    eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            out("out", i["v"].clone())
+        })),
+    )
+}
+
+/// `out = in * k`, counting runs.
+fn scale(eng: &mut Engine, k: f64, runs: Arc<AtomicUsize>) -> NodeId {
+    let spec =
+        NodeSpec::new("Scale").input("in", "float").output("out", "float").param("k", Role::Internal, k);
+    eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            match (i["in"].as_f64(), i["k"].as_f64()) {
+                (Some(x), Some(k)) => out("out", x * k),
+                _ => out("out", Value::None),
+            }
+        })),
+    )
+}
+
+fn counter() -> Arc<AtomicUsize> {
+    Arc::new(AtomicUsize::new(0))
+}
+
+#[test]
+fn lazy_pull_evaluates_once_and_caches() {
+    let mut eng = Engine::new();
+    let (r1, r2) = (counter(), counter());
+    let s = source(&mut eng, 3.0, r1.clone());
+    let m = scale(&mut eng, 2.0, r2.clone());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(6.0));
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(6.0));
+    assert_eq!((r1.load(Ordering::SeqCst), r2.load(Ordering::SeqCst)), (1, 1));
+
+    // A parameter edit dirties the node and downstream only.
+    eng.set_param(m, "k", Value::Float(10.0)).unwrap();
+    assert!(!eng.is_dirty(s).unwrap() && eng.is_dirty(m).unwrap());
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(30.0));
+    assert_eq!((r1.load(Ordering::SeqCst), r2.load(Ordering::SeqCst)), (1, 2));
+}
+
+#[test]
+fn an_unconnected_input_falls_back_to_its_parameter() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let e = catalog.get("weave.math.arithmetic").unwrap();
+    let n = eng.add_node(&e.spec, (e.make)());
+    // A unconnected and without a parameter: "Waiting for input".
+    assert_eq!(eng.request(n, "result").unwrap(), Value::Float(0.0));
+    assert_eq!(eng.displays(n).unwrap()["status"], Value::str("Waiting for input"));
+    let c = catalog.get("weave.core.constant").unwrap();
+    let a = eng.add_node(&c.spec, (c.make)());
+    eng.set_param(a, "value", Value::Float(5.0)).unwrap();
+    eng.connect(a, "out", n, "A", false).unwrap();
+    // B is unconnected: its BIDIRECTIONAL parameter (1.0) stands in.
+    assert_eq!(eng.request(n, "result").unwrap(), Value::Float(6.0));
+    assert_eq!(eng.displays(n).unwrap()["status"], Value::str("Result: 6.000000"));
+}
+
+#[test]
+fn manual_nodes_run_only_when_triggered() {
+    let mut eng = Engine::new();
+    let r = counter();
+    let s = source(&mut eng, 1.0, counter());
+    let spec = NodeSpec::new("M").input("in", "float").output("out", "float").manual(true);
+    let rr = r.clone();
+    let m = eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+            rr.fetch_add(1, Ordering::SeqCst);
+            out("out", i["in"].clone())
+        })),
+    );
+    eng.connect(s, "out", m, "in", true).unwrap();
+    assert_eq!(eng.request(m, "out").unwrap(), Value::None);
+    eng.run(None);
+    assert_eq!(r.load(Ordering::SeqCst), 0);
+    eng.trigger(m).unwrap();
+    assert_eq!(eng.cached(m, "out").unwrap(), Value::Float(1.0));
+}
+
+#[test]
+fn disabled_behaviours() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 4.0, counter());
+    let m = scale(&mut eng, 1.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(4.0));
+
+    eng.set_state(s, NodeState::Disabled).unwrap();
+    // USE_NONE (default): downstream sees nothing.
+    assert_eq!(eng.request(m, "out").unwrap(), Value::None);
+    eng.set_disabled_behavior(s, DisabledBehavior::UseLastValid).unwrap();
+    eng.set_dirty(m);
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(4.0));
+    eng.set_disabled_behavior(s, DisabledBehavior::UseDefault).unwrap();
+    eng.set_port_default(s, "out", Value::Float(-1.0)).unwrap();
+    eng.set_dirty(m);
+    assert_eq!(eng.request(m, "out").unwrap(), Value::Float(-1.0));
+    eng.set_disabled_behavior(s, DisabledBehavior::PropagateDisabled).unwrap();
+    assert!(matches!(eng.request_raw(s, "out").unwrap(), Pulled::Disabled { .. }));
+    // A marker is not data: downstream gathers None.
+    eng.set_dirty(m);
+    assert_eq!(eng.request(m, "out").unwrap(), Value::None);
+}
+
+#[test]
+fn passthrough_maps_by_name_then_index_then_first_value() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 7.0, counter());
+    let spec = NodeSpec::new("P")
+        .input("in", "float")
+        .input("other", "string")
+        .output("in", "float")
+        .output("second", "float")
+        .output("third", "any");
+    let p = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("in", 0.0))));
+    eng.connect(s, "out", p, "in", true).unwrap();
+    eng.set_state(p, NodeState::Passthrough).unwrap();
+    assert_eq!(eng.request(p, "in").unwrap(), Value::Float(7.0)); // by name
+                                                                  // index 1: "other" is a string, output is float -> incompatible ->
+                                                                  // falls to the first non-None input.
+    assert_eq!(eng.request(p, "second").unwrap(), Value::Float(7.0));
+    assert_eq!(eng.request(p, "third").unwrap(), Value::Float(7.0));
+}
+
+#[test]
+fn a_failed_compute_keeps_values_records_the_error_and_recovers() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 2.0, counter());
+    let spec =
+        NodeSpec::new("F").input("in", "float").output("out", "float").param("fail", Role::Internal, false);
+    let f = eng.add_node(
+        &spec,
+        Box::new(FnKernel(|i: &ValueMap, ctx: &mut Context| {
+            ctx.display("status", "tried");
+            if i["fail"] == Value::Bool(true) {
+                return Err(KernelError::new("boom"));
+            }
+            out("out", i["in"].clone())
+        })),
+    );
+    eng.connect(s, "out", f, "in", true).unwrap();
+    assert_eq!(eng.request(f, "out").unwrap(), Value::Float(2.0));
+
+    eng.set_param(f, "fail", Value::Bool(true)).unwrap();
+    assert_eq!(eng.request(f, "out").unwrap(), Value::Float(2.0), "old value kept");
+    assert!(!eng.cache_entry(f, "out").unwrap().unwrap().valid);
+    assert_eq!(eng.state(f).unwrap(), NodeState::Error);
+    assert_eq!(eng.last_error(f).unwrap().unwrap().message, "boom");
+    assert!(eng.is_dirty(f).unwrap(), "a failed node stays dirty");
+    assert_eq!(eng.displays(f).unwrap()["status"], Value::str("tried"), "effects before the error stand");
+
+    eng.set_param(f, "fail", Value::Bool(false)).unwrap();
+    eng.request(f, "out").unwrap();
+    assert_eq!(eng.state(f).unwrap(), NodeState::Normal);
+    assert!(eng.last_error(f).unwrap().is_none());
+}
+
+#[test]
+fn a_scalar_from_a_multi_output_node_is_an_error() {
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("Two").output("a", "any").output("b", "any");
+    let n = eng.add_node(
+        &spec,
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| Ok(KernelOutput::Scalar(1.0.into())))),
+    );
+    eng.evaluate(n).unwrap();
+    assert!(eng.last_error(n).unwrap().unwrap().message.contains("Return a dict"));
+}
+
+#[test]
+fn casts_follow_the_registry() {
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("I").output("out", "int");
+    let i =
+        eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", Value::Int(3)))));
+    let echo = |dtype: &str| NodeSpec::new("E").input("in", dtype).output("out", "any");
+    let id = |i: &ValueMap, _: &mut Context| out("out", i["in"].clone());
+    let f = eng.add_node(&echo("float"), Box::new(FnKernel(id)));
+    eng.connect(i, "out", f, "in", true).unwrap();
+    // Int -> Float is a registered cast: the value becomes a float.
+    assert!(matches!(eng.request(f, "out").unwrap(), Value::Float(x) if x == 3.0));
+    // Int -> Number is an upcast: unchanged.
+    let n = eng.add_node(&echo("number"), Box::new(FnKernel(id)));
+    eng.connect(i, "out", n, "in", true).unwrap();
+    assert!(matches!(eng.request(n, "out").unwrap(), Value::Int(3)));
+    // The canvas rule refuses what get_converter refuses: Float -> Int,
+    // and a Generic ("any") source into a typed input.
+    let to_int = eng.add_node(&echo("int"), Box::new(FnKernel(id)));
+    let float_src = eng.add_node(
+        &NodeSpec::new("F").output("out", "float"),
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1.0))),
+    );
+    assert!(eng.connect(float_src, "out", to_int, "in", true).is_err());
+    assert!(eng.connect(f, "out", n, "in", true).is_err());
+    // Headless wiring does not check (as Python's connect()).
+    assert!(eng.connect(float_src, "out", to_int, "in", false).is_ok());
+}
+
+#[test]
+fn host_casts_need_a_hook() {
+    struct Upper;
+    impl CastHook for Upper {
+        fn cast(&self, v: &Value, s: &str, t: &str, site: &str) -> Result<Value, String> {
+            Ok(Value::str(format!("{}:{s}->{t}@{site}", v.as_str().unwrap_or("?"))))
+        }
+    }
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("S").output("out", "string");
+    let s = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", "x"))));
+    let d = eng.add_node(
+        &NodeSpec::new("D").input("in", "filepath").output("out", "any"),
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["in"].clone()))),
+    );
+    eng.connect(s, "out", d, "in", true).unwrap();
+    eng.evaluate(d).unwrap();
+    assert!(eng.last_error(d).unwrap().unwrap().message.contains("no host is attached"));
+    eng.set_cast_hook(Some(Arc::new(Upper)));
+    eng.set_dirty(s);
+    assert_eq!(eng.request(d, "out").unwrap(), Value::str("x:String->FilePath@main"));
+}
+
+#[test]
+fn dirty_propagation_stops_at_dirty_nodes_and_reports_events() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 1.0, counter());
+    let a = scale(&mut eng, 1.0, counter());
+    let b = scale(&mut eng, 1.0, counter());
+    eng.connect(s, "out", a, "in", true).unwrap();
+    eng.connect(a, "out", b, "in", true).unwrap();
+    eng.run(None);
+    eng.record_events(true);
+    eng.set_param(s, "v", Value::Float(2.0)).unwrap();
+    assert_eq!(eng.take_events(), vec![Event::Dirty(s), Event::Dirty(a), Event::Dirty(b)]);
+    eng.set_dirty(s); // already dirty: nothing
+    assert!(eng.take_events().is_empty());
+}
+
+#[test]
+fn a_cycle_is_served_from_the_cache() {
+    let mut eng = Engine::new();
+    let a = scale(&mut eng, 1.0, counter());
+    let b = scale(&mut eng, 1.0, counter());
+    eng.connect(a, "out", b, "in", true).unwrap();
+    eng.connect(b, "out", a, "in", true).unwrap();
+    assert_eq!(eng.request(b, "out").unwrap(), Value::None); // terminates
+    eng.run(None);
+    eng.run_parallel(None, Some(2)); // falls back to sequential
+}
+
+#[test]
+fn a_very_long_chain_needs_no_stack() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 1.0, counter());
+    let mut last = s;
+    for _ in 0..200_000 {
+        let n = scale(&mut eng, 1.0, counter());
+        eng.connect(last, "out", n, "in", true).unwrap();
+        last = n;
+    }
+    assert_eq!(eng.request(last, "out").unwrap(), Value::Float(1.0));
+    eng.set_param(s, "v", Value::Float(2.0)).unwrap();
+    assert!(eng.is_dirty(last).unwrap());
+    eng.run(None);
+    assert_eq!(eng.cached(last, "out").unwrap(), Value::Float(2.0));
+}
+
+/// A wide graph: `sources -> busy x width -> sum`.
+fn wide(eng: &mut Engine, width: usize, iterations: i64) -> (Vec<NodeId>, NodeId) {
+    let catalog = Catalog::builtin();
+    let busy = catalog.get("weave.demo.busy").unwrap();
+    let mut workers = Vec::new();
+    for k in 0..width {
+        let n = eng.add_node(&busy.spec, (busy.make)());
+        eng.set_param(n, "x", Value::Float(k as f64)).unwrap();
+        eng.set_param(n, "iterations", Value::Int(iterations)).unwrap();
+        workers.push(n);
+    }
+    let mut spec = NodeSpec::new("Sum").output("total", "float");
+    for k in 0..width {
+        spec = spec.input(&format!("in{k}"), "float");
+    }
+    let sum = eng.add_node(
+        &spec,
+        Box::new(FnKernel(|i: &ValueMap, _: &mut Context| {
+            out("total", i.values().filter_map(Value::as_f64).sum::<f64>())
+        })),
+    );
+    for (k, &w) in workers.iter().enumerate() {
+        eng.connect(w, "result", sum, &format!("in{k}"), true).unwrap();
+    }
+    (workers, sum)
+}
+
+#[test]
+fn run_parallel_equals_run() {
+    let (mut a, mut b) = (Engine::new(), Engine::new());
+    let (_, sa) = wide(&mut a, 16, 20_000);
+    let (_, sb) = wide(&mut b, 16, 20_000);
+    a.run(None);
+    b.run_parallel(None, Some(4));
+    assert_eq!(a.cached(sa, "total").unwrap(), b.cached(sb, "total").unwrap());
+    assert!(!b.is_dirty(sb).unwrap());
+}
+
+#[test]
+fn a_job_computes_on_another_thread() {
+    let mut eng = Engine::new();
+    let (workers, sum) = wide(&mut eng, 2, 1000);
+    let mut job = eng.prepare(workers[0]).unwrap().unwrap();
+    let job = std::thread::spawn(move || {
+        job.run();
+        job
+    })
+    .join()
+    .unwrap();
+    eng.finish(job);
+    assert!(!eng.is_dirty(workers[0]).unwrap());
+    assert!(eng.is_dirty(sum).unwrap());
+}
+
+#[test]
+fn cancellation_reaches_a_running_kernel() {
+    let mut eng = Engine::new();
+    let (workers, _) = wide(&mut eng, 1, i64::MAX / 2);
+    let flag = eng.cancel_flag(workers[0]).unwrap();
+    let mut job = eng.prepare(workers[0]).unwrap().unwrap();
+    let handle = std::thread::spawn(move || {
+        job.run();
+        job
+    });
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    flag.store(true, Ordering::Relaxed);
+    eng.finish(handle.join().unwrap());
+    assert_eq!(eng.last_error(workers[0]).unwrap().unwrap().message, "cancelled");
+}
+
+#[test]
+fn files_round_trip() {
+    let catalog = Catalog::builtin();
+    let mut eng = Engine::new();
+    let c = catalog.get("weave.core.constant").unwrap();
+    let ar = catalog.get("weave.math.arithmetic").unwrap();
+    let a = eng.add_node(&c.spec, (c.make)());
+    let m = eng.add_node(&ar.spec, (ar.make)());
+    eng.set_param(a, "value", Value::Float(1.5)).unwrap();
+    eng.set_param(m, "op", "Power (A ** B)".into()).unwrap();
+    eng.set_param(m, "B", Value::Float(2.0)).unwrap();
+    eng.connect(a, "out", m, "A", false).unwrap();
+    let saved = serial::save(&eng, None).unwrap();
+    assert_eq!(saved["nodes"][1]["state"]["widget_data"]["op"], "Power (A ** B)");
+    assert!(saved["nodes"][1]["state"]["widget_data"].get("status").is_none(), "displays are not saved");
+
+    let mut again = Engine::new();
+    let (ids, warnings) = serial::load(&mut again, &saved, &catalog).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(again.request(ids[1], "result").unwrap(), Value::Float(2.25));
+    assert_eq!(serial::save(&again, None).unwrap(), saved);
+}
+
+#[test]
+fn a_kernel_with_state_saves_it() {
+    struct Counter(i64);
+    impl Kernel for Counter {
+        fn compute(&mut self, _: &ValueMap, _: &mut Context) -> Result<KernelOutput, KernelError> {
+            self.0 += 1;
+            Ok(KernelOutput::Scalar(Value::Int(self.0)))
+        }
+        fn get_state(&self) -> Value {
+            Value::Int(self.0)
+        }
+        fn set_state(&mut self, s: &Value) {
+            if let Value::Int(i) = s {
+                self.0 = *i;
+            }
+        }
+    }
+    let mut eng = Engine::new();
+    let n = eng.add_node(&NodeSpec::new("Counter").output("n", "int"), Box::new(Counter(0)));
+    eng.trigger(n).unwrap();
+    eng.trigger(n).unwrap();
+    let saved = serial::save(&eng, None).unwrap();
+    assert_eq!(saved["nodes"][0]["state"]["logic_state"], 2);
+}
+
+/// Written by `weave.engine.serializer.save_graph_file` from a Python
+/// headless graph (a plain source, PythonArithmeticNode, PythonUnaryMathNode).
+#[test]
+fn a_graph_saved_by_python_runs_here() {
+    let data: serde_json::Value = serde_json::from_str(include_str!("data/python_saved_graph.json")).unwrap();
+    let mut eng = Engine::new();
+    let (ids, warnings) = serial::load(&mut eng, &data, &Catalog::builtin()).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    eng.run(None);
+    assert_eq!(eng.cached(ids[2], "result").unwrap(), Value::Float(4.0));
+    assert_eq!(eng.displays(ids[2]).unwrap()["status"], Value::str("Result: 4.000000"));
+    // And it saves back to what Python wrote.
+    assert_eq!(serial::save(&eng, None).unwrap(), data);
+}

@@ -388,8 +388,9 @@ class DataFlowCore:
         """
         input_params: Dict[str, Any] = {}
 
-        # Deferred: this module is otherwise Qt-free and the registry
-        # imports PySide6.QtGui. sys.modules caches it after the first
+        # Deferred to keep engine import cheap and cycle-free; the port
+        # registry imports without Qt (its Qt-backed types register only
+        # when PySide6 is present). sys.modules caches it after the first
         # gather, so the cost is one dict lookup per evaluation.
         from weave.node.port_registry import convert_for_port
 

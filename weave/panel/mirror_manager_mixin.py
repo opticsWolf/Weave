@@ -13,7 +13,7 @@ import logging
 from typing import Any, Dict, Optional, TYPE_CHECKING, Tuple
 
 from PySide6.QtCore import QObject, Qt, Slot, QTimer
-from PySide6.QtWidgets import QWidget, QFormLayout, QLabel, QFrame, QGridLayout, QVBoxLayout
+from PySide6.QtWidgets import QWidget, QFormLayout, QLabel, QFrame, QVBoxLayout
 
 if TYPE_CHECKING:
     from weave.widgetcore.port_models import WidgetBinding
@@ -38,13 +38,11 @@ from weave.panel.mirror_contracts import (
     resolve_mirror_contract,
     wire_action_proxy,
     wire_display_properties,
+    wire_view_setup,
 )
 
 log = logging.getLogger("NodePanel")
 
-# Sentinel used to distinguish "caller did not pass label_text" from
-# "caller explicitly passed None".
-_UNSET = object()
 
 
 class MirrorManagerMixin:
@@ -59,6 +57,10 @@ class MirrorManagerMixin:
         self._mirror_labels: Dict[str, QLabel] = {}
         self._mirror_connections: Dict[str, list[Tuple[QObject, Any]]] = {}
         self._custom_contracts: Dict[type, MirrorContract] = {}
+        # Reconcile state (see weave/panel/mirror_reconcile.py).
+        self._mirror_extras: Dict[int, Tuple[Any, Any]] = {}
+        self._mirror_dropped: Dict[int, Any] = {}
+        self._reconcile_pending = False
 
     def _park_placeholder(self) -> None:
         """Take the placeholder out of the body, keeping it owned by the panel.
@@ -89,146 +91,64 @@ class MirrorManagerMixin:
     #  Mirror builders
     # --------------------------------------------------------------------- #
     def _build_mirrors(self) -> None:
-        """
-        Create mirror widgets by walking the source layout.
-        Supports QFormLayout, QGridLayout, and generic fallback.
-        """
-        self._debounce_updates()
+        """Build the panel's mirrors for the bound node, in the node's order.
 
-        wc = getattr(self._node, "_widget_core", None)
-        if wc is None:
+        Walks the source ``WidgetCore`` layout — form, grid or box, nested
+        layouts, splitters, group boxes and plain containers — through
+        :class:`~weave.panel.mirror_reconcile.MirrorReconciler`.  The same
+        pass, scheduled after a node changes shape, moves the existing
+        mirrors instead of rebuilding them.
+        """
+        self._reconcile_pending = False
+        self._run_mirror_reconcile()
+
+    def _schedule_mirror_reconcile(self, *_args: Any) -> None:
+        """Re-sync the mirrors with the node at the end of this event-loop turn.
+
+        Coalesces bursts — a reshape registers and unregisters many widgets
+        — into one pass, run before anything is painted.
+        """
+        if self._reconcile_pending or self._node is None:
             return
+        self._reconcile_pending = True
+        # self as context: Qt drops the call if the panel dies first.
+        QTimer.singleShot(0, self, self._flush_mirror_reconcile)
 
-        # Safely extract placeholder before nuking layout
-        if hasattr(self, '_placeholder') and self._placeholder.parent() is self._body:
-            self._park_placeholder()
-
-        # Nuke existing layout using dummy reparenting
-        old_layout = self._body.layout()
-        if old_layout is not None:
-            dummy = QWidget()
-            dummy.setLayout(old_layout)
-            dummy.deleteLater() # Flushes all C++ items safely
-
-        src_layout = wc.layout()
-
-        # Instantiate appropriate layout for this node
-        if isinstance(src_layout, QGridLayout):
-            layout = QGridLayout(self._body)
-            layout.setContentsMargins(8, 8, 8, 8)
-            layout.setSpacing(6)
-            self._build_grid_mirrors(src_layout)
-        elif isinstance(src_layout, QFormLayout):
-            layout = QFormLayout(self._body)
-            layout.setContentsMargins(8, 8, 8, 8)
-            layout.setSpacing(6)
-            self._build_form_mirrors(src_layout)
-        else:
-            # Fallback: flat list of bindings in a FormLayout
-            layout = QFormLayout(self._body)
-            layout.setContentsMargins(8, 8, 8, 8)
-            layout.setSpacing(6)
-            for port_name, binding in wc.bindings().items():
-                self._add_mirror_for_binding(port_name, binding)
-
-    def _build_grid_mirrors(self, src_layout: QGridLayout) -> None:
-        """
-        Walk a QGridLayout item-by-item and reconstruct it in the panel.
-        Preserves row/column positions and spans.
-        """
-        dst_layout = self._body.layout()
-        assert isinstance(dst_layout, QGridLayout)
-
-        wc = getattr(self._node, "_widget_core", None)
-        if wc is None:
+    def _flush_mirror_reconcile(self) -> None:
+        if not self._reconcile_pending:
             return
+        self._reconcile_pending = False
+        if self._node is not None:
+            self._run_mirror_reconcile()
 
-        bindings = wc.bindings()
-        widget_to_port = {id(b.widget): pn for pn, b in bindings.items()}
+    def _run_mirror_reconcile(self) -> None:
+        """One reconcile pass, with the panel's painting suspended."""
+        from weave.panel.mirror_reconcile import MirrorReconciler
+        if getattr(self, "_group_view", None) is not None:
+            return          # a group's body is its members' panels
+        suspend = hasattr(self, "setUpdatesEnabled") and self.updatesEnabled()
+        if suspend:
+            self.setUpdatesEnabled(False)
+        try:
+            MirrorReconciler(self).run()
+        finally:
+            if suspend:
+                self.setUpdatesEnabled(True)
 
-        # Iterate over item count instead of rows/cols to avoid duplicate span processing
-        for i in range(src_layout.count()):
-            item = src_layout.itemAt(i)
-            if item is None or item.widget() is None:
+    def _drop_bound_mirror(self, port_name: str) -> None:
+        """Disconnect and delete one bound mirror and its caption."""
+        mirror = self._mirrors.pop(port_name, None)
+        if mirror is not None:
+            self._disconnect_mirror_signal(port_name, mirror)
+        for widget in (mirror, self._mirror_labels.pop(port_name, None)):
+            if widget is None:
                 continue
-
-            sw = item.widget()
-            row, col, row_span, col_span = src_layout.getItemPosition(i)
-
-            port_name = widget_to_port.get(id(sw))
-            if port_name is not None:
-                binding = bindings.get(port_name)
-                if binding is not None:
-                    self._add_mirror_for_binding(
-                        port_name, binding,
-                        grid_row=row, grid_col=col,
-                        row_span=row_span, col_span=col_span
-                    )
-                continue
-
-            # --- Decorative / unregistered widget cloning ---
-            clone = self._clone_decorative_widget(sw)
-            if clone is not None:
-                dst_layout.addWidget(clone, row, col, row_span, col_span)
-
-    def _build_form_mirrors(self, src_layout: QFormLayout) -> None:
-        """
-        Original QFormLayout walk. Preserves label/field pairs and
-        spanning decorative elements.
-        """
-        dst_layout = self._body.layout()
-        assert isinstance(dst_layout, QFormLayout)
-
-        wc = getattr(self._node, "_widget_core", None)
-        if wc is None:
-            return
-
-        bindings = wc.bindings()
-        widget_to_port = {id(b.widget): pn for pn, b in bindings.items()}
-
-        for row in range(src_layout.rowCount()):
-            span_item = src_layout.itemAt(row, QFormLayout.ItemRole.SpanningRole)
-            lbl_item = src_layout.itemAt(row, QFormLayout.ItemRole.LabelRole)
-            fld_item = src_layout.itemAt(row, QFormLayout.ItemRole.FieldRole)
-
-            # --- Spanning row handling ---
-            if span_item is not None:
-                sw = span_item.widget()
-                if sw is None:
-                    continue
-
-                port_name = widget_to_port.get(id(sw))
-                if port_name is not None:
-                    binding = bindings.get(port_name)
-                    if binding is not None:
-                        self._add_mirror_for_binding(port_name, binding)
-                    continue
-
-                clone = self._clone_decorative_widget(sw)
-                if clone is not None:
-                    dst_layout.addRow(clone)
-                continue
-
-            # --- Label + Field row handling ---
-            fld_w = fld_item.widget() if fld_item is not None else None
-            if fld_w is None:
-                continue
-
-            port_name = widget_to_port.get(id(fld_w))
-            if port_name is None:
-                continue
-
-            binding = bindings.get(port_name)
-            if binding is None:
-                continue
-
-            label_text = None
-            if lbl_item is not None:
-                lbl_w = lbl_item.widget()
-                if isinstance(lbl_w, QLabel):
-                    label_text = lbl_w.text()
-
-            self._add_mirror_for_binding(port_name, binding, label_text=label_text)
+            try:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+            except RuntimeError:
+                pass
 
     def _clone_decorative_widget(self, sw: QWidget) -> Optional[QWidget]:
         """
@@ -256,8 +176,8 @@ class MirrorManagerMixin:
             return sep
 
         # Dropped.  A leaf is decoration nobody misses; a container takes
-        # its whole subtree with it -- a QSplitter, say, and any bound
-        # widgets inside it -- so that is worth a warning.
+        # its subtree with it -- a tab widget or a scroll area, say -- so
+        # that is worth a warning.  (The reconciler asks once per widget.)
         children = sw.findChildren(QWidget)
         if children:
             wc = getattr(self._node, "_widget_core", None)
@@ -268,7 +188,7 @@ class MirrorManagerMixin:
                 f"No mirror for {type(sw).__name__} on "
                 f"'{self._node_log_title()}'; its {len(children)} child "
                 f"widget(s) are left out of the panel"
-                + (f", including bound port(s) {', '.join(bound)}."
+                + (f"; bound port(s) {', '.join(bound)} are shown at its end."
                    if bound else ".")
             )
         return None
@@ -280,64 +200,6 @@ class MirrorManagerMixin:
             return "?"
         title = getattr(self, "_node_title", None)
         return title(node) if title is not None else type(node).__name__
-
-    # --------------------------------------------------------------------- #
-    #  Binding addition (layout-agnostic)
-    # --------------------------------------------------------------------- #
-    def _add_mirror_for_binding(
-        self,
-        port_name: str,
-        binding: "WidgetBinding",
-        label_text: Any = _UNSET,
-        grid_row: Optional[int] = None,
-        grid_col: Optional[int] = None,
-        row_span: int = 1,
-        col_span: int = 1,
-    ) -> None:
-        """
-        Create a single mirror widget, add it to the form or grid, and wire signals.
-        """
-        mirror = self._create_mirror(binding)
-        if mirror is None:
-            return
-
-        self._mirrors[port_name] = mirror
-        mirror.setEnabled(binding.widget.isEnabled())
-
-        # Sync initial value
-        wc = getattr(self._node, "_widget_core", None)
-        if wc is not None:
-            value = wc.get_port_value(port_name)
-            if value is not None:
-                self._set_mirror_value(mirror, value)
-
-        layout = self._body.layout()
-
-        if isinstance(layout, QGridLayout):
-            # Grid mode: add directly at the specified cell
-            layout.addWidget(mirror, grid_row or 0, grid_col or 0, row_span, col_span)
-        else:
-            # Form mode: resolve label text and add as row
-            if label_text is _UNSET:
-                label_text = self._discover_label_text(binding.widget)
-
-            if label_text is not None:
-                label = QLabel(label_text)
-                self._mirror_labels[port_name] = label
-                layout.addRow(label, mirror)
-            else:
-                layout.addRow(mirror)
-
-        # Sync initial visibility
-        visible = binding.widget.isVisible()
-        if not visible:
-            mirror.hide()
-            label_w = self._mirror_labels.get(port_name)
-            if label_w is not None:
-                label_w.hide()
-
-        # Connect signals
-        self._connect_mirror_signal(port_name, mirror, binding)
 
     def _tear_down_mirrors(self) -> None:
         """Remove all mirror widgets, layout, and disconnect signals safely."""
@@ -359,9 +221,18 @@ class MirrorManagerMixin:
             dummy.setLayout(old_layout)
             dummy.deleteLater()
 
+        for _src, clone in self._mirror_extras.values():
+            try:
+                clone.setParent(None)
+                clone.deleteLater()
+            except RuntimeError:
+                pass
         self._mirrors.clear()
         self._mirror_labels.clear()
         self._mirror_connections.clear()
+        self._mirror_extras.clear()
+        self._mirror_dropped.clear()
+        self._reconcile_pending = False
 
         # Re-establish placeholder baseline
         layout = QVBoxLayout(self._body)
@@ -449,6 +320,9 @@ class MirrorManagerMixin:
         # 4. Model / View Sync features
         if getattr(contract, "shared_model", False) and wire_shared_model is not None:
             wire_shared_model(contract, original, mirror)
+            # Edit triggers, delegates and header layout: after the model,
+            # whose arrival resets the mirror's header sections.
+            wire_view_setup(original, mirror)
 
         if getattr(contract, "sync_selection", False) and wire_selection_sync is not None:
             # Already (signal, slot) pairs — stored as-is.  They were once
@@ -492,76 +366,29 @@ class MirrorManagerMixin:
     # --------------------------------------------------------------------- #
     @Slot(str)
     def _on_widget_registered(self, port_name: str) -> None:
-        """WidgetCore registered a new widget — add a mirror for it atomically."""
-        self._debounce_updates()
-        if port_name in self._mirrors:
-            return
+        """WidgetCore registered a widget — place its mirror where the node has it.
 
-        wc = getattr(self._node, "_widget_core", None)
-        if wc is None:
-            return
-
-        binding = wc.get_binding(port_name)
-        if binding is None:
-            return
-
-        if hasattr(self, '_placeholder') and self._placeholder.parent() is self._body:
-            self._park_placeholder()
-
-        # Discover grid position if the source uses QGridLayout
-        src_layout = wc.layout()
-        grid_pos = None
-        if isinstance(src_layout, QGridLayout):
-            w = binding.widget
-            idx = src_layout.indexOf(w)
-            if idx >= 0:
-                grid_pos = src_layout.getItemPosition(idx)
-
-        if grid_pos is not None:
-            row, col, rspan, cspan = grid_pos
-            self._add_mirror_for_binding(
-                port_name, binding,
-                grid_row=row, grid_col=col,
-                row_span=rspan, col_span=cspan
-            )
-        else:
-            self._add_mirror_for_binding(port_name, binding)
+        Placement is left to a coalesced reconcile pass: when the signal
+        fires the widget may not be in its final layout row yet, and a
+        reshape registers several widgets (and adds captions, headings and
+        separators that emit nothing) in one go.
+        """
+        self._schedule_mirror_reconcile()
 
     @Slot(str)
     def _on_widget_unregistered(self, port_name: str) -> None:
-        """WidgetCore unregistered a widget — remove its mirror atomically."""
-        self._debounce_updates()
-        mirror = self._mirrors.pop(port_name, None)
-        if mirror is None:
-            return
+        """WidgetCore unregistered a widget — drop its mirror now, re-sync later.
 
-        self._disconnect_mirror_signal(port_name, mirror)
-        label = self._mirror_labels.pop(port_name, None)
+        Dropping at once stops the mirror writing to a port that no longer
+        exists; decorations that went with it go in the scheduled pass.
+        """
+        self._drop_bound_mirror(port_name)
+        self._schedule_mirror_reconcile()
 
-        layout = self._body.layout()
-        if isinstance(layout, QGridLayout):
-            if label is not None:
-                layout.removeWidget(label)
-            layout.removeWidget(mirror)
-        elif isinstance(layout, QFormLayout):
-            for row in range(layout.rowCount()):
-                field_item = layout.itemAt(row, QFormLayout.ItemRole.FieldRole)
-                if field_item is not None and field_item.widget() is mirror:
-                    layout.removeRow(row)
-                    break
-
-        try:
-            mirror.setParent(None)
-            mirror.deleteLater()
-        except RuntimeError:
-            pass
-
-        if label is not None:
-            try:
-                label.setParent(None)
-                label.deleteLater()
-            except RuntimeError:
-                pass
+    @Slot()
+    def _on_structure_changed(self) -> None:
+        """The node rearranged its rows — re-sync order and decorations."""
+        self._schedule_mirror_reconcile()
 
     @Slot(str, bool)
     def _on_widget_visibility_changed(self, port_name: str, visible: bool) -> None:

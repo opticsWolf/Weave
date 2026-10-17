@@ -1,0 +1,18 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "weave-rs"
+description = "Rust core of the Weave dataflow engine (pyo3 bindings)"
+requires-python = ">=3.10"
+license = { text = "LGPL-3.0-only" }
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+dynamic = ["version"]
+
+[tool.maturin]
+module-name = "weave_rs"
+features = ["pyo3/extension-module"]

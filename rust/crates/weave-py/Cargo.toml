@@ -1,0 +1,18 @@
+[package]
+name = "weave-py"
+description = "Python bindings for weave-core (module weave_rs)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "weave_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+indexmap.workspace = true
+serde_json.workspace = true
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }

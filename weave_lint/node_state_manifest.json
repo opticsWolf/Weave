@@ -5,7 +5,7 @@
       "suite": "weave.library.advanced_paths",
       "file": "weave/library/advanced_paths.py",
       "state_api": 1,
-      "signature": "sha256:a46dc1f449c28c5ee5421ffec07eda80b1131c47bd3098e42b476d283bf36b4c"
+      "signature": "sha256:8ecc93603f2236214da9f038e52eec204a9beeed6ce5c9cc5a165fd1002184bb"
     },
     "AdvancedTextLoaderNode": {
       "suite": "weave.library.advanced_text_files",
@@ -191,25 +191,25 @@
       "suite": "weave.library.multi_output",
       "file": "weave/library/multi_output.py",
       "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "signature": "sha256:9955bf12568dae5032522ac43d47d7301cc8f6cd594ed59b6345fd19b7618469"
     },
     "MultiFloatOutputNode": {
       "suite": "weave.library.multi_output",
       "file": "weave/library/multi_output.py",
       "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "signature": "sha256:9955bf12568dae5032522ac43d47d7301cc8f6cd594ed59b6345fd19b7618469"
     },
     "MultiIntOutputNode": {
       "suite": "weave.library.multi_output",
       "file": "weave/library/multi_output.py",
       "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "signature": "sha256:9955bf12568dae5032522ac43d47d7301cc8f6cd594ed59b6345fd19b7618469"
     },
     "MultiTextOutputNode": {
       "suite": "weave.library.multi_output",
       "file": "weave/library/multi_output.py",
       "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "signature": "sha256:9955bf12568dae5032522ac43d47d7301cc8f6cd594ed59b6345fd19b7618469"
     },
     "MultiprocessingManualNode": {
       "suite": "weave.node.multiprocess",
@@ -257,7 +257,7 @@
       "suite": "weave.plugins.numpy.nodes.slicer",
       "file": "weave/plugins/numpy/nodes/slicer.py",
       "state_api": 1,
-      "signature": "sha256:dc18c1e47d3a766aa5fabff560df63f6a43d685c15e9d879295fa543c5d28898"
+      "signature": "sha256:6a49984469d971405ee27b2ca3faf0e10435ed0a345022fd207eb8ac6fd96373"
     },
     "NumpyBasicStatisticsNode": {
       "suite": "weave.plugins.numpy.nodes.statistics",
@@ -335,13 +335,13 @@
       "suite": "weave.plugins.numpy.nodes.range",
       "file": "weave/plugins/numpy/nodes/range.py",
       "state_api": 1,
-      "signature": "sha256:e82f642db9eeb8df7694eccd61cd2d21028abbb5dcf521e81432894dfae2da12"
+      "signature": "sha256:b21173ee9673601cb7153433010003289be485dbf426f00a76444ee26eea65c5"
     },
     "NumpyRange2DNode": {
       "suite": "weave.plugins.numpy.nodes.range",
       "file": "weave/plugins/numpy/nodes/range.py",
       "state_api": 1,
-      "signature": "sha256:125537dfbedbae208c753ff00db7504ecd50744b52e0e9688e81c4844614e9f5"
+      "signature": "sha256:125d94dfc976d92c80c0215406844af8b404335acc7416c3abbe2fd82a3fdabf"
     },
     "NumpyRangeNDNode": {
       "suite": "weave.plugins.numpy.nodes.range_nd",
@@ -605,7 +605,7 @@
       "suite": "weave.library.type_adapter",
       "file": "weave/library/type_adapter.py",
       "state_api": 1,
-      "signature": "sha256:a76d869b94dad9ab2ad4be43476a72c86f82e4c06c21d576d9665e08d2795e51"
+      "signature": "sha256:c081640a00d313950e6cdeea2ca5229eaa9f0b25a9ff59ad1b1662502933d776"
     }
   },
   "widgets": {

@@ -855,6 +855,14 @@ self.remove_ports([name], is_output=False)
 
 Cache invalidation is automatic. Do **not** manually call `set_dirty("port_removed")`.
 
+Open panels and undo follow on their own:
+
+- **Panels** re-sync after `widget_registered` / `widget_unregistered`, once per event-loop turn, and place each mirror where the node's layout has it — captions, headings, separators, splitters, group boxes and nested layouts included. Insert a new row at its final position *before* registering it.
+- If you add, remove or move rows **without** (un)registering a widget (a separator, a heading, a reorder), call `self._widget_core.notify_structure_changed()` afterwards.
+- **Undo** records a widget's value when it is registered, so its first edit is undoable. Restore a remembered value *before* `register_widget`, not after, or the recorded value is the default.
+
+See `docs/CHANGE_NOTES_LATE_WIDGETS_AND_TABLES.md`.
+
 ---
 
 ## §16 — Port Registry & Custom Data Types

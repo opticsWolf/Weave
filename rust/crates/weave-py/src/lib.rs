@@ -1,0 +1,650 @@
+//! `weave_rs` -- the Rust engine core as a Python module.
+//!
+//! ```python
+//! import weave_rs
+//! eng = weave_rs.Engine()
+//! a = eng.add_node("weave.core.constant")
+//! m = eng.add_node("weave.math.arithmetic")
+//! eng.set_param(a, "value", 21.0)
+//! eng.set_param(m, "op", "Multiply (A * B)")
+//! eng.set_param(m, "B", 2.0)
+//! eng.connect(a, "out", m, "A")
+//! assert eng.request(m, "result") == 42.0
+//! ```
+//!
+//! Nodes are integer handles.  A node's kernel is native (a catalog
+//! kind) or any Python object with `compute(inputs, ctx)`
+//! ([`Engine::add_python_node`]); both run under the same engine rules.
+//!
+//! The GIL: a Python kernel holds it while it computes; a native kernel
+//! never needs it.  `run_parallel` and `Job.run` release it, so native
+//! kernels compute in parallel and Python kernels interleave with other
+//! Python threads.
+//!
+//! An engine is used by one thread at a time; a call while another
+//! thread is inside it (or from a kernel calling back into its own
+//! engine) raises `RuntimeError("engine busy")` instead of deadlocking.
+
+mod convert;
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyList};
+use weave_core::engine::{CastHook, Engine as CoreEngine, EngineError, Event, Job as CoreJob, NodeId};
+use weave_core::kernels::Catalog;
+use weave_core::node::{
+    Context, DisabledBehavior, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec, PortSpec,
+    Role,
+};
+use weave_core::serial;
+use weave_core::types::Cast;
+use weave_core::value::{Value, ValueMap};
+
+use convert::{map_to_py, to_py, to_value};
+
+fn catalog() -> &'static Catalog {
+    static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
+    CATALOG.get_or_init(Catalog::builtin)
+}
+
+fn err(e: EngineError) -> PyErr {
+    match e {
+        EngineError::NoNode(_) | EngineError::NoPort { .. } | EngineError::NoParam(..) => {
+            PyKeyError::new_err(e.to_string())
+        }
+        EngineError::TypeMismatch { .. } => PyValueError::new_err(e.to_string()),
+    }
+}
+
+// ── the compute context a Python kernel gets ─────────────────────────
+
+#[derive(Default)]
+struct CtxBuf {
+    displays: Vec<(String, Value)>,
+    streams: Vec<(String, Value)>,
+    progress: Option<i32>,
+}
+
+/// `ComputeContext` for a Python kernel: display / stream / progress /
+/// is_cancelled, safe from any thread.
+#[pyclass(name = "ComputeContext", module = "weave_rs")]
+struct PyCtx {
+    buf: Mutex<CtxBuf>,
+    cancel: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[pymethods]
+impl PyCtx {
+    fn display(&self, name: String, value: Bound<'_, PyAny>) {
+        self.buf.lock().unwrap().displays.push((name, to_value(&value)));
+    }
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    #[pyo3(signature = (port, value, throttle_ms=None))]
+    fn stream(&self, port: String, value: Bound<'_, PyAny>, throttle_ms: Option<i64>) {
+        let _ = throttle_ms;
+        self.buf.lock().unwrap().streams.push((port, to_value(&value)));
+    }
+    fn progress(&self, percent: i32) {
+        self.buf.lock().unwrap().progress = Some(percent);
+    }
+}
+
+// ── Python kernels ───────────────────────────────────────────────────
+
+/// A kernel whose `compute` is a Python object's.
+struct PyKernel {
+    obj: Py<PyAny>,
+}
+
+fn kernel_error(py: Python<'_>, e: PyErr) -> KernelError {
+    let traceback = py
+        .import("traceback")
+        .and_then(|tb| tb.call_method1("format_exception", (e.value(py),)))
+        .and_then(|lines| lines.extract::<Vec<String>>())
+        .map(|lines| lines.concat())
+        .ok();
+    KernelError { message: e.value(py).to_string(), traceback, payload: Some(to_value(e.value(py).as_any())) }
+}
+
+impl Kernel for PyKernel {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Python::attach(|py| {
+            let pyctx = Py::new(py, PyCtx { buf: Mutex::new(CtxBuf::default()), cancel: ctx.cancel_flag() })
+                .map_err(|e| kernel_error(py, e))?;
+            let args = map_to_py(py, inputs).map_err(|e| kernel_error(py, e))?;
+            let result = self.obj.call_method1(py, "compute", (args, pyctx.clone_ref(py)));
+            // Effects stand whatever the outcome (as ctx.display does in Python).
+            let buf = std::mem::take(&mut *pyctx.borrow(py).buf.lock().unwrap());
+            for (name, value) in buf.displays {
+                ctx.display(&name, value);
+            }
+            for (port, value) in buf.streams {
+                ctx.stream(&port, value);
+            }
+            if let Some(p) = buf.progress {
+                ctx.progress(p);
+            }
+            let result = result.map_err(|e| kernel_error(py, e))?;
+            let result = result.bind(py);
+            if result.is_none() {
+                return Ok(KernelOutput::Nothing);
+            }
+            if let Ok(dict) = result.cast::<PyDict>() {
+                let mut out = ValueMap::new();
+                for (k, v) in dict.iter() {
+                    out.insert(k.str().map(|s| s.to_string()).unwrap_or_default(), to_value(&v));
+                }
+                return Ok(KernelOutput::Map(out));
+            }
+            Ok(KernelOutput::Scalar(to_value(result)))
+        })
+    }
+
+    fn get_state(&self) -> Value {
+        Python::attach(|py| match self.obj.call_method0(py, "get_state") {
+            Ok(state) if !state.is_none(py) => to_value(state.bind(py)),
+            _ => Value::None,
+        })
+    }
+
+    fn set_state(&mut self, state: &Value) {
+        Python::attach(|py| {
+            if let Ok(s) = to_py(py, state) {
+                let _ = self.obj.call_method1(py, "set_state", (s,));
+            }
+        })
+    }
+}
+
+/// The engine's hook into Python converters (`convert_for_port`).
+struct PyCastHook(Py<PyAny>);
+
+impl CastHook for PyCastHook {
+    fn cast(&self, value: &Value, source: &str, target: &str, site: &str) -> Result<Value, String> {
+        Python::attach(|py| {
+            let v = to_py(py, value).map_err(|e| e.to_string())?;
+            self.0
+                .call1(py, (v, source, target, site))
+                .map(|r| to_value(r.bind(py)))
+                .map_err(|e| e.value(py).to_string())
+        })
+    }
+}
+
+// ── jobs: one evaluation, computed anywhere ──────────────────────────
+
+/// One evaluation taken out of the engine (`Engine.prepare`).  Call
+/// `run()` on any thread -- it releases the GIL unless the kernel is
+/// Python -- then hand it back with `Engine.finish(job)`.
+#[pyclass(module = "weave_rs")]
+struct Job {
+    inner: Mutex<Option<CoreJob>>,
+    node: u32,
+}
+
+#[pymethods]
+impl Job {
+    #[getter]
+    fn node(&self) -> u32 {
+        self.node
+    }
+
+    fn inputs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let guard = self.inner.lock().unwrap();
+        let job = guard.as_ref().ok_or_else(|| PyRuntimeError::new_err("job already finished"))?;
+        map_to_py(py, job.inputs())
+    }
+
+    fn run(&self, py: Python<'_>) -> PyResult<()> {
+        let mut job = self
+            .inner
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| PyRuntimeError::new_err("job already finished"))?;
+        let job = py.detach(move || {
+            job.run();
+            job
+        });
+        *self.inner.lock().unwrap() = Some(job);
+        Ok(())
+    }
+}
+
+// ── the engine ───────────────────────────────────────────────────────
+
+/// The Weave dataflow engine (`weave_core::Engine`).
+#[pyclass(module = "weave_rs")]
+struct Engine {
+    inner: Mutex<CoreEngine>,
+}
+
+impl Engine {
+    fn lock(&self) -> PyResult<MutexGuard<'_, CoreEngine>> {
+        self.inner.try_lock().map_err(|_| PyRuntimeError::new_err("engine busy"))
+    }
+}
+
+/// `(message, traceback, exception)`.
+type ErrorInfo = (String, Option<String>, Py<PyAny>);
+
+fn node(id: u32) -> NodeId {
+    NodeId(id)
+}
+
+fn parse_role(name: &str) -> PyResult<Role> {
+    Role::parse(name).ok_or_else(|| PyValueError::new_err(format!("unknown role {name:?}")))
+}
+
+fn ids(roots: Option<Vec<u32>>) -> Option<Vec<NodeId>> {
+    roots.map(|r| r.into_iter().map(NodeId).collect())
+}
+
+#[pymethods]
+impl Engine {
+    #[new]
+    fn new() -> Self {
+        Engine { inner: Mutex::new(CoreEngine::new()) }
+    }
+
+    // ── building ────────────────────────────────────────────────────
+
+    /// Add a node with a native kernel from the catalog (`kinds()`).
+    #[pyo3(signature = (kind, title=None))]
+    fn add_node(&self, kind: &str, title: Option<&str>) -> PyResult<u32> {
+        let entry =
+            catalog().get(kind).ok_or_else(|| PyKeyError::new_err(format!("no native kernel {kind:?}")))?;
+        let mut eng = self.lock()?;
+        let id = eng.add_node(&entry.spec, (entry.make)());
+        if let Some(t) = title {
+            eng.set_title(id, t).map_err(err)?;
+        }
+        Ok(id.0)
+    }
+
+    /// Add a node whose kernel is `kernel.compute(inputs, ctx)`.
+    ///
+    /// `inputs` / `outputs`: `[(name, datatype)]`; `params`:
+    /// `[(name, role, default, persist)]` with roles `BIDIRECTIONAL`,
+    /// `INPUT`, `INTERNAL`, `DISPLAY`, `OUTPUT`.  `get_state()` /
+    /// `set_state()` on the kernel, if present, are its saved state.
+    #[pyo3(signature = (kernel, class_name, inputs, outputs, params, manual=false, title=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_python_node(
+        &self,
+        kernel: Py<PyAny>,
+        class_name: &str,
+        inputs: Vec<(String, String)>,
+        outputs: Vec<(String, String)>,
+        params: Vec<(String, String, Bound<'_, PyAny>, bool)>,
+        manual: bool,
+        title: Option<&str>,
+    ) -> PyResult<u32> {
+        let mut spec = NodeSpec::new(class_name).manual(manual);
+        spec.title = title.unwrap_or(class_name).to_string();
+        spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
+        spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
+        for (name, role, default, persist) in params {
+            spec.params.push(ParamSpec {
+                name,
+                role: parse_role(&role)?,
+                default: to_value(&default),
+                persist,
+            });
+        }
+        Ok(self.lock()?.add_node(&spec, Box::new(PyKernel { obj: kernel })).0)
+    }
+
+    fn remove_node(&self, node_id: u32) -> PyResult<()> {
+        self.lock()?.remove_node(node(node_id)).map_err(err)
+    }
+
+    /// Wire `src.output -> dst.input` (replacing what fed the input).
+    /// `check_types` applies the canvas rule; headless wiring does not.
+    #[pyo3(signature = (src, output, dst, input, check_types=false))]
+    fn connect(&self, src: u32, output: &str, dst: u32, input: &str, check_types: bool) -> PyResult<()> {
+        self.lock()?.connect(node(src), output, node(dst), input, check_types).map_err(err)
+    }
+
+    fn disconnect(&self, dst: u32, input: &str) -> PyResult<()> {
+        self.lock()?.disconnect(node(dst), input).map_err(err)
+    }
+
+    fn source_of(&self, dst: u32, input: &str) -> PyResult<Option<(u32, String)>> {
+        Ok(self.lock()?.source_of(node(dst), input).map(|(n, p)| (n.0, p)))
+    }
+
+    fn connections(&self) -> PyResult<Vec<(u32, String, u32, String)>> {
+        Ok(self.lock()?.connections().into_iter().map(|(s, o, d, i)| (s.0, o, d.0, i)).collect())
+    }
+
+    fn node_ids(&self) -> PyResult<Vec<u32>> {
+        Ok(self.lock()?.node_ids().into_iter().map(|n| n.0).collect())
+    }
+
+    // ── parameters, states ──────────────────────────────────────────
+
+    /// Set a parameter as a user edit (the node and downstream go dirty).
+    fn set_param(&self, node_id: u32, name: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.lock()?.set_param(node(node_id), name, to_value(&value)).map_err(err)
+    }
+
+    /// Set a parameter without dirtying (restoring saved values).
+    fn set_param_quiet(&self, node_id: u32, name: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.lock()?.set_param_quiet(node(node_id), name, to_value(&value)).map_err(err)
+    }
+
+    fn param(&self, py: Python<'_>, node_id: u32, name: &str) -> PyResult<Py<PyAny>> {
+        let v = self.lock()?.param(node(node_id), name).map_err(err)?;
+        to_py(py, &v)
+    }
+
+    /// `{name: value}` of every parameter.
+    fn params<'py>(&self, py: Python<'py>, node_id: u32) -> PyResult<Bound<'py, PyDict>> {
+        let eng = self.lock()?;
+        let dict = PyDict::new(py);
+        for (name, p) in eng.params(node(node_id)).map_err(err)? {
+            dict.set_item(name, to_py(py, &p.value)?)?;
+        }
+        Ok(dict)
+    }
+
+    fn state(&self, node_id: u32) -> PyResult<&'static str> {
+        Ok(self.lock()?.state(node(node_id)).map_err(err)?.name())
+    }
+
+    /// `NORMAL`, `PASSTHROUGH` or `DISABLED`.
+    fn set_state(&self, node_id: u32, state: &str) -> PyResult<()> {
+        let s = NodeState::parse(state)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown state {state:?}")))?;
+        self.lock()?.set_state(node(node_id), s).map_err(err)
+    }
+
+    /// `USE_LAST_VALID`, `USE_NONE`, `USE_DEFAULT` or `PROPAGATE_DISABLED`.
+    fn set_disabled_behavior(&self, node_id: u32, behavior: &str) -> PyResult<()> {
+        let b = DisabledBehavior::parse(behavior)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown behavior {behavior:?}")))?;
+        self.lock()?.set_disabled_behavior(node(node_id), b).map_err(err)
+    }
+
+    fn set_port_default(&self, node_id: u32, port: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.lock()?.set_port_default(node(node_id), port, to_value(&value)).map_err(err)
+    }
+
+    fn is_dirty(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_dirty(node(node_id)).map_err(err)
+    }
+
+    fn set_dirty(&self, node_id: u32) -> PyResult<()> {
+        let mut eng = self.lock()?;
+        if !eng.contains(node(node_id)) {
+            return Err(err(EngineError::NoNode(node(node_id))));
+        }
+        eng.set_dirty(node(node_id));
+        Ok(())
+    }
+
+    #[pyo3(signature = (node_id, preserve_last_valid=true))]
+    fn invalidate_cache(&self, node_id: u32, preserve_last_valid: bool) -> PyResult<()> {
+        self.lock()?.invalidate_cache(node(node_id), preserve_last_valid).map_err(err)
+    }
+
+    /// Request cancellation of the node's running compute.  Safe to call
+    /// while another thread runs the job.
+    fn cancel(&self, node_id: u32) -> PyResult<()> {
+        // Not through the engine lock: the engine may be busy running it.
+        let flag = match self.inner.try_lock() {
+            Ok(eng) => eng.cancel_flag(node(node_id)).map_err(err)?,
+            Err(_) => return Err(PyRuntimeError::new_err("engine busy; cancel through Job")),
+        };
+        flag.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    // ── evaluating ──────────────────────────────────────────────────
+
+    /// The value of `node.port`, evaluating upstream as needed.
+    fn request(&self, py: Python<'_>, node_id: u32, port: &str) -> PyResult<Py<PyAny>> {
+        let v = self.lock()?.request(node(node_id), port).map_err(err)?;
+        to_py(py, &v)
+    }
+
+    /// The cached value of an output, without evaluating.
+    fn cached(&self, py: Python<'_>, node_id: u32, port: &str) -> PyResult<Py<PyAny>> {
+        let v = self.lock()?.cached(node(node_id), port).map_err(err)?;
+        to_py(py, &v)
+    }
+
+    fn evaluate(&self, node_id: u32) -> PyResult<()> {
+        self.lock()?.evaluate(node(node_id)).map_err(err)
+    }
+
+    /// Evaluate now, even if clean or manual (`ui.execute`).
+    fn trigger(&self, node_id: u32) -> PyResult<()> {
+        self.lock()?.trigger(node(node_id)).map_err(err)
+    }
+
+    /// Evaluate every dirty, non-manual node reachable from `roots`
+    /// (all nodes by default), upstream first (`run_graph`).
+    #[pyo3(signature = (roots=None))]
+    fn run(&self, roots: Option<Vec<u32>>) -> PyResult<()> {
+        let roots = ids(roots);
+        self.lock()?.run(roots.as_deref());
+        Ok(())
+    }
+
+    /// As `run`, computing independent nodes in parallel on `threads`
+    /// workers.  Releases the GIL for the whole run.
+    #[pyo3(signature = (roots=None, threads=None))]
+    fn run_parallel(&self, py: Python<'_>, roots: Option<Vec<u32>>, threads: Option<usize>) -> PyResult<()> {
+        let roots = ids(roots);
+        let mut eng = self.lock()?;
+        let eng: &mut CoreEngine = &mut eng;
+        py.detach(|| eng.run_parallel(roots.as_deref(), threads));
+        Ok(())
+    }
+
+    /// Gather the node's inputs into a `Job` (or `None` if the node is
+    /// disabled or already computing).  `job.run()` computes it on any
+    /// thread; `finish(job)` applies the result.
+    fn prepare(&self, node_id: u32) -> PyResult<Option<Job>> {
+        Ok(self
+            .lock()?
+            .prepare(node(node_id))
+            .map_err(err)?
+            .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    fn finish(&self, job: &Job) -> PyResult<()> {
+        let j = job
+            .inner
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| PyRuntimeError::new_err("job already finished"))?;
+        self.lock()?.finish(j);
+        Ok(())
+    }
+
+    // ── results and effects ─────────────────────────────────────────
+
+    /// `(message, traceback, exception)` of the last failed compute.
+    fn last_error(&self, py: Python<'_>, node_id: u32) -> PyResult<Option<ErrorInfo>> {
+        let eng = self.lock()?;
+        Ok(match eng.last_error(node(node_id)).map_err(err)? {
+            None => None,
+            Some(e) => {
+                let payload = match &e.payload {
+                    Some(v) => to_py(py, v)?,
+                    None => py.None(),
+                };
+                Some((e.message.clone(), e.traceback.clone(), payload))
+            }
+        })
+    }
+
+    /// What the node's display controls show.
+    fn displays<'py>(&self, py: Python<'py>, node_id: u32) -> PyResult<Bound<'py, PyDict>> {
+        let eng = self.lock()?;
+        map_to_py(py, eng.displays(node(node_id)).map_err(err)?)
+    }
+
+    fn progress(&self, node_id: u32) -> PyResult<i32> {
+        self.lock()?.progress(node(node_id)).map_err(err)
+    }
+
+    /// Streamed previews since the last call: `[(port, value)]`.
+    fn take_streams(&self, py: Python<'_>, node_id: u32) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        let streams = self.lock()?.take_streams(node(node_id)).map_err(err)?;
+        streams.into_iter().map(|(p, v)| Ok((p, to_py(py, &v)?))).collect()
+    }
+
+    /// Start or stop recording events for `take_events`.
+    fn record_events(&self, on: bool) -> PyResult<()> {
+        self.lock()?.record_events(on);
+        Ok(())
+    }
+
+    /// `[(kind, node, detail)]`: `dirty`, `evaluated`, `failed`, `display`.
+    fn take_events(&self) -> PyResult<Vec<(&'static str, u32, Option<String>)>> {
+        Ok(self
+            .lock()?
+            .take_events()
+            .into_iter()
+            .map(|e| match e {
+                Event::Dirty(n) => ("dirty", n.0, None),
+                Event::Evaluated(n) => ("evaluated", n.0, None),
+                Event::Failed(n) => ("failed", n.0, None),
+                Event::Display(n, name) => ("display", n.0, Some(name)),
+            })
+            .collect())
+    }
+
+    // ── identity ────────────────────────────────────────────────────
+
+    fn uid(&self, node_id: u32) -> PyResult<String> {
+        Ok(self.lock()?.uid(node(node_id)).map_err(err)?.to_string())
+    }
+    fn set_uid(&self, node_id: u32, uid: &str) -> PyResult<()> {
+        self.lock()?.set_uid(node(node_id), uid).map_err(err)
+    }
+    fn class_name(&self, node_id: u32) -> PyResult<String> {
+        Ok(self.lock()?.class_name(node(node_id)).map_err(err)?.to_string())
+    }
+    fn title(&self, node_id: u32) -> PyResult<String> {
+        Ok(self.lock()?.title(node(node_id)).map_err(err)?.to_string())
+    }
+    fn set_title(&self, node_id: u32, title: &str) -> PyResult<()> {
+        self.lock()?.set_title(node(node_id), title).map_err(err)
+    }
+    fn inputs(&self, node_id: u32) -> PyResult<Vec<(String, String)>> {
+        self.lock()?.inputs(node(node_id)).map_err(err)
+    }
+    fn outputs(&self, node_id: u32) -> PyResult<Vec<(String, String)>> {
+        self.lock()?.outputs(node(node_id)).map_err(err)
+    }
+    fn kernel_state(&self, py: Python<'_>, node_id: u32) -> PyResult<Py<PyAny>> {
+        let v = self.lock()?.kernel_state(node(node_id)).map_err(err)?;
+        to_py(py, &v)
+    }
+    fn set_kernel_state(&self, node_id: u32, state: Bound<'_, PyAny>) -> PyResult<()> {
+        self.lock()?.set_kernel_state(node(node_id), &to_value(&state)).map_err(err)
+    }
+
+    // ── types ───────────────────────────────────────────────────────
+
+    /// Convert values whose converter is Python through `hook(value,
+    /// source_type, target_type, site)`; `None` removes it.
+    fn set_cast_hook(&self, hook: Option<Py<PyAny>>) -> PyResult<()> {
+        self.lock()?.set_cast_hook(hook.map(|h| Arc::new(PyCastHook(h)) as Arc<dyn CastHook>));
+        Ok(())
+    }
+
+    fn set_casts_enabled(&self, enabled: bool) -> PyResult<()> {
+        self.lock()?.set_casts_enabled(enabled);
+        Ok(())
+    }
+
+    /// Register a port type (idempotent on the name).
+    fn register_type(&self, name: &str, type_id: i32, base_type_id: i32) -> PyResult<i32> {
+        Ok(self.lock()?.types.register(type_id, name, base_type_id))
+    }
+
+    /// Declare a cast: `"pass"` (allowed, unchanged) or `"host"` (the
+    /// cast hook converts).
+    fn set_cast(&self, source_id: i32, target_id: i32, kind: &str) -> PyResult<()> {
+        let cast = match kind {
+            "pass" => Cast::PassThrough,
+            "host" => Cast::Host,
+            other => return Err(PyValueError::new_err(format!("unknown cast kind {other:?}"))),
+        };
+        self.lock()?.types.set_cast(source_id, target_id, cast);
+        Ok(())
+    }
+
+    fn can_connect(&self, source_type: &str, target_type: &str) -> PyResult<bool> {
+        let eng = self.lock()?;
+        Ok(eng.types.can_connect(eng.types.resolve(source_type), eng.types.resolve(target_type)))
+    }
+
+    // ── files ───────────────────────────────────────────────────────
+
+    /// The graph as a `weave-headless-1.0` JSON string (parameters must
+    /// be JSON-able; Python-backed nodes are saved by the Python side).
+    #[pyo3(signature = (nodes=None))]
+    fn save_json(&self, nodes: Option<Vec<u32>>) -> PyResult<String> {
+        let nodes = ids(nodes);
+        let eng = self.lock()?;
+        let data = serial::save(&eng, nodes.as_deref()).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(data.to_string())
+    }
+
+    /// Load a graph of native kernels; returns `(node ids, warnings)`.
+    fn load_json(&self, text: &str) -> PyResult<(Vec<u32>, Vec<String>)> {
+        let data: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let mut eng = self.lock()?;
+        let (ids, warnings) =
+            serial::load(&mut eng, &data, catalog()).map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok((ids.into_iter().map(|n| n.0).collect(), warnings))
+    }
+}
+
+/// `{kind: {"class": ..., "inputs": [...], "outputs": [...], "params":
+/// [(name, role, default)]}}` for every native kernel.
+#[pyfunction]
+fn kernels<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    for kind in catalog().kinds() {
+        let e = catalog().get(kind).expect("listed");
+        let d = PyDict::new(py);
+        d.set_item("class", &e.spec.class_name)?;
+        d.set_item("title", &e.spec.title)?;
+        let ports =
+            |ps: &[PortSpec]| ps.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect::<Vec<_>>();
+        d.set_item("inputs", ports(&e.spec.inputs))?;
+        d.set_item("outputs", ports(&e.spec.outputs))?;
+        let params = PyList::empty(py);
+        for p in &e.spec.params {
+            params.append((p.name.as_str(), p.role.name(), to_py(py, &p.default)?))?;
+        }
+        d.set_item("params", params)?;
+        out.set_item(kind, d)?;
+    }
+    Ok(out)
+}
+
+#[pymodule]
+fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Engine>()?;
+    m.add_class::<Job>()?;
+    m.add_class::<PyCtx>()?;
+    m.add_function(wrap_pyfunction!(kernels, m)?)?;
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    Ok(())
+}

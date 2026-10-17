@@ -110,11 +110,22 @@ def signature_parts(ci) -> list[tuple]:
     parts.sort()
 
     get_state = ci.methods.get("get_state")
-    restore_state = ci.methods.get("restore_state")
+    # A declarative node restores its extra state through set_state().
+    restore_state = ci.methods.get(
+        "set_state" if getattr(ci, "is_spec", False) else "restore_state")
     if get_state is not None or restore_state is not None:
         parts.append(("custom",
                       _ast_fingerprint(get_state),
                       _ast_fingerprint(restore_state)))
+
+    # A dynamic declarative node persists controls its structure() code
+    # creates, which no declaration shows — so that code is the shape.
+    if getattr(ci, "is_spec", False):
+        from .model import spec_classvar, spec_method
+        if spec_classvar(ci, "structure_keys") is not None:
+            parts.append(("dynamic", *(
+                _ast_fingerprint(spec_method(ci, name))
+                for name in ("structure", "facts", "legacy_facts"))))
     return parts
 
 

@@ -112,6 +112,9 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
     widget_unregistered = Signal(str)
     widget_visibility_changed = Signal(str, bool)
     widget_display_pushed = Signal(str, object)
+    # The layout's rows were rearranged (added, removed, moved), captions,
+    # headings and separators included; see notify_structure_changed().
+    structure_changed = Signal()
 
     def __init__(
         self,
@@ -435,6 +438,31 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
         self._visibility_bindings[trigger_port] = mapping
         self._apply_visibility_rules(trigger_port)
+
+    def unbind_visibility(self, trigger_port: str, show: bool = True) -> None:
+        """Drop the rule bound to *trigger_port*.
+
+        With *show* (the default) every port the rule governed is made
+        visible again, so a control is never left hidden by a rule that
+        no longer exists.
+        """
+        mapping = self._visibility_bindings.pop(trigger_port, None)
+        if not mapping or not show:
+            return
+        governed = {name for deps in mapping.values() for name in deps}
+        for port_name in governed:
+            if port_name in self._bindings:
+                self._set_widget_visible(port_name, True)
+
+    def notify_structure_changed(self) -> None:
+        """Tell mirrors (panels) that rows were added, removed or moved.
+
+        ``widget_registered`` / ``widget_unregistered`` already cover bound
+        widgets; call this after a change that also touches unbound rows —
+        captions, headings, separators, containers — or reorders rows, so
+        a panel showing this core re-syncs its order and decorations.
+        """
+        self.structure_changed.emit()
 
     def _apply_visibility_rules(self, trigger_port: str) -> None:
         if trigger_port not in self._visibility_bindings:

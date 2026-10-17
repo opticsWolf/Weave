@@ -231,6 +231,44 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
 
         self.update()
 
+    def set_datatype(self, datatype: str) -> bool:
+        """Change this port's type in place; returns ``True`` if it changed.
+
+        Keeps the port object — its position, its UUID and its wires —
+        where removing and re-adding would drop every connection and move
+        the port to the end of its side.  Wires are *not* re-validated
+        here: the caller decides what to do with a connection the new
+        type no longer accepts (``PortUtils.are_compatible``).
+
+        A grouped member's port carries the change to the group port that
+        stands in for it (``_alias``, ``weave.group.ports``): that port
+        copied the datatype when it was made, and groups otherwise only
+        follow ``port_added`` / ``port_removed``.
+        """
+        if datatype == self.datatype:
+            return False
+        self.datatype = datatype
+        self.port_type = PortRegistry.get(datatype)
+        self._refresh_color_from_palette()
+        self._update_tooltip()
+        if self._label is not None:
+            self._label._text = self._label_text()
+            self._label._calculate_layout()
+            self._label.update()
+        if self._alias is not None:
+            self._alias.set_datatype(datatype)
+        return True
+
+    def _label_text(self) -> str:
+        """The port label: ``name (Type)``, ``name - description``, or —
+        on a group port — the group's ``Member · port`` name alone."""
+        if self._stands_for is not None:
+            return self.name
+        if self.port_description:
+            return f"{self.name} - {self.port_description}"
+        type_display = getattr(self.port_type, 'name', self.datatype)
+        return f"{self.name} ({type_display})"
+
     def _highlight_colors(self, color: QColor, b_offset: int, s_offset: int = 0) -> QColor:
         return highlight_colors(color, b_offset, s_offset)
 
@@ -242,14 +280,7 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         """Creates and configures the port label."""
         cfg = self.cfg
 
-        type_display = getattr(self.port_type, 'name', self.datatype)
-
-        if self._stands_for is not None:
-            label_text = self.name          # a group label: ``Member · port``
-        elif self.port_description:
-            label_text = f"{self.name} - {self.port_description}"
-        else:
-            label_text = f"{self.name} ({type_display})"
+        label_text = self._label_text()
 
         # Create label with configuration using PortStyleSchema key names
         self._label = PortLabel(self, label_text)

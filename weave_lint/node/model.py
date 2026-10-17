@@ -48,6 +48,32 @@ from weave_lint.common import (  # noqa: F401 — re-exported for rules/fixers
 NODE_BASES = {"ActiveNode", "ManualNode", "ThreadedNode", "ThreadedManualNode"}
 THREADED_BASES = {"ThreadedNode", "ThreadedManualNode"}
 
+# Declarative nodes (weave.spec): a NodeDef subclass declares its ports
+# and controls as data; the canvas host generates the Qt class.  The
+# model reads those declarations so the same port / signature / version
+# rules apply, and the boilerplate rules (which check code the host now
+# writes) are skipped — see rules.SPEC_EXEMPT.
+SPEC_BASES = {"NodeDef"}
+SPEC_THREADED_EXECUTIONS = {"THREADED", "THREADED_MANUAL"}
+
+#: Control kind (spec class name) → (datatype, widget class the Qt
+#: renderer binds).  Mirrors weave.widgetcore.spec_render.WIDGET_FOR_KIND
+#: — a test keeps the two in step — so a state signature can be computed
+#: without importing Qt.
+SPEC_CONTROLS: dict[str, tuple[Optional[str], str]] = {
+    "Float": ("float", "QDoubleSpinBox"),
+    "Int": ("int", "QSpinBox"),
+    "Bool": ("bool", "QCheckBox"),
+    "Choice": ("string", "QComboBox"),
+    "Text": ("string", "QLineEdit"),
+    "Display": ("string", "QLabel"),
+    "Progress": ("float", "QProgressBar"),
+    "Action": (None, "SyncButton"),
+}
+SPEC_VALUE_CONTROLS = {"Float", "Int", "Bool", "Choice", "Text"}
+#: Value controls debounced unless the declaration says otherwise.
+SPEC_DEFAULT_DEBOUNCE = {"Text": 300}
+
 REQUIRED_CLASSVARS = [
     "node_class", "node_subclass", "node_name",
     "node_description", "node_tags", "node_icon", "vertical_size_policy",
@@ -115,6 +141,7 @@ class ClassInfo:
     bases_resolved: list["ClassInfo"] = field(default_factory=list)
     is_abstract_base: bool = False   # a node base class others subclass, itself
                                      # not @register_node — skip "concrete" rules
+    is_spec: bool = False            # declarative weave.spec.NodeDef subclass
 
     def method(self, name: str) -> Optional[MethodInfo]:
         return self.methods.get(name)
@@ -194,6 +221,9 @@ def looks_like_widget_ctor(name: Optional[str]) -> bool:
 
 def _classify(bases: list[str], decorators: list[str],
               has_mirror: bool) -> tuple[str, Optional[str], bool]:
+    spec_base = next((b for b in bases if last_segment(b) in SPEC_BASES), None)
+    if spec_base is not None:
+        return "node", last_segment(spec_base), False   # threading: see _enrich_spec
     base_kind = next((b for b in bases if b in NODE_BASES), None)
     is_node = base_kind is not None or "register_node" in {
         last_segment(d) for d in decorators
@@ -243,6 +273,7 @@ def _build_class(cd: ast.ClassDef) -> ClassInfo:
         kind=kind, base_kind=base_kind, is_threaded=is_threaded,
         has_register_node="register_node" in {last_segment(d) for d in decorators},
         has_mirror_classattr=has_mirror,
+        is_spec=base_kind in SPEC_BASES,
     )
     return ci
 
@@ -403,13 +434,104 @@ def resolve_inheritance(file_models: list[FileModel],
                 c.name in project.node_base_names and not c.has_register_node
             )
 
+    # A class deriving from a project-local NodeDef subclass is declarative
+    # too, and inherits whatever ports / controls / execution it does not
+    # redeclare.  Re-read its declarations now that its bases are known.
+    for fm in file_models:
+        for c in fm.classes:
+            if c.kind == "node" and not c.is_spec and any(
+                    b.is_spec for b in c.bases_resolved):
+                c.is_spec = True
+                c.base_kind = "NodeDef"
+                c.inputs, c.outputs, c.registered = [], [], []
+                _enrich_spec(c)
+
+
+def spec_classvar(ci: ClassInfo, attr: str) -> Any:
+    """*attr*'s declaration on *ci* or, failing that, its nearest spec base."""
+    for candidate in [ci, *ci.bases_resolved]:
+        stmt = candidate.classvars.get(attr)
+        if stmt is not None:
+            return stmt
+    return None
+
+
+def spec_method(ci: ClassInfo, name: str) -> Optional[MethodInfo]:
+    """*name* as defined on *ci* or inherited from a project-local base."""
+    for candidate in [ci, *ci.bases_resolved]:
+        m = candidate.methods.get(name)
+        if m is not None:
+            return m
+    return None
+
+
+def _spec_items(ci: ClassInfo, attr: str) -> list[ast.Call]:
+    """The call expressions in a ``inputs = (...)``-style class attribute."""
+    stmt = spec_classvar(ci, attr)
+    value = getattr(stmt, "value", None)
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return [el for el in value.elts if isinstance(el, ast.Call)]
+    return []
+
+
+def _spec_name_arg(call: ast.Call, index: int, key: str) -> Optional[str]:
+    if len(call.args) > index:
+        return str_const(call.args[index])
+    return str_const(keyword_map(call).get(key))
+
+
+def _enrich_spec(ci: ClassInfo) -> None:
+    """Fill ports / registered bindings from a NodeDef's declarations.
+
+    Produces the same RegisteredPort records a hand-written node with the
+    same shape yields from its register_widget() calls, so the signature
+    and port rules need no spec-specific branch.
+    """
+    execution = spec_classvar(ci, "execution")
+    ci.is_threaded = last_segment(dotted_name(getattr(execution, "value", None))) \
+        in SPEC_THREADED_EXECUTIONS
+
+    for attr, ports in (("inputs", ci.inputs), ("outputs", ci.outputs)):
+        for call in _spec_items(ci, attr):
+            ports.append(GraphPort(
+                name=_spec_name_arg(call, 0, "name"),
+                datatype=_spec_name_arg(call, 1, "datatype") or "any",
+                lineno=call.lineno))
+
+    input_names = {p.name for p in ci.inputs}
+    for call in _spec_items(ci, "controls"):
+        kind = last_segment(dotted_name(call.func)) or ""
+        if kind not in SPEC_CONTROLS:
+            continue                       # Separator / Heading / unknown
+        datatype, ctor = SPEC_CONTROLS[kind]
+        name = _spec_name_arg(call, 0, "name")
+        kw = keyword_map(call)
+        if kind == "Action":
+            role = None                    # the button contract decides
+        elif kind not in SPEC_VALUE_CONTROLS:
+            role = "DISPLAY"
+        else:
+            role = "BIDIRECTIONAL" if name in input_names else "INTERNAL"
+        debounce = kw.get("debounce_ms")
+        if debounce is None:
+            debounced = kind in SPEC_DEFAULT_DEBOUNCE
+        else:
+            debounced = is_truthy_const(debounce)
+        ci.registered.append(RegisteredPort(
+            name=name, role=role, datatype=datatype,
+            policy="debounced" if debounced and kind in SPEC_VALUE_CONTROLS else None,
+            ctor=ctor, widget_attr=None, lineno=call.lineno))
+
 
 def enrich_file(fm: FileModel, project: Optional[ProjectIndex]) -> None:
     """Second model-building phase: project-aware enrichment of node classes."""
     fm.project = project
     for c in fm.classes:
         if c.kind == "node":
-            _enrich_node(c, project)
+            if c.is_spec:
+                _enrich_spec(c)
+            else:
+                _enrich_node(c, project)
 
 
 def build_file_model(path: str) -> tuple[Optional[FileModel], Optional[Diagnostic]]:

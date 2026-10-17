@@ -114,6 +114,10 @@ class NodeBindingMixin:
             wc.widget_visibility_changed.connect(self._on_widget_visibility_changed)
             # NEW in V5: Cosmetic push_display updates bypassing the eval fence
             wc.widget_display_pushed.connect(self._on_widget_display_pushed)
+            # A reshape that moves, adds or drops rows (captions, headings,
+            # separators included) without (un)registering anything.
+            if hasattr(wc, "structure_changed"):
+                wc.structure_changed.connect(self._on_structure_changed)
 
         # Connect Node signals
         if hasattr(node, "state_changed"):
@@ -166,10 +170,11 @@ class NodeBindingMixin:
                 ("widget_unregistered", self._on_widget_unregistered),
                 ("widget_visibility_changed", self._on_widget_visibility_changed),
                 ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
+                ("structure_changed", self._on_structure_changed),
             ]:
                 try:
                     getattr(wc, sig_name).disconnect(slot)
-                except (RuntimeError, TypeError):
+                except (RuntimeError, TypeError, AttributeError):
                     pass
 
         # Disconnect Node signals
@@ -301,10 +306,11 @@ class NodeBindingMixin:
                 ("widget_unregistered", self._on_widget_unregistered),
                 ("widget_visibility_changed", self._on_widget_visibility_changed),
                 ("widget_display_pushed", self._on_widget_display_pushed), # NEW in V5
+                ("structure_changed", self._on_structure_changed),
             ]:
                 try:
                     getattr(wc, sig_name).disconnect(slot)
-                except (RuntimeError, TypeError):
+                except (RuntimeError, TypeError, AttributeError):
                     pass
 
         if node is not None and _cpp_is_valid(node):
