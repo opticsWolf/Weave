@@ -1,0 +1,576 @@
+//! `weave_rs.Document`, `weave_rs.Bindings`, `weave_rs.FenceToken`:
+//! the undo history, the editable graph and the mirror core for Python.
+//!
+//! A `Document` wraps an existing `weave_rs.Engine` (it does not own it),
+//! so `RustGraph` and a document can share one engine. The clock belongs
+//! to the caller: pass `now` in milliseconds (`time.monotonic() * 1000`)
+//! and call `tick(now)` from a 0 ms timer or a frame callback.
+//!
+//! Re-creating a removed Python node needs its kernel. `factory` is a
+//! callable `factory(class_name)` returning `None` or the same tuple
+//! `Engine.add_python_node` takes: `(kernel, inputs, outputs, params,
+//! manual)`. It runs while the engine is locked, so it must not call the
+//! engine. Native classes come from the catalog without it.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use weave_core::bindings::{
+    BindingError, BindingEvent, Bindings as CoreBindings, ParamView, SurfaceId, SurfaceKind,
+};
+use weave_core::document::{DocError, Document as CoreDocument, NodeFactory, NodeMeta};
+use weave_core::fence::FenceToken as CoreToken;
+use weave_core::history::{Coalesce, HistoryConfig, HistoryEvent, Pushed};
+use weave_core::node::{Kernel, NodeSpec, NodeState, ParamSpec, PortSpec};
+
+use crate::convert::{to_py, to_value};
+use crate::{catalog, parse_role, Engine, PyKernel};
+
+fn doc_err(e: DocError) -> PyErr {
+    match e {
+        DocError::NoNode(_) => PyKeyError::new_err(e.to_string()),
+        DocError::Engine(inner) => crate::err(inner),
+        _ => PyValueError::new_err(e.to_string()),
+    }
+}
+
+fn binding_err(e: BindingError) -> PyErr {
+    match e {
+        BindingError::Doc(d) => doc_err(d),
+        BindingError::NoSurface(_) => PyKeyError::new_err(e.to_string()),
+        _ => PyValueError::new_err(e.to_string()),
+    }
+}
+
+fn pushed_name(p: Pushed) -> &'static str {
+    match p {
+        Pushed::Collected => "collected",
+        Pushed::Merged => "merged",
+        Pushed::Dropped => "dropped",
+        Pushed::Deferred => "deferred",
+    }
+}
+
+fn parse_coalesce(name: &str) -> PyResult<Coalesce> {
+    match name {
+        "window" => Ok(Coalesce::Window),
+        "run" => Ok(Coalesce::Run),
+        _ => Err(PyValueError::new_err(format!("coalesce must be 'window' or 'run', not {name:?}"))),
+    }
+}
+
+fn parse_state(name: &str) -> PyResult<NodeState> {
+    NodeState::parse(name).ok_or_else(|| PyValueError::new_err(format!("unknown state {name:?}")))
+}
+
+// ── the factory ──────────────────────────────────────────────────────
+
+/// The native catalog first, then the Python callable.
+struct HostFactory {
+    python: Option<Py<PyAny>>,
+}
+
+type Recipe =
+    (Py<PyAny>, Vec<(String, String)>, Vec<(String, String)>, Vec<(String, String, Py<PyAny>, bool)>, bool);
+
+impl NodeFactory for HostFactory {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        if let Some(made) = catalog().make(class_name) {
+            return Some(made);
+        }
+        let factory = self.python.as_ref()?;
+        Python::attach(|py| {
+            let out = factory.call1(py, (class_name,)).ok()?;
+            if out.is_none(py) {
+                return None;
+            }
+            let (kernel, inputs, outputs, params, manual): Recipe = out.extract(py).ok()?;
+            let mut spec = NodeSpec::new(class_name).manual(manual);
+            spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
+            spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
+            for (name, role, default, persist) in params {
+                spec.params.push(ParamSpec {
+                    name,
+                    role: parse_role(&role).ok()?,
+                    default: to_value(default.bind(py)),
+                    persist,
+                });
+            }
+            Some((spec, Box::new(PyKernel { obj: kernel }) as Box<dyn Kernel>))
+        })
+    }
+}
+
+// ── fence tokens ─────────────────────────────────────────────────────
+
+/// A hold on an engine's evaluation fence, for work the engine does not
+/// run itself (a Qt worker, a subprocess). Released by `release()`, by
+/// leaving a `with` block, or when collected.
+#[pyclass(module = "weave_rs")]
+pub struct FenceToken {
+    inner: Mutex<Option<CoreToken>>,
+}
+
+#[pymethods]
+impl FenceToken {
+    fn release(&self) {
+        self.inner.lock().unwrap().take();
+    }
+
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __exit__(&self, _a: Py<PyAny>, _b: Py<PyAny>, _c: Py<PyAny>) -> bool {
+        self.release();
+        false
+    }
+}
+
+impl FenceToken {
+    pub(crate) fn new(token: CoreToken) -> Self {
+        FenceToken { inner: Mutex::new(Some(token)) }
+    }
+}
+
+// ── the document ─────────────────────────────────────────────────────
+
+/// The editable graph over an engine: recorded edits, undo/redo with
+/// fence-aware macros, node layout (`weave_core::document`).
+#[pyclass(module = "weave_rs")]
+pub struct Document {
+    engine: Py<Engine>,
+    inner: Mutex<CoreDocument>,
+}
+
+impl Document {
+    fn with<R>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(&mut CoreDocument, &mut weave_core::engine::Engine) -> Result<R, DocError>,
+    ) -> PyResult<R> {
+        let engine = self.engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let mut doc = self.doc()?;
+        f(&mut doc, &mut eng).map_err(doc_err)
+    }
+
+    fn doc(&self) -> PyResult<MutexGuard<'_, CoreDocument>> {
+        self.inner.try_lock().map_err(|_| PyRuntimeError::new_err("document busy"))
+    }
+}
+
+/// `((x, y), (w, h) | None, minimized)`.
+type MetaTuple = ((f64, f64), Option<(f64, f64)>, bool);
+
+fn meta_tuple(m: &NodeMeta) -> MetaTuple {
+    (m.pos, m.size, m.minimized)
+}
+
+#[pymethods]
+impl Document {
+    #[new]
+    #[pyo3(signature = (engine, factory=None, max_steps=100, merge_window_ms=600, stable_ticks=2, fence_budget_ms=120_000))]
+    fn new(
+        engine: Py<Engine>,
+        factory: Option<Py<PyAny>>,
+        max_steps: usize,
+        merge_window_ms: u64,
+        stable_ticks: u32,
+        fence_budget_ms: u64,
+    ) -> Self {
+        let cfg = HistoryConfig { max_steps, merge_window_ms, stable_ticks, fence_budget_ms };
+        let doc = CoreDocument::with_config(Arc::new(HostFactory { python: factory }), cfg);
+        Document { engine, inner: Mutex::new(doc) }
+    }
+
+    #[getter]
+    fn engine(&self, py: Python<'_>) -> Py<Engine> {
+        self.engine.clone_ref(py)
+    }
+
+    /// The engine handle of `uid`.
+    fn resolve(&self, py: Python<'_>, uid: &str) -> PyResult<u32> {
+        self.with(py, |d, e| d.resolve(e, uid).map(|id| id.0))
+    }
+
+    /// `((x, y), (w, h) | None, minimized)`.
+    fn meta(&self, uid: &str) -> PyResult<MetaTuple> {
+        Ok(meta_tuple(&self.doc()?.meta(uid)))
+    }
+
+    // edits (each applied and recorded; `now` in ms)
+
+    #[pyo3(signature = (class_name, pos=(0.0, 0.0), now=0))]
+    fn add_node(&self, py: Python<'_>, class_name: &str, pos: (f64, f64), now: u64) -> PyResult<String> {
+        self.with(py, |d, e| d.add_node(e, class_name, pos, now))
+    }
+
+    #[pyo3(signature = (uids, now=0))]
+    fn remove_nodes(&self, py: Python<'_>, uids: Vec<String>, now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.remove_nodes(e, &uids, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (src, output, dst, input, now=0))]
+    fn connect(
+        &self,
+        py: Python<'_>,
+        src: &str,
+        output: &str,
+        dst: &str,
+        input: &str,
+        now: u64,
+    ) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.connect(e, src, output, dst, input, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (dst, input, now=0))]
+    fn disconnect(&self, py: Python<'_>, dst: &str, input: &str, now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.disconnect(e, dst, input, now)).map(pushed_name)
+    }
+
+    /// Returns what the history did, or `None` when the value was unchanged.
+    #[pyo3(signature = (uid, name, value, coalesce="window", now=0))]
+    fn set_param(
+        &self,
+        py: Python<'_>,
+        uid: &str,
+        name: &str,
+        value: Bound<'_, PyAny>,
+        coalesce: &str,
+        now: u64,
+    ) -> PyResult<Option<&'static str>> {
+        let c = parse_coalesce(coalesce)?;
+        let v = to_value(&value);
+        self.with(py, |d, e| d.set_param(e, uid, name, v, c, now)).map(|p| p.map(pushed_name))
+    }
+
+    #[pyo3(signature = (uid, title, now=0))]
+    fn set_title(&self, py: Python<'_>, uid: &str, title: &str, now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.set_title(e, uid, title, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (uid, state, now=0))]
+    fn set_state(&self, py: Python<'_>, uid: &str, state: &str, now: u64) -> PyResult<&'static str> {
+        let s = parse_state(state)?;
+        self.with(py, |d, e| d.set_state(e, uid, s, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (moves, now=0))]
+    fn move_nodes(
+        &self,
+        py: Python<'_>,
+        moves: Vec<(String, (f64, f64))>,
+        now: u64,
+    ) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.move_nodes(e, &moves, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (uid, size, now=0))]
+    fn resize_node(&self, py: Python<'_>, uid: &str, size: (f64, f64), now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.resize_node(e, uid, size, now)).map(pushed_name)
+    }
+
+    #[pyo3(signature = (uid, minimized, now=0))]
+    fn set_minimized(&self, py: Python<'_>, uid: &str, minimized: bool, now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.set_minimized(e, uid, minimized, now)).map(pushed_name)
+    }
+
+    // history
+
+    fn begin_macro(&self, label: &str) -> PyResult<()> {
+        self.doc()?.begin_macro(label);
+        Ok(())
+    }
+
+    fn end_macro(&self) -> PyResult<()> {
+        self.doc()?.end_macro();
+        Ok(())
+    }
+
+    /// Step the history: close settled macros, settle restores.
+    /// `host_fence`: evaluations the host runs outside engine jobs.
+    #[pyo3(signature = (now, host_fence=0))]
+    fn tick(&self, py: Python<'_>, now: u64, host_fence: usize) -> PyResult<()> {
+        self.with(py, |d, e| {
+            d.tick_with(e, now, host_fence);
+            Ok(())
+        })
+    }
+
+    #[pyo3(signature = (now=0))]
+    fn undo(&self, py: Python<'_>, now: u64) -> PyResult<bool> {
+        self.with(py, |d, e| d.undo(e, now))
+    }
+
+    #[pyo3(signature = (now=0))]
+    fn redo(&self, py: Python<'_>, now: u64) -> PyResult<bool> {
+        self.with(py, |d, e| d.redo(e, now))
+    }
+
+    fn force_close_macro(&self) -> PyResult<()> {
+        self.doc()?.history_mut().force_close_macro();
+        Ok(())
+    }
+
+    #[getter]
+    fn can_undo(&self) -> PyResult<bool> {
+        Ok(self.doc()?.history().can_undo())
+    }
+
+    #[getter]
+    fn can_redo(&self) -> PyResult<bool> {
+        Ok(self.doc()?.history().can_redo())
+    }
+
+    #[getter]
+    fn next_undo_label(&self) -> PyResult<Option<String>> {
+        Ok(self.doc()?.history().next_undo_label().map(str::to_string))
+    }
+
+    #[getter]
+    fn next_redo_label(&self) -> PyResult<Option<String>> {
+        Ok(self.doc()?.history().next_redo_label().map(str::to_string))
+    }
+
+    #[getter]
+    fn undo_depth(&self) -> PyResult<usize> {
+        Ok(self.doc()?.history().undo_len())
+    }
+
+    #[getter]
+    fn redo_depth(&self) -> PyResult<usize> {
+        Ok(self.doc()?.history().redo_len())
+    }
+
+    /// How many changes the top undo entry holds (1, or a macro's size).
+    #[getter]
+    fn top_size(&self) -> PyResult<usize> {
+        Ok(self.doc()?.history().top().map_or(0, |e| e.changes.len()))
+    }
+
+    #[getter]
+    fn revision(&self) -> PyResult<i64> {
+        Ok(self.doc()?.history().revision())
+    }
+
+    #[getter]
+    fn is_dirty(&self) -> PyResult<bool> {
+        Ok(self.doc()?.history().is_dirty())
+    }
+
+    #[getter]
+    fn in_macro(&self) -> PyResult<bool> {
+        Ok(self.doc()?.history().in_macro())
+    }
+
+    #[getter]
+    fn restoring(&self) -> PyResult<bool> {
+        Ok(self.doc()?.history().restoring())
+    }
+
+    fn mark_clean(&self) -> PyResult<()> {
+        self.doc()?.history_mut().mark_clean();
+        Ok(())
+    }
+
+    fn mark_dirty(&self) -> PyResult<()> {
+        self.doc()?.history_mut().mark_dirty();
+        Ok(())
+    }
+
+    /// `[("changed", revision, dirty) | ("macro_closed", label, n, forced)
+    /// | ("restore_settled", replayed, forced)]`.
+    fn take_events(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let events = self.doc()?.take_events();
+        events
+            .into_iter()
+            .map(|e| -> PyResult<Py<PyAny>> {
+                Ok(match e {
+                    HistoryEvent::Changed { revision, dirty } => {
+                        ("changed", revision, dirty).into_pyobject(py)?.into_any().unbind()
+                    }
+                    HistoryEvent::MacroClosed { label, changes, forced } => {
+                        ("macro_closed", label, changes, forced).into_pyobject(py)?.into_any().unbind()
+                    }
+                    HistoryEvent::RestoreSettled { replayed, forced } => {
+                        ("restore_settled", replayed, forced).into_pyobject(py)?.into_any().unbind()
+                    }
+                })
+            })
+            .collect()
+    }
+}
+
+// ── bindings ─────────────────────────────────────────────────────────
+
+fn param_dict<'py>(py: Python<'py>, p: &ParamView) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("name", &p.name)?;
+    d.set_item("role", p.role.name())?;
+    d.set_item("value", to_py(py, &p.value)?)?;
+    d.set_item("visible", p.visible)?;
+    d.set_item("enabled", p.enabled)?;
+    Ok(d)
+}
+
+/// Parameter surfaces over a document: the mirror core
+/// (`weave_core::bindings`). Events are dicts with a `"type"` key.
+#[pyclass(module = "weave_rs")]
+pub struct Bindings {
+    inner: Mutex<CoreBindings>,
+}
+
+impl Bindings {
+    fn b(&self) -> PyResult<MutexGuard<'_, CoreBindings>> {
+        self.inner.try_lock().map_err(|_| PyRuntimeError::new_err("bindings busy"))
+    }
+}
+
+#[pymethods]
+impl Bindings {
+    #[new]
+    fn new() -> Self {
+        Bindings { inner: Mutex::new(CoreBindings::new()) }
+    }
+
+    /// Open a surface (`kind` = "node" or "mirror") on `uid`; returns
+    /// `(surface_id, [param dicts])`.
+    #[pyo3(signature = (doc, uid, kind="mirror"))]
+    fn open<'py>(
+        &self,
+        py: Python<'py>,
+        doc: &Document,
+        uid: &str,
+        kind: &str,
+    ) -> PyResult<(u32, Vec<Bound<'py, PyDict>>)> {
+        let k = match kind {
+            "node" => SurfaceKind::Node,
+            "mirror" => SurfaceKind::Mirror,
+            _ => return Err(PyValueError::new_err("kind must be 'node' or 'mirror'")),
+        };
+        let engine = doc.engine.borrow(py);
+        let eng = engine.lock()?;
+        let mut d = doc.doc()?;
+        let (sid, params) = self.b()?.open(&mut d, &eng, uid, k).map_err(binding_err)?;
+        let views = params.iter().map(|p| param_dict(py, p)).collect::<PyResult<Vec<_>>>()?;
+        Ok((sid.0, views))
+    }
+
+    fn close(&self, surface: u32) -> PyResult<()> {
+        self.b()?.close(SurfaceId(surface));
+        Ok(())
+    }
+
+    fn set_coalesce(&self, uid: &str, name: &str, coalesce: &str) -> PyResult<()> {
+        self.b()?.set_coalesce(uid, name, parse_coalesce(coalesce)?);
+        Ok(())
+    }
+
+    /// A user edit on `surface`; returns what the history did, or None
+    /// when the value was unchanged.
+    #[pyo3(signature = (doc, surface, name, value, now=0))]
+    fn write(
+        &self,
+        py: Python<'_>,
+        doc: &Document,
+        surface: u32,
+        name: &str,
+        value: Bound<'_, PyAny>,
+        now: u64,
+    ) -> PyResult<Option<&'static str>> {
+        let v = to_value(&value);
+        let engine = doc.engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let mut d = doc.doc()?;
+        let r = self.b()?.write(&mut d, &mut eng, SurfaceId(surface), name, v, now).map_err(binding_err)?;
+        Ok(r.map(pushed_name))
+    }
+
+    fn invoke(&self, surface: u32, name: &str) -> PyResult<()> {
+        self.b()?.invoke(SurfaceId(surface), name).map_err(binding_err)
+    }
+
+    fn set_ui(&self, uid: &str, name: &str, visible: bool, enabled: bool) -> PyResult<()> {
+        self.b()?.set_ui(uid, name, visible, enabled);
+        Ok(())
+    }
+
+    fn structure_changed(&self, py: Python<'_>, doc: &Document, uid: &str) -> PyResult<()> {
+        let engine = doc.engine.borrow(py);
+        let eng = engine.lock()?;
+        let mut d = doc.doc()?;
+        self.b()?.structure_changed(&mut d, &eng, uid).map_err(binding_err)
+    }
+
+    /// Push values changed by undo/redo/loads to every surface; close
+    /// surfaces whose node is gone. Also routes displays and streams
+    /// when the engine records events (`Engine.record_events(True)`).
+    fn refresh(&self, py: Python<'_>, doc: &Document) -> PyResult<()> {
+        let engine = doc.engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let mut d = doc.doc()?;
+        let mut b = self.b()?;
+        b.refresh(&mut d, &eng);
+        let events = eng.take_events();
+        b.on_engine_events(&mut d, &mut eng, &events);
+        Ok(())
+    }
+
+    fn take_events<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let events = self.b()?.take_events();
+        events
+            .into_iter()
+            .map(|e| {
+                let d = PyDict::new(py);
+                match e {
+                    BindingEvent::Value { surface, name, value, seq } => {
+                        d.set_item("type", "value")?;
+                        d.set_item("surface", surface.0)?;
+                        d.set_item("name", name)?;
+                        d.set_item("value", to_py(py, &value)?)?;
+                        d.set_item("seq", seq)?;
+                    }
+                    BindingEvent::Display { surface, name, value } => {
+                        d.set_item("type", "display")?;
+                        d.set_item("surface", surface.0)?;
+                        d.set_item("name", name)?;
+                        d.set_item("value", to_py(py, &value)?)?;
+                    }
+                    BindingEvent::Stream { surface, port, value } => {
+                        d.set_item("type", "stream")?;
+                        d.set_item("surface", surface.0)?;
+                        d.set_item("port", port)?;
+                        d.set_item("value", to_py(py, &value)?)?;
+                    }
+                    BindingEvent::Ui { surface, name, visible, enabled } => {
+                        d.set_item("type", "ui")?;
+                        d.set_item("surface", surface.0)?;
+                        d.set_item("name", name)?;
+                        d.set_item("visible", visible)?;
+                        d.set_item("enabled", enabled)?;
+                    }
+                    BindingEvent::Rebuild { surface, params } => {
+                        d.set_item("type", "rebuild")?;
+                        d.set_item("surface", surface.0)?;
+                        let ps = params.iter().map(|p| param_dict(py, p)).collect::<PyResult<Vec<_>>>()?;
+                        d.set_item("params", ps)?;
+                    }
+                    BindingEvent::Action { uid, name, origin } => {
+                        d.set_item("type", "action")?;
+                        d.set_item("uid", uid)?;
+                        d.set_item("name", name)?;
+                        d.set_item("origin", origin.0)?;
+                    }
+                    BindingEvent::Closed { surface } => {
+                        d.set_item("type", "closed")?;
+                        d.set_item("surface", surface.0)?;
+                    }
+                }
+                Ok(d)
+            })
+            .collect()
+    }
+}

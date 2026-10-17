@@ -26,6 +26,7 @@
 //! engine) raises `RuntimeError("engine busy")` instead of deadlocking.
 
 mod convert;
+mod doc;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -250,6 +251,18 @@ impl Engine {
     #[new]
     fn new() -> Self {
         Engine { inner: Mutex::new(CoreEngine::new()) }
+    }
+
+    /// Evaluations in flight: prepared jobs not yet finished or dropped,
+    /// plus held tokens. What `Document.tick` waits on.
+    fn fence_count(&self) -> PyResult<usize> {
+        Ok(self.lock()?.fence().count())
+    }
+
+    /// Hold the fence for work the engine does not run itself
+    /// (`with eng.hold_fence(): ...`).
+    fn hold_fence(&self) -> PyResult<doc::FenceToken> {
+        Ok(doc::FenceToken::new(self.lock()?.fence().acquire()))
     }
 
     // ── building ────────────────────────────────────────────────────
@@ -644,6 +657,9 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
     m.add_class::<Job>()?;
     m.add_class::<PyCtx>()?;
+    m.add_class::<doc::Document>()?;
+    m.add_class::<doc::Bindings>()?;
+    m.add_class::<doc::FenceToken>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

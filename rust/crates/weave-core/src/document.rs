@@ -1,0 +1,680 @@
+//! The editable graph: engine operations with inverses, node layout, and
+//! the undo history over them. `weave/canvas/undo_commands.py` without Qt.
+//!
+//! Python's undo commands act on scene items: `AddNodeCommand` builds a
+//! `QGraphicsObject` from the registry and `restore_state`, a
+//! `WidgetValueCommand` calls `WidgetCore.apply_port_value`, a connection
+//! command goes through `ConnectionFactory`. Here an edit is an [`Op`] on
+//! the engine, addressed by node **uid** (handles are never reused, a
+//! re-created node gets a new one), applied by [`Document::apply`], which
+//! returns the operations that undo it. Layout the engine does not hold
+//! (position, size, minimized) is a [`NodeMeta`] kept beside it.
+//!
+//! A [`Document`] does not own the engine: every call takes `&mut Engine`,
+//! so a host that already shares an engine (the `weave_rs.Engine` Python
+//! object) keeps doing so. Re-creating a removed node needs its kernel,
+//! which only the host can build for a Python definition: that is the
+//! [`NodeFactory`]. The native [`Catalog`] is one.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::engine::{new_uid, Engine, EngineError, NodeId};
+use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
+use crate::kernels::Catalog;
+use crate::node::{Kernel, NodeSpec, NodeState, Role};
+use crate::value::Value;
+
+/// Canvas layout the engine does not keep.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NodeMeta {
+    pub pos: (f64, f64),
+    pub size: Option<(f64, f64)>,
+    pub minimized: bool,
+}
+
+/// Everything needed to bring a removed node back.
+#[derive(Clone, Debug)]
+pub struct NodeSnapshot {
+    pub uid: String,
+    pub class_name: String,
+    pub title: String,
+    /// Parameter values (all roles but outputs and displays).
+    pub params: Vec<(String, Value)>,
+    pub kernel_state: Value,
+    pub state: NodeState,
+    pub meta: NodeMeta,
+}
+
+/// One edit of the document. Every variant has an inverse.
+#[derive(Clone, Debug)]
+pub enum Op {
+    AddNode(Box<NodeSnapshot>),
+    RemoveNode { uid: String },
+    Connect { src: String, output: String, dst: String, input: String },
+    Disconnect { dst: String, input: String },
+    SetParam { uid: String, name: String, value: Value },
+    SetTitle { uid: String, title: String },
+    SetState { uid: String, state: NodeState },
+    SetMeta { uid: String, meta: NodeMeta },
+}
+
+/// Builds a node's spec and kernel from its saved class name.
+pub trait NodeFactory: Send + Sync {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)>;
+}
+
+impl NodeFactory for Catalog {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        let e = self.for_class(class_name).or_else(|| self.get(class_name))?;
+        Some((e.spec.clone(), (e.make)()))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DocError {
+    #[error("no node with uid {0:?}")]
+    NoNode(String),
+    #[error("a node with uid {0:?} already exists")]
+    Duplicate(String),
+    #[error("no factory can build class {0:?}")]
+    UnknownClass(String),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+}
+
+pub struct Document {
+    factory: Arc<dyn NodeFactory>,
+    ids: HashMap<String, NodeId>,
+    meta: HashMap<String, NodeMeta>,
+    history: History<Op>,
+}
+
+impl Document {
+    pub fn new(factory: Arc<dyn NodeFactory>) -> Self {
+        Self::with_config(factory, HistoryConfig::default())
+    }
+
+    pub fn with_config(factory: Arc<dyn NodeFactory>, cfg: HistoryConfig) -> Self {
+        Document { factory, ids: HashMap::new(), meta: HashMap::new(), history: History::new(cfg) }
+    }
+
+    pub fn history(&self) -> &History<Op> {
+        &self.history
+    }
+
+    pub fn history_mut(&mut self) -> &mut History<Op> {
+        &mut self.history
+    }
+
+    // ── uids ─────────────────────────────────────────────────────
+
+    /// The live handle of `uid`. Survives nodes added behind the
+    /// document's back (a graph load): the map is rebuilt on a miss.
+    pub fn resolve(&mut self, eng: &Engine, uid: &str) -> Result<NodeId, DocError> {
+        if let Some(&id) = self.ids.get(uid) {
+            if eng.contains(id) && eng.uid(id).ok() == Some(uid) {
+                return Ok(id);
+            }
+        }
+        self.ids =
+            eng.node_ids().into_iter().filter_map(|id| Some((eng.uid(id).ok()?.to_string(), id))).collect();
+        self.ids.get(uid).copied().ok_or_else(|| DocError::NoNode(uid.to_string()))
+    }
+
+    pub fn meta(&self, uid: &str) -> NodeMeta {
+        self.meta.get(uid).cloned().unwrap_or_default()
+    }
+
+    /// What it takes to bring `uid` back after removal.
+    pub fn snapshot(&mut self, eng: &Engine, uid: &str) -> Result<NodeSnapshot, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let params = eng
+            .params(id)?
+            .iter()
+            .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output))
+            .map(|(n, p)| (n.clone(), p.value.clone()))
+            .collect();
+        Ok(NodeSnapshot {
+            uid: uid.to_string(),
+            class_name: eng.class_name(id)?.to_string(),
+            title: eng.title(id)?.to_string(),
+            params,
+            kernel_state: eng.kernel_state(id)?,
+            state: eng.state(id)?,
+            meta: self.meta(uid),
+        })
+    }
+
+    // ── applying ─────────────────────────────────────────────────
+
+    /// Apply one operation; return the operations that undo it.
+    pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
+        match op {
+            Op::AddNode(snap) => {
+                if self.resolve(eng, &snap.uid).is_ok() {
+                    return Err(DocError::Duplicate(snap.uid.clone()));
+                }
+                let (spec, kernel) = self
+                    .factory
+                    .make(&snap.class_name)
+                    .ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
+                let id = eng.add_node(&spec, kernel);
+                eng.set_uid(id, &snap.uid)?;
+                eng.set_title(id, &snap.title)?;
+                for (name, value) in &snap.params {
+                    eng.set_param_quiet(id, name, value.clone()).ok();
+                }
+                if !snap.kernel_state.is_none() {
+                    eng.set_kernel_state(id, &snap.kernel_state)?;
+                }
+                if snap.state != NodeState::Normal && snap.state != NodeState::Error {
+                    eng.set_state(id, snap.state)?;
+                }
+                self.ids.insert(snap.uid.clone(), id);
+                self.meta.insert(snap.uid.clone(), snap.meta.clone());
+                Ok(vec![Op::RemoveNode { uid: snap.uid.clone() }])
+            }
+            Op::RemoveNode { uid } => {
+                let snap = self.snapshot(eng, uid)?;
+                let id = self.resolve(eng, uid)?;
+                let wires: Vec<Op> = eng
+                    .connections()
+                    .into_iter()
+                    .filter(|(s, _, d, _)| *s == id || *d == id)
+                    .map(|(s, out, d, input)| Op::Connect {
+                        src: eng.uid(s).unwrap_or_default().to_string(),
+                        output: out,
+                        dst: eng.uid(d).unwrap_or_default().to_string(),
+                        input,
+                    })
+                    .collect();
+                eng.remove_node(id)?;
+                self.ids.remove(uid);
+                self.meta.remove(uid);
+                let mut inverse = vec![Op::AddNode(Box::new(snap))];
+                inverse.extend(wires);
+                Ok(inverse)
+            }
+            Op::Connect { src, output, dst, input } => {
+                let s = self.resolve(eng, src)?;
+                let d = self.resolve(eng, dst)?;
+                let previous = eng.source_of(d, input);
+                eng.connect(s, output, d, input, false)?;
+                let mut inverse = vec![Op::Disconnect { dst: dst.clone(), input: input.clone() }];
+                if let Some((p, p_out)) = previous {
+                    inverse.push(Op::Connect {
+                        src: eng.uid(p)?.to_string(),
+                        output: p_out,
+                        dst: dst.clone(),
+                        input: input.clone(),
+                    });
+                }
+                Ok(inverse)
+            }
+            Op::Disconnect { dst, input } => {
+                let d = self.resolve(eng, dst)?;
+                let previous = eng.source_of(d, input);
+                eng.disconnect(d, input)?;
+                Ok(match previous {
+                    Some((p, p_out)) => vec![Op::Connect {
+                        src: eng.uid(p)?.to_string(),
+                        output: p_out,
+                        dst: dst.clone(),
+                        input: input.clone(),
+                    }],
+                    None => vec![],
+                })
+            }
+            Op::SetParam { uid, name, value } => {
+                let id = self.resolve(eng, uid)?;
+                let old = eng.param(id, name)?;
+                eng.set_param(id, name, value.clone())?;
+                Ok(vec![Op::SetParam { uid: uid.clone(), name: name.clone(), value: old }])
+            }
+            Op::SetTitle { uid, title } => {
+                let id = self.resolve(eng, uid)?;
+                let old = eng.title(id)?.to_string();
+                eng.set_title(id, title)?;
+                Ok(vec![Op::SetTitle { uid: uid.clone(), title: old }])
+            }
+            Op::SetState { uid, state } => {
+                let id = self.resolve(eng, uid)?;
+                let old = eng.state(id)?;
+                eng.set_state(id, *state)?;
+                Ok(vec![Op::SetState { uid: uid.clone(), state: old }])
+            }
+            Op::SetMeta { uid, meta } => {
+                self.resolve(eng, uid)?;
+                let old = self.meta(uid);
+                self.meta.insert(uid.clone(), meta.clone());
+                Ok(vec![Op::SetMeta { uid: uid.clone(), meta: old }])
+            }
+        }
+    }
+
+    /// Apply `ops` in order; on failure undo what was applied and fail.
+    pub fn apply_all(&mut self, eng: &mut Engine, ops: &[Op]) -> Result<Vec<Op>, DocError> {
+        let mut inverses: Vec<Vec<Op>> = Vec::new();
+        for op in ops {
+            match self.apply(eng, op) {
+                Ok(inv) => inverses.push(inv),
+                Err(e) => {
+                    for inv in inverses.iter().rev() {
+                        for undo in inv {
+                            self.apply(eng, undo).ok();
+                        }
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        // The inverse of a sequence: each op's inverse, last op first.
+        Ok(inverses.into_iter().rev().flatten().collect())
+    }
+
+    // ── recorded edits ───────────────────────────────────────────
+
+    /// Apply and record. The change joins the open macro (or opens one).
+    pub fn edit(
+        &mut self,
+        eng: &mut Engine,
+        label: &str,
+        kind: Kind,
+        ops: Vec<Op>,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let inverse = self.apply_all(eng, &ops)?;
+        Ok(self.history.push(Change { label: label.to_string(), kind, forward: ops, inverse }, now))
+    }
+
+    /// A new node of `class_name` at `pos`; returns its uid.
+    pub fn add_node(
+        &mut self,
+        eng: &mut Engine,
+        class_name: &str,
+        pos: (f64, f64),
+        now: u64,
+    ) -> Result<String, DocError> {
+        let (spec, _) =
+            self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
+        let uid = new_uid();
+        let snap = NodeSnapshot {
+            uid: uid.clone(),
+            class_name: spec.class_name.clone(),
+            title: spec.title.clone(),
+            params: vec![],
+            kernel_state: Value::None,
+            state: NodeState::Normal,
+            meta: NodeMeta { pos, ..Default::default() },
+        };
+        self.edit(
+            eng,
+            &format!("Add {}", spec.title),
+            Kind::Structure,
+            vec![Op::AddNode(Box::new(snap))],
+            now,
+        )?;
+        Ok(uid)
+    }
+
+    pub fn remove_nodes(&mut self, eng: &mut Engine, uids: &[String], now: u64) -> Result<Pushed, DocError> {
+        let ops = uids.iter().map(|u| Op::RemoveNode { uid: u.clone() }).collect();
+        let label =
+            if uids.len() == 1 { "Remove node".to_string() } else { format!("Remove {} nodes", uids.len()) };
+        self.edit(eng, &label, Kind::Structure, ops, now)
+    }
+
+    pub fn connect(
+        &mut self,
+        eng: &mut Engine,
+        src: &str,
+        output: &str,
+        dst: &str,
+        input: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let op = Op::Connect { src: src.into(), output: output.into(), dst: dst.into(), input: input.into() };
+        self.edit(eng, "Connect", Kind::Structure, vec![op], now)
+    }
+
+    pub fn disconnect(
+        &mut self,
+        eng: &mut Engine,
+        dst: &str,
+        input: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let op = Op::Disconnect { dst: dst.into(), input: input.into() };
+        self.edit(eng, "Disconnect", Kind::Structure, vec![op], now)
+    }
+
+    /// A value edit (`WidgetValueCommand`). An unchanged value records
+    /// nothing.
+    pub fn set_param(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        value: Value,
+        coalesce: Coalesce,
+        now: u64,
+    ) -> Result<Option<Pushed>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        if eng.param(id, name)? == value {
+            return Ok(None);
+        }
+        let kind = Kind::Value { node: uid.into(), name: name.into(), coalesce };
+        let op = Op::SetParam { uid: uid.into(), name: name.into(), value };
+        self.edit(eng, &format!("Change '{name}'"), kind, vec![op], now).map(Some)
+    }
+
+    pub fn set_title(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        title: &str,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let op = Op::SetTitle { uid: uid.into(), title: title.into() };
+        self.edit(eng, "Rename node", Kind::Ui, vec![op], now)
+    }
+
+    pub fn set_state(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        state: NodeState,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let op = Op::SetState { uid: uid.into(), state };
+        self.edit(eng, "Change node state", Kind::Structure, vec![op], now)
+    }
+
+    pub fn move_nodes(
+        &mut self,
+        eng: &mut Engine,
+        moves: &[(String, (f64, f64))],
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let ops = moves
+            .iter()
+            .map(|(uid, pos)| Op::SetMeta {
+                uid: uid.clone(),
+                meta: NodeMeta { pos: *pos, ..self.meta(uid) },
+            })
+            .collect();
+        self.edit(eng, "Move nodes", Kind::Ui, ops, now)
+    }
+
+    pub fn resize_node(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        size: (f64, f64),
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { size: Some(size), ..self.meta(uid) };
+        self.edit(eng, "Resize node", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+    }
+
+    pub fn set_minimized(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        minimized: bool,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { minimized, ..self.meta(uid) };
+        self.edit(eng, "Toggle minimize", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+    }
+
+    // ── history, through the document ────────────────────────────
+
+    pub fn begin_macro(&mut self, label: &str) {
+        self.history.begin_macro(label);
+    }
+
+    pub fn end_macro(&mut self) {
+        self.history.end_macro();
+    }
+
+    /// Step the history with the engine's own fence.
+    pub fn tick(&mut self, eng: &Engine, now: u64) {
+        self.history.tick(now, eng.fence().count());
+    }
+
+    /// Like [`Document::tick`] with extra holders the host knows about
+    /// (Qt workers, subprocesses not driven through engine jobs).
+    pub fn tick_with(&mut self, eng: &Engine, now: u64, host_fence: usize) {
+        self.history.tick(now, eng.fence().count() + host_fence);
+    }
+
+    /// Undo the top entry. `Ok(false)` when there is nothing to undo; on
+    /// failure the entry stays on the undo stack.
+    pub fn undo(&mut self, eng: &mut Engine, now: u64) -> Result<bool, DocError> {
+        let Some(ops) = self.history.undo(now) else { return Ok(false) };
+        if let Err(e) = self.apply_all(eng, &ops) {
+            self.history.undo_failed();
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    pub fn redo(&mut self, eng: &mut Engine, now: u64) -> Result<bool, DocError> {
+        let Some(ops) = self.history.redo(now) else { return Ok(false) };
+        if let Err(e) = self.apply_all(eng, &ops) {
+            self.history.redo_failed();
+            return Err(e);
+        }
+        Ok(true)
+    }
+
+    pub fn take_events(&mut self) -> Vec<HistoryEvent> {
+        self.history.take_events()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernels::Catalog;
+
+    struct T {
+        eng: Engine,
+        doc: Document,
+        now: u64,
+    }
+
+    impl T {
+        fn new() -> Self {
+            T { eng: Engine::new(), doc: Document::new(Arc::new(Catalog::builtin())), now: 0 }
+        }
+        /// Let the open macro close (fence idle).
+        fn settle(&mut self) {
+            for _ in 0..6 {
+                self.now += 1;
+                self.doc.tick(&self.eng, self.now);
+            }
+        }
+        fn id(&mut self, uid: &str) -> NodeId {
+            self.doc.resolve(&self.eng, uid).unwrap()
+        }
+        fn value(&mut self, uid: &str) -> Value {
+            let id = self.id(uid);
+            self.eng.request(id, "result").unwrap()
+        }
+        fn graph(&mut self) -> (String, String) {
+            let a = self.doc.add_node(&mut self.eng, "Constant", (0.0, 0.0), self.now).unwrap();
+            let m = self.doc.add_node(&mut self.eng, "PythonArithmeticNode", (200.0, 0.0), self.now).unwrap();
+            let (eng, now) = (&mut self.eng, self.now);
+            self.doc.set_param(eng, &a, "value", Value::Float(21.0), Coalesce::Window, now).unwrap();
+            self.doc.set_param(eng, &m, "op", "Multiply (A * B)".into(), Coalesce::Window, now).unwrap();
+            self.doc.set_param(eng, &m, "B", Value::Float(2.0), Coalesce::Window, now).unwrap();
+            self.doc.connect(eng, &a, "out", &m, "A", now).unwrap();
+            self.settle();
+            (a, m)
+        }
+    }
+
+    #[test]
+    fn catalog_classes_resolve() {
+        let c = Catalog::builtin();
+        assert!(c.make("Constant").is_some(), "class names: {:?}", c.kinds());
+        assert!(c.make("PythonArithmeticNode").is_some());
+    }
+
+    #[test]
+    fn building_a_graph_is_one_undo_step_and_undo_removes_it_all() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        assert_eq!(t.value(&m), Value::Float(42.0));
+        assert_eq!(t.doc.history().undo_len(), 1, "one macro for the whole build");
+        assert!(t.doc.undo(&mut t.eng, t.now).unwrap());
+        assert!(t.eng.node_ids().is_empty());
+        t.settle();
+        assert!(t.doc.redo(&mut t.eng, t.now).unwrap());
+        assert_eq!(t.value(&m), Value::Float(42.0), "redo rebuilds nodes, values and wires");
+    }
+
+    #[test]
+    fn removing_a_node_and_undoing_restores_params_wires_and_layout() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        t.doc.move_nodes(&mut t.eng, &[(a.clone(), (10.0, 20.0))], t.now).unwrap();
+        t.settle();
+        t.doc.remove_nodes(&mut t.eng, &[a.clone()], t.now).unwrap();
+        t.settle();
+        let mid = t.id(&m);
+        assert_eq!(t.eng.source_of(mid, "A"), None);
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        t.settle();
+        assert_eq!(t.value(&m), Value::Float(42.0));
+        assert_eq!(t.doc.meta(&a).pos, (10.0, 20.0));
+        let aid = t.id(&a);
+        assert_eq!(t.eng.param(aid, "value").unwrap(), Value::Float(21.0));
+    }
+
+    #[test]
+    fn removing_two_connected_nodes_restores_the_wire_between_them() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        t.doc.remove_nodes(&mut t.eng, &[a.clone(), m.clone()], t.now).unwrap();
+        t.settle();
+        assert!(t.eng.node_ids().is_empty());
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert_eq!(t.value(&m), Value::Float(42.0));
+        assert_eq!(t.eng.connections().len(), 1);
+    }
+
+    #[test]
+    fn rewiring_an_input_undoes_to_the_previous_source() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        let b = t.doc.add_node(&mut t.eng, "Constant", (0.0, 100.0), t.now).unwrap();
+        t.doc.set_param(&mut t.eng, &b, "value", Value::Float(5.0), Coalesce::Window, t.now).unwrap();
+        t.settle();
+        t.doc.connect(&mut t.eng, &b, "out", &m, "A", t.now).unwrap();
+        t.settle();
+        assert_eq!(t.value(&m), Value::Float(10.0));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert_eq!(t.value(&m), Value::Float(42.0), "the wire from {a} is back");
+    }
+
+    #[test]
+    fn a_slider_drag_is_one_step_back_to_the_value_before_it() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        for (i, v) in [3.0, 4.0, 5.0].into_iter().enumerate() {
+            t.now += 100 * (i as u64 + 1);
+            t.doc.set_param(&mut t.eng, &m, "B", Value::Float(v), Coalesce::Window, t.now).unwrap();
+            t.settle();
+        }
+        assert_eq!(t.value(&m), Value::Float(105.0));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert_eq!(t.value(&m), Value::Float(42.0));
+        assert_eq!(t.doc.history().undo_len(), 1);
+    }
+
+    #[test]
+    fn unchanged_values_record_nothing() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        let r = t.doc.set_param(&mut t.eng, &m, "B", Value::Float(2.0), Coalesce::Window, t.now).unwrap();
+        assert_eq!(r, None);
+    }
+
+    #[test]
+    fn a_running_job_holds_the_macro_and_the_restore() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        let mid = t.id(&m);
+        t.eng.set_dirty(mid);
+        let job = t.eng.prepare(mid).unwrap().expect("job");
+        assert_eq!(t.eng.fence().count(), 1);
+        t.doc.set_title(&mut t.eng, &m, "Doubler", t.now).unwrap();
+        t.settle();
+        assert!(t.doc.history().in_macro(), "fence held by the job");
+        drop(job); // finished or not: the token is released
+        assert_eq!(t.eng.fence().count(), 0);
+        t.settle();
+        assert!(!t.doc.history().in_macro());
+    }
+
+    #[test]
+    fn a_finished_job_releases_the_fence() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        let mid = t.id(&m);
+        t.eng.set_dirty(mid);
+        let mut job = t.eng.prepare(mid).unwrap().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| job.run());
+        });
+        assert_eq!(t.eng.fence().count(), 1);
+        t.eng.finish(job);
+        assert_eq!(t.eng.fence().count(), 0);
+    }
+
+    #[test]
+    fn ui_edits_and_state_round_trip() {
+        let mut t = T::new();
+        let (a, _m) = t.graph();
+        t.doc.set_title(&mut t.eng, &a, "Answer", t.now).unwrap();
+        t.doc.resize_node(&mut t.eng, &a, (300.0, 120.0), t.now).unwrap();
+        t.doc.set_minimized(&mut t.eng, &a, true, t.now).unwrap();
+        t.doc.set_state(&mut t.eng, &a, NodeState::Disabled, t.now).unwrap();
+        t.settle();
+        let aid = t.id(&a);
+        assert_eq!((t.eng.title(aid).unwrap(), t.eng.state(aid).unwrap()), ("Answer", NodeState::Disabled));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        let aid = t.id(&a);
+        assert_eq!(t.eng.title(aid).unwrap(), "Constant");
+        assert_eq!(t.eng.state(aid).unwrap(), NodeState::Normal);
+        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false });
+    }
+
+    #[test]
+    fn a_failed_undo_keeps_the_entry_and_leaves_the_graph_as_it_was() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        t.doc.set_param(&mut t.eng, &m, "B", Value::Float(3.0), Coalesce::Window, t.now).unwrap();
+        t.settle();
+        // Someone removes the node behind the document's back.
+        let mid = t.id(&m);
+        t.eng.remove_node(mid).unwrap();
+        assert!(t.doc.undo(&mut t.eng, t.now).is_err());
+        assert_eq!(t.doc.history().undo_len(), 2);
+        assert!(t.doc.resolve(&t.eng, &a).is_ok());
+    }
+
+    #[test]
+    fn unknown_classes_are_refused_before_anything_changes() {
+        let mut t = T::new();
+        assert!(matches!(
+            t.doc.add_node(&mut t.eng, "NoSuchNode", (0.0, 0.0), 0),
+            Err(DocError::UnknownClass(_))
+        ));
+        assert!(!t.doc.history().in_macro());
+    }
+}

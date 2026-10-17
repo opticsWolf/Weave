@@ -35,6 +35,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use indexmap::IndexMap;
 use rayon::prelude::*;
 
+use crate::fence::{Fence, FenceToken};
 use crate::node::{Context, DisabledBehavior, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role};
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry};
@@ -155,6 +156,9 @@ enum JobMode {
 /// One evaluation, taken out of the engine to compute anywhere.
 pub struct Job {
     node: NodeId,
+    /// Holds the engine's evaluation fence until the job is finished or
+    /// dropped ([`crate::fence`]).
+    _fence: Option<FenceToken>,
     inputs: ValueMap,
     kernel: Option<Box<dyn Kernel>>,
     ctx: Context,
@@ -190,6 +194,7 @@ pub struct Engine {
     casts_enabled: bool,
     events: Option<Vec<Event>>,
     pools: HashMap<usize, rayon::ThreadPool>,
+    fence: Fence,
 }
 
 impl Default for Engine {
@@ -201,7 +206,7 @@ impl Default for Engine {
 static UID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// A 32-hex-digit id, like Python's `uuid4().hex` (not a real UUID).
-fn new_uid() -> String {
+pub fn new_uid() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -226,7 +231,14 @@ impl Engine {
             casts_enabled: true,
             events: None,
             pools: HashMap::new(),
+            fence: Fence::new(),
         }
+    }
+
+    /// Evaluations in flight (jobs prepared and not yet finished or
+    /// dropped). What the undo history waits on.
+    pub fn fence(&self) -> &Fence {
+        &self.fence
     }
 
     pub fn set_cast_hook(&mut self, hook: Option<Arc<dyn CastHook>>) {
@@ -794,8 +806,15 @@ impl Engine {
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(id, visited, site);
-        let mut job =
-            Job { node: id, inputs: ValueMap::new(), kernel: None, ctx, mode: JobMode::Done, result: None };
+        let mut job = Job {
+            node: id,
+            _fence: Some(self.fence.acquire()),
+            inputs: ValueMap::new(),
+            kernel: None,
+            ctx,
+            mode: JobMode::Done,
+            result: None,
+        };
         match gathered {
             Err(e) => job.result = Some(Err(e)),
             Ok(inputs) => {

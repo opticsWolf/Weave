@@ -1,0 +1,559 @@
+//! Parameter bindings: the mirror system's semantics without widgets.
+//!
+//! Weave's panel mirrors (`weave/panel/mirror_*`) clone a node's Qt
+//! widgets into a dock and keep the pair in sync through
+//! [`MirrorContract`]s: read/write callables, a value signal, display
+//! properties, action forwarding, signal suppression on programmatic
+//! writes. Most of that is about *which value goes where, when*, and none
+//! of that needs Qt:
+//!
+//! * a **surface** is anything that shows one node's parameters: the node
+//!   body on the canvas, a panel mirror, a future GPUI view;
+//! * a write from a surface goes through the [`Document`] (validated by
+//!   the engine, recorded in the undo history with the binding's
+//!   coalescing rule) and is fanned out to every *other* surface of that
+//!   node: the writer is never echoed (`suppress_on_write`);
+//! * values that change any other way (undo, redo, a load, a kernel)
+//!   reach every surface through [`Bindings::refresh`];
+//! * displays and streams from the engine fan out to all surfaces;
+//! * an action pressed on any surface is forwarded to the node
+//!   (`wire_action_proxy`: mirrored buttons work);
+//! * visibility/enabled flags and structure changes are per node, so a
+//!   mirror follows them without knowing how the node decided.
+//!
+//! What stays in the view: widgets, layout, focus, a text field's draft.
+//! A Qt mirror and a GPUI view are both thin renderers of these events.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::document::{DocError, Document};
+use crate::engine::{Engine, Event, NodeId};
+use crate::history::{Coalesce, Pushed};
+use crate::node::Role;
+use crate::value::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SurfaceId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceKind {
+    /// The node's own body on the canvas.
+    Node,
+    /// A panel / dock mirror.
+    Mirror,
+}
+
+/// One parameter as a surface needs it to build a control.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamView {
+    pub name: String,
+    pub role: Role,
+    pub value: Value,
+    pub visible: bool,
+    pub enabled: bool,
+}
+
+/// What a surface must do. Drained by the host with [`Bindings::take_events`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum BindingEvent {
+    /// Show `value` for `name` (never sent to the surface that wrote it).
+    Value { surface: SurfaceId, name: String, value: Value, seq: u64 },
+    /// A display (status text) changed.
+    Display { surface: SurfaceId, name: String, value: Value },
+    /// A streamed value for an output.
+    Stream { surface: SurfaceId, port: String, value: Value },
+    /// Show / hide or enable / disable a control.
+    Ui { surface: SurfaceId, name: String, visible: bool, enabled: bool },
+    /// The node's parameters changed shape: rebuild from this list.
+    Rebuild { surface: SurfaceId, params: Vec<ParamView> },
+    /// An action pressed on `origin`, for the node's host to run.
+    Action { uid: String, name: String, origin: SurfaceId },
+    /// The node is gone; the surface should close.
+    Closed { surface: SurfaceId },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BindingError {
+    #[error("no surface {0:?}")]
+    NoSurface(SurfaceId),
+    #[error("parameter {0:?} is read-only ({1})")]
+    ReadOnly(String, &'static str),
+    #[error("parameter {0:?} is disabled")]
+    Disabled(String),
+    #[error(transparent)]
+    Doc(#[from] DocError),
+}
+
+#[derive(Clone, Debug)]
+struct Surface {
+    uid: String,
+    kind: SurfaceKind,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Flags {
+    visible: bool,
+    enabled: bool,
+}
+
+impl Default for Flags {
+    fn default() -> Self {
+        Flags { visible: true, enabled: true }
+    }
+}
+
+#[derive(Default)]
+pub struct Bindings {
+    next: u32,
+    surfaces: BTreeMap<SurfaceId, Surface>,
+    /// Last value every surface of a node was told, per parameter: the
+    /// baseline `refresh` compares against (`_widget_baselines`).
+    shown: HashMap<(String, String), Value>,
+    coalesce: HashMap<(String, String), Coalesce>,
+    flags: HashMap<(String, String), Flags>,
+    seq: u64,
+    events: Vec<BindingEvent>,
+}
+
+impl Bindings {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn surfaces_of(&self, uid: &str) -> Vec<SurfaceId> {
+        self.surfaces.iter().filter(|(_, s)| s.uid == uid).map(|(id, _)| *id).collect()
+    }
+
+    pub fn surface_count(&self, uid: &str) -> usize {
+        self.surfaces_of(uid).len()
+    }
+
+    fn view(&self, eng: &Engine, id: NodeId, uid: &str) -> Result<Vec<ParamView>, DocError> {
+        Ok(eng
+            .params(id)?
+            .iter()
+            .filter(|(_, p)| p.role != Role::Output)
+            .map(|(name, p)| {
+                let f = self.flags.get(&(uid.to_string(), name.clone())).copied().unwrap_or_default();
+                ParamView {
+                    name: name.clone(),
+                    role: p.role,
+                    value: p.value.clone(),
+                    visible: f.visible,
+                    enabled: f.enabled,
+                }
+            })
+            .collect())
+    }
+
+    /// Open a surface on node `uid`; returns its id and the parameters to
+    /// build controls from (in declaration order).
+    pub fn open(
+        &mut self,
+        doc: &mut Document,
+        eng: &Engine,
+        uid: &str,
+        kind: SurfaceKind,
+    ) -> Result<(SurfaceId, Vec<ParamView>), BindingError> {
+        let id = doc.resolve(eng, uid)?;
+        let params = self.view(eng, id, uid)?;
+        for p in &params {
+            self.shown.entry((uid.to_string(), p.name.clone())).or_insert_with(|| p.value.clone());
+        }
+        self.next += 1;
+        let sid = SurfaceId(self.next);
+        self.surfaces.insert(sid, Surface { uid: uid.to_string(), kind });
+        Ok((sid, params))
+    }
+
+    pub fn close(&mut self, surface: SurfaceId) {
+        if let Some(s) = self.surfaces.remove(&surface) {
+            if self.surface_count(&s.uid) == 0 {
+                self.shown.retain(|(u, _), _| u != &s.uid);
+            }
+        }
+    }
+
+    pub fn kind(&self, surface: SurfaceId) -> Option<SurfaceKind> {
+        self.surfaces.get(&surface).map(|s| s.kind)
+    }
+
+    /// How edits of `uid.name` fold in the undo history
+    /// (`WidgetBinding.coalesce_undo`).
+    pub fn set_coalesce(&mut self, uid: &str, name: &str, coalesce: Coalesce) {
+        self.coalesce.insert((uid.into(), name.into()), coalesce);
+    }
+
+    /// A user edit on `surface`: validate, apply through the document
+    /// (recorded for undo), and show it on every other surface of the node.
+    pub fn write(
+        &mut self,
+        doc: &mut Document,
+        eng: &mut Engine,
+        surface: SurfaceId,
+        name: &str,
+        value: Value,
+        now: u64,
+    ) -> Result<Option<Pushed>, BindingError> {
+        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
+        let id = doc.resolve(eng, &uid)?;
+        let role = eng.params(id).map_err(DocError::from)?.get(name).map(|p| p.role);
+        match role {
+            Some(Role::Display) => return Err(BindingError::ReadOnly(name.into(), "display")),
+            Some(Role::Output) => return Err(BindingError::ReadOnly(name.into(), "output")),
+            None => return Err(DocError::Engine(crate::engine::EngineError::NoParam(id, name.into())).into()),
+            _ => {}
+        }
+        let key = (uid.clone(), name.to_string());
+        if !self.flags.get(&key).copied().unwrap_or_default().enabled {
+            return Err(BindingError::Disabled(name.into()));
+        }
+        let coalesce = self.coalesce.get(&key).copied().unwrap_or(Coalesce::Window);
+        let pushed = doc.set_param(eng, &uid, name, value, coalesce, now)?;
+        // What the engine holds now (it may have normalised the value).
+        let id = doc.resolve(eng, &uid)?;
+        let stored = eng.param(id, name).map_err(DocError::from)?;
+        self.fan_out_value(&uid, name, stored, Some(surface));
+        Ok(pushed)
+    }
+
+    fn fan_out_value(&mut self, uid: &str, name: &str, value: Value, except: Option<SurfaceId>) {
+        self.seq += 1;
+        let seq = self.seq;
+        self.shown.insert((uid.to_string(), name.to_string()), value.clone());
+        for sid in self.surfaces_of(uid) {
+            if Some(sid) != except {
+                self.events.push(BindingEvent::Value {
+                    surface: sid,
+                    name: name.into(),
+                    value: value.clone(),
+                    seq,
+                });
+            }
+        }
+    }
+
+    /// An action (button) pressed on `surface`, forwarded to the node.
+    pub fn invoke(&mut self, surface: SurfaceId, name: &str) -> Result<(), BindingError> {
+        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
+        if !self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled {
+            return Err(BindingError::Disabled(name.into()));
+        }
+        self.events.push(BindingEvent::Action { uid, name: name.into(), origin: surface });
+        Ok(())
+    }
+
+    /// The node changed a control's visibility or enabled state.
+    pub fn set_ui(&mut self, uid: &str, name: &str, visible: bool, enabled: bool) {
+        self.flags.insert((uid.into(), name.into()), Flags { visible, enabled });
+        for sid in self.surfaces_of(uid) {
+            self.events.push(BindingEvent::Ui { surface: sid, name: name.into(), visible, enabled });
+        }
+    }
+
+    /// The node's parameters were added, removed or retyped: every
+    /// surface rebuilds (`_on_structure_changed`).
+    pub fn structure_changed(
+        &mut self,
+        doc: &mut Document,
+        eng: &Engine,
+        uid: &str,
+    ) -> Result<(), BindingError> {
+        let id = doc.resolve(eng, uid)?;
+        let params = self.view(eng, id, uid)?;
+        self.shown.retain(|(u, _), _| u != uid);
+        for p in &params {
+            self.shown.insert((uid.to_string(), p.name.clone()), p.value.clone());
+        }
+        for sid in self.surfaces_of(uid) {
+            self.events.push(BindingEvent::Rebuild { surface: sid, params: params.clone() });
+        }
+        Ok(())
+    }
+
+    /// Bring every surface up to date with the engine: values changed by
+    /// undo, redo, loads or kernels; nodes that disappeared close their
+    /// surfaces. Cheap: only bound nodes are read.
+    pub fn refresh(&mut self, doc: &mut Document, eng: &Engine) {
+        let uids: Vec<String> = {
+            let mut u: Vec<String> = self.surfaces.values().map(|s| s.uid.clone()).collect();
+            u.sort();
+            u.dedup();
+            u
+        };
+        for uid in uids {
+            let Ok(id) = doc.resolve(eng, &uid) else {
+                for sid in self.surfaces_of(&uid) {
+                    self.surfaces.remove(&sid);
+                    self.events.push(BindingEvent::Closed { surface: sid });
+                }
+                self.shown.retain(|(u, _), _| u != &uid);
+                continue;
+            };
+            let Ok(params) = eng.params(id) else { continue };
+            let changed: Vec<(String, Value)> = params
+                .iter()
+                .filter(|(_, p)| !matches!(p.role, Role::Output | Role::Display))
+                .filter(|(n, p)| self.shown.get(&(uid.clone(), (*n).clone())) != Some(&p.value))
+                .map(|(n, p)| (n.clone(), p.value.clone()))
+                .collect();
+            for (name, value) in changed {
+                self.fan_out_value(&uid, &name, value, None);
+            }
+        }
+    }
+
+    /// Route engine events (drained by the host with `take_events`):
+    /// displays and streams go to every surface of their node.
+    pub fn on_engine_events(&mut self, doc: &mut Document, eng: &mut Engine, events: &[Event]) {
+        for ev in events {
+            let Event::Display(id, name) = ev else { continue };
+            let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
+            let Some(value) = eng.displays(*id).ok().and_then(|d| d.get(name).cloned()) else { continue };
+            for sid in self.surfaces_of(&uid) {
+                self.events.push(BindingEvent::Display {
+                    surface: sid,
+                    name: name.clone(),
+                    value: value.clone(),
+                });
+            }
+        }
+        // Streams are taken, not peeked: every surface gets each one once.
+        let bound: Vec<String> = self.surfaces.values().map(|s| s.uid.clone()).collect();
+        let mut seen = std::collections::HashSet::new();
+        for uid in bound {
+            if !seen.insert(uid.clone()) {
+                continue;
+            }
+            let Ok(id) = doc.resolve(eng, &uid) else { continue };
+            let Ok(streams) = eng.take_streams(id) else { continue };
+            for (port, value) in streams {
+                for sid in self.surfaces_of(&uid) {
+                    self.events.push(BindingEvent::Stream {
+                        surface: sid,
+                        port: port.clone(),
+                        value: value.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn take_events(&mut self) -> Vec<BindingEvent> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::kernels::Catalog;
+
+    struct T {
+        eng: Engine,
+        doc: Document,
+        b: Bindings,
+        now: u64,
+    }
+
+    impl T {
+        fn new() -> Self {
+            let mut eng = Engine::new();
+            eng.record_events(true);
+            T { eng, doc: Document::new(Arc::new(Catalog::builtin())), b: Bindings::new(), now: 0 }
+        }
+        fn settle(&mut self) {
+            for _ in 0..6 {
+                self.now += 1;
+                self.doc.tick(&self.eng, self.now);
+            }
+        }
+        fn node(&mut self) -> String {
+            let uid = self.doc.add_node(&mut self.eng, "PythonArithmeticNode", (0.0, 0.0), self.now).unwrap();
+            self.settle();
+            uid
+        }
+        fn values_for(&mut self, s: SurfaceId) -> Vec<(String, Value)> {
+            self.b
+                .take_events()
+                .into_iter()
+                .filter_map(|e| match e {
+                    BindingEvent::Value { surface, name, value, .. } if surface == s => Some((name, value)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn open_gives_the_controls_in_declaration_order() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (_, params) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+        assert!(names.contains(&"op") && names.contains(&"B"), "{names:?}");
+        assert!(params.iter().all(|p| p.visible && p.enabled));
+    }
+
+    #[test]
+    fn a_write_reaches_the_other_surfaces_and_not_the_writer() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (node, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (mirror, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.b.write(&mut t.doc, &mut t.eng, mirror, "B", Value::Float(7.0), t.now).unwrap();
+        let events = t.b.take_events();
+        assert_eq!(events.len(), 1);
+        assert!(matches!(&events[0], BindingEvent::Value { surface, name, value: Value::Float(v), .. }
+            if *surface == node && name == "B" && *v == 7.0));
+        let id = t.doc.resolve(&t.eng, &uid).unwrap();
+        assert_eq!(t.eng.param(id, "B").unwrap(), Value::Float(7.0));
+    }
+
+    #[test]
+    fn undo_reaches_every_surface_through_refresh() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (node, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (mirror, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.b.write(&mut t.doc, &mut t.eng, node, "B", Value::Float(9.0), t.now).unwrap();
+        t.settle();
+        t.b.take_events();
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        t.b.refresh(&mut t.doc, &t.eng);
+        let ev = t.b.take_events();
+        let to = |s: SurfaceId| {
+            ev.iter().any(
+                |e| matches!(e, BindingEvent::Value { surface, name, .. } if *surface == s && name == "B"),
+            )
+        };
+        assert!(to(node) && to(mirror), "{ev:?}");
+        t.b.refresh(&mut t.doc, &t.eng);
+        assert!(t.b.take_events().is_empty(), "nothing changed, nothing sent");
+    }
+
+    #[test]
+    fn displays_are_read_only_and_fan_out() {
+        let mut t = T::new();
+        let a = t.doc.add_node(&mut t.eng, "Constant", (0.0, 0.0), t.now).unwrap();
+        let m = t.node();
+        let (eng, doc, now) = (&mut t.eng, &mut t.doc, t.now);
+        doc.set_param(eng, &a, "value", Value::Float(1.0), Coalesce::Window, now).unwrap();
+        doc.connect(eng, &a, "out", &m, "A", now).unwrap();
+        let (s1, params) = t.b.open(&mut t.doc, &t.eng, &m, SurfaceKind::Node).unwrap();
+        let (s2, _) = t.b.open(&mut t.doc, &t.eng, &m, SurfaceKind::Mirror).unwrap();
+        let display = params.iter().find(|p| p.role == Role::Display).expect("status display");
+        assert_eq!(display.name, "status");
+        assert!(matches!(
+            t.b.write(&mut t.doc, &mut t.eng, s1, "status", Value::Str("x".into()), t.now),
+            Err(BindingError::ReadOnly(..))
+        ));
+        let mid = t.doc.resolve(&t.eng, &m).unwrap();
+        t.eng.take_events();
+        t.eng.request(mid, "result").unwrap();
+        let engine_events = t.eng.take_events();
+        t.b.on_engine_events(&mut t.doc, &mut t.eng, &engine_events);
+        let ev = t.b.take_events();
+        let displays: Vec<SurfaceId> = ev
+            .iter()
+            .filter_map(|e| match e {
+                BindingEvent::Display { surface, .. } => Some(*surface),
+                _ => None,
+            })
+            .collect();
+        assert!(engine_events.iter().any(|e| matches!(e, Event::Display(..))));
+        assert!(displays.contains(&s1) && displays.contains(&s2), "{ev:?}");
+        assert!(ev.iter().any(
+            |e| matches!(e, BindingEvent::Display { value: Value::Str(s), .. } if s.starts_with("Result"))
+        ));
+    }
+
+    #[test]
+    fn actions_are_forwarded_to_the_node_and_disabled_controls_refuse() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (mirror, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.b.invoke(mirror, "reset").unwrap();
+        assert_eq!(
+            t.b.take_events(),
+            vec![BindingEvent::Action { uid: uid.clone(), name: "reset".into(), origin: mirror }]
+        );
+        t.b.set_ui(&uid, "B", true, false);
+        assert!(matches!(
+            t.b.write(&mut t.doc, &mut t.eng, mirror, "B", Value::Float(1.0), t.now),
+            Err(BindingError::Disabled(_))
+        ));
+        let ev = t.b.take_events();
+        assert_eq!(
+            ev,
+            vec![BindingEvent::Ui { surface: mirror, name: "B".into(), visible: true, enabled: false }]
+        );
+    }
+
+    #[test]
+    fn a_coalescing_binding_folds_a_slow_run_into_one_undo_step() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (s, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        t.b.set_coalesce(&uid, "op", Coalesce::Run);
+        for op in ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"] {
+            t.now += 5_000;
+            t.b.write(&mut t.doc, &mut t.eng, s, "op", op.into(), t.now).unwrap();
+            t.settle();
+        }
+        assert_eq!(t.doc.history().undo_len(), 2, "add node + one run");
+    }
+
+    #[test]
+    fn removing_the_node_closes_its_surfaces_and_undo_can_reopen() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (s1, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (s2, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.doc.remove_nodes(&mut t.eng, &[uid.clone()], t.now).unwrap();
+        t.settle();
+        t.b.refresh(&mut t.doc, &t.eng);
+        let ev = t.b.take_events();
+        assert!(
+            ev.contains(&BindingEvent::Closed { surface: s1 })
+                && ev.contains(&BindingEvent::Closed { surface: s2 })
+        );
+        assert_eq!(t.b.surface_count(&uid), 0);
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert!(t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).is_ok());
+    }
+
+    #[test]
+    fn a_mirror_writing_while_the_node_writes_ends_in_one_state() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (node, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (mirror, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.b.write(&mut t.doc, &mut t.eng, node, "B", Value::Float(1.0), t.now).unwrap();
+        t.b.write(&mut t.doc, &mut t.eng, mirror, "B", Value::Float(2.0), t.now).unwrap();
+        let node_saw = t.values_for(node);
+        assert_eq!(node_saw, vec![("B".to_string(), Value::Float(2.0))]);
+        let id = t.doc.resolve(&t.eng, &uid).unwrap();
+        assert_eq!(t.eng.param(id, "B").unwrap(), Value::Float(2.0));
+    }
+
+    #[test]
+    fn structure_changes_rebuild_every_surface() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (s1, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (s2, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        t.b.structure_changed(&mut t.doc, &t.eng, &uid).unwrap();
+        let rebuilt: Vec<SurfaceId> =
+            t.b.take_events()
+                .into_iter()
+                .filter_map(|e| match e {
+                    BindingEvent::Rebuild { surface, .. } => Some(surface),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(rebuilt, vec![s1, s2]);
+    }
+}

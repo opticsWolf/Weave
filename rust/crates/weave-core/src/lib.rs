@@ -15,6 +15,13 @@
 //! * [`topo`] -- closure, topological order, levels (`graph.py`).
 //! * [`kernels`] -- native kernels and the catalog graph files use.
 //! * [`serial`] -- the `weave-headless-1.0` graph file format.
+//! * [`fence`] -- evaluations in flight, as tokens that release on drop.
+//! * [`history`] -- undo/redo with fence-aware macros, merging and the
+//!   clean mark (`canvas/undo_manager.py`), with the clock in the host.
+//! * [`document`] -- edits as engine operations with inverses, node
+//!   layout, and the history over them (`canvas/undo_commands.py`).
+//! * [`bindings`] -- parameter surfaces: the panel-mirror semantics
+//!   (`panel/mirror_*`) without widgets.
 //!
 //! The `weave-py` crate wraps this as the Python module `weave_rs`.
 //!
@@ -38,7 +45,11 @@
 //! assert_eq!(eng.request(mul, "result").unwrap(), Value::Float(42.0));
 //! ```
 
+pub mod bindings;
+pub mod document;
 pub mod engine;
+pub mod fence;
+pub mod history;
 pub mod kernels;
 pub mod node;
 pub mod serial;
@@ -46,6 +57,10 @@ pub mod topo;
 pub mod types;
 pub mod value;
 
+pub use bindings::{BindingError, BindingEvent, Bindings, ParamView, SurfaceId, SurfaceKind};
+pub use document::{DocError, Document, NodeFactory, NodeMeta, NodeSnapshot, Op};
 pub use engine::{Engine, EngineError, Event, Job, NodeId, Pulled};
+pub use fence::{Fence, FenceToken};
+pub use history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 pub use node::{Context, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role};
 pub use value::{Value, ValueMap};
