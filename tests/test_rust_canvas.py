@@ -40,6 +40,53 @@ def canvas(qapp, monkeypatch):
     return c
 
 
+try:
+    from weave.node.multiprocess import MultiprocessingNode as _MPBase
+
+    class _MPTriple(_MPBase):
+        """Module level: the subprocess unpickles compute by reference."""
+
+        def __init__(self):
+            super().__init__("Triple")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        @staticmethod
+        def compute(inputs):
+            return {"out": (inputs.get("in") or 0) * 3}
+except ImportError:  # pragma: no cover
+    _MPTriple = None
+
+if _MPTriple is not None:
+    from PySide6.QtCore import QObject, QRunnable, Signal
+
+    class _MPSignals(QObject):
+        finished = Signal(object)
+        error = Signal(object)
+        cancelled = Signal()
+        progress = Signal(int)
+        intermediate = Signal(object)
+
+    class _InProcessMPWorker(QRunnable):
+        """MultiprocessingWorker's interface, computing in this process."""
+
+        gate = None
+
+        def __init__(self, compute_fn, inputs, cancel_token):
+            super().__init__()
+            self.setAutoDelete(True)
+            self._fn, self._inputs, self._token = compute_fn, inputs, cancel_token
+            self.signals = _MPSignals()
+
+        def run(self):
+            if self.gate is not None:
+                self.gate.wait(10.0)
+            try:
+                self.signals.finished.emit(self._fn(dict(self._inputs)))
+            except Exception as exc:  # noqa: BLE001
+                self.signals.error.emit((exc, ""))
+
+
 def _events(ms=40):
     from PySide6.QtCore import QCoreApplication
     deadline = time.monotonic() + ms / 1000.0
@@ -135,21 +182,36 @@ def test_without_the_flag_nothing_changes(qapp, monkeypatch):
     assert isinstance(s._cached_values, dict)
 
 
-def test_multiprocess_nodes_are_not_linked(canvas):
-    from weave.node.multiprocess import MultiprocessingNode
+def test_a_multiprocess_node_dispatches_under_an_engine_job(canvas, monkeypatch):
+    """R5c-4: linked like any other node; the engine gathers its inputs,
+    its job's token is the fence hold while the worker is out, and the
+    result lands in the engine.
 
-    class Blur(MultiprocessingNode):
-        def __init__(self):
-            super().__init__("Blur")
-            self.add_output("out", datatype="any")
-
-        @staticmethod
-        def compute(inputs):
-            return {"out": 1}
-
-    b = Blur()
-    canvas.add_node(b, (0, 0))
-    assert b._engine_link is None
+    The subprocess is replaced by an in-process stand-in: this repository's
+    process bridge cannot dispatch at all (it hands an ``mp.Event`` and an
+    ``mp.Queue`` to ``Pool.apply_async``, which refuses them), with or
+    without the engine.
+    """
+    if _MPTriple is None:
+        pytest.skip("multiprocessing nodes unavailable")
+    import weave.node.multiprocess as mp_mod
+    monkeypatch.setattr(mp_mod, "MultiprocessingWorker", _InProcessMPWorker)
+    gate = threading.Event()
+    _InProcessMPWorker.gate = gate
+    Src, _D, _C = _classes()
+    s, m = Src(), _MPTriple()
+    _add(canvas, s, m)
+    _wire(canvas, (s, m))
+    assert m._engine_link is not None and m._engine_link.gathers
+    eng = canvas.canvas_engine.engine
+    assert _until(lambda: m._is_computing)
+    assert any(label == "subprocess" for _u, label, _t in eng.fence_tokens())
+    assert m._fence_token >= 1
+    gate.set()
+    assert _until(lambda: m.request_data("out") == 63 and canvas.eval_context.is_idle
+                  and not m._is_computing, 10.0)
+    assert eng.cache_entries(m._engine_link.id) == [("out", 63, True)]
+    assert m._worker_fence_token is None and eng.fence_count() == 0
 
 
 # ── results and jobs ─────────────────────────────────────────────────

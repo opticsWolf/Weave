@@ -222,8 +222,12 @@ class _MultiprocessingMixin:
 
         # Hold the fence — released by inherited ``_release_worker_fence``
         # in any of the worker callbacks.  ``_worker_fence_token`` is the
-        # FenceHold (``None`` once released).
-        self._worker_fence_token = self._hold_eval_fence("subprocess")
+        # FenceHold (``None`` once released).  A node linked to the engine
+        # (R5c-4) holds an engine job instead: its token is the fence hold,
+        # the engine gathers the inputs, and the subprocess computes them.
+        link = self._engine_link
+        if link is None:
+            self._worker_fence_token = self._hold_eval_fence("subprocess")
 
         self._is_computing = True
 
@@ -237,7 +241,14 @@ class _MultiprocessingMixin:
         # dirty, so the next scheduler pass ran the same deterministic
         # failure again.
         try:
-            input_params = self._gather_inputs()
+            if link is not None and link.gathers:
+                job = link.begin_gathered(self, None, "subprocess")
+                self._worker_fence_token = job
+                input_params = job.inputs()
+            else:
+                input_params = self._gather_inputs()
+                if link is not None:
+                    self._worker_fence_token = link.begin(input_params, "subprocess")
         except Exception as exc:
             log.error("_gather_inputs() failed on %s: %s\n%s",
                       type(self).__name__, exc, traceback.format_exc())

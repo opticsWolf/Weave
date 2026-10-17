@@ -35,6 +35,7 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Undo waiting on unrelated computes (global fence) | one counter for the whole scene | waits scoped to the edit's cascade (`fence_scope`, `Engine::fence_count_for`) | **R5b (done)** |
 | Canvas evaluation results and computes (`node/base.py`, `threaded.py`) | Python caches, Qt workers with hand-taken fence holds | engine cache, `prepare_with` / `Job::run` / `abandon`, job tokens | **R5c-1 (done)** |
 | Canvas input gathering (`_gather_inputs`) | Python reads wires and widgets, casts in Python | engine ports, wires and params; `prepare_host` gathers with the registry's casts | **R5c-2 (done)** |
+| Multiprocess evaluations, leak repair | hand-taken subprocess hold; scene-walk audit that zeroes the fence | engine job token; exact `reclaim_leaks` | **R5c-4 (done)** |
 | Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
@@ -93,7 +94,7 @@ R5 is split so each step ships behind the flag with the existing suites green.
 - A merged change keeps its first command as inverse and the latest as forward; `entries()` shows both, and the manager folds them (`mergeWith`) when it presents a stack entry.
 - A `coalesce_undo` rule is evaluated when the change is pushed and sent as `run` or `run_break` (new `Coalesce::RunBreak`).
 - The six bare `QTimer.singleShot` callbacks and the merge timer become **one timer owned by the manager**: 0 ms while a macro or restore can progress, 500 ms while the fence is busy (a fallback), stopped while idle or while an explicit macro waits for `end_macro` (`History::awaiting_end_macro`). `EvaluationContext.released` (every release), `idle` and `compute_finished` wake it.
-- A forced close (fence budget spent) still runs `_audit_fence_holders`, for anonymous tokens, until no anonymous canvas tokens remain (R5c-4).
+- A forced close (fence budget spent) releases exactly the stranded tokens (`EvaluationContext.reclaim_leaks`, R5c-4) instead of running `_audit_fence_holders`.
 - `_undo_stack`, `_redo_stack`, `_restoring`, `_quiescence_pending`, `_in_macro`, `_deferred_pushes`, `_max_fence_retries` and the old callback names stay as views, so the suites run unchanged.
 
 `WEAVE_RUST_UNDO=1` selects it through `create_undo_manager()` at both construction sites (`Canvas.__init__`, `CommandsMixin`); without the extension it falls back to the Python manager with a warning.
@@ -228,16 +229,38 @@ Behind `WEAVE_RUST_CANVAS=1` each canvas gets a `weave_rs.Engine` (`weave/canvas
 
 In the gather, cast and declarative-node suites, linked nodes took the engine gather 43 times and the Python one never. Rust adds four engine tests (host-driven gather, a `None` override falling back to its parameter, ports changing under their wires, a failed host gather).
 
-### R5c-3 to R5e (next)
+### R5c-4 (done): multiprocess nodes as engine jobs; an exact leak reclaim
 
-1. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags (no longer host-driven), so the canvas's pre-pull goes away. The canvas schedules from `Event::Dirty` and repaints from `Evaluated`/`Failed`/`Display`. Restore guards become an engine-side "hold events" scope. Widget values written through `RustBindings` (R4) instead of being read at gather time.
-2. **R5c-4: multiprocess as jobs.** The job runs its compute in the process pool. Once no anonymous canvas tokens remain, `_audit_fence_holders` goes.
-3. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
-4. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+Done before R5c-3, which is the riskiest step (see below). With R5c-4, every canvas evaluation is an engine job.
+
+- **Multiprocess nodes are linked.** `_MultiprocessingMixin._start_worker_evaluation` takes an engine job instead of a hand-taken hold. The engine gathers the inputs, or the class's own gather is used, as with any linked node. The job's token is the fence hold while the subprocess computes, and the result lands in the engine through the cache view. Intermediate frames write into the engine cache too.
+- **`EvaluationContext.reclaim_leaks(scene)`** replaces `_audit_fence_holders` in `RustUndoManager`. Every hold names its owner, so the repair is exact. It releases:
+  - anonymous `acquire()` tokens;
+  - holds whose owner died;
+  - holds of nodes no longer in the scene.
+
+  It never touches a live node's hold (a long compute is not a leak) or an engine job's token. The Python manager keeps its audit, which zeroed the whole fence whenever no node in the scene counted a token.
+- **Found, not fixed: the process bridge cannot dispatch.** `MultiprocessingWorker` hands an `mp.Event` (the cancel token) and an `mp.Queue` (intermediate frames) to `Pool.apply_async`. Python refuses them ("Condition objects should only be shared between processes through inheritance"), so every real subprocess run ends in ERROR, with or without the flags. The existing tests exercise only the pickling contract and never spawn a process. The usual fix is a `Manager()`-backed event and queue, or handing them to the pool's initializer. The R5c-4 test uses an in-process stand-in for the worker.
+
+**Tests.**
+- `tests/test_rust_canvas.py` (21): the multiprocess node dispatches under an engine job ("subprocess" token, the node's `_fence_token`, the result in the engine, the fence idle afterwards).
+- `tests/test_fence_holds.py` (13): exactly the stranded tokens are reclaimed; a live owner's hold survives a spent budget.
+
+### R5c-3, R5d, R5e (next)
+
+1. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags and the canvas schedules from `Event::Dirty`. This needs:
+   - wires mirrored *eagerly* (today they are synced at gather time);
+   - propagation through unlinked nodes (none are left except custom-`evaluate` classes);
+   - the restore guard (a node does not become dirty while the canvas restores), as an engine-side hold on propagation;
+   - the per-node hooks kept as they are: cancel-on-dirty, pending re-runs, manual-mode repaint.
+
+   Then the pre-pull goes, the engine pulls, and evaluating, scheduling and repainting follow `Evaluated`/`Failed`/`Display` events. Widget values are written through `RustBindings` (R4) instead of being read at gather time.
+2. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
+3. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
-- the existing canvas and undo tests pass with the flag on (R5a, R5b: met);
-- `_audit_fence_holders` and the fence circuit breaker are deleted under the flag (R5c-4).
+- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1, R5c-2, R5c-4: met);
+- `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
 ## R6–R10, acceptance in one line each
 

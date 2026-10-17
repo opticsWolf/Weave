@@ -285,9 +285,13 @@ class RustUndoManager(UndoManager):
             f"~{self._h.fence_budget_ms / 1000.0:.1f}s (or past the "
             f"{self._h.fence_hard_limit_ms / 1000.0:.0f}s limit) while {where}; "
             f"held by {holders}. Continuing without waiting for it.")
-        # Canvas workers still count the Qt fence by hand until they run
-        # as engine jobs (R5b); a provable leak is repaired here as before.
-        self._audit_fence_holders(fence, where)
+        # Every hold names its owner, so the repair is exact: anonymous
+        # tokens and holds of dead or departed nodes are released; a live
+        # compute and every engine job are left alone. (The Python
+        # manager's _audit_fence_holders walked the scene and zeroed the
+        # whole fence when no node counted a token.)
+        if ctx is not None:
+            ctx.reclaim_leaks(self._canvas, where)
 
     # Event-driven wakeups: the slots the base class connects.
     def _request_fence_wakeup(self) -> None:

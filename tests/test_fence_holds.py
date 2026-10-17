@@ -240,6 +240,7 @@ def test_a_stuck_fence_is_named_when_the_budget_runs_out(ctx, caplog):
     assert not um.in_macro
     messages = " ".join(r.getMessage() for r in caplog.records)
     assert "held by Fetch (a3f2c1d0) worker" in messages
+    assert stuck.held, "a live owner's hold is not reclaimed (a long compute is not a leak)"
     stuck.release()
 
 
@@ -265,3 +266,29 @@ def test_a_release_wakes_the_history_between_polls(ctx):
     b.release()
     _events(30)
     assert not um.in_macro
+
+
+def test_a_reclaim_releases_exactly_the_stranded_tokens(qapp):
+    """Anonymous tokens, holds of dead owners and of nodes that left the
+    scene go; a live node's hold stays (a long compute is not a leak)."""
+    from weave.canvas.core import Canvas
+    from weave.node.base import ActiveNode
+    canvas = Canvas()
+    live, gone = ActiveNode("Live"), ActiveNode("Gone")
+    canvas.add_node(live, (0, 0))
+    canvas.add_node(gone, (200, 0))
+    _events()
+    ctx = canvas.eval_context
+    keep = live._hold_eval_fence("worker")
+    stranded = gone._hold_eval_fence("worker")
+    canvas.removeItem(gone)                  # left without releasing
+    dead_owner = _Owner()
+    orphan = ctx.hold(dead_owner, "worker")  # noqa: F841 - kept: not collected
+    del dead_owner
+    gc.collect()
+    ctx.acquire()
+    assert ctx.count == 4
+    assert ctx.reclaim_leaks(canvas, "test") == 3
+    assert ctx.count == 1 and keep.held and not stranded.held
+    keep.release()
+    assert ctx.is_idle

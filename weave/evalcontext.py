@@ -290,6 +290,49 @@ class EvaluationContext(QObject):
         self._raw -= 1
         self._released()
 
+    def reclaim_leaks(self, scene: Any = None, reason: str = "") -> int:
+        """Release exactly the tokens that provably hold nothing up.
+
+        A spent fence budget used to walk the scene and, if no node in it
+        counted a token, zero the whole fence. Every hold now says whose it
+        is, so the repair can be exact. Reclaimed:
+
+        * anonymous ``acquire()`` tokens (nothing says what they are for);
+        * holds whose owner has been collected;
+        * holds of a node that is no longer in *scene* (a removed node's
+          holds are released when it leaves; one still held is stranded).
+
+        Kept: holds of live nodes in the scene (a long compute is not a
+        leak) and engine job tokens (released with their job; they cannot
+        leak). Returns how many were reclaimed.
+        """
+        dead = []
+        for hold_id, (ref, _kind, _label, _since) in self._holds.items():
+            if ref is None:
+                continue
+            owner = ref()
+            if owner is None:
+                dead.append(hold_id)
+                continue
+            if scene is not None:
+                try:
+                    home = owner.scene() if hasattr(owner, "scene") else scene
+                except RuntimeError:
+                    home = None
+                if home is not scene:
+                    dead.append(hold_id)
+        count = self._raw + len(dead)
+        if count == 0:
+            return 0
+        log.error("EvaluationContext.reclaim_leaks: releasing %d stranded fence "
+                  "token(s)%s [%s]", count, f" ({reason})" if reason else "",
+                  self.describe_holders())
+        self._raw = 0
+        for hold_id in dead:
+            self._holds.pop(hold_id, None)
+        self._released()
+        return count
+
     def force_reset(self, reason: str = "") -> None:
         """Circuit breaker: zero a leaked fence and emit :attr:`idle`.
 

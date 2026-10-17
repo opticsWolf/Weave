@@ -25,9 +25,11 @@ linked nodes with the registry's casts, widget values as parameters,
 the values of sources the engine does not hold. Dirty marking and
 scheduling stay in Python.
 
-Not linked (they keep the Python path; mixed graphs work, since every
-read goes through ``request_data``): multiprocess nodes, and any class
-that overrides ``evaluate`` or ``request_data`` itself.
+Multiprocess nodes are linked too (R5c-4): the engine gathers their
+inputs and their job's token is the fence hold while the subprocess
+computes. Not linked (they keep the Python path; mixed graphs work, since
+every read goes through ``request_data``): any class that overrides
+``evaluate`` or ``request_data`` itself.
 """
 from __future__ import annotations
 
@@ -70,9 +72,8 @@ def eligible(node: Any) -> bool:
     """Whether *node* evaluates through the engine."""
     from weave.engine.dataflow import DataFlowCore
     from weave.node.base import BaseControlNode
-    from weave.node.multiprocess import _MultiprocessingMixin
     from weave.node.threaded import ThreadedNode
-    if not isinstance(node, BaseControlNode) or isinstance(node, _MultiprocessingMixin):
+    if not isinstance(node, BaseControlNode):
         return False
     cls = type(node)
     if cls.evaluate not in (DataFlowCore.evaluate, ThreadedNode.evaluate):
