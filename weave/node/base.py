@@ -724,6 +724,14 @@ class BaseControlNode(Node, NodeDataFlow):
         if port.is_output:
             return
 
+        link = self._engine_link
+        if link is not None:
+            # The engine's wires follow the canvas at once (R5c-3).
+            try:
+                link.wires_changed(self)
+            except Exception as exc:  # noqa: BLE001 - a gather wires again
+                log.warning("engine: rewiring %s failed: %s", link.uid, exc)
+
         wc = self._widget_core
         if wc is None:
             return

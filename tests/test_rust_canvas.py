@@ -486,24 +486,216 @@ def test_a_cast_and_a_failed_cast_match_the_python_gather(qapp, monkeypatch, val
         assert outcomes["1"][1][0] == "PortCastError"
 
 
-def test_a_disabled_linked_source_is_handed_in_by_the_canvas(canvas):
+@pytest.mark.parametrize("behavior, expected", [
+    ("USE_DEFAULT", 14), ("USE_LAST_VALID", 42), ("USE_NONE", 0), ("PROPAGATE_DISABLED", 0),
+])
+def test_a_disabled_linked_source_is_read_by_the_engine(canvas, behavior, expected):
+    """R5c-3: the engine holds a disabled node's state, behaviour and
+    values, so the wire stays and the engine serves what Python would."""
     from weave.engine.enums import DisabledBehavior, NodeState
-    Src, _D, Custom = _classes()
-    s, c = Src(), Custom()
-    _add(canvas, s, c)
-    _wire(canvas, (s, c))
-    assert _until(lambda: c.request_data("out") == 22)
-    Src2, Double, _C2 = _classes()
-    d = Double()
-    canvas.add_node(d, (400, 0))
+    Src, Double, _C = _classes()
+    s, d = Src(), Double()
+    _add(canvas, s, d)
     _wire(canvas, (s, d))
     assert _until(lambda: d.request_data("out") == 42 and canvas.eval_context.is_idle)
-    s.set_disabled_behavior(DisabledBehavior.USE_DEFAULT)
+    s.set_disabled_behavior(DisabledBehavior[behavior])
     s.set_port_default("out", 7)
     s.set_state(NodeState.DISABLED)
-    assert _until(lambda: d.request_data("out") == 14 and canvas.eval_context.is_idle)
-    assert canvas.canvas_engine.engine.source_of(d._engine_link.id, "in") is None, \
-        "a disabled source is pulled by the canvas, not wired"
+    assert _until(lambda: d.request_data("out") == expected and not d._is_dirty
+                  and canvas.eval_context.is_idle)
+    eng = canvas.canvas_engine.engine
+    assert eng.source_of(d._engine_link.id, "in") == (s._engine_link.id, "out")
+    assert eng.state(s._engine_link.id) == "DISABLED"
+    assert eng.disabled_behavior(s._engine_link.id) == behavior
+
+
+# ── the engine holds the dataflow state and plans the pulls (R5c-3) ──
+
+def test_the_dataflow_flags_are_written_through(canvas):
+    from weave.engine.enums import DisabledBehavior, NodeState
+    Src, _D, _C = _classes()
+    s = Src()
+    _add(canvas, s)
+    eng, eid = canvas.canvas_engine.engine, s._engine_link.id
+    assert _until(lambda: not s._is_dirty and canvas.eval_context.is_idle)
+
+    def engine_view():
+        return (eng.is_dirty(eid), eng.is_busy(eid), eng.is_manual(eid), eng.state(eid),
+                eng.disabled_behavior(eid))
+
+    def python_view():
+        return (s._is_dirty, s._is_computing, s._manual_mode, s._state.name,
+                s._disabled_behavior.name)
+
+    assert engine_view() == python_view()
+    s._manual_mode = True
+    s._is_dirty = True
+    s._disabled_behavior = DisabledBehavior.USE_LAST_VALID
+    s._set_derived_state(NodeState.ERROR)
+    assert engine_view() == python_view() == (True, False, True, "ERROR", "USE_LAST_VALID")
+    assert not eng.is_pullable(eid), "manual"
+    s._state = NodeState.PASSTHROUGH
+    assert eng.is_pullable(eid), "passthrough ignores manual"
+    s._is_computing = True
+    assert not eng.is_pullable(eid), "busy in Python"
+    s._is_computing = False
+
+
+def test_last_valid_values_and_port_defaults_live_in_the_engine(canvas):
+    Src, _D, _C = _classes()
+    s = Src()
+    s.set_port_default("out", 5)                 # before linking: kept in Python
+    _add(canvas, s)
+    eng, link = canvas.canvas_engine.engine, s._engine_link
+    assert eng.values(link.id, "port_defaults") == [("out", 5)], "adopted on attach"
+    assert _until(lambda: not s._is_dirty and canvas.eval_context.is_idle)
+    assert eng.values(link.id, "last_valid") == [("out", 21)], "written by evaluate"
+    s._port_defaults = {"out": 6, "extra": "x"}
+    assert dict(eng.values(link.id, "port_defaults")) == {"out": 6, "extra": "x"}
+    assert s._port_defaults.pop("extra") == "x"
+    assert s._port_defaults.copy() == {"out": 6} and s._port_defaults == {"out": 6}
+    canvas.canvas_engine.detach(s)
+    assert s._port_defaults == {"out": 6} and type(s._port_defaults) is dict
+    assert s._last_valid_values == {"out": 21}
+
+
+def test_wires_reach_the_engine_as_they_change(canvas):
+    from weave.node.port_utils import ConnectionFactory
+    Src, Double, _C = _classes()
+    s, d = Src(), Double()
+    _add(canvas, s, d)
+    eng = canvas.canvas_engine.engine
+    trace = ConnectionFactory.create(canvas, s.outputs[0], d.inputs[0])
+    assert trace
+    # No gather has run yet: the wire is there because the canvas has it.
+    assert eng.source_of(d._engine_link.id, "in") == (s._engine_link.id, "out")
+    for t in list(d.inputs[0].connected_traces):
+        t.remove_from_scene()
+    assert eng.source_of(d._engine_link.id, "in") is None
+
+
+def test_a_node_that_rejoins_brings_its_wires(canvas):
+    Src, Double, _C = _classes()
+    s, d = Src(), Double()
+    _add(canvas, s, d)
+    _wire(canvas, (s, d))
+    ce, eng = canvas.canvas_engine, canvas.canvas_engine.engine
+    ce.detach(s)
+    assert eng.source_of(d._engine_link.id, "in") is None
+    ce.attach(s)                              # an undone delete: connections kept
+    assert eng.source_of(d._engine_link.id, "in") == (s._engine_link.id, "out")
+
+
+def _chain_classes(order):
+    from weave.node.base import BaseControlNode
+
+    class Inc(BaseControlNode):
+        def __init__(self, name):
+            super().__init__(name)
+            self.tag = name
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            order.append(self.tag)
+            return {"out": (inputs.get("in") or 0) + 1}
+
+    class Add(BaseControlNode):
+        def __init__(self, name):
+            super().__init__(name)
+            self.tag = name
+            self.add_input("x", datatype="any")
+            self.add_input("y", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            order.append(self.tag)
+            return {"out": (inputs.get("x") or 0) + (inputs.get("y") or 0)}
+
+    class Own(Inc):
+        """Its own evaluate: not linked, pulled by Python."""
+
+        def evaluate(self, visited=None):
+            super().evaluate(visited)
+
+    return Inc, Add, Own
+
+
+def _diamond(canvas, order):
+    from weave.node.port_utils import ConnectionFactory
+    Inc, Add, Own = _chain_classes(order)
+    a, b, c, d, e = Inc("A"), Inc("B"), Own("C"), Add("D"), Inc("E")
+    _add(canvas, a, b, c, d, e)
+    for src, dst, port in ((a, b, 0), (a, c, 0), (b, d, 0), (c, d, 1), (d, e, 0)):
+        assert ConnectionFactory.create(canvas, src.outputs[0], dst.inputs[port])
+    for n in (a, b, c, d, e):
+        n._is_dirty = True
+    return a, b, c, d, e
+
+
+def test_a_planned_pull_evaluates_what_the_recursion_would_in_its_order(qapp, monkeypatch):
+    from weave.canvas.core import Canvas
+    runs = {}
+    for flag in ("0", "1"):
+        monkeypatch.setenv("WEAVE_RUST_CANVAS", flag)
+        canvas, order = Canvas(), []
+        *_rest, e = _diamond(canvas, order)
+        assert (canvas.canvas_engine is not None) == (flag == "1")
+        assert e.request_data("out") == 5      # ((A+1) + (A+1)) + 1, A = 1
+        runs[flag] = order
+    assert runs["1"] == runs["0"] == ["A", "B", "C", "D", "E"]
+
+
+def test_the_plan_skips_a_manual_node(canvas):
+    order = []
+    a, b, c, d, e = _diamond(canvas, order)
+    b._manual_mode = True
+    assert e.request_data("out") == 3          # B's empty cache: 0 + (A+1)
+    assert order == ["A", "C", "D", "E"]
+
+
+def test_a_visited_node_the_plan_reaches_is_not_evaluated_twice(qapp, monkeypatch):
+    """A fails, so it stays dirty after B pulled it; C's plan reaches A
+    again, but A is in ``visited`` and serves its cache, as in Python."""
+    from weave.canvas.core import Canvas
+    from weave.node.port_utils import ConnectionFactory
+    runs = {}
+    for flag in ("0", "1"):
+        monkeypatch.setenv("WEAVE_RUST_CANVAS", flag)
+        canvas, order = Canvas(), []
+        Inc, Add, _Own = _chain_classes(order)
+
+        class Boom(Inc):
+            def compute(self, inputs):
+                order.append(self.tag)
+                raise ValueError("boom")
+
+        a, b, c, d = Boom("A"), Inc("B"), Inc("C"), Add("D")
+        _add(canvas, a, b, c, d)
+        for src, dst, port in ((a, b, 0), (a, c, 0), (b, d, 0), (c, d, 1)):
+            assert ConnectionFactory.create(canvas, src.outputs[0], dst.inputs[port])
+        for n in (a, b, c, d):
+            n._is_dirty = True
+        assert d.request_data("out") == 2
+        assert a._is_dirty, "a failed evaluation leaves the node dirty"
+        runs[flag] = order
+    assert runs["1"] == runs["0"] == ["A", "B", "C", "D"]
+
+
+def test_a_long_linked_chain_is_pulled_without_recursion(canvas):
+    """2 000 nodes: the Python recursion (pull, evaluate, gather, pull...)
+    runs out of stack after a few hundred and the pull returns a wrong
+    value; the engine's plan is a loop."""
+    from weave.node.port_utils import ConnectionFactory
+    order = []
+    Inc, _Add, _Own = _chain_classes(order)
+    nodes = [Inc(f"N{i}") for i in range(2000)]
+    for i, n in enumerate(nodes):
+        canvas.add_node(n, (i * 10, 0))
+    for a, b in zip(nodes, nodes[1:]):
+        assert ConnectionFactory.create(canvas, a.outputs[0], b.inputs[0])
+    assert nodes[-1].request_data("out") == 2000
+    assert len(order) == 2000 and nodes[-1].last_error is None
 
 
 def test_dynamic_ports_reach_the_engine(canvas):

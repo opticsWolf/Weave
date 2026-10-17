@@ -48,6 +48,23 @@ class CacheEntry:
     source_state: Optional[NodeState] = None
 
 
+def _mirrored(field: str) -> property:
+    """A dataflow flag kept on the node as ``_df_<field>`` and written
+    through to its engine node while it is linked (``_engine_link``)."""
+    store = "_df_" + field
+
+    def fget(self: Any) -> Any:
+        return getattr(self, store)
+
+    def fset(self: Any, value: Any) -> None:
+        setattr(self, store, value)
+        link = self._engine_link
+        if link is not None:
+            link.mirror(field, value)
+
+    return property(fget, fset, doc=f"Written through to the engine ({field}).")
+
+
 @dataclass
 class DisabledMarker:
     """Sentinel value indicating upstream node is disabled."""
@@ -103,6 +120,46 @@ class DataFlowCore:
             link.store_cache(value)
         else:
             self._df_cache = value
+
+    # -- dataflow state, written through to the engine (R5c-3) ----------
+    #
+    # A linked node's engine node carries the flags that decide whether a
+    # pull evaluates it: every write here is mirrored at once (no events,
+    # no propagation -- the canvas propagates), and reads stay on the
+    # Python copy. The per-port values a disabled node serves live in the
+    # engine itself, as the cache does.
+
+    _is_dirty = _mirrored("dirty")
+    _is_computing = _mirrored("computing")
+    _manual_mode = _mirrored("manual")
+    _state = _mirrored("state")
+    _disabled_behavior = _mirrored("disabled_behavior")
+
+    @property
+    def _last_valid_values(self) -> Dict[str, Any]:
+        link = self._engine_link
+        return link.last_valid if link is not None else self._df_last_valid
+
+    @_last_valid_values.setter
+    def _last_valid_values(self, value: Dict[str, Any]) -> None:
+        link = self._engine_link
+        if link is not None:
+            link.last_valid.replace(value)
+        else:
+            self._df_last_valid = value
+
+    @property
+    def _port_defaults(self) -> Dict[str, Any]:
+        link = self._engine_link
+        return link.port_defaults if link is not None else self._df_port_defaults
+
+    @_port_defaults.setter
+    def _port_defaults(self, value: Dict[str, Any]) -> None:
+        link = self._engine_link
+        if link is not None:
+            link.port_defaults.replace(value)
+        else:
+            self._df_port_defaults = value
 
     def _invalidate_cached_entries(self) -> None:
         """Mark every cache entry invalid, keeping the values."""

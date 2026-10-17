@@ -36,7 +36,7 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Canvas evaluation results and computes (`node/base.py`, `threaded.py`) | Python caches, Qt workers with hand-taken fence holds | engine cache, `prepare_with` / `Job::run` / `abandon`, job tokens | **R5c-1 (done)** |
 | Canvas input gathering (`_gather_inputs`) | Python reads wires and widgets, casts in Python | engine ports, wires and params; `prepare_host` gathers with the registry's casts | **R5c-2 (done)** |
 | Multiprocess evaluations, leak repair | hand-taken subprocess hold; scene-walk audit that zeroes the fence | engine job token; exact `reclaim_leaks` | **R5c-4 (done)** |
-| Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 |
+| Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 (state, wires, pull plan: done), R5c-5 (propagation) |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
@@ -200,7 +200,7 @@ Behind `WEAVE_RUST_CANVAS=1` each canvas gets a `weave_rs.Engine` (`weave/canvas
 
 `EngineLink.begin_gathered` replaces `_gather_inputs` for linked nodes whose class does not gather by itself:
 
-1. **Pull.** Each connected input's source is asked for its value (`request_data`), as before, so a dirty source still evaluates first. Pulling moves in R5c-3.
+1. **Pull.** Each connected input's source is asked for its value (`request_data`), as before, so a dirty source still evaluates first. Since R5c-3 the engine plans these pulls (below).
 2. **Mirror.**
    - Ports, including dynamic ones, are set only when they change: `Engine::set_ports` keeps the wires of names that remain and cuts both ends of the others.
    - Wires to other linked, non-disabled nodes become engine wires.
@@ -251,20 +251,35 @@ Done before R5c-3, which is the riskiest step (see below). With R5c-4, every can
 - `tests/test_rust_canvas.py` (21): the multiprocess node dispatches under an engine job ("subprocess" token, the node's `_fence_token`, the result in the engine, the fence idle afterwards).
 - `tests/test_fence_holds.py` (13): exactly the stranded tokens are reclaimed; a live owner's hold survives a spent budget.
 
-### R5c-3, R5d, R5e (next)
+### R5c-3 (done): the engine holds the dataflow state and plans the pulls
 
-1. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags and the canvas schedules from `Event::Dirty`. This needs:
-   - wires mirrored *eagerly* (today they are synced at gather time);
-   - propagation through unlinked nodes (none are left except custom-`evaluate` classes);
-   - the restore guard (a node does not become dirty while the canvas restores), as an engine-side hold on propagation;
-   - the per-node hooks kept as they are: cancel-on-dirty, pending re-runs, manual-mode repaint.
+Scope as built, under `WEAVE_RUST_CANVAS=1`. Dirty *propagation* did not move: the canvas still walks downstream, schedules and runs its per-node hooks (cancel-on-dirty, pending re-runs, the restore guard). What moved is everything a pull decides on.
 
-   Then the pre-pull goes, the engine pulls, and evaluating, scheduling and repainting follow `Evaluated`/`Failed`/`Display` events. Widget values are written through `RustBindings` (R4) instead of being read at gather time.
+- **State, written through.** `DataFlowCore._is_dirty`, `_is_computing`, `_manual_mode`, `_state` and `_disabled_behavior` are properties (`_mirrored`). Each write goes to the engine at once (`EngineLink.mirror`: `set_dirty_flag`, `set_busy`, `set_manual`, `set_state_quiet`, `set_disabled_behavior`), with no events, no propagation and no snapshot. Reads stay on the Python copy.
+- **Values, owned.** A linked node's `_last_valid_values` and `_port_defaults` are views on the engine node (`EngineValues`, like the cache in R5c-1). Attach adopts what Python held; detach hands it back as plain dicts.
+- **Wires, eager.** `BaseControlNode.on_port_connection_changed` calls `EngineLink.wires_changed`, so a connect or disconnect reaches the engine before any gather. A node that rejoins (an undone delete) wires itself and the linked nodes it feeds. A host-driven engine no longer dirties anything when it is wired: the host keeps the flags.
+- **Disabled sources, read by the engine.** A disabled linked source stays wired. The engine serves its last-valid value, its default, `None`, or (for `PROPAGATE_DISABLED`) nothing, which falls back to the widget value, as Python does. One exception is kept by the canvas: a disabled source already in `visited` serves its cache, because `request_data` checks for cycles first.
+- **Pulls, planned.** For each linked source, in port order, `EngineLink.pull_source` asks `Engine.plan_pull(source, visited)` which nodes a `request_data` on it would evaluate: the depth-first post-order the recursion takes, skipping visited, disabled, manual (unless passing through), computing and busy nodes. The canvas then runs that list through each node's own `evaluate`, checking the conditions again just before each step. Unlinked sources are still pulled by `request_data`. The plan is made once without `visited`; only if it reaches visited nodes is it made again with just those, so a cascade costs O(nodes), not O(nodes × visited).
+
+What the plan fixes: on the Python path, a pull of a 600-node chain runs out of stack at depth ~330. The failure is caught by `evaluate`'s handler, and the pull returns a wrong value (327) with a logged error. On the engine, a 2 000-node chain is a loop and returns 2 000. Cost: about 70 µs per node on a 300-node chain pull, against 37 µs on the Python path (engine calls per evaluation: mirror writes, the plan, the gather).
+
+Tests:
+- `tests/engine.rs`: flags without side effects; disabled values served from host-stored values; the plan order (visited, busy, manual, passthrough, disabled); a 20 000-node plan; wiring that leaves the dirty flags alone.
+- `tests/test_rust_canvas.py`: the flags written through; values in the engine and back on detach; eager wiring and rewiring on rejoin; all four disabled behaviours read by the engine; the planned order equal to the Python recursion's on a mixed diamond (flag off and on); a manual node skipped; the 2 000-node chain.
+
+### R5c-5, R5d, R5e (next)
+
+1. **R5c-5: propagation from engine events.** The engine propagates dirty flags (`set_dirty` / `mark_downstream_dirty`, with events) and the canvas schedules from `Event::Dirty`. This needs:
+   - propagation through unlinked nodes (only custom-`evaluate` classes are left);
+   - the restore guard as an engine-side hold on propagation;
+   - the per-node hooks kept, but run from events.
+
+   Then the Python copy of the flags goes, reads come from the engine, and evaluating, scheduling and repainting follow `Evaluated`/`Failed`/`Display` events. Widget values are written through `RustBindings` (R4) instead of being read at gather time.
 2. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
 3. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
-- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1, R5c-2, R5c-4: met);
+- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-4: met);
 - `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
 ## R6–R10, acceptance in one line each

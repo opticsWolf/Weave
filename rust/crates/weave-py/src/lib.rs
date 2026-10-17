@@ -35,7 +35,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use weave_core::engine::{CastHook, Engine as CoreEngine, EngineError, Event, Job as CoreJob, NodeId};
+use weave_core::engine::{
+    CastHook, Engine as CoreEngine, EngineError, Event, Job as CoreJob, NodeId, NodeValues,
+};
 use weave_core::kernels::Catalog;
 use weave_core::node::{
     Context, DisabledBehavior, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec, PortSpec,
@@ -251,6 +253,11 @@ impl Engine {
 
 /// `(message, traceback, exception)`.
 type ErrorInfo = (String, Option<String>, Py<PyAny>);
+
+fn node_values(which: &str) -> PyResult<NodeValues> {
+    NodeValues::parse(which)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown values {which:?} (last_valid, port_defaults)")))
+}
 
 fn node(id: u32) -> NodeId {
     NodeId(id)
@@ -542,6 +549,78 @@ impl Engine {
             .prepare_labelled(node(node_id), map, label)
             .map_err(err)?
             .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    // -- host-owned dataflow state (R5c-3): written through, no events,
+    // no propagation, no snapshot.
+
+    fn set_dirty_flag(&self, node_id: u32, dirty: bool) -> PyResult<()> {
+        self.lock()?.set_dirty_flag(node(node_id), dirty).map_err(err)
+    }
+
+    fn set_manual(&self, node_id: u32, manual: bool) -> PyResult<()> {
+        self.lock()?.set_manual(node(node_id), manual).map_err(err)
+    }
+
+    fn is_manual(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_manual(node(node_id)).map_err(err)
+    }
+
+    /// The host computes the node outside an engine job: pulls skip it.
+    fn set_busy(&self, node_id: u32, busy: bool) -> PyResult<()> {
+        self.lock()?.set_busy(node(node_id), busy).map_err(err)
+    }
+
+    fn is_busy(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_busy(node(node_id)).map_err(err)
+    }
+
+    /// The state alone (`set_state` also snapshots and dirties downstream).
+    fn set_state_quiet(&self, node_id: u32, state: &str) -> PyResult<()> {
+        let s = NodeState::parse(state)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown state {state:?}")))?;
+        self.lock()?.set_state_quiet(node(node_id), s).map_err(err)
+    }
+
+    fn disabled_behavior(&self, node_id: u32) -> PyResult<&'static str> {
+        Ok(self.lock()?.disabled_behavior(node(node_id)).map_err(err)?.name())
+    }
+
+    /// `[(port, value)]` of `"last_valid"` or `"port_defaults"`.
+    fn values(&self, py: Python<'_>, node_id: u32, which: &str) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        let which = node_values(which)?;
+        let eng = self.lock()?;
+        let map = eng.values(node(node_id), which).map_err(err)?;
+        map.iter().map(|(k, v)| Ok((k.clone(), to_py(py, v)?))).collect()
+    }
+
+    fn set_value(&self, node_id: u32, which: &str, port: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        let which = node_values(which)?;
+        self.lock()?.set_value(node(node_id), which, port, to_value(&value)).map_err(err)
+    }
+
+    /// True when `port` had a value.
+    fn remove_value(&self, node_id: u32, which: &str, port: &str) -> PyResult<bool> {
+        let which = node_values(which)?;
+        Ok(self.lock()?.remove_value(node(node_id), which, port).map_err(err)?.is_some())
+    }
+
+    fn clear_values(&self, node_id: u32, which: &str) -> PyResult<()> {
+        let which = node_values(which)?;
+        self.lock()?.clear_values(node(node_id), which).map_err(err)
+    }
+
+    /// Whether a pull would evaluate the node now.
+    fn is_pullable(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_pullable(node(node_id)).map_err(err)
+    }
+
+    /// The nodes a pull of `node_id` evaluates, upstream first, skipping
+    /// `visited` -- the order Python's recursion would take, as a list.
+    #[pyo3(signature = (node_id, visited=Vec::new()))]
+    fn plan_pull(&self, node_id: u32, visited: Vec<u32>) -> PyResult<Vec<u32>> {
+        let visited: Vec<NodeId> = visited.into_iter().map(node).collect();
+        Ok(self.lock()?.plan_pull(node(node_id), &visited).map_err(err)?.into_iter().map(|n| n.0).collect())
     }
 
     /// Pulls never evaluate a dirty source; the host evaluates (the canvas).

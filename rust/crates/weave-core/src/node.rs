@@ -110,6 +110,15 @@ impl DisabledBehavior {
             _ => return None,
         })
     }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DisabledBehavior::UseLastValid => "USE_LAST_VALID",
+            DisabledBehavior::UseNone => "USE_NONE",
+            DisabledBehavior::UseDefault => "USE_DEFAULT",
+            DisabledBehavior::PropagateDisabled => "PROPAGATE_DISABLED",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

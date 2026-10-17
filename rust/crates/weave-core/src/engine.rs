@@ -107,6 +107,26 @@ pub struct Param {
     pub persist: bool,
 }
 
+/// A node's per-port values besides its cache, which a host may own
+/// through the engine (R5c-3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeValues {
+    /// Served while disabled with `USE_LAST_VALID`.
+    LastValid,
+    /// Served while disabled with `USE_DEFAULT`.
+    PortDefaults,
+}
+
+impl NodeValues {
+    pub fn parse(name: &str) -> Option<NodeValues> {
+        Some(match name {
+            "last_valid" => NodeValues::LastValid,
+            "port_defaults" => NodeValues::PortDefaults,
+            _ => return None,
+        })
+    }
+}
+
 /// What a disabled node hands downstream under `PROPAGATE_DISABLED`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pulled {
@@ -134,6 +154,9 @@ struct NodeData {
     kernel: Option<Box<dyn Kernel>>,
     dirty: bool,
     computing: bool,
+    /// The host computes the node outside any engine job (a Python
+    /// evaluate or worker on its way): a pull leaves it alone.
+    busy: bool,
     manual: bool,
     state: NodeState,
     disabled_behavior: DisabledBehavior,
@@ -205,7 +228,8 @@ pub struct Engine {
     pools: HashMap<usize, rayon::ThreadPool>,
     fence: Fence,
     /// A host (the canvas) decides what evaluates and when: a pull never
-    /// evaluates a dirty source, it serves the cache.
+    /// evaluates a dirty source, it serves the cache; and the host keeps
+    /// the dirty flags (wiring does not dirty anything).
     host_driven: bool,
 }
 
@@ -325,6 +349,7 @@ impl Engine {
             kernel: Some(kernel),
             dirty: true,
             computing: false,
+            busy: false,
             manual: spec.manual,
             state: NodeState::Normal,
             disabled_behavior: DisabledBehavior::UseNone,
@@ -415,10 +440,13 @@ impl Engine {
         port.source = Some((src, output.to_string()));
         let out = self.n_mut(src).outputs.iter_mut().find(|p| p.name == output).expect("checked");
         out.targets.push((dst, input.to_string()));
-        self.set_dirty(dst);
-        // set_dirty stops at a dirty node; new wiring must still reach
-        // everything downstream of the target.
-        self.mark_downstream_dirty(dst);
+        if !self.host_driven {
+            // (A host-driven engine's host propagates dirtiness itself.)
+            self.set_dirty(dst);
+            // set_dirty stops at a dirty node; new wiring must still reach
+            // everything downstream of the target.
+            self.mark_downstream_dirty(dst);
+        }
         Ok(())
     }
 
@@ -429,7 +457,7 @@ impl Engine {
             port: input.into(),
             kind: "input",
         })?;
-        if self.unlink(dst, input) {
+        if self.unlink(dst, input) && !self.host_driven {
             self.set_dirty(dst);
         }
         Ok(())
@@ -688,6 +716,107 @@ impl Engine {
         Ok(())
     }
 
+    // ── host-owned state (R5c-3) ────────────────────────────────────
+    //
+    // A host that keeps its own propagation and scheduler (the Weave
+    // canvas) writes its nodes' dataflow flags straight through: no
+    // events, no downstream dirtying, no snapshot -- the host has
+    // already done whatever its own write implies.
+
+    /// Set the dirty flag alone.
+    pub fn set_dirty_flag(&mut self, id: NodeId, dirty: bool) -> Result<(), EngineError> {
+        self.node_mut(id)?.dirty = dirty;
+        Ok(())
+    }
+
+    pub fn set_manual(&mut self, id: NodeId, manual: bool) -> Result<(), EngineError> {
+        self.node_mut(id)?.manual = manual;
+        Ok(())
+    }
+
+    /// The host is computing the node outside an engine job.
+    pub fn set_busy(&mut self, id: NodeId, busy: bool) -> Result<(), EngineError> {
+        self.node_mut(id)?.busy = busy;
+        Ok(())
+    }
+
+    pub fn is_busy(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.busy)
+    }
+
+    /// Set the state alone ([`Engine::set_state`] also snapshots and
+    /// dirties).
+    pub fn set_state_quiet(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
+        self.node_mut(id)?.state = state;
+        Ok(())
+    }
+
+    pub fn disabled_behavior(&self, id: NodeId) -> Result<DisabledBehavior, EngineError> {
+        Ok(self.node(id)?.disabled_behavior)
+    }
+
+    fn values_mut(&mut self, id: NodeId, which: NodeValues) -> Result<&mut ValueMap, EngineError> {
+        let node = self.node_mut(id)?;
+        Ok(match which {
+            NodeValues::LastValid => &mut node.last_valid,
+            NodeValues::PortDefaults => &mut node.port_defaults,
+        })
+    }
+
+    /// The last-valid values or port defaults, in insertion order.
+    pub fn values(&self, id: NodeId, which: NodeValues) -> Result<&ValueMap, EngineError> {
+        let node = self.node(id)?;
+        Ok(match which {
+            NodeValues::LastValid => &node.last_valid,
+            NodeValues::PortDefaults => &node.port_defaults,
+        })
+    }
+
+    pub fn set_value(
+        &mut self,
+        id: NodeId,
+        which: NodeValues,
+        port: &str,
+        value: Value,
+    ) -> Result<(), EngineError> {
+        self.values_mut(id, which)?.insert(port.to_string(), value);
+        Ok(())
+    }
+
+    pub fn remove_value(
+        &mut self,
+        id: NodeId,
+        which: NodeValues,
+        port: &str,
+    ) -> Result<Option<Value>, EngineError> {
+        Ok(self.values_mut(id, which)?.shift_remove(port))
+    }
+
+    pub fn clear_values(&mut self, id: NodeId, which: NodeValues) -> Result<(), EngineError> {
+        self.values_mut(id, which)?.clear();
+        Ok(())
+    }
+
+    /// Whether a pull would evaluate the node now (`request_data`'s
+    /// conditions: not disabled, dirty, not manual unless passing
+    /// through, not computing).
+    pub fn is_pullable(&self, id: NodeId) -> Result<bool, EngineError> {
+        self.node(id)?;
+        Ok(self.pullable(id))
+    }
+
+    /// The nodes a pull of `id` evaluates, in order (upstream first, `id`
+    /// last when it is pullable), skipping `visited`. A host-driven
+    /// engine evaluates nothing itself; its host runs this plan.
+    pub fn plan_pull(&self, id: NodeId, visited: &[NodeId]) -> Result<Vec<NodeId>, EngineError> {
+        self.node(id)?;
+        let visited: HashSet<NodeId> = visited.iter().copied().collect();
+        if visited.contains(&id) {
+            return Ok(Vec::new());
+        }
+        Ok(self.pull_plan(id, &visited))
+    }
+
     /// Request cancellation of the node's running compute (thread-safe
     /// through the flag the job holds).
     pub fn cancel(&self, id: NodeId) -> Result<(), EngineError> {
@@ -796,8 +925,8 @@ impl Engine {
         let n = self.n(id);
         match n.state {
             NodeState::Disabled => false,
-            NodeState::Passthrough => n.dirty && !n.computing,
-            _ => n.dirty && !n.manual && !n.computing,
+            NodeState::Passthrough => n.dirty && !n.computing && !n.busy,
+            _ => n.dirty && !n.manual && !n.computing && !n.busy,
         }
     }
 

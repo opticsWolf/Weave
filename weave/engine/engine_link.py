@@ -27,13 +27,25 @@ A node whose evaluations run as ``weave_core`` jobs (R5c, Qt-free).
   ``DataFlowCore._gather_inputs``: wires with the registry's casts,
   parameters backing unconnected (or ``None``) inputs, ``INTERNAL``
   parameters added under their names. A source the engine does not hold
-  (an unlinked node, a disabled one) is pulled by the host and handed in
-  as an override.
+  (an unlinked node) is pulled by the host and handed in as an override.
 
-What stays in Python for now: *pulling* (the canvas still asks each
-upstream for its value first, which evaluates it if needed), dirty
-marking and scheduling. ``docs/RUST_UNTANGLE_PLAN.md`` (R5c) lists what
-moves next.
+* **the dataflow state is the engine's** (R5c-3) -- the flags that decide
+  whether a pull evaluates a node (dirty, computing, manual, state,
+  disabled behaviour) are written through on every change
+  (:meth:`EngineLink.mirror`); the values a disabled node serves (last
+  valid, port defaults) live in the engine (:class:`EngineValues`); and
+  wires between linked nodes are mirrored the moment they change
+  (:meth:`EngineLink.wires_changed`). A disabled linked source is read by
+  the engine like any other.
+* **the engine plans the pulls** (R5c-3) -- before a gather, the engine
+  says which upstream nodes must evaluate first and in which order
+  (``Engine.plan_pull``: the depth-first order Python's recursion takes),
+  and the canvas runs that list through each node's own ``evaluate``. A
+  long chain of linked nodes is a loop, not a recursion.
+
+What stays in Python for now: dirty propagation, the scheduler and the
+per-node hooks. ``docs/RUST_UNTANGLE_PLAN.md`` (R5c) lists what moves
+next.
 """
 from __future__ import annotations
 
@@ -44,7 +56,10 @@ from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 from weave.engine.dataflow import CacheEntry
 
-__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "JobHold"]
+__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineValues", "JobHold"]
+
+#: The DataFlowCore flags written through to the engine, by field name.
+MIRRORED_FIELDS = ("dirty", "computing", "manual", "state", "disabled_behavior")
 
 
 class CanvasKernel:
@@ -225,10 +240,95 @@ class EngineCache(MutableMapping):
         return f"EngineCache({dict(self.items())!r})"
 
 
+class EngineValues(MutableMapping):
+    """A linked node's ``_last_valid_values`` or ``_port_defaults``:
+    ``{port: value}`` on the engine node, which serves them while the node
+    is disabled (``USE_LAST_VALID`` / ``USE_DEFAULT``)."""
+
+    __slots__ = ("_link", "_which")
+
+    def __init__(self, link: "EngineLink", which: str) -> None:
+        self._link = link
+        self._which = which
+
+    def _items(self):
+        link = self._link
+        return link.engine.values(link.id, self._which)
+
+    def __getitem__(self, port: str) -> Any:
+        for name, value in self._items():
+            if name == port:
+                return value
+        raise KeyError(port)
+
+    def __contains__(self, port: object) -> bool:
+        return any(name == port for name, _v in self._items())
+
+    def __iter__(self) -> Iterator[str]:
+        return iter([name for name, _v in self._items()])
+
+    def __len__(self) -> int:
+        return len(self._items())
+
+    def items(self):
+        return list(self._items())
+
+    def values(self):
+        return [v for _n, v in self._items()]
+
+    def __setitem__(self, port: str, value: Any) -> None:
+        link = self._link
+        link.engine.set_value(link.id, self._which, port, value)
+
+    def __delitem__(self, port: str) -> None:
+        link = self._link
+        if not link.engine.remove_value(link.id, self._which, port):
+            raise KeyError(port)
+
+    def clear(self) -> None:
+        link = self._link
+        link.engine.clear_values(link.id, self._which)
+
+    def replace(self, values: Any) -> None:
+        """All of them at once (``node._port_defaults = {...}``)."""
+        self.clear()
+        for port, value in dict(values or {}).items():
+            self[port] = value
+
+    def copy(self) -> Dict[str, Any]:
+        return dict(self._items())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (dict, EngineValues)):
+            return dict(self._items()) == dict(other.items())
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"EngineValues({self._which}, {dict(self._items())!r})"
+
+
+def _enum_name(value: Any) -> str:
+    name = getattr(value, "name", None)
+    return name if isinstance(name, str) else str(value)
+
+
 def _datatype(port: Any) -> str:
     port_type = getattr(port, "port_type", None)
     name = getattr(port_type, "name", None)
     return name if isinstance(name, str) else str(getattr(port, "datatype", "any") or "any")
+
+
+def _source_of(port: Any) -> Optional[Tuple[Any, Any]]:
+    """``(source node, source port)`` feeding *port* (its first trace),
+    when the source is an evaluatable node."""
+    from weave.contracts import EvaluatableNode
+    traces = port.connected_traces
+    if not traces:
+        return None
+    src_port = traces[0].source
+    if src_port is None or not isinstance(src_port.node, EvaluatableNode):
+        return None
+    return src_port.node, src_port
 
 
 def _unpack(entry: Any) -> Tuple[Any, bool, Tuple[float, Any]]:
@@ -240,8 +340,8 @@ def _unpack(entry: Any) -> Tuple[Any, bool, Tuple[float, Any]]:
 class EngineLink:
     """A canvas node's place in an engine: its id, kernel and cache view."""
 
-    __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "gathers", "host",
-                 "_on_release", "_ports", "__weakref__")
+    __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "last_valid",
+                 "port_defaults", "gathers", "host", "_on_release", "_ports", "__weakref__")
 
     def __init__(self, engine: Any, node_id: int, uid: str, kernel: CanvasKernel,
                  on_release: Optional[Callable[[], None]] = None,
@@ -252,6 +352,8 @@ class EngineLink:
         self.kernel = kernel
         self.meta: Dict[str, Tuple[float, Any]] = {}
         self.cache = EngineCache(self)
+        self.last_valid = EngineValues(self, "last_valid")
+        self.port_defaults = EngineValues(self, "port_defaults")
         #: The engine gathers this node's inputs (R5c-2).
         self.gathers = gathers
         #: The owner of the engine (types, casts, cast errors): a CanvasEngine.
@@ -290,36 +392,47 @@ class EngineLink:
     def begin_gathered(self, node: Any, visited: Optional[set], label: str) -> JobHold:
         """A job whose inputs the engine gathers.
 
-        Each connected input's source is pulled first (``request_data``, as
-        ``_gather_inputs`` does -- it evaluates a dirty source). A source
-        the engine holds -- linked here and not disabled -- is then read by
-        the engine across its wire, with the registry's casts; any other
-        source's value is handed in as an override, converted here.
-        Widget values become the engine's parameters. A gather the engine
-        cannot complete raises what the Python gather would have raised.
+        Each connected input's source is brought up to date first, in port
+        order, as ``_gather_inputs`` does. A source the engine holds (linked
+        here, in any state) is pulled by the engine's plan
+        (:meth:`pull_source`) and then read by the engine across its wire,
+        with the registry's casts -- a disabled one serves what its
+        behaviour says. Any other source is pulled with ``request_data``
+        and its value handed in as an override, converted here. Widget
+        values become the engine's parameters. A gather the engine cannot
+        complete raises what the Python gather would have raised.
         """
-        from weave.contracts import EvaluatableNode
         from weave.engine.dataflow import DisabledMarker
         from weave.engine.enums import NodeState
         from weave.node.port_registry import convert_for_port
 
         context = getattr(node, "_compute_context", "main")
         overrides: Dict[str, Any] = {}
-        wires: Dict[str, Tuple["EngineLink", Any, str]] = {}
+        wires = self.linked_sources(node)
         for port in node.inputs:
-            traces = port.connected_traces
-            if not traces:
+            source = _source_of(port)
+            if source is None:
                 continue
-            src_port = traces[0].source
-            if src_port is None or not isinstance(src_port.node, EvaluatableNode):
-                continue
-            src = src_port.node
-            value = src.request_data(src_port.name, visited)
-            src_link = getattr(src, "_engine_link", None)
-            if (src_link is not None and src_link.engine is self.engine
-                    and getattr(src, "_state", None) != NodeState.DISABLED):
-                wires[port.name] = (src_link, src, src_port.name)
-                continue
+            src, src_port = source
+            out = src_port.name
+            # request_data(port, None) pulls each source on a visited set
+            # of its own; so does this.
+            seen = visited if visited is not None else set()
+            linked = wires.get(port.name)
+            if linked is not None:
+                if id(src) in seen and src._state == NodeState.DISABLED:
+                    # request_data serves a visited node's cache even when
+                    # it is disabled (the cycle check comes first).
+                    del wires[port.name]
+                    value = src._get_cached_value(out)
+                elif self.host is not None:
+                    self.pull_source(linked[0], seen)
+                    continue
+                else:
+                    src.request_data(out, seen)
+                    continue
+            else:
+                value = src.request_data(out, seen)
             if isinstance(value, DisabledMarker):
                 value = None
             else:
@@ -354,10 +467,99 @@ class EngineLink:
         from weave.node.port_registry import PortCastError
         return PortCastError(failure[0])
 
+    # -- pulls the engine plans (R5c-3) -----------------------------------
+
+    def pull_source(self, src_link: "EngineLink", visited: set) -> int:
+        """Bring the linked source *src_link* up to date: evaluate, in the
+        engine's order, every node a ``request_data`` on it would evaluate
+        (its dirty linked upstream, then itself), each through its own
+        ``evaluate``. Returns how many were evaluated.
+
+        The engine plans from its mirror of the flags and wires; the
+        conditions are checked again just before each step, against the
+        flags as they are then (an earlier step can change them), exactly
+        where the recursion would check them.
+        """
+        host = self.host
+        engine = self.engine
+        plan = engine.plan_pull(src_link.id)
+        # Only visited nodes the plan would reach can change it: plan once
+        # without them (usually all that is needed), then again with those.
+        seen = [eid for eid in plan if id(host.node_by_id(eid)) in visited]
+        if seen:
+            plan = engine.plan_pull(src_link.id, seen)
+        ran = 0
+        for eid in plan:
+            target = host.node_by_id(eid)
+            if target is None or id(target) in visited or not engine.is_pullable(eid):
+                continue
+            visited.add(id(target))
+            target.evaluate(visited)
+            ran += 1
+        return ran
+
+    def linked_sources(self, node: Any) -> Dict[str, Tuple["EngineLink", Any, str]]:
+        """``{input: (source link, source node, output)}`` for the inputs fed
+        by a node linked to this engine."""
+        wires: Dict[str, Tuple["EngineLink", Any, str]] = {}
+        for port in node.inputs:
+            source = _source_of(port)
+            if source is None:
+                continue
+            src, src_port = source
+            src_link = getattr(src, "_engine_link", None)
+            if src_link is not None and src_link.engine is self.engine:
+                wires[port.name] = (src_link, src, src_port.name)
+        return wires
+
+    def wires_changed(self, node: Any) -> None:
+        """An input of *node* was connected or disconnected: the engine's
+        wires follow at once, so its plans see the graph as it is."""
+        if self.host is not None:
+            self.host.before_gather()
+        self.sync_ports(node)
+        self.sync_wires(node, self.linked_sources(node))
+
+    # -- state written through (R5c-3) ------------------------------------
+
+    def mirror(self, field: str, value: Any) -> None:
+        """One DataFlowCore flag, as it was just set on the node."""
+        engine, node_id = self.engine, self.id
+        if field == "dirty":
+            engine.set_dirty_flag(node_id, bool(value))
+        elif field == "computing":
+            engine.set_busy(node_id, bool(value))
+        elif field == "manual":
+            engine.set_manual(node_id, bool(value))
+        elif field == "state":
+            engine.set_state_quiet(node_id, _enum_name(value))
+        elif field == "disabled_behavior":
+            engine.set_disabled_behavior(node_id, _enum_name(value))
+        else:
+            raise KeyError(field)
+
+    def adopt_state(self, node: Any) -> None:
+        """Everything the node kept in Python, into the engine (on attach)."""
+        state = node.__dict__
+        for field in MIRRORED_FIELDS:
+            if "_df_" + field in state:
+                self.mirror(field, state["_df_" + field])
+        self.last_valid.replace(state.get("_df_last_valid"))
+        self.port_defaults.replace(state.get("_df_port_defaults"))
+
+    def release_state(self, node: Any) -> None:
+        """The values the engine kept, back into Python (on detach)."""
+        node._df_last_valid = self.last_valid.copy()
+        node._df_port_defaults = self.port_defaults.copy()
+
     def sync(self, node: Any, wires: Dict[str, Tuple["EngineLink", Any, str]]) -> None:
         """Ports, widget values and wires of *node* into the engine."""
         self.sync_ports(node)
         self._sync_params(node)
+        self.sync_wires(node, wires)
+
+    def sync_wires(self, node: Any, wires: Dict[str, Tuple["EngineLink", Any, str]]) -> None:
+        """The engine's wires into *node* made to be *wires*."""
         engine = self.engine
         for port in node.inputs:
             want = wires.get(port.name)

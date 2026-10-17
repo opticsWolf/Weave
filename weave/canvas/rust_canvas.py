@@ -135,6 +135,8 @@ class CanvasEngine:
         self._casts_on = None
         self._cast_errors = threading.local()
         self._nodes: Dict[str, "weakref.ref[Any]"] = {}
+        # Engine id -> node: a planned pull names engine nodes.
+        self._by_eid: Dict[int, "weakref.ref[Any]"] = {}
         self._ctx = ensure_eval_context(canvas)
         # Everything that outlives a call holds this object weakly, so the
         # canvas (which owns it) can always be collected.
@@ -195,6 +197,11 @@ class CanvasEngine:
         ref = self._nodes.get(uid)
         return ref() if ref is not None else None
 
+    def node_by_id(self, eid: int) -> Optional[Any]:
+        """The node linked as engine node *eid*."""
+        ref = self._by_eid.get(eid)
+        return ref() if ref is not None else None
+
     @property
     def linked(self) -> int:
         return sum(1 for ref in self._nodes.values() if ref() is not None)
@@ -215,9 +222,27 @@ class CanvasEngine:
                           gathers=gathers(node), host=self)
         cache = node.__dict__.get("_df_cache") or {}
         link.store_cache(cache)
+        link.adopt_state(node)
         node._engine_link = link
-        self._nodes[uid] = weakref.ref(node)
+        ref = weakref.ref(node)
+        self._nodes[uid] = ref
+        self._by_eid[node_id] = ref
+        self._wire_around(node)
         return True
+
+    def _wire_around(self, node: Any) -> None:
+        """Wires into *node* and out of it to linked nodes (a node that
+        joins with its connections, as an undone delete does)."""
+        try:
+            node._engine_link.wires_changed(node)
+            for port in node.outputs:
+                for trace in list(getattr(port, "connected_traces", ()) or ()):
+                    target = getattr(getattr(trace, "target", None), "node", None)
+                    link = getattr(target, "_engine_link", None)
+                    if link is not None and link.engine is self.engine:
+                        link.wires_changed(target)
+        except Exception as exc:  # noqa: BLE001 - a gather wires again
+            log.warning("engine: wiring %s failed: %s", node._engine_link.uid, exc)
 
     def detach(self, node: Any) -> bool:
         """Unlink *node*: its cache comes back into Python with it."""
@@ -225,8 +250,10 @@ class CanvasEngine:
         if link is None or link.engine is not self.engine:
             return False
         node._df_cache = link.snapshot()
+        link.release_state(node)
         node._engine_link = None
         self._nodes.pop(link.uid, None)
+        self._by_eid.pop(link.id, None)
         try:
             self.engine.remove_node(link.id)
         except Exception as exc:  # noqa: BLE001

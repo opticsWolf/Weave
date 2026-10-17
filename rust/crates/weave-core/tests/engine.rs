@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use weave_core::engine::{CastHook, Engine, Event, NodeId, Pulled};
+use weave_core::engine::{CastHook, Engine, Event, NodeId, NodeValues, Pulled};
 use weave_core::kernels::Catalog;
 use weave_core::node::{
     Context, DisabledBehavior, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role,
@@ -575,4 +575,109 @@ fn a_failed_host_gather_is_a_failed_job() {
     assert!(job.error().is_some(), "no host to cast: the gather failed");
     eng.abandon(job);
     assert!(eng.prepare_host(b, ValueMap::new(), "thread", None).unwrap().is_some(), "not stuck computing");
+}
+
+// ── host-owned state and the pull plan (R5c-3) ───────────────────────
+
+#[test]
+fn the_host_writes_flags_without_side_effects() {
+    let mut eng = Engine::new();
+    eng.record_events(true);
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    eng.set_dirty_flag(s, false).unwrap();
+    eng.set_dirty_flag(m, false).unwrap();
+    eng.take_events();
+    eng.set_dirty_flag(s, true).unwrap();
+    assert!(eng.is_dirty(s).unwrap());
+    assert!(!eng.is_dirty(m).unwrap(), "no downstream dirtying");
+    eng.set_state_quiet(s, NodeState::Disabled).unwrap();
+    assert_eq!(eng.state(s).unwrap(), NodeState::Disabled);
+    assert!(eng.values(s, NodeValues::LastValid).unwrap().is_empty(), "no snapshot");
+    assert!(eng.take_events().is_empty(), "and no events");
+    eng.set_manual(m, true).unwrap();
+    eng.set_busy(m, true).unwrap();
+    assert!(eng.is_manual(m).unwrap() && eng.is_busy(m).unwrap());
+}
+
+#[test]
+fn a_disabled_source_serves_the_values_its_host_stored() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    eng.set_state_quiet(s, NodeState::Disabled).unwrap();
+    eng.set_disabled_behavior(s, DisabledBehavior::UseLastValid).unwrap();
+    eng.set_value(s, NodeValues::LastValid, "out", Value::Float(7.0)).unwrap();
+    let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
+    assert_eq!(job.inputs()["in"], Value::Float(7.0));
+    eng.abandon(job);
+    eng.set_disabled_behavior(s, DisabledBehavior::UseDefault).unwrap();
+    eng.set_value(s, NodeValues::PortDefaults, "out", Value::Float(-1.0)).unwrap();
+    let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
+    assert_eq!(job.inputs()["in"], Value::Float(-1.0));
+    eng.abandon(job);
+    assert_eq!(eng.remove_value(s, NodeValues::PortDefaults, "out").unwrap(), Some(Value::Float(-1.0)));
+    eng.clear_values(s, NodeValues::LastValid).unwrap();
+    assert!(eng.values(s, NodeValues::LastValid).unwrap().is_empty());
+}
+
+#[test]
+fn the_pull_plan_is_the_order_the_recursion_evaluates_in() {
+    // a -> b -> d, c -> d (d's inputs: b first, then c)
+    let mut eng = Engine::new();
+    let a = source(&mut eng, 1.0, counter());
+    let c = source(&mut eng, 2.0, counter());
+    let b = scale(&mut eng, 2.0, counter());
+    let spec = NodeSpec::new("Add").input("x", "float").input("y", "float").output("out", "float");
+    let d = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 0.0))));
+    eng.connect(a, "out", b, "in", true).unwrap();
+    eng.connect(b, "out", d, "x", true).unwrap();
+    eng.connect(c, "out", d, "y", true).unwrap();
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![a, b, c, d]);
+    assert_eq!(eng.plan_pull(d, &[b]).unwrap(), vec![c, d], "visited: served from its cache");
+    assert_eq!(eng.plan_pull(d, &[d]).unwrap(), vec![]);
+    eng.set_busy(b, true).unwrap();
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d], "the host is computing b");
+    eng.set_busy(b, false).unwrap();
+    eng.set_manual(b, true).unwrap();
+    assert!(!eng.is_pullable(b).unwrap());
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d]);
+    eng.set_state_quiet(b, NodeState::Passthrough).unwrap();
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![a, b, c, d], "passthrough ignores manual");
+    eng.set_state_quiet(b, NodeState::Disabled).unwrap();
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![c, d]);
+    eng.set_dirty_flag(c, false).unwrap();
+    eng.set_dirty_flag(d, false).unwrap();
+    assert_eq!(eng.plan_pull(d, &[]).unwrap(), vec![]);
+}
+
+#[test]
+fn a_long_chain_plans_without_recursion() {
+    let mut eng = Engine::new();
+    let mut prev = source(&mut eng, 1.0, counter());
+    let first = prev;
+    for _ in 0..20_000 {
+        let next = scale(&mut eng, 1.0, counter());
+        eng.connect(prev, "out", next, "in", true).unwrap();
+        prev = next;
+    }
+    let plan = eng.plan_pull(prev, &[]).unwrap();
+    assert_eq!(plan.len(), 20_001);
+    assert_eq!((plan[0], *plan.last().unwrap()), (first, prev));
+}
+
+#[test]
+fn wiring_a_host_driven_engine_leaves_the_dirty_flags_to_the_host() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.set_dirty_flag(m, false).unwrap();
+    eng.connect(s, "out", m, "in", true).unwrap();
+    assert!(!eng.is_dirty(m).unwrap());
+    eng.disconnect(m, "in").unwrap();
+    assert!(!eng.is_dirty(m).unwrap());
 }
