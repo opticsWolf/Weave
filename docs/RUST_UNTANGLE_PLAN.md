@@ -32,7 +32,8 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Undo commands (`canvas/undo_commands.py`) | act on `QGraphicsItem`s and `WidgetCore` | `weave_core::document`: operations with inverses, by uid | **R3 (done)** |
 | Mirror semantics (`panel/mirror_*`) | clone widgets, forward signals | `weave_core::bindings`: surfaces and events | **R4 (done)** |
 | Canvas undo state machine (`UndoManager` timers) | six `QTimer.singleShot` callbacks + a merge timer | `weave_rs.History` over the Python commands; one timer | **R5a (done)** |
-| Canvas evaluation (`node/base.py`, `threaded.py`) | Qt worker signals | engine `prepare` / `Job::run` / `finish` + events | R5b–c |
+| Undo waiting on unrelated computes (global fence) | one counter for the whole scene | waits scoped to the edit's cascade (`fence_scope`, `Engine::fence_count_for`) | **R5b (done)** |
+| Canvas evaluation (`node/base.py`, `threaded.py`) | Qt worker signals | engine `prepare` / `Job::run` / `finish` + events | R5c |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
@@ -90,7 +91,7 @@ R5 is split so each step ships behind the flag with the existing suites green.
 - A merged change keeps its first command as inverse and the latest as forward; `entries()` shows both, and the manager folds them (`mergeWith`) when it presents a stack entry.
 - A `coalesce_undo` rule is evaluated when the change is pushed and sent as `run` or `run_break` (new `Coalesce::RunBreak`).
 - The six bare `QTimer.singleShot` callbacks and the merge timer become **one timer owned by the manager**: 0 ms while a macro or restore can progress, 500 ms while the fence is busy (a fallback), stopped while idle or while an explicit macro waits for `end_macro` (`History::awaiting_end_macro`). `EvaluationContext.released` (every release), `idle` and `compute_finished` wake it.
-- A forced close (fence budget spent) still runs `_audit_fence_holders`: canvas workers count the Qt fence by hand until R5b.
+- A forced close (fence budget spent) still runs `_audit_fence_holders`, for anonymous tokens, until the canvas fence is the engine's (R5c).
 - `_undo_stack`, `_redo_stack`, `_restoring`, `_quiescence_pending`, `_in_macro`, `_deferred_pushes`, `_max_fence_retries` and the old callback names stay as views, so the suites run unchanged.
 
 `WEAVE_RUST_UNDO=1` selects it through `create_undo_manager()` at both construction sites (`Canvas.__init__`, `CommandsMixin`); without the extension it falls back to the Python manager with a warning.
@@ -133,18 +134,62 @@ The node's `_fence_token` is derived from the context, so the audit's count and 
 - `RustUndoManager` (in the same file): a 1.5 s cascade outlives a 0.5 s budget, a stuck fence is named, and a release wakes the history between polls.
 - Rust: holders; progress, hard limit and stall guard (4 new history tests).
 
-**Still open (with R5b–c).** Scope the wait to the edit's own cascade: tokens carry the edit that caused them, so an unrelated long compute no longer holds anyone's undo.
+### R5b (done): an undo step waits only for its own cascade
 
-### R5b–R5e (next)
+Every macro and every restore waited on the *whole* fence, so an unrelated long compute (an LLM node mid-generation) held every undo step until the budget ran out. Engine jobs were not needed to fix this: the commands already say which nodes they touch, the canvas graph says what is downstream of them, and every fence hold now knows its owner.
 
-1. **R5b.** `ThreadedNode` uses `Engine.prepare` → `Job.run` on its worker → `Engine.finish`; the engine fence replaces `_increment_eval_fence` / `_decrement_eval_fence`. `_eval_fence()` adds `Engine.fence_count()`; `_audit_fence_holders` goes once no node counts by hand.
-2. **R5c.** `NodeDataFlow` façade: a canvas node holds an engine handle; `set_dirty`, `evaluate` and the cache forward to the engine; scheduling and repaint come from `Engine.take_events()`.
-3. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect`/`Disconnect`, add/remove → `AddNode`/`RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
-4. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+**Canvas (`weave/canvas/fence_scope.py`).** The history now waits for what the pending commands touch: `History.pending_ops()`, i.e. the open macro's changes and the entry being undone or redone. Their nodes come from `get_affected_node_uuids()`, now reported by the connection, port, property and title commands too. The scoped count is:
+
+- the holds of those nodes;
+- the holds of everything downstream of them;
+- the upstream computes that a waiting (dirty or queued) cascade node is blocked on at its barrier, followed transitively;
+- every hold nothing is known about: anonymous tokens, holds without an owner, holds whose owner died, owners that are not graph nodes.
+
+A dataflow command that names no node makes the scope unknown, and the whole fence is counted, as before. UI-only commands add nothing, so a move no longer waits on computes either. Scoping is on by default under `WEAVE_UNDO_SCOPED_FENCE=1`; set it to `0` to wait on the whole fence again. A failure while computing the scope also falls back to the whole fence.
+
+**Rust (`weave_core`).**
+
+- Job tokens carry their node's uid (`Fence::acquire_node`, `Fence::count_where`).
+- `Engine::cascade_of(uids)` returns the nodes, their downstream, and the computing upstream nodes that a dirty cascade node needs.
+- `Engine::fence_count_for(uids)` is the scoped count.
+- `History::pending_ops()` returns the forward and inverse ops of the macro and of the restoring entry.
+- `Document` uses the scoped count by default (`fence_count()`, `set_scoped_fence(false)`).
+- From Python: `Engine.cascade_of`, `Engine.fence_count_for`, `Document.fence_count`, `History.pending_ops`.
+
+**Tests.**
+- `tests/test_fence_scope.py` (9) on a real canvas with two chains and a `ThreadedNode` that computes until released:
+  - an edit of the other chain closes its macro while the Python manager still waits;
+  - an edit upstream of the compute waits;
+  - a node blocked at its barrier waits for its blocker;
+  - an undo settles past an unrelated compute;
+  - unknown scope and anonymous tokens still wait;
+  - the switch;
+  - the engine's scoped count.
+- Rust: two `document` tests (an unrelated job, an upstream job the cascade needs), one `fence` test, one `history` test.
+
+**Not covered by scoping.** An evaluation that is queued but holds no token yet, and is not downstream of the edit, was not counted before either; the stability ticks cover it as they always have.
+
+### R5c–R5e (next)
+
+1. **R5c.** The canvas on the engine:
+   - a `NodeDataFlow` façade gives each canvas node an engine handle;
+   - `set_dirty`, `evaluate` and the cache forward to the engine;
+   - `ThreadedNode` and `MultiprocessNode` run `Engine.prepare` → `Job.run` on their worker → `Engine.finish`;
+   - scheduling and repaint come from `Engine.take_events()`;
+   - the canvas fence becomes the engine fence, already scoped by `fence_count_for`;
+   - `_audit_fence_holders` goes once no anonymous canvas token is left.
+2. **R5d.** Commands become `weave_core::document` ops:
+   - `WidgetValueCommand` → `SetParam`;
+   - connections → `Connect` / `Disconnect`;
+   - add/remove → `AddNode` / `RemoveNode`;
+   - geometry → `SetMeta`.
+
+   `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
+3. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
-- the existing canvas and undo tests pass with the flag on (R5a: met);
-- `_audit_fence_holders` and the fence circuit breaker are deleted under the flag (R5b).
+- the existing canvas and undo tests pass with the flag on (R5a, R5b: met);
+- `_audit_fence_holders` and the fence circuit breaker are deleted under the flag (R5c).
 
 ## R6–R10, acceptance in one line each
 

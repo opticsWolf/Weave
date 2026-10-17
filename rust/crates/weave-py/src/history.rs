@@ -198,6 +198,19 @@ impl History {
         })
     }
 
+    /// Every command the history is waiting on the fence for: the open
+    /// macro's and the one being undone or redone (to scope the fence).
+    fn pending_ops(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let h = self.h()?;
+        let mut out: Vec<Py<PyAny>> = Vec::new();
+        for op in h.pending_ops() {
+            if !out.iter().any(|o| o.is(&**op)) {
+                out.push(op.clone_ref(py));
+            }
+        }
+        Ok(out)
+    }
+
     /// Structural commands waiting for a restore to settle.
     fn deferred(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         Ok(self.h()?.deferred().iter().filter_map(|c| Some(c.forward.first()?.clone_ref(py))).collect())

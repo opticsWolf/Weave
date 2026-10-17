@@ -456,6 +456,48 @@ impl Engine {
         out
     }
 
+    /// What an edit of the nodes `uids` can set evaluating, as uids: the
+    /// nodes themselves, everything downstream of them, and whatever those
+    /// wait on -- an upstream node that is computing while a dirty node of
+    /// the cascade needs its output. Unknown uids are ignored.
+    pub fn cascade_of<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> HashSet<String> {
+        let wanted: HashSet<&str> = uids.into_iter().collect();
+        let mut stack: Vec<NodeId> =
+            self.node_ids().into_iter().filter(|id| wanted.contains(self.n(*id).uid.as_str())).collect();
+        let mut down: HashSet<NodeId> = HashSet::new();
+        while let Some(id) = stack.pop() {
+            if down.insert(id) {
+                stack.extend(self.successors(id));
+            }
+        }
+        let mut scope: HashSet<NodeId> = down.clone();
+        let mut pending: Vec<NodeId> = down.iter().copied().filter(|id| self.n(*id).dirty).collect();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            for port in &self.n(id).inputs {
+                let Some((src, _)) = &port.source else { continue };
+                let n = self.n(*src);
+                if n.computing {
+                    scope.insert(*src);
+                } else if n.dirty {
+                    pending.push(*src);
+                }
+            }
+        }
+        scope.into_iter().map(|id| self.n(id).uid.clone()).collect()
+    }
+
+    /// Evaluations in flight that an edit of `uids` waits for: tokens of
+    /// nodes in [`Engine::cascade_of`] and every token not tied to a node.
+    /// An unrelated long compute elsewhere in the graph is not counted.
+    pub fn fence_count_for<'a>(&self, uids: impl IntoIterator<Item = &'a str>) -> usize {
+        let scope = self.cascade_of(uids);
+        self.fence.count_where(|node| node.map_or(true, |u| scope.contains(u)))
+    }
+
     /// Distinct downstream nodes, in port and wiring order.
     pub fn successors(&self, id: NodeId) -> Vec<NodeId> {
         let mut seen = HashSet::new();
@@ -816,7 +858,7 @@ impl Engine {
         };
         let mut job = Job {
             node: id,
-            _fence: Some(self.fence.acquire_for(owner)),
+            _fence: Some(self.fence.acquire_node(self.n(id).uid.clone(), owner)),
             inputs: ValueMap::new(),
             kernel: None,
             ctx,

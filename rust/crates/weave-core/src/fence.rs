@@ -16,18 +16,24 @@
 //!
 //! Every token also records who holds it and since when
 //! ([`Fence::holders`]), so a wait that runs out can say what it waited
-//! for ("held by `Fetch` for 9.8 s") instead of guessing.
+//! for ("held by `Fetch` for 9.8 s") instead of guessing. A token taken
+//! for a node ([`Fence::acquire_node`]) carries the node's uid, so a wait
+//! can count only the evaluations its own edit set off
+//! ([`Fence::count_where`], [`crate::engine::Engine::fence_count_for`]).
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// token id -> (node uid if a node's, label, since)
+type HolderMap = BTreeMap<u64, (Option<String>, String, Instant)>;
+
 #[derive(Debug, Default)]
 struct Inner {
     count: AtomicUsize,
     next_id: AtomicU64,
-    holders: Mutex<BTreeMap<u64, (String, Instant)>>,
+    holders: Mutex<HolderMap>,
 }
 
 /// A shared counter of evaluations in flight. Cheap to clone.
@@ -39,6 +45,8 @@ pub struct Fence {
 /// Who holds a fence token, and for how long so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Holder {
+    /// The node whose evaluation holds it, if any.
+    pub node: Option<String>,
     pub owner: String,
     pub held_for: Duration,
 }
@@ -62,11 +70,21 @@ impl Fence {
         self.acquire_for("")
     }
 
-    /// Hold the fence on behalf of `owner` (a node uid, a host label).
+    /// Hold the fence on behalf of `owner` (a host label: a subprocess,
+    /// a Qt worker). Not tied to a node, so every scoped count includes it.
     pub fn acquire_for(&self, owner: impl Into<String>) -> FenceToken {
+        self.take(None, owner.into())
+    }
+
+    /// Hold the fence for an evaluation of node `uid`.
+    pub fn acquire_node(&self, uid: impl Into<String>, label: impl Into<String>) -> FenceToken {
+        self.take(Some(uid.into()), label.into())
+    }
+
+    fn take(&self, node: Option<String>, owner: String) -> FenceToken {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut h) = self.inner.holders.lock() {
-            h.insert(id, (owner.into(), Instant::now()));
+            h.insert(id, (node, owner, Instant::now()));
         }
         self.inner.count.fetch_add(1, Ordering::AcqRel);
         FenceToken { fence: Some(self.inner.clone()), id }
@@ -78,13 +96,20 @@ impl Fence {
         let Ok(h) = self.inner.holders.lock() else { return Vec::new() };
         let mut out: Vec<Holder> = h
             .values()
-            .map(|(owner, since)| Holder {
+            .map(|(node, owner, since)| Holder {
+                node: node.clone(),
                 owner: owner.clone(),
                 held_for: now.saturating_duration_since(*since),
             })
             .collect();
         out.sort_by_key(|h| std::cmp::Reverse(h.held_for));
         out
+    }
+
+    /// Tokens whose node satisfies `keep` (`None` for host tokens).
+    pub fn count_where(&self, mut keep: impl FnMut(Option<&str>) -> bool) -> usize {
+        let Ok(h) = self.inner.holders.lock() else { return self.count() };
+        h.values().filter(|(node, _, _)| keep(node.as_deref())).count()
     }
 }
 
@@ -164,5 +189,16 @@ mod tests {
         assert_eq!(f.holders().len(), 1);
         drop(late);
         assert!(f.holders().is_empty() && f.is_idle());
+    }
+
+    #[test]
+    fn a_count_can_be_scoped_to_nodes() {
+        let f = Fence::new();
+        let _a = f.acquire_node("a", "A");
+        let _b = f.acquire_node("b", "B");
+        let _host = f.acquire_for("subprocess");
+        let only_a = f.count_where(|n| n.map_or(true, |u| u == "a"));
+        assert_eq!(only_a, 2, "a's token and the host token, which every scope counts");
+        assert_eq!(f.holders().iter().filter_map(|h| h.node.clone()).count(), 2);
     }
 }

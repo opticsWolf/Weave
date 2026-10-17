@@ -39,7 +39,7 @@ import itertools
 import time
 import weakref
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from PySide6.QtCore import QObject, Signal
 
@@ -169,6 +169,20 @@ class EvaluationContext(QObject):
         self.released.emit()
         if self.count == 0:
             self.idle.emit()
+
+    def count_where(self, keep: Callable[[Any], bool]) -> int:
+        """Tokens that *keep* accepts, by owner (a scoped fence).
+
+        *keep* sees each live owner. Anonymous tokens, host holds (no
+        owner) and holds whose owner has died always count: nothing is
+        known about what they hold up.
+        """
+        n = self._raw
+        for ref, *_ in self._holds.values():
+            owner = ref() if ref is not None else None
+            if owner is None or keep(owner):
+                n += 1
+        return n
 
     def held_by(self, owner: Any) -> int:
         """How many holds *owner* has (the node's ``_fence_token``)."""

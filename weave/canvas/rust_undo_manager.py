@@ -33,6 +33,7 @@ existing suites run unchanged against either manager.
 """
 from __future__ import annotations
 
+import os
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -63,6 +64,11 @@ _FENCE_HARD_LIMIT_MS = 120_000
 #: Only a fallback: every release (EvaluationContext.released) wakes the
 #: history at once, so progress is never missed between polls.
 _FENCE_POLL_MS = 500
+
+
+def _scoped_by_default() -> bool:
+    """``WEAVE_UNDO_SCOPED_FENCE=0`` waits on the whole fence again."""
+    return os.environ.get("WEAVE_UNDO_SCOPED_FENCE", "1") != "0"
 
 
 def available() -> bool:
@@ -154,6 +160,10 @@ class RustUndoManager(UndoManager):
         self._restore_check_scheduled = False
         self._fence_wakeup_pending = False
 
+        #: Wait only for the evaluations the pending edits set off
+        #: (weave.canvas.fence_scope), not every compute in the graph.
+        self.scoped_fence = _scoped_by_default()
+
         self._timer = QTimer()
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._step)
@@ -212,11 +222,35 @@ class RustUndoManager(UndoManager):
             return
         self.ticks += 1
         self._watch_releases()
-        fence = self._eval_fence()
+        fence = self._wait_fence()
         self._h.tick(self._now(), fence)
         self._drain(fence)
         if self._busy():
             self._timer.start(_FENCE_POLL_MS if fence > 0 else 0)
+
+    def _wait_fence(self) -> int:
+        """The fence count the history waits on this tick.
+
+        Scoped: only the holds of the cascade the open macro and the
+        restoring entry touch (and every hold nothing is known about), so
+        an unrelated long compute does not hold this undo step.
+        """
+        if not self.scoped_fence:
+            return self._eval_fence()
+        from weave.evalcontext import get_eval_context
+        from weave.canvas.fence_scope import scoped_fence
+        ctx = get_eval_context(self._canvas)
+        if ctx is None:
+            return 0
+        pending = self._h.pending_ops()
+        if not pending:
+            return ctx.count
+        try:
+            return scoped_fence(ctx, self._canvas, pending)
+        except Exception as e:  # noqa: BLE001 - never let scoping break undo
+            log.warning(f"UndoManager: scoping the fence failed ({e!r}); "
+                        f"waiting on the whole fence")
+            return ctx.count
 
     def _drain(self, fence: Optional[int] = None) -> None:
         """React to what the history did: listeners, audits, re-wiring."""

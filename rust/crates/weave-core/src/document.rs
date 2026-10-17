@@ -16,7 +16,7 @@
 //! which only the host can build for a Python definition: that is the
 //! [`NodeFactory`]. The native [`Catalog`] is one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::engine::{new_uid, Engine, EngineError, NodeId};
@@ -59,6 +59,22 @@ pub enum Op {
     SetMeta { uid: String, meta: NodeMeta },
 }
 
+impl Op {
+    /// The nodes this op touches (for both ends of a wire).
+    pub fn node_uids(&self) -> Vec<&str> {
+        match self {
+            Op::AddNode(snap) => vec![snap.uid.as_str()],
+            Op::Connect { src, dst, .. } => vec![src.as_str(), dst.as_str()],
+            Op::RemoveNode { uid }
+            | Op::Disconnect { dst: uid, .. }
+            | Op::SetParam { uid, .. }
+            | Op::SetTitle { uid, .. }
+            | Op::SetState { uid, .. }
+            | Op::SetMeta { uid, .. } => vec![uid.as_str()],
+        }
+    }
+}
+
 /// Builds a node's spec and kernel from its saved class name.
 pub trait NodeFactory: Send + Sync {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)>;
@@ -88,6 +104,8 @@ pub struct Document {
     ids: HashMap<String, NodeId>,
     meta: HashMap<String, NodeMeta>,
     history: History<Op>,
+    /// Count only the evaluations the pending edits set off (default).
+    scoped_fence: bool,
 }
 
 impl Document {
@@ -96,7 +114,13 @@ impl Document {
     }
 
     pub fn with_config(factory: Arc<dyn NodeFactory>, cfg: HistoryConfig) -> Self {
-        Document { factory, ids: HashMap::new(), meta: HashMap::new(), history: History::new(cfg) }
+        Document {
+            factory,
+            ids: HashMap::new(),
+            meta: HashMap::new(),
+            history: History::new(cfg),
+            scoped_fence: true,
+        }
     }
 
     pub fn history(&self) -> &History<Op> {
@@ -441,13 +465,35 @@ impl Document {
 
     /// Step the history with the engine's own fence.
     pub fn tick(&mut self, eng: &Engine, now: u64) {
-        self.history.tick(now, eng.fence().count());
+        self.tick_with(eng, now, 0);
     }
 
     /// Like [`Document::tick`] with extra holders the host knows about
     /// (Qt workers, subprocesses not driven through engine jobs).
     pub fn tick_with(&mut self, eng: &Engine, now: u64, host_fence: usize) {
-        self.history.tick(now, eng.fence().count() + host_fence);
+        let fence = self.fence_count(eng);
+        self.history.tick(now, fence + host_fence);
+    }
+
+    /// The evaluations the history waits on. Scoped (the default): those
+    /// of the nodes the open macro and the restoring entry touch, their
+    /// downstream cascade and what that waits on
+    /// ([`Engine::fence_count_for`]), plus every token not tied to a node.
+    /// An unrelated long compute elsewhere does not hold the history.
+    pub fn fence_count(&self, eng: &Engine) -> usize {
+        if !self.scoped_fence {
+            return eng.fence().count();
+        }
+        let uids: HashSet<&str> = self.history.pending_ops().flat_map(Op::node_uids).collect();
+        if uids.is_empty() {
+            return eng.fence().count();
+        }
+        eng.fence_count_for(uids)
+    }
+
+    /// Wait on every evaluation instead (`false`), as the Python manager does.
+    pub fn set_scoped_fence(&mut self, scoped: bool) {
+        self.scoped_fence = scoped;
     }
 
     /// Undo the top entry. `Ok(false)` when there is nothing to undo; on
@@ -617,6 +663,50 @@ mod tests {
         assert!(t.doc.history().in_macro(), "fence held by the job");
         drop(job); // finished or not: the token is released
         assert_eq!(t.eng.fence().count(), 0);
+        t.settle();
+        assert!(!t.doc.history().in_macro());
+    }
+
+    #[test]
+    fn an_unrelated_compute_does_not_hold_the_macro() {
+        let mut t = T::new();
+        let (_a, m) = t.graph();
+        // A second, independent chain with a long compute in flight.
+        let (b, n) = t.graph();
+        let nid = t.id(&n);
+        t.eng.set_dirty(nid);
+        let long_job = t.eng.prepare(nid).unwrap().expect("job");
+        assert_eq!(t.eng.fence().count(), 1);
+
+        t.doc.set_title(&mut t.eng, &m, "Doubler", t.now).unwrap();
+        t.settle();
+        assert!(!t.doc.history().in_macro(), "the other chain's job is not this edit's cascade");
+
+        t.doc.set_param(&mut t.eng, &b, "value", Value::Float(1.0), Coalesce::Window, t.now).unwrap();
+        t.settle();
+        assert!(t.doc.history().in_macro(), "an edit upstream of the running job waits for it");
+
+        t.doc.set_scoped_fence(false);
+        assert_eq!(t.doc.fence_count(&t.eng), 1);
+        drop(long_job);
+        t.settle();
+        assert!(!t.doc.history().in_macro());
+    }
+
+    #[test]
+    fn a_cascade_waits_on_the_upstream_compute_it_needs() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        let (aid, mid) = (t.id(&a), t.id(&m));
+        t.eng.set_dirty(aid);
+        let upstream = t.eng.prepare(aid).unwrap().expect("job");
+        t.eng.set_dirty(mid);
+        // m is dirty and needs a's output: an edit of m waits for a's job.
+        assert!(t.eng.cascade_of([m.as_str()]).contains(&a));
+        t.doc.set_title(&mut t.eng, &m, "Doubler", t.now).unwrap();
+        t.settle();
+        assert!(t.doc.history().in_macro());
+        drop(upstream);
         t.settle();
         assert!(!t.doc.history().in_macro());
     }

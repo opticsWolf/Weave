@@ -215,6 +215,11 @@ impl<O: Clone> Entry<O> {
     pub fn redo_ops(&self) -> Vec<O> {
         self.changes.iter().flat_map(|c| c.forward.iter().cloned()).collect()
     }
+
+    /// Every op the entry mentions, forward and inverse: what it touches.
+    pub fn all_ops(&self) -> Vec<O> {
+        self.changes.iter().flat_map(|c| c.forward.iter().chain(c.inverse.iter()).cloned()).collect()
+    }
 }
 
 /// What [`History::push`] did with a change.
@@ -285,6 +290,8 @@ pub struct History<O> {
 
     phase: Phase,
     deferred: Vec<Change<O>>,
+    /// Forward and inverse ops of the entry being undone or redone (scope).
+    restoring_ops: Vec<O>,
 
     revision: i64,
     clean_revision: Option<i64>,
@@ -318,6 +325,7 @@ impl<O: Clone> History<O> {
             run_key: None,
             phase: Phase::Idle,
             deferred: Vec::new(),
+            restoring_ops: Vec::new(),
             revision: 0,
             clean_revision: Some(0),
             now: 0,
@@ -447,6 +455,7 @@ impl<O: Clone> History<O> {
             Phase::Confirming => self.phase = Phase::Quiescent { forced: false },
             Phase::Quiescent { forced } => {
                 self.phase = Phase::Idle;
+                self.restoring_ops.clear();
                 let deferred = std::mem::take(&mut self.deferred);
                 let replayed = deferred.len();
                 let now = self.now;
@@ -589,6 +598,7 @@ impl<O: Clone> History<O> {
         self.force_close_macro();
         let entry = self.undo.pop_back()?;
         let ops = entry.undo_ops();
+        self.restoring_ops = entry.all_ops();
         self.start_restore(entry.affects_dataflow());
         self.redo.push(entry);
         self.revision -= 1;
@@ -603,6 +613,7 @@ impl<O: Clone> History<O> {
         self.force_close_macro();
         let entry = self.redo.pop()?;
         let ops = entry.redo_ops();
+        self.restoring_ops = entry.all_ops();
         self.start_restore(entry.affects_dataflow());
         self.undo.push_back(entry);
         self.revision += 1;
@@ -617,6 +628,7 @@ impl<O: Clone> History<O> {
             self.undo.push_back(entry);
             self.revision += 1;
             self.phase = Phase::Idle;
+            self.restoring_ops.clear();
             self.notify();
         }
     }
@@ -626,6 +638,7 @@ impl<O: Clone> History<O> {
             self.redo.push(entry);
             self.revision -= 1;
             self.phase = Phase::Idle;
+            self.restoring_ops.clear();
             self.notify();
         }
     }
@@ -683,6 +696,18 @@ impl<O: Clone> History<O> {
     /// Structural changes waiting for a restore to settle.
     pub fn deferred(&self) -> &[Change<O>] {
         &self.deferred
+    }
+
+    /// Every op (forward and inverse) of what is waiting on the fence: the
+    /// open macro's changes and the entry being undone or redone. A host
+    /// derives the nodes these touch and counts only the evaluations they
+    /// set off (a *scoped* fence), so an unrelated compute does not hold
+    /// the history.
+    pub fn pending_ops(&self) -> impl Iterator<Item = &O> {
+        self.macro_changes
+            .iter()
+            .flat_map(|c| c.forward.iter().chain(c.inverse.iter()))
+            .chain(self.restoring_ops.iter())
     }
 
     /// A compound edit is still being collected: autosave should wait.
@@ -1065,6 +1090,20 @@ mod tests {
         h.tick(90_500, 1);
         h.tick(90_501, 1);
         assert!(!h.restoring(), "three busy ticks without progress: forced");
+    }
+
+    #[test]
+    fn pending_ops_cover_the_macro_and_the_restore() {
+        let mut h = H::default();
+        let mut now = 0;
+        h.push(structure("a", 1, -1), now);
+        assert_eq!(h.pending_ops().copied().collect::<Vec<_>>(), vec![1, -1]);
+        settle(&mut h, &mut now, 0, 5);
+        assert_eq!(h.pending_ops().count(), 0, "nothing waits once the macro closed");
+        h.undo(now).unwrap();
+        assert_eq!(h.pending_ops().copied().collect::<Vec<_>>(), vec![1, -1]);
+        settle(&mut h, &mut now, 0, 5);
+        assert_eq!(h.pending_ops().count(), 0, "nor once the restore settled");
     }
 
     #[test]

@@ -272,6 +272,21 @@ impl Engine {
         Ok(self.lock()?.fence().holders().into_iter().map(|h| (h.owner, h.held_for.as_secs_f64())).collect())
     }
 
+    /// The uids an edit of `uids` can set evaluating: themselves, their
+    /// downstream cascade, and running upstream computes it waits on.
+    fn cascade_of(&self, uids: Vec<String>) -> PyResult<Vec<String>> {
+        let mut out: Vec<String> =
+            self.lock()?.cascade_of(uids.iter().map(String::as_str)).into_iter().collect();
+        out.sort();
+        Ok(out)
+    }
+
+    /// Evaluations in flight that an edit of `uids` waits for (its
+    /// cascade's jobs and every host token); unrelated computes excluded.
+    fn fence_count_for(&self, uids: Vec<String>) -> PyResult<usize> {
+        Ok(self.lock()?.fence_count_for(uids.iter().map(String::as_str)))
+    }
+
     // ── building ────────────────────────────────────────────────────
 
     /// Add a node with a native kernel from the catalog (`kinds()`).

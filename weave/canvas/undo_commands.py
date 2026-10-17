@@ -449,6 +449,9 @@ class NodePropertyCommand(UndoCommand):
     def description(self):
         return self._desc
 
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {uid for uid, _old, _new in self._changes}
+
     def undo(self, canvas):
         for uid, old_val, _new_val in self._changes:
             self._apply(resolve_node_by_uuid(canvas, uid), old_val)
@@ -554,6 +557,9 @@ class AddPortCommand(UndoCommand):
         self._datatype = datatype
         self._is_output = is_output
 
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {self._node_uuid} if self._node_uuid else set()
+
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if node and hasattr(node, 'remove_port'):
@@ -596,6 +602,9 @@ class RemovePortCommand(UndoCommand):
                     get_node_uid(dst_node), dst.name
                 ))
 
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {self._node_uuid} if self._node_uuid else set()
+
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if not node or not self._port_state: return
@@ -628,6 +637,9 @@ class AddPortsCommand(UndoCommand):
         self._node_uuid = get_node_uid(node)
         self._port_configs = port_configs
 
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {self._node_uuid} if self._node_uuid else set()
+
     def undo(self, canvas) -> None:
         node = resolve_node_by_uuid(canvas, self._node_uuid)
         if node:
@@ -648,6 +660,10 @@ class AddConnectionCommand(UndoCommand):
     def __init__(self, connection: Tuple[str, str, str, str]):
         super().__init__()
         self._connection = connection
+
+    def get_affected_node_uuids(self) -> Set[str]:
+        src_uid, _src, dst_uid, _dst = self._connection
+        return {u for u in (src_uid, dst_uid) if u}
 
     def undo(self, canvas):
         src_uid, src_name, dst_uid, dst_name = self._connection
@@ -683,6 +699,9 @@ class RemoveConnectionsCommand(UndoCommand):
     def __init__(self, connections: List[Tuple[str, str, str, str]]):
         super().__init__()
         self._connections = connections
+
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {u for src, _s, dst, _d in self._connections for u in (src, dst) if u}
 
     def undo(self, canvas):
         for src_uid, src_name, dst_uid, dst_name in self._connections:
@@ -722,6 +741,9 @@ class NodeTitleCommand(UndoCommand):
     @property
     def description(self) -> str:
         return f"Rename Node to '{self.new_title}'"
+
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {self.node_uuid} if self.node_uuid else set()
 
     def undo(self, canvas) -> None:
         self._apply_title(canvas, self.old_title)

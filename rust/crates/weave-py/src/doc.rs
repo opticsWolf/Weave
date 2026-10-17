@@ -304,6 +304,17 @@ impl Document {
         Ok(())
     }
 
+    /// The evaluations the history waits on now (scoped to the pending
+    /// edits' cascade unless `set_scoped_fence(False)`).
+    fn fence_count(&self, py: Python<'_>) -> PyResult<usize> {
+        self.with(py, |d, e| Ok(d.fence_count(e)))
+    }
+
+    fn set_scoped_fence(&self, scoped: bool) -> PyResult<()> {
+        self.doc()?.set_scoped_fence(scoped);
+        Ok(())
+    }
+
     /// Step the history: close settled macros, settle restores.
     /// `host_fence`: evaluations the host runs outside engine jobs.
     #[pyo3(signature = (now, host_fence=0))]
