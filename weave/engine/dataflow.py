@@ -83,6 +83,44 @@ class DataFlowCore:
     #: Overridden by ThreadedNode and the multiprocess mixin.
     _compute_context: str = "main"
 
+    #: Set when the node's evaluations run as engine jobs and its results
+    #: live in the engine (``weave.engine.engine_link``, R5c): then
+    #: ``_cached_values`` is a view on the engine cache and ``compute``
+    #: runs inside a job. ``None``: the pure-Python path.
+    _engine_link: Any = None
+
+    @property
+    def _cached_values(self) -> Dict[str, CacheEntry]:
+        link = self._engine_link
+        if link is not None:
+            return link.cache
+        return self._df_cache
+
+    @_cached_values.setter
+    def _cached_values(self, value: Dict[str, CacheEntry]) -> None:
+        link = self._engine_link
+        if link is not None:
+            link.store_cache(value)
+        else:
+            self._df_cache = value
+
+    def _invalidate_cached_entries(self) -> None:
+        """Mark every cache entry invalid, keeping the values."""
+        link = self._engine_link
+        if link is not None:
+            link.cache.invalidate()
+            return
+        for entry in self._df_cache.values():
+            if isinstance(entry, CacheEntry):
+                entry.is_valid = False
+
+    def _run_compute(self, inputs: Dict[str, Any]) -> Any:
+        """``compute(inputs)``, as an engine job when the node is linked."""
+        link = self._engine_link
+        if link is None:
+            return self.compute(inputs)
+        return link.run(inputs, "evaluate")
+
     def __init__(self) -> None:
         self._is_dirty: bool = True
         self._is_computing: bool = False
@@ -297,7 +335,7 @@ class DataFlowCore:
             if self._state == NodeState.PASSTHROUGH:
                 results = self._apply_passthrough(input_params)
             else:
-                results = self.compute(input_params)
+                results = self._run_compute(input_params)
 
             # --- 5. NORMALIZE RESULTS ---
             results = self._normalize_results(results)
@@ -337,9 +375,7 @@ class DataFlowCore:
             log.error("compute() failed on %s: %s\n%s",
                       type(self).__name__, e, tb)
             # Mark cache entries as invalid but preserve values
-            for entry in self._cached_values.values():
-                if isinstance(entry, CacheEntry):
-                    entry.is_valid = False
+            self._invalidate_cached_entries()
             self.on_compute_error(e)
             # Derived error state: cleared on the next successful
             # evaluation or by a user state change.
@@ -582,8 +618,6 @@ class DataFlowCore:
         if preserve_last_valid:
             self._preserve_valid_values()
 
-        for entry in self._cached_values.values():
-            if isinstance(entry, CacheEntry):
-                entry.is_valid = False
+        self._invalidate_cached_entries()
 
         self._is_dirty = True

@@ -282,7 +282,11 @@ class ThreadedNode(BaseControlNode):
             return
 
         # Hold the fence for this worker; any worker callback releases it.
-        self._worker_fence_token = self._hold_eval_fence("worker")
+        # A node linked to the engine (R5c) holds the engine job's token
+        # instead, taken once its inputs are gathered.
+        linked = self._engine_link is not None
+        if not linked:
+            self._worker_fence_token = self._hold_eval_fence("worker")
 
         self._is_computing = True
         try:
@@ -321,8 +325,20 @@ class ThreadedNode(BaseControlNode):
                 log.exception(f"Failed to set computing state/pulse: {e}")
 
         self._cancel_token = CancellationToken()
+        compute_fn = self.compute
+        if linked:
+            # The compute runs as an engine job on the worker; the job's
+            # token is this worker's fence hold (released by any callback).
+            try:
+                job = self._engine_link.begin(input_params, "worker")
+            except Exception as exc:
+                log.error("engine job could not start on %s: %s", type(self).__name__, exc)
+                self._on_worker_error((exc, traceback.format_exc()))
+                return
+            self._worker_fence_token = job
+            compute_fn = job.run
         worker = ComputeWorker(
-            compute_fn=self.compute,
+            compute_fn=compute_fn,
             inputs=input_params,
             cancel_token=self._cancel_token,
         )
@@ -454,9 +470,7 @@ class ThreadedNode(BaseControlNode):
             error_msg = f"{exc}\n{tb}" if tb else str(exc)
             self.last_error = (exc, tb)
             log.error(f"Compute error in {self.__class__.__name__}: {error_msg}")
-            for entry in self._cached_values.values():
-                if isinstance(entry, CacheEntry):
-                    entry.is_valid = False
+            self._invalidate_cached_entries()
             self._enter_error_state()
             self.compute_error.emit(error_msg)
             try:

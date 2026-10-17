@@ -272,6 +272,17 @@ impl Engine {
         Ok(self.lock()?.fence().holders().into_iter().map(|h| (h.owner, h.held_for.as_secs_f64())).collect())
     }
 
+    /// `[(node_uid or None, owner, seconds_held)]`, longest-held first.
+    fn fence_tokens(&self) -> PyResult<Vec<(Option<String>, String, f64)>> {
+        Ok(self
+            .lock()?
+            .fence()
+            .holders()
+            .into_iter()
+            .map(|h| (h.node, h.owner, h.held_for.as_secs_f64()))
+            .collect())
+    }
+
     /// The uids an edit of `uids` can set evaluating: themselves, their
     /// downstream cascade, and running upstream computes it waits on.
     fn cascade_of(&self, uids: Vec<String>) -> PyResult<Vec<String>> {
@@ -493,6 +504,71 @@ impl Engine {
             .prepare(node(node_id))
             .map_err(err)?
             .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    /// A job over inputs the host gathered (`{name: value}`); nothing is
+    /// pulled. `None` if the node is disabled or already computing. Run it
+    /// with `job.run()`, then `finish(job)` or `abandon(job)`.
+    #[pyo3(signature = (node_id, inputs, label=None))]
+    fn prepare_with(
+        &self,
+        node_id: u32,
+        inputs: Bound<'_, PyDict>,
+        label: Option<&str>,
+    ) -> PyResult<Option<Job>> {
+        let mut map = ValueMap::new();
+        for (k, v) in inputs.iter() {
+            map.insert(k.str()?.to_string(), to_value(&v));
+        }
+        Ok(self
+            .lock()?
+            .prepare_labelled(node(node_id), map, label)
+            .map_err(err)?
+            .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    /// Give a job back without applying its result: the node stops
+    /// computing and the job's fence token is released. A finished or
+    /// abandoned job is ignored.
+    fn abandon(&self, job: &Job) -> PyResult<()> {
+        if let Some(j) = job.inner.lock().unwrap().take() {
+            self.lock()?.abandon(j);
+        }
+        Ok(())
+    }
+
+    /// `[(port, value, valid)]` in output order.
+    fn cache_entries(&self, py: Python<'_>, node_id: u32) -> PyResult<Vec<(String, Py<PyAny>, bool)>> {
+        let entries = self.lock()?.cache_entries(node(node_id)).map_err(err)?;
+        entries.into_iter().map(|(k, e)| Ok((k, to_py(py, &e.value)?, e.valid))).collect()
+    }
+
+    /// Replace the cache with `[(port, value, valid)]`.
+    fn replace_cache(&self, node_id: u32, entries: Vec<(String, Bound<'_, PyAny>, bool)>) -> PyResult<()> {
+        let entries = entries
+            .into_iter()
+            .map(|(k, v, valid)| (k, weave_core::engine::CacheEntry { value: to_value(&v), valid }))
+            .collect();
+        self.lock()?.replace_cache(node(node_id), entries).map_err(err)
+    }
+
+    fn set_cache_entry(
+        &self,
+        node_id: u32,
+        port: &str,
+        value: Bound<'_, PyAny>,
+        valid: bool,
+    ) -> PyResult<()> {
+        let entry = weave_core::engine::CacheEntry { value: to_value(&value), valid };
+        self.lock()?.set_cache_entry(node(node_id), port, entry).map_err(err)
+    }
+
+    fn remove_cache_entry(&self, node_id: u32, port: &str) -> PyResult<bool> {
+        Ok(self.lock()?.remove_cache_entry(node(node_id), port).map_err(err)?.is_some())
+    }
+
+    fn set_cache_valid(&self, node_id: u32, port: &str, valid: bool) -> PyResult<()> {
+        self.lock()?.set_cache_valid(node(node_id), port, valid).map_err(err)
     }
 
     fn finish(&self, job: &Job) -> PyResult<()> {

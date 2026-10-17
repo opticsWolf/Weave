@@ -33,7 +33,8 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Mirror semantics (`panel/mirror_*`) | clone widgets, forward signals | `weave_core::bindings`: surfaces and events | **R4 (done)** |
 | Canvas undo state machine (`UndoManager` timers) | six `QTimer.singleShot` callbacks + a merge timer | `weave_rs.History` over the Python commands; one timer | **R5a (done)** |
 | Undo waiting on unrelated computes (global fence) | one counter for the whole scene | waits scoped to the edit's cascade (`fence_scope`, `Engine::fence_count_for`) | **R5b (done)** |
-| Canvas evaluation (`node/base.py`, `threaded.py`) | Qt worker signals | engine `prepare` / `Job::run` / `finish` + events | R5c |
+| Canvas evaluation results and computes (`node/base.py`, `threaded.py`) | Python caches, Qt workers with hand-taken fence holds | engine cache, `prepare_with` / `Job::run` / `abandon`, job tokens | **R5c-1 (done)** |
+| Canvas inputs, dirty marking, scheduling | Python gather, recursive `set_dirty`, scheduler | engine params and gather, `Event::Dirty` | R5c-2, R5c-3 |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
@@ -91,7 +92,7 @@ R5 is split so each step ships behind the flag with the existing suites green.
 - A merged change keeps its first command as inverse and the latest as forward; `entries()` shows both, and the manager folds them (`mergeWith`) when it presents a stack entry.
 - A `coalesce_undo` rule is evaluated when the change is pushed and sent as `run` or `run_break` (new `Coalesce::RunBreak`).
 - The six bare `QTimer.singleShot` callbacks and the merge timer become **one timer owned by the manager**: 0 ms while a macro or restore can progress, 500 ms while the fence is busy (a fallback), stopped while idle or while an explicit macro waits for `end_macro` (`History::awaiting_end_macro`). `EvaluationContext.released` (every release), `idle` and `compute_finished` wake it.
-- A forced close (fence budget spent) still runs `_audit_fence_holders`, for anonymous tokens, until the canvas fence is the engine's (R5c).
+- A forced close (fence budget spent) still runs `_audit_fence_holders`, for anonymous tokens, until no anonymous canvas tokens remain (R5c-4).
 - `_undo_stack`, `_redo_stack`, `_restoring`, `_quiescence_pending`, `_in_macro`, `_deferred_pushes`, `_max_fence_retries` and the old callback names stay as views, so the suites run unchanged.
 
 `WEAVE_RUST_UNDO=1` selects it through `create_undo_manager()` at both construction sites (`Canvas.__init__`, `CommandsMixin`); without the extension it falls back to the Python manager with a warning.
@@ -169,27 +170,41 @@ A dataflow command that names no node makes the scope unknown, and the whole fen
 
 **Not covered by scoping.** An evaluation that is queued but holds no token yet, and is not downstream of the edit, was not counted before either; the stability ticks cover it as they always have.
 
-### R5c–R5e (next)
+### R5c-1 (done): canvas evaluations run as engine jobs, results live in the engine
 
-1. **R5c.** The canvas on the engine:
-   - a `NodeDataFlow` façade gives each canvas node an engine handle;
-   - `set_dirty`, `evaluate` and the cache forward to the engine;
-   - `ThreadedNode` and `MultiprocessNode` run `Engine.prepare` → `Job.run` on their worker → `Engine.finish`;
-   - scheduling and repaint come from `Engine.take_events()`;
-   - the canvas fence becomes the engine fence, already scoped by `fence_count_for`;
-   - `_audit_fence_holders` goes once no anonymous canvas token is left.
-2. **R5d.** Commands become `weave_core::document` ops:
-   - `WidgetValueCommand` → `SetParam`;
-   - connections → `Connect` / `Disconnect`;
-   - add/remove → `AddNode` / `RemoveNode`;
-   - geometry → `SetMeta`.
+Behind `WEAVE_RUST_CANVAS=1` each canvas gets a `weave_rs.Engine` (`weave/canvas/rust_canvas.py`). Every eligible node that joins the canvas gets an engine node and an `EngineLink` (`weave/engine/engine_link.py`, Qt-free). An undoable delete unlinks the node and hands its cache back to Python.
 
-   `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
-3. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+- **Results.** `DataFlowCore._cached_values` is now a property. For a linked node it is a view on the engine node's cache (`EngineCache`). Timestamps and source states are kept beside it. Every read and write in the canvas reaches the engine:
+  - `request_data`, `_preserve_valid_values`, a state transition's `clear()`, `_on_port_removed`'s `pop()`;
+  - the worker callbacks' `_cached_values = new_cache`;
+  - `_invalidate_cached_entries()`, which replaces the loops that set `is_valid = False` on the entries.
+- **Computes.** `DataFlowCore._run_compute` and the `ThreadedNode` worker run `compute` as an engine job: `Engine.prepare_with` (inputs the host gathered; nothing pulled), then `Job.run` on the worker or on the GUI thread, then `Engine.abandon`.
+  - `CanvasKernel` calls the node's own `compute` on exactly the objects the canvas gathered. They never cross into Rust.
+  - The outcome is applied by the existing Python path, so the ERROR state, `last_error`, pending re-runs and cancellation behave as before.
+  - A hold that is dropped without being released still gives its job back.
+- **The fence.** A job's token is the evaluation's fence hold:
+  - `EvaluationContext.attach_engine` counts engine tokens and names them ("Double (…) worker 0.4s");
+  - the scoped undo wait counts them by node;
+  - `force_reset` never touches them (they cannot leak);
+  - a node's `_fence_token` includes them, so the Python leak audit does not mistake a running job for a leak.
+
+  The `ThreadedNode` worker no longer takes a Python hold.
+- **Not linked** (Python path, unchanged): multiprocess nodes, and classes that override `evaluate` or `request_data`. Mixed graphs work, because every read goes through `request_data`.
+- **Rust.** `Engine::prepare_with` / `prepare_labelled`, `abandon`, `cache_entries`, `replace_cache`, `set_cache_entry`, `remove_cache_entry`, `set_cache_valid`; Python `Engine.fence_tokens()` gives the node uid of each token.
+
+**Results.** The full suite gives the same result with `WEAVE_RUST_CANVAS=1` as without it (see the commit for counts). `tests/test_rust_canvas.py` (15) covers what is linked, results in the engine, sync and threaded jobs and their tokens, failure and recovery, cancellation and re-run, state transitions on the engine cache, unlink/relink, removal, mixed graphs, a dropped hold, the leak audit, and scoped undo waits on engine jobs. Rust adds three engine tests.
+
+### R5c-2 to R5e (next)
+
+1. **R5c-2: inputs in the engine.** Widget values become engine params through `RustBindings` (R4): `INPUT`/`BIDIRECTIONAL` back unconnected inputs, and `INTERNAL` controls feed `compute`. The engine mirrors wires and dynamic ports. `prepare` then gathers in Rust with the registry's casts, and the Python gather goes.
+2. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags; the canvas schedules from `Event::Dirty` and repaints from `Evaluated`/`Failed`/`Display`. Restore guards become an engine-side "hold events" scope.
+3. **R5c-4: multiprocess as jobs.** The job runs its compute in the process pool. Once no anonymous canvas tokens remain, `_audit_fence_holders` goes.
+4. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
+5. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
 - the existing canvas and undo tests pass with the flag on (R5a, R5b: met);
-- `_audit_fence_holders` and the fence circuit breaker are deleted under the flag (R5c).
+- `_audit_fence_holders` and the fence circuit breaker are deleted under the flag (R5c-4).
 
 ## R6–R10, acceptance in one line each
 

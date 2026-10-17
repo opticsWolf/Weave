@@ -133,13 +133,46 @@ class EvaluationContext(QObject):
         self._holds: Dict[int, Tuple[Optional[weakref.ref], str, str, float]] = {}
         self._ids = itertools.count()
         self._restore_depth: int = 0
+        # An attached weave_rs.Engine whose job tokens are part of this
+        # fence (WEAVE_RUST_CANVAS), and how to find the node of a token.
+        self._engine: Any = None
+        self._node_of: Callable[[str], Any] = lambda uid: None
 
     # ── Fence ────────────────────────────────────────────────────────
 
     @property
     def count(self) -> int:
         """Number of currently held fence tokens."""
-        return self._raw + len(self._holds)
+        return self._raw + len(self._holds) + self._engine_count()
+
+    # ── engine jobs (WEAVE_RUST_CANVAS) ──────────────────────────────
+
+    def attach_engine(self, engine: Any, node_of: Callable[[str], Any]) -> None:
+        """Count *engine*'s job tokens as part of this fence.
+
+        A job's token is released when the job is finished or abandoned
+        (``weave_core::fence``): it cannot leak. *node_of* maps a token's
+        node uid to the canvas node, for attribution and scoping.
+        """
+        self._engine = engine
+        self._node_of = node_of
+
+    def _engine_count(self) -> int:
+        engine = self._engine
+        return engine.fence_count() if engine is not None else 0
+
+    def _engine_tokens(self) -> List[Tuple[Optional[str], str, float]]:
+        engine = self._engine
+        return engine.fence_tokens() if engine is not None else []
+
+    def engine_released(self) -> None:
+        """An engine job was finished or abandoned: wake the waiters."""
+        self._released()
+
+    def engine_tokens_of(self, owner: Any) -> int:
+        """Engine job tokens held for *owner*."""
+        return sum(1 for uid, *_ in self._engine_tokens()
+                   if uid is not None and self._node_of(uid) is owner)
 
     @property
     def is_idle(self) -> bool:
@@ -182,6 +215,10 @@ class EvaluationContext(QObject):
             owner = ref() if ref is not None else None
             if owner is None or keep(owner):
                 n += 1
+        for uid, *_ in self._engine_tokens():
+            owner = self._node_of(uid) if uid is not None else None
+            if owner is None or keep(owner):
+                n += 1
         return n
 
     def held_by(self, owner: Any) -> int:
@@ -214,6 +251,10 @@ class EvaluationContext(QObject):
             desc = _describe(owner) if owner is not None else kind
             out.append({"owner": desc, "label": label, "held_for": now - since,
                         "owner_alive": alive})
+        for uid, label, held_for in self._engine_tokens():
+            owner = self._node_of(uid) if uid is not None else None
+            out.append({"owner": _describe(owner) if owner is not None else "engine",
+                        "label": label, "held_for": held_for, "owner_alive": True})
         out.sort(key=lambda h: -h["held_for"])
         if self._raw:
             out.append({"owner": None, "label": f"{self._raw} anonymous token(s)",
@@ -256,14 +297,16 @@ class EvaluationContext(QObject):
         breaker).  Logs at error level so leaks remain visible. Holds
         dropped here release as no-ops later.
         """
-        if self.count != 0:
+        leaked = self._raw + len(self._holds)
+        if leaked != 0:
+            # Engine job tokens are not touched: they belong to running jobs
+            # and are released when those finish (they cannot leak).
             log.error("EvaluationContext.force_reset: clearing %d leaked "
-                      "fence token(s)%s [%s]", self.count,
+                      "fence token(s)%s [%s]", leaked,
                       f" ({reason})" if reason else "", self.describe_holders())
             self._raw = 0
             self._holds.clear()
-            self.released.emit()
-            self.idle.emit()
+            self._released()
 
     # ── Restore flag ─────────────────────────────────────────────────
 

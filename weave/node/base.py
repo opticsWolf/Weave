@@ -502,7 +502,7 @@ class BaseControlNode(Node, NodeDataFlow):
         if ctx is None:
             return 0
         try:
-            return ctx.held_by(self)
+            return ctx.held_by(self) + ctx.engine_tokens_of(self)
         except RuntimeError:
             return 0
 

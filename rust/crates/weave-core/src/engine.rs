@@ -572,6 +572,39 @@ impl Engine {
     pub fn cache_entry(&self, id: NodeId, port: &str) -> Result<Option<&CacheEntry>, EngineError> {
         Ok(self.node(id)?.cache.get(port))
     }
+    /// Every cache entry, in output order.
+    pub fn cache_entries(&self, id: NodeId) -> Result<Vec<(String, CacheEntry)>, EngineError> {
+        Ok(self.node(id)?.cache.iter().map(|(k, e)| (k.clone(), e.clone())).collect())
+    }
+
+    /// Replace the cache wholesale (a host that applies results itself).
+    /// Dirty flag, last-valid values and errors are left alone.
+    pub fn replace_cache(
+        &mut self,
+        id: NodeId,
+        entries: Vec<(String, CacheEntry)>,
+    ) -> Result<(), EngineError> {
+        self.node_mut(id)?.cache = entries.into_iter().collect();
+        Ok(())
+    }
+
+    pub fn set_cache_entry(&mut self, id: NodeId, port: &str, entry: CacheEntry) -> Result<(), EngineError> {
+        self.node_mut(id)?.cache.insert(port.to_string(), entry);
+        Ok(())
+    }
+
+    pub fn remove_cache_entry(&mut self, id: NodeId, port: &str) -> Result<Option<CacheEntry>, EngineError> {
+        Ok(self.node_mut(id)?.cache.shift_remove(port))
+    }
+
+    /// Mark one entry valid or not, keeping its value.
+    pub fn set_cache_valid(&mut self, id: NodeId, port: &str, valid: bool) -> Result<(), EngineError> {
+        if let Some(e) = self.node_mut(id)?.cache.get_mut(port) {
+            e.valid = valid;
+        }
+        Ok(())
+    }
+
     pub fn kernel_state(&self, id: NodeId) -> Result<Value, EngineError> {
         Ok(self.node(id)?.kernel.as_ref().map(|k| k.get_state()).unwrap_or_default())
     }
@@ -836,6 +869,72 @@ impl Engine {
         Ok(self.prepare_in(id, None, "thread"))
     }
 
+    /// A job over inputs the host gathered itself -- a canvas that still
+    /// reads its widgets and pulls its upstream on the GUI thread. Nothing
+    /// is pulled or passed through; the node's kernel runs on `inputs` as
+    /// given. `None` when the node is disabled or already computing.
+    pub fn prepare_with(&mut self, id: NodeId, inputs: ValueMap) -> Result<Option<Job>, EngineError> {
+        self.prepare_labelled(id, inputs, None)
+    }
+
+    /// As [`Engine::prepare_with`], naming what the job's fence token is
+    /// for (`"worker"`, `"evaluate"`) in [`Fence::holders`].
+    pub fn prepare_labelled(
+        &mut self,
+        id: NodeId,
+        inputs: ValueMap,
+        label: Option<&str>,
+    ) -> Result<Option<Job>, EngineError> {
+        self.node(id)?;
+        {
+            let node = self.n_mut(id);
+            if node.state == NodeState::Disabled || node.computing {
+                return Ok(None);
+            }
+            node.computing = true;
+            node.cancel.store(false, Ordering::Relaxed);
+        }
+        let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
+        let ctx = Context::new(self.n(id).cancel.clone(), output_names);
+        let owner = label.map(str::to_string).unwrap_or_else(|| self.owner_label(id));
+        let kernel = self.n_mut(id).kernel.take();
+        let (mode, result) = match kernel {
+            Some(_) => (JobMode::Compute, None),
+            None => (JobMode::Done, Some(Err(KernelError::new("node has no kernel")))),
+        };
+        Ok(Some(Job {
+            node: id,
+            _fence: Some(self.fence.acquire_node(self.n(id).uid.clone(), owner)),
+            inputs,
+            kernel,
+            ctx,
+            mode,
+            result,
+        }))
+    }
+
+    /// Give a job back without applying its result (the host applies it,
+    /// or it was cancelled): the kernel returns to the node, the node stops
+    /// computing, and the job's fence token is released.
+    pub fn abandon(&mut self, mut job: Job) {
+        let id = job.node;
+        if self.contains(id) {
+            if let Some(kernel) = job.kernel.take() {
+                self.n_mut(id).kernel = Some(kernel);
+            }
+            self.n_mut(id).computing = false;
+        }
+    }
+
+    fn owner_label(&self, id: NodeId) -> String {
+        let n = self.n(id);
+        if n.title.is_empty() {
+            n.uid.clone()
+        } else {
+            format!("{} ({})", n.title, n.uid)
+        }
+    }
+
     fn prepare_in(&mut self, id: NodeId, visited: Option<&mut HashSet<NodeId>>, site: &str) -> Option<Job> {
         {
             let node = self.n_mut(id);
@@ -848,14 +947,7 @@ impl Engine {
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(id, visited, site);
-        let owner = {
-            let n = self.n(id);
-            if n.title.is_empty() {
-                n.uid.clone()
-            } else {
-                format!("{} ({})", n.title, n.uid)
-            }
-        };
+        let owner = self.owner_label(id);
         let mut job = Job {
             node: id,
             _fence: Some(self.fence.acquire_node(self.n(id).uid.clone(), owner)),

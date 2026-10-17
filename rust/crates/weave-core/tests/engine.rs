@@ -424,3 +424,66 @@ fn a_graph_saved_by_python_runs_here() {
     // And it saves back to what Python wrote.
     assert_eq!(serial::save(&eng, None).unwrap(), data);
 }
+
+// ── a host that gathers inputs and applies results itself (the canvas) ──
+
+#[test]
+fn a_host_gathered_job_runs_on_the_given_inputs_and_pulls_nothing() {
+    let mut eng = Engine::new();
+    let (r1, r2) = (counter(), counter());
+    let s = source(&mut eng, 3.0, r1.clone());
+    let m = scale(&mut eng, 2.0, r2.clone());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    let inputs =
+        ValueMap::from([("in".to_string(), Value::Float(10.0)), ("k".to_string(), Value::Float(3.0))]);
+    let mut job = eng.prepare_with(m, inputs).unwrap().expect("job");
+    assert_eq!(eng.fence().count(), 1);
+    assert!(eng.prepare_with(m, ValueMap::new()).unwrap().is_none(), "already computing");
+    std::thread::scope(|t| {
+        t.spawn(|| job.run());
+    });
+    assert_eq!(r1.load(Ordering::SeqCst), 0, "the upstream was not pulled");
+    assert_eq!(r2.load(Ordering::SeqCst), 1);
+    eng.finish(job);
+    assert_eq!(eng.cached(m, "out").unwrap(), Value::Float(30.0));
+    assert!(eng.fence().is_idle());
+}
+
+#[test]
+fn an_abandoned_job_returns_its_kernel_and_releases_the_fence() {
+    let mut eng = Engine::new();
+    let runs = counter();
+    let s = source(&mut eng, 3.0, runs.clone());
+    let job = eng.prepare_with(s, ValueMap::from([("v".to_string(), Value::Float(1.0))])).unwrap().unwrap();
+    assert_eq!(eng.fence().count(), 1);
+    eng.abandon(job);
+    assert!(eng.fence().is_idle());
+    assert_eq!(eng.cached(s, "out").unwrap(), Value::None, "nothing applied");
+    // The kernel is back: the node evaluates normally again.
+    assert_eq!(eng.request(s, "out").unwrap(), Value::Float(3.0));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_host_can_store_the_cache_itself() {
+    use weave_core::engine::CacheEntry;
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 3.0, counter());
+    eng.replace_cache(
+        s,
+        vec![
+            ("out".into(), CacheEntry { value: Value::Float(7.0), valid: true }),
+            ("extra".into(), CacheEntry { value: Value::Int(1), valid: true }),
+        ],
+    )
+    .unwrap();
+    assert_eq!(eng.cached(s, "out").unwrap(), Value::Float(7.0));
+    eng.set_cache_valid(s, "out", false).unwrap();
+    let entries = eng.cache_entries(s).unwrap();
+    assert_eq!(
+        entries.iter().map(|(k, e)| (k.as_str(), e.valid)).collect::<Vec<_>>(),
+        [("out", false), ("extra", true)]
+    );
+    assert!(eng.remove_cache_entry(s, "extra").unwrap().is_some());
+    assert_eq!(eng.cache_entries(s).unwrap().len(), 1);
+}

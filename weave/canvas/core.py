@@ -72,6 +72,18 @@ class Canvas(QGraphicsScene):
         self.eval_context = EvaluationContext(self)
         self.eval_context.idle.connect(self.eval_fence_idle)
 
+        # WEAVE_RUST_CANVAS=1: evaluations run as weave_core jobs and node
+        # results live in the engine (docs/RUST_UNTANGLE_PLAN.md, R5c).
+        self.canvas_engine = None
+        from weave.canvas.rust_canvas import available as _rust_canvas, rust_canvas_requested
+        if rust_canvas_requested():
+            if _rust_canvas():
+                from weave.canvas.rust_canvas import CanvasEngine
+                self.canvas_engine = CanvasEngine(self)
+            else:
+                log.warning("WEAVE_RUST_CANVAS=1 but weave_rs is not built; "
+                            "evaluating in Python")
+
         # Topologically ordered batch evaluation for dirty nodes.
         self.scheduler = SceneScheduler(self)
 
