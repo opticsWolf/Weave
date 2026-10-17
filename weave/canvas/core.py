@@ -35,7 +35,7 @@ from weave.node.trace import NodeTrace, DragTrace
 from weave.canvas.undo_commands import (
     get_node_uid, AddNodeCommand, capture_node_snapshot, AddConnectionCommand
 )
-from weave.canvas.undo_manager import UndoManager, default_registry_map
+from weave.canvas.undo_manager import create_undo_manager, default_registry_map
 from weave.themes.styles import StyleManager, StyleCategory
 from weave.evalcontext import EvaluationContext
 from weave.engine.scene_scheduler import SceneScheduler
@@ -78,7 +78,7 @@ class Canvas(QGraphicsScene):
         # Undo/redo is a document-level concern, owned by the Canvas.
         # (Historically it lived on the ContextMenuProvider; the
         # provider now aliases this instance.)
-        self.undo_manager = UndoManager(self, default_registry_map)
+        self.undo_manager = create_undo_manager(self, default_registry_map)
 
         self._style_manager = StyleManager.instance()
         self._sync_style_cache()

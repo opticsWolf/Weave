@@ -78,5 +78,5 @@ class CanvasCommandsMixin(
         # Attach one for plain scenes that were not constructed as a
         # weave Canvas (tests, embedding).
         if getattr(canvas, 'undo_manager', None) is None:
-            from weave.canvas.undo_manager import UndoManager
-            canvas.undo_manager = UndoManager(canvas, self._get_registry_map)
+            from weave.canvas.undo_manager import create_undo_manager
+            canvas.undo_manager = create_undo_manager(canvas, self._get_registry_map)

@@ -170,8 +170,8 @@ class UndoManager:
             canvas.node_removed.connect(self._on_node_removed)
 
         # Option A: subscribe to canvas-level fence-idle signal if defined.
-        # The signal is emitted by BaseControlNode._decrement_eval_fence
-        # whenever the canvas eval_fence transitions to 0. Graceful no-op
+        # The signal mirrors EvaluationContext.idle: emitted whenever the
+        # canvas eval fence returns to 0. Graceful no-op
         # if the canvas class doesn't declare the signal.
         idle_sig = getattr(canvas, 'eval_fence_idle', None)
         if idle_sig is not None:
@@ -622,10 +622,9 @@ class UndoManager:
     def _audit_fence_holders(self, fence: int, where: str) -> None:
         """Check whether any live node actually accounts for the fence count.
 
-        Every fence token is acquired through
-        ``BaseControlNode._increment_eval_fence`` and mirrored in the
-        node's ``_fence_token`` counter (an undo-able delete releases a
-        node's tokens in its cleanup). So if the context reports a
+        Every node fence token is a ``FenceHold`` attributed to its node
+        (``BaseControlNode._hold_eval_fence``; ``_fence_token`` counts them,
+        and removing a node releases them). So if the context reports a
         positive count but **no node in the scene holds a token**, the
         tokens are provably leaked — and without repair every future
         restore degrades to a breaker timeout (~10 s each) during which
@@ -653,7 +652,7 @@ class UndoManager:
         else:
             log.warning(
                 f"UndoManager: fence={fence} legitimately held by "
-                f"{', '.join(holders)} — waiting out a live compute.")
+                f"{ctx.describe_holders()} — waiting out a live compute.")
 
     def _trip_fence_circuit_breaker(self, fence: int, where: str) -> bool:
         """Increment retry counter; if the wait budget is exhausted,
@@ -1278,3 +1277,26 @@ class UndoManager:
 
         _dbg(f"snapshot_baselines: {len(self._widget_baselines)} entries "
              f"for {len(self._active_node_uuids)} nodes")
+
+
+def rust_undo_requested() -> bool:
+    """``WEAVE_RUST_UNDO=1``: run the canvas history on ``weave_core``."""
+    return os.environ.get("WEAVE_RUST_UNDO", "0") == "1"
+
+
+def create_undo_manager(canvas, get_registry_map: Callable[[], Dict[str, type]],
+                        **kwargs: Any) -> "UndoManager":
+    """The canvas's undo manager: :class:`UndoManager`, or with
+    ``WEAVE_RUST_UNDO=1`` the same manager on the Rust history
+    (``weave.canvas.rust_undo_manager``, docs/RUST_UNTANGLE_PLAN.md R5a).
+
+    Falls back to the Python manager, with a warning, when the extension
+    is not built.
+    """
+    if rust_undo_requested():
+        from weave.canvas import rust_undo_manager
+        if rust_undo_manager.available():
+            return rust_undo_manager.RustUndoManager(canvas, get_registry_map, **kwargs)
+        log.warning("WEAVE_RUST_UNDO=1 but weave_rs.History is not built; "
+                    "using the Python undo manager")
+    return UndoManager(canvas, get_registry_map, **kwargs)

@@ -190,11 +190,8 @@ class _MultiprocessingMixin:
         # PASSTHROUGH → synchronous (no subprocess needed).
         # Fence + sync evaluate via the base class.
         if self._state == NodeState.PASSTHROUGH:
-            self._increment_eval_fence()
-            try:
+            with self._hold_eval_fence("evaluate"):
                 BaseControlNode.evaluate(self, None)
-            finally:
-                self._decrement_eval_fence()
             return
 
         # ── NORMAL → subprocess dispatch ──────────────────────────
@@ -223,11 +220,10 @@ class _MultiprocessingMixin:
             self._on_worker_error((exc, ""))
             return
 
-        # Acquire fence — released by inherited ``_release_worker_fence``
-        # in any of the worker callbacks.  ``_worker_fence_token`` is a
-        # flag (matched against ``None``), not a count.
-        self._increment_eval_fence()
-        self._worker_fence_token = 1
+        # Hold the fence — released by inherited ``_release_worker_fence``
+        # in any of the worker callbacks.  ``_worker_fence_token`` is the
+        # FenceHold (``None`` once released).
+        self._worker_fence_token = self._hold_eval_fence("subprocess")
 
         self._is_computing = True
 

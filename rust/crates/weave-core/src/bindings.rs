@@ -512,7 +512,7 @@ mod tests {
         let uid = t.node();
         let (s1, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
         let (s2, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
-        t.doc.remove_nodes(&mut t.eng, &[uid.clone()], t.now).unwrap();
+        t.doc.remove_nodes(&mut t.eng, std::slice::from_ref(&uid), t.now).unwrap();
         t.settle();
         t.b.refresh(&mut t.doc, &t.eng);
         let ev = t.b.take_events();

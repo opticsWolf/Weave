@@ -89,18 +89,15 @@ class EvalFenceHost(Protocol):
 
     ``BaseControlNode`` satisfies this.  The widget layer holds the fence
     while a programmatic value settles so undo waits for the resulting
-    evaluation.  It delegates to these node methods (rather than acquiring
-    the ``EvaluationContext`` directly) on purpose: the increment/decrement
-    keep the token counted on the node's ``_fence_token``, which the undo
-    manager's fence-leak audit walks to detect and force-reset a stranded
-    fence.  Formalizing that optional capability here lets the widget use a
-    single ``isinstance`` check instead of probing the private methods with
-    ``hasattr``.
+    evaluation.  It asks the node for the hold (rather than holding the
+    ``EvaluationContext`` directly) so the hold is attributed to the node:
+    ``EvaluationContext.holders()`` names it, and removing the node
+    releases it.  Formalizing that optional capability here lets the
+    widget use a single ``isinstance`` check instead of probing the
+    private method with ``hasattr``.
     """
 
-    def _increment_eval_fence(self) -> None: ...
-
-    def _decrement_eval_fence(self) -> None: ...
+    def _hold_eval_fence(self, label: str = ...) -> Any: ...
 
 
 @runtime_checkable

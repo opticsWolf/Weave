@@ -27,6 +27,7 @@
 
 mod convert;
 mod doc;
+mod history;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -261,8 +262,14 @@ impl Engine {
 
     /// Hold the fence for work the engine does not run itself
     /// (`with eng.hold_fence(): ...`).
-    fn hold_fence(&self) -> PyResult<doc::FenceToken> {
-        Ok(doc::FenceToken::new(self.lock()?.fence().acquire()))
+    #[pyo3(signature = (owner=""))]
+    fn hold_fence(&self, owner: &str) -> PyResult<doc::FenceToken> {
+        Ok(doc::FenceToken::new(self.lock()?.fence().acquire_for(owner)))
+    }
+
+    /// `[(owner, seconds_held)]`, longest-held first.
+    fn fence_holders(&self) -> PyResult<Vec<(String, f64)>> {
+        Ok(self.lock()?.fence().holders().into_iter().map(|h| (h.owner, h.held_for.as_secs_f64())).collect())
     }
 
     // ── building ────────────────────────────────────────────────────
@@ -660,6 +667,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<doc::Document>()?;
     m.add_class::<doc::Bindings>()?;
     m.add_class::<doc::FenceToken>()?;
+    m.add_class::<history::History>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

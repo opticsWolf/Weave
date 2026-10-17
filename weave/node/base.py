@@ -25,7 +25,9 @@ from PySide6.QtWidgets import QApplication, QGraphicsScene, QGraphicsView
 from PySide6.QtGui import QColor, QPainter
 
 from weave.contracts import StreamReceiver, PulseReceiver, WidgetCoreLike
-from weave.evalcontext import EvaluationContext, ensure_eval_context, get_eval_context
+from weave.evalcontext import (
+    EvaluationContext, FenceHold, ensure_eval_context, get_eval_context,
+)
 from weave.engine.scene_scheduler import get_scene_scheduler
 from weave.node.core import Node
 from weave.node.enums import NodeState, VerticalSizePolicy, DisabledBehavior
@@ -211,11 +213,12 @@ class BaseControlNode(Node, NodeDataFlow):
         self._widget_core: Optional[WidgetCoreLike] = getattr(
             self, '_widget_core', None)
 
-        # Fence tracking: _fence_token is a counting semaphore so a node
-        # can hold multiple concurrent fence increments (e.g. overlapping
-        # threaded evaluations) without under-releasing.
+        # Fence holds are FenceHold objects owned by whoever runs the
+        # evaluation (a with-block, a worker); the context attributes them
+        # to this node (_fence_token counts them). The legacy
+        # _increment/_decrement pair keeps its holds in a stack here.
         self._eval_pending: bool = False
-        self._fence_token: int = 0
+        self._legacy_fence_holds: List[Any] = []
         # Weak ref to the EvaluationContext we acquired from, so we can
         # release even after removal from the scene.
         self._fence_ctx_ref: Optional[weakref.ref] = None
@@ -460,54 +463,72 @@ class BaseControlNode(Node, NodeDataFlow):
     # Fence & Barrier Management
     # ==================================================================
 
-    def _increment_eval_fence(self) -> None:
-        """Acquire one token on the scene's :class:`EvaluationContext`."""
+    def _hold_eval_fence(self, label: str = "evaluate") -> FenceHold:
+        """Hold the scene's evaluation fence; the hold names this node.
+
+        Release it with ``hold.release()`` or a ``with`` block. A hold that
+        is never released is released when it is collected, and removing
+        the node releases all of its holds.
+        """
         try:
             scene = self.scene()
         except RuntimeError:
-            return
+            return FenceHold.none()
         if scene is None:
-            return
-
-        self._fence_token += 1
+            return FenceHold.none()
         ctx = ensure_eval_context(scene)
-        ctx.acquire()
-        # Weak ref lets us release later even if the node has been
+        # Weak ref lets cleanup release later even if the node has been
         # removed from the scene in the meantime.
         self._fence_ctx_ref = weakref.ref(ctx)
+        hold = ctx.hold(self, label)
         if _DEBUG:  # hot path: skip the f-string + get_uuid_string() when off
-            _dbg(f"fence acquire: count={ctx.count} "
-                 f"(node holds {self._fence_token}, uuid={self.get_uuid_string()[:8]})")
+            _dbg(f"fence hold '{label}': count={ctx.count} "
+                 f"(node holds {ctx.held_by(self)}, uuid={self.get_uuid_string()[:8]})")
+        return hold
 
-    def _decrement_eval_fence(self) -> None:
-        """Release one token on the :class:`EvaluationContext` we acquired from."""
-        if self._fence_token <= 0:
-            return
-        self._fence_token -= 1
-
-        ctx: Optional[EvaluationContext] = None
-        if self._fence_ctx_ref is not None:
-            ctx = self._fence_ctx_ref()
+    def _fence_context(self) -> Optional[EvaluationContext]:
+        ctx = self._fence_ctx_ref() if self._fence_ctx_ref is not None else None
         if ctx is None:
-            # Fallback: context of the current scene (node may have been
-            # re-parented between acquire and release).
             try:
                 ctx = get_eval_context(self.scene())
             except RuntimeError:
                 ctx = None
+        return ctx
 
+    @property
+    def _fence_token(self) -> int:
+        """Holds this node has on the fence (read by the undo leak audit)."""
+        ctx = self._fence_context()
+        if ctx is None:
+            return 0
+        try:
+            return ctx.held_by(self)
+        except RuntimeError:
+            return 0
+
+    def _release_all_eval_fences(self) -> None:
+        """Removal: give back every hold this node has, whoever keeps it."""
+        self._legacy_fence_holds.clear()
+        ctx = self._fence_context()
         if ctx is not None:
-            ctx.release()
-            if _DEBUG:
-                _dbg(f"fence release: count={ctx.count} "
-                     f"(node holds {self._fence_token})")
-        elif _DEBUG:
-            _dbg(f"WARNING: Cannot release fence, context gone. "
-                 f"Node held {self._fence_token + 1} -> {self._fence_token}")
+            try:
+                ctx.release_owner(self)
+            except RuntimeError:
+                pass
+        self._fence_ctx_ref = None
 
-        # Clean up the weak ref when the node holds no more fences
-        if self._fence_token == 0:
-            self._fence_ctx_ref = None
+    def _increment_eval_fence(self) -> None:
+        """Legacy: take one hold, released by :meth:`_decrement_eval_fence`.
+
+        Prefer :meth:`_hold_eval_fence`, whose hold cannot be released by
+        the wrong caller.
+        """
+        self._legacy_fence_holds.append(self._hold_eval_fence("legacy"))
+
+    def _decrement_eval_fence(self) -> None:
+        """Legacy: release the most recent :meth:`_increment_eval_fence` hold."""
+        if self._legacy_fence_holds:
+            self._legacy_fence_holds.pop().release()
 
     def _barrier_blockers(self) -> List[Any]:
         """Upstream nodes currently preventing this node from evaluating.
@@ -617,11 +638,8 @@ class BaseControlNode(Node, NodeDataFlow):
             self._defer_at_barrier()
             return
 
-        self._increment_eval_fence()
-        try:
+        with self._hold_eval_fence("evaluate"):
             self._safe_evaluate()
-        finally:
-            self._decrement_eval_fence()
 
     def set_dirty(self, reason: str = "value_change") -> None:
         """Mark dirty with improved fence handling and dependency barrier.
@@ -1004,9 +1022,8 @@ class BaseControlNode(Node, NodeDataFlow):
         # 1c. Drop any dependency-barrier subscriptions + fallback timer
         self._clear_barrier_wait()
 
-        # 2. Release ALL held eval-fence tokens so UndoManager isn't stuck
-        while self._fence_token > 0:
-            self._decrement_eval_fence()
+        # 2. Release ALL held eval-fence holds so UndoManager isn't stuck
+        self._release_all_eval_fences()
 
         # 3. Sever WidgetCore Qt signal bindings and event filters (§7)
         wc = self._widget_core

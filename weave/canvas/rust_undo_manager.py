@@ -1,0 +1,466 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+The canvas undo manager on the Rust history (R5a, ``WEAVE_RUST_UNDO=1``).
+
+``UndoManager`` is two things in one class:
+
+* **wiring**: it connects every node's ``WidgetCore.value_changed`` and
+  turns edits into ``WidgetValueCommand``s against per-widget baselines,
+  follows ports and late-registered widgets, and re-wires nodes a
+  restore brought back;
+* **the state machine**: when the auto macro closes (fence idle, two
+  stable ticks), what merges (the 600 ms window, ``coalesce_undo`` runs),
+  what is dropped or deferred while an undo settles, the revision and
+  the clean mark, and the fence-wait budget.
+
+:class:`RustUndoManager` keeps the wiring (it *is* an ``UndoManager``)
+and hands the state machine to ``weave_rs.History``. The commands stay
+Python: they act on ``QGraphicsItem``s, and moving them to
+``weave_core::document`` is the next step. The six bare
+``QTimer.singleShot`` callbacks and the merge timer collapse into one
+timer that steps the history clock, owned by this object and inert once
+the scene is gone.
+
+The private attributes tests and tools read (``_undo_stack``,
+``_restoring``, ``_in_macro``, ...) are kept as read views, so the
+existing suites run unchanged against either manager.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from PySide6.QtCore import QTimer
+
+from weave.canvas.undo_commands import CompoundCommand, UndoCommand, WidgetValueCommand
+from weave.canvas.undo_manager import (
+    UndoManager, _FENCE_WAIT_INTERVAL_MS, _dbg, log,
+)
+
+try:  # the compiled extension (rust/crates/weave-py)
+    import weave_rs
+except ImportError:  # pragma: no cover - exercised when not built
+    weave_rs = None
+
+__all__ = ["RustUndoManager", "available"]
+
+#: The Python manager's fence-wait budget: 20 retries of 500 ms. In the
+#: history it is a budget *without progress*: any change of the fence count
+#: or growth of the macro restarts it.
+_DEFAULT_FENCE_RETRIES = 20
+
+#: However much a wait progresses, it ends after this (the Python
+#: docstring's ~120 s circuit breaker; a node re-firing forever).
+_FENCE_HARD_LIMIT_MS = 120_000
+
+#: How often a busy fence is re-read while a macro or restore waits on it.
+#: Only a fallback: every release (EvaluationContext.released) wakes the
+#: history at once, so progress is never missed between polls.
+_FENCE_POLL_MS = 500
+
+
+def available() -> bool:
+    return weave_rs is not None and hasattr(weave_rs, "History")
+
+
+def _classify(cmd: UndoCommand) -> Tuple[str, Optional[str], Optional[str], str]:
+    """``(kind, node, name, coalesce)`` of *cmd* for the history."""
+    if isinstance(cmd, WidgetValueCommand):
+        if not cmd.coalesce:
+            coalesce = "window"
+        else:
+            coalesce = "run" if UndoManager._continues_run(cmd) else "run_break"
+        return "value", cmd.node_uuid, cmd.port_name, coalesce
+    if not getattr(cmd, "affects_dataflow", True):
+        return "ui", None, None, "window"
+    return "structure", None, None, "window"
+
+
+class _StackView:
+    """``_undo_stack`` / ``_redo_stack`` as the Python manager kept them:
+    one command per entry, a ``CompoundCommand`` for a macro."""
+
+    def __init__(self, manager: "RustUndoManager", redo: bool) -> None:
+        self._m = manager
+        self._redo = redo
+
+    def _items(self) -> List[UndoCommand]:
+        return [self._m._entry_command(e) for e in self._m._h.entries(redo=self._redo)]
+
+    def __len__(self) -> int:
+        h = self._m._h
+        return h.redo_len if self._redo else h.undo_len
+
+    def __bool__(self) -> bool:
+        return len(self) > 0
+
+    def __getitem__(self, index):
+        return self._items()[index]
+
+    def __iter__(self):
+        return iter(self._items())
+
+    @property
+    def maxlen(self) -> int:
+        return self._m._h.max_steps
+
+    def append(self, cmd: UndoCommand) -> None:
+        """Seed an already-applied command (no new revision)."""
+        if self._redo:
+            raise NotImplementedError("the redo stack is filled by undo()")
+        kind, node, name, coalesce = _classify(cmd)
+        self._m._h.inject(cmd, cmd.description, kind, node, name, coalesce)
+
+
+class RustUndoManager(UndoManager):
+    """``UndoManager`` with its state machine in ``weave_core::history``."""
+
+    def __init__(
+        self,
+        canvas,
+        get_registry_map: Callable[[], Dict[str, type]],
+        max_steps: int = 100,
+        merge_window_ms: int = 600,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if not available():
+            raise ImportError("weave_rs.History is not available: build rust/crates/weave-py")
+        # Not UndoManager.__init__: its state-machine fields would shadow
+        # the views below. Only the wiring state is set up here.
+        self._canvas = canvas
+        self._get_registry_map = get_registry_map
+        self._clock = clock
+        self._h = weave_rs.History(
+            max_steps=max_steps, merge_window_ms=merge_window_ms, stable_ticks=2,
+            fence_budget_ms=_DEFAULT_FENCE_RETRIES * _FENCE_WAIT_INTERVAL_MS,
+            fence_hard_limit_ms=_FENCE_HARD_LIMIT_MS)
+
+        self._connected_cores: Dict[int, Tuple[Any, Any]] = {}
+        self._port_slots: Dict[int, Tuple[Any, Any, Any]] = {}
+        self._registration_slots: Dict[int, Tuple[Any, Any, Any]] = {}
+        self._compute_finished_slots: Dict[int, Tuple[Any, Callable]] = {}
+        self._active_node_uuids = set()
+        self._widget_baselines: Dict[Tuple[str, str], Any] = {}
+        self._change_listeners: List[Callable[[UndoManager], None]] = []
+
+        # Kept for code that sets them; the history does not read them.
+        self._macro_check_scheduled = False
+        self._restore_check_scheduled = False
+        self._fence_wakeup_pending = False
+
+        self._timer = QTimer()
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._step)
+        self.ticks = 0
+
+        if hasattr(canvas, 'node_added'):
+            canvas.node_added.connect(self._on_node_added)
+        if hasattr(canvas, 'node_removed'):
+            canvas.node_removed.connect(self._on_node_removed)
+        idle_sig = getattr(canvas, 'eval_fence_idle', None)
+        if idle_sig is not None:
+            try:
+                idle_sig.connect(self._on_fence_idle)
+            except (RuntimeError, TypeError):
+                pass
+        self._released_ctx = None
+        self._watch_releases()
+
+    def _watch_releases(self) -> None:
+        """Wake on every fence release, not only at zero: a release is
+        progress, and progress restarts the history's fence budget."""
+        from weave.evalcontext import get_eval_context
+        try:
+            ctx = get_eval_context(self._canvas)
+        except RuntimeError:
+            return
+        if ctx is None or ctx is self._released_ctx:
+            return
+        try:
+            ctx.released.connect(self._on_fence_released)
+            self._released_ctx = ctx
+        except (RuntimeError, TypeError, AttributeError):
+            pass
+
+    def _on_fence_released(self) -> None:
+        self._request_fence_wakeup()
+
+    # ── the clock ─────────────────────────────────────────────────────
+
+    def _now(self) -> int:
+        return int(self._clock() * 1000)
+
+    def _busy(self) -> bool:
+        h = self._h
+        return h.restoring or (h.in_macro and not h.awaiting_end_macro)
+
+    def _poke(self) -> None:
+        """Step the history soon (an edit, a fence drop, a macro end)."""
+        if self._canvas_alive():
+            self._timer.start(0)
+
+    def _step(self) -> None:
+        """One history tick: close settled macros, settle restores."""
+        if not self._canvas_alive():
+            self._timer.stop()
+            return
+        self.ticks += 1
+        self._watch_releases()
+        fence = self._eval_fence()
+        self._h.tick(self._now(), fence)
+        self._drain(fence)
+        if self._busy():
+            self._timer.start(_FENCE_POLL_MS if fence > 0 else 0)
+
+    def _drain(self, fence: Optional[int] = None) -> None:
+        """React to what the history did: listeners, audits, re-wiring."""
+        for event in self._h.take_events():
+            what = event[0]
+            if what == "changed":
+                self._notify_change()
+            elif what == "macro_closed":
+                _, label, changes, forced = event
+                _dbg(f"macro closed: '{label}' ({changes} change(s), forced={forced})")
+                if forced:
+                    self._on_budget_spent(f"closing macro '{label}'", fence)
+            elif what == "restore_settled":
+                _, replayed, forced = event
+                _dbg(f"restore settled: replayed={replayed}, forced={forced}")
+                if forced:
+                    self._on_budget_spent("finishing a restore", fence)
+                if self._canvas_alive():
+                    # Nodes the restore brought back were not wired while
+                    # it ran (_on_node_added skips them); edits from here
+                    # on must be tracked against fresh baselines.
+                    self.wire_existing_nodes()
+                    self.snapshot_widget_baselines()
+
+    def _on_budget_spent(self, where: str, fence: Optional[int]) -> None:
+        from weave.evalcontext import get_eval_context
+        fence = self._eval_fence() if fence is None else fence
+        ctx = get_eval_context(self._canvas) if self._canvas_alive() else None
+        holders = ctx.describe_holders() if ctx is not None else "unknown"
+        log.warning(
+            f"UndoManager: fence still {fence} with no progress for "
+            f"~{self._h.fence_budget_ms / 1000.0:.1f}s (or past the "
+            f"{self._h.fence_hard_limit_ms / 1000.0:.0f}s limit) while {where}; "
+            f"held by {holders}. Continuing without waiting for it.")
+        # Canvas workers still count the Qt fence by hand until they run
+        # as engine jobs (R5b); a provable leak is repaired here as before.
+        self._audit_fence_holders(fence, where)
+
+    # Event-driven wakeups: the slots the base class connects.
+    def _request_fence_wakeup(self) -> None:
+        if self._busy():
+            self._poke()
+
+    def _schedule_macro_check(self) -> None:
+        self._poke()
+
+    def _schedule_restore_check(self, wait_for_fence: bool = True) -> None:
+        self._poke()
+
+    # The Python manager's deferred callbacks, one tick each now. Kept so
+    # anything that held a reference (or a test) can still call them.
+    _do_fence_wakeup = _step
+    _try_close_macro = _step
+    _finish_restore_ui_only = _step
+    _try_finish_restore = _step
+    _restore_final_check = _step
+    _exit_quiescence = _step
+
+    # ── recording ─────────────────────────────────────────────────────
+
+    def push(self, cmd: UndoCommand) -> None:
+        kind, node, name, coalesce = _classify(cmd)
+        result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
+        _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
+        if result == "merged" and isinstance(cmd, WidgetValueCommand):
+            self._widget_baselines[(cmd.node_uuid, cmd.port_name)] = cmd.new_value
+        if result == "collected":
+            self._poke()
+        self._drain()
+        h = self._h
+        if (h.undo_len == h.max_steps
+                and len(self._widget_baselines) > len(self._connected_cores) * 2):
+            self._gc_widget_baselines()
+
+    def begin_macro(self, label: str = "") -> None:
+        self._h.begin_macro(label)
+
+    def end_macro(self) -> None:
+        self._h.end_macro()
+        self._poke()
+
+    def _begin_auto_macro(self, label: str) -> None:
+        self._h.begin_macro(label)
+        self._h.end_macro()
+
+    def _force_close_macro(self) -> None:
+        self._h.force_close_macro()
+        self._drain()
+
+    _finalize_macro = _force_close_macro
+
+    def _close_merge_window(self) -> None:
+        self._h.close_merge_window()
+
+    def _open_merge_window(self) -> None:  # the history opens it itself
+        pass
+
+    _restart_merge_window = _open_merge_window
+
+    # ── undo / redo ───────────────────────────────────────────────────
+
+    @staticmethod
+    def _entry_command(entry) -> UndoCommand:
+        """One command for one history entry, as the Python stack held it.
+
+        A merged change keeps its first command as the inverse and the
+        latest as the forward operation; folding the latter into the
+        former (``mergeWith``) is what the Python manager did in place.
+        """
+        label, pairs = entry
+        for inverse, forward in pairs:
+            if forward is not inverse:
+                inverse.try_merge(forward)
+        if len(pairs) == 1:
+            return pairs[0][0]
+        return CompoundCommand([inverse for inverse, _ in pairs], label)
+
+    def _apply(self, redo: bool) -> bool:
+        self._h.force_close_macro()
+        self._drain()
+        entries = self._h.entries(redo=redo)
+        if not entries:
+            _dbg(f"{'redo' if redo else 'undo'}: nothing")
+            return False
+        cmd = self._entry_command(entries[-1])
+        ops = self._h.redo(self._now()) if redo else self._h.undo(self._now())
+        if ops is None:
+            return False
+        self._refresh_baselines_for_command(cmd)
+        try:
+            for op in ops:
+                if redo:
+                    op.redo(self._canvas)
+                else:
+                    op.undo(self._canvas)
+        except Exception as e:
+            log.error(f"{'Redo' if redo else 'Undo'} failed: {e}")
+            if redo:
+                self._h.redo_failed()
+            else:
+                self._h.undo_failed()
+            self._drain()
+            return False
+        _dbg(f"{'redo' if redo else 'undo'} OK: {cmd.description}")
+        self._drain()
+        self._poke()
+        return True
+
+    def undo(self) -> bool:
+        return self._apply(redo=False)
+
+    def redo(self) -> bool:
+        return self._apply(redo=True)
+
+    # ── state ─────────────────────────────────────────────────────────
+
+    @property
+    def next_undo_description(self) -> str:
+        return self._h.next_undo_label
+
+    @property
+    def next_redo_description(self) -> str:
+        return self._h.next_redo_label
+
+    @property
+    def can_undo(self) -> bool:
+        return self._h.can_undo
+
+    @property
+    def can_redo(self) -> bool:
+        return self._h.can_redo
+
+    @property
+    def is_dirty(self) -> bool:
+        return self._h.is_dirty
+
+    @property
+    def revision(self) -> int:
+        return self._h.revision
+
+    @property
+    def in_macro(self) -> bool:
+        return self._h.in_macro
+
+    def mark_clean(self) -> None:
+        self._h.mark_clean()
+        self._drain()
+
+    def mark_dirty(self) -> None:
+        self._h.mark_dirty()
+        self._drain()
+
+    def clear(self) -> None:
+        self._timer.stop()
+        self._h.clear()
+        self._disconnect_all_cores()
+        self._widget_baselines.clear()
+        self._active_node_uuids.clear()
+
+    # ── views of the Python manager's fields ──────────────────────────
+
+    @property
+    def _undo_stack(self) -> _StackView:
+        return _StackView(self, redo=False)
+
+    @property
+    def _redo_stack(self) -> _StackView:
+        return _StackView(self, redo=True)
+
+    @property
+    def _deferred_pushes(self) -> List[UndoCommand]:
+        return self._h.deferred()
+
+    @property
+    def _restoring(self) -> bool:
+        return self._h.restoring
+
+    @_restoring.setter
+    def _restoring(self, value: bool) -> None:
+        """Ignored: the history alone decides when a restore ends."""
+
+    # The Python manager's quiescence tick is the history's last restore
+    # phase; both read as "restoring".
+    _quiescence_pending = _restoring
+
+    @property
+    def _in_macro(self) -> bool:
+        return self._h.in_macro
+
+    @_in_macro.setter
+    def _in_macro(self, value: bool) -> None:
+        if value:
+            self._h.begin_macro("")
+        else:
+            self._force_close_macro()
+
+    @property
+    def _merge_open(self) -> bool:
+        return self._h.merge_window_open
+
+    @property
+    def _max_fence_retries(self) -> int:
+        return self._h.fence_budget_ms // _FENCE_WAIT_INTERVAL_MS
+
+    @_max_fence_retries.setter
+    def _max_fence_retries(self, retries: int) -> None:
+        self._h.fence_budget_ms = int(retries) * _FENCE_WAIT_INTERVAL_MS

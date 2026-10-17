@@ -188,7 +188,8 @@ class ThreadedNode(BaseControlNode):
         self._thread_pool: QThreadPool = QThreadPool.globalInstance()
         self._pending_dirty: bool = False
         self._pre_compute_state: Optional[NodeState] = None
-        self._worker_fence_token: Optional[int] = None
+        # The running worker's FenceHold (None when no worker holds one).
+        self._worker_fence_token: Optional[Any] = None
 
     # ══════════════════════════════════════════════════════════════
     # Cancellation
@@ -280,9 +281,8 @@ class ThreadedNode(BaseControlNode):
             self._defer_at_barrier()
             return
 
-        # Acquire fence for this worker.
-        self._increment_eval_fence()
-        self._worker_fence_token = 1
+        # Hold the fence for this worker; any worker callback releases it.
+        self._worker_fence_token = self._hold_eval_fence("worker")
 
         self._is_computing = True
         try:
@@ -337,9 +337,9 @@ class ThreadedNode(BaseControlNode):
         self._thread_pool.start(worker)
 
     def _release_worker_fence(self) -> None:
-        if self._worker_fence_token is not None:
-            self._decrement_eval_fence()
-            self._worker_fence_token = None
+        hold, self._worker_fence_token = self._worker_fence_token, None
+        if hold is not None:
+            hold.release()
 
     # Note on ``_is_restoring``: the implementation now lives on
     # :class:`BaseControlNode` and is inherited.  The early-return

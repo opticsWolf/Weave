@@ -13,14 +13,34 @@
 //! holds tokens for work the engine does not see (a subprocess, a Qt
 //! worker) the same way. The count can be wrong only if a token is
 //! leaked on purpose (`std::mem::forget`).
+//!
+//! Every token also records who holds it and since when
+//! ([`Fence::holders`]), so a wait that runs out can say what it waited
+//! for ("held by `Fetch` for 9.8 s") instead of guessing.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Default)]
+struct Inner {
+    count: AtomicUsize,
+    next_id: AtomicU64,
+    holders: Mutex<BTreeMap<u64, (String, Instant)>>,
+}
 
 /// A shared counter of evaluations in flight. Cheap to clone.
 #[derive(Clone, Debug, Default)]
 pub struct Fence {
-    count: Arc<AtomicUsize>,
+    inner: Arc<Inner>,
+}
+
+/// Who holds a fence token, and for how long so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub owner: String,
+    pub held_for: Duration,
 }
 
 impl Fence {
@@ -30,7 +50,7 @@ impl Fence {
 
     /// Evaluations in flight right now.
     pub fn count(&self) -> usize {
-        self.count.load(Ordering::Acquire)
+        self.inner.count.load(Ordering::Acquire)
     }
 
     pub fn is_idle(&self) -> bool {
@@ -39,22 +59,50 @@ impl Fence {
 
     /// Hold the fence until the token is dropped.
     pub fn acquire(&self) -> FenceToken {
-        self.count.fetch_add(1, Ordering::AcqRel);
-        FenceToken { count: Some(self.count.clone()) }
+        self.acquire_for("")
+    }
+
+    /// Hold the fence on behalf of `owner` (a node uid, a host label).
+    pub fn acquire_for(&self, owner: impl Into<String>) -> FenceToken {
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut h) = self.inner.holders.lock() {
+            h.insert(id, (owner.into(), Instant::now()));
+        }
+        self.inner.count.fetch_add(1, Ordering::AcqRel);
+        FenceToken { fence: Some(self.inner.clone()), id }
+    }
+
+    /// Current holders, longest-held first.
+    pub fn holders(&self) -> Vec<Holder> {
+        let now = Instant::now();
+        let Ok(h) = self.inner.holders.lock() else { return Vec::new() };
+        let mut out: Vec<Holder> = h
+            .values()
+            .map(|(owner, since)| Holder {
+                owner: owner.clone(),
+                held_for: now.saturating_duration_since(*since),
+            })
+            .collect();
+        out.sort_by_key(|h| std::cmp::Reverse(h.held_for));
+        out
     }
 }
 
 /// One evaluation's hold on a [`Fence`]. Released on drop.
 #[derive(Debug)]
 pub struct FenceToken {
-    count: Option<Arc<AtomicUsize>>,
+    fence: Option<Arc<Inner>>,
+    id: u64,
 }
 
 impl FenceToken {
     /// Release now instead of at drop (idempotent).
     pub fn release(&mut self) {
-        if let Some(c) = self.count.take() {
-            c.fetch_sub(1, Ordering::AcqRel);
+        if let Some(inner) = self.fence.take() {
+            if let Ok(mut h) = inner.holders.lock() {
+                h.remove(&self.id);
+            }
+            inner.count.fetch_sub(1, Ordering::AcqRel);
         }
     }
 }
@@ -101,5 +149,20 @@ mod tests {
         .join();
         assert!(r.is_err());
         assert!(f.is_idle());
+    }
+
+    #[test]
+    fn tokens_say_who_holds_them() {
+        let f = Fence::new();
+        let early = f.acquire_for("fetch-a3f2");
+        std::thread::sleep(Duration::from_millis(5));
+        let late = f.acquire_for("plot-77c1");
+        let holders = f.holders();
+        assert_eq!(holders.iter().map(|h| h.owner.as_str()).collect::<Vec<_>>(), ["fetch-a3f2", "plot-77c1"]);
+        assert!(holders[0].held_for >= Duration::from_millis(5));
+        drop(early);
+        assert_eq!(f.holders().len(), 1);
+        drop(late);
+        assert!(f.holders().is_empty() && f.is_idle());
     }
 }

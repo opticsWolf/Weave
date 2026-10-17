@@ -86,7 +86,7 @@ class RustDocument:
 
     def __init__(self, engine: Any = None, *, clock: Callable[[], float] = time.monotonic,
                  max_steps: int = 100, merge_window_ms: int = 600,
-                 fence_budget_ms: int = 120_000) -> None:
+                 fence_budget_ms: int = 10_000, fence_hard_limit_ms: int = 120_000) -> None:
         rs = _require()
         self.engine = engine if engine is not None else rs.Engine()
         self.clock = clock
@@ -94,7 +94,8 @@ class RustDocument:
         self._kinds: Dict[str, str] = {}
         self._doc = rs.Document(self.engine, self._factory, max_steps=max_steps,
                                 merge_window_ms=merge_window_ms,
-                                fence_budget_ms=fence_budget_ms)
+                                fence_budget_ms=fence_budget_ms,
+                                fence_hard_limit_ms=fence_hard_limit_ms)
 
     # -- the factory the core calls to bring a node back --------------
 

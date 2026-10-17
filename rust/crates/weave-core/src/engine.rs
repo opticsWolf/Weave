@@ -806,9 +806,17 @@ impl Engine {
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(id, visited, site);
+        let owner = {
+            let n = self.n(id);
+            if n.title.is_empty() {
+                n.uid.clone()
+            } else {
+                format!("{} ({})", n.title, n.uid)
+            }
+        };
         let mut job = Job {
             node: id,
-            _fence: Some(self.fence.acquire()),
+            _fence: Some(self.fence.acquire_for(owner)),
             inputs: ValueMap::new(),
             kernel: None,
             ctx,

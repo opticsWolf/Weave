@@ -543,7 +543,7 @@ mod tests {
         let (a, m) = t.graph();
         t.doc.move_nodes(&mut t.eng, &[(a.clone(), (10.0, 20.0))], t.now).unwrap();
         t.settle();
-        t.doc.remove_nodes(&mut t.eng, &[a.clone()], t.now).unwrap();
+        t.doc.remove_nodes(&mut t.eng, std::slice::from_ref(&a), t.now).unwrap();
         t.settle();
         let mid = t.id(&m);
         assert_eq!(t.eng.source_of(mid, "A"), None);

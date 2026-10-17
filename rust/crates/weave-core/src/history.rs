@@ -24,9 +24,15 @@
 //! * An explicit macro ([`History::begin_macro`]) stays open until
 //!   [`History::end_macro`]; the Python one can be closed early by the
 //!   stability check while its body is still running.
-//! * The fence wait is a time budget (`fence_budget_ms`), not a retry
-//!   count times a poll interval, and there is no leak audit: fence
-//!   tokens release themselves ([`crate::fence`]).
+//! * The fence wait is measured in time, not retries, so it means the
+//!   same at any tick rate. It is a budget *without progress*
+//!   (`fence_budget_ms`): any change of the fence count, or the macro
+//!   growing, restarts it, so a long cascade that keeps moving is not cut
+//!   off, while `fence_hard_limit_ms` still ends a wait that "progresses"
+//!   forever. A wait ends only after `min_busy_ticks` busy ticks, so the
+//!   first tick after a stalled event loop cannot force a close on its
+//!   own. There is no leak audit: fence tokens release themselves
+//!   ([`crate::fence`]).
 //! * An undo/redo whose operations fail is put back where it was
 //!   ([`History::undo_failed`] / [`History::redo_failed`]); Python drops
 //!   the command.
@@ -42,13 +48,73 @@ pub struct HistoryConfig {
     pub merge_window_ms: u64,
     /// Consecutive idle-fence ticks before a macro or a restore completes.
     pub stable_ticks: u32,
-    /// How long to wait on a busy fence before closing anyway (~120 s).
+    /// How long a busy fence may go *without progress* (its count moving,
+    /// the macro growing) before the wait ends anyway. The
+    /// Python manager's 20 retries of 500 ms.
     pub fence_budget_ms: u64,
+    /// The longest a single wait may last however much progress it makes
+    /// (a node that re-fires forever keeps "progressing").
+    pub fence_hard_limit_ms: u64,
+    /// Busy ticks the host must have shown since the last progress before
+    /// a wait may end: one late tick after a stalled event loop is not
+    /// evidence that the fence is stuck.
+    pub min_busy_ticks: u32,
 }
 
 impl Default for HistoryConfig {
     fn default() -> Self {
-        HistoryConfig { max_steps: 100, merge_window_ms: 600, stable_ticks: 2, fence_budget_ms: 120_000 }
+        HistoryConfig {
+            max_steps: 100,
+            merge_window_ms: 600,
+            stable_ticks: 2,
+            fence_budget_ms: 10_000,
+            fence_hard_limit_ms: 120_000,
+            min_busy_ticks: 3,
+        }
+    }
+}
+
+/// One wait on a busy fence: when it began, when it last moved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FenceWait {
+    /// First busy tick of this wait; the hard limit runs from here.
+    started: Option<u64>,
+    /// Last progress; the budget runs from here.
+    progress_at: u64,
+    last_fence: usize,
+    /// Busy ticks observed since the last progress.
+    busy_ticks: u32,
+    /// Busy ticks observed in this whole wait.
+    total_ticks: u32,
+}
+
+impl FenceWait {
+    /// One tick with `fence` evaluations in flight. `progressed` is
+    /// progress the caller saw itself (the macro grew). Returns whether
+    /// the wait should end now.
+    fn expired(&mut self, cfg: &HistoryConfig, now: u64, fence: usize, progressed: bool) -> bool {
+        let started = *self.started.get_or_insert(now);
+        // Any movement of the count is activity: an evaluation finished,
+        // or the cascade started the next one. Only a count that sits still
+        // is a stuck fence. (The first busy tick, or busy again after an
+        // idle one, moves it from 0.)
+        if progressed || fence != self.last_fence {
+            self.progress_at = now;
+            self.busy_ticks = 0;
+        }
+        self.last_fence = fence;
+        self.busy_ticks += 1;
+        self.total_ticks += 1;
+        let stalled = self.busy_ticks >= cfg.min_busy_ticks
+            && now.saturating_sub(self.progress_at) > cfg.fence_budget_ms;
+        let too_long =
+            self.total_ticks >= cfg.min_busy_ticks && now.saturating_sub(started) > cfg.fence_hard_limit_ms;
+        stalled || too_long
+    }
+
+    /// The fence was idle on this tick (the wait itself goes on).
+    fn idle(&mut self) {
+        self.last_fence = 0;
     }
 }
 
@@ -60,6 +126,10 @@ pub enum Coalesce {
     /// Fold the whole unbroken run into one entry, however slow
     /// (`WidgetBinding.coalesce_undo`: browsing a list).
     Run,
+    /// A run value whose rule said "not part of the run": it starts a new
+    /// entry, which later `Run` changes of the same value can fold into
+    /// (a `coalesce_undo` callable returning false).
+    RunBreak,
 }
 
 /// What kind of change, for merging and for the fence wait.
@@ -113,9 +183,16 @@ impl<O: Clone> Entry<O> {
     /// The `(node, name)` of a `Coalesce::Run` change this entry leads with.
     fn run_lead(&self) -> Option<(String, String)> {
         match self.changes.first().map(|c| &c.kind) {
-            Some(Kind::Value { node, name, coalesce: Coalesce::Run }) => Some((node.clone(), name.clone())),
+            Some(Kind::Value { node, name, coalesce: Coalesce::Run | Coalesce::RunBreak }) => {
+                Some((node.clone(), name.clone()))
+            }
             _ => None,
         }
+    }
+
+    /// Whether the lead change asked to join a run (as opposed to break it).
+    fn joins_run(&self) -> bool {
+        matches!(self.changes.first().map(|c| &c.kind), Some(Kind::Value { coalesce: Coalesce::Run, .. }))
     }
 
     /// A single value change outside a run: what the time window merges.
@@ -176,14 +253,10 @@ pub enum HistoryEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Idle,
-    /// Waiting for the fence; `wait` is false for UI-only restores.
-    Waiting {
-        since: u64,
-    },
+    /// Waiting for the fence (UI-only restores skip this).
+    Waiting,
     /// The fence was idle once; confirm on the next tick.
-    Confirming {
-        since: u64,
-    },
+    Confirming,
     /// Settled; leaves on the next tick (lets host echoes drain).
     Quiescent {
         forced: bool,
@@ -202,7 +275,10 @@ pub struct History<O> {
     macro_changes: Vec<Change<O>>,
     stability: u32,
     last_macro_size: usize,
-    macro_fence_since: Option<u64>,
+    macro_wait: FenceWait,
+    /// Macro size the last busy tick saw (growth is progress).
+    macro_wait_size: usize,
+    restore_wait: FenceWait,
 
     merge_deadline: Option<u64>,
     run_key: Option<(String, String)>,
@@ -235,7 +311,9 @@ impl<O: Clone> History<O> {
             macro_changes: Vec::new(),
             stability: 0,
             last_macro_size: 0,
-            macro_fence_since: None,
+            macro_wait: FenceWait::default(),
+            macro_wait_size: 0,
+            restore_wait: FenceWait::default(),
             merge_deadline: None,
             run_key: None,
             phase: Phase::Idle,
@@ -249,6 +327,11 @@ impl<O: Clone> History<O> {
 
     pub fn config(&self) -> &HistoryConfig {
         &self.cfg
+    }
+
+    /// Change how long a busy fence is waited on (the host's breaker).
+    pub fn set_fence_budget_ms(&mut self, ms: u64) {
+        self.cfg.fence_budget_ms = ms;
     }
 
     // ── recording ─────────────────────────────────────────────────
@@ -300,7 +383,8 @@ impl<O: Clone> History<O> {
         self.macro_changes.clear();
         self.stability = 0;
         self.last_macro_size = 0;
-        self.macro_fence_since = None;
+        self.macro_wait = FenceWait::default();
+        self.macro_wait_size = 0;
     }
 
     // ── time ──────────────────────────────────────────────────────
@@ -324,13 +408,15 @@ impl<O: Clone> History<O> {
         }
         if fence > 0 {
             self.stability = 0;
-            let since = *self.macro_fence_since.get_or_insert(self.now);
-            if self.now.saturating_sub(since) > self.cfg.fence_budget_ms {
+            let size = self.macro_changes.len();
+            let grew = size > self.macro_wait_size;
+            self.macro_wait_size = size;
+            if self.macro_wait.expired(&self.cfg, self.now, fence, grew) {
                 self.finalize_macro(true);
             }
             return;
         }
-        self.macro_fence_since = None;
+        self.macro_wait.idle();
         self.stability += 1;
         if self.stability < self.cfg.stable_ticks {
             return;
@@ -347,15 +433,18 @@ impl<O: Clone> History<O> {
     fn tick_restore(&mut self, fence: usize) {
         match self.phase {
             Phase::Idle => {}
-            Phase::Waiting { since } | Phase::Confirming { since } if fence > 0 => {
-                if self.now.saturating_sub(since) > self.cfg.fence_budget_ms {
-                    self.phase = Phase::Quiescent { forced: true };
+            Phase::Waiting | Phase::Confirming if fence > 0 => {
+                self.phase = if self.restore_wait.expired(&self.cfg, self.now, fence, false) {
+                    Phase::Quiescent { forced: true }
                 } else {
-                    self.phase = Phase::Waiting { since };
-                }
+                    Phase::Waiting
+                };
             }
-            Phase::Waiting { since } => self.phase = Phase::Confirming { since },
-            Phase::Confirming { .. } => self.phase = Phase::Quiescent { forced: false },
+            Phase::Waiting => {
+                self.restore_wait.idle();
+                self.phase = Phase::Confirming;
+            }
+            Phase::Confirming => self.phase = Phase::Quiescent { forced: false },
             Phase::Quiescent { forced } => {
                 self.phase = Phase::Idle;
                 let deferred = std::mem::take(&mut self.deferred);
@@ -384,7 +473,8 @@ impl<O: Clone> History<O> {
         self.explicit_ended = false;
         self.stability = 0;
         self.last_macro_size = 0;
-        self.macro_fence_since = None;
+        self.macro_wait = FenceWait::default();
+        self.macro_wait_size = 0;
         let changes = std::mem::take(&mut self.macro_changes);
         let label = std::mem::take(&mut self.macro_label);
         if changes.is_empty() {
@@ -424,7 +514,7 @@ impl<O: Clone> History<O> {
     /// the same `Coalesce::Run` value and the run is unbroken.
     fn try_run_fold(&mut self, entry: &Entry<O>) -> bool {
         let Some(key) = entry.run_lead() else { return false };
-        if self.run_key.as_ref() != Some(&key) {
+        if !entry.joins_run() || self.run_key.as_ref() != Some(&key) {
             return false;
         }
         let Some(top) = self.undo.back_mut() else { return false };
@@ -473,8 +563,19 @@ impl<O: Clone> History<O> {
         self.try_window_merge_change(&change)
     }
 
-    fn close_merge_window(&mut self) {
+    /// End the merge window now: the next change starts a new entry.
+    pub fn close_merge_window(&mut self) {
         self.merge_deadline = None;
+    }
+
+    /// Put an already-applied entry on top of the undo stack without
+    /// recording it as a new revision (a host replaying a legacy stack, a
+    /// test seeding one). Redo is left alone.
+    pub fn inject(&mut self, entry: Entry<O>) {
+        if self.undo.len() >= self.cfg.max_steps {
+            self.undo.pop_front();
+        }
+        self.undo.push_back(entry);
     }
 
     // ── undo / redo ───────────────────────────────────────────────
@@ -530,11 +631,8 @@ impl<O: Clone> History<O> {
     }
 
     fn start_restore(&mut self, wait_for_fence: bool) {
-        self.phase = if wait_for_fence {
-            Phase::Waiting { since: self.now }
-        } else {
-            Phase::Quiescent { forced: false }
-        };
+        self.restore_wait = FenceWait::default();
+        self.phase = if wait_for_fence { Phase::Waiting } else { Phase::Quiescent { forced: false } };
     }
 
     // ── queries ───────────────────────────────────────────────────
@@ -567,9 +665,35 @@ impl<O: Clone> History<O> {
         self.undo.back()
     }
 
+    /// Undo entries, oldest first.
+    pub fn undo_entries(&self) -> impl Iterator<Item = &Entry<O>> {
+        self.undo.iter()
+    }
+
+    /// Redo entries, oldest first (the last one is redone next).
+    pub fn redo_entries(&self) -> impl Iterator<Item = &Entry<O>> {
+        self.redo.iter()
+    }
+
+    /// Changes collected by the open macro.
+    pub fn macro_len(&self) -> usize {
+        self.macro_changes.len()
+    }
+
+    /// Structural changes waiting for a restore to settle.
+    pub fn deferred(&self) -> &[Change<O>] {
+        &self.deferred
+    }
+
     /// A compound edit is still being collected: autosave should wait.
     pub fn in_macro(&self) -> bool {
         self.in_macro
+    }
+
+    /// An explicit macro is open and its body has not ended yet: nothing
+    /// will close it until [`History::end_macro`], so a host need not tick.
+    pub fn awaiting_end_macro(&self) -> bool {
+        self.in_macro && self.explicit_macro && !self.explicit_ended
     }
 
     /// An undo/redo is settling: host value echoes are being dropped.
@@ -703,6 +827,7 @@ mod tests {
         let mut h = H::new(HistoryConfig { fence_budget_ms: 100, ..Default::default() });
         h.push(structure("Add", 1, -1), 0);
         h.tick(10, 1);
+        h.tick(60, 1);
         h.tick(200, 1);
         assert!(!h.in_macro());
         assert!(h.take_events().iter().any(|e| matches!(e, HistoryEvent::MacroClosed { forced: true, .. })));
@@ -717,7 +842,9 @@ mod tests {
         settle(&mut h, &mut now, 0, 10);
         assert!(h.in_macro(), "body still running");
         h.push(structure("Add", 2, -2), now);
+        assert!(h.awaiting_end_macro());
         h.end_macro();
+        assert!(!h.awaiting_end_macro());
         settle(&mut h, &mut now, 0, 5);
         assert_eq!(h.top().unwrap().label, "Paste 3 nodes");
         assert_eq!(h.top().unwrap().undo_ops(), vec![-2, -1]);
@@ -785,6 +912,52 @@ mod tests {
     }
 
     #[test]
+    fn a_run_break_starts_an_entry_that_later_run_changes_join() {
+        let mut h = H::default();
+        let mut now = 0;
+        for (v, c) in [(1, Coalesce::Run), (2, Coalesce::Run), (3, Coalesce::RunBreak), (4, Coalesce::Run)] {
+            h.push(value("n", "item", v - 1, v, c), now);
+            settle(&mut h, &mut now, 0, 5);
+            now += 10_000;
+        }
+        assert_eq!(h.undo_len(), 2, "the rule broke the run once");
+        assert_eq!((h.top().unwrap().undo_ops(), h.top().unwrap().redo_ops()), (vec![2], vec![4]));
+    }
+
+    #[test]
+    fn injected_entries_are_undoable_without_a_revision() {
+        let mut h = H::default();
+        h.inject(Entry { label: "seed".into(), changes: vec![structure("seed", 1, -1)] });
+        assert_eq!((h.undo_len(), h.revision(), h.is_dirty()), (1, 0, false));
+        assert_eq!(h.undo(0), Some(vec![-1]));
+        assert_eq!(h.revision(), -1);
+        assert!(h.undo_entries().next().is_none());
+        assert_eq!(h.redo_entries().count(), 1);
+    }
+
+    #[test]
+    fn closing_the_window_by_hand_and_shortening_the_budget() {
+        let mut h = H::default();
+        let mut now = 0;
+        h.push(value("n", "gain", 0, 1, Coalesce::Window), now);
+        settle(&mut h, &mut now, 0, 5);
+        assert!(h.merge_window_open());
+        h.close_merge_window();
+        h.push(value("n", "gain", 1, 2, Coalesce::Window), now);
+        settle(&mut h, &mut now, 0, 5);
+        assert_eq!(h.undo_len(), 2);
+
+        h.set_fence_budget_ms(1_000);
+        h.push(structure("s", 1, -1), now);
+        h.tick(now, 1);
+        h.tick(now + 500, 1);
+        assert!(h.in_macro());
+        assert_eq!(h.macro_len(), 1);
+        h.tick(now + 1_001, 1);
+        assert!(!h.in_macro(), "the shortened budget force-closed the macro");
+    }
+
+    #[test]
     fn echoes_during_restore_are_dropped_and_structure_is_deferred() {
         let mut h = H::default();
         let mut now = 0;
@@ -824,11 +997,74 @@ mod tests {
         }
         h.undo(10).unwrap();
         h.tick(500, 1);
+        h.tick(900, 1);
         assert!(h.restoring());
-        h.tick(1500, 1);
-        h.tick(1501, 1); // quiescent -> settled, forced
+        h.tick(1600, 1); // no progress for 1100 ms, three busy ticks
+        h.tick(1601, 1); // quiescent -> settled, forced
         assert!(!h.restoring());
         assert!(h.take_events().contains(&HistoryEvent::RestoreSettled { replayed: 0, forced: true }));
+    }
+
+    #[test]
+    fn progress_extends_the_wait_but_the_hard_limit_ends_it() {
+        let cfg = HistoryConfig { fence_budget_ms: 100, fence_hard_limit_ms: 1_000, ..Default::default() };
+        let mut h = H::new(cfg);
+        h.push(structure("Run pipeline", 1, -1), 0);
+        // A long cascade: every 80 ms one evaluation finishes and another starts.
+        let mut fence = 5;
+        for t in (10..=900).step_by(40) {
+            if t % 80 == 10 {
+                fence = if fence == 1 { 5 } else { fence - 1 };
+            }
+            h.tick(t, fence);
+            assert!(h.in_macro(), "a progressing cascade is not cut at {t} ms");
+        }
+        // Still "progressing" past the hard limit: a node re-firing forever.
+        for t in (940..=1_200).step_by(40) {
+            fence = if fence == 1 { 4 } else { fence - 1 };
+            h.tick(t, fence);
+        }
+        assert!(!h.in_macro(), "the hard limit closes it");
+        assert!(h.take_events().iter().any(|e| matches!(e, HistoryEvent::MacroClosed { forced: true, .. })));
+    }
+
+    #[test]
+    fn a_growing_macro_counts_as_progress() {
+        let mut h = H::new(HistoryConfig { fence_budget_ms: 100, ..Default::default() });
+        h.push(structure("a", 1, -1), 0);
+        for t in (10..=400).step_by(30) {
+            h.push(structure("cascade", t as i32, -(t as i32)), t);
+            h.tick(t, 1);
+        }
+        assert!(h.in_macro(), "changes still arriving: the cascade is alive");
+        for t in (430..=600).step_by(30) {
+            h.tick(t, 1);
+        }
+        assert!(!h.in_macro(), "no growth and a stuck fence: closed");
+    }
+
+    #[test]
+    fn one_late_tick_after_a_stall_does_not_force_a_close() {
+        let mut h = H::new(HistoryConfig { fence_budget_ms: 1_000, ..Default::default() });
+        h.push(structure("a", 1, -1), 0);
+        h.tick(10, 1);
+        // The event loop was blocked for 30 s (a modal dialog).
+        h.tick(30_000, 1);
+        assert!(h.in_macro(), "one tick after a stall is not evidence");
+        h.tick(30_100, 0); // the worker had finished meanwhile
+        for t in 30_101..30_106 {
+            h.tick(t, 0);
+        }
+        assert!(!h.in_macro());
+        assert!(h.take_events().iter().any(|e| matches!(e, HistoryEvent::MacroClosed { forced: false, .. })));
+
+        h.undo(30_200).unwrap();
+        h.tick(30_201, 1);
+        h.tick(90_000, 1);
+        assert!(h.restoring(), "the restore wait has the same guard");
+        h.tick(90_500, 1);
+        h.tick(90_501, 1);
+        assert!(!h.restoring(), "three busy ticks without progress: forced");
     }
 
     #[test]

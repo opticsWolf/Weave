@@ -44,7 +44,7 @@ fn binding_err(e: BindingError) -> PyErr {
     }
 }
 
-fn pushed_name(p: Pushed) -> &'static str {
+pub(crate) fn pushed_name(p: Pushed) -> &'static str {
     match p {
         Pushed::Collected => "collected",
         Pushed::Merged => "merged",
@@ -53,11 +53,14 @@ fn pushed_name(p: Pushed) -> &'static str {
     }
 }
 
-fn parse_coalesce(name: &str) -> PyResult<Coalesce> {
+pub(crate) fn parse_coalesce(name: &str) -> PyResult<Coalesce> {
     match name {
         "window" => Ok(Coalesce::Window),
         "run" => Ok(Coalesce::Run),
-        _ => Err(PyValueError::new_err(format!("coalesce must be 'window' or 'run', not {name:?}"))),
+        "run_break" => Ok(Coalesce::RunBreak),
+        _ => Err(PyValueError::new_err(format!(
+            "coalesce must be 'window', 'run' or 'run_break', not {name:?}"
+        ))),
     }
 }
 
@@ -172,7 +175,9 @@ fn meta_tuple(m: &NodeMeta) -> MetaTuple {
 #[pymethods]
 impl Document {
     #[new]
-    #[pyo3(signature = (engine, factory=None, max_steps=100, merge_window_ms=600, stable_ticks=2, fence_budget_ms=120_000))]
+    #[pyo3(signature = (engine, factory=None, max_steps=100, merge_window_ms=600, stable_ticks=2,
+                        fence_budget_ms=10_000, fence_hard_limit_ms=120_000, min_busy_ticks=3))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         engine: Py<Engine>,
         factory: Option<Py<PyAny>>,
@@ -180,8 +185,17 @@ impl Document {
         merge_window_ms: u64,
         stable_ticks: u32,
         fence_budget_ms: u64,
+        fence_hard_limit_ms: u64,
+        min_busy_ticks: u32,
     ) -> Self {
-        let cfg = HistoryConfig { max_steps, merge_window_ms, stable_ticks, fence_budget_ms };
+        let cfg = HistoryConfig {
+            max_steps,
+            merge_window_ms,
+            stable_ticks,
+            fence_budget_ms,
+            fence_hard_limit_ms,
+            min_busy_ticks,
+        };
         let doc = CoreDocument::with_config(Arc::new(HostFactory { python: factory }), cfg);
         Document { engine, inner: Mutex::new(doc) }
     }
@@ -385,23 +399,23 @@ impl Document {
     /// | ("restore_settled", replayed, forced)]`.
     fn take_events(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let events = self.doc()?.take_events();
-        events
-            .into_iter()
-            .map(|e| -> PyResult<Py<PyAny>> {
-                Ok(match e {
-                    HistoryEvent::Changed { revision, dirty } => {
-                        ("changed", revision, dirty).into_pyobject(py)?.into_any().unbind()
-                    }
-                    HistoryEvent::MacroClosed { label, changes, forced } => {
-                        ("macro_closed", label, changes, forced).into_pyobject(py)?.into_any().unbind()
-                    }
-                    HistoryEvent::RestoreSettled { replayed, forced } => {
-                        ("restore_settled", replayed, forced).into_pyobject(py)?.into_any().unbind()
-                    }
-                })
-            })
-            .collect()
+        events.into_iter().map(|e| history_event_py(py, e)).collect()
     }
+}
+
+/// A history event as the tuple Python sees.
+pub(crate) fn history_event_py(py: Python<'_>, e: HistoryEvent) -> PyResult<Py<PyAny>> {
+    Ok(match e {
+        HistoryEvent::Changed { revision, dirty } => {
+            ("changed", revision, dirty).into_pyobject(py)?.into_any().unbind()
+        }
+        HistoryEvent::MacroClosed { label, changes, forced } => {
+            ("macro_closed", label, changes, forced).into_pyobject(py)?.into_any().unbind()
+        }
+        HistoryEvent::RestoreSettled { replayed, forced } => {
+            ("restore_settled", replayed, forced).into_pyobject(py)?.into_any().unbind()
+        }
+    })
 }
 
 // ── bindings ─────────────────────────────────────────────────────────

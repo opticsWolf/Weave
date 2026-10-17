@@ -13,9 +13,15 @@ flag (``scene._restoring``) were ad-hoc attributes injected onto the
 ``QGraphicsScene`` and read with ``getattr`` defaults from eleven
 different modules.  This class encapsulates both with real invariants:
 
-* ``acquire()`` / ``release()`` — counting fence around in-flight
-  evaluations.  ``release()`` emits :attr:`idle` when the count
-  returns to zero and never lets the count go negative.
+* ``hold(owner, label)`` — one evaluation's :class:`FenceHold`. It is
+  released by ``release()``, by leaving a ``with`` block, or when the
+  hold is collected; releasing twice is harmless, so one path can never
+  release another's token. Each hold records its owner, what it is for
+  and since when (:meth:`EvaluationContext.holders`).
+* ``acquire()`` / ``release()`` — the older anonymous counter, kept for
+  callers outside Weave. ``release()`` never lets it go negative.
+* :attr:`released` fires on every release, :attr:`idle` when the fence
+  returns to zero.
 * ``restore_batch()`` — re-entrant context manager marking a batch
   restore (deserialize, clone, undo/redo) so restore-aware code can
   suppress premature evaluations.
@@ -29,8 +35,11 @@ The context lives on the scene as ``scene.eval_context``.  Use
 
 from __future__ import annotations
 
+import itertools
+import time
+import weakref
 from contextlib import contextmanager
-from typing import Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from PySide6.QtCore import QObject, Signal
 
@@ -39,15 +48,90 @@ from weave.logger import get_logger
 log = get_logger("EvalContext")
 
 
+def _describe(owner: Any) -> str:
+    """``"Title (a3f2c1d0)"`` for a node, the class name otherwise."""
+    if owner is None:
+        return "host"
+    try:
+        getter = getattr(owner, "_get_title_text", None)
+        candidates = (getter() if callable(getter) else None,
+                      getattr(owner, "name", None), getattr(owner, "title", None))
+        title = next((v for v in candidates if isinstance(v, str) and v), "")
+        uid = owner.get_uuid_string()[:8] if hasattr(owner, "get_uuid_string") else ""
+    except (RuntimeError, AttributeError):
+        title, uid = "", ""
+    name = title or type(owner).__name__
+    return f"{name} ({uid})" if uid else name
+
+
+class FenceHold:
+    """One evaluation's hold on an :class:`EvaluationContext` fence.
+
+    Released by :meth:`release`, by leaving a ``with`` block, or -- as a
+    safety net -- when the hold itself is collected. Releasing is
+    idempotent: a second release, or a release after a ``force_reset``,
+    does nothing, so no path can release a token it does not own.
+    """
+
+    __slots__ = ("_ctx_ref", "id", "label", "__weakref__")
+
+    def __init__(self, ctx: Optional["EvaluationContext"], hold_id: int, label: str) -> None:
+        self._ctx_ref = weakref.ref(ctx) if ctx is not None else None
+        self.id = hold_id
+        self.label = label
+
+    @classmethod
+    def none(cls) -> "FenceHold":
+        """A hold on nothing (a node outside any scene)."""
+        return cls(None, -1, "")
+
+    @property
+    def held(self) -> bool:
+        ctx = self._ctx_ref() if self._ctx_ref is not None else None
+        return ctx is not None and ctx._has(self.id)
+
+    def release(self) -> bool:
+        """Give the token back; ``True`` if this call released it."""
+        ref, self._ctx_ref = self._ctx_ref, None
+        ctx = ref() if ref is not None else None
+        if ctx is None:
+            return False
+        try:
+            return ctx._drop(self.id)
+        except RuntimeError:          # the scene's C++ half is gone
+            return False
+
+    def __enter__(self) -> "FenceHold":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.release()
+
+    def __del__(self) -> None:
+        if self._ctx_ref is not None:
+            try:
+                if self.release():
+                    log.warning("fence hold '%s' was released by collection; "
+                                "its owner never released it", self.label)
+            except Exception:          # noqa: BLE001 - never raise from __del__
+                pass
+
+
 class EvaluationContext(QObject):
-    """Owns the eval fence counter and the batch-restore flag for one scene."""
+    """Owns the eval fence and the batch-restore flag for one scene."""
 
     #: Emitted when the fence count returns to zero.
     idle = Signal()
+    #: Emitted on every release: something finished (undo wakes on it).
+    released = Signal()
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
-        self._count: int = 0
+        self._raw: int = 0
+        # hold id -> (owner weakref or None, owner class name, label, since);
+        # the full description is built only when someone asks (holders()).
+        self._holds: Dict[int, Tuple[Optional[weakref.ref], str, str, float]] = {}
+        self._ids = itertools.count()
         self._restore_depth: int = 0
 
     # ── Fence ────────────────────────────────────────────────────────
@@ -55,42 +139,116 @@ class EvaluationContext(QObject):
     @property
     def count(self) -> int:
         """Number of currently held fence tokens."""
-        return self._count
+        return self._raw + len(self._holds)
 
     @property
     def is_idle(self) -> bool:
-        return self._count == 0
+        return self.count == 0
+
+    def hold(self, owner: Any = None, label: str = "evaluate") -> FenceHold:
+        """Hold the fence for *owner* until the returned hold is released."""
+        hold_id = next(self._ids)
+        try:
+            ref: Optional[weakref.ref] = weakref.ref(owner) if owner is not None else None
+        except TypeError:
+            ref = None
+        kind = type(owner).__name__ if owner is not None else "host"
+        self._holds[hold_id] = (ref, kind, label, time.monotonic())
+        return FenceHold(self, hold_id, label)
+
+    def _has(self, hold_id: int) -> bool:
+        return hold_id in self._holds
+
+    def _drop(self, hold_id: int) -> bool:
+        if self._holds.pop(hold_id, None) is None:
+            return False
+        self._released()
+        return True
+
+    def _released(self) -> None:
+        self.released.emit()
+        if self.count == 0:
+            self.idle.emit()
+
+    def held_by(self, owner: Any) -> int:
+        """How many holds *owner* has (the node's ``_fence_token``)."""
+        return sum(1 for ref, *_ in self._holds.values()
+                   if ref is not None and ref() is owner)
+
+    def release_owner(self, owner: Any) -> int:
+        """Release every hold of *owner* (a node being removed)."""
+        ids = [i for i, (ref, *_) in self._holds.items()
+               if ref is not None and ref() is owner]
+        for i in ids:
+            self._holds.pop(i, None)
+        if ids:
+            self._released()
+        return len(ids)
+
+    def holders(self) -> List[Dict[str, Any]]:
+        """Who holds the fence, longest-held first.
+
+        ``owner_alive`` is ``False`` for a hold whose owner has been
+        collected -- a provable leak. Anonymous ``acquire()`` tokens are
+        reported as one entry with ``owner`` ``None``.
+        """
+        now = time.monotonic()
+        out = []
+        for ref, kind, label, since in self._holds.values():
+            owner = ref() if ref is not None else None
+            alive = ref is None or owner is not None
+            desc = _describe(owner) if owner is not None else kind
+            out.append({"owner": desc, "label": label, "held_for": now - since,
+                        "owner_alive": alive})
+        out.sort(key=lambda h: -h["held_for"])
+        if self._raw:
+            out.append({"owner": None, "label": f"{self._raw} anonymous token(s)",
+                        "held_for": None, "owner_alive": False})
+        return out
+
+    def describe_holders(self, limit: int = 5) -> str:
+        """``"Fetch (a3f2c1d0) worker 9.8s, 2 anonymous token(s)"``."""
+        parts = []
+        for h in self.holders()[:limit]:
+            if h["owner"] is None:
+                parts.append(h["label"])
+            else:
+                dead = "" if h["owner_alive"] else ", owner gone"
+                parts.append(f"{h['owner']} {h['label']} {h['held_for']:.1f}s{dead}")
+        return ", ".join(parts) or "nobody"
 
     def acquire(self) -> None:
-        """Take one fence token (an evaluation is in flight)."""
-        self._count += 1
+        """Take one anonymous fence token. Prefer :meth:`hold`."""
+        self._raw += 1
 
     def release(self) -> None:
-        """Return one fence token; emits :attr:`idle` at zero.
+        """Return one anonymous token; emits :attr:`idle` at zero.
 
-        Releasing an already-idle fence is logged (it indicates an
+        Releasing with no anonymous token held is logged (it indicates an
         acquire/release imbalance) but does not go negative.
         """
-        if self._count <= 0:
+        if self._raw <= 0:
             log.warning("EvaluationContext.release() called while idle — "
                         "acquire/release imbalance upstream.")
-            self._count = 0
+            self._raw = 0
             return
-        self._count -= 1
-        if self._count == 0:
-            self.idle.emit()
+        self._raw -= 1
+        self._released()
 
     def force_reset(self, reason: str = "") -> None:
         """Circuit breaker: zero a leaked fence and emit :attr:`idle`.
 
         Only for recovery paths (e.g. UndoManager's stuck-fence
-        breaker).  Logs at error level so leaks remain visible.
+        breaker).  Logs at error level so leaks remain visible. Holds
+        dropped here release as no-ops later.
         """
-        if self._count != 0:
+        if self.count != 0:
             log.error("EvaluationContext.force_reset: clearing %d leaked "
-                      "fence token(s)%s", self._count,
-                      f" ({reason})" if reason else "")
-            self._count = 0
+                      "fence token(s)%s [%s]", self.count,
+                      f" ({reason})" if reason else "", self.describe_holders())
+            self._raw = 0
+            self._holds.clear()
+            self.released.emit()
             self.idle.emit()
 
     # ── Restore flag ─────────────────────────────────────────────────

@@ -342,12 +342,10 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
 
         node = self.node
         # Optional capability: nodes that hold the eval fence during a widget
-        # write (BaseControlNode). Checked once via the structural protocol so
-        # the increment and both decrements agree — and the token stays counted
-        # on the node's _fence_token for the undo manager's leak audit.
-        holds_fence = isinstance(node, EvalFenceHost)
-        if holds_fence:
-            node._increment_eval_fence()
+        # write (BaseControlNode). The hold is the node's, so the context
+        # names it and removing the node releases it; releasing it twice
+        # (failure path, then the deferred emit) is harmless.
+        hold = node._hold_eval_fence("widget write") if isinstance(node, EvalFenceHost) else None
 
         was_blocked = binding.widget.signalsBlocked()
         try:
@@ -355,8 +353,8 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
             generic_set(binding.widget, value, block_signals=None)
         except (RuntimeError, AttributeError) as e:
             log.warning(f"Failed to apply value for port '{port_name}': {e}")
-            if holds_fence:
-                node._decrement_eval_fence()
+            if hold is not None:
+                hold.release()
             return False
         finally:
             binding.widget.blockSignals(was_blocked)
@@ -373,8 +371,8 @@ class WidgetCore(QWidget, ProxyMixin, ThemeMixin):
                 else:
                     self.port_value_written.emit(port_name, value)
             finally:
-                if holds_fence:
-                    node._decrement_eval_fence()
+                if hold is not None:
+                    hold.release()
 
         QTimer.singleShot(0, _emit)
         return True
