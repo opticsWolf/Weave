@@ -438,3 +438,29 @@ def test_a_closed_ledger_answers_the_tool_call_instead_of_raising(
     assert reply.ok is False
     assert reply.retryable is True
     assert "restarting" in (reply.message or "")
+
+
+def test_a_live_worker_is_cancelled_and_the_release_is_still_clean(pool_state, monkeypatch):
+    """``_active_workers`` is a WeakSet: iterating it yields the workers
+    themselves. Shutdown called each one as if it were a weak reference,
+    so any worker still alive turned a clean release into an error."""
+    monkeypatch.setattr(sd, "get_shutdown_registry", lambda: sd.ShutdownRegistry())
+
+    class _Token:
+        cancelled = False
+
+        def cancel(self) -> None:
+            self.cancelled = True
+
+    class _Worker:
+        def __init__(self) -> None:
+            self._token = _Token()
+
+    worker = _Worker()
+    _PoolManager._active_workers.add(worker)
+    try:
+        _PoolManager._instance = _FakePool(workers_stop=True)
+        assert _PoolManager.shutdown() is True
+        assert worker._token.cancelled
+    finally:
+        _PoolManager._active_workers.discard(worker)

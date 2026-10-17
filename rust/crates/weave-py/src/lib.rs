@@ -202,6 +202,23 @@ impl Job {
         map_to_py(py, job.inputs())
     }
 
+    /// `(message, traceback, exception)` if the job failed -- its gather
+    /// (a cast) or its kernel -- else `None`.
+    fn error(&self, py: Python<'_>) -> PyResult<Option<ErrorInfo>> {
+        let guard = self.inner.lock().unwrap();
+        let Some(job) = guard.as_ref() else { return Ok(None) };
+        Ok(match job.error() {
+            None => None,
+            Some(e) => {
+                let payload = match &e.payload {
+                    Some(v) => to_py(py, v)?,
+                    None => py.None(),
+                };
+                Some((e.message.clone(), e.traceback.clone(), payload))
+            }
+        })
+    }
+
     fn run(&self, py: Python<'_>) -> PyResult<()> {
         let mut job = self
             .inner
@@ -525,6 +542,55 @@ impl Engine {
             .prepare_labelled(node(node_id), map, label)
             .map_err(err)?
             .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    /// Pulls never evaluate a dirty source; the host evaluates (the canvas).
+    fn set_host_driven(&self, on: bool) -> PyResult<()> {
+        self.lock()?.set_host_driven(on);
+        Ok(())
+    }
+
+    /// A job gathered by the engine's rules (wires with casts, parameters
+    /// backing unconnected inputs, `INTERNAL` parameters), except the
+    /// ports in `overrides` (`{port: value}`, pulled by the host). A gather
+    /// that fails comes back as a failed job (`job.error()`).
+    #[pyo3(signature = (node_id, overrides, site="main", label=None))]
+    fn prepare_host(
+        &self,
+        node_id: u32,
+        overrides: Bound<'_, PyDict>,
+        site: &str,
+        label: Option<&str>,
+    ) -> PyResult<Option<Job>> {
+        let mut map = ValueMap::new();
+        for (k, v) in overrides.iter() {
+            map.insert(k.str()?.to_string(), to_value(&v));
+        }
+        Ok(self
+            .lock()?
+            .prepare_host(node(node_id), map, site, label)
+            .map_err(err)?
+            .map(|j| Job { node: node_id, inner: Mutex::new(Some(j)) }))
+    }
+
+    /// Replace the node's ports `[(name, datatype)]`, keeping the wires of
+    /// names that remain.
+    fn set_ports(
+        &self,
+        node_id: u32,
+        inputs: Vec<(String, String)>,
+        outputs: Vec<(String, String)>,
+    ) -> PyResult<()> {
+        self.lock()?.set_ports(node(node_id), inputs, outputs).map_err(err)
+    }
+
+    /// Replace the node's parameters `[(name, role, value)]`.
+    fn set_params(&self, node_id: u32, params: Vec<(String, String, Bound<'_, PyAny>)>) -> PyResult<()> {
+        let mut out = Vec::with_capacity(params.len());
+        for (name, role, value) in params {
+            out.push((name, parse_role(&role)?, to_value(&value)));
+        }
+        self.lock()?.set_params(node(node_id), out).map_err(err)
     }
 
     /// Give a job back without applying its result: the node stops

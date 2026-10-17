@@ -176,6 +176,15 @@ impl Job {
         &self.inputs
     }
 
+    /// Why the job failed before or while running (a gather that could not
+    /// cast, a kernel error), if it did.
+    pub fn error(&self) -> Option<&KernelError> {
+        match &self.result {
+            Some(Err(e)) => Some(e),
+            _ => None,
+        }
+    }
+
     /// Run the kernel.  Touches nothing but the job: safe on any thread.
     pub fn run(&mut self) {
         if self.result.is_some() || !matches!(self.mode, JobMode::Compute) {
@@ -195,6 +204,9 @@ pub struct Engine {
     events: Option<Vec<Event>>,
     pools: HashMap<usize, rayon::ThreadPool>,
     fence: Fence,
+    /// A host (the canvas) decides what evaluates and when: a pull never
+    /// evaluates a dirty source, it serves the cache.
+    host_driven: bool,
 }
 
 impl Default for Engine {
@@ -231,6 +243,7 @@ impl Engine {
             casts_enabled: true,
             events: None,
             pools: HashMap::new(),
+            host_driven: false,
             fence: Fence::new(),
         }
     }
@@ -768,10 +781,12 @@ impl Engine {
         if self.n(id).state == NodeState::Disabled {
             return self.disabled_value(id, port);
         }
-        for node in self.pull_plan(id, visited) {
-            // Python adds a node to `visited` just before evaluating it.
-            visited.insert(node);
-            self.evaluate_in(node, Some(visited), site);
+        if !self.host_driven {
+            for node in self.pull_plan(id, visited) {
+                // Python adds a node to `visited` just before evaluating it.
+                visited.insert(node);
+                self.evaluate_in(node, Some(visited), site);
+            }
         }
         Pulled::Value(self.cached_value(id, port))
     }
@@ -869,6 +884,147 @@ impl Engine {
         Ok(self.prepare_in(id, None, "thread"))
     }
 
+    /// A host decides what evaluates (see the field). Pulls serve caches.
+    pub fn set_host_driven(&mut self, on: bool) {
+        self.host_driven = on;
+    }
+
+    pub fn host_driven(&self) -> bool {
+        self.host_driven
+    }
+
+    /// A job whose inputs the engine gathers by its own rules -- wires
+    /// (with casts), parameters backing unconnected inputs, `INTERNAL`
+    /// parameters -- except the ports in `overrides`, whose values the
+    /// host pulled itself. Nothing is evaluated on the way. A gather that
+    /// fails (a cast) comes back as a job that has already failed
+    /// ([`Job::error`]). `None` when disabled or already computing.
+    pub fn prepare_host(
+        &mut self,
+        id: NodeId,
+        overrides: ValueMap,
+        site: &str,
+        label: Option<&str>,
+    ) -> Result<Option<Job>, EngineError> {
+        self.node(id)?;
+        {
+            let node = self.n_mut(id);
+            if node.state == NodeState::Disabled || node.computing {
+                return Ok(None);
+            }
+            node.computing = true;
+            node.cancel.store(false, Ordering::Relaxed);
+        }
+        let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
+        let ctx = Context::new(self.n(id).cancel.clone(), output_names);
+        let mut visited = HashSet::from([id]);
+        let gathered = self.gather_inputs(id, Some(&mut visited), site, Some(&overrides));
+        let owner = label.map(str::to_string).unwrap_or_else(|| self.owner_label(id));
+        let token = self.fence.acquire_node(self.n(id).uid.clone(), owner);
+        let mut job = Job {
+            node: id,
+            _fence: Some(token),
+            inputs: ValueMap::new(),
+            kernel: None,
+            ctx,
+            mode: JobMode::Done,
+            result: None,
+        };
+        match gathered {
+            Err(e) => job.result = Some(Err(e)),
+            Ok(inputs) => {
+                job.inputs = inputs;
+                job.kernel = self.n_mut(id).kernel.take();
+                if job.kernel.is_some() {
+                    job.mode = JobMode::Compute;
+                } else {
+                    job.result = Some(Err(KernelError::new("node has no kernel")));
+                }
+            }
+        }
+        Ok(Some(job))
+    }
+
+    /// Replace a node's ports (dynamic ports), keeping the wires of the
+    /// names that remain. Wires of removed ports are cut on both ends.
+    pub fn set_ports(
+        &mut self,
+        id: NodeId,
+        inputs: Vec<(String, String)>,
+        outputs: Vec<(String, String)>,
+    ) -> Result<(), EngineError> {
+        self.node(id)?;
+        let keep_in: HashSet<&str> = inputs.iter().map(|(n, _)| n.as_str()).collect();
+        let keep_out: HashSet<&str> = outputs.iter().map(|(n, _)| n.as_str()).collect();
+        // Inputs going away: forget them at their source.
+        let gone_in: Vec<(NodeId, String, String)> = self
+            .n(id)
+            .inputs
+            .iter()
+            .filter(|p| !keep_in.contains(p.name.as_str()))
+            .filter_map(|p| p.source.clone().map(|(src, out)| (src, out, p.name.clone())))
+            .collect();
+        for (src, out, name) in gone_in {
+            if let Some(Some(s)) = self.nodes.get_mut(src.0 as usize) {
+                if let Some(port) = s.outputs.iter_mut().find(|p| p.name == out) {
+                    port.targets.retain(|(d, i)| !(*d == id && *i == name));
+                }
+            }
+        }
+        // Outputs going away: their targets lose their source.
+        let gone_out: Vec<(NodeId, String)> = self
+            .n(id)
+            .outputs
+            .iter()
+            .filter(|p| !keep_out.contains(p.name.as_str()))
+            .flat_map(|p| p.targets.clone())
+            .collect();
+        for (dst, input) in gone_out {
+            if let Some(Some(d)) = self.nodes.get_mut(dst.0 as usize) {
+                if let Some(port) = d.inputs.iter_mut().find(|p| p.name == input) {
+                    port.source = None;
+                }
+            }
+        }
+        let old_in: HashMap<String, Option<Wire>> =
+            self.n(id).inputs.iter().map(|p| (p.name.clone(), p.source.clone())).collect();
+        let old_out: HashMap<String, Vec<(NodeId, String)>> =
+            self.n(id).outputs.iter().map(|p| (p.name.clone(), p.targets.clone())).collect();
+        let new_in: Vec<InPort> = inputs
+            .into_iter()
+            .map(|(name, datatype)| InPort {
+                ty: self.types.resolve(&datatype),
+                source: old_in.get(&name).cloned().flatten(),
+                name,
+                datatype,
+            })
+            .collect();
+        let new_out: Vec<OutPort> = outputs
+            .into_iter()
+            .map(|(name, datatype)| OutPort {
+                ty: self.types.resolve(&datatype),
+                targets: old_out.get(&name).cloned().unwrap_or_default(),
+                name,
+                datatype,
+            })
+            .collect();
+        let node = self.n_mut(id);
+        node.inputs = new_in;
+        node.outputs = new_out;
+        Ok(())
+    }
+
+    /// Replace a node's parameters: `(name, role, value)` (a host whose
+    /// controls come and go, and whose widgets hold the values).
+    pub fn set_params(&mut self, id: NodeId, params: Vec<(String, Role, Value)>) -> Result<(), EngineError> {
+        let node = self.node_mut(id)?;
+        node.params = params
+            .into_iter()
+            .map(|(name, role, value)| (name, Param { role, default: value.clone(), value, persist: false }))
+            .collect();
+        Ok(())
+    }
+
     /// A job over inputs the host gathered itself -- a canvas that still
     /// reads its widgets and pulls its upstream on the GUI thread. Nothing
     /// is pulled or passed through; the node's kernel runs on `inputs` as
@@ -946,7 +1102,7 @@ impl Engine {
         }
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
-        let gathered = self.gather_inputs(id, visited, site);
+        let gathered = self.gather_inputs(id, visited, site, None);
         let owner = self.owner_label(id);
         let mut job = Job {
             node: id,
@@ -1046,13 +1202,17 @@ impl Engine {
         id: NodeId,
         mut visited: Option<&mut HashSet<NodeId>>,
         site: &str,
+        overrides: Option<&ValueMap>,
     ) -> Result<ValueMap, KernelError> {
         let ports: Vec<(String, TypeId, Option<Wire>)> =
             self.n(id).inputs.iter().map(|p| (p.name.clone(), p.ty, p.source.clone())).collect();
         let mut gathered = ValueMap::new();
         for (name, ty, source) in ports {
             let mut value = Value::None;
-            if let Some((src, out)) = source {
+            if let Some(v) = overrides.and_then(|o| o.get(&name)) {
+                // The host pulled this one itself (a source it evaluates).
+                value = v.clone();
+            } else if let Some((src, out)) = source {
                 if self.contains(src) {
                     let pulled = match visited.as_deref_mut() {
                         Some(v) => self.request_in(src, &out, v, site),

@@ -328,14 +328,27 @@ class DataFlowCore:
         _eval_succeeded = False
 
         try:
-            # --- 3. GATHER INPUTS ---
-            input_params = self._gather_inputs(visited)
-
-            # --- 4. EXECUTE BASED ON STATE ---
-            if self._state == NodeState.PASSTHROUGH:
-                results = self._apply_passthrough(input_params)
+            link = self._engine_link
+            if link is not None and link.gathers:
+                # --- 3+4. GATHER AND EXECUTE AS AN ENGINE JOB (R5c-2) ---
+                # The engine gathers by the same rules as _gather_inputs
+                # (wires with casts, widget values backing unconnected
+                # inputs, INTERNAL controls); the canvas still pulls its
+                # upstream first.
+                with link.begin_gathered(self, visited, "evaluate") as job:
+                    if self._state == NodeState.PASSTHROUGH:
+                        results = self._apply_passthrough(job.inputs())
+                    else:
+                        results = job.run()
             else:
-                results = self._run_compute(input_params)
+                # --- 3. GATHER INPUTS ---
+                input_params = self._gather_inputs(visited)
+
+                # --- 4. EXECUTE BASED ON STATE ---
+                if self._state == NodeState.PASSTHROUGH:
+                    results = self._apply_passthrough(input_params)
+                else:
+                    results = self._run_compute(input_params)
 
             # --- 5. NORMALIZE RESULTS ---
             results = self._normalize_results(results)
@@ -502,7 +515,12 @@ class DataFlowCore:
                 except Exception:
                     input_params[port_name] = getattr(binding, 'default', None)
 
+        self._after_gather(input_params)
         return input_params
+
+    def _after_gather(self, gathered: Dict[str, Any]) -> None:
+        """Hook: the inputs one evaluation gathered, wherever they were
+        gathered (here, or by the engine). Default: nothing."""
 
     def _normalize_results(self, results: Any) -> Dict[str, Any]:
         """Convert compute() return value to standard dict format."""

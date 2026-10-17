@@ -226,10 +226,9 @@ class _SpecHostMixin:
             self._structure.gathered.pop(port.name, None)
             self._reshape()
 
-    def _gather_inputs(self, visited: Optional[Set[int]] = None) -> Dict[str, Any]:
-        gathered = super()._gather_inputs(visited)
+    def _after_gather(self, gathered: Dict[str, Any]) -> None:
+        super()._after_gather(gathered)
         self._structure.record_gather(gathered)
-        return gathered
 
     def on_evaluate_finished(self) -> None:
         super().on_evaluate_finished()  # MUST be first (§11)

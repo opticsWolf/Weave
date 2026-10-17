@@ -34,7 +34,8 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Canvas undo state machine (`UndoManager` timers) | six `QTimer.singleShot` callbacks + a merge timer | `weave_rs.History` over the Python commands; one timer | **R5a (done)** |
 | Undo waiting on unrelated computes (global fence) | one counter for the whole scene | waits scoped to the edit's cascade (`fence_scope`, `Engine::fence_count_for`) | **R5b (done)** |
 | Canvas evaluation results and computes (`node/base.py`, `threaded.py`) | Python caches, Qt workers with hand-taken fence holds | engine cache, `prepare_with` / `Job::run` / `abandon`, job tokens | **R5c-1 (done)** |
-| Canvas inputs, dirty marking, scheduling | Python gather, recursive `set_dirty`, scheduler | engine params and gather, `Event::Dirty` | R5c-2, R5c-3 |
+| Canvas input gathering (`_gather_inputs`) | Python reads wires and widgets, casts in Python | engine ports, wires and params; `prepare_host` gathers with the registry's casts | **R5c-2 (done)** |
+| Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
@@ -194,13 +195,45 @@ Behind `WEAVE_RUST_CANVAS=1` each canvas gets a `weave_rs.Engine` (`weave/canvas
 
 **Results.** The full suite gives the same result with `WEAVE_RUST_CANVAS=1` as without it (see the commit for counts). `tests/test_rust_canvas.py` (15) covers what is linked, results in the engine, sync and threaded jobs and their tokens, failure and recovery, cancellation and re-run, state transitions on the engine cache, unlink/relink, removal, mixed graphs, a dropped hold, the leak audit, and scoped undo waits on engine jobs. Rust adds three engine tests.
 
-### R5c-2 to R5e (next)
+### R5c-2 (done): the engine gathers a linked node's inputs
 
-1. **R5c-2: inputs in the engine.** Widget values become engine params through `RustBindings` (R4): `INPUT`/`BIDIRECTIONAL` back unconnected inputs, and `INTERNAL` controls feed `compute`. The engine mirrors wires and dynamic ports. `prepare` then gathers in Rust with the registry's casts, and the Python gather goes.
-2. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags; the canvas schedules from `Event::Dirty` and repaints from `Evaluated`/`Failed`/`Display`. Restore guards become an engine-side "hold events" scope.
-3. **R5c-4: multiprocess as jobs.** The job runs its compute in the process pool. Once no anonymous canvas tokens remain, `_audit_fence_holders` goes.
-4. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
-5. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+`EngineLink.begin_gathered` replaces `_gather_inputs` for linked nodes whose class does not gather by itself:
+
+1. **Pull.** Each connected input's source is asked for its value (`request_data`), as before, so a dirty source still evaluates first. Pulling moves in R5c-3.
+2. **Mirror.**
+   - Ports, including dynamic ones, are set only when they change: `Engine::set_ports` keeps the wires of names that remain and cuts both ends of the others.
+   - Wires to other linked, non-disabled nodes become engine wires.
+   - Widget values (`INPUT`, `BIDIRECTIONAL`, `INTERNAL` bindings) become engine parameters (`Engine::set_params`).
+   - Port types and casts from the port registry are synced first, and ports re-resolve when new types appear.
+3. **Gather.** `Engine::prepare_host` gathers by the engine's rules, which were already rule-for-rule `_gather_inputs`:
+   - wires, with the registry's casts and the GUI-thread/subprocess refusals through the cast hook;
+   - parameters backing unconnected or `None` inputs;
+   - `INTERNAL` parameters under their names.
+
+   The engine is **host-driven** (`set_host_driven`): a pull serves the cache and never evaluates.
+4. **Overrides.** A source the engine does not hold (an unlinked node, a disabled one) is handed in as an override, already converted. `DisabledMarker` becomes `None`, as before.
+5. **Errors.** A failed gather is a failed job (`Job.error()`). The canvas raises exactly what the Python gather would have: the converter's `PortCastError`, kept by the cast hook.
+6. **`_after_gather(gathered)`** is a new `DataFlowCore` hook, called by both gathers. The declarative host records its structure keys there instead of overriding `_gather_inputs`.
+
+**Ownership.** The canvas owns its `CanvasEngine`. Everything that outlives a call holds the canvas engine weakly: the engine's cast hook, the signal slots, and `EvaluationContext.attach_engine`'s node lookup. Python's collector cannot see inside the Rust engine, so a strong reference stored there could never be collected. A test checks that a canvas with an engine is collected.
+
+**A Weave bug found on the way.** `_PoolManager.shutdown` iterated its `WeakSet` of live workers as if it held weak references and called each one. Any multiprocessing worker still alive at shutdown therefore made a clean release report failure. It showed up when the flag changed the garbage collector's timing in the full suite. The same order of two tests fails without the flag too. Fixed, with a regression test in `tests/test_shutdown_owners.py`.
+
+**Tests.** `tests/test_rust_canvas.py` (21, six of them new):
+- the engine's wire, the int → float cast, the widget fallback and the `INTERNAL` control on a real `PythonArithmeticNode`;
+- a registry cast and a failed one, giving the same result and the same `PortCastError` with the flag off and on;
+- a disabled linked source handed in by the canvas with its port default;
+- a dynamic port added to a wired node;
+- a canvas with an engine is garbage-collected.
+
+In the gather, cast and declarative-node suites, linked nodes took the engine gather 43 times and the Python one never. Rust adds four engine tests (host-driven gather, a `None` override falling back to its parameter, ports changing under their wires, a failed host gather).
+
+### R5c-3 to R5e (next)
+
+1. **R5c-3: dirty and scheduling from engine events.** The engine propagates dirty flags (no longer host-driven), so the canvas's pre-pull goes away. The canvas schedules from `Event::Dirty` and repaints from `Evaluated`/`Failed`/`Display`. Restore guards become an engine-side "hold events" scope. Widget values written through `RustBindings` (R4) instead of being read at gather time.
+2. **R5c-4: multiprocess as jobs.** The job runs its compute in the process pool. Once no anonymous canvas tokens remain, `_audit_fence_holders` goes.
+3. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
+4. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
 - the existing canvas and undo tests pass with the flag on (R5a, R5b: met);

@@ -229,9 +229,9 @@ class _PoolManager:
         clean = True
 
         try:
-            # Cancel any running workers first (cooperative)
-            for worker_ref in list(cls._active_workers):
-                worker = worker_ref()
+            # Cancel any running workers first (cooperative). A WeakSet
+            # yields the workers themselves, not references to them.
+            for worker in list(cls._active_workers):
                 if worker is not None and hasattr(worker, '_token'):
                     try:
                         worker._token.cancel()

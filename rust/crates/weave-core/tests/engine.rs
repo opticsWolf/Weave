@@ -487,3 +487,92 @@ fn the_host_can_store_the_cache_itself() {
     assert!(eng.remove_cache_entry(s, "extra").unwrap().is_some());
     assert_eq!(eng.cache_entries(s).unwrap().len(), 1);
 }
+
+#[test]
+fn a_host_driven_engine_gathers_by_its_rules_but_evaluates_nothing() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    let (r1, r2) = (counter(), counter());
+    let s = source(&mut eng, 3.0, r1.clone());
+    let m = scale(&mut eng, 2.0, r2.clone());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    // s is dirty and never ran: a host-driven pull serves its (empty) cache.
+    let mut job = eng.prepare_host(m, ValueMap::new(), "main", Some("evaluate")).unwrap().unwrap();
+    assert_eq!(r1.load(Ordering::SeqCst), 0);
+    assert_eq!(job.inputs()["in"], Value::None);
+    assert_eq!(job.inputs()["k"], Value::Float(2.0), "INTERNAL parameter");
+    job.run();
+    eng.abandon(job);
+    // The host evaluated s and stored its cache: now the wire carries it.
+    use weave_core::engine::CacheEntry;
+    eng.replace_cache(s, vec![("out".into(), CacheEntry { value: Value::Float(5.0), valid: true })]).unwrap();
+    let job = eng.prepare_host(m, ValueMap::new(), "main", None).unwrap().unwrap();
+    assert_eq!(job.inputs()["in"], Value::Float(5.0));
+    eng.abandon(job);
+    // An override replaces what the wire would bring.
+    let ov = ValueMap::from([("in".to_string(), Value::Float(9.0))]);
+    let job = eng.prepare_host(m, ov, "main", None).unwrap().unwrap();
+    assert_eq!(job.inputs()["in"], Value::Float(9.0));
+    eng.abandon(job);
+}
+
+#[test]
+fn an_unconnected_or_none_input_falls_back_to_its_parameter_in_a_host_gather() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    let m = scale(&mut eng, 2.0, counter());
+    eng.set_params(
+        m,
+        vec![("in".into(), Role::Input, Value::Float(4.0)), ("k".into(), Role::Internal, Value::Float(3.0))],
+    )
+    .unwrap();
+    let ov = ValueMap::from([("in".to_string(), Value::None)]);
+    let job = eng.prepare_host(m, ov, "main", None).unwrap().unwrap();
+    assert_eq!(job.inputs()["in"], Value::Float(4.0), "None from the host still falls back");
+    assert_eq!(job.inputs()["k"], Value::Float(3.0));
+    eng.abandon(job);
+}
+
+#[test]
+fn ports_can_change_and_keep_their_wires() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 3.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    // m grows a port and keeps "in"'s wire.
+    eng.set_ports(
+        m,
+        vec![("in".into(), "float".into()), ("extra".into(), "any".into())],
+        vec![("out".into(), "float".into())],
+    )
+    .unwrap();
+    assert_eq!(eng.source_of(m, "in"), Some((s, "out".to_string())));
+    assert_eq!(eng.inputs(m).unwrap().len(), 2);
+    // s loses "out": m.in loses its source.
+    eng.set_ports(s, vec![], vec![("other".into(), "float".into())]).unwrap();
+    assert_eq!(eng.source_of(m, "in"), None);
+    // m loses "in": nothing dangles at the source.
+    eng.connect(s, "other", m, "extra", false).unwrap();
+    eng.set_ports(m, vec![], vec![("out".into(), "float".into())]).unwrap();
+    assert!(eng.connections().is_empty());
+}
+
+#[test]
+fn a_failed_host_gather_is_a_failed_job() {
+    use weave_core::engine::CacheEntry;
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    eng.types.register(900, "Strict", -1);
+    eng.types.register(901, "Other", -1);
+    eng.types.set_cast(900, 901, weave_core::types::Cast::Host);
+    let spec_a = NodeSpec::new("A").output("out", "Strict");
+    let a = eng.add_node(&spec_a, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1.0))));
+    let spec_b = NodeSpec::new("B").input("in", "Other").output("out", "any");
+    let b = eng.add_node(&spec_b, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1.0))));
+    eng.connect(a, "out", b, "in", false).unwrap();
+    eng.replace_cache(a, vec![("out".into(), CacheEntry { value: Value::Float(1.0), valid: true })]).unwrap();
+    let job = eng.prepare_host(b, ValueMap::new(), "thread", None).unwrap().unwrap();
+    assert!(job.error().is_some(), "no host to cast: the gather failed");
+    eng.abandon(job);
+    assert!(eng.prepare_host(b, ValueMap::new(), "thread", None).unwrap().is_some(), "not stuck computing");
+}

@@ -20,10 +20,20 @@ A node whose evaluations run as ``weave_core`` jobs (R5c, Qt-free).
   node's own ``compute`` on whatever thread runs the job, and the job is
   handed back.
 
-What stays in Python for now: *inputs* (the canvas still pulls upstream and
-reads its widgets on the GUI thread; the job runs on exactly those inputs),
-dirty marking and scheduling. ``docs/RUST_UNTANGLE_PLAN.md`` (R5c) lists
-what moves next.
+* **the gather is the engine's** (R5c-2, when :attr:`EngineLink.gathers`)
+  -- :meth:`EngineLink.begin_gathered` mirrors the node's ports, its wires
+  to other linked nodes and its widget values (as parameters) into the
+  engine, and the engine gathers by the rules of
+  ``DataFlowCore._gather_inputs``: wires with the registry's casts,
+  parameters backing unconnected (or ``None``) inputs, ``INTERNAL``
+  parameters added under their names. A source the engine does not hold
+  (an unlinked node, a disabled one) is pulled by the host and handed in
+  as an override.
+
+What stays in Python for now: *pulling* (the canvas still asks each
+upstream for its value first, which evaluates it if needed), dirty
+marking and scheduling. ``docs/RUST_UNTANGLE_PLAN.md`` (R5c) lists what
+moves next.
 """
 from __future__ import annotations
 
@@ -91,6 +101,14 @@ class JobHold:
     @property
     def held(self) -> bool:
         return self._job is not None
+
+    def inputs(self) -> Dict[str, Any]:
+        """What the job will compute on (the engine's gather, or the host's)."""
+        job = self._job
+        if job is None:
+            raise RuntimeError("the job was released")
+        pending = self._link.kernel.pending
+        return dict(pending) if pending is not None else job.inputs()
 
     def run(self, _inputs: Any = None) -> Any:
         """Run ``compute`` and return its result, or raise its exception."""
@@ -207,6 +225,12 @@ class EngineCache(MutableMapping):
         return f"EngineCache({dict(self.items())!r})"
 
 
+def _datatype(port: Any) -> str:
+    port_type = getattr(port, "port_type", None)
+    name = getattr(port_type, "name", None)
+    return name if isinstance(name, str) else str(getattr(port, "datatype", "any") or "any")
+
+
 def _unpack(entry: Any) -> Tuple[Any, bool, Tuple[float, Any]]:
     if isinstance(entry, CacheEntry):
         return entry.value, bool(entry.is_valid), (entry.timestamp, entry.source_state)
@@ -216,17 +240,24 @@ def _unpack(entry: Any) -> Tuple[Any, bool, Tuple[float, Any]]:
 class EngineLink:
     """A canvas node's place in an engine: its id, kernel and cache view."""
 
-    __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "_on_release", "__weakref__")
+    __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "gathers", "host",
+                 "_on_release", "_ports", "__weakref__")
 
     def __init__(self, engine: Any, node_id: int, uid: str, kernel: CanvasKernel,
-                 on_release: Optional[Callable[[], None]] = None) -> None:
+                 on_release: Optional[Callable[[], None]] = None,
+                 gathers: bool = False, host: Any = None) -> None:
         self.engine = engine
         self.id = node_id
         self.uid = uid
         self.kernel = kernel
         self.meta: Dict[str, Tuple[float, Any]] = {}
         self.cache = EngineCache(self)
+        #: The engine gathers this node's inputs (R5c-2).
+        self.gathers = gathers
+        #: The owner of the engine (types, casts, cast errors): a CanvasEngine.
+        self.host = host
         self._on_release = on_release
+        self._ports: Any = None
 
     def on_release(self) -> None:
         if self._on_release is not None:
@@ -253,6 +284,131 @@ class EngineLink:
             return hold.run()
         finally:
             hold.release()
+
+    # -- the engine's gather (R5c-2) -------------------------------------
+
+    def begin_gathered(self, node: Any, visited: Optional[set], label: str) -> JobHold:
+        """A job whose inputs the engine gathers.
+
+        Each connected input's source is pulled first (``request_data``, as
+        ``_gather_inputs`` does -- it evaluates a dirty source). A source
+        the engine holds -- linked here and not disabled -- is then read by
+        the engine across its wire, with the registry's casts; any other
+        source's value is handed in as an override, converted here.
+        Widget values become the engine's parameters. A gather the engine
+        cannot complete raises what the Python gather would have raised.
+        """
+        from weave.contracts import EvaluatableNode
+        from weave.engine.dataflow import DisabledMarker
+        from weave.engine.enums import NodeState
+        from weave.node.port_registry import convert_for_port
+
+        context = getattr(node, "_compute_context", "main")
+        overrides: Dict[str, Any] = {}
+        wires: Dict[str, Tuple["EngineLink", Any, str]] = {}
+        for port in node.inputs:
+            traces = port.connected_traces
+            if not traces:
+                continue
+            src_port = traces[0].source
+            if src_port is None or not isinstance(src_port.node, EvaluatableNode):
+                continue
+            src = src_port.node
+            value = src.request_data(src_port.name, visited)
+            src_link = getattr(src, "_engine_link", None)
+            if (src_link is not None and src_link.engine is self.engine
+                    and getattr(src, "_state", None) != NodeState.DISABLED):
+                wires[port.name] = (src_link, src, src_port.name)
+                continue
+            if isinstance(value, DisabledMarker):
+                value = None
+            else:
+                value = convert_for_port(value, getattr(src_port, "port_type", None),
+                                         getattr(port, "port_type", None), context=context)
+            overrides[port.name] = value
+        if self.host is not None:
+            # Types first: ports resolve their datatype when they are set.
+            self.host.before_gather()
+        self.sync(node, wires)
+        kernel = self.kernel
+        kernel.pending, kernel.result, kernel.error = None, None, None
+        job = self.engine.prepare_host(self.id, overrides, context, label)
+        if job is None:
+            raise RuntimeError("engine: the node is already computing")
+        hold = JobHold(self, job)
+        failure = job.error()
+        if failure is not None:
+            hold.release()
+            raise self._gather_error(failure)
+        node._after_gather(hold.inputs())
+        return hold
+
+    def _gather_error(self, failure: Tuple[str, Optional[str], Any]) -> BaseException:
+        """What the Python gather would have raised for *failure*."""
+        exc = self.host.take_cast_error() if self.host is not None else None
+        if exc is not None:
+            return exc
+        payload = failure[2]
+        if isinstance(payload, BaseException):
+            return payload
+        from weave.node.port_registry import PortCastError
+        return PortCastError(failure[0])
+
+    def sync(self, node: Any, wires: Dict[str, Tuple["EngineLink", Any, str]]) -> None:
+        """Ports, widget values and wires of *node* into the engine."""
+        self.sync_ports(node)
+        self._sync_params(node)
+        engine = self.engine
+        for port in node.inputs:
+            want = wires.get(port.name)
+            have = engine.source_of(self.id, port.name)
+            if want is None:
+                if have is not None:
+                    engine.disconnect(self.id, port.name)
+                continue
+            src_link, src, out = want
+            src_link.sync_ports(src)
+            if have != (src_link.id, out):
+                engine.connect(src_link.id, out, self.id, port.name, False)
+
+    def forget_ports(self) -> None:
+        """Set the ports again on the next gather (new port types)."""
+        self._ports = None
+
+    def sync_ports(self, node: Any) -> None:
+        ports = (tuple((p.name, _datatype(p)) for p in node.inputs),
+                 tuple((p.name, _datatype(p)) for p in node.outputs))
+        if ports != self._ports:
+            self.engine.set_ports(self.id, list(ports[0]), list(ports[1]))
+            self._ports = ports
+
+    def _sync_params(self, node: Any) -> None:
+        """The widget values the gather may read, as engine parameters."""
+        wc = getattr(node, "_widget_core", None)
+        if wc is None:
+            self.engine.set_params(self.id, [])
+            return
+        try:
+            bindings = wc.bindings()
+        except Exception:  # noqa: BLE001
+            bindings = {}
+        params = []
+        for name, binding in bindings.items():
+            role = getattr(getattr(binding, "role", None), "name", "")
+            if role in ("INPUT", "BIDIRECTIONAL"):
+                try:
+                    value = wc.get_port_value(name)
+                except Exception:  # noqa: BLE001 - as _gather_inputs: no value
+                    value = None
+            elif role == "INTERNAL":
+                try:
+                    value = wc.get_port_value(name)
+                except Exception:  # noqa: BLE001
+                    value = getattr(binding, "default", None)
+            else:
+                continue
+            params.append((name, role, value))
+        self.engine.set_params(self.id, params)
 
     # ── cache ───────────────────────────────────────────────────────
 

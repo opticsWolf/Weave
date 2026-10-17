@@ -289,8 +289,16 @@ class ThreadedNode(BaseControlNode):
             self._worker_fence_token = self._hold_eval_fence("worker")
 
         self._is_computing = True
+        link = self._engine_link
+        job = None
         try:
-            input_params = self._gather_inputs()
+            if link is not None and link.gathers:
+                # The engine gathers (R5c-2) and the job holds the fence.
+                job = link.begin_gathered(self, None, "worker")
+                self._worker_fence_token = job
+                input_params = job.inputs()
+            else:
+                input_params = self._gather_inputs()
         except Exception as exc:
             # Gathering can raise for reasons that have nothing to do
             # with this node's compute(): an upstream request_data()
@@ -329,13 +337,14 @@ class ThreadedNode(BaseControlNode):
         if linked:
             # The compute runs as an engine job on the worker; the job's
             # token is this worker's fence hold (released by any callback).
-            try:
-                job = self._engine_link.begin(input_params, "worker")
-            except Exception as exc:
-                log.error("engine job could not start on %s: %s", type(self).__name__, exc)
-                self._on_worker_error((exc, traceback.format_exc()))
-                return
-            self._worker_fence_token = job
+            if job is None:
+                try:
+                    job = link.begin(input_params, "worker")
+                except Exception as exc:
+                    log.error("engine job could not start on %s: %s", type(self).__name__, exc)
+                    self._on_worker_error((exc, traceback.format_exc()))
+                    return
+                self._worker_fence_token = job
             compute_fn = job.run
         worker = ComputeWorker(
             compute_fn=compute_fn,

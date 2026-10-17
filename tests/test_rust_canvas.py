@@ -344,3 +344,136 @@ def test_scoped_undo_waits_see_engine_jobs(canvas):
     assert um.in_macro, "the job downstream of the edit does"
     gate.set()
     assert _until(lambda: not um.in_macro)
+
+
+# ── R5c-2: the engine gathers ────────────────────────────────────────
+
+def _typed_source(datatype, value):
+    from weave.node.base import BaseControlNode
+
+    class Typed(BaseControlNode):
+        def __init__(self):
+            super().__init__("Typed")
+            self.add_output("out", datatype=datatype)
+            self.value = value
+
+        def compute(self, inputs):
+            return {"out": self.value}
+
+    return Typed()
+
+
+def test_the_engine_gathers_wires_casts_widget_values_and_internal_controls(canvas):
+    from weave.library.python_math import PythonArithmeticNode
+    from weave.spec.registration import canvas_class
+    src = _typed_source("int", 21)
+    arith = canvas_class(PythonArithmeticNode)()
+    _add(canvas, src, arith)
+    gathered = []
+    arith._after_gather = lambda g: gathered.append(dict(g))  # noqa: E731 - capture only
+    wc = arith._widget_core
+    wc.apply_port_value("op", "Multiply (A * B)")
+    wc.apply_port_value("B", 2.0)
+    _wire(canvas, (src, arith))
+    assert _until(lambda: arith.request_data("result") == 42.0 and canvas.eval_context.is_idle, 5.0)
+    eng, link = canvas.canvas_engine.engine, arith._engine_link
+    assert link.gathers
+    assert eng.source_of(link.id, "A") == (src._engine_link.id, "out"), "the wire is the engine's"
+    last = gathered[-1]
+    assert last["A"] == 21.0 and isinstance(last["A"], float), "int -> float, cast by the engine"
+    assert last["B"] == 2.0, "an unconnected input falls back to its widget"
+    assert last["op"] == "Multiply (A * B)", "an INTERNAL control is gathered under its name"
+
+
+def _strict_type():
+    from weave.node.port_registry import PortRegistry
+
+    def to_float(value):
+        if value == "x":
+            raise ValueError("not a number")
+        return float(value)
+
+    name = "R5cStrict"
+    if PortRegistry.get(name).name != name:
+        from weave.node.base import BaseControlNode
+        BaseControlNode.register_port_type(name, casts_to={"float": to_float})
+    return name
+
+
+@pytest.mark.parametrize("value", ["2.5", "x"])
+def test_a_cast_and_a_failed_cast_match_the_python_gather(qapp, monkeypatch, value):
+    from weave.canvas.core import Canvas
+    from weave.library.python_math import PythonArithmeticNode
+    from weave.spec.registration import canvas_class
+    strict = _strict_type()
+    outcomes = {}
+    for flag in ("0", "1"):
+        monkeypatch.setenv("WEAVE_RUST_CANVAS", flag)
+        c = Canvas()
+        src, arith = _typed_source(strict, value), canvas_class(PythonArithmeticNode)()
+        _add(c, src, arith)
+        arith._widget_core.apply_port_value("op", "Add (A + B)")
+        _wire(c, (src, arith))
+        _until(lambda: (arith.last_error is not None or arith.request_data("result") is not None)
+               and c.eval_context.is_idle and not arith._is_computing, 5.0)
+        err = arith.last_error
+        outcomes[flag] = (arith.request_data("result"),
+                          None if err is None else (type(err[0]).__name__, str(err[0])))
+    assert outcomes["0"] == outcomes["1"], outcomes
+    if value == "x":
+        assert outcomes["1"][1][0] == "PortCastError"
+
+
+def test_a_disabled_linked_source_is_handed_in_by_the_canvas(canvas):
+    from weave.engine.enums import DisabledBehavior, NodeState
+    Src, _D, Custom = _classes()
+    s, c = Src(), Custom()
+    _add(canvas, s, c)
+    _wire(canvas, (s, c))
+    assert _until(lambda: c.request_data("out") == 22)
+    Src2, Double, _C2 = _classes()
+    d = Double()
+    canvas.add_node(d, (400, 0))
+    _wire(canvas, (s, d))
+    assert _until(lambda: d.request_data("out") == 42 and canvas.eval_context.is_idle)
+    s.set_disabled_behavior(DisabledBehavior.USE_DEFAULT)
+    s.set_port_default("out", 7)
+    s.set_state(NodeState.DISABLED)
+    assert _until(lambda: d.request_data("out") == 14 and canvas.eval_context.is_idle)
+    assert canvas.canvas_engine.engine.source_of(d._engine_link.id, "in") is None, \
+        "a disabled source is pulled by the canvas, not wired"
+
+
+def test_dynamic_ports_reach_the_engine(canvas):
+    Src, Double, _C = _classes()
+    s, d = Src(), Double()
+    _add(canvas, s, d)
+    _wire(canvas, (s, d))
+    assert _until(lambda: d.request_data("out") == 42 and canvas.eval_context.is_idle)
+    eng, link = canvas.canvas_engine.engine, d._engine_link
+    d.add_input("extra", datatype="any")
+    d.set_dirty("port added")
+    assert _until(lambda: not d._is_dirty and canvas.eval_context.is_idle)
+    assert [name for name, _t in eng.inputs(link.id)] == ["in", "extra"]
+    assert eng.source_of(link.id, "in") == (s._engine_link.id, "out"), "the old wire survived"
+
+
+def test_a_canvas_with_an_engine_is_collected(qapp, monkeypatch):
+    """The engine keeps its cast hook and kernels, and the collector cannot
+    see inside it: nothing there may lead back to the canvas or its nodes."""
+    import weakref as _weakref
+    monkeypatch.setenv("WEAVE_RUST_CANVAS", "1")
+    from weave.canvas.core import Canvas
+    Src, Double, _C = _classes()
+    c = Canvas()
+    s, d = Src(), Double()
+    _add(c, s, d)
+    _wire(c, (s, d))
+    assert _until(lambda: d.request_data("out") == 42 and c.eval_context.is_idle)
+    refs = [_weakref.ref(x) for x in (c, c.canvas_engine, s, d)]
+    c.clear()
+    del c, s, d
+    for _ in range(3):
+        _events(20)
+        gc.collect()
+    assert [r() is None for r in refs] == [True] * 4
