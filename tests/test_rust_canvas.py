@@ -187,10 +187,10 @@ def test_a_multiprocess_node_dispatches_under_an_engine_job(canvas, monkeypatch)
     its job's token is the fence hold while the worker is out, and the
     result lands in the engine.
 
-    The subprocess is replaced by an in-process stand-in: this repository's
-    process bridge cannot dispatch at all (it hands an ``mp.Event`` and an
-    ``mp.Queue`` to ``Pool.apply_async``, which refuses them), with or
-    without the engine.
+    The subprocess is replaced by an in-process stand-in, so the job's
+    lifetime can be held open and inspected deterministically; real
+    subprocess runs, with and without the engine, are in
+    ``tests/test_multiprocess_dispatch.py``.
     """
     if _MPTriple is None:
         pytest.skip("multiprocessing nodes unavailable")

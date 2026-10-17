@@ -79,6 +79,14 @@ class _PoolManager:
     _participant = None  # ShutdownRegistry handle, set on first use
     _dying: Optional[mp.Pool] = None  # released uncleanly, awaiting force
     _active_workers: weakref.WeakSet = weakref.WeakSet()  # Track live workers
+    # The per-task IPC objects (cancel event, intermediate queue) come from
+    # a Manager: its proxies pickle into a pool worker for any task. Plain
+    # ``ctx.Event()`` / ``ctx.Queue()`` cross into a process only by
+    # inheritance -- ``Pool.apply_async`` refuses them ("Condition objects
+    # should only be shared between processes through inheritance"), so no
+    # task could ever be dispatched.
+    _manager = None
+    _manager_participant = None
 
     @classmethod
     def get_context(cls):
@@ -94,6 +102,61 @@ class _PoolManager:
         if cls._context is None:
             cls._context = mp.get_context('spawn')
         return cls._context
+
+    @classmethod
+    def get_manager(cls):
+        """The shared Manager whose proxies carry per-task IPC objects.
+
+        Started on first use and registered with the shutdown registry
+        *before* the pool is (a pool is only built when a worker runs, and
+        the worker's IPC objects are made first), so the registry, which
+        releases in reverse order, shuts the pool down first and the
+        manager after it -- no worker is left holding a dead proxy.
+        """
+        if cls._manager is None:
+            cls._manager = cls.get_context().Manager()
+            log.info("Started the multiprocessing IPC manager")
+            cls._register_manager()
+        return cls._manager
+
+    @classmethod
+    def _register_manager(cls):
+        if cls._manager_participant is not None:
+            return
+        from weave.engine.shutdown import (
+            get_shutdown_registry, install_shutdown_handlers,
+        )
+        install_shutdown_handlers()
+        cls._manager_participant = get_shutdown_registry().register(
+            "process IPC manager", cls.release_manager, force=cls.force_manager,
+            timeout_s=POOL_SHUTDOWN_TIMEOUT,
+        )
+
+    @classmethod
+    def release_manager(cls, timeout: float = POOL_SHUTDOWN_TIMEOUT) -> bool:
+        """Stop the manager's server process. True when it exited cleanly."""
+        cls._manager_participant = None
+        manager, cls._manager = cls._manager, None
+        if manager is None:
+            return True
+        try:
+            manager.shutdown()
+        except Exception as e:  # noqa: BLE001 - shutdown must not raise
+            log.error(f"Error stopping the IPC manager: {e}")
+            cls._manager = manager      # keep it reachable for force_manager
+            return False
+        return True
+
+    @classmethod
+    def force_manager(cls) -> None:
+        manager, cls._manager = cls._manager, None
+        process = getattr(manager, "_process", None)
+        if process is not None and process.is_alive():
+            try:
+                process.terminate()
+                process.join(1.0)
+            except Exception:  # noqa: BLE001
+                pass
 
     @classmethod
     def get_pool(cls, processes: Optional[int] = None) -> mp.Pool:
@@ -339,18 +402,24 @@ def setup_multiprocessing_cleanup(app: QCoreApplication):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class MultiprocessingCancellationToken:
-    """Process-safe cancellation token using mp.Event."""
+    """Process-safe cancellation token: a Manager ``Event`` proxy, which
+    pickles into a pool worker with the task (see ``_PoolManager``)."""
     __slots__ = ("_event",)
 
     def __init__(self):
-        ctx = _PoolManager.get_context()
-        self._event = ctx.Event()
+        self._event = _PoolManager.get_manager().Event()
 
     def cancel(self) -> None:
-        self._event.set()
+        try:
+            self._event.set()
+        except (OSError, EOFError, BrokenPipeError):
+            pass    # the manager is gone (shutdown): nothing left to cancel
 
     def is_cancelled(self) -> bool:
-        return self._event.is_set()
+        try:
+            return self._event.is_set()
+        except (OSError, EOFError, BrokenPipeError):
+            return True     # the manager is gone: treat the task as cancelled
 
 def is_cancelled_from_inputs(inputs: Dict[str, Any]) -> bool:
     """Check cancellation from subprocess."""
@@ -388,9 +457,9 @@ def _run_pickled(
     :meth:`MultiprocessingWorker.__init__`) and shipped here as ``bytes`` —
     so ``pool.apply_async`` copies a buffer instead of running a second
     structured pickle over large ndarray inputs.  The framework IPC objects
-    (cancel event + intermediate queue) are passed separately because they
-    rely on the spawn context's own object reduction and cannot be embedded
-    in the pre-pickled blob.
+    (cancel event + intermediate queue) are Manager proxies, passed
+    separately: a proxy reconnects to the manager when it is unpickled
+    here, which the pre-pickled blob would not do for it.
     """
     inputs = pickle.loads(inputs_payload)
     inputs['_cancel_event'] = cancel_event
@@ -428,9 +497,9 @@ class MultiprocessingWorker(QRunnable):
         # Register with manager for emergency cleanup
         _PoolManager._active_workers.add(self)
 
-        # Setup IPC
-        ctx = _PoolManager.get_context()
-        self._intermediate_queue: mp.Queue = ctx.Queue(maxsize=100)
+        # Setup IPC: a Manager queue proxy, which pickles into the pool
+        # worker with the task (a plain ctx.Queue() would be refused).
+        self._intermediate_queue = _PoolManager.get_manager().Queue(maxsize=100)
 
         # Serialize the user inputs exactly ONCE, here.  ``run()`` ships
         # these bytes verbatim through ``_run_pickled`` so ``apply_async``
@@ -532,10 +601,13 @@ class MultiprocessingWorker(QRunnable):
     def _drain_queue(self, final: bool = False):
         """Pull items from intermediate queue."""
         timeout = 0.1 if final else 0.001
+        q = self._intermediate_queue
+        if q is None:
+            return
         try:
             while True:
                 try:
-                    data = self._intermediate_queue.get(timeout=timeout if final else 0)
+                    data = q.get(timeout=timeout) if final else q.get_nowait()
                     self.signals.intermediate.emit(data)
                     if not final:
                         break
@@ -546,11 +618,9 @@ class MultiprocessingWorker(QRunnable):
 
     def _cleanup(self):
         """Cleanup resources."""
-        try:
-            self._intermediate_queue.close()
-            self._intermediate_queue.join_thread()
-        except Exception:
-            pass
+        # A Manager proxy has no feeder thread to close or join: dropping
+        # the reference releases the manager's queue.
+        self._intermediate_queue = None
         # Remove from tracking
         _PoolManager._active_workers.discard(self)
 

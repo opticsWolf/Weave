@@ -240,7 +240,12 @@ Done before R5c-3, which is the riskiest step (see below). With R5c-4, every can
   - holds of nodes no longer in the scene.
 
   It never touches a live node's hold (a long compute is not a leak) or an engine job's token. The Python manager keeps its audit, which zeroed the whole fence whenever no node in the scene counted a token.
-- **Found, not fixed: the process bridge cannot dispatch.** `MultiprocessingWorker` hands an `mp.Event` (the cancel token) and an `mp.Queue` (intermediate frames) to `Pool.apply_async`. Python refuses them ("Condition objects should only be shared between processes through inheritance"), so every real subprocess run ends in ERROR, with or without the flags. The existing tests exercise only the pickling contract and never spawn a process. The usual fix is a `Manager()`-backed event and queue, or handing them to the pool's initializer. The R5c-4 test uses an in-process stand-in for the worker.
+- **Fixed after R5c-4: the process bridge could not dispatch.** `MultiprocessingWorker` handed a plain `mp.Event` (the cancel token) and `mp.Queue` (intermediate frames) to `Pool.apply_async`. Python refuses both ("Condition objects should only be shared between processes through inheritance"), so every real subprocess run ended in ERROR, with or without the flags. The existing tests exercised only the pickling contract. Now:
+  - both objects are proxies of one shared `Manager` (`_PoolManager.get_manager`), which pickle into a pool worker with each task;
+  - a proxy whose manager is gone reads as cancelled;
+  - the manager is registered with the shutdown registry before the pool, so the registry, which releases in reverse order, stops the pool first and then the manager.
+
+  `tests/test_multiprocess_dispatch.py` (10) spawns real pool workers, with the Rust canvas off and on. It covers a result, progress and a preview frame before the result, cancellation of a running subprocess, a clean shutdown of pool and manager, and the release order. Without the fix the first test fails.
 
 **Tests.**
 - `tests/test_rust_canvas.py` (21): the multiprocess node dispatches under an engine job ("subprocess" token, the node's `_fence_token`, the result in the engine, the fence idle afterwards).
