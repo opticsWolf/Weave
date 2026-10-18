@@ -6,10 +6,17 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: LGPL-3.0-only
 
 Mixin for managing widget mirrors with flicker reduction.
+
+On a canvas on the engine (``WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1``) the
+panel's mirrors are one surface of ``weave_core::bindings`` (R5e,
+``weave.canvas.rust_bindings``): edits are admitted by the core, presses
+are forwarded through it, and what the mirrors show arrives as the core's
+events. Elsewhere the panel follows the node's ``WidgetCore`` directly.
 """
 from __future__ import annotations
 
 import logging
+import weakref
 from typing import Any, Dict, Optional, TYPE_CHECKING, Tuple
 
 from PySide6.QtCore import QObject, Qt, Slot, QTimer
@@ -61,6 +68,8 @@ class MirrorManagerMixin:
         self._mirror_extras: Dict[int, Tuple[Any, Any]] = {}
         self._mirror_dropped: Dict[int, Any] = {}
         self._reconcile_pending = False
+        # The bindings surface the mirrors render (R5e), or None.
+        self._surface: Any = None
 
     def _park_placeholder(self) -> None:
         """Take the placeholder out of the body, keeping it owned by the panel.
@@ -100,7 +109,104 @@ class MirrorManagerMixin:
         mirrors instead of rebuilding them.
         """
         self._reconcile_pending = False
+        self._open_surface()
         self._run_mirror_reconcile()
+
+    # --------------------------------------------------------------------- #
+    #  The bindings surface (R5e)
+    # --------------------------------------------------------------------- #
+    def _open_surface(self) -> None:
+        """Open the mirrors' surface on the bound node, when its canvas
+        runs on the engine. ``None`` keeps the direct path."""
+        self._close_surface()
+        node = self._node
+        if node is None or getattr(self, "_group_view", None) is not None:
+            return
+        from weave.canvas.rust_bindings import for_node
+        bindings = for_node(node)
+        if bindings is not None:
+            self._surface = bindings.open(node, self._on_surface_event)
+
+    def _close_surface(self) -> None:
+        surface, self._surface = getattr(self, "_surface", None), None
+        if surface is not None:
+            surface.close()
+
+    def _on_surface_event(self, ev: Dict[str, Any]) -> None:
+        """Render one event of the core for this panel's surface."""
+        kind = ev["type"]
+        if kind in ("value", "display"):
+            mirror = self._mirrors.get(ev["name"])
+            if mirror is not None:
+                self._set_mirror_value(mirror, ev["value"])
+        elif kind == "stream":
+            mirror = self._mirrors.get(ev["port"])
+            if mirror is not None:
+                self._set_mirror_value(mirror, ev["value"])
+        elif kind == "ui":
+            self._apply_ui(ev["name"], ev["visible"], ev["enabled"])
+        elif kind == "rebuild":
+            # Drop at once the mirrors whose control went (they must not
+            # write to it); place and order the rest in one coalesced pass.
+            wc = getattr(self._node, "_widget_core", None)
+            bound = wc.bindings() if wc is not None else {}
+            for port in [p for p in self._mirrors if p not in bound]:
+                self._drop_bound_mirror(port)
+            self._schedule_mirror_reconcile()
+        elif kind == "closed":
+            self._surface = None
+
+    def _apply_ui(self, port_name: str, visible: bool, enabled: bool) -> None:
+        """A control's flags as the core holds them, on its mirror and caption."""
+        from weave.panel.mirror_reconcile import _set_visible
+        mirror = self._mirrors.get(port_name)
+        label = self._mirror_labels.get(port_name)
+        if mirror is None and label is None:
+            return
+        self._debounce_updates()
+        for widget in (mirror, label):
+            if widget is not None:
+                _set_visible(widget, visible)
+        if mirror is not None:
+            mirror.setEnabled(enabled)
+
+    def _write_from_mirror(self, port_name: str, mirror: QWidget, value: Any) -> None:
+        """A user edit in a mirror, onto the node.
+
+        Through the surface: the core admits it (or the mirror goes back to
+        the node's value), the node's widget takes it -- recorded by the
+        undo manager as a widget edit -- and the core shows it on every
+        other surface. Without one: straight onto the node's widget.
+        """
+        wc = getattr(self._node, "_widget_core", None)
+        if wc is None:
+            return
+        surface = getattr(self, "_surface", None)
+        if surface is not None and not surface.admit(port_name):
+            try:
+                self._set_mirror_value(mirror, wc.get_port_value(port_name))
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        wc.apply_port_value(port_name, value, user_edit=True)
+        if surface is not None:
+            surface.wrote(port_name, value)
+
+    def _forward_action(self, port_name: str, source: QWidget,
+                        contract: MirrorContract, args: Tuple[Any, ...]) -> None:
+        """A press in a mirror: through the surface, or -- if it has gone
+        since the button was wired -- straight onto the node's widget."""
+        surface = getattr(self, "_surface", None)
+        if surface is not None:
+            surface.invoke(port_name, args)
+            return
+        from weave.panel.mirror_contracts import action_invoker_for
+        invoker = action_invoker_for(contract)
+        if invoker is not None:
+            try:
+                invoker(source, args)
+            except Exception as e:  # noqa: BLE001 - as wire_action_proxy
+                log.error(f"Action proxy invocation failed on source {type(source).__name__}: {e}")
 
     def _schedule_mirror_reconcile(self, *_args: Any) -> None:
         """Re-sync the mirrors with the node at the end of this event-loop turn.
@@ -204,6 +310,7 @@ class MirrorManagerMixin:
     def _tear_down_mirrors(self) -> None:
         """Remove all mirror widgets, layout, and disconnect signals safely."""
         self._debounce_updates()
+        self._close_surface()
 
         for port_name in list(self._mirror_connections):
             mirror = self._mirrors.get(port_name)
@@ -289,6 +396,9 @@ class MirrorManagerMixin:
 
         original = binding.widget
         connections = []
+        # The slots hold the panel weakly: a mirror's connections must not
+        # keep a closed panel alive.
+        panel_ref = weakref.ref(self)
 
         # 1. Value sync (Mirror -> Node)
         if contract.value_signal:
@@ -298,16 +408,25 @@ class MirrorManagerMixin:
                 if wc is not None:
                     read_fn = contract.read_value or generic_get
 
-                    def _on_mirror_edited(*_args, _pn=port_name, _m=mirror, _wc=wc, _read=read_fn):
-                        value = _read(_m)
-                        _wc.apply_port_value(_pn, value, user_edit=True)
+                    def _on_mirror_edited(*_args, _pn=port_name, _m=mirror, _read=read_fn,
+                                          _panel=panel_ref):
+                        panel = _panel()
+                        if panel is not None:
+                            panel._write_from_mirror(_pn, _m, _read(_m))
 
                     sig.connect(_on_mirror_edited)
                     connections.append((sig, _on_mirror_edited))
 
-        # 2. Action proxy (Mirror -> Node)
+        # 2. Action proxy (Mirror -> Node), through the surface when there
+        #    is one: the core refuses a disabled button and forwards the rest.
         if wire_action_proxy is not None:
-            action_pairs = wire_action_proxy(contract, original, mirror)
+            forward = None
+            if getattr(self, "_surface", None) is not None:
+                def forward(args, _pn=port_name, _src=original, _c=contract, _panel=panel_ref):
+                    panel = _panel()
+                    if panel is not None:
+                        panel._forward_action(_pn, _src, _c, args)
+            action_pairs = wire_action_proxy(contract, original, mirror, forward=forward)
             for sig, slot in action_pairs:
                 connections.append((sig, slot))
 

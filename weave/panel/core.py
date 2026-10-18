@@ -55,10 +55,32 @@ the inspector / dock panel.
 
 Sync paths
 ----------
+On a canvas on the engine (``WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1``,
+R5e) the mirrors are a surface of ``weave_core::bindings``
+(``weave.canvas.rust_bindings``):
+
 User edits mirror widget
-  → mirror signal fires
-  → _on_mirror_edited()
-  → widget_core.set_port_value(name, value)
+  → _write_from_mirror(name, value)
+  → surface.admit(name)          (refused: disabled / read-only; mirror reverts)
+  → widget_core.apply_port_value(name, value, user_edit=True)
+                                 (recorded by the undo manager, R5d-2)
+  → surface.wrote(name, value)   (every *other* surface shows it)
+
+The node changes (its own widget, upstream data, undo, a reshape)
+  → CanvasBindings feeds it into the core (once per node)
+  → value / ui / display / stream / rebuild event for each surface
+  → _on_surface_event()  → update mirror widget  (signals blocked)
+
+Mirror button pressed
+  → surface.invoke(name)  → the core forwards it (or refuses it: disabled)
+  → CanvasBindings runs the press on the node's widget
+
+Otherwise (and for a node the engine does not hold) the panel follows the
+node directly:
+
+User edits mirror widget
+  → _write_from_mirror(name, value)
+  → widget_core.apply_port_value(name, value, user_edit=True)
   → widget_core.value_changed.emit(name)
   → node.compute()  (via existing signal chain)
 

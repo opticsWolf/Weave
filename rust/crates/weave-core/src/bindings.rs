@@ -23,6 +23,15 @@
 //!
 //! What stays in the view: widgets, layout, focus, a text field's draft.
 //! A Qt mirror and a GPUI view are both thin renderers of these events.
+//!
+//! **Host-recorded writes.** A host that records widget edits itself (the
+//! Qt canvas, whose undo manager owns the coalescing rules and baselines
+//! of widget edits) asks [`Bindings::admit`] first, applies the edit its
+//! own way, then reports it with [`Bindings::wrote`]: the same refusals
+//! and the same fan-out as [`Bindings::write`], with the recording left to
+//! the host. Changes the host makes itself reach the surfaces through
+//! [`Bindings::show`], [`Bindings::push_display`] and
+//! [`Bindings::push_stream`] (R5e).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -184,6 +193,77 @@ impl Bindings {
         self.coalesce.insert((uid.into(), name.into()), coalesce);
     }
 
+    /// Whether a user edit of `name` on `surface` may go ahead: refused for
+    /// a display or an output and for a disabled control. Returns the
+    /// node's uid and whether the engine holds a parameter of that name
+    /// (`false`: a control the host keeps, such as a table on a shared
+    /// model). Applies nothing.
+    pub fn admit(
+        &mut self,
+        doc: &mut Document,
+        eng: &Engine,
+        surface: SurfaceId,
+        name: &str,
+    ) -> Result<(String, bool), BindingError> {
+        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
+        let id = doc.resolve(eng, &uid)?;
+        let role = eng.params(id).map_err(DocError::from)?.get(name).map(|p| p.role);
+        match role {
+            Some(Role::Display) => return Err(BindingError::ReadOnly(name.into(), "display")),
+            Some(Role::Output) => return Err(BindingError::ReadOnly(name.into(), "output")),
+            _ => {}
+        }
+        if !self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled {
+            return Err(BindingError::Disabled(name.into()));
+        }
+        Ok((uid, role.is_some()))
+    }
+
+    /// A user edit on `surface` that the host applied and recorded itself,
+    /// after [`Bindings::admit`] let it through (the Qt canvas: its undo
+    /// manager keeps the coalescing rules and baselines of widget edits).
+    /// Shown on every other surface of the node, never the writer.
+    pub fn wrote(&mut self, surface: SurfaceId, name: &str, value: Value) -> Result<(), BindingError> {
+        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
+        self.fan_out_value(&uid, name, value, Some(surface));
+        Ok(())
+    }
+
+    /// The host changed `uid.name` itself (its own widget, an undo it ran,
+    /// a kernel's write-back): every surface shows it, unless they were
+    /// already shown exactly this value. Returns whether anything was sent.
+    pub fn show(&mut self, uid: &str, name: &str, value: Value) -> bool {
+        if self.surface_count(uid) == 0 {
+            return false;
+        }
+        if self.shown.get(&(uid.to_string(), name.to_string())) == Some(&value) {
+            return false;
+        }
+        self.fan_out_value(uid, name, value, None);
+        true
+    }
+
+    /// A display the host computed (a status text, a progress value):
+    /// to every surface of the node. Displays are not recorded.
+    pub fn push_display(&mut self, uid: &str, name: &str, value: Value) {
+        for sid in self.surfaces_of(uid) {
+            self.events.push(BindingEvent::Display { surface: sid, name: name.into(), value: value.clone() });
+        }
+    }
+
+    /// A streamed preview the host produced for `port`: to every surface.
+    pub fn push_stream(&mut self, uid: &str, port: &str, value: Value) {
+        for sid in self.surfaces_of(uid) {
+            self.events.push(BindingEvent::Stream { surface: sid, port: port.into(), value: value.clone() });
+        }
+    }
+
+    /// The visibility and enabled flags a surface should start from.
+    pub fn ui(&self, uid: &str, name: &str) -> (bool, bool) {
+        let f = self.flags.get(&(uid.to_string(), name.to_string())).copied().unwrap_or_default();
+        (f.visible, f.enabled)
+    }
+
     /// A user edit on `surface`: validate, apply through the document
     /// (recorded for undo), and show it on every other surface of the node.
     pub fn write(
@@ -195,19 +275,12 @@ impl Bindings {
         value: Value,
         now: u64,
     ) -> Result<Option<Pushed>, BindingError> {
-        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
-        let id = doc.resolve(eng, &uid)?;
-        let role = eng.params(id).map_err(DocError::from)?.get(name).map(|p| p.role);
-        match role {
-            Some(Role::Display) => return Err(BindingError::ReadOnly(name.into(), "display")),
-            Some(Role::Output) => return Err(BindingError::ReadOnly(name.into(), "output")),
-            None => return Err(DocError::Engine(crate::engine::EngineError::NoParam(id, name.into())).into()),
-            _ => {}
+        let (uid, held) = self.admit(doc, eng, surface, name)?;
+        if !held {
+            let id = doc.resolve(eng, &uid)?;
+            return Err(DocError::Engine(crate::engine::EngineError::NoParam(id, name.into())).into());
         }
         let key = (uid.clone(), name.to_string());
-        if !self.flags.get(&key).copied().unwrap_or_default().enabled {
-            return Err(BindingError::Disabled(name.into()));
-        }
         let coalesce = self.coalesce.get(&key).copied().unwrap_or(Coalesce::Window);
         let pushed = doc.set_param(eng, &uid, name, value, coalesce, now)?;
         // What the engine holds now (it may have normalised the value).
@@ -537,6 +610,44 @@ mod tests {
         assert_eq!(node_saw, vec![("B".to_string(), Value::Float(2.0))]);
         let id = t.doc.resolve(&t.eng, &uid).unwrap();
         assert_eq!(t.eng.param(id, "B").unwrap(), Value::Float(2.0));
+    }
+
+    #[test]
+    fn a_host_recorded_write_is_admitted_and_fanned_out_without_recording() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (node, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (mirror, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        let depth = t.doc.history().undo_len();
+        assert_eq!(t.b.admit(&mut t.doc, &t.eng, mirror, "B").unwrap(), (uid.clone(), true));
+        assert_eq!(t.b.admit(&mut t.doc, &t.eng, mirror, "table").unwrap(), (uid.clone(), false));
+        assert!(matches!(t.b.admit(&mut t.doc, &t.eng, mirror, "status"), Err(BindingError::ReadOnly(..))));
+        t.b.wrote(mirror, "B", Value::Float(3.0)).unwrap();
+        assert_eq!(t.values_for(node), vec![("B".to_string(), Value::Float(3.0))]);
+        assert_eq!(t.doc.history().undo_len(), depth, "the host records it, not the core");
+        // The host's own echo of that edit is not sent again.
+        assert!(!t.b.show(&uid, "B", Value::Float(3.0)));
+        t.b.set_ui(&uid, "B", true, false);
+        assert!(matches!(t.b.admit(&mut t.doc, &t.eng, mirror, "B"), Err(BindingError::Disabled(_))));
+        assert_eq!(t.b.ui(&uid, "B"), (true, false));
+    }
+
+    #[test]
+    fn host_changes_reach_every_surface() {
+        let mut t = T::new();
+        let uid = t.node();
+        let (s1, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Node).unwrap();
+        let (s2, _) = t.b.open(&mut t.doc, &t.eng, &uid, SurfaceKind::Mirror).unwrap();
+        assert!(t.b.show(&uid, "B", Value::Float(5.0)));
+        t.b.push_display(&uid, "status", Value::str("busy"));
+        t.b.push_stream(&uid, "result", Value::Float(0.5));
+        let ev = t.b.take_events();
+        for s in [s1, s2] {
+            assert!(ev.iter().any(|e| matches!(e, BindingEvent::Value { surface, .. } if *surface == s)));
+            assert!(ev.iter().any(|e| matches!(e, BindingEvent::Display { surface, .. } if *surface == s)));
+            assert!(ev.iter().any(|e| matches!(e, BindingEvent::Stream { surface, .. } if *surface == s)));
+        }
+        assert!(!t.b.show("not-bound", "B", Value::Float(1.0)), "no surface, nothing sent");
     }
 
     #[test]

@@ -387,6 +387,24 @@ impl History {
     fn h(&self) -> PyResult<HistoryGuard<'_>> {
         self.inner.lock().map(HistoryGuard).map_err(|_| PyRuntimeError::new_err("history poisoned"))
     }
+
+    /// Run `f` on this history's document and its engine (both locked):
+    /// what `weave_rs.Bindings` needs to serve surfaces on a canvas
+    /// whose document lives here (R5e).
+    pub(crate) fn with_document<R>(
+        &self,
+        py: Python<'_>,
+        f: impl FnOnce(&mut CoreDocument, &mut weave_core::engine::Engine) -> PyResult<R>,
+    ) -> PyResult<R> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, engine } = &mut *store else {
+            return Err(PyRuntimeError::new_err("bindings need a history on an engine"));
+        };
+        let engine = engine.clone_ref(py);
+        let engine = engine.borrow(py);
+        let mut eng = engine.lock()?;
+        f(doc, &mut eng)
+    }
 }
 
 #[pymethods]

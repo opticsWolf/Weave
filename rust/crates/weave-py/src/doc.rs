@@ -454,6 +454,34 @@ impl Bindings {
     }
 }
 
+/// Run `f` on the document a target holds: a `Document`, or a `History`
+/// made with `History.on_engine` (the canvas's document, R5e).
+fn with_target<R>(
+    py: Python<'_>,
+    target: &Bound<'_, PyAny>,
+    f: impl FnOnce(&mut CoreDocument, &mut weave_core::engine::Engine) -> PyResult<R>,
+) -> PyResult<R> {
+    if let Ok(doc) = target.cast::<Document>() {
+        let doc = doc.borrow();
+        let engine = doc.engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let mut d = doc.doc()?;
+        return f(&mut d, &mut eng);
+    }
+    if let Ok(history) = target.cast::<crate::history::History>() {
+        return history.borrow().with_document(py, f);
+    }
+    Err(PyValueError::new_err("bindings need a weave_rs.Document or a History made with on_engine"))
+}
+
+fn surface_kind(kind: &str) -> PyResult<SurfaceKind> {
+    match kind {
+        "node" => Ok(SurfaceKind::Node),
+        "mirror" => Ok(SurfaceKind::Mirror),
+        _ => Err(PyValueError::new_err("kind must be 'node' or 'mirror'")),
+    }
+}
+
 #[pymethods]
 impl Bindings {
     #[new]
@@ -462,24 +490,19 @@ impl Bindings {
     }
 
     /// Open a surface (`kind` = "node" or "mirror") on `uid`; returns
-    /// `(surface_id, [param dicts])`.
+    /// `(surface_id, [param dicts])`. `doc` is a `Document` or a history
+    /// on an engine (`History.on_engine`).
     #[pyo3(signature = (doc, uid, kind="mirror"))]
     fn open<'py>(
         &self,
         py: Python<'py>,
-        doc: &Document,
+        doc: &Bound<'py, PyAny>,
         uid: &str,
         kind: &str,
     ) -> PyResult<(u32, Vec<Bound<'py, PyDict>>)> {
-        let k = match kind {
-            "node" => SurfaceKind::Node,
-            "mirror" => SurfaceKind::Mirror,
-            _ => return Err(PyValueError::new_err("kind must be 'node' or 'mirror'")),
-        };
-        let engine = doc.engine.borrow(py);
-        let eng = engine.lock()?;
-        let mut d = doc.doc()?;
-        let (sid, params) = self.b()?.open(&mut d, &eng, uid, k).map_err(binding_err)?;
+        let k = surface_kind(kind)?;
+        let (sid, params) =
+            with_target(py, doc, |d, eng| self.b()?.open(d, eng, uid, k).map_err(binding_err))?;
         let views = params.iter().map(|p| param_dict(py, p)).collect::<PyResult<Vec<_>>>()?;
         Ok((sid.0, views))
     }
@@ -487,6 +510,11 @@ impl Bindings {
     fn close(&self, surface: u32) -> PyResult<()> {
         self.b()?.close(SurfaceId(surface));
         Ok(())
+    }
+
+    /// How many surfaces are open on `uid`.
+    fn surface_count(&self, uid: &str) -> PyResult<usize> {
+        Ok(self.b()?.surface_count(uid))
     }
 
     fn set_coalesce(&self, uid: &str, name: &str, coalesce: &str) -> PyResult<()> {
@@ -500,18 +528,55 @@ impl Bindings {
     fn write(
         &self,
         py: Python<'_>,
-        doc: &Document,
+        doc: &Bound<'_, PyAny>,
         surface: u32,
         name: &str,
         value: Bound<'_, PyAny>,
         now: u64,
     ) -> PyResult<Option<&'static str>> {
         let v = to_value(&value);
-        let engine = doc.engine.borrow(py);
-        let mut eng = engine.lock()?;
-        let mut d = doc.doc()?;
-        let r = self.b()?.write(&mut d, &mut eng, SurfaceId(surface), name, v, now).map_err(binding_err)?;
+        let r = with_target(py, doc, |d, eng| {
+            self.b()?.write(d, eng, SurfaceId(surface), name, v, now).map_err(binding_err)
+        })?;
         Ok(r.map(pushed_name))
+    }
+
+    /// Whether a user edit of `name` on `surface` may go ahead, for a host
+    /// that records the edit itself: raises for a display, an output or a
+    /// disabled control; returns whether the engine holds the parameter.
+    fn admit(&self, py: Python<'_>, doc: &Bound<'_, PyAny>, surface: u32, name: &str) -> PyResult<bool> {
+        with_target(py, doc, |d, eng| {
+            self.b()?.admit(d, eng, SurfaceId(surface), name).map(|(_, held)| held).map_err(binding_err)
+        })
+    }
+
+    /// The host applied an admitted edit itself: show it on every other
+    /// surface of the node.
+    fn wrote(&self, surface: u32, name: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.b()?.wrote(SurfaceId(surface), name, to_value(&value)).map_err(binding_err)
+    }
+
+    /// The host changed `uid.name` itself: every surface shows it, unless
+    /// it was shown already. Returns whether anything was sent.
+    fn show(&self, uid: &str, name: &str, value: Bound<'_, PyAny>) -> PyResult<bool> {
+        Ok(self.b()?.show(uid, name, to_value(&value)))
+    }
+
+    /// A display the host computed, to every surface of `uid`.
+    fn push_display(&self, uid: &str, name: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.b()?.push_display(uid, name, to_value(&value));
+        Ok(())
+    }
+
+    /// A streamed preview of `port`, to every surface of `uid`.
+    fn push_stream(&self, uid: &str, port: &str, value: Bound<'_, PyAny>) -> PyResult<()> {
+        self.b()?.push_stream(uid, port, to_value(&value));
+        Ok(())
+    }
+
+    /// `(visible, enabled)` of a control, as the bindings hold them.
+    fn ui(&self, uid: &str, name: &str) -> PyResult<(bool, bool)> {
+        Ok(self.b()?.ui(uid, name))
     }
 
     fn invoke(&self, surface: u32, name: &str) -> PyResult<()> {
@@ -523,25 +588,26 @@ impl Bindings {
         Ok(())
     }
 
-    fn structure_changed(&self, py: Python<'_>, doc: &Document, uid: &str) -> PyResult<()> {
-        let engine = doc.engine.borrow(py);
-        let eng = engine.lock()?;
-        let mut d = doc.doc()?;
-        self.b()?.structure_changed(&mut d, &eng, uid).map_err(binding_err)
+    fn structure_changed(&self, py: Python<'_>, doc: &Bound<'_, PyAny>, uid: &str) -> PyResult<()> {
+        with_target(py, doc, |d, eng| self.b()?.structure_changed(d, eng, uid).map_err(binding_err))
     }
 
     /// Push values changed by undo/redo/loads to every surface; close
-    /// surfaces whose node is gone. Also routes displays and streams
-    /// when the engine records events (`Engine.record_events(True)`).
-    fn refresh(&self, py: Python<'_>, doc: &Document) -> PyResult<()> {
-        let engine = doc.engine.borrow(py);
-        let mut eng = engine.lock()?;
-        let mut d = doc.doc()?;
-        let mut b = self.b()?;
-        b.refresh(&mut d, &eng);
-        let events = eng.take_events();
-        b.on_engine_events(&mut d, &mut eng, &events);
-        Ok(())
+    /// surfaces whose node is gone. With `engine_events` (the default) it
+    /// also routes displays and streams, taking the engine's recorded
+    /// events (`Engine.record_events(True)`); a host that drains those
+    /// itself (the canvas) passes `engine_events=False`.
+    #[pyo3(signature = (doc, engine_events=true))]
+    fn refresh(&self, py: Python<'_>, doc: &Bound<'_, PyAny>, engine_events: bool) -> PyResult<()> {
+        with_target(py, doc, |d, eng| {
+            let mut b = self.b()?;
+            b.refresh(d, eng);
+            if engine_events {
+                let events = eng.take_events();
+                b.on_engine_events(d, eng, &events);
+            }
+            Ok(())
+        })
     }
 
     fn take_events<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {

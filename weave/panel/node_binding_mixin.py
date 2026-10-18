@@ -104,8 +104,10 @@ class NodeBindingMixin:
 
         self._pinned = False
 
-        # Connect WidgetCore signals
-        if wc is not None:
+        # Connect WidgetCore signals -- unless the mirrors render a bindings
+        # surface (R5e), which feeds them the node's changes itself.
+        self._wc_wired = wc is not None and getattr(self, "_surface", None) is None
+        if self._wc_wired:
             wc.value_changed.connect(self._on_node_value_changed)
             wc.port_value_written.connect(self._on_node_value_changed)
             wc.port_enabled_changed.connect(self._on_port_enabled_changed)
@@ -134,8 +136,10 @@ class NodeBindingMixin:
 
         # Streaming preview pipe — node_streamed carries values that
         # bypass the WidgetCore eval signals (they're previews, not
-        # truth), so the panel must subscribe directly on the node.
-        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+        # truth), so the panel must subscribe directly on the node
+        # (a bindings surface carries them as stream events instead).
+        if (self._wc_wired and hasattr(node, "node_streamed")
+                and hasattr(self, "_on_node_streamed")):
             try:
                 node.node_streamed.connect(self._on_node_streamed)
             except (RuntimeError, TypeError):
@@ -160,8 +164,9 @@ class NodeBindingMixin:
         node = self._node
         wc = self._mirrored_core(node)
 
-        # Disconnect WidgetCore signals
-        if wc is not None:
+        # Disconnect WidgetCore signals (only if they were connected)
+        wired, self._wc_wired = getattr(self, "_wc_wired", wc is not None), False
+        if wc is not None and wired:
             for sig_name, slot in [
                 ("value_changed", self._on_node_value_changed),
                 ("port_value_written", self._on_node_value_changed),
@@ -191,7 +196,7 @@ class NodeBindingMixin:
                 pass
 
         # Streaming preview pipe
-        if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+        if wired and hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
             try:
                 node.node_streamed.disconnect(self._on_node_streamed)
             except (RuntimeError, TypeError):
@@ -296,8 +301,9 @@ class NodeBindingMixin:
         # Disconnect signals from dying node
         node = self._node
         wc = self._mirrored_core(node)
+        wired, self._wc_wired = getattr(self, "_wc_wired", wc is not None), False
 
-        if wc is not None and _cpp_is_valid(node):
+        if wc is not None and wired and _cpp_is_valid(node):
             for sig_name, slot in [
                 ("value_changed", self._on_node_value_changed),
                 ("port_value_written", self._on_node_value_changed),
@@ -324,7 +330,7 @@ class NodeBindingMixin:
                     node.title_changed.disconnect(self._on_node_title_changed)
                 except (RuntimeError, TypeError):
                     pass
-            if hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
+            if wired and hasattr(node, "node_streamed") and hasattr(self, "_on_node_streamed"):
                 try:
                     node.node_streamed.disconnect(self._on_node_streamed)
                 except (RuntimeError, TypeError):

@@ -14,6 +14,18 @@ sharing, selection synchronization, view state proxying, and action signal forwa
 Contracts are resolved via class attributes, custom registries, built-in mappings,
 or auto-synthesis from Qt USER properties.
 Resolution order: `__mirror__` class attr → custom registry → built-in types → USER property.
+
+What a contract decides, since R5e (``docs/RUST_UNTANGLE_PLAN.md``): how the
+Qt view *builds and talks to its own widget* -- ``clone``, ``read_value`` /
+``write_value`` / ``value_signal`` (reading and writing the mirror widget),
+``action_signal`` / ``action_invoker`` (which signal is a press, and how a
+press is run on the node's widget), and the view-state parts
+(``shared_model``, ``sync_selection``, ``view_state_sync``,
+``display_properties``). *Where a value goes* is no longer the contract's:
+on a canvas on the engine, a panel's mirrors are a surface of
+``weave_core::bindings`` (``weave.canvas.rust_bindings``), which admits an
+edit, shows it on every other surface and never echoes it to the writer,
+and forwards presses to the node.
 """
 from __future__ import annotations
 
@@ -47,6 +59,7 @@ __all__ = [
     "unregister_mirror_contract",
     "resolve_mirror_contract",
     "wire_action_proxy",
+    "action_invoker_for",
     "wire_display_properties",
     "wire_shared_model",
     "wire_view_setup",
@@ -427,33 +440,52 @@ def resolve_mirror_contract(widget: QWidget) -> Optional[MirrorContract]:
 # ──────────────────────────────────────────────────────────────────────────────
 # Wiring Logic (Actions, Display, Models, Selection, View States)
 # ──────────────────────────────────────────────────────────────────────────────
+def action_invoker_for(spec: MirrorContract) -> Optional[Callable[[QWidget, Tuple[Any, ...]], None]]:
+    """How a press is run on the *source* widget: the contract's
+    ``action_invoker``, else ``click()`` / ``trigger()``, else the action
+    signal re-emitted with the press's arguments. ``None`` when the
+    contract declares no action."""
+    if not spec.action_signal:
+        return None
+    if spec.action_invoker is not None:
+        return spec.action_invoker
+
+    def _default_invoker(src: QWidget, args: Tuple[Any, ...]) -> None:
+        if hasattr(src, "click") and callable(src.click):
+            src.click()
+        elif hasattr(src, "trigger") and callable(src.trigger):
+            src.trigger()
+        else:
+            src_sig = getattr(src, spec.action_signal, None)
+            if src_sig is not None:
+                src_sig.emit(*args)
+    return _default_invoker
+
+
 def wire_action_proxy(
     spec: MirrorContract,
     source_widget: QWidget,
-    mirror_widget: QWidget
+    mirror_widget: QWidget,
+    forward: Optional[Callable[[Tuple[Any, ...]], None]] = None,
 ) -> List[Tuple[Any, Callable]]:
-    """Wires action signals from the MIRROR widget to invoke the SOURCE widget."""
-    if not spec.action_signal:
+    """Wires action signals from the MIRROR widget to invoke the SOURCE widget.
+
+    With *forward*, a press is handed to it instead (a bindings surface,
+    which runs the press on the source through :func:`action_invoker_for`
+    once the core has let it through).
+    """
+    invoker = action_invoker_for(spec)
+    if invoker is None:
         return []
 
     forwarders: List[Tuple[Any, Callable]] = []
     try:
         mirror_signal = getattr(mirror_widget, spec.action_signal)
 
-        invoker = spec.action_invoker
-        if invoker is None:
-            def _default_invoker(src: QWidget, args: Tuple[Any, ...]) -> None:
-                if hasattr(src, "click") and callable(src.click):
-                    src.click()
-                elif hasattr(src, "trigger") and callable(src.trigger):
-                    src.trigger()
-                else:
-                    src_sig = getattr(src, spec.action_signal, None)
-                    if src_sig is not None:
-                        src_sig.emit(*args)
-            invoker = _default_invoker
-
         def _on_action(*args, _invoker=invoker, _src=source_widget) -> None:
+            if forward is not None:
+                forward(args)
+                return
             try:
                 _invoker(_src, args)
             except Exception as e:

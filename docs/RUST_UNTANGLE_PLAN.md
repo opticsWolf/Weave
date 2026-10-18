@@ -339,7 +339,7 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | R5d-4 (done) | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
 | R5d-5 (done) | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
 | R5d-6 (done) | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
-| R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
+| R5d-7 (decided) | Node properties stay host ops in R5 | The only ones left are header colours (`set_header_color_by_index`, `set_config(header_bg=…)`): presentation, which a second front end needs only once a saved document carries it. The colour joins the node's document layout (`NodeMeta`) with persistence in C1 |
 
 R5c-6b (the canvas reacting to engine events) arrives with R5d-2: it is the first step where the engine, not the canvas, changes something the scene shows.
 
@@ -441,14 +441,68 @@ Tests:
 
 What stays tied to Qt until R7: Python nodes that build Qt widgets or pass Qt types between nodes. Control schemas replace node widgets with declared controls. Watch points: GPUI is pre-1.0, with breaking changes and documented support for macOS and Linux. Data crossing a WebAssembly boundary is copied, so large arrays need shared buffers or handles.
 
-### R5e (after R5d)
+### R5e (done): panel mirrors are bindings surfaces
 
 Manifest step P0.
 
-The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+On a canvas on the engine (both flags on), a node panel's mirrors render one surface of `weave_core::bindings`, the surface a GPUI view or a control-API client would open. The core decides what each surface shows; the panel renders the core's events. Elsewhere — either flag off, or a node the engine does not hold — the panel keeps its direct path to the node's `WidgetCore`, unchanged.
+
+- **Core: host-recorded writes.** The canvas undo manager owns the recording rules of widget edits: `coalesce_undo` callbacks, baselines, and the restore and quiescence guards (R5d-2). So a canvas write is split in three:
+  - `Bindings::admit` refuses an edit of a display, an output or a disabled control. It reports whether the engine holds the parameter; one it doesn't hold, such as a shared-model table, is the host's to apply.
+  - The host applies the edit to the node's widget, so it is recorded as for an edit in the node body: a `SetParam` op where the engine holds the parameter.
+  - `Bindings::wrote` shows the edit on every other surface, never the writer.
+
+  `Bindings::write` is the same refusals and fan-out, with recording by the document; it is for a front end with no recorder of its own.
+- **Core: host changes.**
+  - `Bindings::show` carries a value the host changed (the node's own write, an undo the canvas ran) to every surface. Nothing is sent if the surfaces were already shown that value.
+  - `push_display` and `push_stream` carry the node's displays and streamed previews.
+  - `ui` reads a control's flags.
+- **Bindings over the canvas document.** The `weave_rs.Bindings` calls take either a `Document` or the canvas history made with `History.on_engine`. `refresh(doc, engine_events=False)` leaves the engine's recorded events alone, because `CanvasEngine.pump` drains those.
+- **The canvas host** (`weave/canvas/rust_bindings.py`, `CanvasBindings`, one per canvas):
+  - **Opening a surface.** It opens a panel's surface. Before that it syncs the node's parameters, so the core knows the roles, and seeds visibility and enabled flags from the node's widgets.
+  - **Feeding the core.** It feeds the node's own changes into the core once per node, however many panels show it:
+    - values: `value_changed`, `port_value_written`;
+    - flags: `port_enabled_changed`, `widget_visibility_changed`;
+    - `widget_display_pushed` and `node_streamed`;
+    - reshapes (registered, unregistered, `structure_changed`), which become a `Rebuild`.
+  - **Presses.** A press forwarded by the core runs on the node's widget, through the contract's invoker.
+- **The panel.**
+  - **Edits.** `MirrorManagerMixin._write_from_mirror` admits, applies, then reports each edit. A refused edit puts the mirror back to the node's value.
+  - **Rendering.** `_on_surface_event` renders value, display, stream, ui, rebuild and closed events:
+    - a rebuild drops the mirrors whose control went, then runs the coalesced reconcile pass;
+    - visibility uses the reconciler's no-flash rule.
+  - **Presses.** A mirror button calls `surface.invoke`. If the surface has gone since the button was wired, the press runs on the node directly.
+  - **Signals.** `NodeBindingMixin` connects the `WidgetCore` signals only when there is no surface, and disconnects only what it connected.
+- **`MirrorContract`.** The plan said the contract would keep only `clone` and view state. Removing fields would break about 20 widget contracts and the `weave_lint` rules that read them. So no field is removed, and a contract now decides only how the Qt view builds and talks to its own widget:
+  - `clone`;
+  - `read_value`, `write_value` and `value_signal`;
+  - which signal is a press, and how a press runs (`action_signal` and `action_invoker`; `action_invoker_for` resolves the default);
+  - the view-state parts: `shared_model`, `sync_selection`, `view_state_sync` and `display_properties`.
+
+  Where a value goes is the core's. `wire_action_proxy` takes a `forward` hook for the surface.
+- **Still on the host.**
+  - Shared-model views (tables, trees) share the node's Qt model, with selection and view-state sync, until table and plot controls exist (R7 / P9).
+  - A write made by another front end through `Bindings.write` changes the engine parameter. The Qt canvas shows it once it pumps engine events outside undo; that arrives with the control API (P3).
+
+Tests:
+- `bindings.rs`:
+  - a host-recorded write is admitted, fanned out to the other surfaces and not recorded by the core;
+  - the host's echo of it is not sent again;
+  - a disabled control is refused;
+  - host values, displays and streams reach every surface.
+- `tests/test_panel_surfaces.py`:
+  - a panel on an engine canvas renders a surface and does not wire the `WidgetCore` itself;
+  - a mirror edit is a `SetParam` change, and undo reaches the mirror through the core;
+  - an edit in one panel shows in a second panel before the node's own deferred signal;
+  - the node's own write reaches every panel;
+  - a disabled control refuses the edit, and the mirror reverts with no undo entry;
+  - a late control appears through a rebuild and goes again;
+  - closing the last panel stops watching the node;
+  - a mirror press runs on the node's button through the core, and a disabled button refuses it;
+  - without an engine canvas the panel follows the node directly.
 
 **Acceptance for R5 as a whole:**
-- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-6a: met);
+- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-6a, R5d-1 to R5d-6, R5e: met; the full suite is at its baseline in the 00, 01 and 11 flag combinations, 2026-10-18);
 - `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
 ## R6–R10, acceptance in one line each
