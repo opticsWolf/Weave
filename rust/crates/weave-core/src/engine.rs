@@ -75,6 +75,26 @@ pub enum Event {
     Evaluated(NodeId),
     Failed(NodeId),
     Display(NodeId, String),
+    /// A parameter was set by an edit (`set_param`, a document op): a
+    /// view shows the new value (R5d-2).
+    Param(NodeId, String),
+    /// The wire into `input` of the node was made, replaced or cut: a view
+    /// draws what the engine now holds (R5d-3).
+    Wire(NodeId, String),
+}
+
+impl Event {
+    /// `"dirty"`, `"evaluated"`, `"failed"`, `"display"` or `"param"`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Event::Dirty(_) => "dirty",
+            Event::Evaluated(_) => "evaluated",
+            Event::Failed(_) => "failed",
+            Event::Display(..) => "display",
+            Event::Param(..) => "param",
+            Event::Wire(..) => "wire",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -228,6 +248,8 @@ pub struct Engine {
     cast_hook: Option<Arc<dyn CastHook>>,
     casts_enabled: bool,
     events: Option<Vec<Event>>,
+    /// Record only these kinds (`None`: every kind).
+    event_kinds: Option<Vec<&'static str>>,
     pools: HashMap<usize, rayon::ThreadPool>,
     fence: Fence,
     /// A host (the canvas) decides what evaluates and when: a pull never
@@ -269,6 +291,7 @@ impl Engine {
             cast_hook: None,
             casts_enabled: true,
             events: None,
+            event_kinds: None,
             pools: HashMap::new(),
             host_driven: false,
             fence: Fence::new(),
@@ -295,13 +318,22 @@ impl Engine {
         self.events = if on { Some(self.events.take().unwrap_or_default()) } else { None };
     }
 
+    /// Record only events of these kinds (see [`Event::kind`]); `None`
+    /// records every kind. A host that drains some kinds and makes the
+    /// others happen itself keeps the queue short.
+    pub fn set_event_kinds(&mut self, kinds: Option<Vec<&'static str>>) {
+        self.event_kinds = kinds;
+    }
+
     pub fn take_events(&mut self) -> Vec<Event> {
         self.events.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
     fn emit(&mut self, event: Event) {
         if let Some(events) = self.events.as_mut() {
-            events.push(event);
+            if self.event_kinds.as_ref().map_or(true, |kinds| kinds.contains(&event.kind())) {
+                events.push(event);
+            }
         }
     }
 
@@ -444,6 +476,7 @@ impl Engine {
         port.source = Some((src, output.to_string()));
         let out = self.n_mut(src).outputs.iter_mut().find(|p| p.name == output).expect("checked");
         out.targets.push((dst, input.to_string()));
+        self.emit(Event::Wire(dst, input.to_string()));
         if !self.host_driven {
             // (A host-driven engine's host propagates dirtiness itself.)
             self.set_dirty(dst);
@@ -461,8 +494,11 @@ impl Engine {
             port: input.into(),
             kind: "input",
         })?;
-        if self.unlink(dst, input) && !self.host_driven {
-            self.set_dirty(dst);
+        if self.unlink(dst, input) {
+            self.emit(Event::Wire(dst, input.to_string()));
+            if !self.host_driven {
+                self.set_dirty(dst);
+            }
         }
         Ok(())
     }
@@ -671,9 +707,15 @@ impl Engine {
     }
 
     /// Set a parameter as a user edit: the node and its downstream go dirty.
+    /// An edit of a parameter: set it, say so (`Event::Param`), and dirty
+    /// the node and its downstream -- unless the engine is host-driven,
+    /// whose host dirties through its own walk once it has shown the value.
     pub fn set_param(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
         self.set_param_quiet(id, name, value)?;
-        self.set_dirty(id);
+        self.emit(Event::Param(id, name.to_string()));
+        if !self.host_driven {
+            self.set_dirty(id);
+        }
         Ok(())
     }
 

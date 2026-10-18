@@ -258,7 +258,10 @@ fn dirty_propagation_stops_at_dirty_nodes_and_reports_events() {
     eng.run(None);
     eng.record_events(true);
     eng.set_param(s, "v", Value::Float(2.0)).unwrap();
-    assert_eq!(eng.take_events(), vec![Event::Dirty(s), Event::Dirty(a), Event::Dirty(b)]);
+    assert_eq!(
+        eng.take_events(),
+        vec![Event::Param(s, "v".into()), Event::Dirty(s), Event::Dirty(a), Event::Dirty(b)]
+    );
     eng.set_dirty(s); // already dirty: nothing
     assert!(eng.take_events().is_empty());
 }
@@ -724,4 +727,44 @@ fn an_opaque_node_is_never_planned() {
     eng.set_opaque(s, true).unwrap();
     assert!(!eng.is_pullable(s).unwrap());
     assert_eq!(eng.plan_pull(m, &[]).unwrap(), vec![m]);
+}
+
+// ── parameter events (R5d-2) ─────────────────────────────────────────
+
+#[test]
+fn a_parameter_edit_is_an_event_and_a_host_driven_engine_leaves_dirtying_to_its_host() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    eng.record_events(true);
+    eng.set_event_kinds(Some(vec!["param"]));
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    eng.set_dirty_flag(s, false).unwrap();
+    eng.set_dirty_flag(m, false).unwrap();
+    eng.set_param(s, "v", Value::Float(4.0)).unwrap();
+    assert_eq!(eng.param(s, "v").unwrap(), Value::Float(4.0));
+    assert!(!eng.is_dirty(s).unwrap() && !eng.is_dirty(m).unwrap(), "the host dirties");
+    eng.walk_dirty(s).unwrap(); // a Dirty event, filtered out
+    let events = eng.take_events();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], Event::Param(id, name) if *id == s && name == "v"));
+    // Not host-driven: an edit dirties the node and its downstream.
+    eng.set_host_driven(false);
+    eng.set_param(s, "v", Value::Float(5.0)).unwrap();
+    assert!(eng.is_dirty(s).unwrap() && eng.is_dirty(m).unwrap());
+}
+
+#[test]
+fn wiring_is_an_event_too() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    eng.record_events(true);
+    eng.set_event_kinds(Some(vec!["wire"]));
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 2.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    eng.disconnect(m, "in").unwrap();
+    eng.disconnect(m, "in").unwrap(); // nothing to cut: no event
+    assert_eq!(eng.take_events(), vec![Event::Wire(m, "in".into()), Event::Wire(m, "in".into())]);
 }

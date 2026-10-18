@@ -36,7 +36,7 @@ from __future__ import annotations
 import os
 import threading
 import weakref
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode
 from weave.logger import get_logger
@@ -155,6 +155,9 @@ class CanvasEngine:
         # Evaluatable nodes the engine cannot represent (R5c-5).
         self._unbacked: "weakref.WeakSet[Any]" = weakref.WeakSet()
         self.walk_enabled = os.environ.get("WEAVE_ENGINE_WALK", "1") != "0"
+        # Parameter edits the engine applied (document ops, R5d-2): the
+        # widgets follow them in pump(). Dirtying is the canvas's own walk.
+        self.engine.record_events(True, ["param", "wire"])
         self._ctx = ensure_eval_context(canvas)
         # Everything that outlives a call holds this object weakly, so the
         # canvas (which owns it) can always be collected.
@@ -212,6 +215,64 @@ class CanvasEngine:
         exc = getattr(self._cast_errors, "last", None)
         self._cast_errors.last = None
         return exc
+
+    # -- the engine's events (R5d-2) ---------------------------------------
+
+    def discard_events(self) -> None:
+        """Drop pending events (those of an edit the canvas made itself)."""
+        self.engine.take_events()
+
+    def pump(self) -> List[Tuple[Any, str, Any]]:
+        """Show what the engine changed: each parameter an op set goes into
+        its widget (``apply_port_value``), which runs the widget's own
+        evaluation policy -- what ``WidgetValueCommand.undo`` did.
+        Returns ``[(node, name, value)]`` as applied."""
+        applied: List[Tuple[Any, str, Any]] = []
+        for kind, eid, name in self.engine.take_events():
+            if kind == "wire" and name is not None:
+                self._draw_wire(eid, name)
+                continue
+            if kind != "param" or name is None:
+                continue
+            node = self.node_by_id(eid)
+            wc = getattr(node, "_widget_core", None) if node is not None else None
+            if wc is None:
+                continue
+            try:
+                value = self.engine.param(eid, name)
+            except Exception:  # noqa: BLE001 - the node or parameter has gone
+                continue
+            if wc.apply_port_value(name, value):
+                applied.append((node, name, value))
+        return applied
+
+    def _draw_wire(self, dst_eid: int, input_name: str) -> None:
+        """The trace into ``dst.input`` made to be the engine's wire (R5d-3):
+        removed, replaced or created through ``ConnectionFactory``, which
+        evaluates as a connection edit always has."""
+        from weave.node.port_utils import ConnectionFactory
+        canvas = self.canvas
+        dst = self.node_by_id(dst_eid)
+        if canvas is None or dst is None:
+            return
+        port = next((p for p in getattr(dst, "inputs", ()) if p.name == input_name), None)
+        if port is None:
+            return
+        want = self.engine.source_of(dst_eid, input_name)
+        traces = list(port.connected_traces)
+        if want is not None and len(traces) == 1:
+            src_port = traces[0].source
+            src_state = getattr(getattr(src_port, "node", None), "_engine_state", None)
+            if src_state is not None and (src_state.id, src_port.name) == tuple(want):
+                return                   # the scene already shows it
+        for trace in traces:
+            ConnectionFactory.remove(trace, trigger_compute=True)
+        if want is None:
+            return
+        src = self.node_by_id(want[0])
+        src_port = next((p for p in getattr(src, "outputs", ()) if p.name == want[1]), None)
+        if src_port is not None:
+            ConnectionFactory.create(canvas, src_port, port, validate=False, trigger_compute=True)
 
     @property
     def canvas(self) -> Optional[Any]:

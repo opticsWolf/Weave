@@ -777,12 +777,35 @@ impl Engine {
     }
 
     /// Start or stop recording events for `take_events`.
-    fn record_events(&self, on: bool) -> PyResult<()> {
-        self.lock()?.record_events(on);
+    /// Record events; `kinds` keeps only those kinds (`"dirty"`,
+    /// `"evaluated"`, `"failed"`, `"display"`, `"param"`, `"wire"`).
+    #[pyo3(signature = (on, kinds=None))]
+    fn record_events(&self, on: bool, kinds: Option<Vec<String>>) -> PyResult<()> {
+        let kinds = match kinds {
+            None => None,
+            Some(names) => Some(
+                names
+                    .iter()
+                    .map(|n| match n.as_str() {
+                        "dirty" => Ok("dirty"),
+                        "evaluated" => Ok("evaluated"),
+                        "failed" => Ok("failed"),
+                        "display" => Ok("display"),
+                        "param" => Ok("param"),
+                        "wire" => Ok("wire"),
+                        other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
+                    })
+                    .collect::<PyResult<Vec<&'static str>>>()?,
+            ),
+        };
+        let mut eng = self.lock()?;
+        eng.record_events(on);
+        eng.set_event_kinds(kinds);
         Ok(())
     }
 
-    /// `[(kind, node, detail)]`: `dirty`, `evaluated`, `failed`, `display`.
+    /// `[(kind, node, detail)]`: `dirty`, `evaluated`, `failed`, `display`,
+    /// `param` (detail: the parameter's name), `wire` (detail: the input).
     fn take_events(&self) -> PyResult<Vec<(&'static str, u32, Option<String>)>> {
         Ok(self
             .lock()?
@@ -793,6 +816,8 @@ impl Engine {
                 Event::Evaluated(n) => ("evaluated", n.0, None),
                 Event::Failed(n) => ("failed", n.0, None),
                 Event::Display(n, name) => ("display", n.0, Some(name)),
+                Event::Param(n, name) => ("param", n.0, Some(name)),
+                Event::Wire(n, input) => ("wire", n.0, Some(input)),
             })
             .collect())
     }

@@ -403,6 +403,9 @@ class EngineNode:
             self.host.before_gather()
         self.sync_ports(node)
         self.sync_wires(node, self.engine_sources(node))
+        if self.host is not None:
+            # The engine heard about it from the scene: nothing to draw.
+            self.host.discard_events()
 
     # -- the dirty flag, owned by the engine (R5c-5) ---------------------
 

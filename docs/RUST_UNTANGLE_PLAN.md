@@ -332,14 +332,14 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | Step | What moves to native ops | What the canvas does instead |
 | --- | --- | --- |
 | R5d-1 (done) | Nothing yet: one history for both | Records its commands as host ops in the engine's document history |
-| R5d-2 | Widget values: `WidgetValueCommand` → `SetParam` | Widgets write engine params as they change; undo sets the param and the widget follows the engine (with R5c-6b) |
-| R5d-3 | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
+| R5d-2 (done) | Widget values: `WidgetValueCommand` → `SetParam` | A user edit is recorded as an op; undo sets the engine param and the widget follows it (with R5c-6b) |
+| R5d-3 (done) | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
 | R5d-4 | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
 | R5d-5 | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
 | R5d-6 | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
 | R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
 
-R5c-6b (scheduling from engine events) arrives with R5d-2. It is the first step where something other than a Python `set_dirty` dirties nodes in the engine.
+R5c-6b (the canvas reacting to engine events) arrives with R5d-2: it is the first step where the engine, not the canvas, changes something the scene shows.
 
 ### R5d-1 (done): one history, on the document
 
@@ -354,6 +354,34 @@ Tests:
     - on an engine canvas the manager's history is the document's;
     - a native op (a title on the engine node) and a host command in one macro are undone and redone together, and the stack view shows a `DocChange` beside the command;
     - a native op that cannot apply records nothing.
+
+### R5d-2 (done): widget values are `SetParam` ops
+
+- **Recording.** A user's edit of a linked node's widget is recorded as `SetParam(new)`, with inverse `SetParam(old)`, instead of a `WidgetValueCommand`. Old is the manager's baseline, as the command used. `RustUndoManager._push_value_natively` syncs the node's parameters, puts the edited one at the old value, and records the op with `history.edit`. So the recorded inverse is exactly what the command would have undone to. Coalescing (merge window, coalescing runs) works on the native change as it did on the command: first old value, last new one.
+- **Undo and redo.** The history applies the op to the engine. The engine emits `Event::Param` (new), and `CanvasEngine.pump` puts the engine's value into the widget with `apply_port_value`, which is what `WidgetValueCommand.undo` did. The widget's own evaluation policy then dirties the node through the canvas walk, as before. Baselines follow, as for the command.
+- **Fallback.** A control the engine holds no parameter for, or a node that is not linked, records the command, as before.
+- **Engine.** A host-driven engine's `set_param` no longer dirties anything: its host dirties through its own walk once it has shown the value, so hooks run once. A not host-driven engine is unchanged. `record_events(on, kinds)` keeps only the kinds a host drains; the canvas records only `param`.
+
+This is also R5c-6b for parameters. When another front end sets a parameter through a document op, the canvas shows it and evaluates through the same pump.
+
+Tests:
+- `tests/engine.rs`: a parameter edit is an event, and a host-driven engine leaves dirtying to its host.
+- `tests/test_rust_undo_manager.py`:
+    - a widget edit is recorded as a `SetParam` change;
+    - undo puts the engine parameter back, the widget follows and the node evaluates again; redo does the same forward;
+    - a drag of edits merges into one change (first old value, last new one).
+
+### R5d-3 (done): connections are `Connect` / `Disconnect` ops
+
+- **Recording.** A new connection (`AddConnectionCommand`) or removed ones (`RemoveConnectionsCommand`) between two nodes the engine holds are recorded as `Connect` / `Disconnect` ops. The scene changed first, and the engine with it (its wires follow the scene, R5c-3). So each wire is put back as it was, and the ops move it again. The recorded inverse is then the engine's own record, matching the commands: undoing a new connection only cuts it, and undoing a removal reconnects what was removed.
+- **Undo and redo.** The history applies the op, the engine emits `Event::Wire(dst, input)` (new), and `CanvasEngine.pump` makes the trace into that input match the engine's wire. It removes, replaces or creates the trace through `ConnectionFactory`, with `trigger_compute=True`, as the commands did. An edit the scene made itself (eager rewiring) drops its own events, so there is nothing to redraw.
+- **Fallback.** A connection with an end the engine does not hold records the command, as before. If rewinding fails, the engine is re-synced from the scene.
+
+Tests:
+- `tests/engine.rs`: making and cutting a wire are events; cutting nothing is not.
+- `tests/test_rust_undo_manager.py`:
+    - a new connection is a `Connect` change; undo cuts the wire and removes the trace, and redo brings both back, with the node evaluated each time;
+    - removed connections come back on undo and go again on redo.
 
 ### R5e (after R5d)
 

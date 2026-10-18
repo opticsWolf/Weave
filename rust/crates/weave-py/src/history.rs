@@ -129,6 +129,35 @@ impl DocOp {
         DocOp { op: Op::SetTitle { uid, title } }
     }
 
+    /// The node of a parameter, title or state op (`None` otherwise).
+    #[getter]
+    fn uid(&self) -> Option<String> {
+        match &self.op {
+            Op::SetParam { uid, .. } | Op::SetTitle { uid, .. } | Op::SetState { uid, .. } => {
+                Some(uid.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The parameter a `set_param` op sets.
+    #[getter]
+    fn name(&self) -> Option<String> {
+        match &self.op {
+            Op::SetParam { name, .. } => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    /// The value a `set_param` op sets.
+    #[getter]
+    fn value(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match &self.op {
+            Op::SetParam { value, .. } => Ok(Some(to_py(py, value)?)),
+            _ => Ok(None),
+        }
+    }
+
     /// The nodes the op touches (what a scoped fence waits for).
     fn get_affected_node_uuids(&self) -> std::collections::HashSet<String> {
         self.op.node_uids().into_iter().map(str::to_string).collect()

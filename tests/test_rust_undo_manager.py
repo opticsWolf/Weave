@@ -352,3 +352,162 @@ def test_a_native_op_that_cannot_apply_records_nothing(engine_canvas):
     with pytest.raises(Exception):
         um._h.edit([weave_rs.DocOp.set_title("no-such-node", "x")], "Rename")
     assert not um.can_undo
+
+
+# ── R5d-2: widget values as SetParam ops ─────────────────────────────
+
+def _until_true(cond, timeout=5.0):
+    from PySide6.QtCore import QCoreApplication
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        if cond():
+            return True
+        time.sleep(0.005)
+    return cond()
+
+
+def _arith(canvas):
+    """21 -> A of an arithmetic node; ``op`` and ``B`` are its widgets."""
+    from weave.library.python_math import PythonArithmeticNode
+    from weave.node.base import BaseControlNode
+    from weave.node.port_utils import ConnectionFactory
+    from weave.spec.registration import canvas_class
+
+    class TwentyOne(BaseControlNode):
+        def __init__(self):
+            super().__init__("21")
+            self.add_output("out", datatype="float")
+
+        def compute(self, inputs):
+            return {"out": 21.0}
+
+    src, node = TwentyOne(), canvas_class(PythonArithmeticNode)()
+    canvas.add_node(src, (0, 0))
+    canvas.add_node(node, (200, 0))
+    a_port = next(p for p in node.inputs if p.name == "A")
+    assert ConnectionFactory.create(canvas, src.outputs[0], a_port)
+    wc = node._widget_core
+    wc.apply_port_value("op", "Multiply (A * B)")
+    # A user's edit: the manager's baseline for B is then 2.0.
+    wc.apply_port_value("B", 2.0, user_edit=True)
+    assert _until_true(lambda: node.request_data("result") == 42.0
+                       and canvas.eval_context.is_idle and not canvas.undo_manager.in_macro)
+    canvas.undo_manager._h.close_merge_window()   # the test's edits start a new entry
+    return node, wc
+
+
+def test_a_widget_edit_is_a_set_param_op_and_undo_moves_the_widget(engine_canvas):
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node, wc = _arith(canvas)
+    eng, eid = canvas.canvas_engine.engine, node._engine_link.id
+    depth = len(um._undo_stack)
+    wc.apply_port_value("B", 3.0, user_edit=True)           # what a user's edit emits
+    assert _until_true(lambda: len(um._undo_stack) == depth + 1 and not um.in_macro
+                       and node.request_data("result") == 63.0)
+    top = um._undo_stack[-1]
+    assert isinstance(top, rust_undo_manager.DocChange), type(top)
+    assert (top.inverse.kind, top.inverse.name, top.inverse.value) == ("set_param", "B", 2.0)
+    assert top.forward.value == 3.0 and eng.param(eid, "B") == 3.0
+    assert um.undo()
+    assert eng.param(eid, "B") == 2.0, "the op set the engine parameter"
+    assert _until_true(lambda: wc.get_port_value("B") == 2.0
+                       and node.request_data("result") == 42.0 and canvas.eval_context.is_idle), \
+        "the widget followed the engine and the node evaluated again"
+    assert um.redo()
+    assert _until_true(lambda: wc.get_port_value("B") == 3.0
+                       and node.request_data("result") == 63.0 and canvas.eval_context.is_idle)
+
+
+def test_a_drag_of_edits_is_one_undo_step(engine_canvas):
+    """Edits while the macro is open (each one sets off an evaluation)
+    collect as changes of one entry -- one SetParam change each, as the
+    command path makes one WidgetValueCommand each -- and undo as one."""
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node, wc = _arith(canvas)
+    depth = len(um._undo_stack)
+    for value in (3.0, 4.0, 5.0):
+        wc.apply_port_value("B", value, user_edit=True)
+        _until_true(lambda: False, 0.03)
+    assert _until_true(lambda: len(um._undo_stack) == depth + 1 and not um.in_macro
+                       and node.request_data("result") == 105.0)
+    top = um._undo_stack[-1]
+    changes = getattr(top, "_children", [top])
+    assert all(isinstance(c, rust_undo_manager.DocChange) for c in changes)
+    assert (changes[0].inverse.value, changes[-1].forward.value) == (2.0, 5.0)
+    assert um.undo()
+    assert _until_true(lambda: wc.get_port_value("B") == 2.0 and node.request_data("result") == 42.0)
+
+
+# ── R5d-3: connections as Connect / Disconnect ops ───────────────────
+
+def _pair(canvas):
+    from weave.node.base import BaseControlNode
+
+    class Src(BaseControlNode):
+        def __init__(self):
+            super().__init__("Src")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": 7}
+
+    class Sink(BaseControlNode):
+        def __init__(self):
+            super().__init__("Sink")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": inputs.get("in")}
+
+    src, sink = Src(), Sink()
+    canvas.add_node(src, (0, 0))
+    canvas.add_node(sink, (200, 0))
+    assert _until_true(lambda: canvas.eval_context.is_idle and not canvas.undo_manager.in_macro)
+    return src, sink
+
+
+def _trace_source(port):
+    traces = port.connected_traces
+    return (traces[0].source.node, traces[0].source.name) if traces else None
+
+
+def test_a_new_connection_is_a_connect_op_and_undo_removes_the_trace(engine_canvas):
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    src, sink = _pair(canvas)
+    eng = canvas.canvas_engine.engine
+    sid, kid = src._engine_state.id, sink._engine_state.id
+    assert canvas._create_connection(src.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 7)
+    top = um._undo_stack[-1]
+    assert isinstance(top, rust_undo_manager.DocChange) and top.forward.kind == "connect"
+    assert um.undo()
+    assert eng.source_of(kid, "in") is None and _trace_source(sink.inputs[0]) is None, \
+        "the op cut the wire and the scene followed"
+    assert _until_true(lambda: sink.request_data("out") is None and canvas.eval_context.is_idle)
+    assert um.redo()
+    assert eng.source_of(kid, "in") == (sid, "out")
+    assert _trace_source(sink.inputs[0]) == (src, "out")
+    assert _until_true(lambda: sink.request_data("out") == 7 and canvas.eval_context.is_idle)
+
+
+def test_removed_connections_come_back_on_undo(engine_canvas):
+    from weave.canvas.undo_commands import RemoveConnectionsCommand, get_node_uid
+    from weave.node.port_utils import ConnectionFactory
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    src, sink = _pair(canvas)
+    assert canvas._create_connection(src.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 7)
+    trace = sink.inputs[0].connected_traces[0]
+    ConnectionFactory.remove(trace, trigger_compute=True)       # what a delete does
+    um.push(RemoveConnectionsCommand([(get_node_uid(src), "out", get_node_uid(sink), "in")]))
+    assert _until_true(lambda: not um.in_macro)
+    top = um._undo_stack[-1]
+    assert isinstance(top, rust_undo_manager.DocChange) and top.forward.kind == "disconnect"
+    assert canvas.canvas_engine.engine.source_of(sink._engine_state.id, "in") is None
+    assert um.undo()
+    assert _trace_source(sink.inputs[0]) == (src, "out")
+    assert _until_true(lambda: sink.request_data("out") == 7 and canvas.eval_context.is_idle)
+    assert um.redo()
+    assert _trace_source(sink.inputs[0]) is None

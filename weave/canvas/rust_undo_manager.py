@@ -39,7 +39,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import QTimer
 
-from weave.canvas.undo_commands import CompoundCommand, UndoCommand, WidgetValueCommand
+from weave.canvas.undo_commands import (
+    AddConnectionCommand, CompoundCommand, RemoveConnectionsCommand, UndoCommand,
+    WidgetValueCommand, get_node_uid, resolve_node_by_uuid,
+)
 from weave.canvas.undo_manager import (
     UndoManager, _FENCE_WAIT_INTERVAL_MS, _dbg, log,
 )
@@ -155,6 +158,24 @@ class DocChange(UndoCommand):
     def get_affected_node_uuids(self) -> Set[str]:
         return set(self.inverse.get_affected_node_uuids()) | set(
             self.forward.get_affected_node_uuids())
+
+    # The WidgetValueCommand view of a set_param change: the stack views
+    # keep the legacy shape, and callers read these off an entry.
+    @property
+    def node_uuid(self) -> Optional[str]:
+        return self.forward.uid
+
+    @property
+    def port_name(self) -> Optional[str]:
+        return self.forward.name
+
+    @property
+    def old_value(self) -> Any:
+        return self.inverse.value
+
+    @property
+    def new_value(self) -> Any:
+        return self.forward.value
 
 
 class RustUndoManager(UndoManager):
@@ -358,7 +379,13 @@ class RustUndoManager(UndoManager):
 
     def push(self, cmd: UndoCommand) -> None:
         kind, node, name, coalesce = _classify(cmd)
-        result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
+        result = None
+        if isinstance(cmd, WidgetValueCommand):
+            result = self._push_value_natively(cmd, kind, node, name, coalesce)
+        elif isinstance(cmd, (AddConnectionCommand, RemoveConnectionsCommand)):
+            result = self._push_wires_natively(cmd, kind)
+        if result is None:
+            result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
         _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
         if result == "merged" and isinstance(cmd, WidgetValueCommand):
             self._widget_baselines[(cmd.node_uuid, cmd.port_name)] = cmd.new_value
@@ -369,6 +396,109 @@ class RustUndoManager(UndoManager):
         if (h.undo_len == h.max_steps
                 and len(self._widget_baselines) > len(self._connected_cores) * 2):
             self._gc_widget_baselines()
+
+    def _push_value_natively(self, cmd: WidgetValueCommand, kind: str, node: Optional[str],
+                             name: Optional[str], coalesce: str) -> Optional[str]:
+        """Record a widget edit as a ``SetParam`` op (R5d-2), or ``None`` to
+        record the command itself.
+
+        The edit has already happened in the widget. The engine parameter is
+        put at the command's old value (the manager's baseline, which is what
+        the command would undo to) and the op moves it to the new one, so
+        the recorded inverse is exactly the command's. The engine's own
+        event for this write is dropped: the widget already shows it.
+        """
+        if not self._h.on_document:
+            return None
+        from weave.engine.engine_link import EngineLink
+        canvas_engine = getattr(self._canvas, "canvas_engine", None)
+        target = resolve_node_by_uuid(self._canvas, cmd.node_uuid) if canvas_engine else None
+        link = getattr(target, "_engine_link", None)
+        if not isinstance(link, EngineLink) or link.engine is not canvas_engine.engine:
+            return None
+        engine = link.engine
+        try:
+            link._sync_params(target)
+            if cmd.port_name not in engine.params(link.id):
+                return None              # a control the engine holds no parameter for
+            engine.set_param_quiet(link.id, cmd.port_name, cmd.old_value)
+            op = weave_rs.DocOp.set_param(link.uid, cmd.port_name, cmd.new_value)
+            result = self._h.edit([op], cmd.description, kind, node, name, coalesce, self._now())
+        except Exception as exc:  # noqa: BLE001 - recording must not lose the edit
+            log.warning(f"UndoManager: recording {cmd.description} as an op failed ({exc}); "
+                        "recording the command")
+            return None
+        finally:
+            canvas_engine.discard_events()
+        return result
+
+    def _push_wires_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
+        """Record a connection edit as ``Connect`` / ``Disconnect`` ops (R5d-3),
+        or ``None`` to record the command itself.
+
+        The scene has already changed, and the engine with it (its wires
+        follow the scene, R5c-3). Each wire is put back as it was before
+        the edit, then the ops move it again: so the recorded inverse is
+        the engine's own record of what was there.
+        """
+        if not self._h.on_document:
+            return None
+        canvas_engine = getattr(self._canvas, "canvas_engine", None)
+        if canvas_engine is None:
+            return None
+        adding = isinstance(cmd, AddConnectionCommand)
+        connections = [cmd._connection] if adding else list(cmd._connections)
+        engine = canvas_engine.engine
+        wires = []
+        for src_uid, output, dst_uid, input_name in connections:
+            src = resolve_node_by_uuid(self._canvas, src_uid)
+            dst = resolve_node_by_uuid(self._canvas, dst_uid)
+            src_state = getattr(src, "_engine_state", None)
+            dst_state = getattr(dst, "_engine_state", None)
+            if (src_state is None or dst_state is None or src_state.engine is not engine
+                    or dst_state.engine is not engine):
+                return None              # an end the engine does not hold
+            wires.append((src_state, output, dst_state, input_name))
+        try:
+            ops = []
+            for src_state, output, dst_state, input_name in wires:
+                if adding:
+                    engine.disconnect(dst_state.id, input_name)
+                    ops.append(weave_rs.DocOp.connect(src_state.uid, output, dst_state.uid, input_name))
+                else:
+                    engine.connect(src_state.id, output, dst_state.id, input_name, False)
+                    ops.append(weave_rs.DocOp.disconnect(dst_state.uid, input_name))
+            result = self._h.edit(ops, cmd.description, kind, None, None, "window", self._now())
+        except Exception as exc:  # noqa: BLE001 - recording must not lose the edit
+            log.warning(f"UndoManager: recording {cmd.description} as ops failed ({exc}); "
+                        "recording the command")
+            # The scene is the truth: the engine follows it again.
+            for _s, _o, dst_state, _i in wires:
+                dst = canvas_engine.node_by_id(dst_state.id)
+                if dst is not None:
+                    dst_state.wires_changed(dst)
+            return None
+        finally:
+            canvas_engine.discard_events()
+        return result
+
+    def _pump(self) -> None:
+        """Widgets follow the parameters an applied op set (R5d-2)."""
+        canvas_engine = getattr(self._canvas, "canvas_engine", None)
+        if canvas_engine is None:
+            return
+        for node, name, value in canvas_engine.pump():
+            uid = get_node_uid(node)
+            if uid:
+                self._widget_baselines[(uid, name)] = value
+
+    def _refresh_baselines_for_command(self, cmd: UndoCommand) -> None:
+        if isinstance(cmd, DocChange):
+            # As for a WidgetValueCommand: the baseline is the old value.
+            if cmd.inverse.kind == "set_param":
+                self._widget_baselines[(cmd.inverse.uid, cmd.inverse.name)] = cmd.inverse.value
+            return
+        super()._refresh_baselines_for_command(cmd)
 
     def begin_macro(self, label: str = "") -> None:
         self._h.begin_macro(label)
@@ -435,8 +565,10 @@ class RustUndoManager(UndoManager):
             for op in ops:
                 if _is_doc_op(op):
                     # A native op (R5d): the history applies it to the
-                    # engine, with the engine locked for this op alone.
+                    # engine, with the engine locked for this op alone;
+                    # then the scene follows what it changed.
                     self._h.apply(op)
+                    self._pump()
                 elif redo:
                     op.redo(self._canvas)
                 else:
