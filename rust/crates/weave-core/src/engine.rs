@@ -86,6 +86,8 @@ pub enum Event {
     /// An edit asks for this state. A host-driven engine does not set it:
     /// its host runs its own state change, which writes it back (R5d-4).
     State(NodeId, NodeState),
+    /// A port was added to or removed from the node by an edit (R5d-5).
+    Ports(NodeId),
 }
 
 impl Event {
@@ -100,6 +102,7 @@ impl Event {
             Event::Wire(..) => "wire",
             Event::Title(_) => "title",
             Event::State(..) => "state",
+            Event::Ports(_) => "ports",
         }
     }
 }
@@ -628,6 +631,54 @@ impl Engine {
     }
     pub fn outputs(&self, id: NodeId) -> Result<Vec<(String, String)>, EngineError> {
         Ok(self.node(id)?.outputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect())
+    }
+
+    /// The inputs `output` of `id` feeds, in wire order.
+    pub fn targets_of(&self, id: NodeId, output: &str) -> Result<Vec<(NodeId, String)>, EngineError> {
+        let node = self.node(id)?;
+        Ok(node.outputs.iter().find(|p| p.name == output).map(|p| p.targets.clone()).unwrap_or_default())
+    }
+
+    /// Add one port at the end (an edit, R5d-5). The node's other ports
+    /// and their wires stay.
+    pub fn add_port(
+        &mut self,
+        id: NodeId,
+        name: &str,
+        datatype: &str,
+        output: bool,
+    ) -> Result<(), EngineError> {
+        let (mut inputs, mut outputs) = (self.inputs(id)?, self.outputs(id)?);
+        let side = if output { &mut outputs } else { &mut inputs };
+        if side.iter().any(|(n, _)| n == name) {
+            return Err(EngineError::NoPort {
+                node: id,
+                port: format!("{name} (already there)"),
+                kind: "new",
+            });
+        }
+        side.push((name.to_string(), datatype.to_string()));
+        self.set_ports(id, inputs, outputs)?;
+        self.emit(Event::Ports(id));
+        Ok(())
+    }
+
+    /// Remove one port and cut its wires (an edit, R5d-5).
+    pub fn remove_port(&mut self, id: NodeId, name: &str, output: bool) -> Result<(), EngineError> {
+        let (mut inputs, mut outputs) = (self.inputs(id)?, self.outputs(id)?);
+        let side = if output { &mut outputs } else { &mut inputs };
+        let before = side.len();
+        side.retain(|(n, _)| n != name);
+        if side.len() == before {
+            return Err(EngineError::NoPort {
+                node: id,
+                port: name.into(),
+                kind: if output { "output" } else { "input" },
+            });
+        }
+        self.set_ports(id, inputs, outputs)?;
+        self.emit(Event::Ports(id));
+        Ok(())
     }
     pub fn params(&self, id: NodeId) -> Result<&IndexMap<String, Param>, EngineError> {
         Ok(&self.node(id)?.params)

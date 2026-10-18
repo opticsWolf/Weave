@@ -104,6 +104,22 @@ pub enum Op {
         uid: String,
         meta: NodeMeta,
     },
+    /// A port added at the end of its side (R5d-5). `description` is the
+    /// host's (a tooltip), kept so an undone removal brings it back.
+    AddPort {
+        uid: String,
+        name: String,
+        datatype: String,
+        output: bool,
+        description: String,
+    },
+    /// A port removed, with its wires.
+    RemovePort {
+        uid: String,
+        name: String,
+        output: bool,
+        description: String,
+    },
     /// Applied by the host, never by [`Document::apply`].
     Host(Box<HostOp>),
 }
@@ -119,7 +135,9 @@ impl Op {
             | Op::SetParam { uid, .. }
             | Op::SetTitle { uid, .. }
             | Op::SetState { uid, .. }
-            | Op::SetMeta { uid, .. } => vec![uid.as_str()],
+            | Op::SetMeta { uid, .. }
+            | Op::AddPort { uid, .. }
+            | Op::RemovePort { uid, .. } => vec![uid.as_str()],
             Op::Host(host) => host.uids.iter().map(String::as_str).collect(),
         }
     }
@@ -228,6 +246,51 @@ impl Document {
     pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
         match op {
             Op::Host(_) => Err(DocError::HostOp),
+            Op::AddPort { uid, name, datatype, output, description } => {
+                let id = self.resolve(eng, uid)?;
+                eng.add_port(id, name, datatype, *output)?;
+                Ok(vec![Op::RemovePort {
+                    uid: uid.clone(),
+                    name: name.clone(),
+                    output: *output,
+                    description: description.clone(),
+                }])
+            }
+            Op::RemovePort { uid, name, output, description } => {
+                let id = self.resolve(eng, uid)?;
+                let side = if *output { eng.outputs(id)? } else { eng.inputs(id)? };
+                let datatype =
+                    side.iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()).unwrap_or_default();
+                // The wires the port had, to bring back after the port.
+                let mut wires = Vec::new();
+                if *output {
+                    for (dst, input) in eng.targets_of(id, name)? {
+                        wires.push(Op::Connect {
+                            src: uid.clone(),
+                            output: name.clone(),
+                            dst: eng.uid(dst)?.to_string(),
+                            input,
+                        });
+                    }
+                } else if let Some((src, out)) = eng.source_of(id, name) {
+                    wires.push(Op::Connect {
+                        src: eng.uid(src)?.to_string(),
+                        output: out,
+                        dst: uid.clone(),
+                        input: name.clone(),
+                    });
+                }
+                eng.remove_port(id, name, *output)?;
+                let mut inverse = vec![Op::AddPort {
+                    uid: uid.clone(),
+                    name: name.clone(),
+                    datatype,
+                    output: *output,
+                    description: description.clone(),
+                }];
+                inverse.extend(wires);
+                Ok(inverse)
+            }
             Op::AddNode(snap) => {
                 if self.resolve(eng, &snap.uid).is_ok() {
                     return Err(DocError::Duplicate(snap.uid.clone()));
@@ -678,6 +741,39 @@ mod tests {
         t.doc.apply_native(&mut t.eng, &ops[1]).unwrap();
         let aid = t.id(&a);
         assert_eq!(t.eng.param(aid, "value").unwrap(), Value::Float(21.0));
+    }
+
+    #[test]
+    fn removing_a_port_and_undoing_brings_back_the_port_and_its_wire() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        let (eng, now) = (&mut t.eng, t.now);
+        let op =
+            Op::RemovePort { uid: m.clone(), name: "A".into(), output: false, description: "first".into() };
+        t.doc.edit(eng, "Remove port", Kind::Structure, vec![op], now).unwrap();
+        t.settle();
+        let mid = t.id(&m);
+        assert!(!t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "A"));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        t.settle();
+        let aid = t.id(&a);
+        assert_eq!(t.eng.inputs(mid).unwrap().last().unwrap().0, "A", "back, at the end");
+        assert_eq!(t.eng.source_of(mid, "A"), Some((aid, "out".to_string())), "with its wire");
+        assert_eq!(t.value(&m), Value::Float(42.0));
+        // And adding one is undone by removing it.
+        let (eng, now) = (&mut t.eng, t.now);
+        let add = Op::AddPort {
+            uid: m.clone(),
+            name: "extra".into(),
+            datatype: "float".into(),
+            output: false,
+            description: String::new(),
+        };
+        t.doc.edit(eng, "Add port", Kind::Structure, vec![add], now).unwrap();
+        t.settle();
+        assert!(t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert!(!t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
     }
 
     #[test]

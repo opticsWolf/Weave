@@ -40,9 +40,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from PySide6.QtCore import QTimer
 
 from weave.canvas.undo_commands import (
-    AddConnectionCommand, CompoundCommand, MoveNodesCommand, NodePropertyCommand,
-    NodeTitleCommand, RemoveConnectionsCommand, ResizeNodeCommand, ToggleMinimizeCommand,
-    UndoCommand, WidgetValueCommand, get_node_uid, resolve_node_by_uuid,
+    AddConnectionCommand, AddPortCommand, AddPortsCommand, CompoundCommand, MoveNodesCommand,
+    NodePropertyCommand, NodeTitleCommand, RemoveConnectionsCommand, RemovePortCommand,
+    ResizeNodeCommand, ToggleMinimizeCommand, UndoCommand, WidgetValueCommand, get_node_uid,
+    resolve_node_by_uuid,
 )
 from weave.canvas.undo_manager import (
     UndoManager, _FENCE_WAIT_INTERVAL_MS, _dbg, log,
@@ -441,6 +442,8 @@ class RustUndoManager(UndoManager):
             result = self._push_states_natively(cmd, kind)
         elif isinstance(cmd, (MoveNodesCommand, ResizeNodeCommand, ToggleMinimizeCommand)):
             result = self._push_layout_natively(cmd, kind)
+        elif isinstance(cmd, (AddPortCommand, AddPortsCommand, RemovePortCommand)):
+            result = self._push_ports_natively(cmd, kind)
         if result is None:
             result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
         _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
@@ -648,6 +651,77 @@ class RustUndoManager(UndoManager):
                for (_uid, pos, size, minimized), state in zip(after, states)]
         return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
 
+    def _push_ports_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
+        """Port edits as ``AddPort`` / ``RemovePort`` ops (R5d-5).
+
+        The scene has the edit already. The engine is brought to the scene
+        before it (the port back, with the wires a removal saved), then the
+        ops make the edit, so a removal's inverse brings the port and its
+        wires back."""
+        from weave.engine.engine_link import EngineLink, _datatype
+        state = self._held(cmd._node_uuid)
+        node = resolve_node_by_uuid(self._canvas, cmd._node_uuid)
+        if not isinstance(state, EngineLink) or node is None:
+            return None
+        engine = state.engine
+        if isinstance(cmd, RemovePortCommand):
+            if not cmd._port_name:
+                return None
+            ends = []
+            for src_uid, out, dst_uid, inp in cmd._saved_connections:
+                src_state, dst_state = self._held(src_uid), self._held(dst_uid)
+                if src_state is None or dst_state is None:
+                    return None
+                ends.append((src_state, out, dst_state, inp))
+            output = bool(cmd._is_output)
+            datatype = str(cmd._port_state.get("datatype", "any") or "any")
+            description = str(cmd._port_state.get("description", "") or "")
+
+            def rewind():
+                state.sync_ports(node)
+                engine.add_port(state.id, cmd._port_name, datatype, output)
+                for src_state, out, dst_state, inp in ends:
+                    engine.connect(src_state.id, out, dst_state.id, inp, False)
+
+            ops = [weave_rs.DocOp.remove_port(state.uid, cmd._port_name, output, description)]
+        else:
+            configs = ([{"name": cmd._port_name, "is_output": cmd._is_output}]
+                       if isinstance(cmd, AddPortCommand) else list(cmd._port_configs))
+            ops, added = [], []
+            for config in configs:
+                output = bool(config.get("is_output", False))
+                side = node.outputs if output else node.inputs
+                port = next((p for p in side if p.name == config["name"]), None)
+                if port is None:
+                    return None
+                added.append((config["name"], output))
+                ops.append(weave_rs.DocOp.add_port(state.uid, config["name"], _datatype(port), output,
+                                                   str(config.get("description", "") or "")))
+
+            def rewind():
+                state.sync_ports(node)
+                for name, output in added:
+                    engine.remove_port(state.id, name, output)
+
+        return self._record_ops(cmd, kind, ops, rewind=rewind, settle=state.forget_ports)
+
+    def _show_ports(self, op: Any) -> None:
+        """Make the scene's port match an applied port op (R5d-5): the port
+        added at the end of its side, or removed with its traces."""
+        node = self._canvas.canvas_engine.node_of(op.uid)
+        if node is None:
+            return
+        name, datatype, output, description = op.port
+        side = node.outputs if output else node.inputs
+        present = any(p.name == name for p in side)
+        if op.kind == "add_port" and not present:
+            getattr(node, "add_output" if output else "add_input")(name, datatype, description)
+        elif op.kind == "remove_port" and present:
+            node.remove_port(name, is_output=output)
+        link = getattr(node, "_engine_link", None)
+        if link is not None:
+            link.forget_ports()
+
     def _pump(self) -> None:
         """Widgets follow the parameters an applied op set (R5d-2)."""
         canvas_engine = getattr(self._canvas, "canvas_engine", None)
@@ -741,6 +815,8 @@ class RustUndoManager(UndoManager):
                     if op.kind == "set_meta":
                         # Layout is the document's alone: no engine event.
                         self._canvas.canvas_engine.show_layout(op.uid, op.meta)
+                    elif op.kind in ("add_port", "remove_port"):
+                        self._show_ports(op)
                 elif redo:
                     op.redo(self._canvas)
                 else:

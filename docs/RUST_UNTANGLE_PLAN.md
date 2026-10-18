@@ -335,7 +335,7 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | R5d-2 (done) | Widget values: `WidgetValueCommand` → `SetParam` | A user edit is recorded as an op; undo sets the engine param and the widget follows it (with R5c-6b) |
 | R5d-3 (done) | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
 | R5d-4 (done) | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
-| R5d-5 | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
+| R5d-5 (done) | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
 | R5d-6 | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
 | R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
 
@@ -400,6 +400,17 @@ Tests:
     - a rename is a `SetTitle` change, and undo/redo rename the node;
     - a state change is a `SetState` change run by the node itself: undo goes back through `set_state`, and `state_changed` fires;
     - a move, a resize and a minimize are `SetMeta` changes, and three undos put the node back as it was.
+
+### R5d-5 (done): ports are `AddPort` / `RemovePort` ops
+
+- **Ops.** `AddPort { uid, name, datatype, output, description }` adds a port at the end of its side, and its inverse removes it. `RemovePort` removes a port and cuts its wires; its inverse adds the port back at the end and reconnects every wire it had. The description is the host's (a tooltip), carried by the op so an undone removal restores it. `Engine::add_port` / `remove_port` emit `Event::Ports`, for other front ends.
+- **Recording.** `AddPortCommand`, `AddPortsCommand` and `RemovePortCommand` on a linked node become these ops. The engine is brought to the scene as it was before the edit (a removed port back, with the wires the command saved), then the ops make the edit. After an applied port op the scene port is added or removed to match, and the link forgets its ports, so the next gather re-syncs the engine's port order from the scene. As with `RemovePortCommand.undo`, a port brought back goes at the end.
+- **Context.** Nothing in Weave records these commands today: dynamic ports change as a consequence of a widget edit, which R5d-2 already covers. The ops are for plugins that push the commands and for other front ends.
+- **A bug fixed on the way.** `RemovePortCommand` read its port name with an operator-precedence slip, so a port object always gave `None` and the command did nothing. It now takes the port's name.
+
+Tests:
+- `document.rs`: removing a port and undoing brings back the port, at the end, with its wire; adding one is undone by removing it.
+- `tests/test_rust_undo_manager.py`: a removed port comes back with its trace on undo and goes again on redo; an added port is removed on undo and back on redo.
 
 ### R5e (after R5d)
 

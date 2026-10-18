@@ -624,3 +624,47 @@ def test_a_move_a_resize_and_a_minimize_are_set_meta_ops(engine_canvas):
     assert um.undo()
     assert node.pos() == old_pos, "the old position back"
     assert um.redo() and node.pos() == QPointF(300, 40)
+
+
+# ── R5d-5: ports as AddPort / RemovePort ops ─────────────────────────
+
+def test_removing_a_port_and_undoing_brings_it_back_with_its_wire(engine_canvas):
+    from weave.canvas.undo_commands import RemovePortCommand
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    src, sink = _pair(canvas)
+    assert canvas._create_connection(src.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 7)
+    um._h.close_merge_window()
+    port = sink.inputs[0]
+    cmd = RemovePortCommand(sink, port)               # made before the removal, as the
+    sink.remove_port("in", is_output=False)           # command captures the port's wires
+    um.push(cmd)
+    assert _until_true(lambda: not um.in_macro)
+    _label, pairs = um._h.entries()[-1]
+    assert [op.kind for op in pairs[0][1]] == ["remove_port"]
+    eng, kid = canvas.canvas_engine.engine, sink._engine_state.id
+    assert not any(name == "in" for name, _t in eng.inputs(kid))
+    assert um.undo()
+    assert [p.name for p in sink.inputs] == ["in"], "the scene port is back"
+    assert _trace_source(sink.inputs[0]) == (src, "out"), "with its wire"
+    assert eng.source_of(kid, "in") == (src._engine_state.id, "out")
+    assert _until_true(lambda: sink.request_data("out") == 7 and canvas.eval_context.is_idle)
+    _until_true(lambda: not um.in_macro, 1.0)
+    assert um.redo()
+    assert [p.name for p in sink.inputs] == []
+
+
+def test_adding_a_port_is_undone_by_removing_it(engine_canvas):
+    from weave.canvas.undo_commands import AddPortCommand
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    src, sink = _pair(canvas)
+    sink.add_input("extra", "any", "")
+    um.push(AddPortCommand(sink, "extra", "any", is_output=False))
+    assert _until_true(lambda: not um.in_macro)
+    _label, pairs = um._h.entries()[-1]
+    assert [op.kind for op in pairs[0][1]] == ["add_port"]
+    assert um.undo()
+    assert [p.name for p in sink.inputs] == ["in"]
+    _until_true(lambda: not um.in_macro, 1.0)
+    assert um.redo()
+    assert [p.name for p in sink.inputs] == ["in", "extra"]

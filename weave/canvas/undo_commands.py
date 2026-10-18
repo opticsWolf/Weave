@@ -578,7 +578,10 @@ class RemovePortCommand(UndoCommand):
     def __init__(self, node, port) -> None:
         super().__init__()
         self._node_uuid = get_node_uid(node)
-        self._port_name = getattr(port, 'name', None) or port if isinstance(port, str) else None
+        # The port object's name, or the name itself. (Unparenthesised, this
+        # read as ``(... or port) if isinstance(port, str) else None``: a
+        # port object always got None, and the command did nothing.)
+        self._port_name = getattr(port, 'name', None) or (port if isinstance(port, str) else None)
         self._is_output = getattr(port, 'is_output', False)
 
         self._port_state = {}

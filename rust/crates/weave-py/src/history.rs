@@ -102,7 +102,8 @@ pub struct DocOp {
 #[pymethods]
 impl DocOp {
     /// `"add_node"`, `"remove_node"`, `"connect"`, `"disconnect"`,
-    /// `"set_param"`, `"set_title"`, `"set_state"` or `"set_meta"`.
+    /// `"set_param"`, `"set_title"`, `"set_state"`, `"set_meta"`,
+    /// `"add_port"` or `"remove_port"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match &self.op {
@@ -114,6 +115,8 @@ impl DocOp {
             Op::SetTitle { .. } => "set_title",
             Op::SetState { .. } => "set_state",
             Op::SetMeta { .. } => "set_meta",
+            Op::AddPort { .. } => "add_port",
+            Op::RemovePort { .. } => "remove_port",
             Op::Host(_) => "host",
         }
     }
@@ -170,6 +173,34 @@ impl DocOp {
         }
     }
 
+    /// Add a port at the end of its side.
+    #[staticmethod]
+    #[pyo3(signature = (uid, name, datatype, output=false, description=String::new()))]
+    fn add_port(uid: String, name: String, datatype: String, output: bool, description: String) -> Self {
+        DocOp { op: Op::AddPort { uid, name, datatype, output, description } }
+    }
+
+    /// Remove a port and its wires.
+    #[staticmethod]
+    #[pyo3(signature = (uid, name, output=false, description=String::new()))]
+    fn remove_port(uid: String, name: String, output: bool, description: String) -> Self {
+        DocOp { op: Op::RemovePort { uid, name, output, description } }
+    }
+
+    /// `(name, datatype | None, output, description)` of a port op.
+    #[getter]
+    fn port(&self) -> Option<(String, Option<String>, bool, String)> {
+        match &self.op {
+            Op::AddPort { name, datatype, output, description, .. } => {
+                Some((name.clone(), Some(datatype.clone()), *output, description.clone()))
+            }
+            Op::RemovePort { name, output, description, .. } => {
+                Some((name.clone(), None, *output, description.clone()))
+            }
+            _ => None,
+        }
+    }
+
     /// The title a `set_title` op sets.
     #[getter]
     fn title(&self) -> Option<String> {
@@ -204,7 +235,9 @@ impl DocOp {
             Op::SetParam { uid, .. }
             | Op::SetTitle { uid, .. }
             | Op::SetState { uid, .. }
-            | Op::SetMeta { uid, .. } => Some(uid.clone()),
+            | Op::SetMeta { uid, .. }
+            | Op::AddPort { uid, .. }
+            | Op::RemovePort { uid, .. } => Some(uid.clone()),
             _ => None,
         }
     }

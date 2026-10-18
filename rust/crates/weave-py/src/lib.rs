@@ -610,6 +610,18 @@ impl Engine {
         self.lock()?.clear_values(node(node_id), which).map_err(err)
     }
 
+    /// Add one port at the end of its side (an edit; `Event::Ports`).
+    #[pyo3(signature = (node_id, name, datatype, output=false))]
+    fn add_port(&self, node_id: u32, name: &str, datatype: &str, output: bool) -> PyResult<()> {
+        self.lock()?.add_port(node(node_id), name, datatype, output).map_err(err)
+    }
+
+    /// Remove one port and cut its wires (an edit; `Event::Ports`).
+    #[pyo3(signature = (node_id, name, output=false))]
+    fn remove_port(&self, node_id: u32, name: &str, output: bool) -> PyResult<()> {
+        self.lock()?.remove_port(node(node_id), name, output).map_err(err)
+    }
+
     /// The host pulls and evaluates the node itself: plans stop at it.
     fn set_opaque(&self, node_id: u32, opaque: bool) -> PyResult<()> {
         self.lock()?.set_opaque(node(node_id), opaque).map_err(err)
@@ -796,6 +808,7 @@ impl Engine {
                         "wire" => Ok("wire"),
                         "title" => Ok("title"),
                         "state" => Ok("state"),
+                        "ports" => Ok("ports"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -824,6 +837,7 @@ impl Engine {
                 Event::Wire(n, input) => ("wire", n.0, Some(input)),
                 Event::Title(n) => ("title", n.0, None),
                 Event::State(n, state) => ("state", n.0, Some(state.name().to_string())),
+                Event::Ports(n) => ("ports", n.0, None),
             })
             .collect())
     }
