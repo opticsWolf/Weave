@@ -549,6 +549,12 @@ impl Document {
         self.scoped_fence = scoped;
     }
 
+    /// Set a node's layout without recording it: a host telling the
+    /// document where a node is before it records an edit of it (R5d-4).
+    pub fn set_meta_quiet(&mut self, uid: &str, meta: NodeMeta) {
+        self.meta.insert(uid.to_string(), meta);
+    }
+
     // ── host-applied edits (R5d) ─────────────────────────────────
 
     /// Record a command the host has already applied, as a host op pair.

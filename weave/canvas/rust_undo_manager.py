@@ -40,8 +40,9 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from PySide6.QtCore import QTimer
 
 from weave.canvas.undo_commands import (
-    AddConnectionCommand, CompoundCommand, RemoveConnectionsCommand, UndoCommand,
-    WidgetValueCommand, get_node_uid, resolve_node_by_uuid,
+    AddConnectionCommand, CompoundCommand, MoveNodesCommand, NodePropertyCommand,
+    NodeTitleCommand, RemoveConnectionsCommand, ResizeNodeCommand, ToggleMinimizeCommand,
+    UndoCommand, WidgetValueCommand, get_node_uid, resolve_node_by_uuid,
 )
 from weave.canvas.undo_manager import (
     UndoManager, _FENCE_WAIT_INTERVAL_MS, _dbg, log,
@@ -132,6 +133,56 @@ _DocOp = getattr(weave_rs, "DocOp", None) if weave_rs is not None else None
 
 def _is_doc_op(op: Any) -> bool:
     return _DocOp is not None and isinstance(op, _DocOp)
+
+
+def _legacy_views(label: str, inverse: List[Any], forward: List[Any]) -> List[UndoCommand]:
+    """The commands a native change replaced (R5d), rebuilt from its ops to
+    describe it on the stack views. They are descriptions: undo and redo go
+    through the history. Each is marked ``_native``."""
+    from PySide6.QtCore import QPointF
+    from weave.engine.enums import NodeState
+    kinds = {op.kind for op in forward}
+    views: List[UndoCommand] = []
+    if kinds == {"set_param"}:
+        old = {(op.uid, op.name): op.value for op in inverse}
+        views = [WidgetValueCommand(op.uid, op.name, old.get((op.uid, op.name)), op.value)
+                 for op in forward]
+    elif kinds == {"connect"}:
+        views = [AddConnectionCommand(tuple(op.connection)) for op in forward]
+    elif kinds == {"disconnect"}:
+        removed = [tuple(op.connection) for op in inverse if op.kind == "connect"]
+        views = [RemoveConnectionsCommand(removed)]
+    elif kinds == {"set_title"}:
+        old = {op.uid: op.title for op in inverse}
+        views = [NodeTitleCommand(op.uid, old.get(op.uid, ""), op.title) for op in forward]
+    elif kinds == {"set_state"}:
+        old = {op.uid: op.state for op in inverse}
+        changes = [(op.uid, NodeState[old[op.uid]], NodeState[op.state])
+                   for op in forward if op.uid in old]
+        views = [NodePropertyCommand(changes, "set_state", label)]
+    elif kinds == {"set_meta"}:
+        old = {op.uid: op.meta for op in inverse}
+        moves, toggles = {}, []
+        for op in forward:
+            (pos, size, minimized), before = op.meta, old.get(op.uid)
+            if before is None:
+                continue
+            (old_pos, old_size, old_min) = before
+            if size is not None and old_size is not None and size != old_size:
+                views.append(ResizeNodeCommand(op.uid, *old_size, *size))
+            elif minimized != old_min:
+                toggles.append((op.uid, minimized))
+            else:
+                moves[op.uid] = (QPointF(*old_pos), QPointF(*pos))
+        if moves:
+            views.append(MoveNodesCommand(moves))
+        if toggles:
+            views.append(ToggleMinimizeCommand(toggles))
+    if not views:
+        views = [DocChange(label, inverse[0], forward[0])]
+    for view in views:
+        view._native = True
+    return views
 
 
 class DocChange(UndoCommand):
@@ -384,6 +435,12 @@ class RustUndoManager(UndoManager):
             result = self._push_value_natively(cmd, kind, node, name, coalesce)
         elif isinstance(cmd, (AddConnectionCommand, RemoveConnectionsCommand)):
             result = self._push_wires_natively(cmd, kind)
+        elif isinstance(cmd, NodeTitleCommand):
+            result = self._push_title_natively(cmd, kind)
+        elif isinstance(cmd, NodePropertyCommand) and cmd._method == "set_state":
+            result = self._push_states_natively(cmd, kind)
+        elif isinstance(cmd, (MoveNodesCommand, ResizeNodeCommand, ToggleMinimizeCommand)):
+            result = self._push_layout_natively(cmd, kind)
         if result is None:
             result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
         _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
@@ -482,6 +539,115 @@ class RustUndoManager(UndoManager):
             canvas_engine.discard_events()
         return result
 
+    def _held(self, uid: str) -> Optional[Any]:
+        """The engine state of the node *uid* when this canvas engine holds
+        it and the history is on it; else ``None`` (record the command)."""
+        canvas_engine = getattr(self._canvas, "canvas_engine", None)
+        if canvas_engine is None or not self._h.on_document or not uid:
+            return None
+        node = resolve_node_by_uuid(self._canvas, uid)
+        state = getattr(node, "_engine_state", None)
+        if state is None or state.engine is not canvas_engine.engine:
+            return None
+        return state
+
+    def _record_ops(self, cmd: UndoCommand, kind: str, ops: List[Any],
+                    rewind: Callable[[], None], settle: Callable[[], None]) -> Optional[str]:
+        """Rewind the engine/document to before *cmd*, record *ops* (which
+        redo it), then *settle* back to what the scene shows. ``None`` when
+        that fails: the command is recorded instead."""
+        canvas_engine = self._canvas.canvas_engine
+        try:
+            rewind()
+            result = self._h.edit(ops, cmd.description, kind, None, None, "window", self._now())
+            settle()
+        except Exception as exc:  # noqa: BLE001 - recording must not lose the edit
+            log.warning(f"UndoManager: recording {cmd.description} as ops failed ({exc}); "
+                        "recording the command")
+            try:
+                settle()
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+        finally:
+            canvas_engine.discard_events()
+        return result
+
+    def _push_title_natively(self, cmd: NodeTitleCommand, kind: str) -> Optional[str]:
+        """A rename as a ``SetTitle`` op (R5d-4)."""
+        state = self._held(cmd.node_uuid)
+        if state is None:
+            return None
+        engine = state.engine
+        return self._record_ops(
+            cmd, kind, [weave_rs.DocOp.set_title(state.uid, cmd.new_title)],
+            rewind=lambda: engine.set_title(state.id, cmd.old_title),
+            settle=lambda: None)
+
+    def _push_states_natively(self, cmd: NodePropertyCommand, kind: str) -> Optional[str]:
+        """State changes as ``SetState`` ops (R5d-4).
+
+        The nodes already show the new states. The engine is put at the
+        old ones so each op records the right inverse -- a host-driven
+        engine only *asks* for a state, it does not set it -- and then back
+        at the new ones, which a linked node reads its state from."""
+        states = []
+        for uid, old, new in cmd._changes:
+            state = self._held(uid)
+            if state is None or not hasattr(old, "name") or not hasattr(new, "name"):
+                return None
+            states.append((state, old.name, new.name))
+        engine = self._canvas.canvas_engine.engine
+
+        def put(index):
+            for state, *names in states:
+                engine.set_state_quiet(state.id, names[index])
+
+        ops = [weave_rs.DocOp.set_state(state.uid, new) for state, _old, new in states]
+        return self._record_ops(cmd, kind, ops, rewind=lambda: put(0), settle=lambda: put(1))
+
+    def _push_layout_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
+        """Moves, resizes and minimize toggles as ``SetMeta`` ops (R5d-4).
+
+        The document is told each node's layout before the edit, then the
+        ops set the layout after it. A move leaves the size alone (``None``).
+        """
+        before: List[Tuple[str, Tuple[float, float], Any, bool]] = []
+        after: List[Tuple[str, Tuple[float, float], Any, bool]] = []
+        if isinstance(cmd, MoveNodesCommand):
+            for uid, (old_pos, new_pos) in cmd._moves.items():
+                node = resolve_node_by_uuid(self._canvas, uid)
+                minimized = bool(getattr(node, "is_minimized", False))
+                before.append((uid, (old_pos.x(), old_pos.y()), None, minimized))
+                after.append((uid, (new_pos.x(), new_pos.y()), None, minimized))
+        elif isinstance(cmd, ResizeNodeCommand):
+            node = resolve_node_by_uuid(self._canvas, cmd._uid)
+            if node is None:
+                return None
+            pos = (node.pos().x(), node.pos().y())
+            minimized = bool(getattr(node, "is_minimized", False))
+            before.append((cmd._uid, pos, cmd._old_size, minimized))
+            after.append((cmd._uid, pos, cmd._new_size, minimized))
+        else:
+            for uid, now_minimized in cmd._toggles:
+                node = resolve_node_by_uuid(self._canvas, uid)
+                if node is None:
+                    return None
+                pos = (node.pos().x(), node.pos().y())
+                before.append((uid, pos, None, not now_minimized))
+                after.append((uid, pos, None, bool(now_minimized)))
+        states = [self._held(uid) for uid, *_ in after]
+        if not after or any(state is None for state in states):
+            return None
+
+        def rewind():
+            for (_uid, pos, size, minimized), state in zip(before, states):
+                self._h.set_meta_quiet(state.uid, pos, size, minimized)
+
+        ops = [weave_rs.DocOp.set_meta(state.uid, pos, size, minimized)
+               for (_uid, pos, size, minimized), state in zip(after, states)]
+        return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
+
     def _pump(self) -> None:
         """Widgets follow the parameters an applied op set (R5d-2)."""
         canvas_engine = getattr(self._canvas, "canvas_engine", None)
@@ -493,6 +659,8 @@ class RustUndoManager(UndoManager):
                 self._widget_baselines[(uid, name)] = value
 
     def _refresh_baselines_for_command(self, cmd: UndoCommand) -> None:
+        # A native value change is shown as a WidgetValueCommand, which the
+        # base class handles; a bare DocChange is its fallback.
         if isinstance(cmd, DocChange):
             # As for a WidgetValueCommand: the baseline is the old value.
             if cmd.inverse.kind == "set_param":
@@ -538,9 +706,10 @@ class RustUndoManager(UndoManager):
         label, pairs = entry
         commands = []
         for inverse, forward in pairs:
-            if _is_doc_op(inverse):
-                # A change made of native ops (R5d): no Python command.
-                commands.append(DocChange(label, inverse, forward))
+            if isinstance(inverse, list):
+                # A change made of native ops (R5d): shown as the command it
+                # replaced, so the stack keeps its shape.
+                commands.extend(_legacy_views(label, inverse, forward))
                 continue
             if forward is not inverse:
                 inverse.try_merge(forward)
@@ -569,6 +738,9 @@ class RustUndoManager(UndoManager):
                     # then the scene follows what it changed.
                     self._h.apply(op)
                     self._pump()
+                    if op.kind == "set_meta":
+                        # Layout is the document's alone: no engine event.
+                        self._canvas.canvas_engine.show_layout(op.uid, op.meta)
                 elif redo:
                     op.redo(self._canvas)
                 else:

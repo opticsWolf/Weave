@@ -27,8 +27,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use weave_core::document::{Document as CoreDocument, HostOp, Op};
+use weave_core::document::{Document as CoreDocument, HostOp, NodeMeta, Op};
 use weave_core::history::{Change, Entry, History as CoreHistory, HistoryConfig, Kind};
+use weave_core::node::NodeState;
 
 use crate::convert::{to_py, to_value};
 use crate::doc::{doc_err, history_event_py, parse_coalesce, pushed_name, HostFactory};
@@ -71,11 +72,22 @@ fn ops_py(py: Python<'_>, ops: Vec<Op>) -> PyResult<Vec<Py<PyAny>>> {
 
 type EntryView = (String, Vec<(Py<PyAny>, Py<PyAny>)>);
 
+/// `((x, y), (w, h) | None, minimized)`.
+type MetaTuple = ((f64, f64), Option<(f64, f64)>, bool);
+
+/// One `(inverse, forward)` pair per change: a host change as its command
+/// (both ops are that one object), a native change as two lists holding
+/// every op of the change, so a view can describe all of it.
 fn entry_py(py: Python<'_>, e: &Entry<Op>) -> PyResult<EntryView> {
     let mut pairs = Vec::new();
     for c in &e.changes {
-        if let (Some(inv), Some(fwd)) = (c.inverse.first(), c.forward.first()) {
+        let (Some(inv), Some(fwd)) = (c.inverse.first(), c.forward.first()) else { continue };
+        if matches!(fwd, Op::Host(_)) {
             pairs.push((op_py(py, inv)?, op_py(py, fwd)?));
+        } else {
+            let inverse = pyo3::types::PyList::new(py, ops_py(py, c.inverse.clone())?)?;
+            let forward = pyo3::types::PyList::new(py, ops_py(py, c.forward.clone())?)?;
+            pairs.push((inverse.into_any().unbind(), forward.into_any().unbind()));
         }
     }
     Ok((e.label.clone(), pairs))
@@ -129,13 +141,70 @@ impl DocOp {
         DocOp { op: Op::SetTitle { uid, title } }
     }
 
+    /// `state`: `"NORMAL"`, `"PASSTHROUGH"`, `"DISABLED"`, ...
+    #[staticmethod]
+    fn set_state(uid: String, state: &str) -> PyResult<Self> {
+        let state = NodeState::parse(state)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown state {state:?}")))?;
+        Ok(DocOp { op: Op::SetState { uid, state } })
+    }
+
+    /// The node's whole layout: position, size (`None`: leave it) and
+    /// whether it is minimized.
+    #[staticmethod]
+    #[pyo3(signature = (uid, pos, size=None, minimized=false))]
+    fn set_meta(uid: String, pos: (f64, f64), size: Option<(f64, f64)>, minimized: bool) -> Self {
+        DocOp { op: Op::SetMeta { uid, meta: NodeMeta { pos, size, minimized } } }
+    }
+
+    /// `(src, output, dst, input)` of a `connect` op; `(None, None, dst,
+    /// input)` of a `disconnect` op.
+    #[getter]
+    fn connection(&self) -> Option<(Option<String>, Option<String>, String, String)> {
+        match &self.op {
+            Op::Connect { src, output, dst, input } => {
+                Some((Some(src.clone()), Some(output.clone()), dst.clone(), input.clone()))
+            }
+            Op::Disconnect { dst, input } => Some((None, None, dst.clone(), input.clone())),
+            _ => None,
+        }
+    }
+
+    /// The title a `set_title` op sets.
+    #[getter]
+    fn title(&self) -> Option<String> {
+        match &self.op {
+            Op::SetTitle { title, .. } => Some(title.clone()),
+            _ => None,
+        }
+    }
+
+    /// The state a `set_state` op sets, by name.
+    #[getter]
+    fn state(&self) -> Option<&'static str> {
+        match &self.op {
+            Op::SetState { state, .. } => Some(state.name()),
+            _ => None,
+        }
+    }
+
+    /// `((x, y), (w, h) | None, minimized)` of a `set_meta` op.
+    #[getter]
+    fn meta(&self) -> Option<MetaTuple> {
+        match &self.op {
+            Op::SetMeta { meta, .. } => Some((meta.pos, meta.size, meta.minimized)),
+            _ => None,
+        }
+    }
+
     /// The node of a parameter, title or state op (`None` otherwise).
     #[getter]
     fn uid(&self) -> Option<String> {
         match &self.op {
-            Op::SetParam { uid, .. } | Op::SetTitle { uid, .. } | Op::SetState { uid, .. } => {
-                Some(uid.clone())
-            }
+            Op::SetParam { uid, .. }
+            | Op::SetTitle { uid, .. }
+            | Op::SetState { uid, .. }
+            | Op::SetMeta { uid, .. } => Some(uid.clone()),
             _ => None,
         }
     }
@@ -277,6 +346,24 @@ impl History {
         );
         let doc = CoreDocument::with_config(Arc::new(HostFactory { python: factory }), cfg);
         History { inner: Mutex::new(Store::Document { doc: Box::new(doc), engine }) }
+    }
+
+    /// Tell the document where a node is, without recording it: the layout
+    /// before an edit the host is about to record (R5d-4).
+    #[pyo3(signature = (uid, pos, size=None, minimized=false))]
+    fn set_meta_quiet(
+        &self,
+        uid: &str,
+        pos: (f64, f64),
+        size: Option<(f64, f64)>,
+        minimized: bool,
+    ) -> PyResult<()> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, .. } = &mut *store else {
+            return Err(PyRuntimeError::new_err("layout needs a history on an engine"));
+        };
+        doc.set_meta_quiet(uid, NodeMeta { pos, size, minimized });
+        Ok(())
     }
 
     /// Whether this history is a document's, over an engine.

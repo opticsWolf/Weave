@@ -768,3 +768,17 @@ fn wiring_is_an_event_too() {
     eng.disconnect(m, "in").unwrap(); // nothing to cut: no event
     assert_eq!(eng.take_events(), vec![Event::Wire(m, "in".into()), Event::Wire(m, "in".into())]);
 }
+
+#[test]
+fn a_host_driven_engine_asks_its_host_for_a_state_change() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    eng.record_events(true);
+    eng.set_event_kinds(Some(vec!["state", "title"]));
+    let s = source(&mut eng, 1.0, counter());
+    eng.set_state(s, NodeState::Disabled).unwrap();
+    assert_eq!(eng.state(s).unwrap(), NodeState::Normal, "the host sets it");
+    eng.set_title(s, "Renamed").unwrap();
+    assert_eq!(eng.title(s).unwrap(), "Renamed");
+    assert_eq!(eng.take_events(), vec![Event::State(s, NodeState::Disabled), Event::Title(s)]);
+}

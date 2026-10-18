@@ -336,8 +336,8 @@ def test_native_ops_and_host_commands_share_one_history(engine_canvas):
     assert eng.title(eid) == "New title"
     entry = um._undo_stack[-1]
     children = getattr(entry, "_children", [entry])
-    assert [type(c).__name__ for c in children] == ["DocChange", "Host"]
-    assert children[0].description == "rename and more", "a change shows its entry's label"
+    assert [type(c).__name__ for c in children] == ["NodeTitleCommand", "Host"]
+    assert children[0]._native and children[0].new_title == "New title"
     assert uid in entry.get_affected_node_uuids()
     assert um.undo()
     assert eng.title(eid) == "Old title" and calls == ["undo"]
@@ -406,9 +406,11 @@ def test_a_widget_edit_is_a_set_param_op_and_undo_moves_the_widget(engine_canvas
     assert _until_true(lambda: len(um._undo_stack) == depth + 1 and not um.in_macro
                        and node.request_data("result") == 63.0)
     top = um._undo_stack[-1]
-    assert isinstance(top, rust_undo_manager.DocChange), type(top)
-    assert (top.inverse.kind, top.inverse.name, top.inverse.value) == ("set_param", "B", 2.0)
-    assert top.forward.value == 3.0 and eng.param(eid, "B") == 3.0
+    _label, pairs = um._h.entries()[-1]
+    assert [op.kind for op in pairs[0][1]] == ["set_param"], "recorded as an op"
+    assert type(top).__name__ == "WidgetValueCommand" and top._native, type(top)
+    assert (top.port_name, top.old_value, top.new_value) == ("B", 2.0, 3.0)
+    assert eng.param(eid, "B") == 3.0
     assert um.undo()
     assert eng.param(eid, "B") == 2.0, "the op set the engine parameter"
     assert _until_true(lambda: wc.get_port_value("B") == 2.0
@@ -433,8 +435,8 @@ def test_a_drag_of_edits_is_one_undo_step(engine_canvas):
                        and node.request_data("result") == 105.0)
     top = um._undo_stack[-1]
     changes = getattr(top, "_children", [top])
-    assert all(isinstance(c, rust_undo_manager.DocChange) for c in changes)
-    assert (changes[0].inverse.value, changes[-1].forward.value) == (2.0, 5.0)
+    assert all(getattr(c, "_native", False) for c in changes)
+    assert (changes[0].old_value, changes[-1].new_value) == (2.0, 5.0)
     assert um.undo()
     assert _until_true(lambda: wc.get_port_value("B") == 2.0 and node.request_data("result") == 42.0)
 
@@ -481,7 +483,7 @@ def test_a_new_connection_is_a_connect_op_and_undo_removes_the_trace(engine_canv
     assert canvas._create_connection(src.outputs[0], sink.inputs[0])
     assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 7)
     top = um._undo_stack[-1]
-    assert isinstance(top, rust_undo_manager.DocChange) and top.forward.kind == "connect"
+    assert type(top).__name__ == "AddConnectionCommand" and top._native
     assert um.undo()
     assert eng.source_of(kid, "in") is None and _trace_source(sink.inputs[0]) is None, \
         "the op cut the wire and the scene followed"
@@ -504,10 +506,121 @@ def test_removed_connections_come_back_on_undo(engine_canvas):
     um.push(RemoveConnectionsCommand([(get_node_uid(src), "out", get_node_uid(sink), "in")]))
     assert _until_true(lambda: not um.in_macro)
     top = um._undo_stack[-1]
-    assert isinstance(top, rust_undo_manager.DocChange) and top.forward.kind == "disconnect"
+    assert type(top).__name__ == "RemoveConnectionsCommand" and top._native
+    assert top._connections == [(src.get_uuid_string(), "out", sink.get_uuid_string(), "in")]
     assert canvas.canvas_engine.engine.source_of(sink._engine_state.id, "in") is None
     assert um.undo()
     assert _trace_source(sink.inputs[0]) == (src, "out")
     assert _until_true(lambda: sink.request_data("out") == 7 and canvas.eval_context.is_idle)
     assert um.redo()
     assert _trace_source(sink.inputs[0]) is None
+
+
+# ── R5d-4: title, state and layout as SetTitle / SetState / SetMeta ──
+
+def _one(canvas):
+    from weave.node.base import BaseControlNode
+
+    class Box(BaseControlNode):
+        def __init__(self):
+            super().__init__("Box")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": 1}
+
+    node = Box()
+    canvas.add_node(node, (10, 20))
+    assert _until_true(lambda: canvas.eval_context.is_idle and not canvas.undo_manager.in_macro)
+    canvas.undo_manager._h.close_merge_window()
+    return node
+
+
+_VIEW_OF = {"set_title": "NodeTitleCommand", "set_state": "NodePropertyCommand",
+            "set_meta": ("MoveNodesCommand", "ResizeNodeCommand", "ToggleMinimizeCommand")}
+
+
+def _top_change(um, kind):
+    """The top entry is a native change of *kind*, shown as its command."""
+    assert _until_true(lambda: not um.in_macro), "the entry closes"
+    _label, pairs = um._h.entries()[-1]
+    assert isinstance(pairs[0][1], list) and pairs[0][1][0].kind == kind, pairs
+    top = um._undo_stack[-1]
+    assert getattr(top, "_native", False) and type(top).__name__ in _VIEW_OF[kind], type(top)
+    return top
+
+
+def test_a_rename_is_a_set_title_op(engine_canvas):
+    from weave.canvas.undo_commands import NodeTitleCommand
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node = _one(canvas)
+    uid, eid = node.get_uuid_string(), node._engine_state.id
+    old = node._get_title_text()
+    # What the title editor does: the header shows the new name, then it records.
+    NodeTitleCommand(uid, old, "Renamed")._apply_title(canvas, "Renamed")
+    um.push(NodeTitleCommand(uid, old, "Renamed"))
+    assert _until_true(lambda: not um.in_macro)
+    _top_change(um, "set_title")
+    assert um.undo()
+    assert node._get_title_text() == old and canvas.canvas_engine.engine.title(eid) == old
+    _until_true(lambda: not um.in_macro, 1.0)
+    assert um.redo()
+    assert node._get_title_text() == "Renamed"
+
+
+def test_a_state_change_is_a_set_state_op_run_by_the_node(engine_canvas):
+    from weave.canvas.undo_commands import NodePropertyCommand
+    from weave.engine.enums import NodeState
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node = _one(canvas)
+    uid = node.get_uuid_string()
+    node.set_state(NodeState.DISABLED)                          # what cycling the state does
+    um.push(NodePropertyCommand([(uid, NodeState.NORMAL, NodeState.DISABLED)], "set_state",
+                                "Cycle state"))
+    assert node._state is NodeState.DISABLED, "the engine was put back at the new state"
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    _top_change(um, "set_state")
+    seen = []
+    node.state_changed.connect(lambda *a: seen.append(a))
+    assert um.undo()
+    assert node._state is NodeState.NORMAL
+    assert seen, "the node's own state change ran (visuals, state_changed)"
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert um.redo()
+    assert node._state is NodeState.DISABLED
+
+
+def test_a_move_a_resize_and_a_minimize_are_set_meta_ops(engine_canvas):
+    from PySide6.QtCore import QPointF
+    from weave.canvas.undo_commands import (
+        MoveNodesCommand, ResizeNodeCommand, ToggleMinimizeCommand,
+    )
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node = _one(canvas)
+    uid = node.get_uuid_string()
+    old_pos = node.pos()
+    node.setPos(QPointF(300, 40))
+    um.push(MoveNodesCommand({uid: (old_pos, node.pos())}))
+    _top_change(um, "set_meta")
+    _until_true(lambda: not um.in_macro, 1.0)
+    um._h.close_merge_window()
+    old_size = (node._width, node._total_height)
+    node.apply_resize(old_size[0] + 80, old_size[1] + 40)
+    new_size = (node._width, node._total_height)
+    um.push(ResizeNodeCommand(uid, *old_size, *new_size))
+    _top_change(um, "set_meta")
+    _until_true(lambda: not um.in_macro, 1.0)
+    um._h.close_merge_window()
+    node.toggle_minimize()
+    um.push(ToggleMinimizeCommand([(uid, node.is_minimized)]))
+    _top_change(um, "set_meta")
+    _until_true(lambda: not um.in_macro, 1.0)
+    assert node.is_minimized
+    assert um.undo()
+    assert not node.is_minimized, "un-minimized"
+    assert um.undo()
+    assert abs(node._width - old_size[0]) < 0.5, "the old size back"
+    assert um.undo()
+    assert node.pos() == old_pos, "the old position back"
+    assert um.redo() and node.pos() == QPointF(300, 40)

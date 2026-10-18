@@ -81,6 +81,11 @@ pub enum Event {
     /// The wire into `input` of the node was made, replaced or cut: a view
     /// draws what the engine now holds (R5d-3).
     Wire(NodeId, String),
+    /// The node was renamed by an edit (R5d-4).
+    Title(NodeId),
+    /// An edit asks for this state. A host-driven engine does not set it:
+    /// its host runs its own state change, which writes it back (R5d-4).
+    State(NodeId, NodeState),
 }
 
 impl Event {
@@ -93,6 +98,8 @@ impl Event {
             Event::Display(..) => "display",
             Event::Param(..) => "param",
             Event::Wire(..) => "wire",
+            Event::Title(_) => "title",
+            Event::State(..) => "state",
         }
     }
 }
@@ -612,6 +619,7 @@ impl Engine {
     }
     pub fn set_title(&mut self, id: NodeId, title: &str) -> Result<(), EngineError> {
         self.node_mut(id)?.title = title.to_string();
+        self.emit(Event::Title(id));
         Ok(())
     }
     /// `(name, datatype)` of the inputs.
@@ -742,6 +750,13 @@ impl Engine {
     /// Disabling snapshots the valid cache as "last valid".  The node
     /// and its downstream go dirty, since what they serve changes.
     pub fn set_state(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
+        if self.host_driven {
+            // The host's own state change does the snapshot, the dirtying
+            // and the repaint, and writes the state back (set_state_quiet).
+            self.node(id)?;
+            self.emit(Event::State(id, state));
+            return Ok(());
+        }
         let node = self.node_mut(id)?;
         if node.state == state {
             return Ok(());

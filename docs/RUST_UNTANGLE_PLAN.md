@@ -334,7 +334,7 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | R5d-1 (done) | Nothing yet: one history for both | Records its commands as host ops in the engine's document history |
 | R5d-2 (done) | Widget values: `WidgetValueCommand` → `SetParam` | A user edit is recorded as an op; undo sets the engine param and the widget follows it (with R5c-6b) |
 | R5d-3 (done) | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
-| R5d-4 | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
+| R5d-4 (done) | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
 | R5d-5 | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
 | R5d-6 | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
 | R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
@@ -382,6 +382,24 @@ Tests:
 - `tests/test_rust_undo_manager.py`:
     - a new connection is a `Connect` change; undo cuts the wire and removes the trace, and redo brings both back, with the node evaluated each time;
     - removed connections come back on undo and go again on redo.
+
+### R5d-4 (done): title, state and layout are `SetTitle` / `SetState` / `SetMeta` ops
+
+The same pattern as R5d-2 and R5d-3: the scene changes first, then the edit is recorded by putting the engine or document back as it was and applying the op. Undo and redo apply the op, and the scene follows.
+
+- **Title.** A rename (`NodeTitleCommand`) becomes `SetTitle`. The engine emits `Event::Title`, and the pump renames the node the way the command did: header text, layout, `title_changed`.
+- **State.** A state change (`NodePropertyCommand(..., "set_state", ...)`) becomes `SetState`. A host-driven engine does not set the state when asked. It emits `Event::State(requested)`, and the pump calls the node's own `set_state`. That runs the snapshot, the dirty walk and the repaint, and writes the state into the engine, so nothing is skipped by the early "already in that state" return. Recording puts the engine at the old state for the inverse, then back at the new one, which a linked node reads its state from.
+- **Layout.** Moves, resizes and minimize toggles (`MoveNodesCommand`, `ResizeNodeCommand`, `ToggleMinimizeCommand`) become `SetMeta`. Layout is held by the document only, so it raises no engine event: the canvas tells the document a node's layout before the edit (`history.set_meta_quiet`). After applying a layout op, it puts the node where the op says: position, the size when the op carries one (a move carries none), and minimized or not.
+- **Not moved.** Other node properties (`NodePropertyCommand` with header colours and other methods) stay host ops (R5d-7).
+
+**The stack views keep their shape.** `_undo_stack` / `_redo_stack` show each native change as the command it replaced, rebuilt from its ops and marked `_native`: `WidgetValueCommand`, `AddConnectionCommand`, `RemoveConnectionsCommand`, `NodeTitleCommand`, `NodePropertyCommand`, `MoveNodesCommand`, `ResizeNodeCommand`, `ToggleMinimizeCommand`. They are descriptions: undo and redo go through the history. `History.entries()` reports every op of a native change (two lists per change), so a multi-node move is described in full. Code and tests that read an entry's type or fields (`old_value`, `_connections`, ...) see what they always saw.
+
+Tests:
+- `tests/engine.rs`: a host-driven engine asks its host for a state change and reports a rename.
+- `tests/test_rust_undo_manager.py`:
+    - a rename is a `SetTitle` change, and undo/redo rename the node;
+    - a state change is a `SetState` change run by the node itself: undo goes back through `set_state`, and `state_changed` fires;
+    - a move, a resize and a minimize are `SetMeta` changes, and three undos put the node back as it was.
 
 ### R5e (after R5d)
 

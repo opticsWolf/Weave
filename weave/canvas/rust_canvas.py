@@ -157,7 +157,7 @@ class CanvasEngine:
         self.walk_enabled = os.environ.get("WEAVE_ENGINE_WALK", "1") != "0"
         # Parameter edits the engine applied (document ops, R5d-2): the
         # widgets follow them in pump(). Dirtying is the canvas's own walk.
-        self.engine.record_events(True, ["param", "wire"])
+        self.engine.record_events(True, ["param", "wire", "title", "state"])
         self._ctx = ensure_eval_context(canvas)
         # Everything that outlives a call holds this object weakly, so the
         # canvas (which owns it) can always be collected.
@@ -232,6 +232,12 @@ class CanvasEngine:
             if kind == "wire" and name is not None:
                 self._draw_wire(eid, name)
                 continue
+            if kind == "title":
+                self._show_title(eid)
+                continue
+            if kind == "state" and name is not None:
+                self._change_state(eid, name)
+                continue
             if kind != "param" or name is None:
                 continue
             node = self.node_by_id(eid)
@@ -245,6 +251,44 @@ class CanvasEngine:
             if wc.apply_port_value(name, value):
                 applied.append((node, name, value))
         return applied
+
+    def _show_title(self, eid: int) -> None:
+        """The node's title is the engine's (R5d-4), shown as a rename is."""
+        from weave.canvas.undo_commands import NodeTitleCommand
+        node, canvas = self.node_by_id(eid), self.canvas
+        if node is None or canvas is None:
+            return
+        title = self.engine.title(eid)
+        uid = node.get_uuid_string()
+        NodeTitleCommand(uid, title, title)._apply_title(canvas, title)
+
+    def _change_state(self, eid: int, state_name: str) -> None:
+        """The state an op asked for, through the node's own state change
+        (R5d-4): its snapshot, dirtying and repaint, which also write the
+        state into the engine."""
+        from weave.engine.enums import NodeState
+        node = self.node_by_id(eid)
+        if node is not None and state_name in NodeState.__members__:
+            node.set_state(NodeState[state_name])
+
+    def show_layout(self, uid: str, meta: Tuple[Any, Any, bool]) -> None:
+        """Put a node where a layout op says (R5d-4): the position, the size
+        when the op has one, and minimized or not."""
+        from PySide6.QtCore import QPointF
+        from weave.canvas.undo_commands import MoveNodesCommand
+        node = self.node_of(uid)
+        if node is None:
+            return
+        (x, y), size, minimized = meta
+        if node.pos() != QPointF(x, y):
+            node.setPos(QPointF(x, y))
+            MoveNodesCommand._update_traces(node)
+        if size is not None and hasattr(node, "apply_resize"):
+            w, h = size
+            if abs(node._width - w) > 0.1 or abs(node._total_height - h) > 0.1:
+                node.apply_resize(w, h)
+        if hasattr(node, "toggle_minimize") and bool(getattr(node, "is_minimized", False)) != minimized:
+            node.toggle_minimize()
 
     def _draw_wire(self, dst_eid: int, input_name: str) -> None:
         """The trace into ``dst.input`` made to be the engine's wire (R5d-3):

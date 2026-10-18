@@ -778,7 +778,8 @@ impl Engine {
 
     /// Start or stop recording events for `take_events`.
     /// Record events; `kinds` keeps only those kinds (`"dirty"`,
-    /// `"evaluated"`, `"failed"`, `"display"`, `"param"`, `"wire"`).
+    /// `"evaluated"`, `"failed"`, `"display"`, `"param"`, `"wire"`, `"title"`,
+    /// `"state"`).
     #[pyo3(signature = (on, kinds=None))]
     fn record_events(&self, on: bool, kinds: Option<Vec<String>>) -> PyResult<()> {
         let kinds = match kinds {
@@ -793,6 +794,8 @@ impl Engine {
                         "display" => Ok("display"),
                         "param" => Ok("param"),
                         "wire" => Ok("wire"),
+                        "title" => Ok("title"),
+                        "state" => Ok("state"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -805,7 +808,8 @@ impl Engine {
     }
 
     /// `[(kind, node, detail)]`: `dirty`, `evaluated`, `failed`, `display`,
-    /// `param` (detail: the parameter's name), `wire` (detail: the input).
+    /// `param` (detail: the parameter's name), `wire` (detail: the input),
+    /// `title`, `state` (detail: the state asked for).
     fn take_events(&self) -> PyResult<Vec<(&'static str, u32, Option<String>)>> {
         Ok(self
             .lock()?
@@ -818,6 +822,8 @@ impl Engine {
                 Event::Display(n, name) => ("display", n.0, Some(name)),
                 Event::Param(n, name) => ("param", n.0, Some(name)),
                 Event::Wire(n, input) => ("wire", n.0, Some(input)),
+                Event::Title(n) => ("title", n.0, None),
+                Event::State(n, state) => ("state", n.0, Some(state.name().to_string())),
             })
             .collect())
     }
