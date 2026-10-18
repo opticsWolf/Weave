@@ -48,29 +48,27 @@ class CacheEntry:
     source_state: Optional[NodeState] = None
 
 
-_UNSET = object()
-
-
 def _mirrored(field: str) -> property:
-    """A dataflow flag kept on the node as ``_df_<field>`` and written
-    through to its engine node while it is linked (``_engine_link``)."""
+    """A dataflow flag owned by the engine while the node is linked
+    (``_engine_link``, R5c-6a): every read and write goes there. Off an
+    engine canvas -- or on a foreign node, which the engine never pulls --
+    it is kept on the node as ``_df_<field>``."""
     store = "_df_" + field
 
     def fget(self: Any) -> Any:
+        link = self._engine_link
+        if link is not None:
+            return link.read(field)
         return getattr(self, store)
 
     def fset(self: Any, value: Any) -> None:
-        state = self.__dict__
-        old = state.get(store, _UNSET)
-        state[store] = value
         link = self._engine_link
-        # The engine changes none of these itself (a host-driven engine
-        # leaves them to its host), so a write that changes nothing has
-        # nothing to tell it.
-        if link is not None and (old is _UNSET or old != value):
+        if link is not None:
             link.mirror(field, value)
+        else:
+            self.__dict__[store] = value
 
-    return property(fget, fset, doc=f"Written through to the engine ({field}).")
+    return property(fget, fset, doc=f"Owned by the engine while linked ({field}).")
 
 
 @dataclass
@@ -135,13 +133,13 @@ class DataFlowCore:
         else:
             self._df_cache = value
 
-    # -- dataflow state, written through to the engine (R5c-3) ----------
+    # -- dataflow state, owned by the engine (R5c-3, R5c-5, R5c-6a) -------
     #
     # A linked node's engine node carries the flags that decide whether a
-    # pull evaluates it: every write here is mirrored at once (no events,
-    # no propagation -- the canvas propagates), and reads stay on the
-    # Python copy. The per-port values a disabled node serves live in the
-    # engine itself, as the cache does.
+    # pull evaluates it, and they live there alone: writes go straight in
+    # (no events, no propagation -- the canvas propagates) and reads come
+    # back out. The per-port values a disabled node serves live in the
+    # engine too, as the cache does.
 
     @property
     def _is_dirty(self) -> bool:

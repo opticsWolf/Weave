@@ -56,7 +56,7 @@ from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 from weave.contracts import EvaluatableNode
 from weave.engine.dataflow import CacheEntry, DisabledMarker
-from weave.engine.enums import NodeState
+from weave.engine.enums import DisabledBehavior, NodeState
 
 #: ``weave.node.port_registry.convert_for_port``, imported on first use:
 #: the registry is heavier than this module. A function-level import on
@@ -73,9 +73,14 @@ def _converter() -> Callable[..., Any]:
 
 __all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineNode", "EngineValues", "JobHold"]
 
-#: The DataFlowCore flags written through to the engine, by field name.
-#: (``dirty`` is not among them: the engine owns it, R5c-5.)
+#: The DataFlowCore flags a linked node keeps in the engine, by field name
+#: (R5c-6a). ``dirty`` has its own property: the engine owns it for foreign
+#: nodes too (R5c-5).
 MIRRORED_FIELDS = ("computing", "manual", "state", "disabled_behavior")
+
+#: Engine names back to the Python enums.
+_STATES = {member.name: member for member in NodeState}
+_BEHAVIORS = {member.name: member for member in DisabledBehavior}
 
 
 class CanvasKernel:
@@ -611,6 +616,19 @@ class EngineLink(EngineNode):
 
     # -- state written through (R5c-3) ------------------------------------
 
+    def read(self, field: str) -> Any:
+        """One DataFlowCore flag, from the engine (R5c-6a)."""
+        engine, node_id = self.engine, self.id
+        if field == "computing":
+            return engine.is_busy(node_id)
+        if field == "manual":
+            return engine.is_manual(node_id)
+        if field == "state":
+            return _STATES[engine.state(node_id)]
+        if field == "disabled_behavior":
+            return _BEHAVIORS[engine.disabled_behavior(node_id)]
+        raise KeyError(field)
+
     def mirror(self, field: str, value: Any) -> None:
         """One DataFlowCore flag, as it was just set on the node."""
         engine, node_id = self.engine, self.id
@@ -640,6 +658,8 @@ class EngineLink(EngineNode):
     def release_state(self, node: Any) -> None:
         """The values the engine kept, back into Python (on detach)."""
         super().release_state(node)
+        for field in MIRRORED_FIELDS:
+            node.__dict__["_df_" + field] = self.read(field)
         node._df_last_valid = self.last_valid.copy()
         node._df_port_defaults = self.port_defaults.copy()
 

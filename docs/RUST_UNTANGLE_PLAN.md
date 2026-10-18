@@ -36,7 +36,7 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Canvas evaluation results and computes (`node/base.py`, `threaded.py`) | Python caches, Qt workers with hand-taken fence holds | engine cache, `prepare_with` / `Job::run` / `abandon`, job tokens | **R5c-1 (done)** |
 | Canvas input gathering (`_gather_inputs`) | Python reads wires and widgets, casts in Python | engine ports, wires and params; `prepare_host` gathers with the registry's casts | **R5c-2 (done)** |
 | Multiprocess evaluations, leak repair | hand-taken subprocess hold; scene-walk audit that zeroes the fence | engine job token; exact `reclaim_leaks` | **R5c-4 (done)** |
-| Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 (state, wires, pull plan: done), R5c-5 (dirty flag and walk: done), R5c-6 (scheduling from events) |
+| Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 (state, wires, pull plan: done), R5c-5 (dirty flag and walk: done), R5c-6a (all flags: done), R5c-6b (scheduling from events, with R5d) |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
@@ -286,7 +286,7 @@ Where the extra time went, and the fix for each:
 - **`set_params([])` on every gather** of a node without widget values. It is now sent once.
 - **Flag writes that change nothing still reached the engine.** The write-through property now compares the old value first. This is safe because a host-driven engine never changes these flags itself.
 
-What is left is about 12 µs per evaluation in a pull and about 14 µs in a cascade. It is the job itself (`prepare_host`, `run`, `abandon`), the four flag writes that do change, the cache store and the fence's `released`/`idle` signals. R5c-5 removed the Python copy of the dirty flag; the other three are still written through.
+What is left is about 12 µs per evaluation in a pull and about 14 µs in a cascade. It is the job itself (`prepare_host`, `run`, `abandon`), the four flag writes that do change, the cache store and the fence's `released`/`idle` signals. R5c-5 and R5c-6a removed the Python copies of the flags.
 
 `tests/test_rust_canvas.py::test_a_repeated_gather_makes_no_redundant_engine_calls` pins the removed calls; it fails on the code before this pass.
 
@@ -313,16 +313,28 @@ Tests:
     - an evaluatable node the engine cannot hold keeps the Python walk;
     - nothing is marked during a restore.
 
-What did not move: the Python copies of `computing`, `manual`, `state` and the disabled behaviour (Python is still their only writer, mirrored to the engine), and the scheduler, which still runs from the hooks.
+What did not move: the scheduler, which still runs from the hooks. (The other flags moved next, in R5c-6a.)
 
-### R5c-6, R5d, R5e (next)
+### R5c-6a (done): every dataflow flag of a linked node lives in the engine
 
-1. **R5c-6: scheduling from engine events.** The scheduler takes `Event::Dirty` instead of a hook call. Evaluating, scheduling and repainting follow the `Evaluated` / `Failed` / `Display` events, and the remaining flags move to the engine. Widget values are written through `RustBindings` (R4) instead of being read at gather time.
-2. **R5d.** Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` then records ops instead of Python objects, and `WidgetCore.value_changed` → `RustBindings.write`.
-3. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+`_is_computing`, `_manual_mode`, `_state` and `_disabled_behavior` of a linked node now read from and write to the engine (`EngineLink.read` / `mirror`), as `_is_dirty` does since R5c-5. A linked node has no Python copy of any dataflow flag. `_state` comes back as the Python enum member itself, so `is` comparisons keep working.
+
+Attach adopts what the node held, and detach hands every flag back. A foreign node keeps these four in Python, since the engine never pulls it; only its dirty flag is in the engine.
+
+**Cost.** About 3–4 µs per node in a pull (p10 37 → 40–42 µs). An evaluation makes about eight flag reads, five of them `_state`, at about 0.5 µs each. Nothing measurable in an edit cascade (63–69 µs, against 62 µs on the Python path).
+
+**Test.** `test_a_linked_nodes_flags_are_read_from_the_engine` writes each flag in the engine and reads it in Python, then checks they come back on detach.
+
+### R5d with R5c-6b, then R5e (next)
+
+1. **R5d + R5c-6b: commands as document ops, scheduling from engine events.** These go together: until something other than Python dirties nodes in the engine, there are no engine-originated events to schedule from. Document ops are that something.
+    - Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` records ops instead of Python objects.
+    - `WidgetCore.value_changed` → `RustBindings.write`, so widget values reach the engine as they change instead of being read at gather time.
+    - The canvas drains `Event::Dirty` (and `Evaluated` / `Failed` / `Display`) after each op and runs each node's hook from them, as it runs them from the walk today.
+2. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
-- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-5: met);
+- the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-6a: met);
 - `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
 ## R6–R10, acceptance in one line each

@@ -924,3 +924,27 @@ def test_nothing_is_marked_while_the_canvas_restores(canvas):
     with canvas.eval_context.restore_batch():
         s.set_dirty("restore")
         assert not s._is_dirty and not d._is_dirty
+
+
+# ── every dataflow flag of a linked node lives in the engine (R5c-6a) ─
+
+def test_a_linked_nodes_flags_are_read_from_the_engine(canvas):
+    from weave.engine.enums import DisabledBehavior, NodeState
+    Src, _D, _C = _classes()
+    s = Src()
+    s._manual_mode = True                    # before linking: kept in Python
+    _add(canvas, s)
+    eng, eid = canvas.canvas_engine.engine, s._engine_link.id
+    assert eng.is_manual(eid) and s._manual_mode, "adopted on attach"
+    eng.set_manual(eid, False)
+    eng.set_busy(eid, True)
+    eng.set_state_quiet(eid, "PASSTHROUGH")
+    eng.set_disabled_behavior(eid, "USE_DEFAULT")
+    assert (s._manual_mode, s._is_computing, s._state, s._disabled_behavior) == (
+        False, True, NodeState.PASSTHROUGH, DisabledBehavior.USE_DEFAULT), "no Python copy"
+    assert s._state is NodeState.PASSTHROUGH, "the enum member itself"
+    eng.set_busy(eid, False)
+    canvas.canvas_engine.detach(s)
+    assert s._engine_link is None
+    assert (s._manual_mode, s._is_computing, s._state, s._disabled_behavior) == (
+        False, False, NodeState.PASSTHROUGH, DisabledBehavior.USE_DEFAULT), "handed back"
