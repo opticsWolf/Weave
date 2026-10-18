@@ -1,5 +1,7 @@
 # Untangling Weave from PySide6: the Rust plan
 
+> **Continues in the plugin architecture manifest.** As of 2026-10-18 the remaining steps run as phases of the [Weave plugin architecture manifest](https://claude.ai/code/artifact/7c7898e5-b944-493f-87fc-458a3207c082): R5e is P0, R8 is C1, R9 is C2, R6 and the schema half of R7 are P1, and the non-Qt renderer of R7 plus R10 are P9. Each R step's acceptance below is part of that phase's gate. This file stays the detailed design and history of R3 to R5.
+
 Step 3 of the Rust roadmap (after `DECLARATIVE_NODES.md` and `RUST_CORE_DRAFT.md`). The goal: everything that decides *what* the graph is and *what* happens to it lives in `weave-core`. Qt keeps *drawing* it and turning input events into calls. A second front end (GPUI, a web view, a TUI) then needs a renderer, not a re-implementation.
 
 ## Where Weave stands
@@ -441,6 +443,8 @@ What stays tied to Qt until R7: Python nodes that build Qt widgets or pass Qt ty
 
 ### R5e (after R5d)
 
+Manifest step P0.
+
 The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
@@ -448,6 +452,8 @@ The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` 
 - `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
 ## R6–R10, acceptance in one line each
+
+These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1, R9 → C2, R10 → P9. The acceptance lines are unchanged and are part of those gates.
 
 - **R6.** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
 - **R7.**
