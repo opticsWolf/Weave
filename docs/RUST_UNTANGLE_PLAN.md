@@ -325,13 +325,39 @@ Attach adopts what the node held, and detach hands every flag back. A foreign no
 
 **Test.** `test_a_linked_nodes_flags_are_read_from_the_engine` writes each flag in the engine and reads it in Python, then checks they come back on detach.
 
-### R5d with R5c-6b, then R5e (next)
+### R5d: the document becomes the model (full inversion, in steps)
 
-1. **R5d + R5c-6b: commands as document ops, scheduling from engine events.** These go together: until something other than Python dirties nodes in the engine, there are no engine-originated events to schedule from. Document ops are that something.
-    - Commands become `weave_core::document` ops: `WidgetValueCommand` → `SetParam`, connections → `Connect` / `Disconnect`, add/remove → `AddNode` / `RemoveNode`, geometry → `SetMeta`. `RustUndoManager` records ops instead of Python objects.
-    - `WidgetCore.value_changed` → `RustBindings.write`, so widget values reach the engine as they change instead of being read at gather time.
-    - The canvas drains `Event::Dirty` (and `Evaluated` / `Failed` / `Display`) after each op and runs each node's hook from them, as it runs them from the walk today.
-2. **R5e.** The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
+The aim of R5d is for the canvas to edit the graph only through `weave_core::document` ops, and for the Qt scene to follow the document. That is what lets a second front end (R10) edit the same live graph and share its undo history. It goes in steps, each one leaving the canvas working:
+
+| Step | What moves to native ops | What the canvas does instead |
+| --- | --- | --- |
+| R5d-1 (done) | Nothing yet: one history for both | Records its commands as host ops in the engine's document history |
+| R5d-2 | Widget values: `WidgetValueCommand` → `SetParam` | Widgets write engine params as they change; undo sets the param and the widget follows the engine (with R5c-6b) |
+| R5d-3 | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
+| R5d-4 | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
+| R5d-5 | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
+| R5d-6 | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
+| R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
+
+R5c-6b (scheduling from engine events) arrives with R5d-2. It is the first step where something other than a Python `set_dirty` dirties nodes in the engine.
+
+### R5d-1 (done): one history, on the document
+
+- **Host ops.** `weave_core::document::Op` gains `Op::Host(HostOp)`: a host command kept as it is, with its forward op redoing it and its inverse undoing it. `Document::apply` refuses one (`DocError::HostOp`): only the host can apply it. `Document::record_host` records an already-applied command, and `Document::apply_native` applies a native op for a host that runs a step itself.
+- **One binding for both kinds of history.** `weave_rs.History` now holds the document's `Op` type. A Python command is stored as `Op::Host`, so existing callers see no difference. `History.on_engine(engine)` makes a history that *is* the document history over that engine. Its entries can hold native ops, handed to Python as `DocOp` handles and applied with `history.apply(op)`, which locks the engine for that one op. `history.edit(ops, ...)` applies native ops and records them as one change.
+- **The canvas history.** With both flags on, `RustUndoManager` uses `History.on_engine(canvas.canvas_engine.engine)`. Its undo loop applies a `DocOp` through the history and calls a host command's own `undo`/`redo`, as before. The stack views show a native change as a `DocChange`. No Python code ever runs under the engine lock.
+- **No behaviour change.** Every canvas command is still a host op until its own step.
+
+Tests:
+- `document.rs`: a macro mixing a native op with a host op. The document's own undo refuses it and puts the entry back; the host undoes it step by step.
+- `tests/test_rust_undo_manager.py`:
+    - on an engine canvas the manager's history is the document's;
+    - a native op (a title on the engine node) and a host command in one macro are undone and redone together, and the stack view shows a `DocChange` beside the command;
+    - a native op that cannot apply records nothing.
+
+### R5e (after R5d)
+
+The node panel's mirrors subscribe to `RustBindings` surfaces. `MirrorContract` keeps only `clone` (widget creation) and its view-state parts.
 
 **Acceptance for R5 as a whole:**
 - the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-6a: met);

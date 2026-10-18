@@ -1,5 +1,5 @@
 # Type stubs for the weave_rs extension module.
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Set, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 __version__: str
 
@@ -170,8 +170,35 @@ class Bindings:
     def refresh(self, doc: Document) -> None: ...
     def take_events(self) -> List[Dict[str, Any]]: ...
 
+class DocOp:
+    """A native document op (R5d), as History.undo()/redo() hand it back."""
+    @staticmethod
+    def set_param(uid: str, name: str, value: Any) -> "DocOp": ...
+    @staticmethod
+    def connect(src: str, output: str, dst: str, input: str) -> "DocOp": ...
+    @staticmethod
+    def disconnect(dst: str, input: str) -> "DocOp": ...
+    @staticmethod
+    def set_title(uid: str, title: str) -> "DocOp": ...
+    @property
+    def kind(self) -> str: ...
+    def get_affected_node_uuids(self) -> Set[str]: ...
+
+
 class History:
-    """weave_core::history over Python command objects (R5a)."""
+    """weave_core::history over Python command objects (R5a), and on an
+    engine over the document's native ops too (R5d)."""
+    @staticmethod
+    def on_engine(engine: Engine, factory: Optional[Any] = None, max_steps: int = 100,
+                  merge_window_ms: int = 600, stable_ticks: int = 2,
+                  fence_budget_ms: int = 10_000, fence_hard_limit_ms: int = 120_000,
+                  min_busy_ticks: int = 3) -> "History": ...
+    @property
+    def on_document(self) -> bool: ...
+    def apply(self, op: DocOp) -> None: ...
+    def edit(self, ops: Sequence[DocOp], label: str, kind: str = "structure",
+             node: Optional[str] = None, name: Optional[str] = None,
+             coalesce: str = "window", now: int = 0) -> str: ...
     def __init__(self, max_steps: int = 100, merge_window_ms: int = 600, stable_ticks: int = 2,
                  fence_budget_ms: int = 10_000, fence_hard_limit_ms: int = 120_000,
                  min_busy_ticks: int = 3) -> None: ...

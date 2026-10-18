@@ -28,7 +28,7 @@ use weave_core::node::{Kernel, NodeSpec, NodeState, ParamSpec, PortSpec};
 use crate::convert::{to_py, to_value};
 use crate::{catalog, parse_role, Engine, PyKernel};
 
-fn doc_err(e: DocError) -> PyErr {
+pub(crate) fn doc_err(e: DocError) -> PyErr {
     match e {
         DocError::NoNode(_) => PyKeyError::new_err(e.to_string()),
         DocError::Engine(inner) => crate::err(inner),
@@ -71,8 +71,8 @@ fn parse_state(name: &str) -> PyResult<NodeState> {
 // ── the factory ──────────────────────────────────────────────────────
 
 /// The native catalog first, then the Python callable.
-struct HostFactory {
-    python: Option<Py<PyAny>>,
+pub(crate) struct HostFactory {
+    pub(crate) python: Option<Py<PyAny>>,
 }
 
 type Recipe =

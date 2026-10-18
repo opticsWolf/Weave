@@ -276,3 +276,79 @@ def test_the_manager_is_inert_once_its_scene_is_gone(qapp):
         QCoreApplication.processEvents()
     h.um._step()            # a stale timer firing: must not touch the scene
     assert h.um._canvas_alive() is False
+
+
+# ── R5d: the canvas history is the canvas engine's document history ──
+
+def _settle(um, ms=400):
+    from PySide6.QtCore import QCoreApplication
+    deadline = time.monotonic() + ms / 1000.0
+    while time.monotonic() < deadline:
+        QCoreApplication.processEvents()
+        time.sleep(0.005)
+
+
+@pytest.fixture
+def engine_canvas(qapp, monkeypatch):
+    monkeypatch.setenv("WEAVE_RUST_UNDO", "1")
+    monkeypatch.setenv("WEAVE_RUST_CANVAS", "1")
+    from weave.canvas import rust_canvas
+    if not rust_canvas.available():
+        pytest.skip("weave_rs is not built")
+    from weave.canvas.core import Canvas
+    return Canvas()
+
+
+def test_on_an_engine_canvas_the_history_is_the_documents(engine_canvas):
+    um = engine_canvas.undo_manager
+    assert isinstance(um, rust_undo_manager.RustUndoManager)
+    assert um._h.on_document
+
+
+def test_native_ops_and_host_commands_share_one_history(engine_canvas):
+    """A native op (a title on the engine node) and a host command in one
+    macro: undo applies both -- the op through the history, the command
+    through its own undo -- and redo brings both back."""
+    import weave_rs
+    from weave.canvas.undo_commands import UndoCommand
+    from weave.node.base import BaseControlNode
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    node = BaseControlNode("Old title")
+    node.add_output("out", datatype="any")
+    canvas.add_node(node, (0, 0))
+    _settle(um)
+    uid, eng = node._engine_state.uid, canvas.canvas_engine.engine
+    eid = node._engine_state.id
+    calls = []
+
+    class Host(UndoCommand):
+        def undo(self, canvas):
+            calls.append("undo")
+
+        def redo(self, canvas):
+            calls.append("redo")
+
+    um.begin_macro("rename and more")
+    assert um._h.edit([weave_rs.DocOp.set_title(uid, "New title")], "Rename") == "collected"
+    um.push(Host())
+    um.end_macro()
+    _settle(um)
+    assert eng.title(eid) == "New title"
+    entry = um._undo_stack[-1]
+    children = getattr(entry, "_children", [entry])
+    assert [type(c).__name__ for c in children] == ["DocChange", "Host"]
+    assert children[0].description == "rename and more", "a change shows its entry's label"
+    assert uid in entry.get_affected_node_uuids()
+    assert um.undo()
+    assert eng.title(eid) == "Old title" and calls == ["undo"]
+    _settle(um)
+    assert um.redo()
+    assert eng.title(eid) == "New title" and calls == ["undo", "redo"]
+
+
+def test_a_native_op_that_cannot_apply_records_nothing(engine_canvas):
+    import weave_rs
+    um = engine_canvas.undo_manager
+    with pytest.raises(Exception):
+        um._h.edit([weave_rs.DocOp.set_title("no-such-node", "x")], "Rename")
+    assert not um.can_undo

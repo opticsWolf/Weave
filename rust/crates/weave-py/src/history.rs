@@ -1,5 +1,6 @@
 //! `weave_rs.History`: the undo state machine of `weave_core::history`
-//! over Python command objects.
+//! over Python command objects -- and, on an engine, over the
+//! document's native ops as well (R5d).
 //!
 //! This is the bridge for R5: the Qt canvas keeps its `UndoCommand`
 //! classes (they act on `QGraphicsItem`s), while *when* a macro closes,
@@ -15,16 +16,23 @@
 //! so a host can show one command per change (`inverse.mergeWith(forward)`
 //! is what the Python manager did in place).
 
+//! **On an engine** (`History.on_engine(engine)`, R5d) the history is the
+//! history of a `weave_core::document::Document` over that engine, and an
+//! entry can mix the host's commands with native ops: the document's
+//! `Op`s, handed to Python as `DocOp` handles and applied with
+//! `history.apply(op)`. A Python command is an `Op::Host` either way.
+
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use weave_core::document::{Document as CoreDocument, HostOp, Op};
 use weave_core::history::{Change, Entry, History as CoreHistory, HistoryConfig, Kind};
 
-use crate::doc::{history_event_py, parse_coalesce, pushed_name};
-
-/// A Python command; `Arc` so the history can clone it without the GIL.
-type Op = Arc<Py<PyAny>>;
+use crate::convert::{to_py, to_value};
+use crate::doc::{doc_err, history_event_py, parse_coalesce, pushed_name, HostFactory};
+use crate::Engine;
 
 fn parse_kind(kind: &str, node: Option<String>, name: Option<String>, coalesce: &str) -> PyResult<Kind> {
     match kind {
@@ -42,35 +50,150 @@ fn parse_kind(kind: &str, node: Option<String>, name: Option<String>, coalesce: 
     }
 }
 
-fn change(cmd: Py<PyAny>, label: String, kind: Kind) -> Change<Op> {
-    let op = Arc::new(cmd);
-    Change { label, kind, forward: vec![op.clone()], inverse: vec![op] }
+/// A host command as a change: one `Op::Host` pair over the same object.
+fn change(py: Python<'_>, cmd: Py<PyAny>, label: String, kind: Kind) -> Change<Op> {
+    let (forward, inverse) = HostOp::pair(to_value(cmd.bind(py)), Vec::new());
+    Change { label, kind, forward: vec![forward], inverse: vec![inverse] }
 }
 
-fn ops_py(py: Python<'_>, ops: Vec<Op>) -> Vec<Py<PyAny>> {
-    ops.iter().map(|o| o.clone_ref(py)).collect()
+/// An op as Python sees it: a host command is its own object, a native op
+/// a [`DocOp`] handle.
+fn op_py(py: Python<'_>, op: &Op) -> PyResult<Py<PyAny>> {
+    match op {
+        Op::Host(host) => to_py(py, &host.payload),
+        native => Ok(Py::new(py, DocOp { op: native.clone() })?.into_any()),
+    }
+}
+
+fn ops_py(py: Python<'_>, ops: Vec<Op>) -> PyResult<Vec<Py<PyAny>>> {
+    ops.iter().map(|o| op_py(py, o)).collect()
 }
 
 type EntryView = (String, Vec<(Py<PyAny>, Py<PyAny>)>);
 
-fn entry_py(py: Python<'_>, e: &Entry<Op>) -> EntryView {
-    let pairs = e
-        .changes
-        .iter()
-        .filter_map(|c| Some((c.inverse.first()?.clone_ref(py), c.forward.first()?.clone_ref(py))))
-        .collect();
-    (e.label.clone(), pairs)
+fn entry_py(py: Python<'_>, e: &Entry<Op>) -> PyResult<EntryView> {
+    let mut pairs = Vec::new();
+    for c in &e.changes {
+        if let (Some(inv), Some(fwd)) = (c.inverse.first(), c.forward.first()) {
+            pairs.push((op_py(py, inv)?, op_py(py, fwd)?));
+        }
+    }
+    Ok((e.label.clone(), pairs))
+}
+
+/// A native document op, as the host's undo loop sees it (R5d).
+#[pyclass(module = "weave_rs", frozen)]
+pub struct DocOp {
+    pub(crate) op: Op,
+}
+
+#[pymethods]
+impl DocOp {
+    /// `"add_node"`, `"remove_node"`, `"connect"`, `"disconnect"`,
+    /// `"set_param"`, `"set_title"`, `"set_state"` or `"set_meta"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match &self.op {
+            Op::AddNode(_) => "add_node",
+            Op::RemoveNode { .. } => "remove_node",
+            Op::Connect { .. } => "connect",
+            Op::Disconnect { .. } => "disconnect",
+            Op::SetParam { .. } => "set_param",
+            Op::SetTitle { .. } => "set_title",
+            Op::SetState { .. } => "set_state",
+            Op::SetMeta { .. } => "set_meta",
+            Op::Host(_) => "host",
+        }
+    }
+
+    /// Set parameter `name` of node `uid` to `value`.
+    #[staticmethod]
+    fn set_param(uid: String, name: String, value: Bound<'_, PyAny>) -> Self {
+        DocOp { op: Op::SetParam { uid, name, value: to_value(&value) } }
+    }
+
+    /// Wire `src.output` into `dst.input`.
+    #[staticmethod]
+    fn connect(src: String, output: String, dst: String, input: String) -> Self {
+        DocOp { op: Op::Connect { src, output, dst, input } }
+    }
+
+    /// Cut the wire into `dst.input`.
+    #[staticmethod]
+    fn disconnect(dst: String, input: String) -> Self {
+        DocOp { op: Op::Disconnect { dst, input } }
+    }
+
+    #[staticmethod]
+    fn set_title(uid: String, title: String) -> Self {
+        DocOp { op: Op::SetTitle { uid, title } }
+    }
+
+    /// The nodes the op touches (what a scoped fence waits for).
+    fn get_affected_node_uuids(&self) -> std::collections::HashSet<String> {
+        self.op.node_uids().into_iter().map(str::to_string).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("DocOp({:?})", self.op)
+    }
+}
+
+/// Where the history lives: on its own, or as a document's over an engine.
+enum Store {
+    Plain(Box<CoreHistory<Op>>),
+    Document { doc: Box<CoreDocument>, engine: Py<Engine> },
+}
+
+/// The history, whichever store holds it.
+struct HistoryGuard<'a>(MutexGuard<'a, Store>);
+
+impl Deref for HistoryGuard<'_> {
+    type Target = CoreHistory<Op>;
+    fn deref(&self) -> &CoreHistory<Op> {
+        match &*self.0 {
+            Store::Plain(h) => h,
+            Store::Document { doc, .. } => doc.history(),
+        }
+    }
+}
+
+impl DerefMut for HistoryGuard<'_> {
+    fn deref_mut(&mut self) -> &mut CoreHistory<Op> {
+        match &mut *self.0 {
+            Store::Plain(h) => h,
+            Store::Document { doc, .. } => doc.history_mut(),
+        }
+    }
+}
+
+fn config(
+    max_steps: usize,
+    merge_window_ms: u64,
+    stable_ticks: u32,
+    fence_budget_ms: u64,
+    fence_hard_limit_ms: u64,
+    min_busy_ticks: u32,
+) -> HistoryConfig {
+    HistoryConfig {
+        max_steps,
+        merge_window_ms,
+        stable_ticks,
+        fence_budget_ms,
+        fence_hard_limit_ms,
+        min_busy_ticks,
+    }
 }
 
 /// The undo history of a host that applies its own commands.
 #[pyclass(module = "weave_rs")]
 pub struct History {
-    inner: Mutex<CoreHistory<Op>>,
+    inner: Mutex<Store>,
 }
 
 impl History {
-    fn h(&self) -> PyResult<MutexGuard<'_, CoreHistory<Op>>> {
-        self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))
+    fn h(&self) -> PyResult<HistoryGuard<'_>> {
+        self.inner.lock().map(HistoryGuard).map_err(|_| PyRuntimeError::new_err("history poisoned"))
     }
 }
 
@@ -87,15 +210,94 @@ impl History {
         fence_hard_limit_ms: u64,
         min_busy_ticks: u32,
     ) -> Self {
-        let cfg = HistoryConfig {
+        let cfg = config(
             max_steps,
             merge_window_ms,
             stable_ticks,
             fence_budget_ms,
             fence_hard_limit_ms,
             min_busy_ticks,
+        );
+        History { inner: Mutex::new(Store::Plain(Box::new(CoreHistory::new(cfg)))) }
+    }
+
+    /// A history that is the document history of `engine` (R5d): entries
+    /// can hold native ops, which `apply` applies there. `factory` builds
+    /// a removed node's kernel again, as for `Document`.
+    #[staticmethod]
+    #[pyo3(signature = (engine, factory=None, max_steps=100, merge_window_ms=600, stable_ticks=2,
+                        fence_budget_ms=10_000, fence_hard_limit_ms=120_000, min_busy_ticks=3))]
+    #[allow(clippy::too_many_arguments)]
+    fn on_engine(
+        engine: Py<Engine>,
+        factory: Option<Py<PyAny>>,
+        max_steps: usize,
+        merge_window_ms: u64,
+        stable_ticks: u32,
+        fence_budget_ms: u64,
+        fence_hard_limit_ms: u64,
+        min_busy_ticks: u32,
+    ) -> Self {
+        let cfg = config(
+            max_steps,
+            merge_window_ms,
+            stable_ticks,
+            fence_budget_ms,
+            fence_hard_limit_ms,
+            min_busy_ticks,
+        );
+        let doc = CoreDocument::with_config(Arc::new(HostFactory { python: factory }), cfg);
+        History { inner: Mutex::new(Store::Document { doc: Box::new(doc), engine }) }
+    }
+
+    /// Whether this history is a document's, over an engine.
+    #[getter]
+    fn on_document(&self) -> PyResult<bool> {
+        let store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        Ok(matches!(&*store, Store::Document { .. }))
+    }
+
+    /// Apply a native op handed back by `undo()` / `redo()` (R5d). The
+    /// engine is locked for this op only: host commands run between ops,
+    /// never under the lock.
+    fn apply(&self, py: Python<'_>, op: &DocOp) -> PyResult<()> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, engine } = &mut *store else {
+            return Err(PyRuntimeError::new_err("a native op needs a history on an engine"));
         };
-        History { inner: Mutex::new(CoreHistory::new(cfg)) }
+        let engine = engine.clone_ref(py);
+        let engine = engine.borrow(py);
+        let mut eng = engine.lock()?;
+        doc.apply_native(&mut eng, &op.op).map_err(doc_err)
+    }
+
+    /// Apply native ops and record them as one change (R5d): what a
+    /// command that has moved to the document does instead of `push`.
+    /// Ops are built with the `DocOp` constructors.
+    #[pyo3(signature = (ops, label, kind="structure", node=None, name=None, coalesce="window", now=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn edit(
+        &self,
+        py: Python<'_>,
+        ops: Vec<PyRef<'_, DocOp>>,
+        label: String,
+        kind: &str,
+        node: Option<String>,
+        name: Option<String>,
+        coalesce: &str,
+        now: u64,
+    ) -> PyResult<&'static str> {
+        let kind = parse_kind(kind, node, name, coalesce)?;
+        let ops: Vec<Op> = ops.iter().map(|o| o.op.clone()).collect();
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, engine } = &mut *store else {
+            return Err(PyRuntimeError::new_err("native ops need a history on an engine"));
+        };
+        let engine = engine.clone_ref(py);
+        let engine = engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let pushed = doc.edit(&mut eng, &label, kind, ops, now).map_err(doc_err)?;
+        Ok(pushed_name(pushed))
     }
 
     /// Record an applied command. `kind` is `"value"` (with `node`,
@@ -115,7 +317,8 @@ impl History {
         now: u64,
     ) -> PyResult<&'static str> {
         let kind = parse_kind(kind, node, name, coalesce)?;
-        Ok(pushed_name(self.h()?.push(change(cmd, label, kind), now)))
+        let c = Python::attach(|py| change(py, cmd, label, kind));
+        Ok(pushed_name(self.h()?.push(c, now)))
     }
 
     /// Put an already-applied command on top of the undo stack without a
@@ -131,7 +334,7 @@ impl History {
         coalesce: &str,
     ) -> PyResult<()> {
         let kind = parse_kind(kind, node, name, coalesce)?;
-        let c = change(cmd, label.clone(), kind);
+        let c = Python::attach(|py| change(py, cmd, label.clone(), kind));
         self.h()?.inject(Entry { label, changes: vec![c] });
         Ok(())
     }
@@ -167,13 +370,15 @@ impl History {
     /// nothing to undo. Call `undo_failed()` if applying them fails.
     #[pyo3(signature = (now=0))]
     fn undo(&self, py: Python<'_>, now: u64) -> PyResult<Option<Vec<Py<PyAny>>>> {
-        Ok(self.h()?.undo(now).map(|ops| ops_py(py, ops)))
+        let ops = self.h()?.undo(now);
+        ops.map(|ops| ops_py(py, ops)).transpose()
     }
 
     /// The commands to call `.redo()` on, in order.
     #[pyo3(signature = (now=0))]
     fn redo(&self, py: Python<'_>, now: u64) -> PyResult<Option<Vec<Py<PyAny>>>> {
-        Ok(self.h()?.redo(now).map(|ops| ops_py(py, ops)))
+        let ops = self.h()?.redo(now);
+        ops.map(|ops| ops_py(py, ops)).transpose()
     }
 
     fn undo_failed(&self) -> PyResult<()> {
@@ -191,11 +396,11 @@ impl History {
     #[pyo3(signature = (redo=false))]
     fn entries(&self, py: Python<'_>, redo: bool) -> PyResult<Vec<EntryView>> {
         let h = self.h()?;
-        Ok(if redo {
+        if redo {
             h.redo_entries().map(|e| entry_py(py, e)).collect()
         } else {
             h.undo_entries().map(|e| entry_py(py, e)).collect()
-        })
+        }
     }
 
     /// Every command the history is waiting on the fence for: the open
@@ -204,8 +409,10 @@ impl History {
         let h = self.h()?;
         let mut out: Vec<Py<PyAny>> = Vec::new();
         for op in h.pending_ops() {
-            if !out.iter().any(|o| o.is(&**op)) {
-                out.push(op.clone_ref(py));
+            let obj = op_py(py, op)?;
+            // A host command is both ops of its change: list it once.
+            if !out.iter().any(|o| o.is(&obj)) {
+                out.push(obj);
             }
         }
         Ok(out)
@@ -213,7 +420,8 @@ impl History {
 
     /// Structural commands waiting for a restore to settle.
     fn deferred(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        Ok(self.h()?.deferred().iter().filter_map(|c| Some(c.forward.first()?.clone_ref(py))).collect())
+        let h = self.h()?;
+        h.deferred().iter().filter_map(|c| c.forward.first()).map(|op| op_py(py, op)).collect()
     }
 
     fn mark_clean(&self) -> PyResult<()> {

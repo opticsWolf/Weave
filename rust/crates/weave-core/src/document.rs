@@ -46,17 +46,66 @@ pub struct NodeSnapshot {
     pub meta: NodeMeta,
 }
 
+/// An edit only the host can apply (R5d): one of its own commands, kept
+/// in the history as it is. Its forward op redoes the command and its
+/// inverse undoes it -- the same `payload`, the other direction. Hosts
+/// move their commands to the native ops one kind at a time; until then
+/// the history can hold both.
+#[derive(Clone, Debug)]
+pub struct HostOp {
+    /// The command, opaque to the document (a Python object for the canvas).
+    pub payload: Value,
+    /// The nodes it touches (scoped fence waits, `Op::node_uids`).
+    pub uids: Vec<String>,
+    /// `true` for the inverse: undo the command.
+    pub undo: bool,
+}
+
+impl HostOp {
+    /// The forward and inverse ops of one host command.
+    pub fn pair(payload: Value, uids: Vec<String>) -> (Op, Op) {
+        let forward = HostOp { payload: payload.clone(), uids: uids.clone(), undo: false };
+        let inverse = HostOp { payload, uids, undo: true };
+        (Op::Host(Box::new(forward)), Op::Host(Box::new(inverse)))
+    }
+}
+
 /// One edit of the document. Every variant has an inverse.
 #[derive(Clone, Debug)]
 pub enum Op {
     AddNode(Box<NodeSnapshot>),
-    RemoveNode { uid: String },
-    Connect { src: String, output: String, dst: String, input: String },
-    Disconnect { dst: String, input: String },
-    SetParam { uid: String, name: String, value: Value },
-    SetTitle { uid: String, title: String },
-    SetState { uid: String, state: NodeState },
-    SetMeta { uid: String, meta: NodeMeta },
+    RemoveNode {
+        uid: String,
+    },
+    Connect {
+        src: String,
+        output: String,
+        dst: String,
+        input: String,
+    },
+    Disconnect {
+        dst: String,
+        input: String,
+    },
+    SetParam {
+        uid: String,
+        name: String,
+        value: Value,
+    },
+    SetTitle {
+        uid: String,
+        title: String,
+    },
+    SetState {
+        uid: String,
+        state: NodeState,
+    },
+    SetMeta {
+        uid: String,
+        meta: NodeMeta,
+    },
+    /// Applied by the host, never by [`Document::apply`].
+    Host(Box<HostOp>),
 }
 
 impl Op {
@@ -71,6 +120,7 @@ impl Op {
             | Op::SetTitle { uid, .. }
             | Op::SetState { uid, .. }
             | Op::SetMeta { uid, .. } => vec![uid.as_str()],
+            Op::Host(host) => host.uids.iter().map(String::as_str).collect(),
         }
     }
 }
@@ -95,6 +145,8 @@ pub enum DocError {
     Duplicate(String),
     #[error("no factory can build class {0:?}")]
     UnknownClass(String),
+    #[error("a host op is applied by its host, not by the document")]
+    HostOp,
     #[error(transparent)]
     Engine(#[from] EngineError),
 }
@@ -175,6 +227,7 @@ impl Document {
     /// Apply one operation; return the operations that undo it.
     pub fn apply(&mut self, eng: &mut Engine, op: &Op) -> Result<Vec<Op>, DocError> {
         match op {
+            Op::Host(_) => Err(DocError::HostOp),
             Op::AddNode(snap) => {
                 if self.resolve(eng, &snap.uid).is_ok() {
                     return Err(DocError::Duplicate(snap.uid.clone()));
@@ -496,8 +549,34 @@ impl Document {
         self.scoped_fence = scoped;
     }
 
+    // ── host-applied edits (R5d) ─────────────────────────────────
+
+    /// Record a command the host has already applied, as a host op pair.
+    pub fn record_host(
+        &mut self,
+        label: &str,
+        kind: Kind,
+        payload: Value,
+        uids: Vec<String>,
+        now: u64,
+    ) -> Pushed {
+        let (forward, inverse) = HostOp::pair(payload, uids);
+        self.history.push(
+            Change { label: label.to_string(), kind, forward: vec![forward], inverse: vec![inverse] },
+            now,
+        )
+    }
+
+    /// Apply the native ops of a step, for a host that runs the step
+    /// itself (it applies [`Op::Host`] ops and hands the rest here).
+    pub fn apply_native(&mut self, eng: &mut Engine, op: &Op) -> Result<(), DocError> {
+        self.apply(eng, op).map(|_| ())
+    }
+
     /// Undo the top entry. `Ok(false)` when there is nothing to undo; on
-    /// failure the entry stays on the undo stack.
+    /// failure the entry stays on the undo stack. An entry holding host
+    /// ops fails with [`DocError::HostOp`]: its host undoes it, through
+    /// [`History::undo`] and [`Document::apply_native`].
     pub fn undo(&mut self, eng: &mut Engine, now: u64) -> Result<bool, DocError> {
         let Some(ops) = self.history.undo(now) else { return Ok(false) };
         if let Err(e) = self.apply_all(eng, &ops) {
@@ -561,6 +640,38 @@ mod tests {
             self.settle();
             (a, m)
         }
+    }
+
+    #[test]
+    fn host_ops_share_the_history_with_native_ones() {
+        let mut t = T::new();
+        let (a, _m) = t.graph();
+        let (eng, now) = (&mut t.eng, t.now);
+        t.doc.begin_macro("edit both ways");
+        t.doc.set_param(eng, &a, "value", Value::Float(5.0), Coalesce::Window, now).unwrap();
+        t.doc.record_host("host command", Kind::Structure, Value::str("cmd-1"), vec![a.clone()], now);
+        t.doc.end_macro();
+        t.settle();
+        assert_eq!(t.doc.history().undo_len(), 2);
+        // The document cannot apply a host op: its own undo leaves the entry.
+        assert!(matches!(t.doc.undo(&mut t.eng, t.now), Err(DocError::HostOp)));
+        assert_eq!(t.doc.history().undo_len(), 2, "the failed undo is put back");
+        // The host runs the step: last change first, each op in order.
+        let ops = t.doc.history_mut().undo(t.now).unwrap();
+        assert_eq!(ops.len(), 2);
+        match &ops[0] {
+            Op::Host(h) => {
+                assert!(h.undo && h.payload == Value::str("cmd-1"));
+                assert_eq!(ops[0].node_uids(), vec![a.as_str()]);
+            }
+            other => panic!("expected the host op first, got {other:?}"),
+        }
+        assert!(
+            matches!(&ops[1], Op::SetParam { name, value, .. } if name == "value" && *value == Value::Float(21.0))
+        );
+        t.doc.apply_native(&mut t.eng, &ops[1]).unwrap();
+        let aid = t.id(&a);
+        assert_eq!(t.eng.param(aid, "value").unwrap(), Value::Float(21.0));
     }
 
     #[test]

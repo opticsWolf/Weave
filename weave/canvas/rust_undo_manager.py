@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from PySide6.QtCore import QTimer
 
@@ -124,6 +124,39 @@ class _StackView:
         self._m._h.inject(cmd, cmd.description, kind, node, name, coalesce)
 
 
+_DocOp = getattr(weave_rs, "DocOp", None) if weave_rs is not None else None
+
+
+def _is_doc_op(op: Any) -> bool:
+    return _DocOp is not None and isinstance(op, _DocOp)
+
+
+class DocChange(UndoCommand):
+    """A history change made of native document ops (R5d), as the stack
+    views and the undo loop see it. Undo and redo go through the history,
+    which applies the ops to the engine; this object only describes them."""
+
+    def __init__(self, label: str, inverse: Any, forward: Any) -> None:
+        super().__init__()
+        self._label = label
+        self.inverse = inverse
+        self.forward = forward
+
+    @property
+    def description(self) -> str:
+        return self._label
+
+    def undo(self, canvas: Any) -> None:  # pragma: no cover - never called
+        raise RuntimeError("a native change is undone by its history")
+
+    def redo(self, canvas: Any) -> None:  # pragma: no cover - never called
+        raise RuntimeError("a native change is redone by its history")
+
+    def get_affected_node_uuids(self) -> Set[str]:
+        return set(self.inverse.get_affected_node_uuids()) | set(
+            self.forward.get_affected_node_uuids())
+
+
 class RustUndoManager(UndoManager):
     """``UndoManager`` with its state machine in ``weave_core::history``."""
 
@@ -142,10 +175,18 @@ class RustUndoManager(UndoManager):
         self._canvas = canvas
         self._get_registry_map = get_registry_map
         self._clock = clock
-        self._h = weave_rs.History(
+        config = dict(
             max_steps=max_steps, merge_window_ms=merge_window_ms, stable_ticks=2,
             fence_budget_ms=_DEFAULT_FENCE_RETRIES * _FENCE_WAIT_INTERVAL_MS,
             fence_hard_limit_ms=_FENCE_HARD_LIMIT_MS)
+        canvas_engine = getattr(canvas, "canvas_engine", None)
+        if canvas_engine is not None and hasattr(weave_rs.History, "on_engine"):
+            # The canvas engine's document history (R5d): commands that have
+            # moved to native ops record them here, and undo applies them
+            # to the engine; every other command is a host op, as before.
+            self._h = weave_rs.History.on_engine(canvas_engine.engine, **config)
+        else:
+            self._h = weave_rs.History(**config)
 
         self._connected_cores: Dict[int, Tuple[Any, Any]] = {}
         self._port_slots: Dict[int, Tuple[Any, Any, Any]] = {}
@@ -365,12 +406,18 @@ class RustUndoManager(UndoManager):
         former (``mergeWith``) is what the Python manager did in place.
         """
         label, pairs = entry
+        commands = []
         for inverse, forward in pairs:
+            if _is_doc_op(inverse):
+                # A change made of native ops (R5d): no Python command.
+                commands.append(DocChange(label, inverse, forward))
+                continue
             if forward is not inverse:
                 inverse.try_merge(forward)
-        if len(pairs) == 1:
-            return pairs[0][0]
-        return CompoundCommand([inverse for inverse, _ in pairs], label)
+            commands.append(inverse)
+        if len(commands) == 1:
+            return commands[0]
+        return CompoundCommand(commands, label)
 
     def _apply(self, redo: bool) -> bool:
         self._h.force_close_macro()
@@ -386,7 +433,11 @@ class RustUndoManager(UndoManager):
         self._refresh_baselines_for_command(cmd)
         try:
             for op in ops:
-                if redo:
+                if _is_doc_op(op):
+                    # A native op (R5d): the history applies it to the
+                    # engine, with the engine locked for this op alone.
+                    self._h.apply(op)
+                elif redo:
                     op.redo(self._canvas)
                 else:
                     op.undo(self._canvas)

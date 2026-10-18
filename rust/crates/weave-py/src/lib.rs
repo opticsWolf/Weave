@@ -920,6 +920,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<doc::Bindings>()?;
     m.add_class::<doc::FenceToken>()?;
     m.add_class::<history::History>()?;
+    m.add_class::<history::DocOp>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
