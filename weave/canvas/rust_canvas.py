@@ -132,6 +132,7 @@ class CanvasEngine:
         self.engine.set_host_driven(True)
         self.engine.set_cast_hook(_CastHook(self))
         self._types_seen = (-1, -1)
+        self._registry: Any = None
         self._casts_on = None
         self._cast_errors = threading.local()
         self._nodes: Dict[str, "weakref.ref[Any]"] = {}
@@ -151,11 +152,17 @@ class CanvasEngine:
     def before_gather(self) -> None:
         """Registry types and casts added since the last gather, and the
         casts switch (``WEAVE_PORT_CASTS`` / ``set_port_casts_enabled``)."""
-        from weave.node.port_registry import PortRegistry, port_casts_enabled
-        on = port_casts_enabled()
+        registry = self._registry
+        if registry is None:
+            # Once: a function-level import on every gather goes through
+            # PySide's import hook each time.
+            from weave.node import port_registry as registry
+            self._registry = registry
+        on = registry.port_casts_enabled()
         if on != self._casts_on:
             self.engine.set_casts_enabled(on)
             self._casts_on = on
+        PortRegistry = registry.PortRegistry
         seen = (len(PortRegistry._by_id), len(PortRegistry._cast_registry))
         if seen == self._types_seen:
             return

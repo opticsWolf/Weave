@@ -261,11 +261,34 @@ Scope as built, under `WEAVE_RUST_CANVAS=1`. Dirty *propagation* did not move: t
 - **Disabled sources, read by the engine.** A disabled linked source stays wired. The engine serves its last-valid value, its default, `None`, or (for `PROPAGATE_DISABLED`) nothing, which falls back to the widget value, as Python does. One exception is kept by the canvas: a disabled source already in `visited` serves its cache, because `request_data` checks for cycles first.
 - **Pulls, planned.** For each linked source, in port order, `EngineLink.pull_source` asks `Engine.plan_pull(source, visited)` which nodes a `request_data` on it would evaluate: the depth-first post-order the recursion takes, skipping visited, disabled, manual (unless passing through), computing and busy nodes. The canvas then runs that list through each node's own `evaluate`, checking the conditions again just before each step. Unlinked sources are still pulled by `request_data`. The plan is made once without `visited`; only if it reaches visited nodes is it made again with just those, so a cascade costs O(nodes), not O(nodes × visited).
 
-What the plan fixes: on the Python path, a pull of a 600-node chain runs out of stack at depth ~330. The failure is caught by `evaluate`'s handler, and the pull returns a wrong value (327) with a logged error. On the engine, a 2 000-node chain is a loop and returns 2 000. Cost: about 70 µs per node on a 300-node chain pull, against 37 µs on the Python path (engine calls per evaluation: mirror writes, the plan, the gather).
+What the plan fixes: on the Python path, a pull of a 600-node chain runs out of stack at depth ~330. The failure is caught by `evaluate`'s handler, and the pull returns a wrong value (327) with a logged error. On the engine, a 2 000-node chain is a loop and returns 2 000. Cost: about 70 µs per node on a 300-node chain pull, against 37 µs on the Python path (engine calls per evaluation: mirror writes, the plan, the gather). The profiling pass below brings it to 39 µs against 28 µs.
 
 Tests:
 - `tests/engine.rs`: flags without side effects; disabled values served from host-stored values; the plan order (visited, busy, manual, passthrough, disabled); a 20 000-node plan; wiring that leaves the dirty flags alone.
 - `tests/test_rust_canvas.py`: the flags written through; values in the engine and back on detach; eager wiring and rewiring on rejoin; all four disabled behaviours read by the engine; the planned order equal to the Python recursion's on a mixed diamond (flag off and on); a manual node skipped; the 2 000-node chain.
+
+### Profiling pass (done, before R5c-5)
+
+Measured with `tests/perf/perf_rust_canvas.py`: a 200-node chain of synchronous nodes, median µs per node evaluation, GC off, 60 runs.
+
+| Path | Pull before | Pull after | Edit cascade before | Edit cascade after |
+| --- | --- | --- | --- | --- |
+| Python (`WEAVE_RUST_CANVAS=0`) | 29.6 | 27.5 | 65.9 | 56.5 |
+| Engine (`WEAVE_RUST_CANVAS=1`) | 67.1 | 39.3 | 92.9 | 70.9 |
+
+"Pull" dirties every node and pulls the last one. "Edit cascade" dirties the head and lets the scheduler run the cascade on the event loop until the fence is idle, as an edit does. The Python row did not change; its differences are run-to-run noise.
+
+Where the extra time went, and the fix for each:
+
+- **Function-level imports on every gather.** There were six per evaluation (in `begin_gathered`, `_source_of` and `CanvasEngine.before_gather`), and each went through PySide's import hook. They are now module-level imports, or one-time lazy imports for the port registry.
+- **Each input's source looked up twice,** once in `linked_sources` and again in the gather loop, each time through the `runtime_checkable` `EvaluatableNode` check (a slow `isinstance`). Now there is one pass, and a linked source skips the check.
+- **The source's ports re-synced on every gather,** even when the wire was already in place. They are now synced only when a wire is made.
+- **`set_params([])` on every gather** of a node without widget values. It is now sent once.
+- **Flag writes that change nothing still reached the engine.** The write-through property now compares the old value first. This is safe because a host-driven engine never changes these flags itself.
+
+What is left is about 12 µs per evaluation in a pull and about 14 µs in a cascade. It is the job itself (`prepare_host`, `run`, `abandon`), the four flag writes that do change, the cache store and the fence's `released`/`idle` signals. R5c-5 removes the Python copy of the flags, and with it the write-through.
+
+`tests/test_rust_canvas.py::test_a_repeated_gather_makes_no_redundant_engine_calls` pins the removed calls; it fails on the code before this pass.
 
 ### R5c-5, R5d, R5e (next)
 

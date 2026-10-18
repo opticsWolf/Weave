@@ -731,3 +731,48 @@ def test_a_canvas_with_an_engine_is_collected(qapp, monkeypatch):
         _events(20)
         gc.collect()
     assert [r() is None for r in refs] == [True] * 4
+
+
+# ── the profiling pass: no engine call that changes nothing ──────────
+
+class _CountingEngine:
+    """Forwards to the engine, counting calls by name."""
+
+    def __init__(self, engine):
+        self._engine = engine
+        self.calls = {}
+
+    def __getattr__(self, name):
+        attr = getattr(self._engine, name)
+        if not callable(attr):
+            return attr
+
+        def counted(*args, **kwargs):
+            self.calls[name] = self.calls.get(name, 0) + 1
+            return attr(*args, **kwargs)
+        return counted
+
+
+def test_a_repeated_gather_makes_no_redundant_engine_calls(canvas):
+    """Wires and ports already in place are not set again, a node with
+    no widget values does not clear its (empty) parameters again, and a
+    flag written with the value it has is not written through."""
+    Src, _D, _C = _classes()
+    order = []
+    Inc, _Add, _Own = _chain_classes(order)
+    s, d = Src(), Inc("D")
+    _add(canvas, s, d)
+    _wire(canvas, (s, d))
+    assert d.request_data("out") == 22
+    counting = _CountingEngine(canvas.canvas_engine.engine)
+    s._engine_link.engine = d._engine_link.engine = counting
+    try:
+        d._is_dirty = True
+        d._is_dirty = True                   # unchanged: not written again
+        assert d.request_data("out") == 22
+    finally:
+        s._engine_link.engine = d._engine_link.engine = counting._engine
+    calls = counting.calls
+    assert calls.get("set_dirty_flag") == 2, calls  # the first write, then evaluate's clear
+    for redundant in ("set_params", "set_ports", "connect", "disconnect"):
+        assert redundant not in calls, calls

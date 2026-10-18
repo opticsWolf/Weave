@@ -48,6 +48,9 @@ class CacheEntry:
     source_state: Optional[NodeState] = None
 
 
+_UNSET = object()
+
+
 def _mirrored(field: str) -> property:
     """A dataflow flag kept on the node as ``_df_<field>`` and written
     through to its engine node while it is linked (``_engine_link``)."""
@@ -57,9 +60,14 @@ def _mirrored(field: str) -> property:
         return getattr(self, store)
 
     def fset(self: Any, value: Any) -> None:
-        setattr(self, store, value)
+        state = self.__dict__
+        old = state.get(store, _UNSET)
+        state[store] = value
         link = self._engine_link
-        if link is not None:
+        # The engine changes none of these itself (a host-driven engine
+        # leaves them to its host), so a write that changes nothing has
+        # nothing to tell it.
+        if link is not None and (old is _UNSET or old != value):
             link.mirror(field, value)
 
     return property(fget, fset, doc=f"Written through to the engine ({field}).")

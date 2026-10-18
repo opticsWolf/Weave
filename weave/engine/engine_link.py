@@ -54,7 +54,22 @@ import weakref
 from collections.abc import MutableMapping
 from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
-from weave.engine.dataflow import CacheEntry
+from weave.contracts import EvaluatableNode
+from weave.engine.dataflow import CacheEntry, DisabledMarker
+from weave.engine.enums import NodeState
+
+#: ``weave.node.port_registry.convert_for_port``, imported on first use:
+#: the registry is heavier than this module. A function-level import on
+#: every gather goes through PySide's import hook each time.
+_convert_for_port: Optional[Callable[..., Any]] = None
+
+
+def _converter() -> Callable[..., Any]:
+    global _convert_for_port
+    if _convert_for_port is None:
+        from weave.node.port_registry import convert_for_port
+        _convert_for_port = convert_for_port
+    return _convert_for_port
 
 __all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineValues", "JobHold"]
 
@@ -321,7 +336,6 @@ def _datatype(port: Any) -> str:
 def _source_of(port: Any) -> Optional[Tuple[Any, Any]]:
     """``(source node, source port)`` feeding *port* (its first trace),
     when the source is an evaluatable node."""
-    from weave.contracts import EvaluatableNode
     traces = port.connected_traces
     if not traces:
         return None
@@ -341,7 +355,8 @@ class EngineLink:
     """A canvas node's place in an engine: its id, kernel and cache view."""
 
     __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "last_valid",
-                 "port_defaults", "gathers", "host", "_on_release", "_ports", "__weakref__")
+                 "port_defaults", "gathers", "host", "_on_release", "_ports", "_params_empty",
+                 "__weakref__")
 
     def __init__(self, engine: Any, node_id: int, uid: str, kernel: CanvasKernel,
                  on_release: Optional[Callable[[], None]] = None,
@@ -360,6 +375,8 @@ class EngineLink:
         self.host = host
         self._on_release = on_release
         self._ports: Any = None
+        #: The engine holds no parameters for this node (set_params([])).
+        self._params_empty = False
 
     def on_release(self) -> None:
         if self._on_release is not None:
@@ -402,42 +419,45 @@ class EngineLink:
         values become the engine's parameters. A gather the engine cannot
         complete raises what the Python gather would have raised.
         """
-        from weave.engine.dataflow import DisabledMarker
-        from weave.engine.enums import NodeState
-        from weave.node.port_registry import convert_for_port
-
         context = getattr(node, "_compute_context", "main")
         overrides: Dict[str, Any] = {}
-        wires = self.linked_sources(node)
+        wires: Dict[str, Tuple["EngineLink", Any, str]] = {}
+        engine = self.engine
         for port in node.inputs:
-            source = _source_of(port)
-            if source is None:
+            traces = port.connected_traces
+            if not traces:
                 continue
-            src, src_port = source
+            src_port = traces[0].source
+            if src_port is None:
+                continue
+            src = src_port.node
             out = src_port.name
+            src_link = getattr(src, "_engine_link", None)
+            linked = src_link is not None and src_link.engine is engine
+            if not linked and not isinstance(src, EvaluatableNode):
+                continue
             # request_data(port, None) pulls each source on a visited set
             # of its own; so does this.
             seen = visited if visited is not None else set()
-            linked = wires.get(port.name)
-            if linked is not None:
+            if linked:
                 if id(src) in seen and src._state == NodeState.DISABLED:
                     # request_data serves a visited node's cache even when
                     # it is disabled (the cycle check comes first).
-                    del wires[port.name]
                     value = src._get_cached_value(out)
-                elif self.host is not None:
-                    self.pull_source(linked[0], seen)
-                    continue
                 else:
-                    src.request_data(out, seen)
+                    if self.host is not None:
+                        self.pull_source(src_link, seen)
+                    else:
+                        src.request_data(out, seen)
+                    wires[port.name] = (src_link, src, out)
                     continue
             else:
                 value = src.request_data(out, seen)
             if isinstance(value, DisabledMarker):
                 value = None
             else:
-                value = convert_for_port(value, getattr(src_port, "port_type", None),
-                                         getattr(port, "port_type", None), context=context)
+                value = _converter()(value, getattr(src_port, "port_type", None),
+                                     getattr(port, "port_type", None), context=context)
             overrides[port.name] = value
         if self.host is not None:
             # Types first: ports resolve their datatype when they are set.
@@ -569,8 +589,9 @@ class EngineLink:
                     engine.disconnect(self.id, port.name)
                 continue
             src_link, src, out = want
-            src_link.sync_ports(src)
             if have != (src_link.id, out):
+                # The source's output must exist (with its type) to wire it.
+                src_link.sync_ports(src)
                 engine.connect(src_link.id, out, self.id, port.name, False)
 
     def forget_ports(self) -> None:
@@ -588,7 +609,9 @@ class EngineLink:
         """The widget values the gather may read, as engine parameters."""
         wc = getattr(node, "_widget_core", None)
         if wc is None:
-            self.engine.set_params(self.id, [])
+            if not self._params_empty:
+                self.engine.set_params(self.id, [])
+                self._params_empty = True
             return
         try:
             bindings = wc.bindings()
@@ -610,7 +633,9 @@ class EngineLink:
             else:
                 continue
             params.append((name, role, value))
-        self.engine.set_params(self.id, params)
+        if params or not self._params_empty:
+            self.engine.set_params(self.id, params)
+        self._params_empty = not params
 
     # ── cache ───────────────────────────────────────────────────────
 
