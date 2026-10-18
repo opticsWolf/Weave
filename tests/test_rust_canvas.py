@@ -756,7 +756,7 @@ class _CountingEngine:
 def test_a_repeated_gather_makes_no_redundant_engine_calls(canvas):
     """Wires and ports already in place are not set again, a node with
     no widget values does not clear its (empty) parameters again, and a
-    flag written with the value it has is not written through."""
+    mirrored flag written with the value it has is not written through."""
     Src, _D, _C = _classes()
     order = []
     Inc, _Add, _Own = _chain_classes(order)
@@ -773,6 +773,154 @@ def test_a_repeated_gather_makes_no_redundant_engine_calls(canvas):
     finally:
         s._engine_link.engine = d._engine_link.engine = counting._engine
     calls = counting.calls
-    assert calls.get("set_dirty_flag") == 2, calls  # the first write, then evaluate's clear
+    # The dirty flag lives in the engine (R5c-5): each write is one call,
+    # and skipping an unchanged one would cost a read, which is no cheaper.
+    assert calls.get("set_dirty_flag") == 3, calls  # two writes, then evaluate's clear
+    assert "set_busy" in calls and calls["set_busy"] == 2, calls  # computing on, off
     for redundant in ("set_params", "set_ports", "connect", "disconnect"):
         assert redundant not in calls, calls
+
+
+# ── the engine owns the dirty flag and makes the walk (R5c-5) ────────
+
+def _walk_classes(log):
+    """Nodes that record every ``set_dirty`` call: (tag, dirty before)."""
+    from weave.node.base import BaseControlNode
+    from weave.node.threaded import ThreadedNode
+
+    def recording(base):
+        class Recording(base):
+            def __init__(self, tag, inputs=1):
+                super().__init__(tag)
+                self.tag = tag
+                for i in range(inputs):
+                    self.add_input(f"in{i}", datatype="any")
+                self.add_output("out", datatype="any")
+
+            def compute(self, inputs):
+                return {"out": sum(v or 0 for v in inputs.values()) + 1}
+
+            def set_dirty(self, reason="value_change"):
+                log.append((self.tag, self._is_dirty))
+                super().set_dirty(reason)
+        return Recording
+
+    Sync = recording(BaseControlNode)
+    Threaded = recording(ThreadedNode)
+
+    class Own(Sync):
+        """Its own evaluate: held by the engine as a foreign node."""
+
+        def evaluate(self, visited=None):
+            super().evaluate(visited)
+
+    return Sync, Threaded, Own
+
+
+def _walk_graph(canvas, log):
+    """r -> a(sync) -> c(own, 2 inputs) -> e ;  r -> b(threaded) -> c ;
+    b -> d(manual). Settled, then everything clean, log cleared."""
+    from weave.node.port_utils import ConnectionFactory
+    Sync, Threaded, Own = _walk_classes(log)
+    r, a, b = Sync("r", 0), Sync("a"), Threaded("b")
+    c, d, e = Own("c", 2), Sync("d"), Sync("e")
+    d._manual_mode = True
+    _add(canvas, r, a, b, c, d, e)
+    for src, dst, port in ((r, a, 0), (r, b, 0), (a, c, 0), (b, c, 1), (b, d, 0), (c, e, 0)):
+        assert ConnectionFactory.create(canvas, src.outputs[0], dst.inputs[port])
+    _until(lambda: canvas.eval_context.is_idle and not any(
+        n._is_dirty for n in (r, a, b, c, e)), 5.0)
+    nodes = dict(r=r, a=a, b=b, c=c, d=d, e=e)
+    for n in nodes.values():
+        n._is_dirty = False
+    log.clear()
+    return nodes
+
+
+def test_the_engine_walk_runs_every_hook_in_pythons_order(qapp, monkeypatch):
+    from weave.canvas.core import Canvas
+    runs = {}
+    for walk in ("0", "1"):
+        monkeypatch.setenv("WEAVE_RUST_CANVAS", "1")
+        monkeypatch.setenv("WEAVE_ENGINE_WALK", walk)
+        canvas, log = Canvas(), []
+        nodes = _walk_graph(canvas, log)
+        assert canvas.canvas_engine.walks == (walk == "1")
+        nodes["r"].set_dirty("edit")
+        dirty = sorted(tag for tag, n in nodes.items() if n._is_dirty)
+        runs[walk] = (list(log), dirty)
+        _until(lambda: canvas.eval_context.is_idle, 5.0)
+    assert runs["1"][1] == runs["0"][1] == ["a", "b", "c", "d", "e", "r"]
+    assert [tag for tag, _ in runs["0"][0]] == ["r", "a", "b", "c", "d", "e"]
+    # The same hooks in the same order; only what each saw differs: in the
+    # engine's walk every flag is set before the first hook runs.
+    assert [tag for tag, _ in runs["1"][0]] == [tag for tag, _ in runs["0"][0]]
+    assert all(was for tag, was in runs["1"][0] if tag != "r")
+
+
+def test_the_dirty_flag_lives_in_the_engine(canvas):
+    Src, _D, Custom = _classes()
+    s, c = Src(), Custom()
+    _add(canvas, s, c)
+    _wire(canvas, (s, c))
+    assert _until(lambda: not c._is_dirty and canvas.eval_context.is_idle)
+    eng = canvas.canvas_engine.engine
+    cs = c._engine_state
+    assert c._engine_link is None and cs.foreign, "a foreign node: wires and dirty flag only"
+    assert eng.is_opaque(cs.id) and eng.source_of(cs.id, "in") == (s._engine_state.id, "out")
+    eng.set_dirty_flag(cs.id, True)
+    assert c._is_dirty, "read from the engine"
+    c._is_dirty = False
+    assert not eng.is_dirty(cs.id), "written to the engine"
+    s._is_dirty = False
+    s.set_dirty("edit")
+    assert eng.is_dirty(cs.id), "the walk passes through the engine"
+    canvas.canvas_engine.detach(c)
+    assert c._engine_state is None and c.__dict__["_df_dirty"] is True
+
+
+def test_a_cascade_reaches_through_a_foreign_node(canvas):
+    """src -> own (foreign) -> double (linked): an edit at the source
+    re-evaluates the node behind the foreign one."""
+    Src, Double, Custom = _classes()
+    s, c, d = Src(), Custom(), Double()
+    _add(canvas, s, c, d)
+    _wire(canvas, (s, c), (c, d))
+    assert _until(lambda: d.request_data("out") == 44 and canvas.eval_context.is_idle)
+    s.value = 1
+    s.set_dirty("edit")
+    assert _until(lambda: d.request_data("out") == 4 and not d._is_dirty
+                  and canvas.eval_context.is_idle)
+
+
+def test_a_node_the_engine_cannot_hold_keeps_the_python_walk(canvas):
+    class Evaluatable:
+        """Evaluatable, but not a canvas node the engine can hold."""
+
+        def set_dirty(self, reason="value_change"):
+            pass
+
+        def request_data(self, port_name, visited=None):
+            return None
+
+        def evaluate(self, visited=None):
+            pass
+
+    ce = canvas.canvas_engine
+    assert ce.walks
+    stray = Evaluatable()
+    assert ce.attach(stray) is False
+    assert not ce.walks, "its wires are not in the engine: the engine's walk would miss it"
+    ce.detach(stray)
+    assert ce.walks
+
+
+def test_nothing_is_marked_while_the_canvas_restores(canvas):
+    Src, Double, _C = _classes()
+    s, d = Src(), Double()
+    _add(canvas, s, d)
+    _wire(canvas, (s, d))
+    assert _until(lambda: not d._is_dirty and canvas.eval_context.is_idle)
+    with canvas.eval_context.restore_batch():
+        s.set_dirty("restore")
+        assert not s._is_dirty and not d._is_dirty

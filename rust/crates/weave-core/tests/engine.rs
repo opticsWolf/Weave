@@ -681,3 +681,47 @@ fn wiring_a_host_driven_engine_leaves_the_dirty_flags_to_the_host() {
     eng.disconnect(m, "in").unwrap();
     assert!(!eng.is_dirty(m).unwrap());
 }
+
+// ── the host's dirty walk (R5c-5) ────────────────────────────────────
+
+#[test]
+fn the_dirty_walk_visits_in_pythons_order_and_expands_only_what_it_dirtied() {
+    // r -> a -> c, r -> b -> c, b -> d ; c already dirty
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    let r = source(&mut eng, 1.0, counter());
+    let a = scale(&mut eng, 1.0, counter());
+    let b = scale(&mut eng, 1.0, counter());
+    let spec = NodeSpec::new("Add").input("x", "float").input("y", "float").output("out", "float");
+    let c = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 0.0))));
+    let d = scale(&mut eng, 1.0, counter());
+    let e = scale(&mut eng, 1.0, counter());
+    eng.connect(r, "out", a, "in", true).unwrap();
+    eng.connect(r, "out", b, "in", true).unwrap();
+    eng.connect(a, "out", c, "x", true).unwrap();
+    eng.connect(b, "out", c, "y", true).unwrap();
+    eng.connect(b, "out", d, "in", true).unwrap();
+    eng.connect(c, "out", e, "in", true).unwrap();
+    for n in [r, a, b, d, e] {
+        eng.set_dirty_flag(n, false).unwrap();
+    }
+    eng.set_dirty_flag(c, true).unwrap();
+    // Stack: r expands to a, b (both turned); b is popped first (LIFO):
+    // c (already dirty: listed, not expanded), d; then a: c seen.
+    let visits = eng.walk_dirty(r).unwrap();
+    assert_eq!(visits, vec![(a, true), (b, true), (c, false), (d, true)]);
+    assert!(!eng.is_dirty(r).unwrap(), "the root is the caller's to mark");
+    assert!(!eng.is_dirty(e).unwrap(), "below an already dirty node: not reached");
+    assert!(eng.walk_dirty(r).unwrap().iter().all(|(_, turned)| !turned));
+}
+
+#[test]
+fn an_opaque_node_is_never_planned() {
+    let mut eng = Engine::new();
+    let s = source(&mut eng, 1.0, counter());
+    let m = scale(&mut eng, 1.0, counter());
+    eng.connect(s, "out", m, "in", true).unwrap();
+    eng.set_opaque(s, true).unwrap();
+    assert!(!eng.is_pullable(s).unwrap());
+    assert_eq!(eng.plan_pull(m, &[]).unwrap(), vec![m]);
+}

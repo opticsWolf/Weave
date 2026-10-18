@@ -71,10 +71,11 @@ def _converter() -> Callable[..., Any]:
         _convert_for_port = convert_for_port
     return _convert_for_port
 
-__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineValues", "JobHold"]
+__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineNode", "EngineValues", "JobHold"]
 
 #: The DataFlowCore flags written through to the engine, by field name.
-MIRRORED_FIELDS = ("dirty", "computing", "manual", "state", "disabled_behavior")
+#: (``dirty`` is not among them: the engine owns it, R5c-5.)
+MIRRORED_FIELDS = ("computing", "manual", "state", "disabled_behavior")
 
 
 class CanvasKernel:
@@ -351,19 +352,107 @@ def _unpack(entry: Any) -> Tuple[Any, bool, Tuple[float, Any]]:
     return entry, True, (0.0, None)
 
 
-class EngineLink:
+class EngineNode:
+    """A canvas node's place in an engine, for its wires and dirty flag.
+
+    On its own this is a *foreign* node (R5c-5): one the engine does not
+    evaluate -- a class with its own ``evaluate`` -- but whose wires and
+    dirty flag it holds, so a dirty walk passes through it. The engine
+    never plans, gathers or computes it (it is *opaque*); the canvas pulls
+    and evaluates it as before. :class:`EngineLink` adds the rest.
+    """
+
+    __slots__ = ("engine", "id", "uid", "host", "_ports", "__weakref__")
+
+    #: Topology and the dirty flag only (an :class:`EngineLink` is not).
+    foreign = True
+
+    def __init__(self, engine: Any, node_id: int, uid: str, host: Any = None) -> None:
+        self.engine = engine
+        self.id = node_id
+        self.uid = uid
+        #: The owner of the engine (types, casts, cast errors): a CanvasEngine.
+        self.host = host
+        self._ports: Any = None
+
+    def engine_sources(self, node: Any) -> Dict[str, Tuple["EngineNode", Any, str]]:
+        """``{input: (source's engine node, source node, output)}`` for the
+        inputs fed by a node this engine holds (linked or foreign)."""
+        wires: Dict[str, Tuple["EngineNode", Any, str]] = {}
+        for port in node.inputs:
+            source = _source_of(port)
+            if source is None:
+                continue
+            src, src_port = source
+            src_state = getattr(src, "_engine_state", None)
+            if src_state is not None and src_state.engine is self.engine:
+                wires[port.name] = (src_state, src, src_port.name)
+        return wires
+
+    linked_sources = engine_sources
+
+    def wires_changed(self, node: Any) -> None:
+        """An input of *node* was connected or disconnected: the engine's
+        wires follow at once, so its plans see the graph as it is."""
+        if self.host is not None:
+            self.host.before_gather()
+        self.sync_ports(node)
+        self.sync_wires(node, self.engine_sources(node))
+
+    # -- the dirty flag, owned by the engine (R5c-5) ---------------------
+
+    def mirror(self, field: str, value: Any) -> None:
+        """A foreign node keeps its other flags in Python."""
+
+    def adopt_state(self, node: Any) -> None:
+        """The dirty flag the node held in Python, into the engine."""
+        self.engine.set_dirty_flag(self.id, bool(node.__dict__.get("_df_dirty", True)))
+
+    def release_state(self, node: Any) -> None:
+        """The dirty flag back into Python (the node leaves the engine)."""
+        node._df_dirty = self.engine.is_dirty(self.id)
+
+    def sync_wires(self, node: Any, wires: Dict[str, Tuple["EngineNode", Any, str]]) -> None:
+        """The engine's wires into *node* made to be *wires*."""
+        engine = self.engine
+        for port in node.inputs:
+            want = wires.get(port.name)
+            have = engine.source_of(self.id, port.name)
+            if want is None:
+                if have is not None:
+                    engine.disconnect(self.id, port.name)
+                continue
+            src_link, src, out = want
+            if have != (src_link.id, out):
+                # The source's output must exist (with its type) to wire it.
+                src_link.sync_ports(src)
+                engine.connect(src_link.id, out, self.id, port.name, False)
+
+    def forget_ports(self) -> None:
+        """Set the ports again on the next gather (new port types)."""
+        self._ports = None
+
+    def sync_ports(self, node: Any) -> None:
+        ports = (tuple((p.name, _datatype(p)) for p in node.inputs),
+                 tuple((p.name, _datatype(p)) for p in node.outputs))
+        if ports != self._ports:
+            self.engine.set_ports(self.id, list(ports[0]), list(ports[1]))
+            self._ports = ports
+
+
+
+class EngineLink(EngineNode):
     """A canvas node's place in an engine: its id, kernel and cache view."""
 
-    __slots__ = ("engine", "id", "uid", "kernel", "meta", "cache", "last_valid",
-                 "port_defaults", "gathers", "host", "_on_release", "_ports", "_params_empty",
-                 "__weakref__")
+    __slots__ = ("kernel", "meta", "cache", "last_valid", "port_defaults", "gathers",
+                 "_on_release", "_params_empty")
+
+    foreign = False
 
     def __init__(self, engine: Any, node_id: int, uid: str, kernel: CanvasKernel,
                  on_release: Optional[Callable[[], None]] = None,
                  gathers: bool = False, host: Any = None) -> None:
-        self.engine = engine
-        self.id = node_id
-        self.uid = uid
+        super().__init__(engine, node_id, uid, host)
         self.kernel = kernel
         self.meta: Dict[str, Tuple[float, Any]] = {}
         self.cache = EngineCache(self)
@@ -371,10 +460,7 @@ class EngineLink:
         self.port_defaults = EngineValues(self, "port_defaults")
         #: The engine gathers this node's inputs (R5c-2).
         self.gathers = gathers
-        #: The owner of the engine (types, casts, cast errors): a CanvasEngine.
-        self.host = host
         self._on_release = on_release
-        self._ports: Any = None
         #: The engine holds no parameters for this node (set_params([])).
         self._params_empty = False
 
@@ -432,10 +518,16 @@ class EngineLink:
                 continue
             src = src_port.node
             out = src_port.name
-            src_link = getattr(src, "_engine_link", None)
-            linked = src_link is not None and src_link.engine is engine
+            src_state = getattr(src, "_engine_state", None)
+            held = src_state is not None and src_state.engine is engine
+            src_link = src_state if held and not src_state.foreign else None
+            linked = src_link is not None
             if not linked and not isinstance(src, EvaluatableNode):
                 continue
+            if held:
+                # Every wire the engine holds stays in place (a dirty walk
+                # follows it); a value handed in below overrides it.
+                wires[port.name] = (src_state, src, out)
             # request_data(port, None) pulls each source on a visited set
             # of its own; so does this.
             seen = visited if visited is not None else set()
@@ -449,7 +541,6 @@ class EngineLink:
                         self.pull_source(src_link, seen)
                     else:
                         src.request_data(out, seen)
-                    wires[port.name] = (src_link, src, out)
                     continue
             else:
                 value = src.request_data(out, seen)
@@ -518,28 +609,6 @@ class EngineLink:
             ran += 1
         return ran
 
-    def linked_sources(self, node: Any) -> Dict[str, Tuple["EngineLink", Any, str]]:
-        """``{input: (source link, source node, output)}`` for the inputs fed
-        by a node linked to this engine."""
-        wires: Dict[str, Tuple["EngineLink", Any, str]] = {}
-        for port in node.inputs:
-            source = _source_of(port)
-            if source is None:
-                continue
-            src, src_port = source
-            src_link = getattr(src, "_engine_link", None)
-            if src_link is not None and src_link.engine is self.engine:
-                wires[port.name] = (src_link, src, src_port.name)
-        return wires
-
-    def wires_changed(self, node: Any) -> None:
-        """An input of *node* was connected or disconnected: the engine's
-        wires follow at once, so its plans see the graph as it is."""
-        if self.host is not None:
-            self.host.before_gather()
-        self.sync_ports(node)
-        self.sync_wires(node, self.linked_sources(node))
-
     # -- state written through (R5c-3) ------------------------------------
 
     def mirror(self, field: str, value: Any) -> None:
@@ -560,6 +629,7 @@ class EngineLink:
 
     def adopt_state(self, node: Any) -> None:
         """Everything the node kept in Python, into the engine (on attach)."""
+        super().adopt_state(node)
         state = node.__dict__
         for field in MIRRORED_FIELDS:
             if "_df_" + field in state:
@@ -569,6 +639,7 @@ class EngineLink:
 
     def release_state(self, node: Any) -> None:
         """The values the engine kept, back into Python (on detach)."""
+        super().release_state(node)
         node._df_last_valid = self.last_valid.copy()
         node._df_port_defaults = self.port_defaults.copy()
 
@@ -577,33 +648,6 @@ class EngineLink:
         self.sync_ports(node)
         self._sync_params(node)
         self.sync_wires(node, wires)
-
-    def sync_wires(self, node: Any, wires: Dict[str, Tuple["EngineLink", Any, str]]) -> None:
-        """The engine's wires into *node* made to be *wires*."""
-        engine = self.engine
-        for port in node.inputs:
-            want = wires.get(port.name)
-            have = engine.source_of(self.id, port.name)
-            if want is None:
-                if have is not None:
-                    engine.disconnect(self.id, port.name)
-                continue
-            src_link, src, out = want
-            if have != (src_link.id, out):
-                # The source's output must exist (with its type) to wire it.
-                src_link.sync_ports(src)
-                engine.connect(src_link.id, out, self.id, port.name, False)
-
-    def forget_ports(self) -> None:
-        """Set the ports again on the next gather (new port types)."""
-        self._ports = None
-
-    def sync_ports(self, node: Any) -> None:
-        ports = (tuple((p.name, _datatype(p)) for p in node.inputs),
-                 tuple((p.name, _datatype(p)) for p in node.outputs))
-        if ports != self._ports:
-            self.engine.set_ports(self.id, list(ports[0]), list(ports[1]))
-            self._ports = ports
 
     def _sync_params(self, node: Any) -> None:
         """The widget values the gather may read, as engine parameters."""

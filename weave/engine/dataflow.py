@@ -114,6 +114,12 @@ class DataFlowCore:
     #: runs inside a job. ``None``: the pure-Python path.
     _engine_link: Any = None
 
+    #: The node's place in a canvas engine -- its ``EngineLink``, or an
+    #: ``EngineNode`` for a node the engine holds only for its wires and
+    #: dirty flag (R5c-5). Set whenever ``_engine_link`` is; ``None``
+    #: off an engine canvas.
+    _engine_state: Any = None
+
     @property
     def _cached_values(self) -> Dict[str, CacheEntry]:
         link = self._engine_link
@@ -137,7 +143,23 @@ class DataFlowCore:
     # Python copy. The per-port values a disabled node serves live in the
     # engine itself, as the cache does.
 
-    _is_dirty = _mirrored("dirty")
+    @property
+    def _is_dirty(self) -> bool:
+        """Owned by the engine while the node is on an engine canvas
+        (R5c-5): its walk marks it, and every read and write goes there."""
+        state = self._engine_state
+        if state is not None:
+            return state.engine.is_dirty(state.id)
+        return self._df_dirty
+
+    @_is_dirty.setter
+    def _is_dirty(self, value: bool) -> None:
+        state = self._engine_state
+        if state is not None:
+            state.engine.set_dirty_flag(state.id, bool(value))
+        else:
+            self._df_dirty = value
+
     _is_computing = _mirrored("computing")
     _manual_mode = _mirrored("manual")
     _state = _mirrored("state")
@@ -265,6 +287,10 @@ class DataFlowCore:
         """
         if DataFlowCore._cascade_active:
             return  # the outer driver's worklist will reach our downstream
+        state = self._engine_state
+        if state is not None and state.host is not None and state.host.walks:
+            self._walk_in_engine(state, reason)
+            return
         DataFlowCore._cascade_active = True
         try:
             # _iter_downstream_nodes yields Any (trace targets); the
@@ -283,6 +309,27 @@ class DataFlowCore:
                     downstream.set_dirty(reason)
                     if not was_dirty and getattr(downstream, '_is_dirty', False):
                         stack.append(downstream)
+        finally:
+            DataFlowCore._cascade_active = False
+
+    @staticmethod
+    def _walk_in_engine(state: Any, reason: str) -> None:
+        """The same walk, made by the engine (R5c-5).
+
+        ``Engine.walk_dirty`` marks the closure and lists every node the
+        walk above would reach, in the order it would reach them; each
+        one's own ``set_dirty`` then runs -- the hooks that schedule,
+        cancel or repaint -- and finds its flag already set. The one
+        difference: every flag is set before the first hook runs, where
+        the walk above sets them as it goes.
+        """
+        node_by_id = state.host.node_by_id
+        DataFlowCore._cascade_active = True
+        try:
+            for eid, _turned in state.engine.walk_dirty(state.id):
+                downstream = node_by_id(eid)
+                if downstream is not None:
+                    downstream.set_dirty(reason)
         finally:
             DataFlowCore._cascade_active = False
 

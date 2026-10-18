@@ -610,6 +610,22 @@ impl Engine {
         self.lock()?.clear_values(node(node_id), which).map_err(err)
     }
 
+    /// The host pulls and evaluates the node itself: plans stop at it.
+    fn set_opaque(&self, node_id: u32, opaque: bool) -> PyResult<()> {
+        self.lock()?.set_opaque(node(node_id), opaque).map_err(err)
+    }
+
+    fn is_opaque(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_opaque(node(node_id)).map_err(err)
+    }
+
+    /// The downstream dirty walk from `node_id` (not marked itself):
+    /// `[(node, turned_dirty)]` in the order `_mark_downstream_dirty`
+    /// visits, each node marked dirty.
+    fn walk_dirty(&self, node_id: u32) -> PyResult<Vec<(u32, bool)>> {
+        Ok(self.lock()?.walk_dirty(node(node_id)).map_err(err)?.into_iter().map(|(n, t)| (n.0, t)).collect())
+    }
+
     /// Whether a pull would evaluate the node now.
     fn is_pullable(&self, node_id: u32) -> PyResult<bool> {
         self.lock()?.is_pullable(node(node_id)).map_err(err)

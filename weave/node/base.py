@@ -724,9 +724,10 @@ class BaseControlNode(Node, NodeDataFlow):
         if port.is_output:
             return
 
-        link = self._engine_link
+        link = self._engine_state
         if link is not None:
-            # The engine's wires follow the canvas at once (R5c-3).
+            # The engine's wires follow the canvas at once (R5c-3), for
+            # linked and foreign nodes alike (R5c-5).
             try:
                 link.wires_changed(self)
             except Exception as exc:  # noqa: BLE001 - a gather wires again

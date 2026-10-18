@@ -157,6 +157,9 @@ struct NodeData {
     /// The host computes the node outside any engine job (a Python
     /// evaluate or worker on its way): a pull leaves it alone.
     busy: bool,
+    /// The host evaluates and pulls this node itself (a node the engine
+    /// only knows for its wires and dirty flag): a plan never enters it.
+    opaque: bool,
     manual: bool,
     state: NodeState,
     disabled_behavior: DisabledBehavior,
@@ -350,6 +353,7 @@ impl Engine {
             dirty: true,
             computing: false,
             busy: false,
+            opaque: false,
             manual: spec.manual,
             state: NodeState::Normal,
             disabled_behavior: DisabledBehavior::UseNone,
@@ -744,6 +748,49 @@ impl Engine {
         Ok(self.node(id)?.busy)
     }
 
+    /// The host pulls and evaluates the node itself: plans stop at it.
+    pub fn set_opaque(&mut self, id: NodeId, opaque: bool) -> Result<(), EngineError> {
+        self.node_mut(id)?.opaque = opaque;
+        Ok(())
+    }
+
+    pub fn is_opaque(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.opaque)
+    }
+
+    /// The downstream dirty walk, for a host that runs a hook on every
+    /// node it reaches (R5c-5).
+    ///
+    /// Depth first from `root` (not marked itself): a node's successors
+    /// in output order, then wire order, each reached once. Every one is
+    /// visited -- marked dirty and listed with whether it was clean until
+    /// now -- and only a node this walk turned dirty is expanded: one
+    /// already dirty had its downstream dirtied when it became dirty.
+    /// That is the walk `DataFlowCore._mark_downstream_dirty` makes, so the
+    /// host can run each node's hook in the order it always has.
+    pub fn walk_dirty(&mut self, root: NodeId) -> Result<Vec<(NodeId, bool)>, EngineError> {
+        self.node(root)?;
+        let mut visits = Vec::new();
+        let mut stack = vec![root];
+        let mut seen = HashSet::from([root]);
+        while let Some(node) = stack.pop() {
+            for downstream in self.successors(node) {
+                if !seen.insert(downstream) {
+                    continue;
+                }
+                let d = self.n_mut(downstream);
+                let turned = !d.dirty;
+                d.dirty = true;
+                visits.push((downstream, turned));
+                if turned {
+                    self.emit(Event::Dirty(downstream));
+                    stack.push(downstream);
+                }
+            }
+        }
+        Ok(visits)
+    }
+
     /// Set the state alone ([`Engine::set_state`] also snapshots and
     /// dirties).
     pub fn set_state_quiet(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
@@ -923,6 +970,9 @@ impl Engine {
     /// Whether a pull evaluates this node (`request_data`'s conditions).
     fn pullable(&self, id: NodeId) -> bool {
         let n = self.n(id);
+        if n.opaque {
+            return false;
+        }
         match n.state {
             NodeState::Disabled => false,
             NodeState::Passthrough => n.dirty && !n.computing && !n.busy,

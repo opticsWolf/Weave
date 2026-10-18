@@ -36,9 +36,9 @@ from __future__ import annotations
 import os
 import threading
 import weakref
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
-from weave.engine.engine_link import CanvasKernel, EngineLink
+from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode
 from weave.logger import get_logger
 
 try:  # the compiled extension (rust/crates/weave-py)
@@ -81,6 +81,20 @@ def eligible(node: Any) -> bool:
     if cls.request_data is not DataFlowCore.request_data:
         return False
     return True
+
+
+def foreign_eligible(node: Any) -> bool:
+    """Whether the engine can hold *node* for its wires and dirty flag
+    alone (R5c-5): a canvas node that is not :func:`eligible` -- a class
+    with its own ``evaluate`` or ``request_data``. A canvas node reports
+    its connection changes, so its wires stay current."""
+    from weave.node.base import BaseControlNode
+    return isinstance(node, BaseControlNode)
+
+
+def _evaluatable(node: Any) -> bool:
+    from weave.contracts import EvaluatableNode
+    return isinstance(node, EvaluatableNode)
 
 
 def _weak(owner: Any, name: str):
@@ -136,8 +150,11 @@ class CanvasEngine:
         self._casts_on = None
         self._cast_errors = threading.local()
         self._nodes: Dict[str, "weakref.ref[Any]"] = {}
-        # Engine id -> node: a planned pull names engine nodes.
+        # Engine id -> node: a planned pull and a dirty walk name engine nodes.
         self._by_eid: Dict[int, "weakref.ref[Any]"] = {}
+        # Evaluatable nodes the engine cannot represent (R5c-5).
+        self._unbacked: "weakref.WeakSet[Any]" = weakref.WeakSet()
+        self.walk_enabled = os.environ.get("WEAVE_ENGINE_WALK", "1") != "0"
         self._ctx = ensure_eval_context(canvas)
         # Everything that outlives a call holds this object weakly, so the
         # canvas (which owns it) can always be collected.
@@ -211,58 +228,102 @@ class CanvasEngine:
 
     @property
     def linked(self) -> int:
+        """Nodes that evaluate through the engine."""
+        return sum(1 for ref in self._nodes.values()
+                   if getattr(ref(), "_engine_link", None) is not None)
+
+    @property
+    def held(self) -> int:
+        """Every node the engine holds: linked and foreign (R5c-5)."""
         return sum(1 for ref in self._nodes.values() if ref() is not None)
 
     def attach(self, node: Any) -> bool:
-        """Link *node* (if eligible and not linked yet)."""
-        if getattr(node, "_engine_link", None) is not None or not eligible(node):
+        """Hold *node* in the engine: *linked* when it evaluates through it,
+        *foreign* (wires and dirty flag only, R5c-5) when it is a canvas
+        node with its own ``evaluate``. A node the engine cannot represent
+        makes this canvas keep the Python dirty walk (:attr:`walks`)."""
+        if getattr(node, "_engine_state", None) is not None:
             return False
+        if eligible(node):
+            state = self._link(node)
+        elif foreign_eligible(node):
+            state = self._foreign(node)
+        else:
+            if _evaluatable(node):
+                self._unbacked.add(node)
+            return False
+        state.adopt_state(node)
+        node._engine_state = state
+        if not state.foreign:
+            node._engine_link = state
+        ref = weakref.ref(node)
+        self._nodes[state.uid] = ref
+        self._by_eid[state.id] = ref
+        self._wire_around(node)
+        return True
+
+    def _add_engine_node(self, node: Any, kernel: CanvasKernel) -> Tuple[int, str]:
         try:
             title = node._get_title_text()
         except Exception:  # noqa: BLE001 - a title is cosmetic
             title = type(node).__name__
-        kernel = CanvasKernel(node)
         node_id = self.engine.add_python_node(kernel, type(node).__name__, [], [], [], title=title)
         uid = node.get_uuid_string() or self.engine.uid(node_id)
         self.engine.set_uid(node_id, uid)
+        return node_id, uid
+
+    def _link(self, node: Any) -> EngineLink:
+        kernel = CanvasKernel(node)
+        node_id, uid = self._add_engine_node(node, kernel)
         link = EngineLink(self.engine, node_id, uid, kernel, on_release=self._ctx.engine_released,
                           gathers=gathers(node), host=self)
-        cache = node.__dict__.get("_df_cache") or {}
-        link.store_cache(cache)
-        link.adopt_state(node)
-        node._engine_link = link
-        ref = weakref.ref(node)
-        self._nodes[uid] = ref
-        self._by_eid[node_id] = ref
-        self._wire_around(node)
-        return True
+        link.store_cache(node.__dict__.get("_df_cache") or {})
+        return link
+
+    def _foreign(self, node: Any) -> EngineNode:
+        # The kernel is never run: an opaque node is neither planned nor
+        # gathered, and its evaluations stay on the Python path.
+        node_id, uid = self._add_engine_node(node, CanvasKernel(node))
+        self.engine.set_opaque(node_id, True)
+        return EngineNode(self.engine, node_id, uid, host=self)
+
+    @property
+    def walks(self) -> bool:
+        """Whether the engine makes this canvas's dirty walks (R5c-5): it
+        holds every evaluatable node, so its wires are the whole graph.
+        ``WEAVE_ENGINE_WALK=0`` keeps the Python walk."""
+        return self.walk_enabled and not self._unbacked
 
     def _wire_around(self, node: Any) -> None:
-        """Wires into *node* and out of it to linked nodes (a node that
-        joins with its connections, as an undone delete does)."""
+        """Wires into *node* and out of it to nodes the engine holds (a node
+        that joins with its connections, as an undone delete does)."""
+        state = node._engine_state
         try:
-            node._engine_link.wires_changed(node)
+            state.wires_changed(node)
             for port in node.outputs:
                 for trace in list(getattr(port, "connected_traces", ()) or ()):
                     target = getattr(getattr(trace, "target", None), "node", None)
-                    link = getattr(target, "_engine_link", None)
-                    if link is not None and link.engine is self.engine:
-                        link.wires_changed(target)
+                    target_state = getattr(target, "_engine_state", None)
+                    if target_state is not None and target_state.engine is self.engine:
+                        target_state.wires_changed(target)
         except Exception as exc:  # noqa: BLE001 - a gather wires again
-            log.warning("engine: wiring %s failed: %s", node._engine_link.uid, exc)
+            log.warning("engine: wiring %s failed: %s", state.uid, exc)
 
     def detach(self, node: Any) -> bool:
-        """Unlink *node*: its cache comes back into Python with it."""
-        link = getattr(node, "_engine_link", None)
-        if link is None or link.engine is not self.engine:
+        """Release *node*: its cache and flags come back into Python with it."""
+        self._unbacked.discard(node)
+        state = getattr(node, "_engine_state", None)
+        if state is None or state.engine is not self.engine:
             return False
-        node._df_cache = link.snapshot()
-        link.release_state(node)
+        if not state.foreign:
+            node._df_cache = state.snapshot()
+        state.release_state(node)
+        node._engine_state = None
         node._engine_link = None
-        self._nodes.pop(link.uid, None)
-        self._by_eid.pop(link.id, None)
+        self._nodes.pop(state.uid, None)
+        self._by_eid.pop(state.id, None)
         try:
-            self.engine.remove_node(link.id)
+            self.engine.remove_node(state.id)
         except Exception as exc:  # noqa: BLE001
-            log.warning("engine: removing %s failed: %s", link.uid, exc)
+            log.warning("engine: removing %s failed: %s", state.uid, exc)
         return True
