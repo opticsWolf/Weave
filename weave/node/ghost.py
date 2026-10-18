@@ -174,6 +174,11 @@ class GhostNode(BaseControlNode):
     # Serialization
     # ------------------------------------------------------------------
 
+    def apply_resize(self, target_w: float, target_h: float) -> None:
+        """A resize by the user: from now on the ghost saves its own size."""
+        self._ghost_resized = True
+        super().apply_resize(target_w, target_h)
+
     def get_record_identity(self) -> Dict[str, Any]:
         """Identity the serializer writes instead of ``GhostNode``.
 
@@ -201,8 +206,11 @@ class GhostNode(BaseControlNode):
         state = copy.deepcopy(self._ghost_state)
         try:
             state["pos"] = (self.pos().x(), self.pos().y())
-            state["width"] = self._width
-            state["height"] = self._total_height
+            # The scene lays a ghost out to its own (smaller) body, so its
+            # live size is the saved one only once the user resized it.
+            if getattr(self, "_ghost_resized", False) or "width" not in state:
+                state["width"] = self._width
+                state["height"] = self._total_height
             state["minimized"] = bool(self.is_minimized)
         except Exception as exc:
             log.debug("Ghost geometry refresh skipped: %s", exc)

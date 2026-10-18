@@ -149,6 +149,13 @@ class GraphSerializer:
         Returns:
             A JSON string representing the graph state.
         """
+        # On a canvas on the engine, the session is the document's own
+        # file (C1, weave.canvas.document_session); a canvas holding a
+        # node the engine does not keeps the canvas format.
+        from weave.canvas import document_session
+        if canvas is not None and document_session.can_save(canvas):
+            return document_session.save(self, canvas, view)
+
         data: Dict[str, Any] = {
             "meta": self._serialize_meta(),
             "canvas": self._serialize_canvas(canvas),
@@ -451,6 +458,16 @@ class GraphSerializer:
             log.error(f"Failed to parse JSON data: {e}")
             return report
 
+        # A document session (C1): restored into the engine document when
+        # the canvas has one, read as a canvas graph either way.
+        from weave.canvas import document_session
+        if document_session.is_document(parsed_data):
+            return document_session.load(self, data, parsed_data, canvas, view, report)
+        return self._deserialize_parsed(parsed_data, canvas, view, report)
+
+    def _deserialize_parsed(self, parsed_data: Dict[str, Any], canvas, view,
+                            report: LoadReport) -> LoadReport:
+        """The canvas-format load of :meth:`deserialize`, on parsed data."""
         # Mark the whole batch as a restore on the scene's evaluation
         # context; restore_batch() is re-entrant so nested restores are
         # safe.  The flag is lifted before this function returns so the

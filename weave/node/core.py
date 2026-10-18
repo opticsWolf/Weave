@@ -205,6 +205,16 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
 
         # 6. Node UUID - NOW HANDLED BY UUIDMixin
 
+    def saved_size(self):
+        """The size this node saves as: its own, or -- while it is a group
+        member, its content in the group's body -- the size it had when it
+        joined (``weave.group.ops.group_nodes``), which ungrouping gives
+        back."""
+        kept = getattr(self, "_size_before_group", None)
+        if kept is not None and getattr(self, "_group", None) is not None:
+            return type(self._width)(kept[0]), type(self._total_height)(kept[1])
+        return self._width, self._total_height
+
     # ==================================================================
     # HEADER COLOR — INDEX-BASED API
     # ==================================================================
@@ -341,8 +351,8 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         return {
             "id": self.unique_id,
             "title": _full_title,
-            "width": self._width,
-            "height": self._total_height,
+            "width": self.saved_size()[0],
+            "height": self.saved_size()[1],
             "pos": (self.pos().x(), self.pos().y()),
             "colors": colors,
             "inputs": inputs_state,
@@ -393,6 +403,9 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         self._width = state.get("width", 200)
         self._squeezed = None
         self._total_height = state.get("height", 100)
+        # The saved size, for a group restored over this node: the scene
+        # lays the node out again before the group adopts it.
+        self._restored_size = (float(self._width), float(self._total_height))
 
         self.header.set_width(self._width)
         pos = state.get("pos", [0, 0])

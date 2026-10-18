@@ -294,6 +294,7 @@ pub struct History<O> {
     restoring_ops: Vec<O>,
 
     revision: i64,
+    generation: u64,
     clean_revision: Option<i64>,
     now: u64,
     events: Vec<HistoryEvent>,
@@ -327,6 +328,7 @@ impl<O: Clone> History<O> {
             deferred: Vec::new(),
             restoring_ops: Vec::new(),
             revision: 0,
+            generation: 0,
             clean_revision: Some(0),
             now: 0,
             events: Vec::new(),
@@ -505,6 +507,11 @@ impl<O: Clone> History<O> {
         if self.try_window_merge_entry(&entry) {
             return;
         }
+        // The clean state sat in the redo branch this edit discards: no
+        // undo or redo reaches it any more.
+        if !self.redo.is_empty() && self.clean_revision.is_some_and(|c| c > self.revision) {
+            self.clean_revision = None;
+        }
         self.redo.clear();
         let dropped = self.undo.len() >= self.cfg.max_steps;
         if dropped {
@@ -602,7 +609,7 @@ impl<O: Clone> History<O> {
         self.start_restore(entry.affects_dataflow());
         self.redo.push(entry);
         self.revision -= 1;
-        self.notify();
+        self.changed();
         Some(ops)
     }
 
@@ -617,7 +624,7 @@ impl<O: Clone> History<O> {
         self.start_restore(entry.affects_dataflow());
         self.undo.push_back(entry);
         self.revision += 1;
-        self.notify();
+        self.changed();
         Some(ops)
     }
 
@@ -629,7 +636,7 @@ impl<O: Clone> History<O> {
             self.revision += 1;
             self.phase = Phase::Idle;
             self.restoring_ops.clear();
-            self.notify();
+            self.changed();
         }
     }
 
@@ -639,7 +646,7 @@ impl<O: Clone> History<O> {
             self.revision -= 1;
             self.phase = Phase::Idle;
             self.restoring_ops.clear();
-            self.notify();
+            self.changed();
         }
     }
 
@@ -736,6 +743,15 @@ impl<O: Clone> History<O> {
         self.revision
     }
 
+    /// Goes up on every change of content -- a commit, a merge, an undo, a
+    /// redo -- and never comes back, not even across [`History::clear`].
+    /// The revision is a depth (undo lowers it, a merge keeps it), so two
+    /// different states can share one; a generation names one state. What
+    /// autosave keys off (C1).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.clean_revision != Some(self.revision)
     }
@@ -761,13 +777,19 @@ impl<O: Clone> History<O> {
                 self.clean_revision = None;
             }
         }
-        self.notify();
+        self.changed();
     }
 
     fn invalidate_clean_on_merge(&mut self) {
         if self.clean_revision == Some(self.revision) {
             self.clean_revision = None;
         }
+        self.changed();
+    }
+
+    /// The content changed (a commit, a merge, an undo or a redo).
+    fn changed(&mut self) {
+        self.generation += 1;
         self.notify();
     }
 
@@ -780,10 +802,12 @@ impl<O: Clone> History<O> {
         std::mem::take(&mut self.events)
     }
 
-    /// Forget everything (new document).
+    /// Forget everything (new document). The generation keeps counting.
     pub fn clear(&mut self) {
         let cfg = self.cfg.clone();
+        let generation = self.generation + 1;
         *self = History::new(cfg);
+        self.generation = generation;
     }
 }
 
@@ -873,6 +897,30 @@ mod tests {
         settle(&mut h, &mut now, 0, 5);
         assert_eq!(h.top().unwrap().label, "Paste 3 nodes");
         assert_eq!(h.top().unwrap().undo_ops(), vec![-2, -1]);
+    }
+
+    #[test]
+    fn a_different_edit_after_undoing_past_the_save_is_dirty() {
+        let mut h = H::default();
+        let mut now = 0;
+        h.push(structure("a", 1, -1), now);
+        settle(&mut h, &mut now, 0, 5);
+        h.push(structure("b", 2, -2), now);
+        settle(&mut h, &mut now, 0, 5);
+        h.mark_clean();
+        let saved = (h.revision(), h.generation());
+        h.undo(now).unwrap();
+        settle(&mut h, &mut now, 0, 5);
+        h.push(structure("c", 3, -3), now);
+        settle(&mut h, &mut now, 0, 5);
+        assert_eq!(h.revision(), saved.0, "the same depth as the save...");
+        assert!(h.is_dirty(), "...but not the saved state: the edit discarded it");
+        assert_ne!(h.generation(), saved.1, "the generation names the state");
+        let g = h.generation();
+        h.mark_clean();
+        assert_eq!(h.generation(), g, "marking clean changes no content");
+        h.clear();
+        assert!(h.generation() > g, "and it never comes back, even across a clear");
     }
 
     #[test]

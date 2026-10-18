@@ -104,7 +104,7 @@ pub struct DocOp {
 impl DocOp {
     /// `"add_node"`, `"remove_node"`, `"connect"`, `"disconnect"`,
     /// `"set_param"`, `"set_title"`, `"set_state"`, `"set_meta"`,
-    /// `"add_port"` or `"remove_port"`.
+    /// `"set_color"`, `"add_port"` or `"remove_port"`.
     #[getter]
     fn kind(&self) -> &'static str {
         match &self.op {
@@ -116,6 +116,7 @@ impl DocOp {
             Op::SetTitle { .. } => "set_title",
             Op::SetState { .. } => "set_state",
             Op::SetMeta { .. } => "set_meta",
+            Op::SetColor { .. } => "set_color",
             Op::AddPort { .. } => "add_port",
             Op::RemovePort { .. } => "remove_port",
             Op::Host(_) => "host",
@@ -158,7 +159,26 @@ impl DocOp {
     #[staticmethod]
     #[pyo3(signature = (uid, pos, size=None, minimized=false))]
     fn set_meta(uid: String, pos: (f64, f64), size: Option<(f64, f64)>, minimized: bool) -> Self {
-        DocOp { op: Op::SetMeta { uid, meta: NodeMeta { pos, size, minimized } } }
+        // The colour is not layout: the document keeps the node's.
+        DocOp { op: Op::SetMeta { uid, meta: NodeMeta { pos, size, minimized, color: None } } }
+    }
+
+    /// The node's header colour: a palette position, or `None` for the
+    /// theme's default (R5d-7).
+    #[staticmethod]
+    #[pyo3(signature = (uid, color=None))]
+    fn set_color(uid: String, color: Option<i64>) -> Self {
+        DocOp { op: Op::SetColor { uid, color } }
+    }
+
+    /// The colour a `set_color` op sets, or an `add_node` op carries.
+    #[getter]
+    fn color(&self) -> Option<i64> {
+        match &self.op {
+            Op::SetColor { color, .. } => *color,
+            Op::AddNode(snap) => snap.meta.color,
+            _ => None,
+        }
     }
 
     /// `(src, output, dst, input)` of a `connect` op; `(None, None, dst,
@@ -179,7 +199,7 @@ impl DocOp {
     /// kernel), its title, layout and node state (R5d-6).
     #[staticmethod]
     #[pyo3(signature = (uid, class_name, title=String::new(), state=None, pos=(0.0, 0.0), size=None,
-                        minimized=false, node_state="NORMAL"))]
+                        minimized=false, node_state="NORMAL", color=None))]
     #[allow(clippy::too_many_arguments)]
     fn add_node(
         py: Python<'_>,
@@ -191,6 +211,7 @@ impl DocOp {
         size: Option<(f64, f64)>,
         minimized: bool,
         node_state: &str,
+        color: Option<i64>,
     ) -> PyResult<Self> {
         let node_state = NodeState::parse(node_state)
             .ok_or_else(|| PyValueError::new_err(format!("unknown state {node_state:?}")))?;
@@ -203,7 +224,7 @@ impl DocOp {
                 params: Vec::new(),
                 kernel_state,
                 state: node_state,
-                meta: NodeMeta { pos, size, minimized },
+                meta: NodeMeta { pos, size, minimized, color },
             })),
         })
     }
@@ -295,6 +316,7 @@ impl DocOp {
             | Op::SetTitle { uid, .. }
             | Op::SetState { uid, .. }
             | Op::SetMeta { uid, .. }
+            | Op::SetColor { uid, .. }
             | Op::AddPort { uid, .. }
             | Op::RemovePort { uid, .. }
             | Op::RemoveNode { uid } => Some(uid.clone()),
@@ -474,8 +496,36 @@ impl History {
         let Store::Document { doc, .. } = &mut *store else {
             return Err(PyRuntimeError::new_err("layout needs a history on an engine"));
         };
-        doc.set_meta_quiet(uid, NodeMeta { pos, size, minimized });
+        doc.set_meta_quiet(uid, NodeMeta { pos, size, minimized, color: None });
         Ok(())
+    }
+
+    /// Tell the document a node's header colour, without recording it
+    /// (before a colour edit the host records, or a save).
+    #[pyo3(signature = (uid, color=None))]
+    fn set_color_quiet(&self, uid: &str, color: Option<i64>) -> PyResult<()> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, .. } = &mut *store else {
+            return Err(PyRuntimeError::new_err("layout needs a history on an engine"));
+        };
+        doc.set_color_quiet(uid, color);
+        Ok(())
+    }
+
+    /// The document as a session file (C1): `sections` is the host's own
+    /// part as JSON text. Returns the session's text.
+    #[pyo3(signature = (sections="{}"))]
+    fn save_session(&self, py: Python<'_>, sections: &str) -> PyResult<String> {
+        self.with_document(py, |doc, eng| crate::doc::save_session(doc, eng, sections))
+    }
+
+    /// Load a session file into this history's engine: engine nodes first,
+    /// through the factory (the canvas then binds its views by uid). The
+    /// history is cleared and clean. Returns `{"nodes": [{"uid", "class",
+    /// "placeholder"}], "dropped_wires": [...], "sections": <JSON text>}`.
+    fn load_session<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let loaded = self.with_document(py, |doc, eng| crate::doc::load_session(doc, eng, text))?;
+        crate::doc::loaded_dict(py, loaded)
     }
 
     /// Whether this history is a document's, over an engine.
@@ -782,6 +832,13 @@ impl History {
     #[getter]
     fn revision(&self) -> PyResult<i64> {
         Ok(self.h()?.revision())
+    }
+
+    /// Goes up on every change of content and never comes back (C1):
+    /// unlike the revision, it names one state.
+    #[getter]
+    fn generation(&self) -> PyResult<u64> {
+        Ok(self.h()?.generation())
     }
 
     #[getter]

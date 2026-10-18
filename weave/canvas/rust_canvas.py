@@ -292,6 +292,15 @@ class CanvasEngine:
         if hasattr(node, "toggle_minimize") and bool(getattr(node, "is_minimized", False)) != minimized:
             node.toggle_minimize()
 
+    def show_color(self, uid: str, color: Optional[int]) -> None:
+        """Give a node the header colour a ``SetColor`` op set (R5d-7)."""
+        node = self.node_of(uid)
+        if node is None or not hasattr(node, "set_header_color_by_index"):
+            return
+        if getattr(node, "_header_color_index", None) != color:
+            node.set_header_color_by_index(color)
+            node.update()
+
     def _draw_wire(self, dst_eid: int, input_name: str) -> None:
         """The trace into ``dst.input`` made to be the engine's wire (R5d-3):
         removed, replaced or created through ``ConnectionFactory``, which

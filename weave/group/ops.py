@@ -23,7 +23,7 @@ records undo itself -- :mod:`weave.group.commands` does.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from PySide6.QtWidgets import QWidget
 
@@ -183,7 +183,8 @@ def _retheme(member: Any) -> None:
 # ── The operations ──────────────────────────────────────────────────
 
 def group_nodes(canvas, nodes: Sequence[Any],
-                spec: Optional[GroupSpec] = None) -> GroupNode:
+                spec: Optional[GroupSpec] = None,
+                sizes: Optional[Dict[str, Tuple[float, float]]] = None) -> GroupNode:
     """Group *nodes* into a new group node on *canvas* and return it.
 
     Without *spec* the layout, ports and title are inferred from the
@@ -210,6 +211,11 @@ def group_nodes(canvas, nodes: Sequence[Any],
 
     for uid, member in members.items():
         member.setSelected(False)
+        # Its own size, kept while its content lives in the group: what it
+        # saves as and what ungrouping gives back. Once the content is
+        # gone, a relayout would shrink it to its header.
+        member._size_before_group = (sizes or {}).get(uid) or (
+            float(member._width), float(member._total_height))
         widgets = _take_content(member)
         group.group_body.pane(uid).adopt(widgets)
         member._group = group
@@ -243,6 +249,10 @@ def ungroup(canvas, group: GroupNode) -> GroupSpec:
         member._group = None
         member.setPos(*positions[uid])
         member.setVisible(True)
+        size = getattr(member, "_size_before_group", None)
+        member._size_before_group = None
+        if size is not None and hasattr(member, "apply_resize"):
+            member.apply_resize(*size)
     for trace in _internal_traces(members):
         trace.setVisible(True)
     for member in members.values():

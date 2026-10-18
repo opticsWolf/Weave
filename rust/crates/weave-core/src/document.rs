@@ -8,7 +8,9 @@
 //! the engine, addressed by node **uid** (handles are never reused, a
 //! re-created node gets a new one), applied by [`Document::apply`], which
 //! returns the operations that undo it. Layout the engine does not hold
-//! (position, size, minimized) is a [`NodeMeta`] kept beside it.
+//! (position, size, minimized, header colour) is a [`NodeMeta`] kept
+//! beside it. The document saves and loads as a session file
+//! ([`persist`], C1).
 //!
 //! A [`Document`] does not own the engine: every call takes `&mut Engine`,
 //! so a host that already shares an engine (the `weave_rs.Engine` Python
@@ -25,12 +27,18 @@ use crate::kernels::Catalog;
 use crate::node::{Kernel, NodeSpec, NodeState, Role};
 use crate::value::Value;
 
+pub mod persist;
+
 /// Canvas layout the engine does not keep.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NodeMeta {
     pub pos: (f64, f64),
     pub size: Option<(f64, f64)>,
     pub minimized: bool,
+    /// The header colour, as a position in the theme's palette (`None`:
+    /// the theme's default). Set by [`Op::SetColor`] only: a layout op
+    /// keeps the colour the node has (R5d-7).
+    pub color: Option<i64>,
 }
 
 /// Everything needed to bring a removed node back.
@@ -104,6 +112,12 @@ pub enum Op {
         uid: String,
         meta: NodeMeta,
     },
+    /// The header colour (a palette position, or `None` for the theme's
+    /// default), R5d-7.
+    SetColor {
+        uid: String,
+        color: Option<i64>,
+    },
     /// A port added at the end of its side (R5d-5). `description` is the
     /// host's (a tooltip), kept so an undone removal brings it back.
     AddPort {
@@ -136,6 +150,7 @@ impl Op {
             | Op::SetTitle { uid, .. }
             | Op::SetState { uid, .. }
             | Op::SetMeta { uid, .. }
+            | Op::SetColor { uid, .. }
             | Op::AddPort { uid, .. }
             | Op::RemovePort { uid, .. } => vec![uid.as_str()],
             Op::Host(host) => host.uids.iter().map(String::as_str).collect(),
@@ -176,6 +191,9 @@ pub struct Document {
     history: History<Op>,
     /// Count only the evaluations the pending edits set off (default).
     scoped_fence: bool,
+    /// The saved entries of nodes a load could not build (placeholders,
+    /// [`persist`]), by uid: written back as they came.
+    placeholders: HashMap<String, serde_json::Value>,
 }
 
 impl Document {
@@ -190,6 +208,7 @@ impl Document {
             meta: HashMap::new(),
             history: History::new(cfg),
             scoped_fence: true,
+            placeholders: HashMap::new(),
         }
     }
 
@@ -391,8 +410,17 @@ impl Document {
             Op::SetMeta { uid, meta } => {
                 self.resolve(eng, uid)?;
                 let old = self.meta(uid);
-                self.meta.insert(uid.clone(), meta.clone());
+                // Layout only: the colour stays the node's.
+                self.meta.insert(uid.clone(), NodeMeta { color: old.color, ..meta.clone() });
                 Ok(vec![Op::SetMeta { uid: uid.clone(), meta: old }])
+            }
+            Op::SetColor { uid, color } => {
+                self.resolve(eng, uid)?;
+                let mut meta = self.meta(uid);
+                let old = meta.color;
+                meta.color = *color;
+                self.meta.insert(uid.clone(), meta);
+                Ok(vec![Op::SetColor { uid: uid.clone(), color: old }])
             }
         }
     }
@@ -618,7 +646,17 @@ impl Document {
 
     /// Set a node's layout without recording it: a host telling the
     /// document where a node is before it records an edit of it (R5d-4).
+    /// Tell the document a node's layout without recording it. The colour
+    /// stays the node's ([`Document::set_color_quiet`] sets it).
     pub fn set_meta_quiet(&mut self, uid: &str, meta: NodeMeta) {
+        let color = self.meta(uid).color;
+        self.meta.insert(uid.to_string(), NodeMeta { color, ..meta });
+    }
+
+    /// Tell the document a node's header colour without recording it.
+    pub fn set_color_quiet(&mut self, uid: &str, color: Option<i64>) {
+        let mut meta = self.meta(uid);
+        meta.color = color;
         self.meta.insert(uid.to_string(), meta);
     }
 
@@ -976,7 +1014,7 @@ mod tests {
         let aid = t.id(&a);
         assert_eq!(t.eng.title(aid).unwrap(), "Constant");
         assert_eq!(t.eng.state(aid).unwrap(), NodeState::Normal);
-        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false });
+        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, color: None });
     }
 
     #[test]

@@ -27,6 +27,10 @@ a naive timer gets it wrong:
 * **Never during an open macro.**  A snapshot of a half-applied
   compound edit is worse than no snapshot, so a write that lands inside
   one re-arms instead.
+* **Once per state.**  The undo history's ``generation`` names the state
+  the snapshot holds (the revision cannot: it is a depth, shared by
+  different states), so a write due for the state already on disk is
+  skipped (C1).
 
 It does *not* wait for compute.  Workers mutate node values, not graph
 structure, and a snapshot taken mid-compute restores a graph that
@@ -100,6 +104,8 @@ class SessionAutosave(QObject):
         self._directory = directory
         self._participant = None
         self._stopped = False
+        # The history generation the snapshot on disk holds (None: none).
+        self._written_generation: Optional[int] = None
 
         self._idle = QTimer(self)
         self._idle.setSingleShot(True)
@@ -135,6 +141,7 @@ class SessionAutosave(QObject):
             self._idle.stop()
             self._ceiling.stop()
             self.discard()
+            self._written_generation = None
             return
 
         self._idle.start()
@@ -149,7 +156,11 @@ class SessionAutosave(QObject):
             return
         self._idle.stop()
         self._ceiling.stop()
-        self.write_now()
+        generation = getattr(manager, "generation", None)
+        if generation is not None and generation == self._written_generation:
+            return                      # this state is the one on disk
+        if self.write_now() is not None and generation is not None:
+            self._written_generation = generation
 
     # ── the payload ───────────────────────────────────────────────────────
 

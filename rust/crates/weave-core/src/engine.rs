@@ -297,7 +297,20 @@ pub fn new_uid() -> String {
         h.write_usize(i);
         *part = h.finish();
     }
-    format!("{:016x}{:016x}", parts[0], parts[1])
+    // An RFC 4122 version-4 UUID in its usual text form, the form every
+    // front end keeps (the Qt canvas stores `uuid.UUID`), so a node keeps
+    // one uid across hosts and files.
+    let (hi, lo) = (parts[0], parts[1]);
+    let hi = (hi & !0xF000) | 0x4000; // version 4
+    let lo = (lo & !(0b11 << 62)) | (0b10 << 62); // RFC 4122 variant
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        hi >> 32,
+        (hi >> 16) & 0xFFFF,
+        hi & 0xFFFF,
+        lo >> 48,
+        lo & 0xFFFF_FFFF_FFFF
+    )
 }
 
 impl Engine {

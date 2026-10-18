@@ -130,6 +130,10 @@ class LoadReport:
     #: Node groups that could not be restored as saved: dropped (their
     #: members stay, ungrouped) or restored without missing members.
     group_notes: List[str] = field(default_factory=list)
+    #: What the engine document made of a ``weave-document-1`` session
+    #: (``weave.canvas.document_session``): its nodes, placeholders and
+    #: wires it could not make. ``None`` for any other load.
+    document: Optional[Dict[str, Any]] = None
 
     def add(self, res: Resolution) -> None:
         self.resolutions.append(res)

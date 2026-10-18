@@ -197,10 +197,38 @@ class RustDocument:
     def take_events(self) -> List[tuple]:
         return self._doc.take_events()
 
+    # -- sessions (C1) ---------------------------------------------------
+
+    def save(self, sections: Optional[Dict[str, Any]] = None) -> str:
+        """The document as a session file (``weave-document-1``): nodes,
+        wires, layout and *sections* (the host's own part). Saving a loaded
+        session gives the same bytes."""
+        import json
+        return self._doc.save_session(json.dumps(sections or {}))
+
+    def load(self, text: str) -> Dict[str, Any]:
+        """Load a session file: nodes come back through this document's
+        definitions and the native catalog; a class neither has becomes a
+        placeholder that keeps its saved record. The history starts clean.
+        Returns ``{"nodes", "dropped_wires", "sections"}`` (sections parsed)."""
+        import json
+        loaded = dict(self._doc.load_session(text))
+        loaded["sections"] = json.loads(loaded["sections"])
+        return loaded
+
+    def save_file(self, path: str, sections: Optional[Dict[str, Any]] = None) -> None:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.save(sections))
+
+    def load_file(self, path: str) -> Dict[str, Any]:
+        with open(path, "r", encoding="utf-8") as f:
+            return self.load(f.read())
+
     can_undo = property(lambda self: self._doc.can_undo)
     can_redo = property(lambda self: self._doc.can_redo)
     is_dirty = property(lambda self: self._doc.is_dirty)
     revision = property(lambda self: self._doc.revision)
+    generation = property(lambda self: self._doc.generation)
     in_macro = property(lambda self: self._doc.in_macro)
     restoring = property(lambda self: self._doc.restoring)
     undo_depth = property(lambda self: self._doc.undo_depth)

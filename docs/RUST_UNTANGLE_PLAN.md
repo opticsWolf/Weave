@@ -339,7 +339,7 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | R5d-4 (done) | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
 | R5d-5 (done) | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
 | R5d-6 (done) | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
-| R5d-7 (decided) | Node properties stay host ops in R5 | The only ones left are header colours (`set_header_color_by_index`, `set_config(header_bg=…)`): presentation, which a second front end needs only once a saved document carries it. The colour joins the node's document layout (`NodeMeta`) with persistence in C1 |
+| R5d-7 (decided) | Node properties stay host ops in R5 | The only ones left are header colours (`set_header_color_by_index`, `set_config(header_bg=…)`): presentation, which a second front end needs only once a saved document carries it. The colour joined the node's document layout (`NodeMeta.color`, `SetColor` ops) in C1 |
 
 R5c-6b (the canvas reacting to engine events) arrives with R5d-2: it is the first step where the engine, not the canvas, changes something the scene shows.
 
@@ -505,18 +505,81 @@ Tests:
 - the existing canvas and undo tests pass with the flags on (R5a, R5b, R5c-1 to R5c-6a, R5d-1 to R5d-6, R5e: met; the full suite is at its baseline in the 00, 01 and 11 flag combinations, 2026-10-18);
 - `_audit_fence_holders` is not used under the flag: `RustUndoManager` reclaims exactly (R5c-4, met). The fence budget is kept as a progress budget with a hard limit, not as a breaker that resets the fence.
 
+## C1 (done): sessions save and restore from the document (R8)
+
+Manifest step C1. On a canvas on the engine (both flags on), a session is the document's own file. It is written and read by `weave_core::document::persist`.
+
+**The format** is `weave-document-1`. It keeps the layout of the canvas graph file, so every reader of canvas files reads it, including older Weave builds, tools and scripts:
+- **Nodes.** Every node in engine order. Each entry is the node's record (its kernel state). For a Qt canvas node that is the record `GraphSerializer` has always written: class, suite, version, `get_state()`.
+  - Beside the record, a `"document"` part holds the document's own fields: uid, class, title, state, layout (`pos`, `size`, `minimized`, `color`), ports and parameters.
+  - A node with no record is written as `{"id", "class", "document"}` with `"recorded": false`.
+  - A parameter with no JSON form is left to the record. With no record it is an error, not a silent loss.
+- **Wires**, sorted, as the canvas `connections`.
+- **Sections**: the host's own top-level keys. The canvas keeps `meta`, `canvas`, `view`, `groups` and `panels`, as before. `format`, `nodes` and `connections` are reserved.
+- **No timestamp.**
+
+A first version kept the document's fields separate from the canvas file's keys, and 29 existing tests that read saved files failed under 11. That is the same break every outside reader would have hit, so the format took the canvas layout instead.
+
+`persist::to_text` is the one text form. Saving a loaded session gives the same bytes.
+
+- **Loading is engine-first, as undo of a delete (R5d-6).**
+  - The document builds every engine node through the factory, with its saved ports, parameters, record, state and layout. Then it makes the wires, and clears the history and marks it clean.
+  - The canvas then runs its own loader on the records: migrations, ghosts, degraded nodes and the load report, unchanged. Each Qt node binds to its engine node by uid.
+  - An engine node no canvas node bound to is removed. Wires the engine could not make are reported, in `LoadReport.document`.
+- **Placeholders.** A class the factory cannot build becomes an opaque placeholder with the saved ports, so its wires survive.
+  - The document keeps its saved entry and writes it back as it came. Only the position (the user may move it) and the record (when a ghost has bound it) are current.
+  - The canvas shows it as a ghost. A missing plugin no longer costs a re-save anything. P2's ghost reconciliation builds on this.
+- **Any flags.**
+  - `document_session.to_graph` reads a document file as a canvas graph, so a canvas without the engine opens it. It saves back in the canvas format.
+  - A canvas holding a node the engine does not hold keeps the canvas format.
+  - A file another front end wrote, with no canvas records, opens on a canvas from the document's own fields.
+- **Headless.** `RustDocument.save` / `load` (and `save_file` / `load_file`) give the same files without Qt.
+- **Header colours (R5d-7).**
+  - `NodeMeta` gains `color`, a palette position.
+  - `Op::SetColor` sets it. `SetMeta` and quiet layout writes keep the colour the node has, so no layout op can clear it.
+  - `NodePropertyCommand(..., "set_header_color_by_index")` is recorded as `SetColor` ops. Undo and redo recolour the node through `CanvasEngine.show_color`, and the stack shows it as the command it replaced.
+- **One uid form.** The core's `new_uid` makes RFC 4122 version-4 UUIDs in their usual text form, the form the Qt canvas stores (`uuid.UUID`). A node keeps its uid across hosts and files.
+- **Generation and autosave.**
+  - The revision is a depth: undo lowers it and a merge keeps it, so two different states can share one. `History::generation` goes up on every change of content (commit, merge, undo, redo) and never back, not even across `clear`.
+  - `SessionAutosave` writes each generation once. A write that falls due for the state already on disk is skipped.
+  - The Python manager has the same counter.
+- **Fixed on the way.**
+  - **The lost clean state.** Save, undo, then make a different edit: the revision matched the save again, and the session claimed to match its file. A push that discards the redo branch holding the clean state now marks the session dirty. Fixed in both managers.
+  - **Grouped members' sizes.** A member reloaded into a group lost its size: the load laid it out again before the group adopted it, so it saved its header height. A member now keeps its own size while grouped (`Node.saved_size`). The group restore hands each member its saved size, and ungrouping applies it.
+  - **Ghost sizes.** An untouched ghost wrote its own smaller layout over the saved size. It now writes the saved size until the user resizes it.
+- **Not changed.**
+  - After a reload, ungrouping still fits a member to its content. That is what it did before.
+  - Opening a canvas file headless hands the canvas record to a definition kernel as its state. Reconciling records across hosts is P2's.
+
+Tests:
+- `document/persist.rs`:
+  - save, load, save gives the same bytes, and the loaded graph evaluates;
+  - a placeholder writes its entry back unchanged, keeping a move;
+  - a refused load leaves the engine as it was;
+  - colour has its own op, and layout ops keep it.
+- `history.rs`: a different edit after undoing past the save is dirty, and the generation names each state.
+- `tests/test_document_session.py`:
+  - a grouped, coloured, edited session is byte-stable through the canvas, and each Qt node binds to the document's engine node;
+  - a missing class is a placeholder written back unchanged;
+  - a canvas without the engine opens a document file;
+  - a node the engine does not hold keeps the canvas format;
+  - a document file with no canvas records opens on a canvas;
+  - a header colour is a `SetColor` change;
+  - the dirty flag in both managers;
+  - autosave writes each state once.
+
 ## R6–R10, acceptance in one line each
 
-These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1, R9 → C2, R10 → P9. The acceptance lines are unchanged and are part of those gates.
+These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2, R10 → P9. The acceptance lines are unchanged and are part of those gates.
 
 - **R6.** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
 - **R7.**
   - Every converted `NodeDef` exports a control schema: kinds, order, separators, defaults, ranges, choices.
   - `spec_render` builds the Qt form from it.
   - A non-Qt renderer builds the same form; the GPUI mirror proof uses this.
-- **R8.**
+- **R8 (met, C1; see below).**
   - A session saves and restores from `Document` (nodes, wires, layout, groups) byte-stable.
-  - Autosave uses `history.revision()` and `in_macro`.
+  - Autosave uses `history.revision()` and `in_macro`. As built, it keys off `history.generation()`, which names one state, because a revision is a depth.
 - **R9.**
   - Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document.
   - `RustGraph` refuses nothing a canvas can build.

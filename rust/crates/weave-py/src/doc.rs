@@ -44,6 +44,56 @@ fn binding_err(e: BindingError) -> PyErr {
     }
 }
 
+// ── sessions (C1) ────────────────────────────────────────────────────
+
+fn persist_err(e: weave_core::document::persist::PersistError) -> PyErr {
+    PyValueError::new_err(e.to_string())
+}
+
+/// The document as session text; `sections` is the host's part as JSON.
+pub(crate) fn save_session(
+    doc: &mut CoreDocument,
+    eng: &mut weave_core::engine::Engine,
+    sections: &str,
+) -> PyResult<String> {
+    let sections: serde_json::Value = serde_json::from_str(sections)
+        .map_err(|e| PyValueError::new_err(format!("sections are not JSON: {e}")))?;
+    let session = doc.save(eng, sections).map_err(persist_err)?;
+    Ok(weave_core::document::persist::to_text(&session))
+}
+
+pub(crate) fn load_session(
+    doc: &mut CoreDocument,
+    eng: &mut weave_core::engine::Engine,
+    text: &str,
+) -> PyResult<weave_core::document::persist::Loaded> {
+    let session: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| PyValueError::new_err(format!("not a session file: {e}")))?;
+    doc.load(eng, &session).map_err(persist_err)
+}
+
+pub(crate) fn loaded_dict<'py>(
+    py: Python<'py>,
+    loaded: weave_core::document::persist::Loaded,
+) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    let nodes = loaded
+        .nodes
+        .iter()
+        .map(|n| {
+            let d = PyDict::new(py);
+            d.set_item("uid", &n.uid)?;
+            d.set_item("class", &n.class_name)?;
+            d.set_item("placeholder", n.placeholder)?;
+            Ok(d)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    out.set_item("nodes", nodes)?;
+    out.set_item("dropped_wires", loaded.dropped_wires)?;
+    out.set_item("sections", loaded.sections.to_string())?;
+    Ok(out)
+}
+
 pub(crate) fn pushed_name(p: Pushed) -> &'static str {
     match p {
         Pushed::Collected => "collected",
@@ -381,6 +431,13 @@ impl Document {
         Ok(self.doc()?.history().revision())
     }
 
+    /// Goes up on every change of content and never comes back (C1):
+    /// unlike the revision, it names one state.
+    #[getter]
+    fn generation(&self) -> PyResult<u64> {
+        Ok(self.doc()?.history().generation())
+    }
+
     #[getter]
     fn is_dirty(&self) -> PyResult<bool> {
         Ok(self.doc()?.history().is_dirty())
@@ -408,6 +465,28 @@ impl Document {
 
     /// `[("changed", revision, dirty) | ("macro_closed", label, n, forced)
     /// | ("restore_settled", replayed, forced)]`.
+    /// The document as a session file (C1); `sections` is the host's own
+    /// part as JSON text. Returns the session's text.
+    #[pyo3(signature = (sections="{}"))]
+    fn save_session(&self, py: Python<'_>, sections: &str) -> PyResult<String> {
+        let engine = self.engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let mut d = self.doc()?;
+        save_session(&mut d, &mut eng, sections)
+    }
+
+    /// Load a session file: `{"nodes": [...], "dropped_wires": [...],
+    /// "sections": <JSON text>}`. The history is cleared and clean.
+    fn load_session<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+        let loaded = {
+            let engine = self.engine.borrow(py);
+            let mut eng = engine.lock()?;
+            let mut d = self.doc()?;
+            load_session(&mut d, &mut eng, text)?
+        };
+        loaded_dict(py, loaded)
+    }
+
     fn take_events(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let events = self.doc()?.take_events();
         events.into_iter().map(|e| history_event_py(py, e)).collect()

@@ -137,6 +137,8 @@ class UndoManager:
         # the saved state is clean again.
         self._revision: int = 0
         self._clean_revision: Optional[int] = 0
+        # Up on every change of content, never back (see ``generation``).
+        self._generation: int = 0
         self._change_listeners: List[Callable[["UndoManager"], None]] = []
 
         self._quiescence_pending: bool = False
@@ -443,6 +445,11 @@ class UndoManager:
                 self._invalidate_clean_on_merge()
                 return
 
+        # The clean state sat in the redo branch this push discards: no
+        # undo or redo reaches it any more.
+        if (self._redo_stack and self._clean_revision is not None
+                and self._clean_revision > self._revision):
+            self._clean_revision = None
         self._redo_stack.clear()
         was_full = len(self._undo_stack) == self._undo_stack.maxlen
         self._undo_stack.append(cmd)
@@ -544,6 +551,7 @@ class UndoManager:
             cmd.undo(self._canvas)
             self._redo_stack.append(cmd)
             self._revision -= 1
+            self._generation += 1
             self._notify_change()
             _dbg(f"undo OK: {cmd.description}")
             return True
@@ -577,6 +585,7 @@ class UndoManager:
             cmd.redo(self._canvas)
             self._undo_stack.append(cmd)
             self._revision += 1
+            self._generation += 1
             self._notify_change()
             _dbg(f"redo OK: {cmd.description}")
             return True
@@ -798,6 +807,14 @@ class UndoManager:
         return self._revision
 
     @property
+    def generation(self) -> int:
+        """Up on every change of content -- a commit, a merge, an undo, a
+        redo -- and never back, not even across a clear. The revision is a
+        depth (undo lowers it, a merge keeps it), so two states can share
+        one; a generation names one state. Autosave keys off it (C1)."""
+        return self._generation
+
+    @property
     def in_macro(self) -> bool:
         """Whether a compound edit is still being collected.
 
@@ -862,6 +879,7 @@ class UndoManager:
         set.
         """
         self._revision += 1
+        self._generation += 1
         if (self._clean_revision is not None
                 and dropped_oldest
                 and self._clean_revision < self._revision - len(self._undo_stack)):
@@ -878,6 +896,7 @@ class UndoManager:
         """
         if self._clean_revision == self._revision:
             self._clean_revision = None
+        self._generation += 1
         self._notify_change()
 
     @property
@@ -904,6 +923,7 @@ class UndoManager:
         # which is by definition what is on disk.
         self._revision = 0
         self._clean_revision = 0
+        self._generation += 1
         self._disconnect_all_cores()
         self._widget_baselines.clear()
         self._active_node_uuids.clear()

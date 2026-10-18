@@ -143,6 +143,19 @@ def _all_adds(cmd: UndoCommand) -> bool:
     return bool(children) and all(isinstance(c, AddNodeCommand) for c in children)
 
 
+def _color_of(state: Any) -> Optional[int]:
+    """The header colour a node's saved state carries (a palette position)."""
+    colors = state.get("colors") if isinstance(state, dict) else None
+    index = colors.get("header_color_index") if isinstance(colors, dict) else None
+    return index if isinstance(index, int) else None
+
+
+def _live_color(node: Any) -> Optional[int]:
+    """A live node's header colour as the document keeps it."""
+    index = getattr(node, "_header_color_index", None)
+    return index if isinstance(index, int) else None
+
+
 def _title_of(state: Any) -> str:
     """The title a node's saved state holds, if it holds one."""
     if isinstance(state, dict):
@@ -196,6 +209,10 @@ def _legacy_views(label: str, inverse: List[Any], forward: List[Any]) -> List[Un
             views.append(MoveNodesCommand(moves))
         if toggles:
             views.append(ToggleMinimizeCommand(toggles))
+    elif kinds == {"set_color"}:
+        old = {op.uid: op.color for op in inverse}
+        changes = [(op.uid, old.get(op.uid), op.color) for op in forward]
+        views = [NodePropertyCommand(changes, "set_header_color_by_index", label)]
     elif kinds == {"add_node"}:
         views = [AddNodeCommand(op.class_name, op.node_state, op.uid, op.meta[0], {})
                  for op in forward]
@@ -467,6 +484,8 @@ class RustUndoManager(UndoManager):
             result = self._push_title_natively(cmd, kind)
         elif isinstance(cmd, NodePropertyCommand) and cmd._method == "set_state":
             result = self._push_states_natively(cmd, kind)
+        elif isinstance(cmd, NodePropertyCommand) and cmd._method == "set_header_color_by_index":
+            result = self._push_colors_natively(cmd, kind)
         elif isinstance(cmd, (MoveNodesCommand, ResizeNodeCommand, ToggleMinimizeCommand)):
             result = self._push_layout_natively(cmd, kind)
         elif isinstance(cmd, (AddPortCommand, AddPortsCommand, RemovePortCommand)):
@@ -638,6 +657,25 @@ class RustUndoManager(UndoManager):
         ops = [weave_rs.DocOp.set_state(state.uid, new) for state, _old, new in states]
         return self._record_ops(cmd, kind, ops, rewind=lambda: put(0), settle=lambda: put(1))
 
+    def _push_colors_natively(self, cmd: NodePropertyCommand, kind: str) -> Optional[str]:
+        """Header colour changes as ``SetColor`` ops (R5d-7, C1).
+
+        The nodes already show the new colours. The document is told each
+        node's old colour, then the ops set the new ones."""
+        changes = []
+        for uid, old, new in cmd._changes:
+            state = self._held(uid)
+            if state is None or not all(c is None or isinstance(c, int) for c in (old, new)):
+                return None
+            changes.append((state.uid, old, new))
+
+        def rewind():
+            for uid, old, _new in changes:
+                self._h.set_color_quiet(uid, old)
+
+        ops = [weave_rs.DocOp.set_color(uid, new) for uid, _old, new in changes]
+        return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
+
     def _push_layout_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
         """Moves, resizes and minimize toggles as ``SetMeta`` ops (R5d-4).
 
@@ -754,7 +792,8 @@ class RustUndoManager(UndoManager):
             if any(cls not in self._get_registry_map() for _u, cls, _s, _p in snapshots):
                 return None
             forward = [DocOp.remove_node(uid) for uid, _c, _s, _p in snapshots]
-            inverse = [DocOp.add_node(uid, cls, _title_of(state), state, tuple(pos))
+            inverse = [DocOp.add_node(uid, cls, _title_of(state), state, tuple(pos),
+                                      color=_color_of(state))
                        for uid, cls, state, pos in snapshots]
             inverse += [DocOp.connect(*conn) for conn in connections]
         else:
@@ -763,7 +802,7 @@ class RustUndoManager(UndoManager):
             if any(a._cls_name not in registry for a in adds):
                 return None
             forward = [DocOp.add_node(a._uid, a._cls_name, _title_of(a._state), a._state,
-                                      tuple(a._pos)) for a in adds]
+                                      tuple(a._pos), color=_color_of(a._state)) for a in adds]
             inverse = [DocOp.remove_node(a._uid) for a in reversed(adds)]
         try:
             return self._h.record(forward, inverse, cmd.description, kind, None, None,
@@ -787,6 +826,7 @@ class RustUndoManager(UndoManager):
         pos = node.pos()
         self._h.set_meta_quiet(op.uid, (pos.x(), pos.y()), None,
                                bool(getattr(node, "is_minimized", False)))
+        self._h.set_color_quiet(op.uid, _live_color(node))
         try:
             state.engine.set_title(state.id, node._get_title_text())
         except Exception:  # noqa: BLE001 - a title is cosmetic
@@ -955,6 +995,8 @@ class RustUndoManager(UndoManager):
                         if op.kind == "set_meta":
                             # Layout is the document's alone: no engine event.
                             self._canvas.canvas_engine.show_layout(op.uid, op.meta)
+                        elif op.kind == "set_color":
+                            self._canvas.canvas_engine.show_color(op.uid, op.color)
                         elif op.kind in ("add_port", "remove_port"):
                             self._show_ports(op)
                     elif redo:
@@ -1001,6 +1043,10 @@ class RustUndoManager(UndoManager):
     @property
     def is_dirty(self) -> bool:
         return self._h.is_dirty
+
+    @property
+    def generation(self) -> int:
+        return self._h.generation
 
     @property
     def revision(self) -> int:

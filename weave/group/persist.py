@@ -63,7 +63,12 @@ def restore_group(canvas, spec: GroupSpec, nodes: Mapping[str, Any],
         return None
     try:
         fitted = fit_spec(spec, present)
-        group = group_nodes(canvas, [present[m] for m in fitted.members], fitted)
+        # Each member's saved size: the load laid the members out again
+        # before this, and a member keeps its own size while grouped.
+        sizes = {uid: node._restored_size for uid, node in present.items()
+                 if getattr(node, "_restored_size", None) is not None}
+        group = group_nodes(canvas, [present[m] for m in fitted.members], fitted,
+                            sizes=sizes)
     except GroupSpecError as e:
         note(f"group {spec.title!r} not restored: {'; '.join(e.problems)}")
         return None
