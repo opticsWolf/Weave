@@ -38,7 +38,7 @@ import threading
 import weakref
 from typing import Any, Dict, List, Optional, Tuple
 
-from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode
+from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode, PendingKernel
 from weave.logger import get_logger
 
 try:  # the compiled extension (rust/crates/weave-py)
@@ -259,6 +259,8 @@ class CanvasEngine:
         if node is None or canvas is None:
             return
         title = self.engine.title(eid)
+        if not title or title == node._get_title_text():
+            return                       # nothing to show (a node op with no title)
         uid = node.get_uuid_string()
         NodeTitleCommand(uid, title, title)._apply_title(canvas, title)
 
@@ -368,14 +370,41 @@ class CanvasEngine:
         return True
 
     def _add_engine_node(self, node: Any, kernel: CanvasKernel) -> Tuple[int, str]:
+        """The node's place in the engine: the one the document made for its
+        uid, if there is one waiting (R5d-6), else a new one."""
         try:
             title = node._get_title_text()
         except Exception:  # noqa: BLE001 - a title is cosmetic
             title = type(node).__name__
+        uid = node.get_uuid_string()
+        waiting = self.engine.find_uid(uid) if uid else None
+        if waiting is not None and waiting not in self._by_eid:
+            # Bind: the view takes over the node the document made. Its
+            # params and wires stay; its kernel becomes the view's.
+            self.engine.set_python_kernel(waiting, kernel)
+            self.engine.set_opaque(waiting, False)
+            return waiting, uid
         node_id = self.engine.add_python_node(kernel, type(node).__name__, [], [], [], title=title)
-        uid = node.get_uuid_string() or self.engine.uid(node_id)
+        uid = uid or self.engine.uid(node_id)
         self.engine.set_uid(node_id, uid)
         return node_id, uid
+
+    def factory(self, class_name: str) -> Optional[Tuple[Any, list, list, list, bool]]:
+        """The document's factory (R5d-6): a node it makes waits, opaque, with
+        a :class:`PendingKernel` holding the state a canvas node restores
+        and then binds to it (:meth:`_add_engine_node`)."""
+        if class_name not in self._registry_map():
+            return None
+        return PendingKernel(), [], [], [], False
+
+    def _registry_map(self) -> Dict[str, Any]:
+        """The classes the canvas can build: its undo manager's map."""
+        manager = getattr(self.canvas, "undo_manager", None)
+        get = getattr(manager, "_get_registry_map", None)
+        if callable(get):
+            return get()
+        from weave.canvas.undo_manager import default_registry_map
+        return default_registry_map()
 
     def _link(self, node: Any) -> EngineLink:
         kernel = CanvasKernel(node)
@@ -388,9 +417,10 @@ class CanvasEngine:
     def _foreign(self, node: Any) -> EngineNode:
         # The kernel is never run: an opaque node is neither planned nor
         # gathered, and its evaluations stay on the Python path.
-        node_id, uid = self._add_engine_node(node, CanvasKernel(node))
+        kernel = CanvasKernel(node)
+        node_id, uid = self._add_engine_node(node, kernel)
         self.engine.set_opaque(node_id, True)
-        return EngineNode(self.engine, node_id, uid, host=self)
+        return EngineNode(self.engine, node_id, uid, host=self, kernel=kernel)
 
     @property
     def walks(self) -> bool:
@@ -420,6 +450,14 @@ class CanvasEngine:
         state = getattr(node, "_engine_state", None)
         if state is None or state.engine is not self.engine:
             return False
+        if self.engine.find_uid(state.uid) != state.id:
+            # The document removed the engine node already (R5d-6): the
+            # view is all that is left to drop.
+            node._engine_state = None
+            node._engine_link = None
+            self._nodes.pop(state.uid, None)
+            self._by_eid.pop(state.id, None)
+            return True
         if not state.foreign:
             node._df_cache = state.snapshot()
         state.release_state(node)

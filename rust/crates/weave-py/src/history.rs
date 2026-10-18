@@ -27,9 +27,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use weave_core::document::{Document as CoreDocument, HostOp, NodeMeta, Op};
+use weave_core::document::{Document as CoreDocument, HostOp, NodeMeta, NodeSnapshot, Op};
 use weave_core::history::{Change, Entry, History as CoreHistory, HistoryConfig, Kind};
 use weave_core::node::NodeState;
+use weave_core::value::Value;
 
 use crate::convert::{to_py, to_value};
 use crate::doc::{doc_err, history_event_py, parse_coalesce, pushed_name, HostFactory};
@@ -173,6 +174,63 @@ impl DocOp {
         }
     }
 
+    /// A node of `class_name` with uid `uid`, as a snapshot: the host's
+    /// own `state` (opaque to the document, handed back to the factory's
+    /// kernel), its title, layout and node state (R5d-6).
+    #[staticmethod]
+    #[pyo3(signature = (uid, class_name, title=String::new(), state=None, pos=(0.0, 0.0), size=None,
+                        minimized=false, node_state="NORMAL"))]
+    #[allow(clippy::too_many_arguments)]
+    fn add_node(
+        py: Python<'_>,
+        uid: String,
+        class_name: String,
+        title: String,
+        state: Option<Py<PyAny>>,
+        pos: (f64, f64),
+        size: Option<(f64, f64)>,
+        minimized: bool,
+        node_state: &str,
+    ) -> PyResult<Self> {
+        let node_state = NodeState::parse(node_state)
+            .ok_or_else(|| PyValueError::new_err(format!("unknown state {node_state:?}")))?;
+        let kernel_state = state.map(|s| to_value(s.bind(py))).unwrap_or(Value::None);
+        Ok(DocOp {
+            op: Op::AddNode(Box::new(NodeSnapshot {
+                uid,
+                class_name,
+                title,
+                params: Vec::new(),
+                kernel_state,
+                state: node_state,
+                meta: NodeMeta { pos, size, minimized },
+            })),
+        })
+    }
+
+    #[staticmethod]
+    fn remove_node(uid: String) -> Self {
+        DocOp { op: Op::RemoveNode { uid } }
+    }
+
+    /// The class an `add_node` op makes.
+    #[getter]
+    fn class_name(&self) -> Option<String> {
+        match &self.op {
+            Op::AddNode(snap) => Some(snap.class_name.clone()),
+            _ => None,
+        }
+    }
+
+    /// The host's state an `add_node` op carries.
+    #[getter]
+    fn node_state(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match &self.op {
+            Op::AddNode(snap) => Ok(Some(to_py(py, &snap.kernel_state)?)),
+            _ => Ok(None),
+        }
+    }
+
     /// Add a port at the end of its side.
     #[staticmethod]
     #[pyo3(signature = (uid, name, datatype, output=false, description=String::new()))]
@@ -224,6 +282,7 @@ impl DocOp {
     fn meta(&self) -> Option<MetaTuple> {
         match &self.op {
             Op::SetMeta { meta, .. } => Some((meta.pos, meta.size, meta.minimized)),
+            Op::AddNode(snap) => Some((snap.meta.pos, snap.meta.size, snap.meta.minimized)),
             _ => None,
         }
     }
@@ -237,7 +296,9 @@ impl DocOp {
             | Op::SetState { uid, .. }
             | Op::SetMeta { uid, .. }
             | Op::AddPort { uid, .. }
-            | Op::RemovePort { uid, .. } => Some(uid.clone()),
+            | Op::RemovePort { uid, .. }
+            | Op::RemoveNode { uid } => Some(uid.clone()),
+            Op::AddNode(snap) => Some(snap.uid.clone()),
             _ => None,
         }
     }
@@ -418,6 +479,34 @@ impl History {
         let engine = engine.borrow(py);
         let mut eng = engine.lock()?;
         doc.apply_native(&mut eng, &op.op).map_err(doc_err)
+    }
+
+    /// Record a change the host has already made, with both directions
+    /// given (R5d-6): `forward` redoes it, `inverse` undoes it. Nothing is
+    /// applied. For an edit the host made itself and can describe fully --
+    /// adding or removing a canvas node -- instead of rewinding the engine.
+    #[pyo3(signature = (forward, inverse, label, kind="structure", node=None, name=None,
+                        coalesce="window", now=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &self,
+        forward: Vec<PyRef<'_, DocOp>>,
+        inverse: Vec<PyRef<'_, DocOp>>,
+        label: String,
+        kind: &str,
+        node: Option<String>,
+        name: Option<String>,
+        coalesce: &str,
+        now: u64,
+    ) -> PyResult<&'static str> {
+        let kind = parse_kind(kind, node, name, coalesce)?;
+        let change = Change {
+            label,
+            kind,
+            forward: forward.iter().map(|o| o.op.clone()).collect(),
+            inverse: inverse.iter().map(|o| o.op.clone()).collect(),
+        };
+        Ok(pushed_name(self.h()?.push(change, now)))
     }
 
     /// Apply native ops and record them as one change (R5d): what a

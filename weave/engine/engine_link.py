@@ -71,7 +71,8 @@ def _converter() -> Callable[..., Any]:
         _convert_for_port = convert_for_port
     return _convert_for_port
 
-__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineNode", "EngineValues", "JobHold"]
+__all__ = ["CanvasKernel", "EngineCache", "EngineLink", "EngineNode", "EngineValues", "JobHold",
+           "PendingKernel"]
 
 #: The DataFlowCore flags a linked node keeps in the engine, by field name
 #: (R5c-6a). ``dirty`` has its own property: the engine owns it for foreign
@@ -92,13 +93,18 @@ class CanvasKernel:
     handed to the engine: the host applies it through its own path.
     """
 
-    __slots__ = ("_node", "pending", "result", "error")
+    __slots__ = ("_node", "pending", "result", "error", "cached_state")
 
     def __init__(self, node: Any) -> None:
         self._node = weakref.ref(node)
         self.pending: Optional[Dict[str, Any]] = None
         self.result: Any = None
         self.error: Optional[Tuple[BaseException, str]] = None
+        #: The node's own state (``get_state()``), put here by the host just
+        #: before the document snapshots the node (R5d-6). The snapshot is
+        #: taken under the engine lock, where calling into the node --
+        #: which reads its flags from the engine -- would deadlock.
+        self.cached_state: Any = None
 
     def compute(self, inputs: Any, ctx: Any) -> None:
         node = self._node()
@@ -114,10 +120,30 @@ class CanvasKernel:
         return None
 
     def get_state(self) -> Any:
-        return None
+        return self.cached_state
 
     def set_state(self, state: Any) -> None:
-        pass
+        self.cached_state = state
+
+
+class PendingKernel:
+    """The kernel of a node the document has made and no view has bound
+    yet (R5d-6): it holds the state the view will restore, and computes
+    nothing. The node is opaque until a canvas node binds to it."""
+
+    __slots__ = ("state",)
+
+    def __init__(self) -> None:
+        self.state: Any = None
+
+    def compute(self, inputs: Any, ctx: Any) -> None:
+        raise RuntimeError("no view has bound this node yet")
+
+    def get_state(self) -> Any:
+        return self.state
+
+    def set_state(self, state: Any) -> None:
+        self.state = state
 
 
 class JobHold:
@@ -367,17 +393,20 @@ class EngineNode:
     and evaluates it as before. :class:`EngineLink` adds the rest.
     """
 
-    __slots__ = ("engine", "id", "uid", "host", "_ports", "__weakref__")
+    __slots__ = ("engine", "id", "uid", "host", "kernel", "_ports", "__weakref__")
 
     #: Topology and the dirty flag only (an :class:`EngineLink` is not).
     foreign = True
 
-    def __init__(self, engine: Any, node_id: int, uid: str, host: Any = None) -> None:
+    def __init__(self, engine: Any, node_id: int, uid: str, host: Any = None,
+                 kernel: Optional["CanvasKernel"] = None) -> None:
         self.engine = engine
         self.id = node_id
         self.uid = uid
         #: The owner of the engine (types, casts, cast errors): a CanvasEngine.
         self.host = host
+        #: The node's engine kernel (it holds the state a snapshot reads).
+        self.kernel = kernel
         self._ports: Any = None
 
     def engine_sources(self, node: Any) -> Dict[str, Tuple["EngineNode", Any, str]]:
@@ -452,7 +481,7 @@ class EngineNode:
 class EngineLink(EngineNode):
     """A canvas node's place in an engine: its id, kernel and cache view."""
 
-    __slots__ = ("kernel", "meta", "cache", "last_valid", "port_defaults", "gathers",
+    __slots__ = ("meta", "cache", "last_valid", "port_defaults", "gathers",
                  "_on_release", "_params_empty")
 
     foreign = False
@@ -460,8 +489,7 @@ class EngineLink(EngineNode):
     def __init__(self, engine: Any, node_id: int, uid: str, kernel: CanvasKernel,
                  on_release: Optional[Callable[[], None]] = None,
                  gathers: bool = False, host: Any = None) -> None:
-        super().__init__(engine, node_id, uid, host)
-        self.kernel = kernel
+        super().__init__(engine, node_id, uid, host, kernel)
         self.meta: Dict[str, Tuple[float, Any]] = {}
         self.cache = EngineCache(self)
         self.last_valid = EngineValues(self, "last_valid")

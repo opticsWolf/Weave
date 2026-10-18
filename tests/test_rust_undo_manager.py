@@ -668,3 +668,103 @@ def test_adding_a_port_is_undone_by_removing_it(engine_canvas):
     _until_true(lambda: not um.in_macro, 1.0)
     assert um.redo()
     assert [p.name for p in sink.inputs] == ["in", "extra"]
+
+
+# ── R5d-6: nodes as AddNode / RemoveNode ops ─────────────────────────
+
+def _node_classes():
+    from weave.node.base import BaseControlNode
+
+    class R5dSource(BaseControlNode):
+        def __init__(self):
+            super().__init__("R5dSource")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": 5}
+
+    class R5dSink(BaseControlNode):
+        def __init__(self):
+            super().__init__("R5dSink")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": (inputs.get("in") or 0) * 10}
+
+    return R5dSource, R5dSink
+
+
+@pytest.fixture
+def node_canvas(engine_canvas):
+    Source, Sink = _node_classes()
+    um = engine_canvas.undo_manager
+    um._get_registry_map = lambda: {"R5dSource": Source, "R5dSink": Sink}
+    return engine_canvas, Source, Sink
+
+
+def _entry_kinds(um):
+    _label, pairs = um._h.entries()[-1]
+    return [op.kind for pair in pairs if isinstance(pair[1], list) for op in pair[1]]
+
+
+def test_a_spawned_node_is_an_add_node_op_and_undo_removes_it(node_canvas):
+    from PySide6.QtCore import QPointF
+    from weave.canvas.undo_commands import resolve_node_by_uuid
+    canvas, Source, _Sink = node_canvas
+    um, eng = canvas.undo_manager, canvas.canvas_engine.engine
+    canvas.spawn_node(Source, QPointF(40, 60))
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert _entry_kinds(um) == ["add_node"]
+    top = um._undo_stack[-1]
+    assert type(top).__name__ == "AddNodeCommand" and top._native
+    uid = top._uid
+    assert resolve_node_by_uuid(canvas, uid) is not None and eng.find_uid(uid) is not None
+    assert um.undo()
+    assert resolve_node_by_uuid(canvas, uid) is None, "the canvas node is gone"
+    assert eng.find_uid(uid) is None, "and so is its engine node"
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert um.redo()
+    node = resolve_node_by_uuid(canvas, uid)
+    assert node is not None and (node.pos().x(), node.pos().y()) == (40.0, 60.0)
+    assert node._engine_state.id == eng.find_uid(uid), "bound to the node the document made"
+    assert not eng.is_opaque(node._engine_state.id)
+    assert _until_true(lambda: node.request_data("out") == 5 and canvas.eval_context.is_idle)
+
+
+def test_deleted_nodes_and_their_wires_come_back_on_undo(node_canvas):
+    from weave.canvas.undo_commands import (
+        RemoveNodesCommand, capture_node_connections, capture_node_snapshot,
+        resolve_node_by_uuid,
+    )
+    canvas, Source, Sink = node_canvas
+    um, eng = canvas.undo_manager, canvas.canvas_engine.engine
+    src, sink = Source(), Sink()
+    canvas.add_node(src, (0, 0))
+    canvas.add_node(sink, (200, 0))
+    assert canvas._create_connection(src.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 50)
+    um._h.close_merge_window()
+    sink_uid, src_uid = sink.get_uuid_string(), src.get_uuid_string()
+    # What the delete command does: snapshot, remove, then record.
+    snapshots = [capture_node_snapshot(sink)]
+    connections = capture_node_connections(canvas, sink)
+    canvas.remove_node(sink)
+    um.push(RemoveNodesCommand(snapshots, connections, um._get_registry_map()))
+    assert _until_true(lambda: not um.in_macro)
+    assert _entry_kinds(um) == ["remove_node"]
+    view = um._undo_stack[-1]
+    assert type(view).__name__ == "RemoveNodesCommand" and view._native
+    assert view._connections == [(src_uid, "out", sink_uid, "in")]
+    assert um.undo()
+    back = resolve_node_by_uuid(canvas, sink_uid)
+    assert back is not None, "the node is back"
+    assert back._engine_state.id == eng.find_uid(sink_uid)
+    assert eng.source_of(back._engine_state.id, "in") == (src._engine_state.id, "out")
+    assert back.inputs[0].connected_traces, "with its trace"
+    assert _until_true(lambda: back.request_data("out") == 50 and canvas.eval_context.is_idle)
+    assert um.redo()
+    assert resolve_node_by_uuid(canvas, sink_uid) is None and eng.find_uid(sink_uid) is None
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert um.undo()
+    assert resolve_node_by_uuid(canvas, sink_uid) is not None, "and back again"

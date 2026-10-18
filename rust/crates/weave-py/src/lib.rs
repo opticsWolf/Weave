@@ -610,6 +610,17 @@ impl Engine {
         self.lock()?.clear_values(node(node_id), which).map_err(err)
     }
 
+    /// The node with this uid, if any (R5d-6).
+    fn find_uid(&self, uid: &str) -> PyResult<Option<u32>> {
+        Ok(self.lock()?.find_uid(uid).map(|n| n.0))
+    }
+
+    /// Give a node a new Python kernel: a view binding to a node the
+    /// document made (R5d-6).
+    fn set_python_kernel(&self, node_id: u32, kernel: Py<PyAny>) -> PyResult<()> {
+        self.lock()?.set_kernel(node(node_id), Box::new(PyKernel { obj: kernel })).map_err(err)
+    }
+
     /// Add one port at the end of its side (an edit; `Event::Ports`).
     #[pyo3(signature = (node_id, name, datatype, output=false))]
     fn add_port(&self, node_id: u32, name: &str, datatype: &str, output: bool) -> PyResult<()> {
@@ -809,6 +820,8 @@ impl Engine {
                         "title" => Ok("title"),
                         "state" => Ok("state"),
                         "ports" => Ok("ports"),
+                        "node_added" => Ok("node_added"),
+                        "node_removed" => Ok("node_removed"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -838,6 +851,9 @@ impl Engine {
                 Event::Title(n) => ("title", n.0, None),
                 Event::State(n, state) => ("state", n.0, Some(state.name().to_string())),
                 Event::Ports(n) => ("ports", n.0, None),
+                Event::NodeAdded(n) => ("node_added", n.0, None),
+                // The node is gone: no id, its uid as the detail.
+                Event::NodeRemoved(uid) => ("node_removed", u32::MAX, Some(uid)),
             })
             .collect())
     }

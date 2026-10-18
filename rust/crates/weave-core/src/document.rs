@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::engine::{new_uid, Engine, EngineError, NodeId};
+use crate::engine::{new_uid, Engine, EngineError, Event, NodeId};
 use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 use crate::kernels::Catalog;
 use crate::node::{Kernel, NodeSpec, NodeState, Role};
@@ -301,6 +301,9 @@ impl Document {
                     .ok_or_else(|| DocError::UnknownClass(snap.class_name.clone()))?;
                 let id = eng.add_node(&spec, kernel);
                 eng.set_uid(id, &snap.uid)?;
+                // First, so a host has its view of the node before the
+                // title and state events below reach it.
+                eng.announce(Event::NodeAdded(id));
                 eng.set_title(id, &snap.title)?;
                 for (name, value) in &snap.params {
                     eng.set_param_quiet(id, name, value.clone()).ok();
@@ -330,6 +333,7 @@ impl Document {
                     })
                     .collect();
                 eng.remove_node(id)?;
+                eng.announce(Event::NodeRemoved(uid.clone()));
                 self.ids.remove(uid);
                 self.meta.remove(uid);
                 let mut inverse = vec![Op::AddNode(Box::new(snap))];
@@ -774,6 +778,24 @@ mod tests {
         assert!(t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
         t.doc.undo(&mut t.eng, t.now).unwrap();
         assert!(!t.eng.inputs(mid).unwrap().iter().any(|(n, _)| n == "extra"));
+    }
+
+    #[test]
+    fn node_ops_announce_the_node_first_and_name_a_removed_one_by_uid() {
+        let mut t = T::new();
+        let (a, _m) = t.graph();
+        t.eng.record_events(true);
+        t.eng.set_event_kinds(Some(vec!["node_added", "node_removed", "title"]));
+        let (eng, now) = (&mut t.eng, t.now);
+        t.doc.remove_nodes(eng, std::slice::from_ref(&a), now).unwrap();
+        t.settle();
+        assert_eq!(t.eng.take_events(), vec![Event::NodeRemoved(a.clone())]);
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        let aid = t.id(&a);
+        let events = t.eng.take_events();
+        assert_eq!(events.first(), Some(&Event::NodeAdded(aid)), "before its title: {events:?}");
+        assert!(events.contains(&Event::Title(aid)));
+        assert_eq!(t.eng.find_uid(&a), Some(aid));
     }
 
     #[test]

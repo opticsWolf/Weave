@@ -336,7 +336,7 @@ The aim of R5d is for the canvas to edit the graph only through `weave_core::doc
 | R5d-3 (done) | Connections: `AddConnection` / `RemoveConnections` → `Connect` / `Disconnect` | Trace items are made and removed from document events |
 | R5d-4 (done) | Title, state, layout → `SetTitle`, `SetState`, `SetMeta` | Scene items follow the ops |
 | R5d-5 (done) | Ports: new `AddPort` / `RemovePort` ops | Port items follow the ops |
-| R5d-6 | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
+| R5d-6 (done) | Nodes: `AddNode` / `RemoveNode` with a Python `NodeFactory` that builds Qt nodes | Node items are made and removed from document events |
 | R5d-7 | Node properties: a generic op, or kept as host ops | Decided when it is reached |
 
 R5c-6b (the canvas reacting to engine events) arrives with R5d-2: it is the first step where the engine, not the canvas, changes something the scene shows.
@@ -411,6 +411,33 @@ Tests:
 Tests:
 - `document.rs`: removing a port and undoing brings back the port, at the end, with its wire; adding one is undone by removing it.
 - `tests/test_rust_undo_manager.py`: a removed port comes back with its trace on undo and goes again on redo; an added port is removed on undo and back on redo.
+
+### R5d-6 (done): nodes are `AddNode` / `RemoveNode` ops, made engine-first
+
+A canvas node used to be the origin of its engine node: attaching the Qt item created it. Undoing a delete through the document therefore needs the order reversed. The document makes the engine node, and the canvas builds a Qt node that *binds* to it. That reversal is what a second front end needs too.
+
+- **Making a node.** On undo of a delete or redo of an add, the document's `AddNode` builds the engine node through the canvas factory (`CanvasEngine.factory`). The factory returns a `PendingKernel`, which holds the node's own saved state and computes nothing; the node is opaque until bound. Nothing Python- or Qt-side runs under the engine lock. The engine announces it (`Event::NodeAdded`, before its title and state). The canvas then builds the Qt node from its class, gives it the uid, restores its state and adds it. Attaching finds the waiting engine node by uid and binds to it (`Engine.find_uid`, `set_python_kernel`): the node keeps its id, wires and parameters, and its kernel becomes the view's. Bringing nodes back runs inside a restore batch, as `RemoveNodesCommand.undo` did.
+- **Removing a node.** Before applying a `RemoveNode`, the canvas puts what the document's snapshot needs where the engine can read it without calling into the node: the node's state on its kernel (`CanvasKernel.cached_state`), its layout (`set_meta_quiet`) and its title. The document snapshots, removes the engine node and announces it (`Event::NodeRemoved(uid)`). The canvas then drops the Qt node, and unlinking tolerates an engine node that is already gone.
+- **Recording.** Adding (`AddNodeCommand`, a compound of them for duplicates) and deleting (`RemoveNodesCommand`) already happened when they are recorded, and the commands carry everything: class, the node's state, uid, position and, for a delete, its connections. So both directions are recorded as they are with `history.record(forward, inverse)`, with nothing to rewind. The inverse of a delete is the `AddNode` ops followed by `Connect` ops for its wires.
+- **Views.** The stack shows these changes as `AddNodeCommand` / `RemoveNodesCommand`, marked `_native`.
+
+Tests:
+- `document.rs`: node ops announce the node before its title, and name a removed node by uid.
+- `tests/test_rust_undo_manager.py`:
+    - a spawned node is an `AddNode` change; undo removes the canvas node and its engine node; redo brings it back at its position, bound to the engine node the document made, not opaque, and evaluating;
+    - deleted nodes and their wires come back on undo (the node, its engine wire, its trace and its value), go on redo, and come back again.
+
+### Target architecture (where R5–R10 lead)
+
+| Layer | What it is |
+| --- | --- |
+| `weave-core` (Rust) | Engine, document and history, bindings, node registry, control schemas (R7). No Qt, no Python. |
+| Node providers | Native Rust nodes; plugin nodes as WebAssembly components (a WIT "weave-node" world: spec, compute, state; hot reload swaps the kernel of every live node of the class, keeping wires, parameters and history); Python nodes through an embedded interpreter (`PyKernel` today; reload by re-import and kernel rebind). All register the same kind of node definition. |
+| Front ends | The Qt canvas, and a GPUI window (R10). Thin views that issue document ops and follow engine and document events. R5d-6 makes node creation engine-first, so a view binds to nodes rather than creating them. |
+| Control API | A local tool API (MCP or JSON-RPC) over document ops and queries, so an agent harness (Silk) edits the graph through the same undoable ops as a person. |
+| Linters | One linter over declarations (node definitions and control schemas), whatever language a node is written in. `weave_lint`'s rules move onto the schema; Rust code patterns can get a clippy-style lint pass. |
+
+What stays tied to Qt until R7: Python nodes that build Qt widgets or pass Qt types between nodes. Control schemas replace node widgets with declared controls. Watch points: GPUI is pre-1.0, with breaking changes and documented support for macOS and Linux. Data crossing a WebAssembly boundary is copied, so large arrays need shared buffers or handles.
 
 ### R5e (after R5d)
 

@@ -40,7 +40,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from PySide6.QtCore import QTimer
 
 from weave.canvas.undo_commands import (
-    AddConnectionCommand, AddPortCommand, AddPortsCommand, CompoundCommand, MoveNodesCommand,
+    AddConnectionCommand, AddNodeCommand, AddPortCommand, AddPortsCommand, CompoundCommand,
+    MoveNodesCommand, RemoveNodesCommand,
     NodePropertyCommand, NodeTitleCommand, RemoveConnectionsCommand, RemovePortCommand,
     ResizeNodeCommand, ToggleMinimizeCommand, UndoCommand, WidgetValueCommand, get_node_uid,
     resolve_node_by_uuid,
@@ -136,6 +137,22 @@ def _is_doc_op(op: Any) -> bool:
     return _DocOp is not None and isinstance(op, _DocOp)
 
 
+def _all_adds(cmd: UndoCommand) -> bool:
+    """A compound of node additions (duplicating several nodes)."""
+    children = getattr(cmd, "_children", None) if isinstance(cmd, CompoundCommand) else None
+    return bool(children) and all(isinstance(c, AddNodeCommand) for c in children)
+
+
+def _title_of(state: Any) -> str:
+    """The title a node's saved state holds, if it holds one."""
+    if isinstance(state, dict):
+        for key in ("title", "name"):
+            value = state.get(key)
+            if isinstance(value, str):
+                return value
+    return ""
+
+
 def _legacy_views(label: str, inverse: List[Any], forward: List[Any]) -> List[UndoCommand]:
     """The commands a native change replaced (R5d), rebuilt from its ops to
     describe it on the stack views. They are descriptions: undo and redo go
@@ -179,6 +196,14 @@ def _legacy_views(label: str, inverse: List[Any], forward: List[Any]) -> List[Un
             views.append(MoveNodesCommand(moves))
         if toggles:
             views.append(ToggleMinimizeCommand(toggles))
+    elif kinds == {"add_node"}:
+        views = [AddNodeCommand(op.class_name, op.node_state, op.uid, op.meta[0], {})
+                 for op in forward]
+    elif kinds == {"remove_node"}:
+        snapshots = [(op.uid, op.class_name, op.node_state, op.meta[0])
+                     for op in inverse if op.kind == "add_node"]
+        connections = [tuple(op.connection) for op in inverse if op.kind == "connect"]
+        views = [RemoveNodesCommand(snapshots, connections, {})]
     if not views:
         views = [DocChange(label, inverse[0], forward[0])]
     for view in views:
@@ -257,7 +282,9 @@ class RustUndoManager(UndoManager):
             # The canvas engine's document history (R5d): commands that have
             # moved to native ops record them here, and undo applies them
             # to the engine; every other command is a host op, as before.
-            self._h = weave_rs.History.on_engine(canvas_engine.engine, **config)
+            from weave.canvas.rust_canvas import _weak
+            self._h = weave_rs.History.on_engine(
+                canvas_engine.engine, factory=_weak(canvas_engine, "factory"), **config)
         else:
             self._h = weave_rs.History(**config)
 
@@ -444,6 +471,8 @@ class RustUndoManager(UndoManager):
             result = self._push_layout_natively(cmd, kind)
         elif isinstance(cmd, (AddPortCommand, AddPortsCommand, RemovePortCommand)):
             result = self._push_ports_natively(cmd, kind)
+        elif isinstance(cmd, (AddNodeCommand, RemoveNodesCommand)) or _all_adds(cmd):
+            result = self._push_nodes_natively(cmd, kind)
         if result is None:
             result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
         _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
@@ -705,6 +734,102 @@ class RustUndoManager(UndoManager):
 
         return self._record_ops(cmd, kind, ops, rewind=rewind, settle=state.forget_ports)
 
+    # -- nodes (R5d-6) ----------------------------------------------------
+
+    def _push_nodes_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
+        """Node adds and removals as ``AddNode`` / ``RemoveNode`` ops (R5d-6).
+
+        The scene has made the edit, and the commands carry all of it:
+        class, the node's own state, uid, position and (for a removal) its
+        connections. So both directions are recorded as they are --
+        nothing to rewind. Undo and redo then go through the document: it
+        makes or removes the engine node, and the canvas builds or drops
+        the Qt node and binds it (:meth:`_materialize`, :meth:`_drop`)."""
+        canvas_engine = getattr(self._canvas, "canvas_engine", None)
+        if canvas_engine is None or not self._h.on_document:
+            return None
+        DocOp = weave_rs.DocOp
+        if isinstance(cmd, RemoveNodesCommand):
+            snapshots, connections = cmd._nodes, cmd._connections
+            if any(cls not in self._get_registry_map() for _u, cls, _s, _p in snapshots):
+                return None
+            forward = [DocOp.remove_node(uid) for uid, _c, _s, _p in snapshots]
+            inverse = [DocOp.add_node(uid, cls, _title_of(state), state, tuple(pos))
+                       for uid, cls, state, pos in snapshots]
+            inverse += [DocOp.connect(*conn) for conn in connections]
+        else:
+            adds = [cmd] if isinstance(cmd, AddNodeCommand) else list(cmd._children)
+            registry = self._get_registry_map()
+            if any(a._cls_name not in registry for a in adds):
+                return None
+            forward = [DocOp.add_node(a._uid, a._cls_name, _title_of(a._state), a._state,
+                                      tuple(a._pos)) for a in adds]
+            inverse = [DocOp.remove_node(a._uid) for a in reversed(adds)]
+        try:
+            return self._h.record(forward, inverse, cmd.description, kind, None, None,
+                                  "window", self._now())
+        except Exception as exc:  # noqa: BLE001 - recording must not lose the edit
+            log.warning(f"UndoManager: recording {cmd.description} as ops failed ({exc}); "
+                        "recording the command")
+            return None
+
+    def _before_remove(self, op: Any) -> None:
+        """What the document's snapshot of a node needs and cannot ask the
+        node for under the engine lock: its state, layout and title."""
+        canvas_engine = self._canvas.canvas_engine
+        node = canvas_engine.node_of(op.uid)
+        state = getattr(node, "_engine_state", None)
+        if node is None or state is None:
+            return
+        kernel = getattr(state, "kernel", None)
+        if kernel is not None:
+            kernel.cached_state = node.get_state() if hasattr(node, "get_state") else {}
+        pos = node.pos()
+        self._h.set_meta_quiet(op.uid, (pos.x(), pos.y()), None,
+                               bool(getattr(node, "is_minimized", False)))
+        try:
+            state.engine.set_title(state.id, node._get_title_text())
+        except Exception:  # noqa: BLE001 - a title is cosmetic
+            pass
+
+    def _materialize(self, op: Any) -> None:
+        """Build the canvas node a document ``AddNode`` made the engine node
+        for, and bind it (R5d-6) -- what AddNodeCommand.redo did."""
+        from weave.canvas.undo_commands import _post_scene_geometry_refresh
+        cls = self._get_registry_map().get(op.class_name)
+        if cls is None:
+            log.warning(f"UndoManager: '{op.class_name}' not in registry")
+            return
+        (x, y), _size, _minimized = op.meta
+        try:
+            node = cls()
+            node.unique_id = op.uid
+            if hasattr(node, "_eval_pending"):
+                node._eval_pending = True
+            state = op.node_state
+            if state and hasattr(node, "restore_state"):
+                node.restore_state(state)
+            if hasattr(self._canvas, "add_node"):
+                self._canvas.add_node(node, (x, y))        # attach binds it by uid
+            else:
+                self._canvas.addItem(node)
+                node.setPos(x, y)
+            _post_scene_geometry_refresh(node)
+            if hasattr(node, "_eval_pending"):
+                node._eval_pending = False
+        except Exception as exc:  # noqa: BLE001 - one node must not abort the batch
+            log.error(f"UndoManager: failed to restore {op.class_name} ({op.uid[:8]}): {exc}")
+
+    def _drop(self, uid: str) -> None:
+        """Remove the canvas node of a node the document removed (R5d-6)."""
+        node = self._canvas.canvas_engine.node_of(uid)
+        if node is None:
+            return
+        if hasattr(self._canvas, "remove_node"):
+            self._canvas.remove_node(node)
+        else:
+            self._canvas.removeItem(node)
+
     def _show_ports(self, op: Any) -> None:
         """Make the scene's port match an applied port op (R5d-5): the port
         added at the end of its side, or removed with its traces."""
@@ -804,23 +929,38 @@ class RustUndoManager(UndoManager):
         if ops is None:
             return False
         self._refresh_baselines_for_command(cmd)
+        from contextlib import nullcontext
+        from weave.evalcontext import ensure_eval_context
+        # Bringing nodes back runs inside a restore batch, as
+        # RemoveNodesCommand.undo did: no evaluation storm before their
+        # connections are rebuilt; their _post_init_eval runs after it.
+        rebuilding = not redo and any(_is_doc_op(op) and op.kind == "add_node" for op in ops)
+        batch = (ensure_eval_context(self._canvas).restore_batch() if rebuilding
+                 else nullcontext())
         try:
-            for op in ops:
-                if _is_doc_op(op):
-                    # A native op (R5d): the history applies it to the
-                    # engine, with the engine locked for this op alone;
-                    # then the scene follows what it changed.
-                    self._h.apply(op)
-                    self._pump()
-                    if op.kind == "set_meta":
-                        # Layout is the document's alone: no engine event.
-                        self._canvas.canvas_engine.show_layout(op.uid, op.meta)
-                    elif op.kind in ("add_port", "remove_port"):
-                        self._show_ports(op)
-                elif redo:
-                    op.redo(self._canvas)
-                else:
-                    op.undo(self._canvas)
+            with batch:
+                for op in ops:
+                    if _is_doc_op(op):
+                        # A native op (R5d): the history applies it to the
+                        # engine, with the engine locked for this op alone;
+                        # then the scene follows what it changed.
+                        if op.kind == "remove_node":
+                            self._before_remove(op)
+                        self._h.apply(op)
+                        if op.kind == "add_node":
+                            self._materialize(op)
+                        elif op.kind == "remove_node":
+                            self._drop(op.uid)
+                        self._pump()
+                        if op.kind == "set_meta":
+                            # Layout is the document's alone: no engine event.
+                            self._canvas.canvas_engine.show_layout(op.uid, op.meta)
+                        elif op.kind in ("add_port", "remove_port"):
+                            self._show_ports(op)
+                    elif redo:
+                        op.redo(self._canvas)
+                    else:
+                        op.undo(self._canvas)
         except Exception as e:
             log.error(f"{'Redo' if redo else 'Undo'} failed: {e}")
             if redo:

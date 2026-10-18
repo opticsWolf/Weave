@@ -88,6 +88,11 @@ pub enum Event {
     State(NodeId, NodeState),
     /// A port was added to or removed from the node by an edit (R5d-5).
     Ports(NodeId),
+    /// A node was added by a document op (R5d-6): a view builds its item.
+    NodeAdded(NodeId),
+    /// The node with this uid was removed by a document op: a view drops
+    /// its item. (Its id is gone, so the event names the uid.)
+    NodeRemoved(String),
 }
 
 impl Event {
@@ -103,6 +108,8 @@ impl Event {
             Event::Title(_) => "title",
             Event::State(..) => "state",
             Event::Ports(_) => "ports",
+            Event::NodeAdded(_) => "node_added",
+            Event::NodeRemoved(_) => "node_removed",
         }
     }
 }
@@ -613,6 +620,31 @@ impl Engine {
     pub fn set_uid(&mut self, id: NodeId, uid: &str) -> Result<(), EngineError> {
         self.node_mut(id)?.uid = uid.to_string();
         Ok(())
+    }
+
+    /// The node with this uid, if any.
+    pub fn find_uid(&self, uid: &str) -> Option<NodeId> {
+        self.nodes.iter().enumerate().find_map(|(i, n)| match n {
+            Some(n) if n.uid == uid => Some(NodeId(i as u32)),
+            _ => None,
+        })
+    }
+
+    /// Give the node a new kernel (a host binding its view to a node the
+    /// document made, R5d-6). Refused while a job holds the old one.
+    pub fn set_kernel(&mut self, id: NodeId, kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
+        let node = self.node_mut(id)?;
+        if node.computing {
+            return Err(EngineError::NoNode(id));
+        }
+        node.kernel = Some(kernel);
+        Ok(())
+    }
+
+    /// Tell the host something a caller of the engine did (the document's
+    /// node ops, R5d-6).
+    pub fn announce(&mut self, event: Event) {
+        self.emit(event);
     }
     pub fn class_name(&self, id: NodeId) -> Result<&str, EngineError> {
         Ok(&self.node(id)?.class_name)
