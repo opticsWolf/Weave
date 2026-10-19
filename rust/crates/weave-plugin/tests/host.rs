@@ -249,11 +249,14 @@ fn contract_revisions_gate_the_components() {
     tmp.set("next", &set("next", "", &draft));
     let old = python("old.ui", "old").replace("weave-node 1.0", "weave-node 0.9");
     tmp.set("old", &set("old", "", &old));
+    let unknown = python("later.ui", "later").replace("weave-node 1.0", "weave-node 1.9");
+    tmp.set("later", &set("later", "", &unknown));
     tmp.set("future", &set("future", "", &python("future.ui", "future")).replace(">=0.1, <0.2", ">=0.3"));
     let mut p = Fake::default();
     let report = host().load(std::slice::from_ref(&tmp.0), &mut p, &mut Always(true));
     let rule = |id: &str| report.get(id).unwrap().findings[0].rule.clone();
-    assert_eq!(rule("next"), "WL401", "1.1-draft is not in this Weave's table");
+    assert_eq!(rule("next"), "WL402", "1.1-draft binds only with drafts allowed");
+    assert_eq!(rule("later"), "WL401", "1.9 is not in this Weave's table");
     assert_eq!(rule("old"), "WL401");
     assert!(report.get("old").unwrap().findings[0].message.contains("binds weave-node 1.0"));
     assert_eq!(rule("future"), "WL305");

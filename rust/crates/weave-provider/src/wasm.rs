@@ -99,6 +99,67 @@ struct CallHost(*mut dyn Host);
 // Only set for the duration of a call made on the thread that owns it.
 unsafe impl Send for CallHost {}
 
+/// What a component may reach, from its set's granted capabilities. With
+/// nothing granted it sees no files, no network and no environment;
+/// standard error is its log.
+#[derive(Clone, Debug, Default)]
+pub struct Sandbox {
+    /// Directories it sees: host path, the name it sees it under, writable.
+    pub dirs: Vec<(PathBuf, String, bool)>,
+    /// Network use: `None` none (every attempt is counted and refused);
+    /// `Some` the granted hosts (`*`: any).
+    pub net: Option<Vec<String>>,
+}
+
+impl Sandbox {
+    /// The sandbox *caps* grant: `fs` entries become directories
+    /// (`$PROJECT` seen as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME`
+    /// as `/home`, other paths as themselves; one that does not exist is
+    /// left out), `net` allows sockets and name lookups. Host names are not
+    /// matched address by address yet: a set granted any host may reach
+    /// any address.
+    pub fn from_capabilities(caps: &weave_plugin::Capabilities, project: Option<&Path>, plugin_data: Option<&Path>) -> Sandbox {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut dirs = Vec::new();
+        for entry in &caps.fs {
+            let (host, guest) = match entry.as_str() {
+                "$PROJECT" => (project.map(Path::to_path_buf), "/project".to_string()),
+                "$PLUGIN_DATA" => (plugin_data.map(Path::to_path_buf), "/data".to_string()),
+                "$HOME" => (home.clone(), "/home".to_string()),
+                other if other.starts_with("$HOME/") => {
+                    (home.as_ref().map(|h| h.join(&other[6..])), format!("/home/{}", &other[6..]))
+                }
+                other => (Some(PathBuf::from(other)), other.to_string()),
+            };
+            if let Some(h) = host.filter(|h| h.is_dir()) {
+                dirs.push((h, guest, true));
+            }
+        }
+        let net = (!caps.net.is_empty()).then(|| caps.net.iter().cloned().collect());
+        Sandbox { dirs, net }
+    }
+
+    fn wasi(&self, attempts: Arc<std::sync::atomic::AtomicUsize>) -> Result<WasiCtx, String> {
+        let mut b = WasiCtxBuilder::new();
+        b.inherit_stderr();
+        for (host, guest, write) in &self.dirs {
+            let perms = if *write { wasmtime_wasi::FsPerms::ReadWrite } else { wasmtime_wasi::FsPerms::ReadOnly };
+            b.preopened_dir(host, guest, perms).map_err(|e| format!("{}: {e:#}", host.display()))?;
+        }
+        let allowed = self.net.is_some();
+        b.allow_ip_name_lookup(allowed);
+        b.allow_tcp(true);
+        b.allow_udp(true);
+        b.socket_addr_check(move |_, _| {
+            if !allowed {
+                attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Box::pin(async move { allowed })
+        });
+        Ok(b.build())
+    }
+}
+
 /// One instance's store data.
 pub struct GuestState {
     table: ResourceTable,
@@ -277,6 +338,9 @@ struct Instance {
 
 pub struct WasmBackend {
     source: PathBuf,
+    sandbox: Sandbox,
+    /// Network uses the sandbox refused (the conformance lint reports them).
+    pub refused_net: Arc<std::sync::atomic::AtomicUsize>,
     revision: String,
     minor: u32,
     pre: Pre,
@@ -300,12 +364,13 @@ fn imported_minor(component: &Component, engine: &Engine) -> Option<u32> {
 }
 
 impl WasmBackend {
-    pub fn open(path: &Path, revision: &str) -> Result<WasmBackend, String> {
-        WasmBackend::open_with(path, revision, Limits::default())
+    pub fn open(path: &Path, revision: &str, sandbox: Sandbox) -> Result<WasmBackend, String> {
+        WasmBackend::open_with(path, revision, Limits::default(), sandbox)
     }
 
-    /// Load the component at *path* for contract *revision* under *limits*.
-    pub fn open_with(path: &Path, revision: &str, limits: Limits) -> Result<WasmBackend, String> {
+    /// Load the component at *path* for contract *revision* under *limits*,
+    /// in *sandbox*.
+    pub fn open_with(path: &Path, revision: &str, limits: Limits, sandbox: Sandbox) -> Result<WasmBackend, String> {
         let wanted: weave_contracts::ContractRef = revision.parse().map_err(|e: weave_contracts::Refused| e.message)?;
         let copy = versioned_copy(path)?;
         let fuel = limits.fuel.is_some();
@@ -336,6 +401,8 @@ impl WasmBackend {
         };
         let mut b = WasmBackend {
             source: path.to_path_buf(),
+            sandbox,
+            refused_net: Default::default(),
             revision: revision.to_string(),
             minor: wanted.minor,
             pre,
@@ -354,8 +421,8 @@ impl WasmBackend {
     fn instantiate(&self) -> Result<Instance, String> {
         let state = GuestState {
             table: ResourceTable::new(),
-            wasi: WasiCtxBuilder::new().inherit_stderr().build(),
-            limits: StoreLimitsBuilder::new().memory_size(self.limits.memory).build(),
+            wasi: self.sandbox.wasi(self.refused_net.clone())?,
+            limits: StoreLimitsBuilder::new().memory_size(self.limits.memory).trap_on_grow_failure(true).build(),
             host: None,
         };
         let engine = engine(self.fuel);
@@ -439,6 +506,8 @@ impl WasmBackend {
             "cancelled".to_string()
         } else if text.contains("time budget exceeded") {
             "time budget exceeded".to_string()
+        } else if text.contains("growing memory") || text.contains("memory limit") {
+            "memory budget exceeded".to_string()
         } else if let Some(t) = e.downcast_ref::<wasmtime::Trap>() {
             match t {
                 wasmtime::Trap::OutOfFuel => "fuel budget exceeded".to_string(),

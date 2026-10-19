@@ -18,6 +18,7 @@
 //! step keeps the old build and every node as it was.
 
 pub mod backend;
+pub mod conform;
 pub mod kernel;
 pub mod library;
 pub mod process;
@@ -34,6 +35,9 @@ use weave_core::declaration::Declaration;
 use weave_core::node::{Kernel, NodeSpec};
 use weave_core::{Engine, NodeFactory, Swap, SwapError};
 use weave_plugin::{Component, Planned, Provider, ProviderKind, Started};
+
+/// A kernel maker, per kind.
+type Make = Box<dyn Fn() -> Box<dyn Kernel>>;
 
 pub use backend::Backend;
 pub use kernel::PluginKernel;
@@ -126,9 +130,29 @@ pub fn serves(component: &Component) -> bool {
     }
 }
 
-/// Start *component*'s artefact under *set_dir*, binding the revision its
+/// Where a component runs: its set's folder and capabilities, the project.
+#[derive(Clone, Debug, Default)]
+pub struct Place {
+    pub set_dir: PathBuf,
+    pub set_id: String,
+    pub capabilities: weave_plugin::Capabilities,
+    pub project: Option<PathBuf>,
+}
+
+impl Place {
+    /// `$PLUGIN_DATA`: `~/.weave/plugins/<set>/data`, made on first use.
+    pub fn plugin_data(&self) -> Option<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        let dir = home.join(".weave").join("plugins").join(&self.set_id).join("data");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+}
+
+/// Start *component*'s artefact in *place*, binding the revision its
 /// manifest entry names, with a thread allowance of *threads*.
-pub fn open(set_dir: &Path, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
+pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
+    let set_dir = &place.set_dir;
     let rel = component.path.as_deref().ok_or_else(|| format!("{} has no artefact path", component.id))?;
     let path = set_dir.join(rel);
     let ContractRef { contract, major, minor, .. } = &component.contract;
@@ -152,7 +176,11 @@ pub fn open(set_dir: &Path, component: &Component, threads: usize) -> Result<Arc
         ProviderKind::Native => Arc::new(library::LibraryBackend::open(&path, &revision, threads)?),
         ProviderKind::Process => Arc::new(process::ProcessBackend::open(&path, &revision, threads)?),
         #[cfg(feature = "wasm")]
-        ProviderKind::Wasm => Arc::new(wasm::WasmBackend::open(&path, &revision)?),
+        ProviderKind::Wasm => {
+            let data = if place.capabilities.fs.contains("$PLUGIN_DATA") { place.plugin_data() } else { None };
+            let sandbox = wasm::Sandbox::from_capabilities(&place.capabilities, place.project.as_deref(), data.as_deref());
+            Arc::new(wasm::WasmBackend::open(&path, &revision, sandbox)?)
+        }
         #[cfg(not(feature = "wasm"))]
         ProviderKind::Wasm => return Err("this Weave is built without the WASM provider".into()),
         ProviderKind::Python => unreachable!(),
@@ -219,11 +247,17 @@ struct Running {
 }
 
 impl Running {
-    fn start(set: &Planned, component: &Component, threads: usize) -> Result<Running, String> {
+    fn start(set: &Planned, component: &Component, threads: usize, project: Option<&Path>) -> Result<Running, String> {
         let artefact = set.dir.join(component.path.as_deref().unwrap_or(""));
         let digest = backend::file_digest(&artefact)?;
         let modified = std::fs::metadata(&artefact).and_then(|m| m.modified()).ok();
-        let backend = open(&set.dir, component, threads)?;
+        let place = Place {
+            set_dir: set.dir.clone(),
+            set_id: set.manifest.id.clone(),
+            capabilities: set.manifest.capabilities.clone(),
+            project: project.map(Path::to_path_buf),
+        };
+        let backend = open(&place, component, threads)?;
         let entries = backend.declarations().iter().map(|d| Arc::new(KindEntry::new(d.clone(), backend.clone()))).collect();
         Ok(Running { artefact, digest, modified, entries })
     }
@@ -246,6 +280,8 @@ pub struct Components {
     pub threads: usize,
     /// How long a reload waits for running evaluations of its kinds.
     pub wait: Duration,
+    /// The project (`$PROJECT` in a component's sandbox).
+    pub project: Option<PathBuf>,
     /// Component id -> (set id, running build).
     running: HashMap<String, (String, Running)>,
     /// Started, not yet registered (load step 4 to 5).
@@ -267,6 +303,7 @@ impl Components {
             registry,
             threads: weave_core::budget::total(),
             wait: Duration::from_secs(30),
+            project: None,
             running: HashMap::new(),
             pending: HashMap::new(),
             staged: HashMap::new(),
@@ -315,7 +352,7 @@ impl Provider for Components {
         if !serves(component) {
             return Err(format!("{} is not a WASM, library or process component", component.id));
         }
-        let r = Running::start(set, component, self.threads)?;
+        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
         let started = r.started();
         self.pending.insert(component.id.clone(), r);
         Ok(started)
@@ -336,7 +373,7 @@ impl Provider for Components {
     }
 
     fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
-        let r = Running::start(set, component, self.threads)?;
+        let r = Running::start(set, component, self.threads, self.project.as_deref())?;
         let started = r.started();
         self.staged.insert(component.id.clone(), r);
         Ok(started)
@@ -344,7 +381,7 @@ impl Provider for Components {
 
     fn swap(&mut self, _set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
         let staged = self.staged.get(&component.id).ok_or("nothing is staged")?;
-        let makes: Vec<(Arc<KindEntry>, Box<dyn Fn() -> Box<dyn Kernel>>)> = staged
+        let makes: Vec<(Arc<KindEntry>, Make)> = staged
             .entries
             .iter()
             .map(|e| {

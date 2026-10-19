@@ -104,7 +104,7 @@ fn surface(rev: &weave_contracts::Revision) -> std::collections::BTreeMap<String
             let shape = match &def.kind {
                 TypeDefKind::Record(r) => format!("record {:?}", r.fields.iter().map(|f| (&f.name, f.ty)).collect::<Vec<_>>()),
                 TypeDefKind::Variant(v) => format!("variant {:?}", v.cases.iter().map(|c| (&c.name, c.ty)).collect::<Vec<_>>()),
-                other => format!("{}", other.as_str()),
+                other => other.as_str().to_string(),
             };
             out.insert(format!("{name}.type {tname}"), shape);
         }

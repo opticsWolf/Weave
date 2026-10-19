@@ -84,7 +84,8 @@ fn serde_total(state: &str) -> Result<f64, String> {
 
 /// Spreads work over the thread allowance.
 #[derive(Default, Node)]
-#[node(kind = "DemoSpin", class = "Demo", state_api = 1)]
+#[node(kind = "DemoSpin", class = "Demo", state_api = 1,
+       example = r#"{"params": {"work": 60000000}, "tolerance": 1e-6}"#)]
 pub struct Spin {
     #[param(default = 2_000_000, min = 1.0, max = 1.0e9, label = "Work")]
     work: i64,
