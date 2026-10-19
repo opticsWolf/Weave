@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::engine::{new_uid, Engine, EngineError, Event, NodeId};
 use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 use crate::kernels::Catalog;
-use crate::node::{Kernel, NodeSpec, NodeState, Role};
+use crate::node::{Kernel, NodeSpec, NodeState, Role, UiEffect};
 use crate::value::Value;
 
 pub mod persist;
@@ -245,7 +245,7 @@ impl Document {
         let params = eng
             .params(id)?
             .iter()
-            .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output))
+            .filter(|(_, p)| !matches!(p.role, Role::Display | Role::Output | Role::Action))
             .map(|(n, p)| (n.clone(), p.value.clone()))
             .collect();
         Ok(NodeSnapshot {
@@ -599,6 +599,54 @@ impl Document {
     ) -> Result<Pushed, DocError> {
         let meta = NodeMeta { minimized, ..self.meta(uid) };
         self.edit(eng, "Toggle minimize", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+    }
+
+    /// Press the action `name` of `uid` (C2): its handler runs on the
+    /// engine and what it asks is applied in order. The control edits it
+    /// makes (`ui.set`) are recorded as one step named after the button
+    /// (`Press 'Start'`), so undo puts them back; displays, flags, labels,
+    /// the activity indicator and runs are not recorded. `None` when the
+    /// handler edited nothing. A handler that raised fails the press with
+    /// [`EngineError::Hook`], after what it asked first is applied and
+    /// recorded.
+    pub fn press(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        name: &str,
+        now: u64,
+    ) -> Result<Option<Pushed>, DocError> {
+        let id = self.resolve(eng, uid)?;
+        let text = match eng.param(id, name)? {
+            Value::Str(s) if !s.is_empty() => s.to_string(),
+            _ => name.to_string(),
+        };
+        let (effects, error) = eng.run_action(id, name)?;
+        let (mut forward, mut inverses) = (Vec::new(), Vec::new());
+        for effect in effects {
+            match effect {
+                UiEffect::Set(param, value) => {
+                    if eng.param(id, &param)? == value {
+                        continue;
+                    }
+                    let op = Op::SetParam { uid: uid.into(), name: param, value };
+                    inverses.push(self.apply(eng, &op)?);
+                    forward.push(op);
+                }
+                other => eng.apply_ui(id, vec![other])?,
+            }
+        }
+        let pushed = (!forward.is_empty()).then(|| {
+            let inverse = inverses.into_iter().rev().flatten().collect();
+            self.history.push(
+                Change { label: format!("Press '{text}'"), kind: Kind::Structure, forward, inverse },
+                now,
+            )
+        });
+        match error {
+            Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }.into()),
+            None => Ok(pushed),
+        }
     }
 
     // ── history, through the document ────────────────────────────

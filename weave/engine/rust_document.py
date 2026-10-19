@@ -23,7 +23,8 @@ with no Qt import:
 * :class:`RustBindings` -- the panel-mirror semantics
   (``weave/panel/mirror_*``) as events: a write from one surface is
   validated, recorded and shown on every other surface; undo reaches all
-  of them; displays fan out; actions are forwarded to the node.
+  of them; displays fan out; actions are forwarded to the node, or run by
+  the engine (:meth:`Surface.press`, C2).
 
 A Qt canvas drives the clock with :class:`weave.canvas.rust_history_pump.
 HistoryPump`; a test drives it by hand; a GPUI host from its frame loop.
@@ -148,6 +149,13 @@ class RustDocument:
 
     def set_param(self, uid: str, name: str, value: Any, coalesce: str = "window") -> Optional[str]:
         return self._doc.set_param(uid, name, value, coalesce, self.now())
+
+    def press(self, uid: str, name: str) -> Optional[str]:
+        """Press the ``Action`` *name* of *uid* (C2): the handler runs on the
+        engine; its control edits (``ui.set``) are one undo step named after
+        the button. Returns what the history did, or ``None`` when the
+        handler edited nothing."""
+        return self._doc.press(uid, name, self.now())
 
     def set_title(self, uid: str, title: str) -> None:
         self._doc.set_title(uid, title, self.now())
@@ -279,6 +287,16 @@ class Surface:
     def invoke(self, action: str) -> None:
         self.bindings._b.invoke(self.id, action)
         self.bindings.dispatch()
+
+    def press(self, action: str) -> Optional[str]:
+        """Press *action* and let the engine run its handler (C2): for a
+        front end with no runner of its own. :meth:`invoke` hands the
+        press to ``on_action`` instead. What the handler changes reaches
+        every surface (labels, enabled flags, displays, values)."""
+        result = self.bindings._b.press(self.bindings.document._doc, self.id, action,
+                                        self.bindings.document.now())
+        self.bindings.refresh()
+        return result
 
     def close(self) -> None:
         self.bindings._b.close(self.id)

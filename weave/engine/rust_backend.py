@@ -35,9 +35,15 @@ Python ``compute`` runs, under the same engine.  Graph files are the
 ``weave-headless-1.0`` format of :mod:`weave.engine.serializer`, so a
 graph moves between this engine and the Python one.
 
-Not yet (draft): dynamic definitions (``structure_keys``), ``Action``
-controls, ``on_finished`` hooks, groups, the canvas.  The module imports
-without the extension; :func:`available` says whether it is installed.
+A definition's main-thread hooks run on the engine too (C2): pressing an
+``Action`` (:meth:`RustNode.click`) runs its ``on_click`` handler, and
+``on_finished`` runs after each successful evaluation, both with a
+``NodeUI`` whose calls the engine applies (displays, ``set``, enabled
+flags, labels, the activity indicator, ``execute``).
+
+Not yet: dynamic definitions (``structure_keys``, manifest P1).  The
+module imports without the extension; :func:`available` says whether it
+is installed.
 """
 from __future__ import annotations
 
@@ -82,15 +88,36 @@ def _require() -> Any:
 # ── kernels ────────────────────────────────────────────────────────────
 
 class _DefinitionKernel:
-    """A definition's Python ``compute`` as an engine kernel."""
+    """A definition's Python ``compute`` as an engine kernel, and its
+    main-thread hooks: ``on_click`` handlers and ``on_finished`` (C2).
 
-    __slots__ = ("logic",)
+    The engine calls the hooks with a ``weave_rs.NodeUI`` and applies
+    what they ask once they return. They run while a job holds the
+    kernel too, so a button works while the node computes (as on the
+    canvas, the definition's ``self`` is shared with ``compute``).
+    """
+
+    __slots__ = ("logic", "handlers", "wants_finished")
 
     def __init__(self, logic: Any) -> None:
+        from weave.spec.definition import NodeDef
+        from weave.spec.fields import Action
         self.logic = logic
+        defn = type(logic)
+        self.handlers = {c.name: c.on_click for c in defn.static_layout().controls.values()
+                         if isinstance(c, Action)}
+        #: Only a definition with its own ``on_finished`` pays for a hook
+        #: after every evaluation.
+        self.wants_finished = defn.on_finished is not NodeDef.on_finished
 
     def compute(self, inputs: Dict[str, Any], ctx: Any) -> Any:
         return self.logic.compute(inputs, ctx)
+
+    def on_action(self, name: str, ui: Any) -> None:
+        getattr(self.logic, self.handlers[name])(ui)
+
+    def on_finished(self, ui: Any) -> None:
+        self.logic.on_finished(ui)
 
     def get_state(self) -> Any:
         return self.logic.get_state() or None
@@ -126,19 +153,23 @@ def _cast_hook(value: Any, source: str, target: str, site: str) -> Any:
 
 def _spec_of(defn: Type[Any]) -> Tuple[list, list, list]:
     """``(inputs, outputs, params)`` of a static definition, as the engine
-    takes them (see ``weave.spec.headless.ParamStore`` for the rules)."""
+    takes them (see ``weave.spec.headless.ParamStore`` for the rules).
+    Each parameter is ``(name, role, default, persist, enabled)``; an
+    ``Action`` is an ``ACTION`` parameter whose value is its label."""
     from weave.spec.fields import Action, ValueControl
     layout = defn.static_layout()
     inputs = [(p.name, p.datatype) for p in layout.inputs]
     outputs = [(p.name, p.datatype) for p in layout.outputs]
     params = []
     for control in layout.controls.values():
+        enabled = bool(getattr(control, "enabled", True))
         if isinstance(control, Action):
-            continue
-        if isinstance(control, ValueControl):
-            params.append((control.name, layout.role_of(control), control.initial(), True))
+            params.append((control.name, "ACTION", control.label or control.name, False, enabled))
+        elif isinstance(control, ValueControl):
+            params.append((control.name, layout.role_of(control), control.initial(), True, enabled))
         else:
-            params.append((control.name, "DISPLAY", getattr(control, "default", None), False))
+            params.append((control.name, "DISPLAY", getattr(control, "default", None), False,
+                           enabled))
     return inputs, outputs, params
 
 
@@ -152,7 +183,7 @@ def _native_matches(defn: Type[Any], kind: str) -> Optional[str]:
         return "inputs differ"
     if [tuple(p) for p in spec["outputs"]] != [tuple(p) for p in outputs]:
         return "outputs differ"
-    want = {(n, r, json.dumps(d)) for n, r, d, _ in params}
+    want = {(n, r, json.dumps(d)) for n, r, d, *_ in params}
     have = {(n, r, json.dumps(d)) for n, r, d in spec["params"]}
     if want != have:
         return f"controls differ: {sorted(want ^ have)}"
@@ -225,6 +256,31 @@ class RustNode:
     def execute(self) -> None:
         """Run now (a manual node's trigger)."""
         self.engine.trigger(self.id)
+
+    # ── buttons and the NodeUI's state (C2) ─────────────────────────
+
+    def click(self, name: str) -> None:
+        """Press the ``Action`` *name*: its ``on_click`` handler runs and
+        what it asks is applied. Raises for a disabled button, and
+        re-raises what the handler raised."""
+        self.engine.press(self.id, name)
+
+    @property
+    def actions(self) -> List[str]:
+        return self.engine.actions(self.id)
+
+    @property
+    def labels(self) -> Dict[str, str]:
+        """Each button's text (``ui.set_label``)."""
+        return {name: self.engine.param(self.id, name) for name in self.actions}
+
+    def is_enabled(self, name: str) -> bool:
+        return self.engine.is_enabled(self.id, name)
+
+    @property
+    def busy(self) -> bool:
+        """The activity indicator (``ui.set_busy``)."""
+        return self.engine.activity(self.id)
 
 
 class RustGraph:
@@ -338,7 +394,7 @@ class RustGraph:
             return state
         persisted = None
         if node.definition is not None:
-            persisted = {name for name, _r, _d, keep in _spec_of(node.definition)[2] if keep}
+            persisted = {name for name, _r, _d, keep, *_ in _spec_of(node.definition)[2] if keep}
         params = eng.params(node.id)
         state["widget_data"] = {k: v for k, v in params.items()
                                 if persisted is None or k in persisted}

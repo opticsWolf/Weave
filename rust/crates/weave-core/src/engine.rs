@@ -36,7 +36,9 @@ use indexmap::IndexMap;
 use rayon::prelude::*;
 
 use crate::fence::{Fence, FenceToken};
-use crate::node::{Context, DisabledBehavior, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role};
+use crate::node::{
+    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Ui, UiEffect,
+};
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry};
 use crate::value::{Value, ValueMap};
@@ -58,6 +60,13 @@ pub enum EngineError {
     NoParam(NodeId, String),
     #[error("cannot connect {source_type} -> {target_type}")]
     TypeMismatch { source_type: String, target_type: String },
+    /// A press of a disabled action (`ui.set_enabled(name, False)`).
+    #[error("action {1:?} of node {0:?} is disabled")]
+    Disabled(NodeId, String),
+    /// A hook (an action's handler) raised; what it asked before that
+    /// was applied.
+    #[error("{name} of node {node:?} failed: {error}")]
+    Hook { node: NodeId, name: String, error: KernelError },
 }
 
 /// Converts values whose converter lives in the host (Python callables).
@@ -93,6 +102,13 @@ pub enum Event {
     /// The node with this uid was removed by a document op: a view drops
     /// its item. (Its id is gone, so the event names the uid.)
     NodeRemoved(String),
+    /// A hook changed a control's enabled flag or an action's label (C2).
+    Ui(NodeId, String),
+    /// A hook started or stopped the node's activity indicator.
+    Activity(NodeId),
+    /// A hook asked a host-driven engine to run the node now: its host
+    /// schedules it (`ui.execute()`).
+    Execute(NodeId),
 }
 
 impl Event {
@@ -110,6 +126,9 @@ impl Event {
             Event::Ports(_) => "ports",
             Event::NodeAdded(_) => "node_added",
             Event::NodeRemoved(_) => "node_removed",
+            Event::Ui(..) => "ui",
+            Event::Activity(_) => "activity",
+            Event::Execute(_) => "execute",
         }
     }
 }
@@ -142,6 +161,8 @@ pub struct Param {
     pub value: Value,
     pub default: Value,
     pub persist: bool,
+    /// Whether the control takes edits and presses (`ui.set_enabled`).
+    pub enabled: bool,
 }
 
 /// A node's per-port values besides its cache, which a host may own
@@ -189,8 +210,16 @@ struct NodeData {
     params: IndexMap<String, Param>,
     /// Out of the node while a job holds it.
     kernel: Option<Box<dyn Kernel>>,
+    /// The kernel's main-thread hooks ([`Kernel::hooks`]): kept here, so
+    /// they work while a job holds the kernel.
+    hooks: Option<Arc<dyn Hooks>>,
+    /// The activity indicator a hook set (`ui.set_busy`).
+    activity: bool,
     dirty: bool,
     computing: bool,
+    /// Made dirty again while a job held it (an edit, a button, upstream):
+    /// the job's result is already stale, so the node stays dirty.
+    rerun: bool,
     /// The host computes the node outside any engine job (a Python
     /// evaluate or worker on its way): a pull leaves it alone.
     busy: bool,
@@ -283,7 +312,7 @@ impl Default for Engine {
 
 static UID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// A 32-hex-digit id, like Python's `uuid4().hex` (not a real UUID).
+/// A fresh node uid: a version-4 UUID (see below).
 pub fn new_uid() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
@@ -401,9 +430,11 @@ impl Engine {
                     value: p.default.clone(),
                     default: p.default.clone(),
                     persist: p.persist,
+                    enabled: p.enabled,
                 },
             );
         }
+        let hooks = kernel.hooks();
         self.nodes.push(Some(NodeData {
             uid: new_uid(),
             class_name: spec.class_name.clone(),
@@ -412,8 +443,11 @@ impl Engine {
             outputs,
             params,
             kernel: Some(kernel),
+            hooks,
+            activity: false,
             dirty: true,
             computing: false,
+            rerun: false,
             busy: false,
             opaque: false,
             manual: spec.manual,
@@ -650,6 +684,7 @@ impl Engine {
         if node.computing {
             return Err(EngineError::NoNode(id));
         }
+        node.hooks = kernel.hooks();
         node.kernel = Some(kernel);
         Ok(())
     }
@@ -911,6 +946,139 @@ impl Engine {
         Ok(self.node(id)?.opaque)
     }
 
+    // ── main-thread hooks: actions and on_finished (C2) ─────────────
+
+    /// Whether the control `name` takes edits and presses.
+    pub fn is_enabled(&self, id: NodeId, name: &str) -> Result<bool, EngineError> {
+        self.node(id)?.params.get(name).map(|p| p.enabled).ok_or_else(|| EngineError::NoParam(id, name.into()))
+    }
+
+    /// Enable or grey out the control `name` (`ui.set_enabled`).
+    pub fn set_enabled(&mut self, id: NodeId, name: &str, enabled: bool) -> Result<(), EngineError> {
+        let param =
+            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
+        if param.enabled != enabled {
+            param.enabled = enabled;
+            self.emit(Event::Ui(id, name.to_string()));
+        }
+        Ok(())
+    }
+
+    /// The activity indicator a hook set (`ui.set_busy`).
+    pub fn activity(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.activity)
+    }
+
+    /// The action names of the node, in declaration order.
+    pub fn actions(&self, id: NodeId) -> Result<Vec<String>, EngineError> {
+        Ok(self.node(id)?.params.iter().filter(|(_, p)| p.role == Role::Action).map(|(n, _)| n.clone()).collect())
+    }
+
+    /// What a hook of the node sees: its control values and its cache.
+    fn ui_for(&self, id: NodeId) -> Ui {
+        let node = self.n(id);
+        let params = node.params.iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
+        let cached = node.cache.iter().map(|(n, e)| (n.clone(), e.value.clone())).collect();
+        Ui::new(params, cached)
+    }
+
+    /// Run the handler of action `name` and return what it asked, not yet
+    /// applied, with the error it raised, if any (what it asked before
+    /// raising stands, as in Python). Refused for a disabled action. The
+    /// hooks run while a job holds the kernel too.
+    pub fn run_action(
+        &mut self,
+        id: NodeId,
+        name: &str,
+    ) -> Result<(Vec<UiEffect>, Option<KernelError>), EngineError> {
+        let node = self.node(id)?;
+        match node.params.get(name) {
+            Some(p) if p.role == Role::Action => {
+                if !p.enabled {
+                    return Err(EngineError::Disabled(id, name.into()));
+                }
+            }
+            _ => return Err(EngineError::NoParam(id, name.into())),
+        }
+        let Some(hooks) = node.hooks.clone() else {
+            return Ok((Vec::new(), Some(KernelError::new(format!("node has no handler for {name:?}")))));
+        };
+        let mut ui = self.ui_for(id);
+        let error = hooks.on_action(name, &mut ui).err();
+        Ok((ui.into_effects(), error))
+    }
+
+    /// Press the action `name`: run its handler and apply what it asked.
+    pub fn press(&mut self, id: NodeId, name: &str) -> Result<(), EngineError> {
+        let (effects, error) = self.run_action(id, name)?;
+        self.apply_ui(id, effects)?;
+        match error {
+            Some(error) => Err(EngineError::Hook { node: id, name: name.into(), error }),
+            None => Ok(()),
+        }
+    }
+
+    /// Apply what a hook asked, in order:
+    /// * `display` shows a value (`Event::Display`);
+    /// * `set` is an edit of the control (`set_param`: dirties);
+    /// * `set_enabled` / `set_label` change the control (`Event::Ui`);
+    /// * `set_busy` sets the activity indicator (`Event::Activity`);
+    /// * `execute` runs the node now, or, on a host-driven engine, asks its
+    ///   host to (`Event::Execute`). Asked while the node computes (from
+    ///   `on_finished`) it only marks the node dirty, as in Python, where
+    ///   the evaluation guard turns the nested run away.
+    ///
+    /// A control that does not exist is skipped, but for `set`, whose
+    /// error is returned after the rest is applied.
+    pub fn apply_ui(&mut self, id: NodeId, effects: Vec<UiEffect>) -> Result<(), EngineError> {
+        self.node(id)?;
+        let mut first_error = None;
+        for effect in effects {
+            if !self.contains(id) {
+                break;
+            }
+            match effect {
+                UiEffect::Display(name, value) => {
+                    self.n_mut(id).displays.insert(name.clone(), value);
+                    self.emit(Event::Display(id, name));
+                }
+                UiEffect::Set(name, value) => {
+                    if let Err(e) = self.set_param(id, &name, value) {
+                        first_error.get_or_insert(e);
+                    }
+                }
+                UiEffect::Enabled(name, enabled) => {
+                    let _ = self.set_enabled(id, &name, enabled);
+                }
+                UiEffect::Label(name, text) => {
+                    if let Some(p) = self.n_mut(id).params.get_mut(&name) {
+                        if p.role == Role::Action {
+                            p.value = Value::str(&text);
+                            self.emit(Event::Ui(id, name));
+                        }
+                    }
+                }
+                UiEffect::Busy(busy) => {
+                    let node = self.n_mut(id);
+                    if node.activity != busy {
+                        node.activity = busy;
+                        self.emit(Event::Activity(id));
+                    }
+                }
+                UiEffect::Execute => {
+                    if self.n(id).computing {
+                        self.set_dirty(id);
+                    } else if self.host_driven {
+                        self.emit(Event::Execute(id));
+                    } else {
+                        self.trigger(id)?;
+                    }
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
     /// The downstream dirty walk, for a host that runs a hook on every
     /// node it reaches (R5c-5).
     ///
@@ -1052,10 +1220,15 @@ impl Engine {
     /// Mark the node and its downstream closure dirty (stops at a node
     /// that is already dirty).
     pub fn set_dirty(&mut self, id: NodeId) {
-        match self.nodes.get_mut(id.0 as usize) {
-            Some(Some(node)) if !node.dirty => node.dirty = true,
-            _ => return,
+        let host_driven = self.host_driven;
+        let Some(Some(node)) = self.nodes.get_mut(id.0 as usize) else { return };
+        if node.computing && !host_driven {
+            node.rerun = true;
         }
+        if node.dirty {
+            return;
+        }
+        node.dirty = true;
         self.emit(Event::Dirty(id));
         self.mark_downstream_dirty(id);
     }
@@ -1069,7 +1242,11 @@ impl Engine {
                 if !seen.insert(downstream) {
                     continue;
                 }
+                let host_driven = self.host_driven;
                 let d = self.n_mut(downstream);
+                if d.computing && !host_driven {
+                    d.rerun = true;
+                }
                 if !d.dirty {
                     d.dirty = true;
                     self.emit(Event::Dirty(downstream));
@@ -1245,6 +1422,7 @@ impl Engine {
                 return Ok(None);
             }
             node.computing = true;
+            node.rerun = false;
             node.cancel.store(false, Ordering::Relaxed);
         }
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
@@ -1352,7 +1530,11 @@ impl Engine {
         let node = self.node_mut(id)?;
         node.params = params
             .into_iter()
-            .map(|(name, role, value)| (name, Param { role, default: value.clone(), value, persist: false }))
+            .map(|(name, role, value)| {
+                // A control keeps its enabled flag across a re-sync.
+                let enabled = node.params.get(&name).map_or(true, |p| p.enabled);
+                (name, Param { role, default: value.clone(), value, persist: false, enabled })
+            })
             .collect();
         Ok(())
     }
@@ -1380,6 +1562,7 @@ impl Engine {
                 return Ok(None);
             }
             node.computing = true;
+            node.rerun = false;
             node.cancel.store(false, Ordering::Relaxed);
         }
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
@@ -1430,6 +1613,7 @@ impl Engine {
                 return None;
             }
             node.computing = true;
+            node.rerun = false;
             node.cancel.store(false, Ordering::Relaxed);
         }
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
@@ -1506,7 +1690,7 @@ impl Engine {
                     .iter()
                     .map(|(k, v)| (k.clone(), CacheEntry { value: v.clone(), valid: true }))
                     .collect();
-                node.dirty = false;
+                node.dirty = std::mem::take(&mut node.rerun);
                 for (k, v) in results {
                     node.last_valid.insert(k, v);
                 }
@@ -1520,9 +1704,37 @@ impl Engine {
                 node.state = NodeState::Error;
             }
         }
-        node.computing = false;
-        if succeeded {
+        // `on_finished`, while the node still counts as computing (a nested
+        // `ui.execute()` is turned away, as in Python). A hook that raises
+        // fails the evaluation, as an exception in `on_evaluate_finished`
+        // does; downstream is woken all the same.
+        let mut failed_hook = false;
+        let hooks = if succeeded { node.hooks.clone().filter(|h| h.wants_finished()) } else { None };
+        if let Some(hooks) = hooks {
+            let mut ui = self.ui_for(id);
+            let error = hooks.on_finished(&mut ui).err();
+            let _ = self.apply_ui(id, ui.into_effects());
+            if let Some(error) = error {
+                if self.contains(id) {
+                    let node = self.n_mut(id);
+                    for entry in node.cache.values_mut() {
+                        entry.valid = false;
+                    }
+                    node.last_error = Some(error);
+                    node.state = NodeState::Error;
+                }
+                failed_hook = true;
+            }
+        }
+        if !self.contains(id) {
+            return;
+        }
+        self.n_mut(id).computing = false;
+        if succeeded && !failed_hook {
             self.emit(Event::Evaluated(id));
+            self.mark_downstream_dirty(id);
+        } else if failed_hook {
+            self.emit(Event::Failed(id));
             self.mark_downstream_dirty(id);
         } else {
             self.emit(Event::Failed(id));

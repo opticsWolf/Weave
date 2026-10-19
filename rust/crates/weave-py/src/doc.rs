@@ -23,10 +23,10 @@ use weave_core::bindings::{
 use weave_core::document::{DocError, Document as CoreDocument, NodeFactory, NodeMeta};
 use weave_core::fence::FenceToken as CoreToken;
 use weave_core::history::{Coalesce, HistoryConfig, HistoryEvent, Pushed};
-use weave_core::node::{Kernel, NodeSpec, NodeState, ParamSpec, PortSpec};
+use weave_core::node::{Kernel, NodeSpec, NodeState, PortSpec};
 
 use crate::convert::{to_py, to_value};
-use crate::{catalog, parse_role, Engine, PyKernel};
+use crate::{catalog, param_spec, Engine, PyKernel};
 
 pub(crate) fn doc_err(e: DocError) -> PyErr {
     match e {
@@ -125,8 +125,7 @@ pub(crate) struct HostFactory {
     pub(crate) python: Option<Py<PyAny>>,
 }
 
-type Recipe =
-    (Py<PyAny>, Vec<(String, String)>, Vec<(String, String)>, Vec<(String, String, Py<PyAny>, bool)>, bool);
+type Recipe = (Py<PyAny>, Vec<(String, String)>, Vec<(String, String)>, Vec<Py<PyAny>>, bool);
 
 impl NodeFactory for HostFactory {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
@@ -143,13 +142,8 @@ impl NodeFactory for HostFactory {
             let mut spec = NodeSpec::new(class_name).manual(manual);
             spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
             spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
-            for (name, role, default, persist) in params {
-                spec.params.push(ParamSpec {
-                    name,
-                    role: parse_role(&role).ok()?,
-                    default: to_value(default.bind(py)),
-                    persist,
-                });
+            for item in params {
+                spec.params.push(param_spec(item.bind(py)).ok()?);
             }
             Some((spec, Box::new(PyKernel { obj: kernel }) as Box<dyn Kernel>))
         })
@@ -309,6 +303,14 @@ impl Document {
         let c = parse_coalesce(coalesce)?;
         let v = to_value(&value);
         self.with(py, |d, e| d.set_param(e, uid, name, v, c, now)).map(|p| p.map(pushed_name))
+    }
+
+    /// Press the action `name` of `uid` (C2): the handler's control edits
+    /// are one undo step; returns what the history did, or `None` when
+    /// the handler edited nothing. Re-raises what the handler raised.
+    #[pyo3(signature = (uid, name, now=0))]
+    fn press(&self, py: Python<'_>, uid: &str, name: &str, now: u64) -> PyResult<Option<&'static str>> {
+        self.with(py, |d, e| d.press(e, uid, name, now)).map(|p| p.map(pushed_name))
     }
 
     #[pyo3(signature = (uid, title, now=0))]
@@ -660,6 +662,24 @@ impl Bindings {
 
     fn invoke(&self, surface: u32, name: &str) -> PyResult<()> {
         self.b()?.invoke(SurfaceId(surface), name).map_err(binding_err)
+    }
+
+    /// A press on `surface` run by the engine (C2), for a front end with
+    /// no runner of its own: refused for a disabled action; the handler's
+    /// edits are one undo step. Returns what the history did, or `None`.
+    #[pyo3(signature = (doc, surface, name, now=0))]
+    fn press(
+        &self,
+        py: Python<'_>,
+        doc: &Bound<'_, PyAny>,
+        surface: u32,
+        name: &str,
+        now: u64,
+    ) -> PyResult<Option<&'static str>> {
+        let r = with_target(py, doc, |d, eng| {
+            self.b()?.press(d, eng, SurfaceId(surface), name, now).map_err(binding_err)
+        })?;
+        Ok(r.map(pushed_name))
     }
 
     fn set_ui(&self, uid: &str, name: &str, visible: bool, enabled: bool) -> PyResult<()> {

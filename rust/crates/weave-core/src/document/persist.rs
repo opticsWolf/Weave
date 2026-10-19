@@ -273,7 +273,7 @@ impl Document {
         }
         let mut params = Map::new();
         for (name, p) in eng.params(id)? {
-            if matches!(p.role, Role::Display | Role::Output) {
+            if matches!(p.role, Role::Display | Role::Output | Role::Action) {
                 continue;
             }
             match json_of(&p.value) {
@@ -415,6 +415,7 @@ impl Document {
                                 role: Role::Internal,
                                 default: Value::from_json(value),
                                 persist: true,
+                                enabled: true,
                             })
                             .collect(),
                         ..Default::default()

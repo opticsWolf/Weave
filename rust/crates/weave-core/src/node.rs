@@ -6,6 +6,9 @@
 //! * [`Kernel`] -- `compute(inputs, ctx)`, the logic half.  Native
 //!   kernels implement it in Rust; the bindings implement it by calling
 //!   a Python object's `compute`.
+//! * [`Hooks`] -- the main-thread half: `Action` handlers and
+//!   `on_finished`, run by the engine with a [`Ui`] (`NodeUI`) that
+//!   records what they ask (C2).
 //!
 //! A kernel is `Send`: the engine may move it to a worker thread for one
 //! computation and back (see `Engine::prepare` / `Job::run`).
@@ -28,6 +31,9 @@ pub enum Role {
     Display,
     /// Producer-side value; never an input.
     Output,
+    /// A button (`Action`): its value is its label. Never an input, never
+    /// saved; pressing it runs the node's [`Hooks::on_action`] (C2).
+    Action,
 }
 
 impl Role {
@@ -38,6 +44,7 @@ impl Role {
             "INTERNAL" => Role::Internal,
             "DISPLAY" => Role::Display,
             "OUTPUT" => Role::Output,
+            "ACTION" => Role::Action,
             _ => return None,
         })
     }
@@ -49,6 +56,7 @@ impl Role {
             Role::Internal => "INTERNAL",
             Role::Display => "DISPLAY",
             Role::Output => "OUTPUT",
+            Role::Action => "ACTION",
         }
     }
 
@@ -137,6 +145,8 @@ pub struct ParamSpec {
     /// Saved with the node (`widget_data`).  Value controls are;
     /// displays and actions are not.
     pub persist: bool,
+    /// Whether the control starts enabled (`Action(..., enabled=False)`).
+    pub enabled: bool,
 }
 
 /// A node's declaration: the static layout of a `NodeDef`.
@@ -165,8 +175,19 @@ impl NodeSpec {
         self
     }
     pub fn param(mut self, name: &str, role: Role, default: impl Into<Value>) -> Self {
-        let persist = !matches!(role, Role::Display);
-        self.params.push(ParamSpec { name: name.into(), role, default: default.into(), persist });
+        let persist = !matches!(role, Role::Display | Role::Action);
+        self.params.push(ParamSpec { name: name.into(), role, default: default.into(), persist, enabled: true });
+        self
+    }
+    /// An action (a button) labelled `label`.
+    pub fn action(mut self, name: &str, label: &str, enabled: bool) -> Self {
+        self.params.push(ParamSpec {
+            name: name.into(),
+            role: Role::Action,
+            default: Value::str(label),
+            persist: false,
+            enabled,
+        });
         self
     }
     pub fn title(mut self, title: &str) -> Self {
@@ -259,6 +280,109 @@ pub trait Kernel: Send {
         Value::None
     }
     fn set_state(&mut self, _state: &Value) {}
+
+    /// The node's main-thread half, if it has one: button handlers and
+    /// the after-run hook. Asked once, when the kernel joins a node; the
+    /// handle stays with the node while a job holds the kernel, so a
+    /// button works while the node computes (a countdown's Pause).
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        None
+    }
+}
+
+/// What a hook asked of the node, in order (`NodeUI`'s calls). Applied by
+/// the engine once the hook returns, on the engine's thread.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiEffect {
+    /// `ui.execute()`: run the node now (manual nodes too).
+    Execute,
+    /// `ui.display(name, value)`.
+    Display(String, Value),
+    /// `ui.set(name, value)`: a programmatic edit of a control.
+    Set(String, Value),
+    /// `ui.set_enabled(name, enabled)`.
+    Enabled(String, bool),
+    /// `ui.set_label(name, text)`: an action's text.
+    Label(String, String),
+    /// `ui.set_busy(busy)`: the activity indicator.
+    Busy(bool),
+}
+
+/// The `NodeUI` a hook gets: what the node shows when the hook starts,
+/// and a record of what the hook asks. It never touches the engine, so a
+/// hook may run while the engine is locked (inside `finish`) or while a
+/// job holds the kernel.
+#[derive(Clone, Debug, Default)]
+pub struct Ui {
+    params: ValueMap,
+    cached: ValueMap,
+    effects: Vec<UiEffect>,
+}
+
+impl Ui {
+    /// Over the node's control values (`get`) and output cache (`cached`).
+    pub fn new(params: ValueMap, cached: ValueMap) -> Self {
+        Ui { params, cached, effects: Vec::new() }
+    }
+    /// A control's value, including what the hook has set so far.
+    pub fn get(&self, name: &str) -> Value {
+        for effect in self.effects.iter().rev() {
+            match effect {
+                UiEffect::Set(n, v) if n == name => return v.clone(),
+                UiEffect::Label(n, t) if n == name => return Value::str(t),
+                _ => {}
+            }
+        }
+        self.params.get(name).cloned().unwrap_or_default()
+    }
+    /// The last computed value of an output.
+    pub fn cached(&self, port: &str) -> Value {
+        self.cached.get(port).cloned().unwrap_or_default()
+    }
+    pub fn execute(&mut self) {
+        self.effects.push(UiEffect::Execute);
+    }
+    pub fn display(&mut self, name: &str, value: Value) {
+        self.effects.push(UiEffect::Display(name.into(), value));
+    }
+    pub fn set(&mut self, name: &str, value: Value) {
+        self.effects.push(UiEffect::Set(name.into(), value));
+    }
+    pub fn set_enabled(&mut self, name: &str, enabled: bool) {
+        self.effects.push(UiEffect::Enabled(name.into(), enabled));
+    }
+    pub fn set_label(&mut self, name: &str, text: &str) {
+        self.effects.push(UiEffect::Label(name.into(), text.into()));
+    }
+    pub fn set_busy(&mut self, busy: bool) {
+        self.effects.push(UiEffect::Busy(busy));
+    }
+    pub fn effects(&self) -> &[UiEffect] {
+        &self.effects
+    }
+    pub fn into_effects(self) -> Vec<UiEffect> {
+        self.effects
+    }
+}
+
+/// A node's main-thread hooks (`NodeDef`'s `on_click` handlers and
+/// `on_finished`), hosted by the engine (C2). Shared, so it can run while
+/// a job holds the kernel; a hook that shares state with `compute` keeps
+/// it behind its own lock (a Python definition's `self`).
+pub trait Hooks: Send + Sync {
+    /// The action `name` was pressed.
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError>;
+
+    /// After a successful evaluation. Runs only if [`Hooks::wants_finished`].
+    fn on_finished(&self, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+
+    /// Whether [`Hooks::on_finished`] does anything (saves building a
+    /// [`Ui`] after every evaluation of a node that has none).
+    fn wants_finished(&self) -> bool {
+        false
+    }
 }
 
 /// A kernel from a plain function: handy for tests and small nodes.

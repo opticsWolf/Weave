@@ -165,6 +165,13 @@ impl Bindings {
         kind: SurfaceKind,
     ) -> Result<(SurfaceId, Vec<ParamView>), BindingError> {
         let id = doc.resolve(eng, uid)?;
+        // Flags the host has not set start from the engine's (a hook's
+        // `ui.set_enabled`, an action declared disabled).
+        for (name, p) in eng.params(id).map_err(DocError::from)? {
+            self.flags
+                .entry((uid.to_string(), name.clone()))
+                .or_insert(Flags { visible: true, enabled: p.enabled });
+        }
         let params = self.view(eng, id, uid)?;
         for p in &params {
             self.shown.entry((uid.to_string(), p.name.clone())).or_insert_with(|| p.value.clone());
@@ -211,6 +218,7 @@ impl Bindings {
         match role {
             Some(Role::Display) => return Err(BindingError::ReadOnly(name.into(), "display")),
             Some(Role::Output) => return Err(BindingError::ReadOnly(name.into(), "output")),
+            Some(Role::Action) => return Err(BindingError::ReadOnly(name.into(), "action")),
             _ => {}
         }
         if !self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled {
@@ -316,6 +324,27 @@ impl Bindings {
         Ok(())
     }
 
+    /// An action pressed on `surface`, run by the engine (C2): for a front
+    /// end with no runner of its own (a GPUI view, a control-API client).
+    /// Refused for a disabled action. What the handler changes reaches
+    /// every surface through [`Bindings::refresh`] and
+    /// [`Bindings::on_engine_events`]; its control edits are one undo step
+    /// ([`Document::press`]).
+    pub fn press(
+        &mut self,
+        doc: &mut Document,
+        eng: &mut Engine,
+        surface: SurfaceId,
+        name: &str,
+        now: u64,
+    ) -> Result<Option<Pushed>, BindingError> {
+        let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
+        if !self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled {
+            return Err(BindingError::Disabled(name.into()));
+        }
+        Ok(doc.press(eng, &uid, name, now)?)
+    }
+
     /// The node changed a control's visibility or enabled state.
     pub fn set_ui(&mut self, uid: &str, name: &str, visible: bool, enabled: bool) {
         self.flags.insert((uid.into(), name.into()), Flags { visible, enabled });
@@ -380,6 +409,20 @@ impl Bindings {
     /// displays and streams go to every surface of their node.
     pub fn on_engine_events(&mut self, doc: &mut Document, eng: &mut Engine, events: &[Event]) {
         for ev in events {
+            if let Event::Ui(id, name) = ev {
+                // A hook greyed out a control or relabelled an action.
+                let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
+                let Some(param) = eng.params(*id).ok().and_then(|p| p.get(name).cloned()) else { continue };
+                let key = (uid.clone(), name.clone());
+                let visible = self.flags.get(&key).map_or(true, |f| f.visible);
+                if self.flags.get(&key).map(|f| f.enabled) != Some(param.enabled) {
+                    self.set_ui(&uid, name, visible, param.enabled);
+                }
+                if param.role == Role::Action {
+                    self.show(&uid, name, param.value);
+                }
+                continue;
+            }
             let Event::Display(id, name) = ev else { continue };
             let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
             let Some(value) = eng.displays(*id).ok().and_then(|d| d.get(name).cloned()) else { continue };

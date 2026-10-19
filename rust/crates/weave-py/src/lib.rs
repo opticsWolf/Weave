@@ -40,8 +40,8 @@ use weave_core::engine::{
 };
 use weave_core::kernels::Catalog;
 use weave_core::node::{
-    Context, DisabledBehavior, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec, PortSpec,
-    Role,
+    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec,
+    PortSpec, Role, Ui,
 };
 use weave_core::serial;
 use weave_core::types::Cast;
@@ -60,7 +60,34 @@ fn err(e: EngineError) -> PyErr {
             PyKeyError::new_err(e.to_string())
         }
         EngineError::TypeMismatch { .. } => PyValueError::new_err(e.to_string()),
+        EngineError::Disabled(..) => PyRuntimeError::new_err(e.to_string()),
+        // A handler that raised: its own exception, as a direct call would.
+        EngineError::Hook { error, .. } => Python::attach(|py| {
+            let raised = error.payload.as_ref().and_then(|p| to_py(py, p).ok()).map(|p| p.into_bound(py));
+            match raised {
+                Some(exc) if exc.is_instance_of::<pyo3::exceptions::PyBaseException>() => PyErr::from_value(exc),
+                _ => PyRuntimeError::new_err(error.message),
+            }
+        }),
     }
+}
+
+/// A parameter declaration from Python: `(name, role, default, persist)`
+/// or, with a start state for its enabled flag, `(..., enabled)`.
+fn param_spec(item: &Bound<'_, PyAny>) -> PyResult<ParamSpec> {
+    let tuple = item.cast::<pyo3::types::PyTuple>()?;
+    let enabled = match tuple.len() {
+        4 => true,
+        5 => tuple.get_item(4)?.extract()?,
+        n => return Err(PyValueError::new_err(format!("a parameter is 4 or 5 items, not {n}"))),
+    };
+    Ok(ParamSpec {
+        name: tuple.get_item(0)?.extract()?,
+        role: parse_role(&tuple.get_item(1)?.extract::<String>()?)?,
+        default: to_value(&tuple.get_item(2)?),
+        persist: tuple.get_item(3)?.extract()?,
+        enabled,
+    })
 }
 
 // ── the compute context a Python kernel gets ─────────────────────────
@@ -95,6 +122,81 @@ impl PyCtx {
     }
     fn progress(&self, percent: i32) {
         self.buf.lock().unwrap().progress = Some(percent);
+    }
+}
+
+// ── the NodeUI a Python hook gets (C2) ───────────────────────────────
+
+/// `NodeUI` for a Python hook (an `on_click` handler, `on_finished`): what
+/// the node shows when the hook starts, and a record of what it asks,
+/// which the engine applies once the hook returns. It never calls the
+/// engine, so a hook runs while the engine is locked.
+#[pyclass(name = "NodeUI", module = "weave_rs")]
+struct PyUi {
+    ui: Mutex<Ui>,
+}
+
+#[pymethods]
+impl PyUi {
+    fn execute(&self) {
+        self.ui.lock().unwrap().execute();
+    }
+    fn display(&self, name: &str, value: Bound<'_, PyAny>) {
+        self.ui.lock().unwrap().display(name, to_value(&value));
+    }
+    fn get(&self, py: Python<'_>, name: &str) -> PyResult<Py<PyAny>> {
+        let value = self.ui.lock().unwrap().get(name);
+        to_py(py, &value)
+    }
+    fn set(&self, name: &str, value: Bound<'_, PyAny>) {
+        self.ui.lock().unwrap().set(name, to_value(&value));
+    }
+    fn set_enabled(&self, name: &str, enabled: bool) {
+        self.ui.lock().unwrap().set_enabled(name, enabled);
+    }
+    fn set_label(&self, name: &str, text: Bound<'_, PyAny>) -> PyResult<()> {
+        let text = text.str()?.to_string();
+        self.ui.lock().unwrap().set_label(name, &text);
+        Ok(())
+    }
+    fn set_busy(&self, busy: bool) {
+        self.ui.lock().unwrap().set_busy(busy);
+    }
+    fn cached(&self, py: Python<'_>, port: &str) -> PyResult<Py<PyAny>> {
+        let value = self.ui.lock().unwrap().cached(port);
+        to_py(py, &value)
+    }
+}
+
+/// A Python object's `on_action(name, ui)` / `on_finished(ui)`.
+struct PyHooks {
+    obj: Py<PyAny>,
+    finished: bool,
+}
+
+impl PyHooks {
+    fn call(&self, ui: &mut Ui, method: &str, name: Option<&str>) -> Result<(), KernelError> {
+        Python::attach(|py| {
+            let pyui = Py::new(py, PyUi { ui: Mutex::new(std::mem::take(ui)) }).map_err(|e| kernel_error(py, e))?;
+            let result = match name {
+                Some(n) => self.obj.call_method1(py, method, (n, pyui.clone_ref(py))),
+                None => self.obj.call_method1(py, method, (pyui.clone_ref(py),)),
+            };
+            *ui = std::mem::take(&mut *pyui.borrow(py).ui.lock().unwrap());
+            result.map(|_| ()).map_err(|e| kernel_error(py, e))
+        })
+    }
+}
+
+impl Hooks for PyHooks {
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        self.call(ui, "on_action", Some(name))
+    }
+    fn on_finished(&self, ui: &mut Ui) -> Result<(), KernelError> {
+        self.call(ui, "on_finished", None)
+    }
+    fn wants_finished(&self) -> bool {
+        self.finished
     }
 }
 
@@ -153,6 +255,21 @@ impl Kernel for PyKernel {
         Python::attach(|py| match self.obj.call_method0(py, "get_state") {
             Ok(state) if !state.is_none(py) => to_value(state.bind(py)),
             _ => Value::None,
+        })
+    }
+
+    /// Hooks when the object has `on_action` or `on_finished`; `on_finished`
+    /// runs after each evaluation unless `wants_finished` is false.
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Python::attach(|py| {
+            let obj = self.obj.bind(py);
+            let has = |name: &str| obj.hasattr(name).unwrap_or(false);
+            if !has("on_action") && !has("on_finished") {
+                return None;
+            }
+            let finished = has("on_finished")
+                && obj.getattr("wants_finished").ok().map_or(true, |w| w.is_truthy().unwrap_or(true));
+            Some(Arc::new(PyHooks { obj: self.obj.clone_ref(py), finished }) as Arc<dyn Hooks>)
         })
     }
 
@@ -340,9 +457,11 @@ impl Engine {
     /// Add a node whose kernel is `kernel.compute(inputs, ctx)`.
     ///
     /// `inputs` / `outputs`: `[(name, datatype)]`; `params`:
-    /// `[(name, role, default, persist)]` with roles `BIDIRECTIONAL`,
-    /// `INPUT`, `INTERNAL`, `DISPLAY`, `OUTPUT`.  `get_state()` /
-    /// `set_state()` on the kernel, if present, are its saved state.
+    /// `[(name, role, default, persist[, enabled])]` with roles
+    /// `BIDIRECTIONAL`, `INPUT`, `INTERNAL`, `DISPLAY`, `OUTPUT`, `ACTION`
+    /// (a button; its default is its label).  `get_state()` /
+    /// `set_state()` on the kernel, if present, are its saved state;
+    /// `on_action(name, ui)` and `on_finished(ui)` are its hooks (C2).
     #[pyo3(signature = (kernel, class_name, inputs, outputs, params, manual=false, title=None))]
     #[allow(clippy::too_many_arguments)]
     fn add_python_node(
@@ -351,7 +470,7 @@ impl Engine {
         class_name: &str,
         inputs: Vec<(String, String)>,
         outputs: Vec<(String, String)>,
-        params: Vec<(String, String, Bound<'_, PyAny>, bool)>,
+        params: Vec<Bound<'_, PyAny>>,
         manual: bool,
         title: Option<&str>,
     ) -> PyResult<u32> {
@@ -359,15 +478,35 @@ impl Engine {
         spec.title = title.unwrap_or(class_name).to_string();
         spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
         spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
-        for (name, role, default, persist) in params {
-            spec.params.push(ParamSpec {
-                name,
-                role: parse_role(&role)?,
-                default: to_value(&default),
-                persist,
-            });
-        }
+        spec.params = params.iter().map(param_spec).collect::<PyResult<_>>()?;
         Ok(self.lock()?.add_node(&spec, Box::new(PyKernel { obj: kernel })).0)
+    }
+
+    // ── actions and on_finished (C2) ────────────────────────────────
+
+    /// Press the action `name`: its handler runs and what it asks is
+    /// applied. Raises for a disabled action, and re-raises what the
+    /// handler raised (after applying what it asked first).
+    fn press(&self, node_id: u32, name: &str) -> PyResult<()> {
+        self.lock()?.press(node(node_id), name).map_err(err)
+    }
+
+    /// The node's action names, in declaration order.
+    fn actions(&self, node_id: u32) -> PyResult<Vec<String>> {
+        self.lock()?.actions(node(node_id)).map_err(err)
+    }
+
+    fn is_enabled(&self, node_id: u32, name: &str) -> PyResult<bool> {
+        self.lock()?.is_enabled(node(node_id), name).map_err(err)
+    }
+
+    fn set_enabled(&self, node_id: u32, name: &str, enabled: bool) -> PyResult<()> {
+        self.lock()?.set_enabled(node(node_id), name, enabled).map_err(err)
+    }
+
+    /// The activity indicator a hook set (`ui.set_busy`).
+    fn activity(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.activity(node(node_id)).map_err(err)
     }
 
     fn remove_node(&self, node_id: u32) -> PyResult<()> {
@@ -822,6 +961,9 @@ impl Engine {
                         "ports" => Ok("ports"),
                         "node_added" => Ok("node_added"),
                         "node_removed" => Ok("node_removed"),
+                        "ui" => Ok("ui"),
+                        "activity" => Ok("activity"),
+                        "execute" => Ok("execute"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -854,6 +996,9 @@ impl Engine {
                 Event::NodeAdded(n) => ("node_added", n.0, None),
                 // The node is gone: no id, its uid as the detail.
                 Event::NodeRemoved(uid) => ("node_removed", u32::MAX, Some(uid)),
+                Event::Ui(n, name) => ("ui", n.0, Some(name)),
+                Event::Activity(n) => ("activity", n.0, None),
+                Event::Execute(n) => ("execute", n.0, None),
             })
             .collect())
     }
@@ -977,6 +1122,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
     m.add_class::<Job>()?;
     m.add_class::<PyCtx>()?;
+    m.add_class::<PyUi>()?;
     m.add_class::<doc::Document>()?;
     m.add_class::<doc::Bindings>()?;
     m.add_class::<doc::FenceToken>()?;
