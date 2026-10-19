@@ -603,6 +603,22 @@ impl History {
         crate::doc::loaded_dict(py, loaded)
     }
 
+    /// The uids of the document's ghosts (nodes standing in for a class
+    /// the session lacks), in engine order.
+    fn placeholders(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        self.with_document(py, |doc, eng| Ok(doc.placeholders(eng)))
+    }
+
+    /// Bind every ghost whose class the factory has now (P2), in place:
+    /// `{"bound", "missing", "failed"}`. Not an undo step. The canvas then
+    /// rebuilds those nodes' views from their records.
+    fn reconcile<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let done = self.with_document(py, |doc, eng| {
+            doc.reconcile(eng).map_err(|e| PyValueError::new_err(e.to_string()))
+        })?;
+        crate::doc::reconciled_dict(py, done)
+    }
+
     /// Whether this history is a document's, over an engine.
     #[getter]
     fn on_document(&self) -> PyResult<bool> {

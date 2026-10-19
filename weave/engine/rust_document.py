@@ -49,7 +49,7 @@ Example::
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, Union
 
 from weave.engine.rust_backend import _SourceKernel, _kernel_for, definition_recipe
 
@@ -269,6 +269,23 @@ class RustDocument:
         loaded = dict(self._doc.load_session(text))
         loaded["sections"] = json.loads(loaded["sections"])
         return loaded
+
+    def placeholders(self) -> List[str]:
+        """The uids of the nodes standing in for a class this document
+        cannot build (ghosts): they keep their saved entry and save back
+        as they came."""
+        return list(self._doc.placeholders())
+
+    def reconcile(self, definitions: Iterable[Type[Any]] = ()) -> Dict[str, List[str]]:
+        """Bind every ghost whose class this document can build now (P2, a
+        plugin load's step 6): *definitions* are registered first (a set's
+        newly loaded ``NodeDef`` classes), then each ghost of theirs becomes
+        the node its saved entry describes, in place -- same uid, wires,
+        position, values and record. Not an undo step. Returns
+        ``{"bound": [uid], "missing": [uid], "failed": ["uid: why"]}``."""
+        for definition in definitions:
+            self.register(definition)
+        return {k: list(v) for k, v in dict(self._doc.reconcile()).items()}
 
     def save_file(self, path: str, sections: Optional[Dict[str, Any]] = None) -> None:
         with open(path, "w", encoding="utf-8") as f:

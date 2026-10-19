@@ -116,6 +116,10 @@ pub enum Event {
     /// those of its new facts. A view rebuilds its controls; `Ports` and
     /// `Wire` events for what moved come with it.
     Shape(NodeId),
+    /// A placeholder was bound to the kind it stood in for, now that its
+    /// plugin is loaded (P2, reconcile): same node, same uid and wires, a
+    /// real kernel. A view replaces its ghost item with the kind's own.
+    Rebound(NodeId),
 }
 
 impl Event {
@@ -138,6 +142,7 @@ impl Event {
             Event::Execute(_) => "execute",
             Event::Group(_) => "group",
             Event::Shape(_) => "shape",
+            Event::Rebound(_) => "rebound",
         }
     }
 }
@@ -734,6 +739,34 @@ impl Engine {
         }
         node.hooks = kernel.hooks();
         node.kernel = Some(kernel);
+        Ok(())
+    }
+
+    /// Bind node *id* to *spec* and *kernel* in place (P2, reconcile: a
+    /// placeholder whose plugin has loaded). The node keeps its id, uid,
+    /// title, state and every wire into or out of a port the spec keeps;
+    /// its ports and parameters become the spec's, kept ones keeping their
+    /// values (as a reshape keeps them). A caller that must not lose a
+    /// wire passes a spec that includes the node's present ports. Refused
+    /// while a job holds the node's kernel.
+    pub fn rebind(&mut self, id: NodeId, spec: &NodeSpec, kernel: Box<dyn Kernel>) -> Result<(), EngineError> {
+        if self.node(id)?.computing {
+            return Err(EngineError::NoNode(id));
+        }
+        let shape = Shape { inputs: spec.inputs.clone(), outputs: spec.outputs.clone(), params: spec.params.clone() };
+        self.apply_shape(id, shape, false);
+        let hooks = kernel.hooks();
+        let node = self.n_mut(id);
+        node.class_name = spec.class_name.clone();
+        node.kernel = Some(kernel);
+        node.hooks = hooks;
+        node.opaque = false;
+        node.manual = spec.manual;
+        node.structure_keys = spec.structure_keys.clone();
+        node.facts = spec.facts.clone();
+        node.last_error = None;
+        self.emit(Event::Rebound(id));
+        self.set_dirty(id);
         Ok(())
     }
 

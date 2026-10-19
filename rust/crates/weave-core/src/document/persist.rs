@@ -101,6 +101,18 @@ pub struct Loaded {
     pub sections: J,
 }
 
+/// What a [`Document::reconcile`] did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reconciled {
+    /// Placeholders bound to their kind, by uid.
+    pub bound: Vec<String>,
+    /// Placeholders whose kind is still missing: they stay ghosts.
+    pub missing: Vec<String>,
+    /// Placeholders that could not be bound now (a job holds the node), or
+    /// failed to (`"uid: why"`); they stay ghosts.
+    pub failed: Vec<String>,
+}
+
 /// The stand-in for a class the factory cannot build: computes nothing,
 /// keeps the saved record for the next save.
 struct Placeholder {
@@ -405,6 +417,67 @@ impl Document {
         Ok(loaded)
     }
 
+    /// The uids of the nodes standing in for a class the factory could not
+    /// build, in engine order.
+    pub fn placeholders(&self, eng: &Engine) -> Vec<String> {
+        let mut uids: Vec<(NodeId, String)> =
+            self.placeholders.keys().filter_map(|u| self.ids.get(u).map(|id| (*id, u.clone()))).collect();
+        uids.sort();
+        uids.into_iter().map(|(_, u)| u).filter(|u| eng.find_uid(u).is_some()).collect()
+    }
+
+    /// Bind every placeholder whose class the factory can build now (P2,
+    /// step 6 of a plugin load): each becomes the node its saved entry
+    /// describes, in place -- same uid, wires, title, position, state and
+    /// group -- with its values as they are now (saved, or edited since)
+    /// and its record. The history is untouched, since the document holds
+    /// what it held: the node only becomes computable. A placeholder whose
+    /// class is still missing stays a ghost and saves back as it came.
+    pub fn reconcile(&mut self, eng: &mut Engine) -> Result<Reconciled, PersistError> {
+        let mut out = Reconciled::default();
+        for uid in self.placeholders(eng) {
+            let raw = self.placeholders[&uid].clone();
+            let entry = entry_of(&raw)?;
+            let Some((mut spec, kernel)) = self.factory.make(&entry.class_name) else {
+                out.missing.push(uid);
+                continue;
+            };
+            let Some(id) = eng.find_uid(&uid) else { continue };
+            // Keep every port the ghost has (its saved ports, which carry
+            // its wires) that the kind does not declare: a canvas node gets
+            // such ports from its view, as a load adds them.
+            for (name, datatype) in eng.inputs(id)? {
+                if !spec.inputs.iter().any(|p| p.name == name) {
+                    spec.inputs.push(PortSpec { name, datatype });
+                }
+            }
+            for (name, datatype) in eng.outputs(id)? {
+                if !spec.outputs.iter().any(|p| p.name == name) {
+                    spec.outputs.push(PortSpec { name, datatype });
+                }
+            }
+            let values: Vec<(String, Value)> =
+                eng.params(id)?.iter().map(|(n, p)| (n.clone(), p.value.clone())).collect();
+            let record = eng.kernel_state(id)?;
+            if let Err(e) = eng.rebind(id, &spec, kernel) {
+                out.failed.push(format!("{uid}: {e}"));
+                continue;
+            }
+            if let Some(facts) = entry.doc.get("facts") {
+                eng.restore_shape(id, Value::from_json(facts))?;
+            }
+            for (name, value) in values {
+                eng.set_param_quiet(id, &name, value).ok();
+            }
+            if !record.is_none() {
+                eng.set_kernel_state(id, &record)?;
+            }
+            self.placeholders.remove(&uid);
+            out.bound.push(uid);
+        }
+        Ok(out)
+    }
+
     fn load_nodes(
         &mut self,
         eng: &mut Engine,
@@ -624,6 +697,74 @@ mod tests {
         assert_eq!(entry["document"]["meta"]["pos"], json!([7.0, 8.0]));
         assert_eq!(entry["document"]["params"], original["nodes"][1]["document"]["params"]);
         assert_eq!(entry["state"], json!({"secret": [1, 2, 3]}));
+    }
+
+    /// The catalog, with one class held back until its "plugin" loads.
+    struct Gated {
+        catalog: Catalog,
+        held: &'static str,
+        loaded: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::document::NodeFactory for Gated {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            if class_name == self.held && !self.loaded.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            self.catalog.make(class_name)
+        }
+    }
+
+    #[test]
+    fn a_ghost_is_bound_in_place_when_its_plugin_loads() {
+        let (mut eng, mut d) = doc();
+        let (a, m) = build(&mut eng, &mut d);
+        let text = to_text(&d.save(&eng, J::Null).unwrap());
+
+        // Opened without the plugin: a ghost that saves back as it came.
+        let gated = Arc::new(Gated { catalog: Catalog::builtin(), held: "PythonArithmeticNode", loaded: false.into() });
+        let (mut eng2, mut d2) = (Engine::new(), Document::new(gated.clone()));
+        let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
+        assert!(loaded.nodes[1].placeholder);
+        assert_eq!(d2.placeholders(&eng2), std::slice::from_ref(&m));
+        assert_eq!(to_text(&d2.save(&eng2, J::Null).unwrap()), text, "a ghost saves back unchanged");
+        let id = d2.resolve(&eng2, &m).unwrap();
+        assert!(eng2.evaluate(id).is_err() || eng2.last_error(id).unwrap().is_some(), "a ghost computes nothing");
+        // The user moves the ghost and edits B meanwhile.
+        d2.move_nodes(&mut eng2, &[(m.clone(), (300.0, 40.0))], 0).unwrap();
+        d2.set_param(&mut eng2, &m, "B", Value::Float(3.0), Coalesce::Window, 0).unwrap();
+        let depth = d2.history().generation();
+
+        // Still missing: nothing happens.
+        let none = d2.reconcile(&mut eng2).unwrap();
+        assert_eq!((none.bound.len(), none.missing.clone()), (0, vec![m.clone()]));
+
+        // The plugin loads: bound in place, by uid.
+        gated.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
+        eng2.record_events(true);
+        let done = d2.reconcile(&mut eng2).unwrap();
+        assert_eq!(done.bound, std::slice::from_ref(&m));
+        assert!(d2.placeholders(&eng2).is_empty());
+        assert_eq!(d2.resolve(&eng2, &m).unwrap(), id, "the same node");
+        assert!(!eng2.is_opaque(id).unwrap());
+        assert!(eng2.take_events().contains(&Event::Rebound(id)));
+        assert_eq!(eng2.connections().len(), 1, "its wire is kept");
+        assert_eq!(d2.history().generation(), depth, "not an undo step");
+        let src = d2.resolve(&eng2, &a).unwrap();
+        eng2.evaluate(src).unwrap();
+        eng2.evaluate(id).unwrap();
+        assert_eq!(eng2.cached(id, "result").unwrap(), Value::Float(63.0), "21 x the edited B");
+
+        // It saves as a node loaded with its plugin would.
+        let after = d2.save(&eng2, J::Null).unwrap();
+        assert_eq!(after["nodes"][1]["document"]["meta"]["pos"], json!([300.0, 40.0]));
+        assert_eq!(after["nodes"][1]["document"]["params"]["B"], json!(3.0));
+        let (mut eng3, mut d3) = doc();
+        d3.load(&mut eng3, &after).unwrap();
+        assert_eq!(to_text(&d3.save(&eng3, J::Null).unwrap()), to_text(&after));
+        // And undo goes on working across the bind.
+        d2.undo(&mut eng2, 0).unwrap();
+        assert_eq!(eng2.param(id, "B").unwrap(), Value::Float(2.0));
     }
 
     #[test]

@@ -904,6 +904,28 @@ Manifest step P2, done after P3 (P3 needed only C2). A plugin set is a directory
 - `tests/test_veil_native.py` (47, against the Veil checkout): **the native solve is the Python solve within 1e-12 on every channel** for seven structures (bare, AR, an 8-layer stack, rough interfaces, absorbing films with Cauchy-Urbach, Drude and tabulated materials, a graded film, an incoherent interior film), six families, three coherence modes and three angle sets (378 comparisons; in practice the arrays are equal); the same refusals; a Navette panic is an error; native arrays are ordinary writable NumPy arrays; **the native path is faster per evaluation** (median of 40 interleaved runs on this two-core machine: 1.6x at 2 films x 101 wavelengths, 1.25x at 8 x 201, 1.3x at 24 x 201, 1.2x at 24 x 801); and a headless Weave in a child process where `import PySide6` fails builds and evaluates a Veil graph on `VeilSolve`.
 - Veil's own suite gives the same results on both paths. Its failures here are optional modules this environment lacks (`polars`, `refractiveindex`), and `test_widgets_tables.py::test_model_drag_mime_roundtrip` crashes PySide6 with `weave_rs` not even importable, so it predates P2.
 
+### P2d (done): reconcile, ghosts bound in place
+
+C1 made a missing class survivable: a load builds a placeholder with the saved ports (so its wires survive) and writes its saved entry back as it came. P2d makes the plugin's arrival pay off, as load step 6.
+- **`Engine::rebind(id, spec, kernel)`** binds a node to a kind in place: same id, uid, title and state; its ports and parameters become the spec's (kept ones keep their wires and values, as a reshape keeps them); it is no longer opaque and is dirty. `Event::Rebound` (`"rebound"` on the control API, structural for `weave-view`) tells a view to replace its ghost item.
+- **`Document::reconcile`** binds every placeholder whose class the factory builds now. The spec keeps the ghost's ports the kind does not declare (a canvas node's view supplies those, as at load), and the node keeps its values and record as they are now, saved or edited since. The saved `facts` restore a dynamic node's shape. It is not an undo step: the document holds what it held, and the node only becomes computable. `Document::placeholders` lists the ghosts. Python: `Document.reconcile()` and `History.reconcile()` in `weave_rs`, and `RustDocument.placeholders()` and `RustDocument.reconcile(definitions)`.
+- **`PluginHost.attach(target)`**: step 6 binds the ghosts of every attached open document or canvas (`weave.plugin.reconcile_targets`). A `RustDocument` registers the set's definitions and reconciles; a canvas runs its rehydration pass (`weave.canvas.rehydrate`, the one the hot loader uses). The report's `reconciled` counts them.
+
+**Tests.** `weave-core` (`a_ghost_is_bound_in_place_when_its_plugin_loads`): on a factory that holds one class back, the ghost saves back byte for byte and is moved and edited; reconcile does nothing while the class is missing, then binds it as the same node with its wire, the edit and the move, emits `Rebound`, leaves the history alone, evaluates, saves as a node loaded with its plugin would, and undo still works across it. `tests/test_plugin_reconcile.py` (2): a session made in a process that has the set opens without it, the set's node a placeholder; it saves back byte for byte; `PluginHost` loads the set with the document attached and binds it; it computes, and the session then saves exactly as it was made. And two wired ghosts on a canvas become the set's classes, wire kept, when the set loads.
+
+### P2 gate
+
+- **Silk and Veil load from manifests**: met. Each loads from its own `weave-plugin.toml` with no finding above info (Silk 20 kinds; Veil 22, plus the native `VeilSolve` when compiled in).
+- **A document whose plugin is missing reopens with ghost nodes and saves back unchanged**: met, headless and on the canvas, and loading the plugin later binds them in place.
+- **Native Solve matches the Python path within 1e-12 and is faster per evaluation**: met. The arrays are equal over 378 comparisons, and native is 1.2 to 1.6 times faster at the sizes measured.
+
+**Left for later steps.**
+- The control API cannot load plugins yet. `plugins.load`, `plugins.list`, `document.reconcile` and `node.form` belong in a `weave-control 1.1`, which starts as a draft revision in the table.
+- The canvas does not drive `PluginHost` yet: its suite menu still goes through the suite loader, which rehydrates on its own.
+- A native library or child-process provider (P4).
+- JSON Schemas for Veil's ten port types (`[types]` lists them with descriptions only).
+- Veil's status calls and its `conventions` global, which the fit check lists.
+
 ## P3: the control API, and the ground for GPUI
 
 Manifest step P3. A Weave is now driven from outside through one API, `weave-control 1.0`, built in Rust: JSON-RPC 2.0 over document ops, queries and events, an MCP adapter over the same methods, and stdio and TCP transports. Python only lends it a Weave to serve. The same API is what a GPUI front end reaches the graph through, so the groundwork for replacing Qt is here too: a toolkit-free view crate and a GPUI shell over it.

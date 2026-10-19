@@ -1149,6 +1149,7 @@ impl Engine {
                 Event::Execute(n) => ("execute", n.0, None),
                 Event::Group(uid) => ("group", u32::MAX, Some(uid)),
                 Event::Shape(n) => ("shape", n.0, None),
+                Event::Rebound(n) => ("rebound", n.0, None),
             })
             .collect())
     }

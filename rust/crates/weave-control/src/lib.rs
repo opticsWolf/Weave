@@ -353,7 +353,9 @@ pub fn event_json(eng: &Engine, event: &Event) -> J {
         Event::Dirty(n) | Event::Evaluated(n) | Event::Failed(n) | Event::Title(n) | Event::Ports(n) => {
             (uid(n), None)
         }
-        Event::NodeAdded(n) | Event::Activity(n) | Event::Execute(n) | Event::Shape(n) => (uid(n), None),
+        Event::NodeAdded(n) | Event::Activity(n) | Event::Execute(n) | Event::Shape(n) | Event::Rebound(n) => {
+            (uid(n), None)
+        }
         Event::Display(n, name) | Event::Param(n, name) | Event::Wire(n, name) | Event::Ui(n, name) => {
             (uid(n), Some(name.clone()))
         }

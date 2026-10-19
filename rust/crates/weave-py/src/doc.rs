@@ -524,10 +524,39 @@ impl Document {
         loaded_dict(py, loaded)
     }
 
+    /// The uids of the nodes standing in for a class this session lacks
+    /// (ghosts), in engine order.
+    fn placeholders(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        let engine = self.engine.borrow(py);
+        let eng = engine.lock()?;
+        Ok(self.doc()?.placeholders(&eng))
+    }
+
+    /// Bind every ghost whose class the factory has now (P2, a plugin
+    /// load's step 6), in place: `{"bound": [uid], "missing": [uid],
+    /// "failed": ["uid: why"]}`. Not an undo step.
+    fn reconcile<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let done = {
+            let engine = self.engine.borrow(py);
+            let mut eng = engine.lock()?;
+            let mut d = self.doc()?;
+            d.reconcile(&mut eng).map_err(|e| PyValueError::new_err(e.to_string()))?
+        };
+        reconciled_dict(py, done)
+    }
+
     fn take_events(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
         let events = self.doc()?.take_events();
         events.into_iter().map(|e| history_event_py(py, e)).collect()
     }
+}
+
+pub(crate) fn reconciled_dict(py: Python<'_>, r: weave_core::document::persist::Reconciled) -> PyResult<Bound<'_, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("bound", r.bound)?;
+    d.set_item("missing", r.missing)?;
+    d.set_item("failed", r.failed)?;
+    Ok(d)
 }
 
 /// A history event as the tuple Python sees.

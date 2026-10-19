@@ -50,7 +50,7 @@ from weave.logger import get_logger
 log = get_logger(__name__)
 
 __all__ = ["PluginHost", "PythonProvider", "LoadReport", "default_roots", "host_kinds",
-           "grant_all", "grant_none", "MANIFEST"]
+           "grant_all", "grant_none", "reconcile_targets", "MANIFEST"]
 
 MANIFEST = "weave-plugin.toml"
 
@@ -131,6 +131,8 @@ class PythonProvider:
         self.registry = registry if registry is not None else NODE_REGISTRY
         self.on_reconcile = on_reconcile
         self._held: Dict[str, _Held] = {}
+        #: Open documents and canvases whose ghosts step 6 binds.
+        self.attached: List[Any] = []
 
     # -- the four calls weave_rs.PluginHost makes ------------------------
 
@@ -217,9 +219,10 @@ class PythonProvider:
         self._forget(held.module, held.modules_before, held.added_path)
 
     def reconcile(self, set_: Dict[str, Any], kinds: List[str]) -> int:
-        if self.on_reconcile is None:
-            return 0
-        return int(self.on_reconcile(set_["id"], list(kinds)) or 0)
+        bound = reconcile_targets(self.attached, kinds, self.registry)
+        if self.on_reconcile is not None:
+            bound += int(self.on_reconcile(set_["id"], list(kinds)) or 0)
+        return bound
 
     # -- helpers ---------------------------------------------------------
 
@@ -235,6 +238,45 @@ class PythonProvider:
     def classes(self, component_id: str) -> List[type]:
         held = self._held.get(component_id)
         return list(held.classes) if held else []
+
+
+def _definition_of(cls: Any) -> Any:
+    """The ``NodeDef`` behind a registered class (itself when it is one)."""
+    defn = getattr(cls, "node_definition", None)
+    if defn is not None:
+        return defn
+    from weave.spec.definition import NodeDef
+    return cls if isinstance(cls, type) and issubclass(cls, NodeDef) else None
+
+
+def reconcile_targets(targets: Iterable[Any], kinds: Iterable[str], registry=None) -> int:
+    """Step 6 for open documents and canvases: bind their ghosts of *kinds*.
+
+    * a ``RustDocument`` (a headless Weave) registers the kinds'
+      definitions and binds its placeholders in place
+      (``Document::reconcile``);
+    * a canvas rebuilds its ghosts through the serializer
+      (``weave.canvas.rehydrate``), as a hot load does.
+
+    Returns how many nodes were bound. A target that fails is logged and
+    keeps its ghosts: they still save back as they came.
+    """
+    if registry is None:
+        from weave.registry import NODE_REGISTRY
+        registry = NODE_REGISTRY
+    kinds = list(kinds)
+    definitions = [d for d in (_definition_of(registry.get_node_class(k)) for k in kinds) if d is not None]
+    bound = 0
+    for target in targets:
+        try:
+            if hasattr(target, "reconcile") and hasattr(target, "placeholders"):
+                bound += len(target.reconcile(definitions)["bound"])
+            else:
+                from weave.canvas.rehydrate import rehydrate_placeholders
+                bound += rehydrate_placeholders(target, registry).count
+        except Exception:  # noqa: BLE001 - a target's failure keeps its ghosts
+            log.exception("plugins: reconciling %r failed; its ghosts stay", target)
+    return bound
 
 
 def _needs_probe(cls: type) -> bool:
@@ -351,6 +393,17 @@ class PluginHost:
 
     def qualified(self, kind: str) -> Optional[str]:
         return self._host.qualified(kind)
+
+    def attach(self, target: Any) -> Any:
+        """Have loads bind *target*'s ghosts (step 6): an open
+        ``RustDocument`` or canvas. Returns *target*."""
+        if target not in self.provider.attached:
+            self.provider.attached.append(target)
+        return target
+
+    def detach(self, target: Any) -> None:
+        if target in self.provider.attached:
+            self.provider.attached.remove(target)
 
     def revoke(self, set_id: str) -> None:
         """Forget every capability granted to *set_id*; it is asked again."""

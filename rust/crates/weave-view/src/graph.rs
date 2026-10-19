@@ -235,7 +235,7 @@ impl GraphModel {
             match event["kind"].as_str().unwrap_or_default() {
                 // The structure: wires and ports change other nodes'
                 // "connected", groups and loads change everything.
-                "node_added" | "wire" | "group" | "ports" | "shape" | "loaded" => out.graph = true,
+                "node_added" | "wire" | "group" | "ports" | "shape" | "rebound" | "loaded" => out.graph = true,
                 "node_removed" => {
                     out.graph = true;
                     if let Some(uid) = uid.or_else(|| event["detail"].as_str().map(str::to_string)) {
