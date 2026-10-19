@@ -902,6 +902,8 @@ On Silk branch `p3-control-seam`. `ControlSeam` (`functions/control_seam.py`) is
 - Silk builds, evaluates and reads a graph in a headless Weave through the control API alone: **met**, in process and against a child process.
 - Every operation the canvas can perform is reachable through it: **met for graph editing** (nodes, wires, values, titles, states, layout, colours, ports, groups, actions, undo and redo, evaluation, sessions). Still canvas-only: copy and paste, suite loading and hot reload, and view state (zoom, panels). Those join with P2's loader and the GPUI shell's own clipboard.
 
+**Suites.** At the P1 baseline in 00, 01 and 11 (1,414 passed, 15 skipped), but for the intermittent `test_F3_focus_frames_the_whole_node_not_the_fragment_clicked`, which failed once in 01 and passed in 11. `test_a_canvas_with_an_engine_is_collected` failed once in an earlier 01 run and has passed since, alone and in full runs. Silk's own suite passes on its branch (828 passed; three modules that need the Silk submodule do not collect, as before).
+
 **Left for P9.** A dynamic node's form needs its current shape as rows (`node.form`, a method of 1.1); text fields, a palette and keyboard input in the shell; the shell reading a Veil graph with Qt not loaded; Qt and GPUI side by side on one engine (the TCP path already does this across processes).
 
 ## R6–R10, acceptance in one line each
