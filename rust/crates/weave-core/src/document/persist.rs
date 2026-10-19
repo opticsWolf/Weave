@@ -18,7 +18,8 @@
 //!                          "params": {"op": "Add (A + B)", "B": 2.0}}}],
 //!  "connections": [{"source_node_id": "…", "target_node_id": "…",
 //!                   "source_port_name": "out", "target_port_name": "A", "type": "NodeTrace"}],
-//!  "groups": […], "panels": {…}, "view": {…}}           <- the host's sections
+//!  "groups": [{"uuid": "…", "members": ["…", "…"], …}],  <- the document's groups (C2)
+//!  "panels": {…}, "view": {…}}                           <- the host's sections
 //! ```
 //!
 //! * **A node entry** is the host's record of the node -- its kernel state;
@@ -27,9 +28,13 @@
 //!   `"document"`. A node with no record is `{"id", "class", "document"}`
 //!   (`"recorded": false`). A parameter with no JSON form is left to the
 //!   record; with no record it is an error, never a silent loss.
-//! * **Sections** are the host's own top-level keys (groups, panels, the
-//!   view), written as given. `format`, `nodes` and `connections` are the
-//!   document's.
+//! * **Groups** are the document's ([`super::Group`], C2): each group's
+//!   spec as the host gave it, in the order they were made, under the
+//!   canvas file's `groups` key. A group whose members did not all load is
+//!   dropped at load, and reported.
+//! * **Sections** are the host's own top-level keys (panels, the view),
+//!   written as given. `format`, `nodes`, `connections` and `groups` are
+//!   the document's.
 //! * **Byte-stable.** Saving a loaded session gives the same bytes: nodes in
 //!   engine order (a load adds them in file order), wires sorted, keys in a
 //!   fixed order, and no timestamp. [`to_text`] is the one text form.
@@ -45,7 +50,7 @@
 
 use serde_json::{json, Map, Value as J};
 
-use super::{Document, NodeMeta};
+use super::{Document, Group, NodeMeta};
 use crate::engine::{Engine, EngineError, Event, NodeId};
 use crate::node::{
     Context, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec, PortSpec, Role,
@@ -56,7 +61,7 @@ use crate::value::{Value, ValueMap};
 pub const FORMAT: &str = "weave-document-1";
 
 /// Top-level keys the document writes itself; a host section may not use them.
-const RESERVED: [&str; 3] = ["format", "nodes", "connections"];
+const RESERVED: [&str; 4] = ["format", "nodes", "connections", "groups"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum PersistError {
@@ -88,6 +93,10 @@ pub struct Loaded {
     pub nodes: Vec<LoadedNode>,
     /// Wires that could not be made, as `"src.output -> dst.input: why"`.
     pub dropped_wires: Vec<String>,
+    /// The groups made, by uid, in file order.
+    pub groups: Vec<String>,
+    /// Groups that could not be made, as `"uid: why"`.
+    pub dropped_groups: Vec<String>,
     /// The host's sections (every other top-level key), as saved.
     pub sections: J,
 }
@@ -242,6 +251,7 @@ impl Document {
         let mut out = Map::new();
         out.insert("format".into(), J::String(FORMAT.into()));
         out.extend(sections);
+        out.insert("groups".into(), J::Array(self.groups().map(|g| g.spec.clone()).collect()));
         out.insert("nodes".into(), J::Array(nodes));
         out.insert("connections".into(), J::Array(connections));
         Ok(J::Object(out))
@@ -367,6 +377,20 @@ impl Document {
             })();
             if let Err(why) = made {
                 loaded.dropped_wires.push(format!("{src}.{output} -> {dst}.{input}: {why}"));
+            }
+        }
+        for spec in session.get("groups").and_then(J::as_array).into_iter().flatten() {
+            let made = Group::from_spec(spec.clone()).and_then(|group| {
+                let uid = group.uid.clone();
+                self.apply(eng, &super::Op::AddGroup(Box::new(group)))?;
+                Ok(uid)
+            });
+            match made {
+                Ok(uid) => loaded.groups.push(uid),
+                Err(why) => {
+                    let uid = spec.get("uuid").and_then(J::as_str).unwrap_or("?");
+                    loaded.dropped_groups.push(format!("{uid}: {why}"));
+                }
             }
         }
         self.history_mut().clear();
@@ -524,6 +548,35 @@ mod tests {
         assert_eq!(d2.meta(&m).size, Some((180.0, 90.0)));
         assert_eq!(eng2.request(id, "result").unwrap(), Value::Float(42.0), "it evaluates as saved");
         assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "a loaded session starts clean");
+    }
+
+    #[test]
+    fn groups_save_and_load_with_the_session() {
+        let (mut eng, mut d) = doc();
+        let (a, m) = build(&mut eng, &mut d);
+        let spec = json!({"version": 1, "uuid": "g1", "title": "Group: A + B", "members": [a, m],
+                          "pos": [0.0, 0.0], "size": [400.0, 120.0]});
+        d.group_nodes(&mut eng, spec.clone(), 0).unwrap();
+        let session = d.save(&eng, json!({"view": {}})).unwrap();
+        assert_eq!(session["groups"], json!([spec]), "the canvas file's groups key");
+        assert!(d.save(&eng, json!({"groups": []})).is_err(), "groups are the document's");
+        let text = to_text(&session);
+
+        let (mut eng2, mut d2) = doc();
+        let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(loaded.groups, vec!["g1".to_string()]);
+        assert_eq!(loaded.sections, json!({"view": {}}));
+        assert_eq!(d2.group_of(&m).unwrap().spec, spec);
+        assert!(!d2.history().can_undo(), "a loaded group is not an edit");
+        assert_eq!(to_text(&d2.save(&eng2, loaded.sections).unwrap()), text, "byte-stable");
+
+        // A group whose member is not in the file is dropped and reported.
+        let mut broken: J = serde_json::from_str(&text).unwrap();
+        broken["groups"][0]["members"][1] = json!("gone");
+        let (mut eng3, mut d3) = doc();
+        let loaded = d3.load(&mut eng3, &broken).unwrap();
+        assert!(loaded.groups.is_empty());
+        assert!(loaded.dropped_groups[0].starts_with("g1: "), "{:?}", loaded.dropped_groups);
     }
 
     #[test]

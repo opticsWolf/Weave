@@ -37,7 +37,8 @@ use rayon::prelude::*;
 
 use crate::fence::{Fence, FenceToken};
 use crate::node::{
-    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Ui, UiEffect,
+    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Ui,
+    UiEffect,
 };
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry};
@@ -109,6 +110,8 @@ pub enum Event {
     /// A hook asked a host-driven engine to run the node now: its host
     /// schedules it (`ui.execute()`).
     Execute(NodeId),
+    /// The group with this uid was made or dissolved by a document op (C2).
+    Group(String),
 }
 
 impl Event {
@@ -129,6 +132,7 @@ impl Event {
             Event::Ui(..) => "ui",
             Event::Activity(_) => "activity",
             Event::Execute(_) => "execute",
+            Event::Group(_) => "group",
         }
     }
 }
@@ -950,7 +954,11 @@ impl Engine {
 
     /// Whether the control `name` takes edits and presses.
     pub fn is_enabled(&self, id: NodeId, name: &str) -> Result<bool, EngineError> {
-        self.node(id)?.params.get(name).map(|p| p.enabled).ok_or_else(|| EngineError::NoParam(id, name.into()))
+        self.node(id)?
+            .params
+            .get(name)
+            .map(|p| p.enabled)
+            .ok_or_else(|| EngineError::NoParam(id, name.into()))
     }
 
     /// Enable or grey out the control `name` (`ui.set_enabled`).
@@ -971,7 +979,13 @@ impl Engine {
 
     /// The action names of the node, in declaration order.
     pub fn actions(&self, id: NodeId) -> Result<Vec<String>, EngineError> {
-        Ok(self.node(id)?.params.iter().filter(|(_, p)| p.role == Role::Action).map(|(n, _)| n.clone()).collect())
+        Ok(self
+            .node(id)?
+            .params
+            .iter()
+            .filter(|(_, p)| p.role == Role::Action)
+            .map(|(n, _)| n.clone())
+            .collect())
     }
 
     /// What a hook of the node sees: its control values and its cache.

@@ -133,6 +133,11 @@ class _StackView:
 _DocOp = getattr(weave_rs, "DocOp", None) if weave_rs is not None else None
 
 
+def _is_group_command(cmd: UndoCommand) -> bool:
+    from weave.group.commands import GroupNodesCommand, UngroupCommand
+    return isinstance(cmd, (GroupNodesCommand, UngroupCommand))
+
+
 def _is_doc_op(op: Any) -> bool:
     return _DocOp is not None and isinstance(op, _DocOp)
 
@@ -216,6 +221,15 @@ def _legacy_views(label: str, inverse: List[Any], forward: List[Any]) -> List[Un
     elif kinds == {"add_node"}:
         views = [AddNodeCommand(op.class_name, op.node_state, op.uid, op.meta[0], {})
                  for op in forward]
+    elif kinds == {"add_group"}:
+        from weave.group.commands import GroupNodesCommand
+        from weave.group.model import GroupSpec
+        views = [GroupNodesCommand(GroupSpec.from_dict(op.spec)) for op in forward]
+    elif kinds == {"remove_group"}:
+        from weave.group.commands import UngroupCommand
+        from weave.group.model import GroupSpec
+        views = [UngroupCommand(GroupSpec.from_dict(op.spec)) for op in inverse
+                 if op.kind == "add_group"]
     elif kinds == {"remove_node"}:
         snapshots = [(op.uid, op.class_name, op.node_state, op.meta[0])
                      for op in inverse if op.kind == "add_node"]
@@ -492,6 +506,8 @@ class RustUndoManager(UndoManager):
             result = self._push_ports_natively(cmd, kind)
         elif isinstance(cmd, (AddNodeCommand, RemoveNodesCommand)) or _all_adds(cmd):
             result = self._push_nodes_natively(cmd, kind)
+        elif _is_group_command(cmd):
+            result = self._push_groups_natively(cmd, kind)
         if result is None:
             result = self._h.push(cmd, cmd.description, kind, node, name, coalesce, self._now())
         _dbg(f"push: {cmd.description} → {result}  fence={self._eval_fence()}")
@@ -812,6 +828,42 @@ class RustUndoManager(UndoManager):
                         "recording the command")
             return None
 
+    def _push_groups_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:
+        """Grouping and ungrouping as ``AddGroup`` / ``RemoveGroup`` ops (C2).
+
+        The scene has made the group (or dissolved it). The document is put
+        where it was before -- no such group, or the group as it was
+        dissolved -- and the op records the change; undo and redo then go
+        through the document, and the canvas builds or dissolves the group
+        node (:meth:`_show_group`)."""
+        from weave.group.commands import GroupNodesCommand
+        spec = cmd.spec
+        if any(self._held(uid) is None for uid in spec.members):
+            return None
+        data = spec.to_dict()
+        if isinstance(cmd, GroupNodesCommand):
+            ops = [weave_rs.DocOp.add_group(data)]
+            rewind = lambda: self._h.drop_group_quiet(spec.uuid)  # noqa: E731
+        else:
+            ops = [weave_rs.DocOp.remove_group(spec.uuid)]
+            rewind = lambda: self._h.set_group_quiet(data)  # noqa: E731
+        return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
+
+    def _show_group(self, op: Any) -> None:
+        """Make the scene match an applied group op (C2): build the group
+        node from the spec, or dissolve the group node -- what
+        ``GroupNodesCommand`` / ``UngroupCommand`` did."""
+        from weave.group.commands import _regroup
+        from weave.group.model import GroupSpec
+        from weave.group.ops import find_group, ungroup
+        if op.kind == "add_group":
+            if find_group(self._canvas, op.uid) is None:
+                _regroup(self._canvas, GroupSpec.from_dict(op.spec))
+        else:
+            group = find_group(self._canvas, op.uid)
+            if group is not None:
+                ungroup(self._canvas, group)
+
     def _before_remove(self, op: Any) -> None:
         """What the document's snapshot of a node needs and cannot ask the
         node for under the engine lock: its state, layout and title."""
@@ -999,6 +1051,8 @@ class RustUndoManager(UndoManager):
                             self._canvas.canvas_engine.show_color(op.uid, op.color)
                         elif op.kind in ("add_port", "remove_port"):
                             self._show_ports(op)
+                        elif op.kind in ("add_group", "remove_group"):
+                            self._show_group(op)
                     elif redo:
                         op.redo(self._canvas)
                     else:

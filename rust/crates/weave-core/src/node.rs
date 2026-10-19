@@ -176,7 +176,13 @@ impl NodeSpec {
     }
     pub fn param(mut self, name: &str, role: Role, default: impl Into<Value>) -> Self {
         let persist = !matches!(role, Role::Display | Role::Action);
-        self.params.push(ParamSpec { name: name.into(), role, default: default.into(), persist, enabled: true });
+        self.params.push(ParamSpec {
+            name: name.into(),
+            role,
+            default: default.into(),
+            persist,
+            enabled: true,
+        });
         self
     }
     /// An action (a button) labelled `label`.

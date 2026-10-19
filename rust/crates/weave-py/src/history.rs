@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use weave_core::document::{Document as CoreDocument, HostOp, NodeMeta, NodeSnapshot, Op};
+use weave_core::document::{Document as CoreDocument, Group, HostOp, NodeMeta, NodeSnapshot, Op};
 use weave_core::history::{Change, Entry, History as CoreHistory, HistoryConfig, Kind};
 use weave_core::node::NodeState;
 use weave_core::value::Value;
@@ -95,6 +95,19 @@ fn entry_py(py: Python<'_>, e: &Entry<Op>) -> PyResult<EntryView> {
 }
 
 /// A native document op, as the host's undo loop sees it (R5d).
+/// A group from a Python spec (a `GroupSpec.to_dict()` dict).
+pub(crate) fn group_of_py(spec: &Bound<'_, PyAny>) -> PyResult<Group> {
+    let json = crate::convert::deep_native(spec)?
+        .to_json()
+        .ok_or_else(|| PyValueError::new_err("a group spec must be plain JSON data"))?;
+    Group::from_spec(json).map_err(doc_err)
+}
+
+/// A group spec as a Python dict.
+pub(crate) fn spec_py(py: Python<'_>, spec: &serde_json::Value) -> PyResult<Py<PyAny>> {
+    to_py(py, &Value::from_json(spec))
+}
+
 #[pyclass(module = "weave_rs", frozen)]
 pub struct DocOp {
     pub(crate) op: Op,
@@ -119,6 +132,8 @@ impl DocOp {
             Op::SetColor { .. } => "set_color",
             Op::AddPort { .. } => "add_port",
             Op::RemovePort { .. } => "remove_port",
+            Op::AddGroup(_) => "add_group",
+            Op::RemoveGroup { .. } => "remove_group",
             Op::Host(_) => "host",
         }
     }
@@ -234,6 +249,27 @@ impl DocOp {
         DocOp { op: Op::RemoveNode { uid } }
     }
 
+    /// A group made from its spec (`GroupSpec.to_dict()`), C2.
+    #[staticmethod]
+    fn add_group(spec: Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(DocOp { op: Op::AddGroup(Box::new(group_of_py(&spec)?)) })
+    }
+
+    /// The group `uid` dissolved.
+    #[staticmethod]
+    fn remove_group(uid: String) -> Self {
+        DocOp { op: Op::RemoveGroup { uid } }
+    }
+
+    /// The spec an `add_group` op makes (a dict).
+    #[getter]
+    fn spec(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        match &self.op {
+            Op::AddGroup(group) => Ok(Some(spec_py(py, &group.spec)?)),
+            _ => Ok(None),
+        }
+    }
+
     /// The class an `add_node` op makes.
     #[getter]
     fn class_name(&self) -> Option<String> {
@@ -319,8 +355,10 @@ impl DocOp {
             | Op::SetColor { uid, .. }
             | Op::AddPort { uid, .. }
             | Op::RemovePort { uid, .. }
-            | Op::RemoveNode { uid } => Some(uid.clone()),
+            | Op::RemoveNode { uid }
+            | Op::RemoveGroup { uid } => Some(uid.clone()),
             Op::AddNode(snap) => Some(snap.uid.clone()),
+            Op::AddGroup(group) => Some(group.uid.clone()),
             _ => None,
         }
     }
@@ -406,6 +444,15 @@ pub struct History {
 }
 
 impl History {
+    /// Run `f` on the document this history is on.
+    fn document_mut<R>(&self, f: impl FnOnce(&mut CoreDocument) -> R) -> PyResult<R> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, .. } = &mut *store else {
+            return Err(PyRuntimeError::new_err("groups need a history on an engine"));
+        };
+        Ok(f(doc))
+    }
+
     fn h(&self) -> PyResult<HistoryGuard<'_>> {
         self.inner.lock().map(HistoryGuard).map_err(|_| PyRuntimeError::new_err("history poisoned"))
     }
@@ -510,6 +557,31 @@ impl History {
         };
         doc.set_color_quiet(uid, color);
         Ok(())
+    }
+
+    /// Put a group's current spec in the document without recording it
+    /// (before a save, or before recording a change of it), C2.
+    fn set_group_quiet(&self, spec: Bound<'_, PyAny>) -> PyResult<()> {
+        let group = group_of_py(&spec)?;
+        self.document_mut(|doc| doc.set_group_quiet(group))
+    }
+
+    /// Forget a group without recording it.
+    fn drop_group_quiet(&self, uid: &str) -> PyResult<bool> {
+        self.document_mut(|doc| doc.drop_group_quiet(uid).is_some())
+    }
+
+    /// Make the document's groups exactly these specs, without recording
+    /// it (a host syncing what it shows before a save).
+    fn set_groups_quiet(&self, specs: Vec<Bound<'_, PyAny>>) -> PyResult<()> {
+        let groups = specs.iter().map(group_of_py).collect::<PyResult<Vec<_>>>()?;
+        self.document_mut(|doc| doc.set_groups_quiet(groups))
+    }
+
+    /// The document's group specs, in the order they were made.
+    fn groups(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let specs: Vec<serde_json::Value> = self.document_mut(|doc| doc.groups().map(|g| g.spec.clone()).collect())?;
+        specs.iter().map(|s| spec_py(py, s)).collect()
     }
 
     /// The document as a session file (C1): `sections` is the host's own

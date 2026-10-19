@@ -21,6 +21,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use indexmap::IndexMap;
+
 use crate::engine::{new_uid, Engine, EngineError, Event, NodeId};
 use crate::history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 use crate::kernels::Catalog;
@@ -75,6 +77,45 @@ impl HostOp {
         let forward = HostOp { payload: payload.clone(), uids: uids.clone(), undo: false };
         let inverse = HostOp { payload, uids, undo: true };
         (Op::Host(Box::new(forward)), Op::Host(Box::new(inverse)))
+    }
+}
+
+/// A group of nodes (C2): the canvas's `GroupSpec` as JSON -- its title,
+/// position, layout of member panes, exposed ports -- which the document
+/// keeps as the host wrote it, with the `uuid` and `members` it reads.
+/// Grouping changes no wire and no value: a group is the document's
+/// alone, made and dissolved by [`Op::AddGroup`] / [`Op::RemoveGroup`] and
+/// saved with the session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub uid: String,
+    /// Member node uids, in the spec's order.
+    pub members: Vec<String>,
+    /// The whole description, `uuid` and `members` included.
+    pub spec: serde_json::Value,
+}
+
+impl Group {
+    /// A group from its spec (`GroupSpec.to_dict()`): needs a `uuid` and
+    /// at least two distinct `members`.
+    pub fn from_spec(spec: serde_json::Value) -> Result<Group, DocError> {
+        let bad = |why: &str| DocError::BadGroup(format!("{why}: {spec}"));
+        let uid =
+            spec.get("uuid").and_then(serde_json::Value::as_str).ok_or_else(|| bad("no uuid"))?.to_string();
+        let members: Vec<String> = spec
+            .get("members")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| bad("no members"))?
+            .iter()
+            .map(|m| m.as_str().map(str::to_string).ok_or_else(|| bad("a member that is not a uid")))
+            .collect::<Result<_, _>>()?;
+        if members.len() < 2 {
+            return Err(bad("a group needs at least two members"));
+        }
+        if members.iter().collect::<HashSet<_>>().len() != members.len() {
+            return Err(bad("a member is listed twice"));
+        }
+        Ok(Group { uid, members, spec })
     }
 }
 
@@ -134,6 +175,12 @@ pub enum Op {
         output: bool,
         description: String,
     },
+    /// A group made (C2). Its members must exist and be in no other group.
+    AddGroup(Box<Group>),
+    /// A group dissolved; its members stay.
+    RemoveGroup {
+        uid: String,
+    },
     /// Applied by the host, never by [`Document::apply`].
     Host(Box<HostOp>),
 }
@@ -143,6 +190,8 @@ impl Op {
     pub fn node_uids(&self) -> Vec<&str> {
         match self {
             Op::AddNode(snap) => vec![snap.uid.as_str()],
+            Op::AddGroup(group) => group.members.iter().map(String::as_str).collect(),
+            Op::RemoveGroup { .. } => vec![],
             Op::Connect { src, dst, .. } => vec![src.as_str(), dst.as_str()],
             Op::RemoveNode { uid }
             | Op::Disconnect { dst: uid, .. }
@@ -180,6 +229,13 @@ pub enum DocError {
     UnknownClass(String),
     #[error("a host op is applied by its host, not by the document")]
     HostOp,
+    #[error("not a group: {0}")]
+    BadGroup(String),
+    #[error("no group with uid {0:?}")]
+    NoGroup(String),
+    /// A node in two groups, or removed while in one.
+    #[error("node {member:?} is in group {group:?}")]
+    Grouped { member: String, group: String },
     #[error(transparent)]
     Engine(#[from] EngineError),
 }
@@ -194,6 +250,8 @@ pub struct Document {
     /// The saved entries of nodes a load could not build (placeholders,
     /// [`persist`]), by uid: written back as they came.
     placeholders: HashMap<String, serde_json::Value>,
+    /// Groups by uid, in the order they were made (C2).
+    groups: IndexMap<String, Group>,
 }
 
 impl Document {
@@ -209,6 +267,7 @@ impl Document {
             history: History::new(cfg),
             scoped_fence: true,
             placeholders: HashMap::new(),
+            groups: IndexMap::new(),
         }
     }
 
@@ -237,6 +296,41 @@ impl Document {
 
     pub fn meta(&self, uid: &str) -> NodeMeta {
         self.meta.get(uid).cloned().unwrap_or_default()
+    }
+
+    // ── groups (C2) ──────────────────────────────────────────────
+
+    /// Every group, in the order they were made.
+    pub fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.groups.values()
+    }
+
+    pub fn group(&self, uid: &str) -> Option<&Group> {
+        self.groups.get(uid)
+    }
+
+    /// The group `member` is in, if any.
+    pub fn group_of(&self, member: &str) -> Option<&Group> {
+        self.groups.values().find(|g| g.members.iter().any(|m| m == member))
+    }
+
+    /// Put a group's current spec in the document without recording it:
+    /// a host telling the document what its group looks like now (moved,
+    /// resized, relabelled) before it saves or records a change of it.
+    /// A new uid is added at the end.
+    pub fn set_group_quiet(&mut self, group: Group) {
+        self.groups.insert(group.uid.clone(), group);
+    }
+
+    /// Forget a group without recording it.
+    pub fn drop_group_quiet(&mut self, uid: &str) -> Option<Group> {
+        self.groups.shift_remove(uid)
+    }
+
+    /// Replace every group, without recording it (a host syncing what it
+    /// shows before a save).
+    pub fn set_groups_quiet(&mut self, groups: Vec<Group>) {
+        self.groups = groups.into_iter().map(|g| (g.uid.clone(), g)).collect();
     }
 
     /// What it takes to bring `uid` back after removal.
@@ -337,7 +431,29 @@ impl Document {
                 self.meta.insert(snap.uid.clone(), snap.meta.clone());
                 Ok(vec![Op::RemoveNode { uid: snap.uid.clone() }])
             }
+            Op::AddGroup(group) => {
+                if self.groups.contains_key(&group.uid) {
+                    return Err(DocError::Duplicate(group.uid.clone()));
+                }
+                for member in &group.members {
+                    self.resolve(eng, member)?;
+                    if let Some(other) = self.group_of(member) {
+                        return Err(DocError::Grouped { member: member.clone(), group: other.uid.clone() });
+                    }
+                }
+                self.groups.insert(group.uid.clone(), (**group).clone());
+                eng.announce(Event::Group(group.uid.clone()));
+                Ok(vec![Op::RemoveGroup { uid: group.uid.clone() }])
+            }
+            Op::RemoveGroup { uid } => {
+                let group = self.groups.shift_remove(uid).ok_or_else(|| DocError::NoGroup(uid.clone()))?;
+                eng.announce(Event::Group(uid.clone()));
+                Ok(vec![Op::AddGroup(Box::new(group))])
+            }
             Op::RemoveNode { uid } => {
+                if let Some(group) = self.group_of(uid) {
+                    return Err(DocError::Grouped { member: uid.clone(), group: group.uid.clone() });
+                }
                 let snap = self.snapshot(eng, uid)?;
                 let id = self.resolve(eng, uid)?;
                 let wires: Vec<Op> = eng
@@ -490,8 +606,19 @@ impl Document {
         Ok(uid)
     }
 
+    /// Remove nodes. A group a removed node is in is dissolved first, in
+    /// the same step, as the canvas does (its other members stay).
     pub fn remove_nodes(&mut self, eng: &mut Engine, uids: &[String], now: u64) -> Result<Pushed, DocError> {
-        let ops = uids.iter().map(|u| Op::RemoveNode { uid: u.clone() }).collect();
+        let mut ops: Vec<Op> = Vec::new();
+        for uid in uids {
+            if let Some(group) = self.group_of(uid) {
+                let op = Op::RemoveGroup { uid: group.uid.clone() };
+                if !ops.iter().any(|o| matches!((o, &op), (Op::RemoveGroup { uid: a }, Op::RemoveGroup { uid: b }) if a == b)) {
+                    ops.push(op);
+                }
+            }
+        }
+        ops.extend(uids.iter().map(|u| Op::RemoveNode { uid: u.clone() }));
         let label =
             if uids.len() == 1 { "Remove node".to_string() } else { format!("Remove {} nodes", uids.len()) };
         self.edit(eng, &label, Kind::Structure, ops, now)
@@ -649,6 +776,29 @@ impl Document {
         }
     }
 
+    /// Group nodes (C2): `spec` is the group's description
+    /// (`GroupSpec.to_dict()`). Returns the group's uid. A layout-only
+    /// change: no evaluation waits on it.
+    pub fn group_nodes(
+        &mut self,
+        eng: &mut Engine,
+        spec: serde_json::Value,
+        now: u64,
+    ) -> Result<String, DocError> {
+        let group = Group::from_spec(spec)?;
+        let (uid, label) = (group.uid.clone(), format!("Group {} nodes", group.members.len()));
+        self.edit(eng, &label, Kind::Ui, vec![Op::AddGroup(Box::new(group))], now)?;
+        Ok(uid)
+    }
+
+    /// Dissolve a group; its members stay where the host put them.
+    pub fn ungroup(&mut self, eng: &mut Engine, uid: &str, now: u64) -> Result<Pushed, DocError> {
+        if !self.groups.contains_key(uid) {
+            return Err(DocError::NoGroup(uid.into()));
+        }
+        self.edit(eng, "Ungroup", Kind::Ui, vec![Op::RemoveGroup { uid: uid.into() }], now)
+    }
+
     // ── history, through the document ────────────────────────────
 
     pub fn begin_macro(&mut self, label: &str) {
@@ -799,6 +949,62 @@ mod tests {
             self.settle();
             (a, m)
         }
+    }
+
+    fn spec(uid: &str, members: &[&str]) -> serde_json::Value {
+        serde_json::json!({"version": 1, "uuid": uid, "title": "Group: A + B", "members": members,
+                           "layout": {"orientation": "h", "sizes": [1, 1],
+                                      "children": members.iter().map(|m| serde_json::json!({"member": m})).collect::<Vec<_>>()}})
+    }
+
+    #[test]
+    fn groups_are_document_ops_with_undo() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        let (eng, now) = (&mut t.eng, t.now);
+        eng.record_events(true);
+        let g = t.doc.group_nodes(eng, spec("g1", &[&a, &m]), now).unwrap();
+        assert!(eng.take_events().contains(&Event::Group(g.clone())), "a host follows it");
+        assert_eq!(t.doc.group_of(&m).map(|g| g.uid.as_str()), Some("g1"));
+        // A node is in one group at most, and a group needs live members.
+        let err = t.doc.group_nodes(eng, spec("g2", &[&a, &m]), now).unwrap_err();
+        assert!(matches!(err, DocError::Grouped { .. }), "{err}");
+        let err = t.doc.group_nodes(eng, spec("g3", &["nobody", &a]), now).unwrap_err();
+        assert!(matches!(err, DocError::NoNode(_)), "{err}");
+        assert!(matches!(Group::from_spec(spec("g4", &[&a])), Err(DocError::BadGroup(_))));
+        t.settle();
+        assert_eq!(t.doc.history().next_undo_label(), Some("Group 2 nodes"));
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert!(t.doc.group("g1").is_none());
+        t.doc.redo(&mut t.eng, t.now).unwrap();
+        assert_eq!(t.doc.group("g1").unwrap().spec, spec("g1", &[&a, &m]), "the spec comes back as made");
+        t.settle();
+        t.doc.ungroup(&mut t.eng, "g1", t.now).unwrap();
+        t.settle();
+        assert!(t.doc.group("g1").is_none());
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        assert!(t.doc.group("g1").is_some());
+    }
+
+    #[test]
+    fn removing_a_member_dissolves_its_group_in_the_same_step() {
+        let mut t = T::new();
+        let (a, m) = t.graph();
+        let (eng, now) = (&mut t.eng, t.now);
+        t.doc.group_nodes(eng, spec("g1", &[&a, &m]), now).unwrap();
+        t.settle();
+        let depth = t.doc.history().undo_len();
+        // The op alone is refused: a group's members exist.
+        let err = t.doc.apply(&mut t.eng, &Op::RemoveNode { uid: m.clone() }).unwrap_err();
+        assert!(matches!(err, DocError::Grouped { .. }), "{err}");
+        t.doc.remove_nodes(&mut t.eng, std::slice::from_ref(&m), t.now).unwrap();
+        t.settle();
+        assert!(t.doc.group("g1").is_none());
+        assert_eq!(t.doc.history().undo_len(), depth + 1, "one step for the group and the node");
+        t.doc.undo(&mut t.eng, t.now).unwrap();
+        t.settle();
+        assert_eq!(t.doc.group_of(&m).map(|g| g.uid.as_str()), Some("g1"));
+        assert_eq!(t.value(&m), Value::Float(42.0), "the member and its wire are back");
     }
 
     #[test]

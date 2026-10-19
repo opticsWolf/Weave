@@ -276,7 +276,12 @@ fn surfaces_press_through_the_engine_and_follow_its_flags() {
     let events = eng.take_events();
     b.on_engine_events(&mut doc, &mut eng, &events);
     let got = b.take_events();
-    assert!(got.contains(&BindingEvent::Ui { surface: view, name: "stop".into(), visible: true, enabled: true }));
+    assert!(got.contains(&BindingEvent::Ui {
+        surface: view,
+        name: "stop".into(),
+        visible: true,
+        enabled: true
+    }));
     assert!(got.iter().any(|e| matches!(e,
         BindingEvent::Value { surface, name, value, .. }
             if *surface == view && name == "start" && *value == Value::str("Pause"))));

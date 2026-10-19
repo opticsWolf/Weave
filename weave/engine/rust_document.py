@@ -150,6 +150,51 @@ class RustDocument:
     def set_param(self, uid: str, name: str, value: Any, coalesce: str = "window") -> Optional[str]:
         return self._doc.set_param(uid, name, value, coalesce, self.now())
 
+    # -- groups (C2) ------------------------------------------------------
+
+    #: The size a node with no recorded size counts as when a group is
+    #: laid out around it (a canvas node's usual body).
+    DEFAULT_NODE_SIZE = (180.0, 100.0)
+
+    def group(self, uids: List[str], title: Optional[str] = None) -> str:
+        """Group nodes, as the canvas would (``weave.group.model.build_spec``:
+        the pane layout from where the nodes sit, the member ports exposed
+        that are not wired to another member). Undoable; returns the
+        group's uid."""
+        from weave.group.model import PortRef, Wire, build_spec
+        eng = self.engine
+        rects, titles, ports = {}, {}, {}
+        for uid in uids:
+            nid = self.node_id(uid)
+            (x, y), size, _minimized = self._doc.meta(uid)
+            w, h = size or self.DEFAULT_NODE_SIZE
+            rects[uid] = (x, y, w, h)
+            titles[uid] = eng.title(nid)
+            ports[uid] = ([PortRef(uid, n, False) for n, _t in eng.inputs(nid)]
+                          + [PortRef(uid, n, True) for n, _t in eng.outputs(nid)])
+        wires = [Wire(eng.uid(s), o, eng.uid(d), i) for s, o, d, i in eng.connections()
+                 if eng.uid(s) in rects or eng.uid(d) in rects]
+        spec = build_spec(rects, titles, ports, wires)
+        if title:
+            spec.title = title
+        return self.group_spec(spec.to_dict())
+
+    def group_spec(self, spec: Dict[str, Any]) -> str:
+        """Group nodes from a full spec (``GroupSpec.to_dict()``)."""
+        return self._doc.group_nodes(spec, self.now())
+
+    def ungroup(self, uid: str) -> None:
+        self._doc.ungroup(uid, self.now())
+
+    @property
+    def groups(self) -> List[Dict[str, Any]]:
+        """Every group's spec, in the order they were made."""
+        return self._doc.groups()
+
+    def group_of(self, uid: str) -> Optional[str]:
+        """The uid of the group node *uid* is in, if any."""
+        return self._doc.group_of(uid)
+
     def press(self, uid: str, name: str) -> Optional[str]:
         """Press the ``Action`` *name* of *uid* (C2): the handler runs on the
         engine; its control edits (``ui.set``) are one undo step named after
@@ -209,8 +254,8 @@ class RustDocument:
 
     def save(self, sections: Optional[Dict[str, Any]] = None) -> str:
         """The document as a session file (``weave-document-1``): nodes,
-        wires, layout and *sections* (the host's own part). Saving a loaded
-        session gives the same bytes."""
+        wires, layout, groups and *sections* (the host's own part). Saving
+        a loaded session gives the same bytes."""
         import json
         return self._doc.save_session(json.dumps(sections or {}))
 
@@ -218,7 +263,8 @@ class RustDocument:
         """Load a session file: nodes come back through this document's
         definitions and the native catalog; a class neither has becomes a
         placeholder that keeps its saved record. The history starts clean.
-        Returns ``{"nodes", "dropped_wires", "sections"}`` (sections parsed)."""
+        Returns ``{"nodes", "dropped_wires", "groups", "dropped_groups",
+        "sections"}`` (sections parsed)."""
         import json
         loaded = dict(self._doc.load_session(text))
         loaded["sections"] = json.loads(loaded["sections"])

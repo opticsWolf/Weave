@@ -18,8 +18,10 @@ reads it -- with what the document holds beside it:
   version, ``get_state()``), plus a ``"document"`` part: uid, class, title,
   state, layout and header colour, ports and parameters;
 * the wires are the canvas ``connections``, sorted;
-* ``meta``, ``canvas``, ``groups``, ``panels`` and ``view`` are the canvas's
-  sections, at the top level as before; there is no timestamp.
+* ``groups`` are the document's (C2): every group the canvas shows, as its
+  ``GroupSpec``, under the key the canvas has always used;
+* ``meta``, ``canvas``, ``panels`` and ``view`` are the canvas's sections,
+  at the top level as before; there is no timestamp.
 
 * **Saving.** Each node's record, layout, colour and title are put where
   the document reads them (the node's kernel, the document's layout), and
@@ -150,13 +152,16 @@ def save(serializer: Any, canvas: Any, view: Any = None) -> str:
         except Exception:  # noqa: BLE001 - a title is cosmetic
             pass
     from weave.group.ops import groups_on
-    # The canvas file's own sections, in its order; no timestamp, so a
-    # session saved again is the same bytes.
+    # The groups are the document's (C2): told what each looks like now
+    # (moved, resized, relabelled), and every group the canvas shows,
+    # recorded or not (one an older file brought in).
+    history.set_groups_quiet([g.current_spec().to_dict() for g in groups_on(canvas)])
+    # The canvas file's own sections; no timestamp, so a session saved
+    # again is the same bytes.
     sections: Dict[str, Any] = {"meta": {"version": serializer.FORMAT_VERSION},
                                 "canvas": serializer._serialize_canvas(canvas)}
     if view is not None:
         sections["view"] = serializer._serialize_view(view)
-    sections["groups"] = [g.current_spec().to_dict() for g in groups_on(canvas)]
     panels = serializer._serialize_panels(canvas)
     if panels is not None:
         sections["panels"] = panels
@@ -181,6 +186,8 @@ def load(serializer: Any, text: str, parsed: Dict[str, Any], canvas: Any, view: 
         _drop_unbound(canvas, loaded)
         for line in loaded["dropped_wires"]:
             log.warning(f"Session wire not restored in the engine: {line}")
+        for line in loaded.get("dropped_groups", ()):
+            log.warning(f"Session group not restored in the document: {line}")
         report.document = loaded
     return report
 

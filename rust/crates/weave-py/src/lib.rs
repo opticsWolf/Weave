@@ -65,7 +65,9 @@ fn err(e: EngineError) -> PyErr {
         EngineError::Hook { error, .. } => Python::attach(|py| {
             let raised = error.payload.as_ref().and_then(|p| to_py(py, p).ok()).map(|p| p.into_bound(py));
             match raised {
-                Some(exc) if exc.is_instance_of::<pyo3::exceptions::PyBaseException>() => PyErr::from_value(exc),
+                Some(exc) if exc.is_instance_of::<pyo3::exceptions::PyBaseException>() => {
+                    PyErr::from_value(exc)
+                }
                 _ => PyRuntimeError::new_err(error.message),
             }
         }),
@@ -177,7 +179,8 @@ struct PyHooks {
 impl PyHooks {
     fn call(&self, ui: &mut Ui, method: &str, name: Option<&str>) -> Result<(), KernelError> {
         Python::attach(|py| {
-            let pyui = Py::new(py, PyUi { ui: Mutex::new(std::mem::take(ui)) }).map_err(|e| kernel_error(py, e))?;
+            let pyui =
+                Py::new(py, PyUi { ui: Mutex::new(std::mem::take(ui)) }).map_err(|e| kernel_error(py, e))?;
             let result = match name {
                 Some(n) => self.obj.call_method1(py, method, (n, pyui.clone_ref(py))),
                 None => self.obj.call_method1(py, method, (pyui.clone_ref(py),)),
@@ -964,6 +967,7 @@ impl Engine {
                         "ui" => Ok("ui"),
                         "activity" => Ok("activity"),
                         "execute" => Ok("execute"),
+                        "group" => Ok("group"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -999,6 +1003,7 @@ impl Engine {
                 Event::Ui(n, name) => ("ui", n.0, Some(name)),
                 Event::Activity(n) => ("activity", n.0, None),
                 Event::Execute(n) => ("execute", n.0, None),
+                Event::Group(uid) => ("group", u32::MAX, Some(uid)),
             })
             .collect())
     }

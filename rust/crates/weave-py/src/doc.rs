@@ -30,7 +30,7 @@ use crate::{catalog, param_spec, Engine, PyKernel};
 
 pub(crate) fn doc_err(e: DocError) -> PyErr {
     match e {
-        DocError::NoNode(_) => PyKeyError::new_err(e.to_string()),
+        DocError::NoNode(_) | DocError::NoGroup(_) => PyKeyError::new_err(e.to_string()),
         DocError::Engine(inner) => crate::err(inner),
         _ => PyValueError::new_err(e.to_string()),
     }
@@ -90,6 +90,8 @@ pub(crate) fn loaded_dict<'py>(
         .collect::<PyResult<Vec<_>>>()?;
     out.set_item("nodes", nodes)?;
     out.set_item("dropped_wires", loaded.dropped_wires)?;
+    out.set_item("groups", loaded.groups)?;
+    out.set_item("dropped_groups", loaded.dropped_groups)?;
     out.set_item("sections", loaded.sections.to_string())?;
     Ok(out)
 }
@@ -311,6 +313,30 @@ impl Document {
     #[pyo3(signature = (uid, name, now=0))]
     fn press(&self, py: Python<'_>, uid: &str, name: &str, now: u64) -> PyResult<Option<&'static str>> {
         self.with(py, |d, e| d.press(e, uid, name, now)).map(|p| p.map(pushed_name))
+    }
+
+    /// Group nodes (C2): `spec` is the group's description
+    /// (`GroupSpec.to_dict()`, with `uuid` and `members`). Returns its uid.
+    #[pyo3(signature = (spec, now=0))]
+    fn group_nodes(&self, py: Python<'_>, spec: Bound<'_, PyAny>, now: u64) -> PyResult<String> {
+        let json = crate::history::group_of_py(&spec)?.spec;
+        self.with(py, |d, e| d.group_nodes(e, json, now))
+    }
+
+    #[pyo3(signature = (uid, now=0))]
+    fn ungroup(&self, py: Python<'_>, uid: &str, now: u64) -> PyResult<&'static str> {
+        self.with(py, |d, e| d.ungroup(e, uid, now)).map(pushed_name)
+    }
+
+    /// The group specs, in the order they were made.
+    fn groups(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+        let specs: Vec<serde_json::Value> = self.doc()?.groups().map(|g| g.spec.clone()).collect();
+        specs.iter().map(|s| crate::history::spec_py(py, s)).collect()
+    }
+
+    /// The uid of the group `member` is in, if any.
+    fn group_of(&self, member: &str) -> PyResult<Option<String>> {
+        Ok(self.doc()?.group_of(member).map(|g| g.uid.clone()))
     }
 
     #[pyo3(signature = (uid, title, now=0))]
