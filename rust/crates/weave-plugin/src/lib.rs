@@ -44,6 +44,7 @@ pub use manifest::{discover, parse, Component, FoundSet, Manifest, ProviderKind,
 pub use namespace::Namespaces;
 pub use resolve::{resolve, HostInfo, Planned, Resolution};
 
+
 use manifest::finding;
 
 /// Every rule the host reports: the manifest's (`WL3xx`) and the
@@ -85,6 +86,26 @@ pub trait Provider {
     fn reconcile(&mut self, _set: &Planned, _kinds: &[String]) -> Result<usize, String> {
         Ok(0)
     }
+
+    // Hot reload (P4): [`Host::reload`] stages the component's new build,
+    // lints it, swaps every open node of its kinds to it, then commits or
+    // abandons. A provider that cannot reload keeps the defaults.
+
+    /// Start *component*'s artefact as it is now, beside the running one,
+    /// and read its declarations. Nothing changes yet.
+    fn stage(&mut self, _set: &Planned, component: &Component) -> Result<Started, String> {
+        Err(format!("{} ({}) does not reload in place; restart Weave to load a new build",
+                    component.id, component.provider.as_str()))
+    }
+    /// Give every open node of *kinds* the staged build's kernel (all or
+    /// nothing per document); how many nodes were swapped.
+    fn swap(&mut self, _set: &Planned, _component: &Component, _kinds: &[String]) -> Result<usize, String> {
+        Err("this provider does not reload".into())
+    }
+    /// The staged build becomes the component's: new nodes get it too.
+    fn commit(&mut self, _set: &Planned, _component: &Component) {}
+    /// Drop the staged build; the running one stays.
+    fn abandon(&mut self, _set: &Planned, _component: &Component) {}
 }
 
 /// Who answers a grant request: a dialog, a policy, a test.
@@ -228,6 +249,34 @@ impl Report {
             }
         }
         out
+    }
+}
+
+/// What one [`Host::reload`] did.
+#[derive(Clone, Debug)]
+pub struct ReloadReport {
+    pub set: String,
+    pub component: String,
+    /// `Loaded`: the new build runs. `Refused`: the old one still does.
+    pub outcome: Outcome,
+    /// The component's kinds now.
+    pub kinds: Vec<String>,
+    /// Kinds the new build added.
+    pub added: Vec<String>,
+    /// Open nodes given the new kernel.
+    pub swapped: usize,
+    pub findings: Vec<Finding>,
+    /// From the call to the swap, in milliseconds (the build is not in it).
+    pub millis: f64,
+}
+
+impl ReloadReport {
+    pub fn to_json(&self) -> J {
+        json!({
+            "set": self.set, "component": self.component, "outcome": self.outcome.as_str(),
+            "kinds": self.kinds, "added": self.added, "swapped": self.swapped,
+            "findings": self.findings, "millis": self.millis,
+        })
     }
 }
 
@@ -562,6 +611,106 @@ impl Host {
         out
     }
 
+    /// Reload component *component* of set *set* from its artefact as it is
+    /// now (P4, hot reload): stage the new build beside the running one,
+    /// run the declaration lint on it, check its kinds (a reload may add
+    /// kinds, claimed in the set's namespace, and may not remove any), and
+    /// swap every open node of its kinds to it. A failure at any step
+    /// leaves the running build in place and every node as it was; a
+    /// warning reloads with a badge. Not an undo step.
+    pub fn reload(&mut self, set: &str, component: &str, provider: &mut dyn Provider) -> ReloadReport {
+        let started = std::time::Instant::now();
+        let mut report = ReloadReport {
+            set: set.to_string(),
+            component: component.to_string(),
+            outcome: Outcome::Refused,
+            kinds: Vec::new(),
+            added: Vec::new(),
+            swapped: 0,
+            findings: Vec::new(),
+            millis: 0.0,
+        };
+        let finish = |mut r: ReloadReport| {
+            r.millis = started.elapsed().as_secs_f64() * 1000.0;
+            r
+        };
+        let Some(held) = self.loaded.get(set) else {
+            report.findings.push(finding("WL320", Severity::Error, set, "reload", format!("{set} is not loaded")));
+            return finish(report);
+        };
+        let Some(lc) = held.components.iter().find(|c| c.component.id == component).cloned() else {
+            report.findings.push(finding("WL320", Severity::Error, set, "reload",
+                                         format!("{set} has no started component {component}")));
+            return finish(report);
+        };
+        if lc.component.sha256.is_some() {
+            report.findings.push(finding("WL320", Severity::Error, set, &lc.component.id, format!(
+                "{component} pins its artefact's sha256, so it does not reload: a pinned build is the one verified")));
+            return finish(report);
+        }
+        let planned = Planned {
+            manifest: held.manifest.clone(),
+            dir: held.dir.clone(),
+            components: vec![lc.component.clone()],
+            findings: Vec::new(),
+        };
+        let staged = match provider.stage(&planned, &lc.component) {
+            Ok(s) => s,
+            Err(e) => {
+                report.findings.push(finding("WL315", Severity::Error, set, component,
+                                             format!("the new build of {component} did not start: {e}")));
+                return finish(report);
+            }
+        };
+        let decls = staged.declarations.clone();
+        let mut findings = self.check_declarations(&planned, &[(lc.component.clone(), decls.clone())], &staged.types);
+        let now: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
+        for gone in lc.kinds.iter().filter(|k| !now.contains(k)) {
+            findings.push(finding("WL320", Severity::Error, set, component, format!(
+                "the new build drops {gone}; a reload cannot remove a kind (restart Weave to)")));
+        }
+        let added: Vec<String> = now.iter().filter(|k| !lc.kinds.contains(k)).cloned().collect();
+        if !has_error(&findings) && !added.is_empty() {
+            if let Err(taken) = self.namespaces.claim(set, &added) {
+                for t in taken {
+                    findings.push(finding("WL316", Severity::Error, set, &t.name,
+                                          format!("{} is registered by {} already", t.name, t.owner)));
+                }
+            }
+        }
+        if has_error(&findings) {
+            provider.abandon(&planned, &lc.component);
+            report.findings = findings;
+            return finish(report);
+        }
+        match provider.swap(&planned, &lc.component, &now) {
+            Ok(n) => report.swapped = n,
+            Err(e) => {
+                findings.push(finding("WL321", Severity::Error, set, component,
+                                      format!("the open nodes keep the running build: {e}")));
+                provider.abandon(&planned, &lc.component);
+                for k in &added {
+                    self.namespaces.release_kind(set, k);
+                }
+                report.findings = findings;
+                return finish(report);
+            }
+        }
+        provider.commit(&planned, &lc.component);
+        if let Some(held) = self.loaded.get_mut(set) {
+            if let Some(c) = held.components.iter_mut().find(|c| c.component.id == component) {
+                c.kinds = now.clone();
+            }
+            held.findings.retain(|f| f.location != component);
+            held.findings.extend(findings.iter().filter(|f| f.severity != Severity::Error).cloned());
+        }
+        report.outcome = Outcome::Loaded;
+        report.kinds = now;
+        report.added = added;
+        report.findings = findings;
+        finish(report)
+    }
+
     /// Forget set *id*: release its kinds. Returns them. (Its classes stay
     /// where the provider put them; dropping those is the provider's.)
     pub fn unload(&mut self, id: &str) -> Vec<String> {
@@ -581,6 +730,7 @@ impl Host {
             "weave": self.info.weave.to_string(),
             "providers": self.info.providers.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
             "crates": self.info.crates,
+            "libraries": self.info.libraries,
             "drafts": self.info.policy.drafts,
             "sets": self.loaded.values().map(|s| json!({
                 "id": s.manifest.id,
@@ -607,6 +757,7 @@ pub fn host_info(version: &str, providers: &[ProviderKind], crates: &[&str], pol
         policy,
         providers: providers.iter().copied().collect(),
         crates: crates.iter().map(|c| c.to_string()).collect(),
+        libraries: false,
     })
 }
 

@@ -117,8 +117,9 @@ pub enum Event {
     /// `Wire` events for what moved come with it.
     Shape(NodeId),
     /// A placeholder was bound to the kind it stood in for, now that its
-    /// plugin is loaded (P2, reconcile): same node, same uid and wires, a
-    /// real kernel. A view replaces its ghost item with the kind's own.
+    /// plugin is loaded (P2, reconcile), or a node's kind was reloaded with
+    /// a new kernel (P4, [`Engine::swap_kernels`]): same node, same uid and
+    /// wires, ports as the kind now declares them. A view rebuilds its item.
     Rebound(NodeId),
 }
 
@@ -323,6 +324,32 @@ impl Job {
     }
 }
 
+/// One class's part of a reload ([`Engine::swap_kernels`]): its spec as
+/// the new kernel declares it, and how to make the new kernel.
+pub struct Swap<'a> {
+    pub class: &'a str,
+    pub spec: &'a NodeSpec,
+    pub make: &'a dyn Fn() -> Box<dyn Kernel>,
+}
+
+/// Why a reload's swap changed nothing.
+#[derive(Debug)]
+pub enum SwapError {
+    /// These nodes still have a job in flight: wait, then swap.
+    Busy(Vec<NodeId>),
+    /// This node's state could not be carried to the new kernel.
+    Adopt { node: NodeId, error: KernelError },
+}
+
+impl std::fmt::Display for SwapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SwapError::Busy(ids) => write!(f, "{} node(s) still computing", ids.len()),
+            SwapError::Adopt { node, error } => write!(f, "node {}: {error}", node.0),
+        }
+    }
+}
+
 /// The engine: nodes, wires, caches.
 pub struct Engine {
     nodes: Vec<Option<NodeData>>,
@@ -334,6 +361,9 @@ pub struct Engine {
     event_kinds: Option<Vec<&'static str>>,
     pools: HashMap<usize, rayon::ThreadPool>,
     fence: Fence,
+    /// Classes held for a reload ([`Engine::hold`]): none of their nodes
+    /// starts a job, and a pull serves their caches.
+    held: HashSet<String>,
     /// A host (the canvas) decides what evaluates and when: a pull never
     /// evaluates a dirty source, it serves the cache; and the host keeps
     /// the dirty flags (wiring does not dirty anything).
@@ -390,6 +420,7 @@ impl Engine {
             pools: HashMap::new(),
             host_driven: false,
             fence: Fence::new(),
+            held: HashSet::new(),
         }
     }
 
@@ -768,6 +799,77 @@ impl Engine {
         self.emit(Event::Rebound(id));
         self.set_dirty(id);
         Ok(())
+    }
+
+    // ── reloading (P4) ──────────────────────────────────────────────
+
+    /// Hold *class* for a reload: from now on none of its nodes starts a
+    /// job (they stay dirty, and a pull serves their caches) until
+    /// [`Engine::release`]. Jobs already running finish as they are.
+    pub fn hold(&mut self, class: &str) {
+        self.held.insert(class.to_string());
+    }
+
+    /// Stop holding *class*.
+    pub fn release(&mut self, class: &str) {
+        self.held.remove(class);
+    }
+
+    pub fn is_held(&self, class: &str) -> bool {
+        self.held.contains(class)
+    }
+
+    /// The nodes of *class*.
+    pub fn nodes_of(&self, class: &str) -> Vec<NodeId> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| n.as_ref().filter(|n| n.class_name == class).map(|_| NodeId(i as u32)))
+            .collect()
+    }
+
+    /// The nodes of *class* with a job in flight.
+    pub fn busy(&self, class: &str) -> Vec<NodeId> {
+        self.nodes_of(class).into_iter().filter(|id| self.n(*id).computing).collect()
+    }
+
+    /// Give every node of each swap's class a new kernel and the class's
+    /// (new) spec: the swap step of a hot reload (manifest P4).
+    ///
+    /// All or nothing. First every node's new kernel adopts the state the
+    /// old one holds ([`Kernel::adopt`], which migrates it across a state
+    /// api change); if any adoption fails, or any node of a class still has
+    /// a job in flight, nothing changes and the old kernels stay. Then each
+    /// node is rebound as [`Engine::rebind`] does (same id, uid, title,
+    /// state and the wires of every port the spec keeps), which dirties it
+    /// and emits [`Event::Rebound`]. Not an undo step: the document holds
+    /// what it held.
+    ///
+    /// A caller holds the classes first ([`Engine::hold`]) and calls this
+    /// once [`Engine::busy`] is empty, so no job starts in between.
+    pub fn swap_kernels(&mut self, swaps: &[Swap<'_>]) -> Result<Vec<NodeId>, SwapError> {
+        let mut busy = Vec::new();
+        for swap in swaps {
+            busy.extend(self.busy(swap.class));
+        }
+        if !busy.is_empty() {
+            return Err(SwapError::Busy(busy));
+        }
+        let mut planned: Vec<(NodeId, &NodeSpec, Box<dyn Kernel>)> = Vec::new();
+        for swap in swaps {
+            for id in self.nodes_of(swap.class) {
+                let old = self.n(id).kernel.as_ref().map(|k| k.get_state()).unwrap_or_default();
+                let mut kernel = (swap.make)();
+                kernel.adopt(&old).map_err(|error| SwapError::Adopt { node: id, error })?;
+                planned.push((id, swap.spec, kernel));
+            }
+        }
+        let mut done = Vec::with_capacity(planned.len());
+        for (id, spec, kernel) in planned {
+            self.rebind(id, spec, kernel).map_err(|_| SwapError::Busy(vec![id]))?;
+            done.push(id);
+        }
+        Ok(done)
     }
 
     /// Tell the host something a caller of the engine did (the document's
@@ -1697,7 +1799,7 @@ impl Engine {
     /// Whether a pull evaluates this node (`request_data`'s conditions).
     fn pullable(&self, id: NodeId) -> bool {
         let n = self.n(id);
-        if n.opaque {
+        if n.opaque || self.held.contains(&n.class_name) {
             return false;
         }
         match n.state {
@@ -1813,6 +1915,9 @@ impl Engine {
         label: Option<&str>,
     ) -> Result<Option<Job>, EngineError> {
         self.node(id)?;
+        if self.held.contains(&self.n(id).class_name) {
+            return Ok(None);
+        }
         {
             let node = self.n_mut(id);
             if node.state == NodeState::Disabled || node.computing {
@@ -2005,6 +2110,10 @@ impl Engine {
     }
 
     fn prepare_in(&mut self, id: NodeId, visited: Option<&mut HashSet<NodeId>>, site: &str) -> Option<Job> {
+        if self.held.contains(&self.n(id).class_name) {
+            // Held for a reload: it stays dirty and runs on the new kernel.
+            return None;
+        }
         {
             let node = self.n_mut(id);
             if node.state == NodeState::Disabled || node.computing {
@@ -2305,8 +2414,9 @@ impl Engine {
     ///
     /// The graph is cut into levels (a node's level is one past its
     /// deepest dirty predecessor).  Per level: gather every job on this
-    /// thread, compute them in parallel on `threads` workers (rayon's
-    /// global pool if `None`), finish them in order.  A graph with a
+    /// thread, compute them in parallel on `threads` workers (the thread
+    /// budget's pool, [`crate::budget::pool`], if `None`), finish them in
+    /// order.  A graph with a
     /// cycle runs sequentially.  Results equal [`Engine::run`]'s.
     pub fn run_parallel(&mut self, roots: Option<&[NodeId]>, threads: Option<usize>) {
         let (order, cyclic) = self.closure_order(roots);
@@ -2334,13 +2444,17 @@ impl Engine {
                     }
                 }
             }
+            // In the budget's pool (or the one asked for), a single job too:
+            // a kernel's own parallel loops then nest on that pool instead
+            // of starting rayon's global one beside it (P4, the budget).
+            let pool = match threads.and_then(|t| self.pools.get(&t)) {
+                Some(pool) => pool,
+                None => crate::budget::pool(),
+            };
             if jobs.len() > 1 {
-                match threads.and_then(|t| self.pools.get(&t)) {
-                    Some(pool) => pool.install(|| jobs.par_iter_mut().for_each(Job::run)),
-                    None => jobs.par_iter_mut().for_each(Job::run),
-                }
+                pool.install(|| jobs.par_iter_mut().for_each(Job::run));
             } else {
-                jobs.iter_mut().for_each(Job::run);
+                pool.install(|| jobs.iter_mut().for_each(Job::run));
             }
             for job in jobs {
                 self.finish(job);

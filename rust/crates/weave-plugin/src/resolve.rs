@@ -21,6 +21,9 @@ pub struct HostInfo {
     pub providers: BTreeSet<ProviderKind>,
     /// Native kernel crates compiled into it.
     pub crates: BTreeSet<String>,
+    /// Whether it loads native libraries (`provider = "native"` with a
+    /// `path`; P4).
+    pub libraries: bool,
 }
 
 /// A set that can load, with the components that will start.
@@ -86,9 +89,9 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
                         host.crates.iter().cloned().collect::<Vec<_>>().join(", "))));
                     continue;
                 }
-                (None, Some(_)) => {
+                (None, Some(_)) if !host.libraries => {
                     out.push(finding("WL311", Severity::Warning, id, &format!("{at}.path"),
-                                     format!("{}: native libraries load from P4 on; the component is skipped", c.id)));
+                                     format!("{}: this Weave does not load native libraries; the component is skipped", c.id)));
                     continue;
                 }
                 _ => {}

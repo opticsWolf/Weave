@@ -8,6 +8,7 @@ authors.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+weave-array = { path = "../weave-array" }
 indexmap.workspace = true
 rayon.workspace = true
 serde.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "weave-node-macros"
+description = "The #[derive(Node)] macro of the weave-node SDK: a node's declaration, input reading and output writing from one struct."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }

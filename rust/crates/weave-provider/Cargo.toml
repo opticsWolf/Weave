@@ -1,0 +1,29 @@
+[package]
+name = "weave-provider"
+description = "Weave's out-of-process and out-of-build providers (manifest P4): WASM components on wasmtime, native libraries over the C ABI, child processes over pipes and shared memory; their kernels, and hot reload."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["wasm"]
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
+
+[dependencies]
+weave-array = { path = "../weave-array" }
+weave-contracts = { path = "../weave-contracts" }
+weave-core = { path = "../weave-core" }
+weave-lint = { path = "../weave-lint" }
+weave-node = { path = "../../sdk/weave-node" }
+weave-plugin = { path = "../weave-plugin" }
+indexmap.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+libloading = "0.8"
+wasmtime = { version = "49", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std", "cache", "parallel-compilation", "anyhow", "pooling-allocator"] }
+wasmtime-wasi = { version = "49", optional = true, default-features = false, features = ["p2"] }
+
+[dev-dependencies]
+indexmap.workspace = true

@@ -341,6 +341,15 @@ pub trait Kernel: Send {
     }
     fn set_state(&mut self, _state: &Value) {}
 
+    /// Take over *previous*, the state a node's old kernel held, when a
+    /// reload gives the node this kernel (P4). A kernel whose state has a
+    /// version migrates it here; an error keeps the old kernel. The
+    /// default is [`Kernel::set_state`].
+    fn adopt(&mut self, previous: &Value) -> Result<(), KernelError> {
+        self.set_state(previous);
+        Ok(())
+    }
+
     /// The node's main-thread half, if it has one: button handlers and
     /// the after-run hook. Asked once, when the kernel joins a node; the
     /// handle stays with the node while a job holds the kernel, so a

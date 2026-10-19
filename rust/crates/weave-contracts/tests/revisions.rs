@@ -69,3 +69,98 @@ fn a_stable_revision_binds_and_others_say_why_not() {
     r.draft = false;
     assert!(bind(&r, strict).is_ok());
 }
+
+fn package(rev: &weave_contracts::Revision) -> (wit_parser::Resolve, wit_parser::PackageId) {
+    let mut resolve = wit_parser::Resolve::default();
+    let dir = std::env::temp_dir().join(format!("weave-wit-pkg-{}-{}-{}", rev.major, rev.minor, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in rev.files.iter().filter(|f| f.name.ends_with(".wit")) {
+        std::fs::write(dir.join(f.name), f.text).unwrap();
+    }
+    let (id, _) = resolve.push_dir(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    (resolve, id)
+}
+
+/// Every function of a package, as `interface.name: signature`, with the
+/// package version left out (a minor revision is a new package version).
+fn surface(rev: &weave_contracts::Revision) -> std::collections::BTreeMap<String, String> {
+    use wit_parser::{TypeDefKind, WorldItem};
+    let (resolve, id) = package(rev);
+    let mut out = std::collections::BTreeMap::new();
+    let sig = |f: &wit_parser::Function| {
+        let params: Vec<String> = f.params.iter().map(|(n, t)| format!("{n}: {t:?}")).collect();
+        format!("({}) -> {:?}", params.join(", "), f.result)
+    };
+    let pkg = &resolve.packages[id];
+    for (name, iface) in &pkg.interfaces {
+        let iface = &resolve.interfaces[*iface];
+        for (fname, f) in &iface.functions {
+            out.insert(format!("{name}.{fname}"), sig(f));
+        }
+        for (tname, ty) in &iface.types {
+            let def = &resolve.types[*ty];
+            let shape = match &def.kind {
+                TypeDefKind::Record(r) => format!("record {:?}", r.fields.iter().map(|f| (&f.name, f.ty)).collect::<Vec<_>>()),
+                TypeDefKind::Variant(v) => format!("variant {:?}", v.cases.iter().map(|c| (&c.name, c.ty)).collect::<Vec<_>>()),
+                other => format!("{}", other.as_str()),
+            };
+            out.insert(format!("{name}.type {tname}"), shape);
+        }
+    }
+    let world = resolve.select_world(&[id], Some("node")).unwrap();
+    for (key, item) in &resolve.worlds[world].exports {
+        if let WorldItem::Function(f) = item {
+            out.insert(format!("export {}", resolve.name_world_key(key)), sig(f));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_minor_revision_only_adds() {
+    let node: Vec<_> = revisions("weave-node").collect();
+    for pair in node.windows(2) {
+        let (old, new) = (pair[0], pair[1]);
+        if old.major != new.major {
+            continue;
+        }
+        let (a, b) = (surface(old), surface(new));
+        for (name, shape) in &a {
+            // Type ids differ between two resolves; the shape's text names
+            // them by arena index, so compare what can be compared.
+            let other = b.get(name).unwrap_or_else(|| panic!("{} drops {name}, which {} has", new.name(), old.name()));
+            if !name.contains(".type ") {
+                assert_eq!(shape.matches(',').count(), other.matches(',').count(), "{name} changed in {}", new.name());
+            } else {
+                assert_eq!(shape.split(' ').next(), other.split(' ').next(), "{name} changed kind in {}", new.name());
+            }
+        }
+        let added: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
+        assert!(!added.is_empty(), "{} adds nothing to {}", new.name(), old.name());
+    }
+}
+
+#[test]
+fn the_draft_binds_only_behind_the_flag_and_carries_every_binding() {
+    let draft = bind_str("weave-node 1.1-draft", Policy { drafts: true }).unwrap();
+    let rev = draft.revision;
+    assert_eq!(rev.status, Status::Draft);
+    assert_eq!(bind_str("weave-node 1.1-draft", Policy::default()).unwrap_err().rule, "WL402");
+    // Not yet what a new component is built against.
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.0");
+    // The C header names the revision the table gives it, as stable.
+    let header = rev.file("weave_node.h").unwrap();
+    let stable = format!("{} {}.{}", rev.contract, rev.major, rev.minor);
+    assert!(header.contains(&format!("#define WEAVE_NODE_REVISION \"{stable}\"")), "{stable}");
+    for symbol in ["weave_node_revision", "weave_node_declarations", "weave_node_compute", "weave_node_migrate",
+                   "weave_node_set_threads", "weave_node_release"] {
+        assert!(header.contains(&format!("{symbol}(")), "{symbol}");
+    }
+    let protocol = rev.file("process.md").unwrap();
+    for op in ["hello", "describe", "declarations", "threads", "compute", "result", "error", "cancel", "migrate",
+               "migrated", "bye", "status", "progress", "set_state"] {
+        assert!(protocol.contains(&format!("\"op\": \"{op}\"")), "{op}");
+    }
+}

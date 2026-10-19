@@ -77,6 +77,13 @@ impl Namespaces {
         names
     }
 
+    /// Release one kind of *set* (a reload that added it failed).
+    pub fn release_kind(&mut self, set: &str, name: &str) {
+        if self.owner.get(name).is_some_and(|o| o == set) {
+            self.owner.remove(name);
+        }
+    }
+
     /// The bare name a kind refers to, if it is registered: a full name
     /// must name the right set; a bare name is looked up as it is.
     pub fn resolve<'k>(&self, kind: &'k str) -> Option<&'k str> {

@@ -1,0 +1,26 @@
+package weave:node@1.1.0;
+
+/// A component that provides node kinds.
+world node {
+  use types.{declaration, value};
+  import host;
+
+  /// Every kind this component provides.
+  export describe: func() -> list<declaration>;
+
+  /// One evaluation of `kind`: named inputs, the parameters as JSON and
+  /// the saved state, if any, in; named outputs, or an error message, out.
+  export compute: func(kind: string, inputs: list<tuple<string, value>>,
+                       params: string, state: option<string>)
+                  -> result<list<tuple<string, value>>, string>;
+
+  /// Every kind's full declaration (1.1): a JSON list of
+  /// `weave-declaration-1` objects, with the control schema, metadata,
+  /// examples and state version that `describe` cannot carry.
+  export declarations: func() -> string;
+
+  /// Bring `state`, saved by `kind` under state api `from-api`, to the
+  /// kind's current api (1.1). The host calls it when a reload or a load
+  /// meets state of an older api; an error keeps the old kernel.
+  export migrate: func(kind: string, from-api: u32, state: string) -> result<string, string>;
+}

@@ -1,0 +1,84 @@
+//! What every provider of this crate is to the host: a [`Backend`].
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value as Json;
+use sha2::{Digest, Sha256};
+use weave_core::declaration::Declaration;
+use weave_node::{Host, Value};
+
+/// One loaded artefact (a component, a library, an executable): its
+/// declarations, and the calls the contract has.
+pub trait Backend: Send + Sync {
+    /// `"library libdemo_kernels-3.so"`: for messages.
+    fn describe(&self) -> String;
+    /// The contract revision it was bound under (`"weave-node 1.1"`).
+    fn revision(&self) -> &str;
+    /// Every kind it provides.
+    fn declarations(&self) -> &[Declaration];
+    /// One evaluation of *kind*.
+    fn compute(
+        &self,
+        kind: &str,
+        inputs: Vec<(String, Value)>,
+        params: serde_json::Map<String, Json>,
+        state: Option<String>,
+        host: &mut dyn Host,
+    ) -> Result<Vec<(String, Value)>, String>;
+    /// Bring *state* of *kind* from state api *from*.
+    fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String>;
+    /// The threads one evaluation uses: its allowance, reserved from the
+    /// budget while it runs (1 for WASM: one core per instance).
+    fn threads(&self) -> usize;
+}
+
+/// Declarations as a kernel's `declarations` call gives them: a JSON list
+/// of `weave-declaration-1` objects. The provider and language are set
+/// here, and the state signature computed where the guest left it empty.
+pub fn read_declarations(text: &str, provider: &str) -> Result<Vec<Declaration>, String> {
+    let mut decls = weave_lint::parse_declarations(text)?;
+    for d in &mut decls {
+        d.provider = provider.to_string();
+        if d.language.is_empty() {
+            d.language = "rust".into();
+        }
+        if d.format.is_empty() {
+            d.format = weave_core::declaration::FORMAT.into();
+        }
+        if d.state.signature.is_empty() {
+            d.state.signature = d.signature();
+        }
+    }
+    Ok(decls)
+}
+
+/// The SHA-256 of a file, hex.
+pub fn file_digest(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Where versioned copies of loaded artefacts go: one folder per process.
+pub fn cache_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join("weave-plugin-cache").join(std::process::id().to_string());
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Copy *path* to a new, versioned name in [`cache_dir`] and return it.
+///
+/// Every build gets its own file: Windows locks a loaded library and macOS
+/// caches libraries by path, so a reload must never load from the name a
+/// running build was loaded from, and a rebuild must never write over a
+/// loaded file.
+pub fn versioned_copy(path: &Path) -> Result<PathBuf, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let digest = file_digest(path)?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("artefact");
+    let ext = path.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let target = cache_dir().join(format!("{stem}-{n}-{}{ext}", &digest[..12]));
+    std::fs::copy(path, &target).map_err(|e| format!("{} -> {}: {e}", path.display(), target.display()))?;
+    Ok(target)
+}

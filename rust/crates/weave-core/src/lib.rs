@@ -48,13 +48,16 @@
 //! assert_eq!(eng.request(mul, "result").unwrap(), Value::Float(42.0));
 //! ```
 
-pub mod array;
+/// The array layer, shared with the guest SDK (`weave-array`).
+pub use weave_array::array;
 pub mod bindings;
+pub mod budget;
 pub mod declaration;
 pub mod document;
 pub mod engine;
 pub mod fence;
-pub mod ffi;
+/// The Arrow C Data Interface (`weave-array`).
+pub use weave_array::ffi;
 pub mod history;
 pub mod kernels;
 pub mod node;
@@ -64,8 +67,8 @@ pub mod types;
 pub mod value;
 
 pub use bindings::{BindingError, BindingEvent, Bindings, ParamView, SurfaceId, SurfaceKind};
-pub use document::{DocError, Document, NodeFactory, NodeMeta, NodeSnapshot, Op};
-pub use engine::{Engine, EngineError, Event, Job, NodeId, Pulled};
+pub use document::{DocError, Document, Factories, NodeFactory, NodeMeta, NodeSnapshot, Op};
+pub use engine::{Engine, EngineError, Event, Job, NodeId, Pulled, Swap, SwapError};
 pub use fence::{Fence, FenceToken};
 pub use history::{Change, Coalesce, History, HistoryConfig, HistoryEvent, Kind, Pushed};
 pub use node::{Context, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role};

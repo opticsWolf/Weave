@@ -1,0 +1,11 @@
+[package]
+name = "weave-array"
+description = "Weave's array layer: typed N-dimensional arrays with Arrow's memory layout, and the Arrow C Data Interface. Shared by the host and the guest SDK, so both sides of a plugin boundary read the same structs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true

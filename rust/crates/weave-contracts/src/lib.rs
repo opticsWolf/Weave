@@ -69,6 +69,10 @@ pub enum Binder {
     Kernel,
     /// The WIT world, for components (the WASM provider, P4).
     Component,
+    /// The C ABI of `weave_node.h`, for native libraries (P4).
+    Library,
+    /// The framed protocol of `process.md`, for child processes (P4).
+    Process,
     /// `weave_control::Control`: the JSON-RPC dispatcher.
     Control,
     /// `weave_control::ops`: ops as JSON.
@@ -82,6 +86,8 @@ impl Binder {
         match self {
             Binder::Kernel => "kernel",
             Binder::Component => "component",
+            Binder::Library => "library",
+            Binder::Process => "process",
             Binder::Control => "control",
             Binder::Ops => "ops",
             Binder::Manifest => "manifest",
@@ -165,6 +171,18 @@ pub const TABLE: &[Revision] = &[
         frozen: Some("5a12e86a66af6e4171cca3529ecd2eb20688221b77a2af24b0a5cee49dd6b62f"),
         summary: "A kernel: declarations out, inputs and parameters in, outputs or an error out; \
                   status, progress and cancellation from the host.",
+    },
+    Revision {
+        contract: "weave-node",
+        major: 1,
+        minor: 1,
+        status: Status::Draft,
+        binders: &[Binder::Component, Binder::Library, Binder::Process],
+        files: files!("weave-node/1.1-draft": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"),
+        frozen: None,
+        summary: "1.0, plus: a guest makes arrays and reads their elements directly, sets the state it saves, \
+                  declares itself in full and migrates old state; the C ABI for native libraries and the \
+                  framed protocol for child processes.",
     },
     Revision {
         contract: "weave-control",

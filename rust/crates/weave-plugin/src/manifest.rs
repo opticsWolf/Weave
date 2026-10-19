@@ -159,6 +159,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL317", Severity::Warning, "a node kind the component lists but does not provide, or provides but does not list"),
     ("WL318", Severity::Error, "a port type's schema is missing or not JSON"),
     ("WL319", Severity::Error, "a node asks for a capability its set does not request"),
+    ("WL320", Severity::Error, "a reload this host cannot make (not loaded, a pinned artefact, a kind removed)"),
+    ("WL321", Severity::Error, "a reload the open nodes refused (still computing, or their state does not migrate)"),
 ];
 
 pub(crate) fn finding(rule: &str, severity: Severity, plugin: &str, location: &str, message: impl Into<String>) -> Finding {

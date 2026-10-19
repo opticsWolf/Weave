@@ -216,6 +216,17 @@ pub trait NodeFactory: Send + Sync {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)>;
 }
 
+/// Several factories, asked in order: the first that builds a class
+/// builds it (the core's catalog, then the kinds plugins registered).
+#[derive(Clone, Default)]
+pub struct Factories(pub Vec<Arc<dyn NodeFactory>>);
+
+impl NodeFactory for Factories {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        self.0.iter().find_map(|f| f.make(class_name))
+    }
+}
+
 impl NodeFactory for Catalog {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
         let e = self.for_class(class_name).or_else(|| self.get(class_name))?;

@@ -582,6 +582,14 @@ impl Array {
     }
 }
 
+/// An empty `float64` vector: what a node's output field holds before
+/// its kernel sets it.
+impl Default for Array {
+    fn default() -> Self {
+        Array::vector::<f64>(Vec::new())
+    }
+}
+
 impl PartialEq for Array {
     /// Same dtype, shape, nulls and element bytes (so `NaN == NaN`, as
     /// bytes).

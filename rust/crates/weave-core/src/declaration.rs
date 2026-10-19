@@ -338,6 +338,58 @@ impl Declaration {
     }
 }
 
+impl Declaration {
+    /// The engine's spec for a node of this kind: what a kernel that
+    /// arrives as a declaration only (a WASM component, a native library,
+    /// a child process; P4) is built with. Value controls become
+    /// parameters with their defaults (`BIDIRECTIONAL` ones back the input
+    /// of the same name), displays and progress bars become displays,
+    /// actions buttons; layout rows have no parameter.
+    pub fn to_spec(&self) -> NodeSpec {
+        let mut spec = NodeSpec::new(&self.kind);
+        let title = self.meta.title.clone().or_else(|| self.meta.name.clone());
+        if let Some(t) = title.filter(|t| !t.is_empty()) {
+            spec.title = t;
+        }
+        for p in &self.inputs {
+            spec = spec.input(&p.name, &p.datatype);
+        }
+        for p in &self.outputs {
+            spec = spec.output(&p.name, &p.datatype);
+        }
+        for c in &self.controls {
+            let Some(name) = c.name.as_deref() else { continue };
+            let default = c.default.as_ref().map(Value::from_json).unwrap_or_default();
+            match c.kind.as_str() {
+                "action" => {
+                    let label = c.text.clone().or_else(|| c.label.clone()).unwrap_or_else(|| name.to_string());
+                    spec = spec.action(name, &label, c.enabled != Some(false));
+                }
+                "display" | "progress" => spec = spec.param(name, Role::Display, default),
+                kind if crate::declaration::LAYOUT_KINDS.contains(&kind) => {}
+                _ => {
+                    let role = c.role.as_deref().and_then(Role::parse).unwrap_or(Role::Internal);
+                    spec = spec.param(name, role, default);
+                    if let Some(last) = spec.params.last_mut() {
+                        last.persist = c.persisted != Some(false);
+                        last.enabled = c.enabled != Some(false);
+                    }
+                }
+            }
+        }
+        spec.manual = self.execution.ends_with("manual");
+        spec.structure_keys = self.structure.keys.clone();
+        let class = self.meta.class.clone().unwrap_or_else(|| "Plugins".into());
+        spec.about = Some(crate::node::About {
+            class,
+            subclass: self.meta.subclass.clone(),
+            description: self.meta.description.clone().unwrap_or_default(),
+            tags: self.meta.tags.clone(),
+        });
+        spec
+    }
+}
+
 /// JSON with object keys sorted at every level and no whitespace: the form
 /// [`Declaration::signature`] hashes (Python: `json.dumps(sort_keys=True,
 /// separators=(",", ":"), ensure_ascii=False)`).
@@ -392,6 +444,21 @@ mod tests {
         let mut renamed = decl.clone();
         renamed.controls[0].name = Some("renamed".into());
         assert_ne!(renamed.signature(), decl.signature());
+    }
+
+    #[test]
+    fn a_declaration_gives_the_spec_it_came_from() {
+        let catalog = Catalog::builtin();
+        let entry = catalog.get("weave.math.arithmetic").unwrap();
+        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        let spec = decl.to_spec();
+        let again = Declaration::from_spec(entry.kind, &spec);
+        assert_eq!(again.signature(), decl.signature(), "the same ports and saved controls");
+        assert_eq!(spec.inputs.len(), entry.spec.inputs.len());
+        assert_eq!(spec.params.len(), entry.spec.params.len());
+        for (a, b) in spec.params.iter().zip(&entry.spec.params) {
+            assert_eq!((a.name.as_str(), a.role, &a.default, a.persist), (b.name.as_str(), b.role, &b.default, b.persist));
+        }
     }
 
     #[test]

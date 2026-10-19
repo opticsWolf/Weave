@@ -1,0 +1,379 @@
+//! # weave-provider: kernels from outside Weave's build (manifest P4)
+//!
+//! Three providers start a plugin component and run its kinds' kernels:
+//!
+//! | provider | artefact | isolation | one kernel on many cores | reload |
+//! |---|---|---|---|---|
+//! | `wasm` ([`wasm`]) | a `weave:node` component | sandboxed | no (one core per instance) | yes |
+//! | `native` with `path` ([`library`]) | a library exporting `weave_node.h` | none | yes, within its allowance | yes |
+//! | `process` ([`process`]) | an executable speaking `process.md` | crash-safe | yes, within its allowance | yes (a restart) |
+//!
+//! Each is a [`Backend`]; every kind of a started component becomes a
+//! [`KindEntry`] in a [`Registry`], which builds nodes for documents
+//! (a [`weave_core::NodeFactory`]) with a [`PluginKernel`] each.
+//! [`Components`] is the plugin host's [`weave_plugin::Provider`] for
+//! them, including **hot reload**: the new build starts beside the old
+//! one, is linted, and every open node of its kinds is swapped to it at a
+//! quiet point with its state migrated ([`swap_engine`]); a failure at any
+//! step keeps the old build and every node as it was.
+
+pub mod backend;
+pub mod kernel;
+pub mod library;
+pub mod process;
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime};
+
+use weave_contracts::{Binder, ContractRef};
+use weave_core::declaration::Declaration;
+use weave_core::node::{Kernel, NodeSpec};
+use weave_core::{Engine, NodeFactory, Swap, SwapError};
+use weave_plugin::{Component, Planned, Provider, ProviderKind, Started};
+
+pub use backend::Backend;
+pub use kernel::PluginKernel;
+
+/// One kind of a started component.
+pub struct KindEntry {
+    pub declaration: Declaration,
+    pub spec: NodeSpec,
+    pub backend: Arc<dyn Backend>,
+}
+
+impl KindEntry {
+    pub fn new(declaration: Declaration, backend: Arc<dyn Backend>) -> KindEntry {
+        let spec = declaration.to_spec();
+        KindEntry { declaration, spec, backend }
+    }
+
+    /// A kernel for one node of this kind.
+    pub fn kernel(&self) -> Box<dyn Kernel> {
+        let ports = self.declaration.inputs.iter().map(|p| p.name.clone()).collect();
+        let api = self.declaration.state.api.max(0) as u32;
+        Box::new(PluginKernel::new(self.backend.clone(), &self.declaration.kind, ports, api))
+    }
+}
+
+/// The kinds plugin components provide, by class name: a node factory.
+#[derive(Clone, Default)]
+pub struct Registry {
+    kinds: Arc<RwLock<HashMap<String, Arc<KindEntry>>>>,
+}
+
+impl Registry {
+    pub fn get(&self, class: &str) -> Option<Arc<KindEntry>> {
+        self.kinds.read().unwrap().get(class).cloned()
+    }
+
+    pub fn insert(&self, entries: &[Arc<KindEntry>]) {
+        let mut k = self.kinds.write().unwrap();
+        for e in entries {
+            k.insert(e.declaration.kind.clone(), e.clone());
+        }
+    }
+
+    pub fn remove(&self, classes: &[String]) {
+        let mut k = self.kinds.write().unwrap();
+        for c in classes {
+            k.remove(c);
+        }
+    }
+
+    pub fn classes(&self) -> Vec<String> {
+        let mut c: Vec<String> = self.kinds.read().unwrap().keys().cloned().collect();
+        c.sort();
+        c
+    }
+
+    /// Every kind's declaration.
+    pub fn declarations(&self) -> Vec<Declaration> {
+        let k = self.kinds.read().unwrap();
+        let mut out: Vec<Declaration> = k.values().map(|e| e.declaration.clone()).collect();
+        out.sort_by(|a, b| a.kind.cmp(&b.kind));
+        out
+    }
+}
+
+impl NodeFactory for Registry {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        let e = self.get(class_name)?;
+        Some((e.spec.clone(), e.kernel()))
+    }
+}
+
+/// The binder a provider needs.
+fn binder_of(provider: ProviderKind) -> Option<Binder> {
+    match provider {
+        ProviderKind::Wasm => Some(Binder::Component),
+        ProviderKind::Native => Some(Binder::Library),
+        ProviderKind::Process => Some(Binder::Process),
+        ProviderKind::Python => None,
+    }
+}
+
+/// Whether this crate starts *component* (the others are the Python
+/// host's, or compiled in).
+pub fn serves(component: &Component) -> bool {
+    match component.provider {
+        ProviderKind::Wasm | ProviderKind::Process => true,
+        ProviderKind::Native => component.crate_name.is_none() && component.path.is_some(),
+        ProviderKind::Python => false,
+    }
+}
+
+/// Start *component*'s artefact under *set_dir*, binding the revision its
+/// manifest entry names, with a thread allowance of *threads*.
+pub fn open(set_dir: &Path, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
+    let rel = component.path.as_deref().ok_or_else(|| format!("{} has no artefact path", component.id))?;
+    let path = set_dir.join(rel);
+    let ContractRef { contract, major, minor, .. } = &component.contract;
+    let rev = weave_contracts::revisions(contract)
+        .find(|r| r.major == *major && r.minor == *minor)
+        .ok_or_else(|| format!("{}: this Weave has no {}", component.id, component.contract))?;
+    let binder = binder_of(component.provider).ok_or("a Python component is the Python host's")?;
+    if !rev.binders.contains(&binder) {
+        let with: Vec<String> = weave_contracts::revisions(contract)
+            .filter(|r| r.binders.contains(&binder))
+            .map(|r| r.name())
+            .collect();
+        return Err(format!(
+            "{} has no {} binding (a {} component is built against {})",
+            rev.name(), binder.as_str(), component.provider.as_str(),
+            if with.is_empty() { "a later revision".to_string() } else { with.join(" or ") }
+        ));
+    }
+    let revision = component.contract.to_string();
+    let backend: Arc<dyn Backend> = match component.provider {
+        ProviderKind::Native => Arc::new(library::LibraryBackend::open(&path, &revision, threads)?),
+        ProviderKind::Process => Arc::new(process::ProcessBackend::open(&path, &revision, threads)?),
+        #[cfg(feature = "wasm")]
+        ProviderKind::Wasm => Arc::new(wasm::WasmBackend::open(&path, &revision)?),
+        #[cfg(not(feature = "wasm"))]
+        ProviderKind::Wasm => return Err("this Weave is built without the WASM provider".into()),
+        ProviderKind::Python => unreachable!(),
+    };
+    Ok(backend)
+}
+
+/// Where a reload's swap happens: something that holds an engine (a
+/// document, a canvas's engine).
+pub trait SwapTarget: Send + Sync {
+    /// Run *f* on the engine, under whatever lock guards it.
+    fn with_engine(&self, f: &mut dyn FnMut(&mut Engine));
+}
+
+impl SwapTarget for Mutex<Engine> {
+    fn with_engine(&self, f: &mut dyn FnMut(&mut Engine)) {
+        let mut e = self.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut e)
+    }
+}
+
+/// Swap *target*'s nodes of the swaps' classes: hold the classes, wait
+/// (up to *wait*) until none of their nodes has a job in flight, swap
+/// them all ([`Engine::swap_kernels`]), release. The lock is let go while
+/// waiting, so running jobs can finish. How many nodes were swapped.
+pub fn swap_engine(target: &dyn SwapTarget, swaps: &[Swap<'_>], wait: Duration) -> Result<usize, String> {
+    target.with_engine(&mut |e| {
+        for s in swaps {
+            e.hold(s.class);
+        }
+    });
+    let deadline = Instant::now() + wait;
+    let result = loop {
+        let mut outcome = None;
+        target.with_engine(&mut |e| {
+            outcome = Some(e.swap_kernels(swaps));
+        });
+        match outcome.expect("with_engine runs the closure") {
+            Ok(ids) => break Ok(ids.len()),
+            Err(SwapError::Busy(ids)) if Instant::now() < deadline => {
+                let _ = ids;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(SwapError::Busy(ids)) => {
+                break Err(format!("{} node(s) were still computing after {:.1} s", ids.len(), wait.as_secs_f64()))
+            }
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    target.with_engine(&mut |e| {
+        for s in swaps {
+            e.release(s.class);
+        }
+    });
+    result
+}
+
+/// A started component.
+struct Running {
+    artefact: PathBuf,
+    digest: String,
+    modified: Option<SystemTime>,
+    entries: Vec<Arc<KindEntry>>,
+}
+
+impl Running {
+    fn start(set: &Planned, component: &Component, threads: usize) -> Result<Running, String> {
+        let artefact = set.dir.join(component.path.as_deref().unwrap_or(""));
+        let digest = backend::file_digest(&artefact)?;
+        let modified = std::fs::metadata(&artefact).and_then(|m| m.modified()).ok();
+        let backend = open(&set.dir, component, threads)?;
+        let entries = backend.declarations().iter().map(|d| Arc::new(KindEntry::new(d.clone(), backend.clone()))).collect();
+        Ok(Running { artefact, digest, modified, entries })
+    }
+
+    fn started(&self) -> Started {
+        Started { declarations: self.entries.iter().map(|e| e.declaration.clone()).collect(), types: Vec::new() }
+    }
+
+    fn kinds(&self) -> Vec<String> {
+        self.entries.iter().map(|e| e.declaration.kind.clone()).collect()
+    }
+}
+
+/// The plugin host's provider for WASM, native-library and child-process
+/// components, with hot reload.
+pub struct Components {
+    pub registry: Registry,
+    /// The thread allowance of library and child-process kernels (the
+    /// budget, unless set).
+    pub threads: usize,
+    /// How long a reload waits for running evaluations of its kinds.
+    pub wait: Duration,
+    /// Component id -> (set id, running build).
+    running: HashMap<String, (String, Running)>,
+    /// Started, not yet registered (load step 4 to 5).
+    pending: HashMap<String, Running>,
+    /// New builds staged by a reload.
+    staged: HashMap<String, Running>,
+    targets: Vec<Arc<dyn SwapTarget>>,
+}
+
+impl Default for Components {
+    fn default() -> Self {
+        Components::new(Registry::default())
+    }
+}
+
+impl Components {
+    pub fn new(registry: Registry) -> Components {
+        Components {
+            registry,
+            threads: weave_core::budget::total(),
+            wait: Duration::from_secs(30),
+            running: HashMap::new(),
+            pending: HashMap::new(),
+            staged: HashMap::new(),
+            targets: Vec::new(),
+        }
+    }
+
+    /// Reloads swap the nodes of *target* too.
+    pub fn attach(&mut self, target: Arc<dyn SwapTarget>) {
+        self.targets.push(target);
+    }
+
+    /// The components whose artefact changed on disk since it was started
+    /// (`(set, component)`): what a watcher reloads. A file touched but
+    /// unchanged is not.
+    pub fn changed(&mut self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (cid, (set, r)) in self.running.iter_mut() {
+            let modified = std::fs::metadata(&r.artefact).and_then(|m| m.modified()).ok();
+            if modified == r.modified {
+                continue;
+            }
+            match backend::file_digest(&r.artefact) {
+                Ok(d) if d != r.digest => out.push((set.clone(), cid.clone())),
+                Ok(_) => r.modified = modified,
+                Err(_) => {} // mid-write: look again next time
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The artefact a started component runs from.
+    pub fn artefact(&self, component: &str) -> Option<&Path> {
+        self.running.get(component).map(|(_, r)| r.artefact.as_path())
+    }
+
+    /// The backend a started component's kinds run on.
+    pub fn backend(&self, component: &str) -> Option<Arc<dyn Backend>> {
+        self.running.get(component).and_then(|(_, r)| r.entries.first()).map(|e| e.backend.clone())
+    }
+}
+
+impl Provider for Components {
+    fn instantiate(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
+        if !serves(component) {
+            return Err(format!("{} is not a WASM, library or process component", component.id));
+        }
+        let r = Running::start(set, component, self.threads)?;
+        let started = r.started();
+        self.pending.insert(component.id.clone(), r);
+        Ok(started)
+    }
+
+    fn register(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<(), String> {
+        let r = self.pending.remove(&component.id).ok_or_else(|| format!("{} was not started", component.id))?;
+        self.registry.insert(&r.entries);
+        self.running.insert(component.id.clone(), (set.manifest.id.clone(), r));
+        Ok(())
+    }
+
+    fn discard(&mut self, _set: &Planned, component: &Component) {
+        self.pending.remove(&component.id);
+        if let Some((_, r)) = self.running.remove(&component.id) {
+            self.registry.remove(&r.kinds());
+        }
+    }
+
+    fn stage(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
+        let r = Running::start(set, component, self.threads)?;
+        let started = r.started();
+        self.staged.insert(component.id.clone(), r);
+        Ok(started)
+    }
+
+    fn swap(&mut self, _set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
+        let staged = self.staged.get(&component.id).ok_or("nothing is staged")?;
+        let makes: Vec<(Arc<KindEntry>, Box<dyn Fn() -> Box<dyn Kernel>>)> = staged
+            .entries
+            .iter()
+            .map(|e| {
+                let entry = e.clone();
+                let make: Box<dyn Fn() -> Box<dyn Kernel>> = Box::new(move || entry.kernel());
+                (e.clone(), make)
+            })
+            .collect();
+        let swaps: Vec<Swap<'_>> = makes
+            .iter()
+            .map(|(e, make)| Swap { class: &e.declaration.kind, spec: &e.spec, make: make.as_ref() })
+            .collect();
+        let mut n = 0;
+        for t in &self.targets {
+            n += swap_engine(t.as_ref(), &swaps, self.wait)?;
+        }
+        Ok(n)
+    }
+
+    fn commit(&mut self, _set: &Planned, component: &Component) {
+        if let Some(r) = self.staged.remove(&component.id) {
+            self.registry.insert(&r.entries);
+            if let Some((_, running)) = self.running.get_mut(&component.id) {
+                *running = r;
+            }
+        }
+    }
+
+    fn abandon(&mut self, _set: &Planned, component: &Component) {
+        self.staged.remove(&component.id);
+    }
+}
