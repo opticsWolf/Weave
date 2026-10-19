@@ -1,0 +1,145 @@
+//! Clients of the control API: how a front end reaches a Weave.
+//!
+//! A front end holds a [`Client`] and nothing else of the Weave it shows:
+//! the same view code runs on a document in this process ([`Local`], with
+//! the `local` feature), a headless Weave run as a child process or a canvas
+//! serving TCP ([`LineClient`] over the stream).
+
+use std::io::{BufRead, BufReader, Write};
+
+use serde_json::{json, Value as J};
+
+/// A refusal or a transport failure, as the API reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl ViewError {
+    /// `INTERNAL`: the transport failed (the server closed, a line was not JSON).
+    pub const TRANSPORT: i64 = -32603;
+
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        ViewError { code, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ViewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for ViewError {}
+
+/// One call of the control API.
+pub trait Client {
+    fn call(&mut self, method: &str, params: J) -> Result<J, ViewError>;
+
+    /// Events pushed to this client since the last call (`weave.events`
+    /// notifications); a client that does not subscribe has none.
+    fn pushed(&mut self) -> Vec<J> {
+        Vec::new()
+    }
+}
+
+impl<C: Client + ?Sized> Client for Box<C> {
+    fn call(&mut self, method: &str, params: J) -> Result<J, ViewError> {
+        (**self).call(method, params)
+    }
+    fn pushed(&mut self) -> Vec<J> {
+        (**self).pushed()
+    }
+}
+
+/// A client over a newline-delimited JSON stream (a child's stdio, TCP).
+pub struct LineClient<R: BufRead, W: Write> {
+    reader: R,
+    writer: W,
+    next: u64,
+    pushed: Vec<J>,
+}
+
+impl<R: BufRead, W: Write> LineClient<R, W> {
+    pub fn new(reader: R, writer: W) -> Self {
+        LineClient { reader, writer, next: 0, pushed: Vec::new() }
+    }
+}
+
+impl LineClient<BufReader<std::net::TcpStream>, std::net::TcpStream> {
+    /// Connect to a Weave serving TCP (`python -m weave.control serve
+    /// --tcp`, a canvas's `listen_tcp`, `weave-control --tcp`).
+    pub fn connect(addr: &str) -> std::io::Result<Self> {
+        let stream = std::net::TcpStream::connect(addr)?;
+        stream.set_nodelay(true)?;
+        Ok(LineClient::new(BufReader::new(stream.try_clone()?), stream))
+    }
+}
+
+impl<R: BufRead, W: Write> Client for LineClient<R, W> {
+    fn call(&mut self, method: &str, params: J) -> Result<J, ViewError> {
+        self.next += 1;
+        let id = self.next;
+        let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+        let transport = |e: std::io::Error| ViewError::new(ViewError::TRANSPORT, e.to_string());
+        writeln!(self.writer, "{line}").map_err(transport)?;
+        self.writer.flush().map_err(transport)?;
+        loop {
+            let mut text = String::new();
+            if self.reader.read_line(&mut text).map_err(transport)? == 0 {
+                return Err(ViewError::new(ViewError::TRANSPORT, "the server closed the connection"));
+            }
+            let reply: J = serde_json::from_str(&text)
+                .map_err(|e| ViewError::new(ViewError::TRANSPORT, format!("not JSON: {e}")))?;
+            if reply.get("method").and_then(J::as_str) == Some("weave.events") {
+                if let Some(events) = reply["params"]["events"].as_array() {
+                    self.pushed.extend(events.iter().cloned());
+                }
+                continue;
+            }
+            if reply.get("id").and_then(J::as_u64) != Some(id) {
+                continue;
+            }
+            if let Some(err) = reply.get("error") {
+                return Err(ViewError::new(
+                    err["code"].as_i64().unwrap_or(ViewError::TRANSPORT),
+                    err["message"].as_str().unwrap_or_default(),
+                ));
+            }
+            return Ok(reply.get("result").cloned().unwrap_or(J::Null));
+        }
+    }
+
+    fn pushed(&mut self) -> Vec<J> {
+        std::mem::take(&mut self.pushed)
+    }
+}
+
+/// The control API in this process, over a native document (the native
+/// kernels; no Python, no Qt): what a GPUI shell runs on by itself.
+#[cfg(feature = "local")]
+pub struct Local {
+    pub control: weave_control::Control,
+    pub session: Box<dyn weave_control::Session>,
+}
+
+#[cfg(feature = "local")]
+impl Local {
+    /// A document that can build every native kernel.
+    pub fn native() -> Self {
+        Local {
+            control: weave_control::Control::new(),
+            session: Box::new(weave_control::native::NativeSession::with_catalog()),
+        }
+    }
+}
+
+#[cfg(feature = "local")]
+impl Client for Local {
+    fn call(&mut self, method: &str, params: J) -> Result<J, ViewError> {
+        self.control
+            .call(self.session.as_mut(), method, &params)
+            .map_err(|e| ViewError::new(e.code, e.message))
+    }
+}

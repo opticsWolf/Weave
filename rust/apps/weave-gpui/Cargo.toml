@@ -1,0 +1,30 @@
+[package]
+name = "weave-gpui"
+description = "A GPUI front end for Weave: a canvas and node forms over the control API (weave-view), in process or over TCP."
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+authors = ["opticsWolf"]
+publish = false
+
+# A workspace of its own: GPUI needs a newer toolchain and system libraries
+# (libxkbcommon, wayland, fontconfig, vulkan) the core crates do not.
+[workspace]
+
+[dependencies]
+gpui = "=0.2.2"
+serde_json = { version = "1", features = ["preserve_order"] }
+weave-view = { path = "../../crates/weave-view" }
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }
+weave-control = { path = "../../crates/weave-control" }
+
+[[bin]]
+name = "weave-gpui"
+path = "src/main.rs"
+
+# xattr 0.2.3 (via gpui_http_client -> zed-async-tar) names libc::ENOATTR,
+# which current libc no longer exports on Linux; see vendor-xattr/PATCHED.md.
+[patch.crates-io]
+xattr = { path = "vendor-xattr" }

@@ -1,0 +1,317 @@
+//! The graph a front end shows, kept current from the control API.
+//!
+//! [`GraphModel::load`] reads `graph.describe`; after that the model
+//! follows the event log: each event names what it touched, the model marks
+//! it stale ([`Stale`]) and [`GraphModel::sync`] reads back only that --
+//! a node with `node.describe`, the whole graph when the structure changed
+//! in a way one node cannot say (a wire, a group, a load). Nothing here
+//! knows a toolkit; a shell draws from the model and calls the API to edit.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Value as J};
+
+use crate::client::{Client, ViewError};
+
+/// A port as the graph shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PortView {
+    pub name: String,
+    pub datatype: String,
+    pub connected: bool,
+}
+
+/// A parameter (a control's value) as `node.describe` reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamView {
+    pub name: String,
+    pub role: String,
+    pub value: J,
+    pub enabled: bool,
+    pub backs_input: bool,
+}
+
+/// A node as the graph shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeView {
+    pub uid: String,
+    pub kind: String,
+    pub title: String,
+    pub state: String,
+    pub dirty: bool,
+    pub pos: (f64, f64),
+    pub size: Option<(f64, f64)>,
+    pub minimized: bool,
+    pub color: Option<i64>,
+    pub inputs: Vec<PortView>,
+    pub outputs: Vec<PortView>,
+    pub group: Option<String>,
+    /// Read with `node.describe` (empty until the node was described).
+    pub params: Vec<ParamView>,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+/// A wire: `(source uid, output, destination uid, input)`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WireView {
+    pub src: String,
+    pub output: String,
+    pub dst: String,
+    pub input: String,
+}
+
+/// What the events since the last sync made stale.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stale {
+    /// Read the whole graph again.
+    pub graph: bool,
+    /// Describe these nodes again.
+    pub nodes: BTreeSet<String>,
+    /// Nodes that are gone.
+    pub removed: BTreeSet<String>,
+    /// The history's revision and dirty flag, if it moved.
+    pub history: Option<(i64, bool)>,
+}
+
+impl Stale {
+    pub fn is_empty(&self) -> bool {
+        !self.graph && self.nodes.is_empty() && self.removed.is_empty() && self.history.is_none()
+    }
+}
+
+fn s(j: &J) -> String {
+    j.as_str().unwrap_or_default().to_string()
+}
+
+fn pair(j: &J) -> Option<(f64, f64)> {
+    Some((j.get(0)?.as_f64()?, j.get(1)?.as_f64()?))
+}
+
+fn ports(j: &J) -> Vec<PortView> {
+    j.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|p| PortView {
+                    name: s(&p["name"]),
+                    datatype: p["datatype"].as_str().unwrap_or("any").to_string(),
+                    connected: p["connected"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl NodeView {
+    /// A node from a `graph.describe` or `node.describe` entry.
+    pub fn from_json(j: &J) -> NodeView {
+        let params = j["params"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|p| ParamView {
+                        name: s(&p["name"]),
+                        role: s(&p["role"]),
+                        value: p["value"].clone(),
+                        enabled: p["enabled"].as_bool().unwrap_or(true),
+                        backs_input: p["backs_input"].as_bool().unwrap_or(false),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        NodeView {
+            uid: s(&j["uid"]),
+            kind: s(&j["kind"]),
+            title: s(&j["title"]),
+            state: j["state"].as_str().unwrap_or("NORMAL").to_string(),
+            dirty: j["dirty"].as_bool().unwrap_or(false),
+            pos: pair(&j["pos"]).unwrap_or_default(),
+            size: pair(&j["size"]),
+            minimized: j["minimized"].as_bool().unwrap_or(false),
+            color: j["color"].as_i64(),
+            inputs: ports(&j["inputs"]),
+            outputs: ports(&j["outputs"]),
+            group: j["group"].as_str().map(str::to_string),
+            params,
+            error: j["error"].as_str().map(str::to_string),
+            busy: j["busy"].as_bool().unwrap_or(false),
+        }
+    }
+
+    pub fn param(&self, name: &str) -> Option<&ParamView> {
+        self.params.iter().find(|p| p.name == name)
+    }
+}
+
+/// The graph: nodes in the order the document made them, wires, groups.
+#[derive(Clone, Debug, Default)]
+pub struct GraphModel {
+    pub order: Vec<String>,
+    pub nodes: BTreeMap<String, NodeView>,
+    pub wires: Vec<WireView>,
+    /// Each group's spec (`GroupSpec.to_dict()`), as the document holds it.
+    pub groups: Vec<J>,
+    /// The last event seen (`events.take` from here).
+    pub seq: u64,
+    pub revision: i64,
+    pub dirty: bool,
+    /// How many times the model was read back (whole graph, one node).
+    pub reads: (usize, usize),
+}
+
+impl GraphModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Read the whole graph (`graph.describe`); events before now are
+    /// skipped.
+    pub fn load(&mut self, client: &mut dyn Client) -> Result<(), ViewError> {
+        let events = client.call("events.take", json!({"since": self.seq}))?;
+        self.seq = events["last"].as_u64().unwrap_or(self.seq);
+        self.read_graph(client)?;
+        let history = client.call("history.state", json!({}))?;
+        self.revision = history["revision"].as_i64().unwrap_or(0);
+        self.dirty = history["dirty"].as_bool().unwrap_or(false);
+        Ok(())
+    }
+
+    fn read_graph(&mut self, client: &mut dyn Client) -> Result<(), ViewError> {
+        let graph = client.call("graph.describe", json!({}))?;
+        self.reads.0 += 1;
+        let old = std::mem::take(&mut self.nodes);
+        self.order.clear();
+        for entry in graph["nodes"].as_array().into_iter().flatten() {
+            let mut node = NodeView::from_json(entry);
+            if let Some(previous) = old.get(&node.uid) {
+                // The graph lists no parameters: keep the ones last read.
+                node.params = previous.params.clone();
+                node.error = node.error.or_else(|| previous.error.clone());
+            }
+            self.order.push(node.uid.clone());
+            self.nodes.insert(node.uid.clone(), node);
+        }
+        self.wires = graph["wires"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|w| {
+                Some(WireView {
+                    src: w.get(0)?.as_str()?.into(),
+                    output: w.get(1)?.as_str()?.into(),
+                    dst: w.get(2)?.as_str()?.into(),
+                    input: w.get(3)?.as_str()?.into(),
+                })
+            })
+            .collect();
+        self.groups = graph["groups"].as_array().cloned().unwrap_or_default();
+        Ok(())
+    }
+
+    /// Read one node with `node.describe` (its parameters too).
+    pub fn describe(&mut self, client: &mut dyn Client, uid: &str) -> Result<&NodeView, ViewError> {
+        let entry = client.call("node.describe", json!({"uid": uid}))?;
+        self.reads.1 += 1;
+        let node = NodeView::from_json(&entry);
+        if !self.nodes.contains_key(uid) {
+            self.order.push(uid.to_string());
+        }
+        self.nodes.insert(uid.to_string(), node);
+        Ok(&self.nodes[uid])
+    }
+
+    /// What *events* make stale (they are seen: `seq` moves past them).
+    pub fn stale(&mut self, events: &[J]) -> Stale {
+        let mut out = Stale::default();
+        let mut steps = false;
+        for event in events {
+            if let Some(seq) = event["seq"].as_u64() {
+                if seq <= self.seq {
+                    continue;
+                }
+                self.seq = seq;
+            }
+            let uid = event["uid"].as_str().map(str::to_string);
+            match event["kind"].as_str().unwrap_or_default() {
+                // The structure: wires and ports change other nodes'
+                // "connected", groups and loads change everything.
+                "node_added" | "wire" | "group" | "ports" | "shape" | "loaded" => out.graph = true,
+                "node_removed" => {
+                    out.graph = true;
+                    if let Some(uid) = uid.or_else(|| event["detail"].as_str().map(str::to_string)) {
+                        out.removed.insert(uid);
+                    }
+                }
+                "history" => {
+                    out.history = Some((
+                        event["revision"].as_i64().unwrap_or(self.revision),
+                        event["dirty"].as_bool().unwrap_or(self.dirty),
+                    ));
+                }
+                "step" => steps = true,
+                "settled" => {}
+                _ => {
+                    // param, display, title, state, dirty, evaluated,
+                    // failed, ui, activity, execute, meta, color: one node.
+                    if let Some(uid) = uid {
+                        out.nodes.insert(uid);
+                    }
+                }
+            }
+        }
+        if (steps || out.history.is_some()) && !out.graph && out.nodes.is_empty() {
+            // A change no node reported: layout and colour are the
+            // document's alone (a move, a resize, their undo).
+            out.graph = true;
+        }
+        out
+    }
+
+    /// Follow the events since the last sync (pushed ones, then
+    /// `events.take`): read back what they made stale. Returns it.
+    pub fn sync(&mut self, client: &mut dyn Client) -> Result<Stale, ViewError> {
+        let mut events = client.pushed();
+        let taken = client.call("events.take", json!({"since": self.seq}))?;
+        events.extend(taken["events"].as_array().cloned().unwrap_or_default());
+        if taken["dropped"].as_bool() == Some(true) {
+            // The log no longer reaches back to us: read everything.
+            self.seq = taken["last"].as_u64().unwrap_or(self.seq);
+            self.read_graph(client)?;
+            return Ok(Stale { graph: true, ..Stale::default() });
+        }
+        let stale = self.stale(&events);
+        self.apply(client, &stale)?;
+        Ok(stale)
+    }
+
+    /// Read back what *stale* names.
+    pub fn apply(&mut self, client: &mut dyn Client, stale: &Stale) -> Result<(), ViewError> {
+        if stale.graph {
+            self.read_graph(client)?;
+        }
+        for uid in &stale.removed {
+            self.nodes.remove(uid);
+            self.order.retain(|u| u != uid);
+        }
+        for uid in &stale.nodes {
+            if self.nodes.contains_key(uid) && !stale.removed.contains(uid) {
+                self.describe(client, uid)?;
+            }
+        }
+        if let Some((revision, dirty)) = stale.history {
+            self.revision = revision;
+            self.dirty = dirty;
+        }
+        Ok(())
+    }
+
+    /// The nodes in document order.
+    pub fn ordered(&self) -> impl Iterator<Item = &NodeView> {
+        self.order.iter().filter_map(|u| self.nodes.get(u))
+    }
+
+    /// The wire into `dst.input`, if any.
+    pub fn wire_into(&self, dst: &str, input: &str) -> Option<&WireView> {
+        self.wires.iter().find(|w| w.dst == dst && w.input == input)
+    }
+}

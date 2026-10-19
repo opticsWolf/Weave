@@ -1,0 +1,498 @@
+//! Node forms from control-schema rows: the non-Qt half of R7.
+//!
+//! A node's body (and its dock mirror) is built from its declaration's
+//! control rows (`weave-declaration-1`, `controls`) -- the rows Python's
+//! `weave.widgetcore.spec_render` turns into Qt widgets. [`Form`] reads the
+//! same rows into toolkit-free fields with exactly what the Qt renderer
+//! gives each widget: range, step, decimals, items, caption, tooltip, the
+//! initial value as the widget holds it, and which rows the `show_when`
+//! rules show. A shell draws the fields; [`Form::render_json`] is the
+//! parity record a test compares with the Qt widgets.
+
+use std::collections::BTreeMap;
+
+use serde_json::{json, Value as J};
+
+use crate::graph::ParamView;
+
+/// What the Qt renderer counts a progress bar in (``PROGRESS_STEPS``).
+pub const PROGRESS_STEPS: i64 = 1000;
+
+/// A row's widget and what it is built with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Widget {
+    Float {
+        decimals: u32,
+        minimum: f64,
+        maximum: f64,
+        step: f64,
+        suffix: String,
+    },
+    Int {
+        minimum: i64,
+        maximum: i64,
+        step: i64,
+        suffix: String,
+    },
+    Bool {
+        text: String,
+    },
+    /// Items as shown and stored: `data` is `None` for a bare-string
+    /// option (the widget reads back its text).
+    Choice {
+        items: Vec<(String, Option<J>)>,
+    },
+    Text {
+        placeholder: String,
+    },
+    Display {
+        muted: bool,
+    },
+    Progress,
+    Action {
+        enabled: bool,
+    },
+    Separator,
+    Heading {
+        text: String,
+    },
+    /// A dynamic node's controls go here; the node's shape says what they are.
+    Dynamic,
+    /// A widget with no declared kind (a probed Qt widget, `"widget"`, or a
+    /// kind this renderer does not know): shown by name, not editable.
+    Opaque {
+        class: String,
+    },
+}
+
+/// One row of a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: Option<String>,
+    pub kind: String,
+    /// The form's caption ("Label:"), or `None` for a full-width row.
+    pub caption: Option<String>,
+    pub label: Option<String>,
+    pub tooltip: String,
+    pub role: String,
+    pub datatype: String,
+    pub widget: Widget,
+    /// The value as the widget holds it (a choice: its index; progress: steps).
+    pub value: J,
+    pub enabled: bool,
+    pub visible: bool,
+    pub debounce_ms: u64,
+    pub show_when: Option<(String, Vec<J>)>,
+}
+
+impl Field {
+    pub fn is_value(&self) -> bool {
+        matches!(
+            self.widget,
+            Widget::Float { .. }
+                | Widget::Int { .. }
+                | Widget::Bool { .. }
+                | Widget::Choice { .. }
+                | Widget::Text { .. }
+        )
+    }
+
+    /// The definition-level value this widget value stands for (what a
+    /// `param.set` sends): a choice's option, a progress fraction.
+    pub fn param_value(&self, widget_value: &J) -> J {
+        match &self.widget {
+            Widget::Choice { items } => {
+                let i = widget_value.as_i64().unwrap_or(-1);
+                match items.get(i.max(0) as usize).filter(|_| i >= 0) {
+                    Some((text, None)) => J::String(text.clone()),
+                    Some((_, Some(data))) => data.clone(),
+                    None => J::Null,
+                }
+            }
+            Widget::Progress => json!(widget_value.as_f64().unwrap_or(0.0) / PROGRESS_STEPS as f64),
+            _ => widget_value.clone(),
+        }
+    }
+
+    /// A definition-level value as this widget holds it (the inverse of
+    /// [`Field::param_value`]); Qt's clamping and rounding included.
+    pub fn widget_value(&self, value: &J) -> J {
+        match &self.widget {
+            Widget::Float { decimals, minimum, maximum, .. } => {
+                let v = value.as_f64().unwrap_or(0.0).clamp(*minimum, maximum.max(*minimum));
+                let scale = 10f64.powi(*decimals as i32);
+                json!((v * scale).round() / scale)
+            }
+            Widget::Int { minimum, maximum, .. } => {
+                let v = value.as_f64().map(|f| f as i64).or_else(|| value.as_i64()).unwrap_or(0);
+                json!(v.clamp(*minimum, (*maximum).max(*minimum)))
+            }
+            Widget::Bool { .. } => json!(truthy(value)),
+            Widget::Choice { items } => {
+                let index = items.iter().position(|(text, data)| match data {
+                    Some(d) => d == value,
+                    None => value.as_str() == Some(text.as_str()),
+                });
+                json!(index.map_or(if items.is_empty() { -1 } else { 0 }, |i| i as i64))
+            }
+            Widget::Text { .. } => J::String(match value {
+                J::Null => String::new(),
+                J::String(s) => s.clone(),
+                other => py_str(other),
+            }),
+            Widget::Display { .. } => J::String(py_str(value)),
+            Widget::Progress => {
+                let f = value.as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+                json!((f * PROGRESS_STEPS as f64).round() as i64)
+            }
+            Widget::Action { .. }
+            | Widget::Separator
+            | Widget::Heading { .. }
+            | Widget::Dynamic
+            | Widget::Opaque { .. } => J::Null,
+        }
+    }
+}
+
+fn truthy(v: &J) -> bool {
+    match v {
+        J::Null => false,
+        J::Bool(b) => *b,
+        J::Number(n) => n.as_f64() != Some(0.0),
+        J::String(s) => !s.is_empty(),
+        J::Array(a) => !a.is_empty(),
+        J::Object(o) => !o.is_empty(),
+    }
+}
+
+/// A float as Python's `repr` writes it (`1.0`, `1e-05`, `1e+16`).
+pub fn py_float(x: f64) -> String {
+    if x.is_nan() {
+        return "nan".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "inf".into() } else { "-inf".into() };
+    }
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    }
+    // The shortest digits that round-trip, and the decimal exponent.
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').expect("LowerExp has an exponent");
+    let exp: i32 = exp.parse().expect("an integer exponent");
+    let digits: String = mantissa.chars().filter(|c| c.is_ascii_digit()).collect();
+    let sign = if x < 0.0 { "-" } else { "" };
+    if (-4..16).contains(&exp) {
+        let n = digits.len() as i32;
+        let body = if exp >= n - 1 {
+            format!("{digits}{}.0", "0".repeat((exp - n + 1) as usize))
+        } else if exp >= 0 {
+            let (a, b) = digits.split_at((exp + 1) as usize);
+            format!("{a}.{b}")
+        } else {
+            format!("0.{}{digits}", "0".repeat((-exp - 1) as usize))
+        };
+        format!("{sign}{body}")
+    } else {
+        let (first, rest) = digits.split_at(1);
+        let m = if rest.is_empty() { first.to_string() } else { format!("{first}.{rest}") };
+        format!("{sign}{m}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs())
+    }
+}
+
+/// A JSON value as Python's `str` writes the value it stands for.
+pub fn py_str(v: &J) -> String {
+    fn repr(v: &J) -> String {
+        match v {
+            J::String(s) => format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
+            other => py_str(other),
+        }
+    }
+    match v {
+        J::Null => "None".into(),
+        J::Bool(true) => "True".into(),
+        J::Bool(false) => "False".into(),
+        J::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => i.to_string(),
+            (None, Some(u)) => u.to_string(),
+            _ => py_float(n.as_f64().unwrap_or(0.0)),
+        },
+        J::String(s) => s.clone(),
+        J::Array(a) => format!("[{}]", a.iter().map(repr).collect::<Vec<_>>().join(", ")),
+        J::Object(o) => {
+            format!(
+                "{{{}}}",
+                o.iter().map(|(k, v)| format!("'{k}': {}", repr(v))).collect::<Vec<_>>().join(", ")
+            )
+        }
+    }
+}
+
+fn st(row: &J, key: &str) -> String {
+    row.get(key).and_then(J::as_str).unwrap_or_default().to_string()
+}
+
+fn num(row: &J, key: &str, default: f64) -> f64 {
+    row.get(key).and_then(J::as_f64).unwrap_or(default)
+}
+
+/// A field from one control-schema row.
+pub fn field(row: &J) -> Field {
+    let kind = st(row, "kind");
+    let name = row.get("name").and_then(J::as_str).map(str::to_string);
+    let widget = match kind.as_str() {
+        "float" => Widget::Float {
+            decimals: row.get("decimals").and_then(J::as_u64).unwrap_or(3) as u32,
+            minimum: num(row, "minimum", -1e9),
+            maximum: num(row, "maximum", 1e9),
+            step: num(row, "step", 1.0),
+            suffix: st(row, "suffix"),
+        },
+        "int" => Widget::Int {
+            minimum: num(row, "minimum", -2_147_483_647.0) as i64,
+            maximum: num(row, "maximum", 2_147_483_647.0) as i64,
+            step: num(row, "step", 1.0) as i64,
+            suffix: st(row, "suffix"),
+        },
+        "bool" => Widget::Bool { text: st(row, "text") },
+        "choice" => {
+            let options = row.get("options").and_then(J::as_array).cloned().unwrap_or_default();
+            let pairs: Vec<bool> = row
+                .get("option_pairs")
+                .and_then(J::as_array)
+                .map(|p| p.iter().map(|b| b.as_bool().unwrap_or(true)).collect())
+                .unwrap_or_else(|| vec![true; options.len()]);
+            Widget::Choice {
+                items: options
+                    .iter()
+                    .zip(pairs.iter().chain(std::iter::repeat(&true)))
+                    .map(|(o, pair)| {
+                        let label = match &o["label"] {
+                            J::String(s) => s.clone(),
+                            other => py_str(other),
+                        };
+                        (label, if *pair { Some(o["value"].clone()) } else { None })
+                    })
+                    .collect(),
+            }
+        }
+        "text" => Widget::Text { placeholder: st(row, "placeholder") },
+        "display" => Widget::Display { muted: row.get("muted").and_then(J::as_bool).unwrap_or(true) },
+        "progress" => Widget::Progress,
+        "action" => Widget::Action { enabled: row.get("enabled").and_then(J::as_bool).unwrap_or(true) },
+        "heading" => Widget::Heading { text: st(row, "text") },
+        "dynamic" => Widget::Dynamic,
+        "separator" => Widget::Separator,
+        _ => Widget::Opaque {
+            class: row.get("widget").and_then(J::as_str).unwrap_or(kind.as_str()).to_string(),
+        },
+    };
+    let label = row.get("label").and_then(J::as_str).filter(|l| !l.is_empty());
+    let caption = match (&name, label) {
+        (Some(_), Some(label)) if kind != "action" => Some(format!("{label}:")),
+        _ => None,
+    };
+    let show_when = row
+        .get("show_when")
+        .and_then(|s| Some((s.get("control")?.as_str()?.to_string(), s.get("values")?.as_array()?.clone())));
+    let mut f = Field {
+        name,
+        kind: kind.clone(),
+        caption,
+        label: label.map(str::to_string),
+        tooltip: st(row, "description"),
+        role: row.get("role").and_then(J::as_str).unwrap_or("INTERNAL").to_string(),
+        datatype: row.get("datatype").and_then(J::as_str).unwrap_or("any").to_string(),
+        widget,
+        value: J::Null,
+        enabled: true,
+        visible: true,
+        debounce_ms: row.get("debounce_ms").and_then(J::as_u64).unwrap_or(0),
+        show_when,
+    };
+    let default = match (&f.widget, row.get("default")) {
+        // `s.get("default") or 0`: a missing or falsy default is zero.
+        (Widget::Float { .. } | Widget::Int { .. }, d) => {
+            d.filter(|d| truthy(d)).cloned().unwrap_or(json!(0))
+        }
+        (Widget::Display { .. }, None) => J::String(String::new()),
+        (Widget::Progress, None) => json!(0.0),
+        (_, d) => d.cloned().unwrap_or(J::Null),
+    };
+    f.value = f.widget_value(&default);
+    if let Widget::Action { enabled } = f.widget {
+        f.enabled = enabled;
+    }
+    if let Widget::Display { muted: true } = f.widget {
+        f.enabled = false;
+    }
+    f
+}
+
+/// A node's form: its rows, in order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Form {
+    pub fields: Vec<Field>,
+}
+
+impl Form {
+    pub fn from_rows(rows: &[J]) -> Form {
+        let mut form = Form { fields: rows.iter().map(field).collect() };
+        form.apply_visibility();
+        form
+    }
+
+    /// The form of a declaration (its `controls`).
+    pub fn from_declaration(decl: &J) -> Form {
+        Form::from_rows(decl.get("controls").and_then(J::as_array).map(Vec::as_slice).unwrap_or(&[]))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name.as_deref() == Some(name))
+    }
+
+    /// The node's current values and enabled flags (`node.describe`), then
+    /// the visibility they give.
+    pub fn with_params(mut self, params: &[ParamView]) -> Form {
+        for p in params {
+            if let Some(f) = self.fields.iter_mut().find(|f| f.name.as_deref() == Some(p.name.as_str())) {
+                f.value = f.widget_value(&p.value);
+                if !matches!(f.widget, Widget::Display { muted: true }) {
+                    f.enabled = p.enabled;
+                }
+            }
+        }
+        self.apply_visibility();
+        self
+    }
+
+    /// The `show_when` rules as `{trigger: [(value, [names])]}` -- what
+    /// Python's `spec_render.visibility_rules` gives, in row order.
+    pub fn rules(&self) -> BTreeMap<String, Vec<(J, Vec<String>)>> {
+        let mut rules: BTreeMap<String, Vec<(J, Vec<String>)>> = BTreeMap::new();
+        for f in &self.fields {
+            let (Some(name), Some((trigger, values))) = (&f.name, &f.show_when) else {
+                continue;
+            };
+            let mapping = rules.entry(trigger.clone()).or_default();
+            for value in values {
+                match mapping.iter_mut().find(|(v, _)| v == value) {
+                    Some((_, names)) => names.push(name.clone()),
+                    None => mapping.push((value.clone(), vec![name.clone()])),
+                }
+            }
+        }
+        rules
+    }
+
+    /// Show and hide rows as `WidgetCore._apply_visibility_rules` does: a
+    /// row a rule names is shown when its trigger holds one of the row's
+    /// values, hidden when it holds another rule value.
+    pub fn apply_visibility(&mut self) {
+        for (trigger, mapping) in self.rules() {
+            let Some(current) = self.get(&trigger).map(|f| f.param_value(&f.value)) else {
+                continue;
+            };
+            let show: Vec<String> =
+                mapping.iter().filter(|(v, _)| *v == current).flat_map(|(_, n)| n.clone()).collect();
+            let hide: Vec<String> = mapping
+                .iter()
+                .filter(|(v, _)| *v != current)
+                .flat_map(|(_, n)| n.clone())
+                .filter(|n| !show.contains(n))
+                .collect();
+            for f in &mut self.fields {
+                if let Some(name) = &f.name {
+                    if show.contains(name) {
+                        f.visible = true;
+                    } else if hide.contains(name) {
+                        f.visible = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Set a widget value (an edit in the shell); returns the parameter
+    /// value to send, and re-applies visibility.
+    pub fn edit(&mut self, name: &str, widget_value: J) -> Option<J> {
+        let f = self.fields.iter_mut().find(|f| f.name.as_deref() == Some(name))?;
+        if !f.is_value() {
+            return None;
+        }
+        let param = f.param_value(&widget_value);
+        f.value = f.widget_value(&param);
+        self.apply_visibility();
+        Some(param)
+    }
+
+    /// What the Qt renderer builds, row by row (the parity record).
+    pub fn render_json(&self) -> J {
+        J::Array(
+            self.fields
+                .iter()
+                .map(|f| {
+                    let mut out = json!({"kind": f.kind, "name": f.name, "caption": f.caption,
+                                         "tooltip": f.tooltip});
+                    let o = out.as_object_mut().expect("an object");
+                    match &f.widget {
+                        Widget::Float { decimals, minimum, maximum, step, suffix } => {
+                            o.insert("decimals".into(), json!(decimals));
+                            o.insert("range".into(), json!([minimum, maximum]));
+                            o.insert("step".into(), json!(step));
+                            o.insert("suffix".into(), json!(suffix));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Int { minimum, maximum, step, suffix } => {
+                            o.insert("range".into(), json!([minimum, maximum]));
+                            o.insert("step".into(), json!(step));
+                            o.insert("suffix".into(), json!(suffix));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Bool { text } => {
+                            o.insert("text".into(), json!(text));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Choice { items } => {
+                            o.insert(
+                                "items".into(),
+                                J::Array(items.iter().map(|(t, d)| json!([t, d])).collect()),
+                            );
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Text { placeholder } => {
+                            o.insert("placeholder".into(), json!(placeholder));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Display { .. } => {
+                            o.insert("value".into(), f.value.clone());
+                            o.insert("enabled".into(), json!(f.enabled));
+                        }
+                        Widget::Progress => {
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Action { .. } => {
+                            o.insert("text".into(), json!(f.caption_text()));
+                            o.insert("enabled".into(), json!(f.enabled));
+                        }
+                        Widget::Heading { text } => {
+                            o.insert("text".into(), json!(text));
+                        }
+                        Widget::Separator | Widget::Dynamic => {}
+                        Widget::Opaque { class } => {
+                            o.insert("class".into(), json!(class));
+                        }
+                    }
+                    out
+                })
+                .collect(),
+        )
+    }
+}
+
+impl Field {
+    /// A button's text: its label, else its name.
+    pub fn caption_text(&self) -> String {
+        self.label.clone().or_else(|| self.name.clone()).unwrap_or_default()
+    }
+}

@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from PySide6.QtCore import QTimer
 
@@ -849,6 +849,93 @@ class RustUndoManager(UndoManager):
             rewind = lambda: self._h.set_group_quiet(data)  # noqa: E731
         return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
 
+    def _show_op(self, op: Any) -> None:
+        """Make the scene follow an applied native op: the node it made or
+        removed, the values, wires, titles and states the engine reports,
+        and the layout, colour, ports and groups the document holds."""
+        if op.kind == "add_node":
+            self._materialize(op)
+        elif op.kind == "remove_node":
+            self._drop(op.uid)
+        self._pump()
+        if op.kind == "set_meta":
+            # Layout is the document's alone: no engine event.
+            self._canvas.canvas_engine.show_layout(op.uid, op.meta)
+        elif op.kind == "set_color":
+            self._canvas.canvas_engine.show_color(op.uid, op.color)
+        elif op.kind in ("add_port", "remove_port"):
+            self._show_ports(op)
+        elif op.kind in ("add_group", "remove_group"):
+            self._show_group(op)
+
+    def sync_engine(self, uids: Optional[Iterable[str]] = None) -> None:
+        """Bring the canvas nodes' ports and widget values into the engine
+        (all nodes, or *uids*): what another client reads or edits next is
+        what the scene shows."""
+        canvas_engine = self._canvas.canvas_engine
+        nodes = ([canvas_engine.node_of(u) for u in uids] if uids is not None
+                 else canvas_engine.nodes())
+        for node in nodes:
+            link = getattr(node, "_engine_link", None) if node is not None else None
+            if link is None:
+                continue
+            try:
+                link.sync_ports(node)
+                link._sync_params(node)
+            except Exception as exc:  # noqa: BLE001 - the next gather syncs it
+                log.debug(f"UndoManager: syncing {link.uid[:8]} failed ({exc})")
+        canvas_engine.discard_events()
+
+    def apply_ops(self, label: str, ops: List[Any], kind: Tuple[str, ...] = ("structure",)) -> None:
+        """Apply native ops another client sent (the control API, P3), one
+        by one, the scene following each, and record them as one change:
+        the client's edit is undone like the user's. A failing op undoes
+        the ops before it and raises."""
+        self._h.force_close_macro()
+        self._drain()
+        applied: List[Any] = []
+        inverses: List[List[Any]] = []
+
+        def show(op: Any) -> None:
+            self._show_op(op)
+            if op.kind == "add_node":
+                node = self._canvas.canvas_engine.node_of(op.uid)
+                if node is None:
+                    raise LookupError(f"no canvas node class '{op.class_name}'")
+                if op.title and op.title != node._get_title_text():
+                    # A title the client chose (the class's own is the node's).
+                    from weave.canvas.undo_commands import NodeTitleCommand
+                    NodeTitleCommand(op.uid, op.title, op.title)._apply_title(self._canvas, op.title)
+                self.sync_engine([op.uid])
+
+        try:
+            for op in ops:
+                if op.kind == "remove_node":
+                    self._before_remove(op)
+                inverse = self._h.apply_inverse(op)
+                applied.append(op)
+                inverses.append(inverse)
+                show(op)
+        except Exception:
+            for inverse in reversed(inverses):
+                for undo_op in inverse:
+                    try:
+                        if undo_op.kind == "remove_node":
+                            self._before_remove(undo_op)
+                        self._h.apply(undo_op)
+                        show(undo_op)
+                    except Exception as exc:  # noqa: BLE001 - keep putting back
+                        log.error(f"UndoManager: putting back {undo_op.kind} failed: {exc}")
+            self._drain()
+            raise
+        inverse = [op for inv in reversed(inverses) for op in inv]
+        what, node, name, coalesce = (tuple(kind) + (None, None, "window"))[:4]
+        self._h.record(applied, inverse, label, what, node, name, coalesce or "window", self._now())
+        if not self._h.awaiting_end_macro:
+            self._h.force_close_macro()
+        self._drain()
+        self._poke()
+
     def _show_group(self, op: Any) -> None:
         """Make the scene match an applied group op (C2): build the group
         node from the spec, or dissolve the group node -- what
@@ -1039,20 +1126,7 @@ class RustUndoManager(UndoManager):
                         if op.kind == "remove_node":
                             self._before_remove(op)
                         self._h.apply(op)
-                        if op.kind == "add_node":
-                            self._materialize(op)
-                        elif op.kind == "remove_node":
-                            self._drop(op.uid)
-                        self._pump()
-                        if op.kind == "set_meta":
-                            # Layout is the document's alone: no engine event.
-                            self._canvas.canvas_engine.show_layout(op.uid, op.meta)
-                        elif op.kind == "set_color":
-                            self._canvas.canvas_engine.show_color(op.uid, op.color)
-                        elif op.kind in ("add_port", "remove_port"):
-                            self._show_ports(op)
-                        elif op.kind in ("add_group", "remove_group"):
-                            self._show_group(op)
+                        self._show_op(op)
                     elif redo:
                         op.redo(self._canvas)
                     else:

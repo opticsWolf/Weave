@@ -572,7 +572,7 @@ impl Bindings {
 
 /// Run `f` on the document a target holds: a `Document`, or a `History`
 /// made with `History.on_engine` (the canvas's document, R5e).
-fn with_target<R>(
+pub(crate) fn with_target<R>(
     py: Python<'_>,
     target: &Bound<'_, PyAny>,
     f: impl FnOnce(&mut CoreDocument, &mut weave_core::engine::Engine) -> PyResult<R>,

@@ -1,0 +1,39 @@
+//! Weave's front end without a toolkit (manifest P3, the GPUI groundwork).
+//!
+//! Everything a Weave window shows that is not pixels, so the Qt canvas
+//! can be replaced by a GPUI one (or any other) without moving logic into
+//! it. It reaches the Weave it shows through the control API alone
+//! (`weave-control 1.0`), in this process or over a stream:
+//!
+//! * [`client`] -- [`Client`]: the control API, in process ([`Local`], the
+//!   native kernels) or over a line stream ([`LineClient`], TCP or a
+//!   child's stdio: a headless Python Weave, a Qt canvas serving TCP);
+//! * [`graph`] -- [`GraphModel`]: the graph as `graph.describe` /
+//!   `node.describe` give it, kept current from the event log;
+//! * [`geometry`] -- node boxes, port spots, wire curves, hit testing and
+//!   the viewport (pan, zoom, fit);
+//! * [`canvas`] -- [`CanvasView`]: selection and the pointer gestures (drag,
+//!   wire, rubber band, pan, zoom), each finished gesture one API call and
+//!   so one undo step;
+//! * [`form`] -- [`Form`]: a node's body from its declaration's control
+//!   rows, field for field what `weave.widgetcore.spec_render` builds in Qt
+//!   (the non-Qt half of R7; a parity test holds them together);
+//! * [`group`] -- a new group's spec from its members' boxes, as
+//!   `weave.group.model.build_spec` makes it.
+//!
+//! The GPUI shell (`rust/apps/weave-gpui`) is a painter over these.
+
+pub mod canvas;
+pub mod client;
+pub mod form;
+pub mod geometry;
+pub mod graph;
+pub mod group;
+
+pub use canvas::{Button, CanvasView, Gesture, Modifiers, Outcome};
+#[cfg(feature = "local")]
+pub use client::Local;
+pub use client::{Client, LineClient, ViewError};
+pub use form::{Field, Form, Widget};
+pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport};
+pub use graph::{GraphModel, NodeView, Stale};

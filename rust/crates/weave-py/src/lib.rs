@@ -25,10 +25,12 @@
 //! thread is inside it (or from a kernel calling back into its own
 //! engine) raises `RuntimeError("engine busy")` instead of deadlocking.
 
+mod control;
 mod convert;
 mod doc;
 mod history;
 mod lint;
+mod view;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1222,11 +1224,16 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<history::History>()?;
     m.add_class::<history::DocOp>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
+    m.add_class::<control::ControlServer>()?;
+    m.add("ControlError", m.py().get_type::<control::ControlError>())?;
     m.add_function(wrap_pyfunction!(lint::lint, m)?)?;
     m.add_function(wrap_pyfunction!(lint::lint_sarif, m)?)?;
     m.add_function(wrap_pyfunction!(lint::declaration_signature, m)?)?;
     m.add_function(wrap_pyfunction!(lint::native_declarations, m)?)?;
     m.add_function(wrap_pyfunction!(lint::update_state_manifest, m)?)?;
+    m.add_function(wrap_pyfunction!(view::view_form, m)?)?;
+    m.add_function(wrap_pyfunction!(view::view_form_rules, m)?)?;
+    m.add_function(wrap_pyfunction!(view::view_group_spec, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

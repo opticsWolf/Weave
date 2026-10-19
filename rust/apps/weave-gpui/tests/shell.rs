@@ -1,0 +1,150 @@
+//! The GPUI shell, headless (GPUI's test platform: real layout, real hit
+//! testing, simulated input), on a native document and over TCP.
+
+use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
+use serde_json::{json, Value as J};
+use weave_gpui::WeaveWindow;
+use weave_view::{Client, LineClient, Local, Outcome};
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+struct Shell {
+    view: Entity<WeaveWindow>,
+    vcx: VisualTestContext,
+}
+
+fn open(cx: &mut TestAppContext, client: Box<dyn Client>) -> Shell {
+    let win: WindowHandle<WeaveWindow> =
+        cx.add_window(move |_w, _cx| WeaveWindow::open(client).expect("opens"));
+    let view = win.root(cx).unwrap();
+    let vcx = VisualTestContext::from_window(win.into(), cx);
+    vcx.run_until_parked();
+    Shell { view, vcx }
+}
+
+fn call(s: &mut Shell, method: &str, params: J) -> J {
+    s.view.update(&mut s.vcx, |w, _| w.canvas.client.call(method, params)).expect(method)
+}
+
+/// Repaint and let layout settle (after an edit made outside the window).
+fn refresh(s: &mut Shell) {
+    s.view.update(&mut s.vcx, |w, cx| w.sync(cx));
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+}
+
+fn center(s: &mut Shell, selector: String) -> gpui::Point<gpui::Pixels> {
+    s.vcx
+        .debug_bounds(leak(selector.clone()))
+        .unwrap_or_else(|| panic!("nothing drawn as {selector}"))
+        .center()
+}
+
+fn click(s: &mut Shell, selector: String) {
+    let at = center(s, selector);
+    s.vcx.simulate_click(at, Modifiers::none());
+    s.vcx.run_until_parked();
+}
+
+fn drag(s: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let mid = gpui::point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+    s.vcx.simulate_mouse_move(mid, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+}
+
+fn add(s: &mut Shell, kind: &str, pos: [f64; 2], params: J) -> String {
+    let uid = call(s, "node.add", json!({"kind": kind, "pos": pos, "params": params}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    refresh(s);
+    uid
+}
+
+fn param(s: &mut Shell, uid: &str, name: &str) -> J {
+    let node = call(s, "node.describe", json!({"uid": uid}));
+    node["params"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["value"].clone()
+}
+
+#[gpui::test]
+fn the_shell_draws_the_graph_and_its_inspector_edits_it(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    assert!(s.vcx.debug_bounds(leak(format!("node:{m}"))).is_some(), "the node is drawn");
+    assert!(s.vcx.debug_bounds(leak(format!("port:{m}:in:A"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("port:{m}:out:result"))).is_some());
+
+    click(&mut s, format!("header:{m}"));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&m)), "a click selects");
+    assert!(s.vcx.debug_bounds("field:B").is_some(), "the inspector shows the node's form");
+    click(&mut s, "field:B:+".into());
+    assert_eq!(param(&mut s, &m, "B"), json!(3.0), "a stepper click is a param.set");
+    click(&mut s, "tool:undo".into());
+    assert_eq!(param(&mut s, &m, "B"), json!(2.0), "the toolbar undoes it");
+    click(&mut s, "tool:redo".into());
+    assert_eq!(param(&mut s, &m, "B"), json!(3.0));
+}
+
+#[gpui::test]
+fn dragging_a_header_moves_the_node_in_one_step(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    let depth = call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap();
+    let from = center(&mut s, format!("header:{a}"));
+    drag(&mut s, from, gpui::point(from.x + gpui::px(120.0), from.y + gpui::px(60.0)));
+    let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
+    assert!(matches!(outcome, Some(Outcome::Moved(_))), "{outcome:?}");
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"][0]["pos"], json!([160.0, 100.0]));
+    assert_eq!(call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap(), depth + 1);
+    refresh(&mut s);
+    let moved = center(&mut s, format!("header:{a}"));
+    assert!((moved.x - from.x - gpui::px(120.0)).abs() < gpui::px(1.0), "drawn where it went");
+}
+
+#[gpui::test]
+fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({"B": 5.0}));
+    let from = center(&mut s, format!("port:{a}:out:result"));
+    let to = center(&mut s, format!("port:{b}:in:A"));
+    drag(&mut s, from, to);
+    let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
+    assert!(matches!(outcome, Some(Outcome::Connected { .. })), "{outcome:?}");
+    assert_eq!(call(&mut s, "graph.describe", json!({}))["wires"], json!([[a, "result", b, "A"]]));
+    click(&mut s, "tool:evaluate".into());
+    let first = call(&mut s, "node.cached", json!({"uid": a, "port": "result"}));
+    let second = call(&mut s, "node.cached", json!({"uid": b, "port": "result"}));
+    assert_eq!(second["value"].as_f64().unwrap(), first["value"].as_f64().unwrap() + 5.0);
+}
+
+#[gpui::test]
+fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
+    use weave_control::{native::NativeSession, server::Protocol, server::Server, Control};
+    let mut server = Server::new();
+    let addr = server.listen_tcp("127.0.0.1:0", Protocol::Control).unwrap().to_string();
+    let serving = std::thread::spawn(move || {
+        let (mut control, mut session) = (Control::new(), NativeSession::with_catalog());
+        server.serve(&mut control, &mut session, Some(std::time::Duration::from_secs(3)));
+    });
+    let mut s = open(cx, Box::new(LineClient::connect(&addr).unwrap()));
+    let mut other = LineClient::connect(&addr).unwrap();
+    let uid = other.call("node.add", json!({"kind": "weave.core.constant", "pos": [10, 10]})).unwrap()["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "another client's node is drawn");
+    other.call("node.rename", json!({"uid": uid, "title": "Renamed"})).unwrap();
+    refresh(&mut s);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&uid].title.clone()), "Renamed");
+    // The window keeps its connection; the server stops once idle.
+    drop(other);
+    serving.join().unwrap();
+}

@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+The toolkit-free front end agrees with the Qt one (P3, GPUI groundwork).
+
+``rust/crates/weave-view`` builds node forms from control-schema rows and
+new groups' specs without Qt, for a GPUI shell. These tests hold it to
+what Weave's Qt side does with the same input:
+
+* every bundled node's control rows: each Qt widget
+  ``weave.widgetcore.spec_render`` builds (range, step, decimals, items,
+  caption, tooltip, initial value, enabled) is the field ``weave-view``
+  makes, and both read the same ``show_when`` rules;
+* group specs: ``weave.group.model.build_spec`` and ``weave-view``'s give
+  the same dict for the same members -- layout tree, pane sizes, title,
+  offsets, exposed ports -- over seeded random arrangements.
+"""
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+
+import pytest
+
+weave_rs = pytest.importorskip("weave_rs")
+if not hasattr(weave_rs, "view_form"):
+    pytest.skip("weave_rs without weave-view", allow_module_level=True)
+
+
+# ── forms ────────────────────────────────────────────────────────────────
+
+@pytest.fixture(scope="module")
+def qapp():
+    pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def bundled_rows(qapp):
+    """Every bundled declaration's rows, by kind (Weave's own suites)."""
+    from weave.spec.declaration import load_bundled, registered_classes, registered_declarations
+    load_bundled()
+    registry = {name: cls for name, cls in registered_classes().items()
+                if cls.__module__.startswith(("weave.library.", "weave.plugins."))}
+    decls = [d for d in registered_declarations(registry) if "error" not in d]
+    decls += json.loads(weave_rs.native_declarations())
+    return {d["kind"]: d.get("controls", []) for d in decls}
+
+
+def _qt_record(row):
+    """What spec_render builds for *row*, as weave-view's render_json writes it."""
+    from weave.widgetcore.spec_render import create_row_widget, row_caption
+    widget = create_row_widget(row)
+    kind = row.get("kind")
+    out = {"kind": kind, "name": row.get("name"), "caption": row_caption(row), "tooltip": widget.toolTip()}
+    if kind == "float":
+        out.update(decimals=widget.decimals(), range=[widget.minimum(), widget.maximum()],
+                   step=widget.singleStep(), suffix=widget.suffix(), value=widget.value())
+    elif kind == "int":
+        out.update(range=[widget.minimum(), widget.maximum()], step=widget.singleStep(),
+                   suffix=widget.suffix(), value=widget.value())
+    elif kind == "bool":
+        out.update(text=widget.text(), value=widget.isChecked())
+    elif kind == "choice":
+        out.update(items=[[widget.itemText(i), widget.itemData(i)] for i in range(widget.count())],
+                   value=widget.currentIndex())
+    elif kind == "text":
+        out.update(placeholder=widget.placeholderText(), value=widget.text())
+    elif kind == "display":
+        out.update(value=widget.text(), enabled=widget.isEnabled())
+    elif kind == "progress":
+        out.update(value=widget.value())
+    elif kind == "action":
+        out.update(text=widget.label(), enabled=widget.isEnabled())
+    elif kind == "heading":
+        out.update(text=re.sub(r"</?b>", "", widget.text()))
+    widget.deleteLater()
+    return out
+
+
+def _close(a, b):
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) <= 1e-9 * max(1, abs(a))
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_close(a[k], b[k]) for k in a)
+    return a == b
+
+
+def test_every_bundled_form_row_is_the_widget_qt_builds(bundled_rows):
+    checked, mismatches = 0, []
+    for kind, rows in sorted(bundled_rows.items()):
+        # No Qt renderer for these: a dynamic marker, a probed widget with no kind.
+        rows = [r for r in rows if r.get("kind") not in ("dynamic", "widget")]
+        rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+        for row, made in zip(rows, rust, strict=True):
+            qt = _qt_record(row)
+            checked += 1
+            if not _close(qt, made):
+                diff = {k: (qt.get(k), made.get(k)) for k in set(qt) | set(made) if not _close(qt.get(k), made.get(k))}
+                mismatches.append(f"{kind}.{row.get('name') or row.get('kind')}: {diff}")
+    assert checked > 100, f"only {checked} rows: the bundled suites did not load"
+    assert not mismatches, "\n".join(mismatches[:40])
+
+
+def test_show_when_rules_are_read_the_same(bundled_rows):
+    from weave.widgetcore.spec_render import visibility_rules
+    ruled = 0
+    for kind, rows in sorted(bundled_rows.items()):
+        py = visibility_rules(rows)
+        rust = {t: {json.dumps(v): n for v, n in m} for t, m in json.loads(weave_rs.view_form_rules(json.dumps(rows)))}
+        assert {t: {json.dumps(v): n for v, n in m.items()} for t, m in py.items()} == rust, kind
+        ruled += bool(py)
+    assert ruled >= 1, "some bundled node hides rows"
+
+
+def test_edge_rows_render_alike(qapp):
+    rows = [
+        {"kind": "float", "name": "f", "label": "F", "description": "tip", "default": 3.14159, "decimals": 2,
+         "minimum": 0.0, "maximum": 3.0, "step": 0.5, "suffix": " mm"},
+        {"kind": "float", "name": "g", "label": "", "default": None},
+        {"kind": "int", "name": "i", "label": "I", "default": 99, "minimum": 0, "maximum": 10},
+        {"kind": "choice", "name": "c", "label": "C", "default": 2,
+         "options": [{"label": "one", "value": 1}, {"label": "two", "value": 2}], "option_pairs": [True, True]},
+        {"kind": "choice", "name": "d", "label": "D", "default": "zzz",
+         "options": [{"label": "x", "value": "x"}], "option_pairs": [False]},
+        {"kind": "bool", "name": "b", "label": "B", "text": "on", "default": 1},
+        {"kind": "text", "name": "t", "label": "T", "placeholder": "type", "default": None},
+        {"kind": "display", "name": "s", "label": None, "default": 1e-05, "muted": False},
+        {"kind": "display", "name": "s2", "label": None, "default": [1, "a", None]},
+        {"kind": "progress", "name": "p", "label": "P", "default": 0.4567},
+        {"kind": "action", "name": "go", "label": "Run", "enabled": False},
+        {"kind": "heading", "text": "Section"},
+        {"kind": "separator"},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+# ── group specs ──────────────────────────────────────────────────────────
+
+def _arrangement(rng, n):
+    """*n* members on a loose grid, some overlapping, with ports and wires."""
+    members, uids = [], [f"m{i}" for i in range(n)]
+    for i, uid in enumerate(uids):
+        col, row = rng.randrange(4), rng.randrange(3)
+        x = col * 220 + rng.choice([0, 0, 15.5, -40, 90])
+        y = row * 160 + rng.choice([0, 0, 7.25, -30, 70])
+        w, h = rng.choice([180, 200, 150.5]), rng.choice([100, 120, 87.5])
+        ports = [[f"in{k}", False] for k in range(rng.randrange(3))]
+        ports += [[f"out{k}", True] for k in range(rng.randrange(1, 3))]
+        members.append({"uid": uid, "rect": [x, y, w, h], "title": rng.choice(["Node", "Wave", "", f"N{i}"]),
+                        "ports": ports})
+    wires = []
+    for _ in range(rng.randrange(2 * n)):
+        a, b = rng.choice(members), rng.choice(members + [{"uid": "outside", "ports": [["o", True], ["i", False]]}])
+        outs = [p[0] for p in a["ports"] if p[1]]
+        ins = [p[0] for p in b["ports"] if not p[1]]
+        if a is not b and outs and ins:
+            wires.append([a["uid"], rng.choice(outs), b["uid"], rng.choice(ins)])
+    return members, wires
+
+
+def test_group_specs_match_python_build_spec():
+    from weave.group.model import PortRef, Wire, build_spec
+    rng = random.Random(20261019)
+    for case in range(300):
+        members, wires = _arrangement(rng, rng.randrange(2, 8))
+        py = build_spec({m["uid"]: tuple(m["rect"]) for m in members},
+                        {m["uid"]: m["title"] for m in members},
+                        {m["uid"]: [PortRef(m["uid"], p, o) for p, o in m["ports"]] for m in members},
+                        [Wire(*w) for w in wires], uuid="g", header_color_index=3).to_dict()
+        rust = json.loads(weave_rs.view_group_spec("g", json.dumps(members), json.dumps(wires), 3))
+        assert _close(py, rust), f"case {case}: {members} {wires}\npython {py}\nrust   {rust}"

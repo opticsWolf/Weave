@@ -33,6 +33,7 @@ every read goes through ``request_data``): any class that overrides
 """
 from __future__ import annotations
 
+import collections
 import os
 import threading
 import weakref
@@ -135,6 +136,11 @@ class CanvasEngine:
     """A canvas's engine: links nodes as they join and unlinks them as
     they leave (an undoable delete keeps the node, and its cache, alive)."""
 
+    #: The engine events the scene follows (pump).
+    SHOWN_EVENTS = ("param", "wire", "title", "state")
+    #: What a listener (:meth:`listen`) is told on top of those.
+    TOLD_EVENTS = ("node_added", "node_removed", "ports", "evaluated", "failed", "group")
+
     def __init__(self, canvas: Any) -> None:
         if not available():
             raise ImportError("weave_rs with Engine.prepare_with is not built")
@@ -157,7 +163,10 @@ class CanvasEngine:
         self.walk_enabled = os.environ.get("WEAVE_ENGINE_WALK", "1") != "0"
         # Parameter edits the engine applied (document ops, R5d-2): the
         # widgets follow them in pump(). Dirtying is the canvas's own walk.
-        self.engine.record_events(True, ["param", "wire", "title", "state"])
+        self.engine.record_events(True, list(self.SHOWN_EVENTS))
+        # A listener's copy of every event taken (the control API, P3):
+        # ``(kind, uid, detail)``, or None when no one listens.
+        self._tee: Optional["collections.deque[Tuple[str, Optional[str], Optional[str]]]"] = None
         self._ctx = ensure_eval_context(canvas)
         # Everything that outlives a call holds this object weakly, so the
         # canvas (which owns it) can always be collected.
@@ -218,9 +227,34 @@ class CanvasEngine:
 
     # -- the engine's events (R5d-2) ---------------------------------------
 
+    def listen(self, limit: int = 10_000) -> "collections.deque":
+        """Keep a copy of every event taken from now on, the newest
+        *limit*, as ``(kind, uid, detail)``: what a control client is
+        told the canvas did. Returns the buffer (the listener drains it)."""
+        if self._tee is None:
+            self._tee = collections.deque(maxlen=limit)
+            self.engine.record_events(True, list(self.SHOWN_EVENTS + self.TOLD_EVENTS))
+        return self._tee
+
+    def _take(self) -> List[Tuple[str, int, Optional[str]]]:
+        events = self.engine.take_events()
+        tee = self._tee
+        if tee is not None:
+            for kind, eid, name in events:
+                if kind == "node_removed":
+                    tee.append((kind, name, None))
+                    continue
+                try:
+                    uid: Optional[str] = self.engine.uid(eid)
+                except Exception:  # noqa: BLE001 - removed since
+                    uid = None
+                tee.append((kind, uid, name))
+        return [e for e in events if e[0] in self.SHOWN_EVENTS]
+
     def discard_events(self) -> None:
-        """Drop pending events (those of an edit the canvas made itself)."""
-        self.engine.take_events()
+        """Drop pending events (those of an edit the canvas made itself);
+        a listener still sees them."""
+        self._take()
 
     def pump(self) -> List[Tuple[Any, str, Any]]:
         """Show what the engine changed: each parameter an op set goes into
@@ -228,7 +262,7 @@ class CanvasEngine:
         evaluation policy -- what ``WidgetValueCommand.undo`` did.
         Returns ``[(node, name, value)]`` as applied."""
         applied: List[Tuple[Any, str, Any]] = []
-        for kind, eid, name in self.engine.take_events():
+        for kind, eid, name in self._take():
             if kind == "wire" and name is not None:
                 self._draw_wire(eid, name)
                 continue
@@ -336,6 +370,10 @@ class CanvasEngine:
     def node_of(self, uid: str) -> Optional[Any]:
         ref = self._nodes.get(uid)
         return ref() if ref is not None else None
+
+    def nodes(self) -> List[Any]:
+        """The canvas nodes linked to the engine, still alive."""
+        return [n for n in (ref() for ref in list(self._nodes.values())) if n is not None]
 
     def node_by_id(self, eid: int) -> Optional[Any]:
         """The node linked as engine node *eid*."""

@@ -1,0 +1,17 @@
+[package]
+name = "weave-view"
+description = "Weave's toolkit-free front end: a graph view model fed by the control API, canvas geometry and forms from control schemas -- what a GPUI (or any) shell draws."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["local"]
+# An in-process client over a native document (weave-control's NativeSession).
+local = ["dep:weave-control"]
+
+[dependencies]
+serde_json.workspace = true
+weave-control = { path = "../weave-control", optional = true }

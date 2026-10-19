@@ -843,6 +843,67 @@ Tests:
 - **00 and 01:** the same, except two of the new declaration tests failed. Their fixture read every registered class, including nodes other tests register (`BulkAddOne`). It now reads the bundled suites' classes only, and the tests pass after the tests that register those nodes, in 00 and 01.
 - **Counts:** 1,399 passed and 15 skipped; the two plugin tests skip without the Silk and Veil checkouts.
 
+## P3: the control API, and the ground for GPUI
+
+Manifest step P3. A Weave is now driven from outside through one API, `weave-control 1.0`, built in Rust: JSON-RPC 2.0 over document ops, queries and events, an MCP adapter over the same methods, and stdio and TCP transports. Python only lends it a Weave to serve. The same API is what a GPUI front end reaches the graph through, so the groundwork for replacing Qt is here too: a toolkit-free view crate and a GPUI shell over it.
+
+### P3a (done): the API in Rust
+
+`rust/crates/weave-control`.
+
+- **Contract.** `weave.handshake` names the contract and revision (`weave-control`, `1.0`); a client asking for another major revision is refused (`REVISION`). `weave.methods` lists every method with its JSON Schema (`methods.rs`), and the op schema is `weave-ops 1` (13 op kinds, `ops.rs`).
+- **Methods** (36, plus `events.subscribe` and `events.unsubscribe`, which a connection handles):
+  - reading: `graph.describe`, `node.describe`, `graph.kinds` (declarations), `history.state`, `events.take`, `node.cached`;
+  - editing: `graph.apply` (raw ops), `ops.normalize`, `node.add`, `node.remove`, `wire.connect` (`check_types`, `replace`), `wire.disconnect`, `param.set` (coalescing), `node.rename`, `node.set_state`, `node.move`, `node.resize`, `node.minimize`, `node.color`, `port.add`, `port.remove`, `group.create`, `group.remove`, `node.press`;
+  - history: `history.undo`, `.redo`, `.begin`, `.end`, `.mark_clean`;
+  - running: `graph.evaluate` (all or roots), `node.request`, `node.trigger`;
+  - sessions: `session.save`, `session.load`.
+- **One call, one undo step.** Every edit is one change on the document's history (the macro is closed after it), unless a client opened one with `history.begin`.
+- **Errors** are JSON-RPC errors with Weave's codes: `DOCUMENT` -32000, `REFUSED` -32001, `NODE` -32002, `REVISION` -32003, `UNSUPPORTED` -32004, plus the JSON-RPC ones. Over MCP a refusal is a tool result with `isError`, which the model reads.
+- **Events.** Engine and history events go into a log with sequence numbers. `events.take(since)` reads it and says when the log no longer reaches back that far (`dropped`); `events.subscribe` makes the server push `weave.events` notifications after each request.
+- **Sessions.** The `Session` trait is what a host lends: `now` and `graph` (the document and engine, locked) are required; `begin`, `edit`, `undo`, `redo`, `press`, `evaluate`, `request`, `value_json`, `kinds`, `group_spec`, `settle`, `take_events`, `save` and `load` have defaults that work on the document alone. `NativeSession` serves the native kernels with no Python.
+- **Transports.** `Server` reads and writes on threads of its own and queues requests: a GUI calls `poll()` from its timer, so the graph is only touched on its thread; a headless host blocks in `serve()`. `bin/weave-control` serves a native document over stdio or TCP, as JSON-RPC or MCP (`MCP_PROTOCOL` 2025-06-18; tool names are the method names with `_`).
+- **Python** (`weave_rs.ControlServer`, `weave/control`): a server over a `RustDocument` or a history, whose host object supplies the hooks (`DocumentHost` for a headless document: its declarations, Python values as JSON, group layout); `LocalControl` in process; `ControlClient` over a child's stdio (`spawn`) or TCP (`connect`), importing neither Qt nor `weave_rs`. `python -m weave.control serve [--mcp] [--tcp ADDR] [--load MODULE]... [--bundled] [--session FILE]` is a headless Weave. It sets `WEAVE_HEADLESS=1`: definitions register as themselves and no Qt is imported for them (`weave.spec.registration.headless`).
+
+### P3b (done): a canvas serves it
+
+`weave/canvas/rust_control.py`. With `WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1` a canvas serves the same API (`serve_canvas(canvas)`), polled from a `QTimer`. Its `CanvasHost`:
+- `begin`: before each request, widget values, ports and layout go into the engine and document, so a client reads what the scene shows;
+- `edit`: a client's ops go through `RustUndoManager.apply_ops`, which applies them one by one (`History.apply_inverse`), makes the scene follow each (`_show_op`, shared with undo and redo), and records them as one change. The user undoes a client's edit with Ctrl+Z, and the client undoes the user's. An op that fails puts back the ones before it;
+- `undo`, `redo`, `evaluate`, `request`: the canvas's own (a node's evaluation, a pull);
+- `kinds`: every registered class's declaration; `save` and `load`: the document session, a load through the file commands;
+- `take_events`: the canvas engine's listener (`CanvasEngine.listen`), which sees the events the scene consumes too.
+
+### P3c (done): Silk's tools move onto it
+
+On Silk branch `p3-control-seam`. `ControlSeam` (`functions/control_seam.py`) is the graph tools' seam over the control API: each of the eight ops becomes control-API calls, and the answers come back in the shapes `CanvasAuthor` returns, so the tools cannot tell which seam they talk to. The rules above the seam are unchanged. Two tools join them on both seams: `evaluate_graph` and `read_output`, neither of which touches the agent's own execution path.
+
+### The GPUI groundwork (done)
+
+- **`rust/crates/weave-view`**: everything a Weave window shows that is not pixels, over the control API alone.
+  - `client`: `Local` (a native document in process) and `LineClient` (TCP or a child's stdio, with pushed events).
+  - `graph`: `GraphModel`, read with `graph.describe` and kept current from the event log; each event names what it made stale, and only that is read back (one node, or the graph when the structure or the layout changed).
+  - `geometry`: node boxes, port spots, wire curves, hit testing, and the viewport (pan, zoom about a point, fit).
+  - `canvas`: `CanvasView`, selection and gestures (drag, wire port to port, rubber band, pan, zoom). A finished gesture is one call: a drag is one `node.move`, a wire one `wire.connect`.
+  - `form`: a node's form from its declaration's control rows, field for field what `spec_render` builds in Qt (range, step, decimals, items, caption, tooltip, initial value with Qt's clamping and rounding, `show_when` visibility). This is R7's non-Qt renderer, minus the pixels. A probed widget with no declared kind is shown by name and not edited.
+  - `group`: a new group's spec, as `weave.group.model.build_spec` makes it (the guillotine layout, pane sizes with Python's rounding, title, offsets, exposed ports).
+- **`rust/apps/weave-gpui`**: a GPUI 0.2.2 shell, a workspace of its own (GPUI needs system libraries the core does not; `vendor-xattr` patches one dependency for current libc). `WeaveWindow` paints `weave-view`: toolbar (undo, redo, evaluate, fit), the canvas (groups, wires as paths, nodes, ports) and an inspector rendering the selected node's form; input goes to `CanvasView`. `weave-gpui [--connect HOST:PORT] [--session FILE]` runs on a native document or on any Weave serving TCP: a headless Python one, or a Qt canvas.
+
+### Tests
+
+- `weave-control` (`tests/control.rs`, 9): build, evaluate and read; one undo step per call and macros; the op schema round trip; refusals; sessions and events; JSON-RPC framing; MCP tools; TCP clients and subscribers; the binary over stdio and MCP.
+- `tests/test_control_api.py` (10): a headless document in process; refusal codes; declarations and values as JSON; a session saved and loaded through the API; a child serving stdio that never imports Qt (a `PySide6` that refuses to load is on its path); a child serving TCP to two clients and MCP; on a canvas, a client's edits shown in the scene and undone by the user, the user's edits read by the client, a refused edit leaving nothing, and a TCP client served on the GUI thread.
+- `weave-view` (`tests/view.rs`, 8, and 2 unit tests): the view follows the server from its events; a drag is one step and its undo is read back; a wire drawn port to port connects and evaluates; the viewport; forms with values; `show_when`; Python's number formatting; a TCP client with pushed events.
+- `tests/test_view_parity.py` (4): every bundled form row is the widget Qt builds (241 rows of 83 declarations; probed widgets with no kind and dynamic markers have no Qt renderer and are skipped); the `show_when` rules read the same; edge rows; 300 seeded group arrangements give Python's spec.
+- `weave-gpui` (`tests/shell.rs`, 4, headless on GPUI's test platform): the shell draws the graph and its inspector edits it; dragging a header moves the node in one step; a wire dragged port to port connects and evaluates; the shell follows another client over TCP.
+- Silk (`tests/test_silk_control_seam.py`, 5): an agent builds, configures, evaluates and reads a headless graph; the rules above the seam hold; the agent's own path is never evaluated; refusals and a dead transport are results; the gate against a Weave in another process.
+
+**P3 gate.**
+- Silk builds, evaluates and reads a graph in a headless Weave through the control API alone: **met**, in process and against a child process.
+- Every operation the canvas can perform is reachable through it: **met for graph editing** (nodes, wires, values, titles, states, layout, colours, ports, groups, actions, undo and redo, evaluation, sessions). Still canvas-only: copy and paste, suite loading and hot reload, and view state (zoom, panels). Those join with P2's loader and the GPUI shell's own clipboard.
+
+**Left for P9.** A dynamic node's form needs its current shape as rows (`node.form`, a method of 1.1); text fields, a palette and keyboard input in the shell; the shell reading a Veil graph with Qt not loaded; Qt and GPUI side by side on one engine (the TCP path already does this across processes).
+
 ## R6–R10, acceptance in one line each
 
 These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.

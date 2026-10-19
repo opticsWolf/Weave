@@ -156,6 +156,11 @@ class RustDocument:
         the pane layout from where the nodes sit, the member ports exposed
         that are not wired to another member). Undoable; returns the
         group's uid."""
+        return self.group_spec(self.layout_group(uids, title))
+
+    def layout_group(self, uids: List[str], title: Optional[str] = None,
+                     uid: Optional[str] = None) -> Dict[str, Any]:
+        """The spec a group of *uids* gets (nothing is applied)."""
         from weave.group.model import PortRef, Wire, build_spec
         eng = self.engine
         rects, titles, ports = {}, {}, {}
@@ -169,10 +174,10 @@ class RustDocument:
                           + [PortRef(uid, n, True) for n, _t in eng.outputs(nid)])
         wires = [Wire(eng.uid(s), o, eng.uid(d), i) for s, o, d, i in eng.connections()
                  if eng.uid(s) in rects or eng.uid(d) in rects]
-        spec = build_spec(rects, titles, ports, wires)
+        spec = build_spec(rects, titles, ports, wires, uuid=uid)
         if title:
             spec.title = title
-        return self.group_spec(spec.to_dict())
+        return spec.to_dict()
 
     def group_spec(self, spec: Dict[str, Any]) -> str:
         """Group nodes from a full spec (``GroupSpec.to_dict()``)."""

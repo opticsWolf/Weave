@@ -162,6 +162,10 @@ pub trait Session {
     /// The history's clock, in milliseconds.
     fn now(&self) -> u64;
 
+    /// A request is about to be handled: a host whose views hold state the
+    /// document has not seen yet (a canvas's widget values) brings it in.
+    fn begin(&mut self) {}
+
     /// Run `f` on the engine and document, held for its duration.
     fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError>;
 
@@ -543,6 +547,14 @@ impl Control {
     }
 
     /// Events after `since`, oldest first.
+    /// Whether events after `since` have left the log.
+    pub fn dropped_since(&self, since: u64) -> bool {
+        match self.log.front() {
+            Some(first) => first.seq > since + 1,
+            None => self.seq > since,
+        }
+    }
+
     pub fn events_since(&self, since: u64) -> Vec<J> {
         self.log
             .iter()
@@ -629,6 +641,7 @@ impl Control {
 
     /// Call one method; what it changed joins the event log.
     pub fn call(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
+        s.begin();
         let result = self.dispatch(s, method, params);
         if method != "events.take" {
             self.collect_events(s);
@@ -705,7 +718,10 @@ impl Control {
             "events.take" => {
                 self.collect_events(s);
                 let since = p.int("since")?.unwrap_or(0).max(0) as u64;
-                Ok(json!({"events": self.events_since(since), "last": self.seq}))
+                // `dropped`: the log no longer holds every event after
+                // `since` (it keeps the newest); a client reads the graph.
+                Ok(json!({"events": self.events_since(since), "last": self.seq,
+                          "dropped": self.dropped_since(since)}))
             }
 
             // ── editing ──────────────────────────────────────────────

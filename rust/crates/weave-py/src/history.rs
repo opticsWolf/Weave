@@ -317,11 +317,12 @@ impl DocOp {
         }
     }
 
-    /// The title a `set_title` op sets.
+    /// The title a `set_title` op sets, or an `add_node` op's node has.
     #[getter]
     fn title(&self) -> Option<String> {
         match &self.op {
             Op::SetTitle { title, .. } => Some(title.clone()),
+            Op::AddNode(snap) => Some(snap.title.clone()),
             _ => None,
         }
     }
@@ -621,6 +622,21 @@ impl History {
         let engine = engine.borrow(py);
         let mut eng = engine.lock()?;
         doc.apply_native(&mut eng, &op.op).map_err(doc_err)
+    }
+
+    /// Apply a native op and return the ops that undo it (a host that
+    /// applies an edit op by op, showing each, then records it with
+    /// `record`).
+    fn apply_inverse(&self, py: Python<'_>, op: &DocOp) -> PyResult<Vec<DocOp>> {
+        let mut store = self.inner.lock().map_err(|_| PyRuntimeError::new_err("history poisoned"))?;
+        let Store::Document { doc, engine } = &mut *store else {
+            return Err(PyRuntimeError::new_err("a native op needs a history on an engine"));
+        };
+        let engine = engine.clone_ref(py);
+        let engine = engine.borrow(py);
+        let mut eng = engine.lock()?;
+        let inverse = doc.apply(&mut eng, &op.op).map_err(doc_err)?;
+        Ok(inverse.into_iter().map(|op| DocOp { op }).collect())
     }
 
     /// Record a change the host has already made, with both directions

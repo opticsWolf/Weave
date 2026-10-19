@@ -138,6 +138,11 @@ impl Server {
         self.conns.len()
     }
 
+    /// Whether a connection was ever opened.
+    pub fn served(&self) -> bool {
+        self.opened
+    }
+
     fn dispatch(&mut self, incoming: Incoming, control: &mut Control, session: &mut dyn Session) -> usize {
         match incoming {
             Incoming::Opened { conn, out, protocol, writer } => {

@@ -19,6 +19,7 @@ definition module never hands out a Qt object by accident.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Type
 
 from weave.spec.definition import NodeDef
@@ -31,8 +32,18 @@ def _qt_missing(exc: ImportError) -> bool:
     return name == "PySide6" or name.startswith("PySide6.")
 
 
+def headless() -> bool:
+    """``WEAVE_HEADLESS=1``: a process with no canvas (a control server,
+    a batch run) registers definitions as they are and never imports Qt
+    for them."""
+    return os.environ.get("WEAVE_HEADLESS", "0") == "1"
+
+
 def materialize(defn: Type[NodeDef]) -> Any:
-    """The class to register for *defn*: its canvas class, or itself without Qt."""
+    """The class to register for *defn*: its canvas class, or itself
+    without Qt (or with ``WEAVE_HEADLESS=1``)."""
+    if headless():
+        return defn
     try:
         from weave.node.spec_host import canvas_class as _canvas_class
     except ImportError as exc:

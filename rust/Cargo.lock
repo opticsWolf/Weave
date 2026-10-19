@@ -407,8 +407,18 @@ dependencies = [
  "indexmap",
  "pyo3",
  "serde_json",
+ "weave-control",
  "weave-core",
  "weave-lint",
+ "weave-view",
+]
+
+[[package]]
+name = "weave-view"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "weave-control",
 ]
 
 [[package]]
