@@ -239,3 +239,88 @@ fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
     assert_eq!(weave_core::budget::reserved(), 0);
     let _ = ValueMap::new();
 }
+
+/// A copy of demo-kernels to edit: its own workspace, the SDK by path.
+fn editable_demo(dir: &std::path::Path) -> std::path::PathBuf {
+    let src = workspace().join("plugins/demo-kernels");
+    std::fs::create_dir_all(dir.join("src/bin")).unwrap();
+    for f in ["src/lib.rs", "src/bin/process.rs"] {
+        std::fs::copy(src.join(f), dir.join(f)).unwrap();
+    }
+    let sdk = workspace().join("sdk/weave-node");
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"demo-kernels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
+             [features]\nlibrary = []\nprocess = []\ncheck-wasm = []\n\n[dependencies]\n\
+             weave-node = {{ path = {:?}, features = [\"rayon\"] }}\nrayon = \"1\"\n\n\
+             [[bin]]\nname = \"demo-kernels-process\"\npath = \"src/bin/process.rs\"\nrequired-features = [\"process\"]\n\n\
+             [workspace]\n",
+            sdk.display().to_string()
+        ),
+    )
+    .unwrap();
+    // The workspace's lock file, so the copy builds the same dependency versions.
+    std::fs::copy(workspace().join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    dir.join("Cargo.toml")
+}
+
+/// The P4 gate, native half: the same crate, edited, rebuilds and reloads
+/// as a native library during an evaluation, uses every thread of its
+/// allowance, and the history is intact.
+#[test]
+fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
+    let work = scratch("lib-edit");
+    let manifest = editable_demo(&work.join("crate"));
+    cargo_build(&manifest, &["--lib", "--features", "library"]);
+    let built = guest_target().join("debug").join(lib_name("demo_kernels"));
+    let root = work.join("sets");
+    let set = write_set(&root, "demo", "native", &built, "weave-node 1.1-draft", DEMO_KINDS);
+    let artefact = set.join("bin").join(lib_name("demo_kernels"));
+    let mut host = host();
+    let (mut components, report) = load(&mut host, &[root]);
+    assert_eq!(report.get("demo").unwrap().outcome, Outcome::Loaded, "{:?}", report.summary());
+    let mut doc = Doc::new(&components.registry);
+    components.attach(doc.engine.clone());
+    let spin = doc.add("DemoSpin");
+    assert_eq!(doc.request(&spin, "version"), Value::Int(1));
+    doc.set(&spin, "delay_ms", Value::Int(1500));
+    doc.set(&spin, "work", Value::Int(20_000_000));
+    doc.settle();
+    let undo_before = doc.doc.history().undo_len();
+    let id = doc.id(&spin);
+    let job = doc.engine.lock().unwrap().prepare(id).unwrap().unwrap();
+    let engine = doc.engine.clone();
+    let worker = std::thread::spawn(move || {
+        let mut job = job;
+        job.run();
+        engine.lock().unwrap().finish(job);
+    });
+
+    let t = Instant::now();
+    let lib = manifest.parent().unwrap().join("src/lib.rs");
+    let text = std::fs::read_to_string(&lib).unwrap().replace("self.version = self.tag;", "self.version = self.tag + 100;");
+    std::fs::write(&lib, text).unwrap();
+    let build = cargo_build(&manifest, &["--lib", "--features", "library"]);
+    std::fs::copy(&built, &artefact).unwrap();
+    assert_eq!(components.changed().len(), 1);
+    let r = host.reload("demo", "demo.kernels", &mut components);
+    let edit_to_reload = t.elapsed();
+    worker.join().unwrap();
+    assert_eq!(r.outcome, Outcome::Loaded, "{:?}", r.findings);
+    assert_eq!(r.swapped, 1);
+    eprintln!("\nlibrary edit to reload: {:.0} ms (cargo build {:.0} ms, reload {:.1} ms incl. waiting for the \
+               running evaluation)", edit_to_reload.as_secs_f64() * 1e3, build.as_secs_f64() * 1e3, r.millis);
+
+    doc.set(&spin, "delay_ms", Value::Int(0));
+    assert_eq!(doc.request(&spin, "version"), Value::Int(101), "the edited build runs");
+    let total = weave_core::budget::total() as i64;
+    assert_eq!(doc.request(&spin, "allowance"), Value::Int(total));
+    assert_eq!(doc.request(&spin, "threads"), Value::Int(total), "all cores within the allowance");
+    doc.settle();
+    assert_eq!(doc.doc.history().undo_len(), undo_before + 1, "only the delay edit; the reload is not a step");
+    assert!(doc.undo());
+    assert_eq!(doc.engine.lock().unwrap().param(id, "delay_ms").unwrap(), Value::Int(1500));
+    assert!(doc.redo());
+    assert_eq!(doc.request(&spin, "version"), Value::Int(101));
+}

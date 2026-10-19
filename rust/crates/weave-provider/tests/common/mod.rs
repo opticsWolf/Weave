@@ -1,6 +1,8 @@
 //! Building guests and writing plugin sets, for the provider tests.
 #![allow(dead_code)]
 
+pub mod cguest;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -134,6 +136,30 @@ impl Doc {
     fn tick(&mut self) -> u64 {
         self.now += 10_000;
         self.now
+    }
+
+    /// Let the history close what is pending (it waits on the fence).
+    pub fn settle(&mut self) {
+        for _ in 0..8 {
+            let now = self.tick();
+            let e = self.engine.lock().unwrap();
+            self.doc.tick(&e, now);
+        }
+    }
+
+    /// Undo or redo one step; whether there was one.
+    pub fn undo(&mut self) -> bool {
+        self.settle();
+        let now = self.tick();
+        let mut e = self.engine.lock().unwrap();
+        self.doc.undo(&mut e, now).unwrap()
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.settle();
+        let now = self.tick();
+        let mut e = self.engine.lock().unwrap();
+        self.doc.redo(&mut e, now).unwrap()
     }
 
     pub fn add(&mut self, class: &str) -> String {

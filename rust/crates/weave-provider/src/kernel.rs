@@ -42,6 +42,22 @@ pub fn to_sdk(v: &Value) -> Result<Sdk, String> {
     })
 }
 
+/// A value for a port of *datatype*: an `ndarray` port gets a list of
+/// numbers (what a constant or a Python list holds) as an array, so every
+/// guest reads arrays the same way whatever made them.
+fn as_port_type(v: Sdk, datatype: &str) -> Sdk {
+    if !datatype.eq_ignore_ascii_case("ndarray") {
+        return v;
+    }
+    match &v {
+        Sdk::Json(serde_json::Value::Array(_)) => match <weave_array::Array as weave_node::FromValue>::from_value(&v) {
+            Ok(a) => Sdk::Array(a),
+            Err(_) => v,
+        },
+        _ => v,
+    }
+}
+
 /// The contract's value as an engine value.
 pub fn from_sdk(v: Sdk) -> Value {
     match v {
@@ -79,9 +95,9 @@ impl weave_node::Host for EngineHost<'_> {
 pub struct PluginKernel {
     backend: Arc<dyn Backend>,
     kind: String,
-    /// The kind's input ports: the rest of the gathered values are
-    /// parameters.
-    ports: Vec<String>,
+    /// The kind's input ports and their types: the rest of the gathered
+    /// values are parameters.
+    ports: Vec<(String, String)>,
     state_api: u32,
     state: Option<String>,
     /// State of another api that could not be migrated (kept, so saving
@@ -90,7 +106,7 @@ pub struct PluginKernel {
 }
 
 impl PluginKernel {
-    pub fn new(backend: Arc<dyn Backend>, kind: &str, ports: Vec<String>, state_api: u32) -> Self {
+    pub fn new(backend: Arc<dyn Backend>, kind: &str, ports: Vec<(String, String)>, state_api: u32) -> Self {
         PluginKernel { backend, kind: kind.to_string(), ports, state_api, state: None, stale: None }
     }
 
@@ -151,13 +167,19 @@ impl Kernel for PluginKernel {
         let mut ports = Vec::with_capacity(self.ports.len());
         let mut params = serde_json::Map::new();
         for (name, value) in inputs.iter() {
-            if self.ports.iter().any(|p| p == name) {
-                ports.push((name.clone(), to_sdk(value).map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?));
-            } else if let Some(j) = value.native().to_json() {
-                params.insert(name.clone(), j);
+            match self.ports.iter().find(|(p, _)| p == name) {
+                Some((_, datatype)) => {
+                    let v = to_sdk(value).map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?;
+                    ports.push((name.clone(), as_port_type(v, datatype)));
+                }
+                None => {
+                    if let Some(j) = value.native().to_json() {
+                        params.insert(name.clone(), j);
+                    }
+                }
             }
         }
-        for p in &self.ports {
+        for (p, _) in &self.ports {
             if !ports.iter().any(|(n, _)| n == p) {
                 ports.push((p.clone(), Sdk::None));
             }

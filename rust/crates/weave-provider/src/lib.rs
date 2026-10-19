@@ -53,7 +53,7 @@ impl KindEntry {
 
     /// A kernel for one node of this kind.
     pub fn kernel(&self) -> Box<dyn Kernel> {
-        let ports = self.declaration.inputs.iter().map(|p| p.name.clone()).collect();
+        let ports = self.declaration.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect();
         let api = self.declaration.state.api.max(0) as u32;
         Box::new(PluginKernel::new(self.backend.clone(), &self.declaration.kind, ports, api))
     }

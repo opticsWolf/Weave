@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [features]
 default = ["wasm"]
-wasm = ["dep:wasmtime", "dep:wasmtime-wasi"]
+wasm = ["dep:wasmtime", "dep:wasmtime-wasi", "dep:arrow-array", "dep:arrow-schema", "dep:arrow-ipc"]
 
 [dependencies]
 weave-array = { path = "../weave-array" }
@@ -22,8 +22,19 @@ indexmap.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 libloading = "0.8"
+arrow-array = { version = "60", optional = true, features = ["ffi"] }
+arrow-schema = { version = "60", optional = true, features = ["ffi"] }
+arrow-ipc = { version = "60", optional = true }
 wasmtime = { version = "49", optional = true, default-features = false, features = ["component-model", "cranelift", "runtime", "std", "cache", "parallel-compilation", "anyhow", "pooling-allocator"] }
 wasmtime-wasi = { version = "49", optional = true, default-features = false, features = ["p2"] }
 
 [dev-dependencies]
 indexmap.workspace = true
+# Building C guests for the WASM tests (zig from PyPI compiles them).
+wit-bindgen-c = "0.46"
+wit-bindgen-core = "0.46"
+wit-component = "0.239"
+wit-parser = "0.239"
+wasi-preview1-component-adapter-provider = "37"
+arrow-ipc = "60"
+arrow-array = "60" 
