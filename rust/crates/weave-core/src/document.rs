@@ -589,6 +589,24 @@ impl Document {
         Ok(self.history.push(Change { label: label.to_string(), kind, forward: ops, inverse }, now))
     }
 
+    /// What [`Op::AddNode`] needs to make a fresh node of `class_name` (a
+    /// saved class name or a native kind) at `pos`, with a new uid. Nothing
+    /// is applied.
+    pub fn new_node(&self, class_name: &str, pos: (f64, f64)) -> Result<NodeSnapshot, DocError> {
+        let (spec, _) =
+            self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
+        Ok(NodeSnapshot {
+            uid: new_uid(),
+            class_name: spec.class_name.clone(),
+            title: spec.title.clone(),
+            params: vec![],
+            kernel_state: Value::None,
+            state: NodeState::Normal,
+            meta: NodeMeta { pos, ..Default::default() },
+            facts: Value::None,
+        })
+    }
+
     /// A new node of `class_name` at `pos`; returns its uid.
     pub fn add_node(
         &mut self,
@@ -597,26 +615,9 @@ impl Document {
         pos: (f64, f64),
         now: u64,
     ) -> Result<String, DocError> {
-        let (spec, _) =
-            self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
-        let uid = new_uid();
-        let snap = NodeSnapshot {
-            uid: uid.clone(),
-            class_name: spec.class_name.clone(),
-            title: spec.title.clone(),
-            params: vec![],
-            kernel_state: Value::None,
-            state: NodeState::Normal,
-            meta: NodeMeta { pos, ..Default::default() },
-            facts: Value::None,
-        };
-        self.edit(
-            eng,
-            &format!("Add {}", spec.title),
-            Kind::Structure,
-            vec![Op::AddNode(Box::new(snap))],
-            now,
-        )?;
+        let snap = self.new_node(class_name, pos)?;
+        let (uid, label) = (snap.uid.clone(), format!("Add {}", snap.title));
+        self.edit(eng, &label, Kind::Structure, vec![Op::AddNode(Box::new(snap))], now)?;
         Ok(uid)
     }
 
