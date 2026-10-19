@@ -6,30 +6,38 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: LGPL-3.0-only
 
-Qt renderer for declarative controls (:mod:`weave.spec.fields`).
+Qt renderer for declarative controls: builds a node's form from its
+**control schema** (``weave.spec.declaration``, manifest P1 / plan R7).
 
-Turns a definition's ``controls`` into a populated :class:`WidgetCore`
-whose bindings are exactly what a hand-written node of the same shape
-registers: one binding per named control, under the control's name, with
-the role the definition derives (``INTERNAL`` / ``BIDIRECTIONAL`` /
-``DISPLAY``; buttons take their contract's ``ACTION``).  Rows go into a
-``QFormLayout`` with ``addRow(label, widget)`` so the dock mirror engine
-clones captions and decorative rows the way it always has.
+Every widget is made from a schema row -- a plain dict of kind, name,
+label, role, default, range, options, visibility -- never from the
+definition's dataclasses, so the form a definition gets is exactly the
+form its exported declaration describes, and a renderer in another front
+end (GPUI, a web view) builds the same form from the same rows. The
+functions here take a schema row or a control (which is turned into its
+row first).
+
+The result is a populated :class:`WidgetCore` whose bindings are exactly
+what a hand-written node of the same shape registers: one binding per
+named control, under the control's name, with the role the definition
+derives (``INTERNAL`` / ``BIDIRECTIONAL`` / ``DISPLAY``; buttons take
+their contract's ``ACTION``). Rows go into a ``QFormLayout`` with
+``addRow(label, widget)`` so the dock mirror engine clones captions and
+decorative rows the way it always has.
 
 This is the *only* module that knows which Qt widget stands for which
-control kind.  A different front end replaces this file, not the nodes.
+control kind. A different front end replaces this file, not the nodes.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Type, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                                QFormLayout, QLabel, QLineEdit, QProgressBar,
                                QSpinBox, QWidget)
 
-from weave.spec.fields import (Action, Bool, Choice, Control, Display, Float,
-                               Heading, Int, LayoutItem, Progress, Role,
-                               Separator, Text, ValueControl)
+from weave.spec.declaration import control_schema
+from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
@@ -41,9 +49,12 @@ if TYPE_CHECKING:
 
 Item = Union[Control, LayoutItem]
 
-__all__ = ["render_controls", "to_widget_value", "PROGRESS_STEPS", "WIDGET_FOR_KIND",
-           "create_row_widget", "insert_row", "bind_control", "update_widget",
-           "row_caption"]
+#: A control-schema row (``weave.spec.declaration.control_schema``).
+Schema = Dict[str, Any]
+
+__all__ = ["render_controls", "render_schema", "to_widget_value", "PROGRESS_STEPS",
+           "WIDGET_FOR_KIND", "create_row_widget", "insert_row", "bind_control",
+           "update_widget", "row_caption", "schema_of", "visibility_rules"]
 
 #: Resolution of a :class:`Progress` bar (UI-only; values stay 0.0–1.0).
 PROGRESS_STEPS = 1000
@@ -68,107 +79,111 @@ _ROLE = {
 }
 
 
+# ───────────────────────────── schema rows ────────────────────────────────
+
+def schema_of(item: Union[Item, Schema], role: Optional[str] = None) -> Schema:
+    """*item*'s control-schema row (a row is returned as it is)."""
+    if isinstance(item, dict):
+        return item
+    return control_schema(item, role)
+
+
 # ───────────────────────────── widget factories ───────────────────────────
 
-def _float(c: Float) -> QDoubleSpinBox:
+def _float(s: Schema) -> QDoubleSpinBox:
     w = QDoubleSpinBox()
-    w.setDecimals(c.decimals)
-    w.setRange(c.minimum, c.maximum)
-    w.setSingleStep(c.step)
-    if c.suffix:
-        w.setSuffix(c.suffix)
-    w.setValue(c.default)
+    w.setDecimals(s.get("decimals", 3))
+    w.setRange(s.get("minimum", -1e9), s.get("maximum", 1e9))
+    w.setSingleStep(s.get("step", 1.0))
+    if s.get("suffix"):
+        w.setSuffix(s["suffix"])
+    w.setValue(s.get("default") or 0.0)
     return w
 
 
-def _int(c: Int) -> QSpinBox:
+def _int(s: Schema) -> QSpinBox:
     w = QSpinBox()
-    w.setRange(c.minimum, c.maximum)
-    w.setSingleStep(c.step)
-    if c.suffix:
-        w.setSuffix(c.suffix)
-    w.setValue(c.default)
+    w.setRange(int(s.get("minimum", -2_147_483_647)), int(s.get("maximum", 2_147_483_647)))
+    w.setSingleStep(int(s.get("step", 1)))
+    if s.get("suffix"):
+        w.setSuffix(s["suffix"])
+    w.setValue(int(s.get("default") or 0))
     return w
 
 
-def _bool(c: Bool) -> QCheckBox:
-    w = QCheckBox(c.text)
-    w.setChecked(bool(c.default))
+def _bool(s: Schema) -> QCheckBox:
+    w = QCheckBox(s.get("text", ""))
+    w.setChecked(bool(s.get("default")))
     return w
 
 
-def _choice(c: Choice) -> QComboBox:
+def _choice(s: Schema) -> QComboBox:
     w = QComboBox()
-    for option in c.options:
-        if isinstance(option, str):
+    options = s.get("options", [])
+    pairs = s.get("option_pairs") or [True] * len(options)
+    for option, pair in zip(options, pairs, strict=True):
+        if not pair:
             # No userData: the combo then reads back its text, exactly as
             # a hand-written ``addItems([...])`` combo does.
-            w.addItem(option)
+            w.addItem(option["label"])
         else:
-            w.addItem(str(option[0]), option[1])
-    values = c.values()
-    initial = c.initial()
+            w.addItem(str(option["label"]), option["value"])
+    values = [o["value"] for o in options]
+    initial = s.get("default")
     if initial in values:
         w.setCurrentIndex(values.index(initial))
     return w
 
 
-def _text(c: Text) -> QLineEdit:
+def _text(s: Schema) -> QLineEdit:
     w = QLineEdit()
-    w.setText(c.default)
-    if c.placeholder:
-        w.setPlaceholderText(c.placeholder)
+    w.setText(s.get("default") or "")
+    if s.get("placeholder"):
+        w.setPlaceholderText(s["placeholder"])
     return w
 
 
-def _display(c: Display) -> QLabel:
-    w = QLabel(str(c.default))
+def _display(s: Schema) -> QLabel:
+    w = QLabel(str(s.get("default", "")))
     w.setWordWrap(True)
     w.setMinimumWidth(160)
-    if c.muted:
+    if s.get("muted", True):
         w.setEnabled(False)
     return w
 
 
-def _progress(c: Progress) -> QProgressBar:
+def _progress(s: Schema) -> QProgressBar:
     w = QProgressBar()
     w.setRange(0, PROGRESS_STEPS)
-    w.setValue(to_widget_value(c, c.default))
+    w.setValue(to_widget_value(s, s.get("default", 0.0)))
     w.setTextVisible(False)
     w.setFixedHeight(8)
     return w
 
 
-def _action(c: Action) -> SyncButton:
-    w = SyncButton(initial_text=c.label or c.name)
+def _action(s: Schema) -> SyncButton:
+    w = SyncButton(initial_text=s.get("label") or s["name"])
     w.setMinimumWidth(90)
-    w.setEnabled(c.enabled)
+    w.setEnabled(s.get("enabled", True))
     return w
 
 
-_FACTORIES: Dict[Type[Control], Callable[[Any], QWidget]] = {
-    Float: _float, Int: _int, Bool: _bool, Choice: _choice, Text: _text,
-    Display: _display, Progress: _progress, Action: _action,
+_FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
+    "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
+    "display": _display, "progress": _progress, "action": _action,
 }
-
-
-def _factory_for(control: Control) -> Callable[[Any], QWidget]:
-    for klass in type(control).__mro__:
-        factory = _FACTORIES.get(klass)
-        if factory is not None:
-            return factory
-    raise TypeError(f"no Qt renderer for control kind {type(control).__name__}")
 
 
 # ───────────────────────────── value adaptation ───────────────────────────
 
-def to_widget_value(control: Optional[Control], value: Any) -> Any:
+def to_widget_value(control: Union[Control, Schema, None], value: Any) -> Any:
     """Map a definition-level value onto what the widget stores.
 
-    Only :class:`Progress` differs: definitions speak 0.0–1.0, the bar
+    Only a progress readout differs: definitions speak 0.0–1.0, the bar
     counts integer steps.
     """
-    if isinstance(control, Progress):
+    kind = control.get("kind") if isinstance(control, dict) else getattr(control, "kind", None)
+    if kind == "progress":
         try:
             fraction = min(1.0, max(0.0, float(value)))
         except (TypeError, ValueError):
@@ -179,7 +194,7 @@ def to_widget_value(control: Optional[Control], value: Any) -> Any:
 
 # ───────────────────────────── in-place updates ───────────────────────────
 
-def update_widget(widget: QWidget, old: Control, new: Control) -> bool:
+def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Schema]) -> bool:
     """Bring *widget* (built for *old*) in line with *new*, same kind.
 
     Returns ``False`` when the change cannot be applied in place (the
@@ -187,67 +202,69 @@ def update_widget(widget: QWidget, old: Control, new: Control) -> bool:
     Qt clamps it into a new range, exactly as a hand-written node that
     calls ``setRange`` gets.
     """
-    if type(old) is not type(new):
+    old, new = schema_of(old), schema_of(new)
+    if old.get("kind") != new.get("kind"):
         return False
-    if new.description != old.description:
-        widget.setToolTip(new.description)
-    if isinstance(new, (Float, Int)):
-        assert isinstance(old, (Float, Int))
-        if isinstance(new, Float) and isinstance(old, Float) and new.decimals != old.decimals:
-            widget.setDecimals(new.decimals)          # type: ignore[attr-defined]
-        if (new.minimum, new.maximum) != (old.minimum, old.maximum):
-            widget.setRange(new.minimum, new.maximum)  # type: ignore[attr-defined]
-        if new.step != old.step:
-            widget.setSingleStep(new.step)             # type: ignore[attr-defined]
-        if new.suffix != old.suffix:
-            widget.setSuffix(new.suffix)               # type: ignore[attr-defined]
+    kind = new["kind"]
+    if new.get("description") != old.get("description"):
+        widget.setToolTip(new.get("description") or "")
+    if kind in ("float", "int"):
+        if kind == "float" and new.get("decimals") != old.get("decimals"):
+            widget.setDecimals(new["decimals"])          # type: ignore[attr-defined]
+        if (new.get("minimum"), new.get("maximum")) != (old.get("minimum"), old.get("maximum")):
+            widget.setRange(new["minimum"], new["maximum"])  # type: ignore[attr-defined]
+        if new.get("step") != old.get("step"):
+            widget.setSingleStep(new["step"])            # type: ignore[attr-defined]
+        if new.get("suffix") != old.get("suffix"):
+            widget.setSuffix(new.get("suffix") or "")    # type: ignore[attr-defined]
         return True
-    if isinstance(new, Choice):
-        assert isinstance(old, Choice)
-        if new.options != old.options:
-            return False                               # rebuild: keeps it simple
+    if kind == "choice":
+        if (new.get("options"), new.get("option_pairs")) != (old.get("options"), old.get("option_pairs")):
+            return False                                 # rebuild: keeps it simple
         return True
-    if isinstance(new, Text):
-        assert isinstance(old, Text)
-        if new.placeholder != old.placeholder:
-            widget.setPlaceholderText(new.placeholder)  # type: ignore[attr-defined]
+    if kind == "text":
+        if new.get("placeholder") != old.get("placeholder"):
+            widget.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True
-    if isinstance(new, Action):
-        assert isinstance(old, Action)
-        if new.label != old.label:
-            widget.set_label(new.label or new.name)    # type: ignore[attr-defined]
+    if kind == "action":
+        if new.get("label") != old.get("label"):
+            widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]
         return True
     return True
 
 
 # ───────────────────────────── rows ───────────────────────────────────────
 
-def create_row_widget(item: Item) -> QWidget:
-    """The widget for one row (a control or a layout item)."""
-    if isinstance(item, Separator):
+def create_row_widget(item: Union[Item, Schema]) -> QWidget:
+    """The widget for one row (a control or a layout item, or its row)."""
+    s = schema_of(item)
+    kind = s.get("kind")
+    if kind == "separator":
         return SeparatorLine()
-    if isinstance(item, Heading):
-        return QLabel(f"<b>{item.text}</b>")
-    if not isinstance(item, Control):
-        raise TypeError(f"nothing to render for {item!r}")
-    widget = _factory_for(item)(item)
-    if item.description:
-        widget.setToolTip(item.description)
+    if kind == "heading":
+        return QLabel(f"<b>{s.get('text', '')}</b>")
+    factory = _FACTORIES.get(kind)
+    if factory is None or s.get("name") is None:
+        raise TypeError(f"no Qt renderer for control kind {kind!r}")
+    widget = factory(s)
+    if s.get("description"):
+        widget.setToolTip(s["description"])
     return widget
 
 
-def row_caption(item: Item) -> Optional[str]:
+def row_caption(item: Union[Item, Schema]) -> Optional[str]:
     """Form caption for *item*, or ``None`` for a full-width row.
 
     Buttons carry their text inside; every other labelled control gets a
     caption the dock mirror engine can lift.
     """
-    if isinstance(item, Control) and item.label and not isinstance(item, Action):
-        return f"{item.label}:"
+    s = schema_of(item)
+    if s.get("name") is not None and s.get("label") and s.get("kind") != "action":
+        return f"{s['label']}:"
     return None
 
 
-def insert_row(form: QFormLayout, index: int, item: Item, widget: QWidget) -> None:
+def insert_row(form: QFormLayout, index: int, item: Union[Item, Schema], widget: QWidget) -> None:
     caption = row_caption(item)
     if caption is None:
         form.insertRow(index, widget)
@@ -255,44 +272,62 @@ def insert_row(form: QFormLayout, index: int, item: Item, widget: QWidget) -> No
         form.insertRow(index, caption, widget)
 
 
-def bind_control(wc: WidgetCore, control: Control, role: str, widget: QWidget,
-                 on_action: Callable[[str], None]) -> None:
-    """Register *widget* as *control*'s binding with its derived role."""
+def bind_control(wc: WidgetCore, control: Union[Control, Schema], role: Optional[str],
+                 widget: QWidget, on_action: Callable[[str], None]) -> None:
+    """Register *widget* as *control*'s binding with its role (*role*, or
+    the row's own)."""
+    s = schema_of(control, role)
+    role = role or s.get("role") or Role.INTERNAL
+    name = s["name"]
     if role == Role.ACTION:
         # No role/policy: SyncButton's contract supplies INTERNAL +
         # ACTION, so a relabel is never read as a graph edit.
-        wc.register_widget(control.name, widget, description=control.description,
+        wc.register_widget(name, widget, description=s.get("description") or "",
                            add_to_layout=False)
         widget.clicked.connect(  # type: ignore[attr-defined]
-            lambda _checked=False, _name=control.name: on_action(_name))
+            lambda _checked=False, _name=name: on_action(_name))
         return
     policy = None
-    if isinstance(control, ValueControl) and control.debounce_ms > 0:
-        policy = debounced(control.debounce_ms)
-    default = control.initial() if isinstance(control, ValueControl) \
-        else to_widget_value(control, getattr(control, "default", None))
+    if s.get("debounce_ms", 0) > 0:
+        policy = debounced(s["debounce_ms"])
+    default = s.get("default") if s.get("persisted") else to_widget_value(s, s.get("default"))
     wc.register_widget(
-        control.name, widget,
-        role=_ROLE[role], datatype=control.datatype, default=default,
-        description=control.description, policy=policy,
+        name, widget,
+        role=_ROLE[role], datatype=s.get("datatype", "any"), default=default,
+        description=s.get("description") or "", policy=policy,
         add_to_layout=False,
     )
 
 
+def visibility_rules(rows: List[Schema]) -> Dict[str, Dict[Any, List[str]]]:
+    """The rows' ``show_when`` as ``{trigger: {value: [names]}}``: what
+    ``WidgetCore.bind_visibility`` takes."""
+    rules: Dict[str, Dict[Any, List[str]]] = {}
+    for s in rows:
+        show = s.get("show_when")
+        if not show or s.get("name") is None:
+            continue
+        mapping = rules.setdefault(show["control"], {})
+        for value in show["values"]:
+            mapping.setdefault(value, []).append(s["name"])
+    return rules
+
+
 # ───────────────────────────── whole body ─────────────────────────────────
 
-def render_controls(layout: "Layout", node: Any,
-                    on_action: Callable[[str], None]
-                    ) -> Tuple[WidgetCore, List[Tuple["RowKey", QWidget]]]:
-    """Build the node body for *layout* and bind it to *node*.
+def render_schema(rows: List[Schema], node: Any, on_action: Callable[[str], None],
+                  keys: Optional[List["RowKey"]] = None
+                  ) -> Tuple[WidgetCore, List[Tuple["RowKey", QWidget]]]:
+    """Build a node body from control-schema rows alone and bind it to *node*.
 
     Returns the WidgetCore and the ``(row key, widget)`` list whose index
-    is the form row — the host keeps it to insert and remove single rows
-    when a dynamic node changes shape.
+    is the form row. *keys* are the rows' identities across rebuilds
+    (``Layout.rows``); without them a control is keyed by its name and a
+    layout row by its position.
 
-    *on_action(name)* is called on the main thread when the button of
-    :class:`Action` *name* is clicked (the dock mirror's clicks are
-    proxied back to the same button by the mirror engine).
+    *on_action(name)* is called on the main thread when the button of the
+    action *name* is clicked (the dock mirror's clicks are proxied back to
+    the same button by the mirror engine).
     """
     form = QFormLayout()
     form.setContentsMargins(5, 5, 5, 5)
@@ -300,15 +335,36 @@ def render_controls(layout: "Layout", node: Any,
     wc = WidgetCore(layout=form)
     wc.set_node(node)
 
-    rows: List[Tuple["RowKey", QWidget]] = []
-    for key, item in layout.rows():
-        widget = create_row_widget(item)
-        insert_row(form, len(rows), item, widget)
-        if isinstance(item, Control):
-            bind_control(wc, item, layout.role_of(item), widget, on_action)
-        rows.append((key, widget))
+    out: List[Tuple["RowKey", QWidget]] = []
+    for index, s in enumerate(rows):
+        widget = create_row_widget(s)
+        insert_row(form, len(out), s, widget)
+        if s.get("name") is not None:
+            bind_control(wc, s, s.get("role"), widget, on_action)
+        if keys is not None:
+            key = keys[index]
+        elif s.get("name") is not None:
+            key = ("control", s["name"])
+        else:
+            key = ("row", str(index))
+        out.append((key, widget))
 
-    for trigger, mapping in layout.visibility_rules().items():
+    for trigger, mapping in visibility_rules(rows).items():
         wc.bind_visibility(trigger_port=trigger, mapping=mapping)
 
-    return wc, rows
+    return wc, out
+
+
+def render_controls(layout: "Layout", node: Any,
+                    on_action: Callable[[str], None]
+                    ) -> Tuple[WidgetCore, List[Tuple["RowKey", QWidget]]]:
+    """Build the node body for *layout* -- from its control schema
+    (:func:`weave.spec.declaration.form_schema`) -- and bind it to *node*.
+
+    Returns the WidgetCore and the ``(row key, widget)`` list whose index
+    is the form row — the host keeps it to insert and remove single rows
+    when a dynamic node changes shape.
+    """
+    from weave.spec.declaration import form_schema
+    keys = [key for key, _item in layout.rows()]
+    return render_schema(form_schema(layout), node, on_action, keys)

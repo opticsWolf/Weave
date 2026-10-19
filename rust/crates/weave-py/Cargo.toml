@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 weave-core = { path = "../weave-core" }
+weave-lint = { path = "../weave-lint" }
 indexmap.workspace = true
 serde_json.workspace = true
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }

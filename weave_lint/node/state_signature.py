@@ -283,8 +283,17 @@ def build_manifest(models) -> dict[str, Any]:
 
 def write_manifest(models, path: str) -> int:
     payload = build_manifest(models)
+    # The declaration lint (weave-lint tier 1, manifest P1) records its own
+    # signature beside ours: keep it for every class still here.
+    previous = load_manifest_full(path) or {}
+    old_classes = previous.get("classes") if isinstance(previous.get("classes"), dict) else {}
+    for name, entry in payload["classes"].items():
+        recorded = (old_classes.get(name) or {}).get("declaration_signature")
+        if recorded:
+            entry["declaration_signature"] = recorded
     Path(path).write_text(json.dumps(payload, indent=2) + "\n",
                           encoding="utf-8")
+    _MANIFEST_CACHE.pop(str(path), None)
     return len(payload["classes"])
 
 

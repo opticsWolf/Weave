@@ -247,6 +247,7 @@ class NumpySignalGeneratorNode(ThreadedNode):
     node_class:       ClassVar[str]           = "NumPy"
     node_subclass:    ClassVar[str]           = "Generator"
     node_name:        ClassVar[Optional[str]] = "Signal Generator 1D"
+    node_description: ClassVar[Optional[str]] = "Generates a sampled 1-D waveform (sine, square, saw, noise)"
     node_icon:        ClassVar[Optional[str]] = "wave-sine"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
@@ -397,6 +398,7 @@ class NumpySignalGenerator2DNode(ThreadedNode):
     node_class:       ClassVar[str]           = "NumPy"
     node_subclass:    ClassVar[str]           = "Generator"
     node_name:        ClassVar[Optional[str]] = "Signal Generator 2D"
+    node_description: ClassVar[Optional[str]] = "Generates a stack of phase-shifted sampled waveforms as a 2-D array"
     node_icon:        ClassVar[Optional[str]] = "wave-sine"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 

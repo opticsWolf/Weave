@@ -28,6 +28,7 @@
 mod convert;
 mod doc;
 mod history;
+mod lint;
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1221,6 +1222,11 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<history::History>()?;
     m.add_class::<history::DocOp>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
+    m.add_function(wrap_pyfunction!(lint::lint, m)?)?;
+    m.add_function(wrap_pyfunction!(lint::lint_sarif, m)?)?;
+    m.add_function(wrap_pyfunction!(lint::declaration_signature, m)?)?;
+    m.add_function(wrap_pyfunction!(lint::native_declarations, m)?)?;
+    m.add_function(wrap_pyfunction!(lint::update_state_manifest, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

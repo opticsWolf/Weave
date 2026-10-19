@@ -1,0 +1,17 @@
+[package]
+name = "weave-lint"
+description = "Weave's declaration linter (tier 1): node declarations and control schemas, in any language."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+serde.workspace = true
+serde_json.workspace = true
+
+[[bin]]
+name = "weave-lint"
+path = "src/bin/weave-lint.rs"

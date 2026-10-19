@@ -1,0 +1,282 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+Node declarations and the control schema (manifest P1, plan R7).
+
+* Every converted definition exports a declaration whose control schema
+  holds kinds, order, separators, defaults, ranges and choices; the
+  schema is complete (a row rebuilt from it gives the same row) and the
+  Rust core reads it as Python wrote it (same state signature).
+* ``spec_render`` builds the Qt form from the schema: the form a
+  definition's node gets equals the form built from its exported rows
+  alone, after JSON, and after a dynamic node reshapes.
+* Every bundled node -- definitions and hand-written classes, probed --
+  emits a declaration that lints clean (``weave-lint`` tier 1).
+"""
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+weave_rs = pytest.importorskip("weave_rs")
+pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
+
+from weave.spec import declaration as D  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def bundled(qapp):
+    failed = D.load_bundled()
+    assert set(failed) <= {"weave.plugins.polars.nodes.tableview"}, failed  # polars is optional
+    # What the bundled suites register (other tests register classes of their own).
+    return {name: cls for name, cls in D.registered_classes().items()
+            if cls.__module__.startswith(("weave.library.", "weave.plugins."))}
+
+
+@pytest.fixture(scope="module")
+def definitions(bundled):
+    defs = {name: cls.node_definition for name, cls in bundled.items()
+            if getattr(cls, "node_definition", None) is not None}
+    assert len(defs) >= 13
+    return defs
+
+
+# ── the declaration and its control schema ────────────────────────────
+
+def test_a_declaration_holds_the_control_schema(definitions):
+    decl = D.declare(definitions["MultiIntOutputNode"])
+    assert decl["format"] == D.FORMAT and decl["source"] == "definition"
+    assert decl["meta"]["name"] == "Multi Int" and decl["execution"] == "active"
+    assert decl["structure"] == {"keys": ["count"], "dynamic": True}
+    kinds = [c["kind"] for c in decl["controls"]]
+    assert kinds == ["int", "separator", "dynamic"], "order, separators and the dynamic marker"
+    count = decl["controls"][0]
+    assert (count["role"], count["default"], count["minimum"], count["maximum"]) == \
+        ("BIDIRECTIONAL", 2, 1, 32)
+
+    slicer = D.declare(definitions["NumpyArraySlicerNode"])
+    assert [c["kind"] for c in slicer["controls"]] == ["dynamic", "display"]
+    from weave.spec.headless import instantiate
+    import numpy as np
+    from weave.engine.headless import HeadlessNode, connect
+    node = instantiate(definitions["NumpyArraySlicerNode"])
+    src = HeadlessNode(outputs=["o"])
+    src.set_output("o", np.zeros((3, 4)))
+    connect(src.output("o"), node.input("A"))
+    node.evaluate()
+    rows = D.form_schema(node.layout)
+    mode = next(r for r in rows if r.get("name") == "mode_1")
+    assert mode["kind"] == "choice" and [o["value"] for o in mode["options"]][1] == "Index"
+    idx = next(r for r in rows if r.get("name") == "idx_1")
+    assert idx["show_when"] == {"control": "mode_1", "values": ["Index"]}
+    assert (idx["minimum"], idx["maximum"]) == (-4, 3), "ranges sized to the data"
+
+
+def _all_rows(defn):
+    from weave.spec.headless import instantiate
+    rows = [(item, defn.static_layout()) for item in defn.controls]
+    node = instantiate(defn)
+    rows += [(item, node.layout) for item in node.layout.items]
+    return rows
+
+
+def test_the_schema_is_complete_and_json(definitions):
+    from weave.spec.fields import Control
+    for name, defn in definitions.items():
+        for item, layout in _all_rows(defn):
+            role = layout.role_of(item) if isinstance(item, Control) else None
+            schema = D.control_schema(item, role)
+            assert json.loads(json.dumps(schema)) == schema, (name, schema)
+            again = D.control_schema(D.item_from_schema(schema), role)
+            assert again == schema, f"{name}: a row rebuilt from its schema differs"
+
+
+def test_the_rust_core_reads_the_declaration_as_python_wrote_it(definitions):
+    for name, defn in definitions.items():
+        decl = D.declare(defn)
+        text = json.dumps(decl)
+        assert weave_rs.declaration_signature(text) == decl["state"]["signature"], name
+    # The signature is what a node saves: not captions or defaults.
+    decl = D.declare(definitions["PythonArithmeticNode"])
+    relabelled = json.loads(json.dumps(decl))
+    relabelled["controls"][0]["label"] = "Something else"
+    relabelled["controls"][0]["default"] = "Divide (A / B)"
+    assert D.state_signature(relabelled) == decl["state"]["signature"]
+    renamed = json.loads(json.dumps(decl))
+    renamed["controls"][0]["name"] = "operation"
+    assert D.state_signature(renamed) != decl["state"]["signature"]
+
+
+# ── spec_render builds the Qt form from the schema ────────────────────
+
+def _describe(form, bindings):
+    """Each row of a QFormLayout as plain data: caption, widget class and
+    everything its schema sets."""
+    from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout,
+                                   QLabel, QLineEdit, QProgressBar, QSpinBox)
+    from weave.widgetcore.adapter import generic_get
+    role_of = {id(b.widget): (name, b.role.name, b.datatype, b.default) for name, b in bindings.items()}
+    rows = []
+    for row in range(form.rowCount()):
+        span = form.itemAt(row, QFormLayout.ItemRole.SpanningRole)
+        field = span or form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        w = field.widget()
+        label = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        d = {"caption": label.widget().text() if label is not None else None,
+             "class": type(w).__name__, "tooltip": w.toolTip(), "enabled": w.isEnabled(),
+             "binding": role_of.get(id(w))}
+        if isinstance(w, (QDoubleSpinBox, QSpinBox)):
+            d.update(range=(w.minimum(), w.maximum()), step=w.singleStep(), suffix=w.suffix(),
+                     value=w.value())
+            if isinstance(w, QDoubleSpinBox):
+                d["decimals"] = w.decimals()
+        elif isinstance(w, QComboBox):
+            d.update(items=[(w.itemText(i), w.itemData(i)) for i in range(w.count())],
+                     current=w.currentIndex(), value=generic_get(w, None))
+        elif isinstance(w, QCheckBox):
+            d.update(text=w.text(), checked=w.isChecked())
+        elif isinstance(w, QLineEdit):
+            d.update(text=w.text(), placeholder=w.placeholderText())
+        elif isinstance(w, QProgressBar):
+            d.update(range=(w.minimum(), w.maximum()), value=w.value())
+        elif isinstance(w, QLabel):
+            d.update(text=w.text())
+        else:
+            d["text"] = getattr(w, "text", lambda: None)()
+        rows.append(d)
+    return rows
+
+
+def _visibility(wc):
+    return {t: {v: sorted(n) for v, n in m.items()} for t, m in wc._visibility_bindings.items()}
+
+
+def _form_from_schema(layout):
+    from weave.widgetcore.spec_render import render_schema
+    from weave.engine.headless import HeadlessNode
+    rows = json.loads(json.dumps(D.form_schema(layout)))      # what crosses a boundary
+    wc, _rows = render_schema(rows, HeadlessNode(), lambda _name: None)
+    return wc
+
+
+def test_the_qt_form_is_built_from_the_exported_schema(definitions):
+    from weave.spec.registration import canvas_class
+    with_rules = 0
+    for name, defn in definitions.items():
+        node = canvas_class(defn)()
+        try:
+            wc = node._widget_core
+            from_schema = _form_from_schema(node.layout)
+            assert _describe(from_schema.layout(), from_schema.bindings()) == \
+                _describe(wc.layout(), wc.bindings()), name
+            assert _visibility(from_schema) == _visibility(wc), name
+            with_rules += bool(_visibility(wc))
+        finally:
+            node.cleanup()
+    assert with_rules, "some definition has show_when rules to compare"
+
+
+def test_a_reshaped_form_is_the_form_of_its_new_schema(qapp, definitions):
+    """The canvas host's incremental reshape (rows kept, inserted and
+    removed in place) ends at the form the new shape's schema builds."""
+    from PySide6.QtCore import QCoreApplication
+    from weave.spec.registration import canvas_class
+    node = canvas_class(definitions["MultiFloatOutputNode"])()
+    try:
+        for count in (4, 1, 3):
+            node._widget_core.apply_port_value("count", count)
+            QCoreApplication.processEvents()
+            wc = node._widget_core
+            from_schema = _form_from_schema(node.layout)
+            got, want = _describe(wc.layout(), wc.bindings()), _describe(from_schema.layout(),
+                                                                          from_schema.bindings())
+            # Values the user set stay in the live form; the schema's are defaults.
+            for row in got + want:
+                row.pop("value", None)
+            assert got == want, count
+    finally:
+        node.cleanup()
+
+
+# ── every bundled node lints clean ────────────────────────────────────
+
+def test_every_bundled_node_emits_a_declaration_that_lints_clean(bundled):
+    decls = D.registered_declarations(bundled)
+    broken = [(d["kind"], d["error"]) for d in decls if "error" in d]
+    assert not broken, broken
+    assert len(decls) == len(bundled)
+    sources = {d["source"] for d in decls}
+    assert sources == {"definition", "probe"}
+    findings = D.lint(decls, plugin="weave", known_types=D.known_port_types())
+    loud = [f for f in findings if f["severity"] != "info"]
+    assert not loud, "\n".join(f"{f['severity']} {f['rule']} {f['kind']} {f['location']}: "
+                               f"{f['message']}" for f in loud)
+
+
+def test_the_lint_catches_contradictions_in_a_declaration(definitions):
+    decl = json.loads(json.dumps(D.declare(definitions["NumpyRange1DNode"])))
+    mode = next(c for c in decl["controls"] if c.get("kind") == "choice")
+    mode["default"] = "nonsense"
+    decl["inputs"].append(dict(decl["inputs"][0]))
+    rules = {f["rule"] for f in D.lint(decl)}
+    assert {"WL122", "WL110", "WL170"} <= rules, rules
+    sarif = json.loads(weave_rs.lint_sarif(json.dumps(decl), "weave"))
+    assert sarif["version"] == "2.1.0" and sarif["runs"][0]["results"]
+
+
+def test_native_kernels_declare_themselves(qapp):
+    natives = json.loads(weave_rs.native_declarations())
+    assert {d["kind"] for d in natives} >= {"PythonArithmeticNode", "PythonUnaryMathNode"}
+    assert all(d["source"] == "native" and d["provider"] == "native" for d in natives)
+    errors = [f for f in D.lint(natives) if f["severity"] == "error"]
+    assert not errors, errors
+
+
+def test_the_module_prints_the_bundled_declarations(qapp):
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([sys.executable, "-m", "weave.spec.declaration"], cwd=root,
+                         capture_output=True, text=True, timeout=300,
+                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert out.returncode == 0, out.stderr[-2000:]
+    decls = json.loads(out.stdout)
+    assert {d["kind"] for d in decls} >= {"MultiIntOutputNode", "PythonArithmeticNode"}
+
+
+def test_the_bundled_nodes_match_weaves_state_manifest(bundled):
+    """``weave_lint/node_state_manifest.json`` records each class's
+    declaration signature beside the source linter's: no bundled node
+    changed what it saves without a ``node_state_api`` bump."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "weave_lint", "node_state_manifest.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    decls = D.registered_declarations(bundled)
+    findings = [f for f in D.lint(decls, known_types=D.known_port_types(), manifest=manifest)
+                if f["rule"].startswith("WL5")]
+    loud = [f for f in findings if f["severity"] != "info"
+            and not (f["rule"] == "WL501" and f["kind"] not in bundled)]
+    assert not loud, loud
+    recorded = [k for k, e in manifest["classes"].items() if "declaration_signature" in e]
+    assert set(recorded) >= {d["kind"] for d in decls}, "every bundled node's shape is recorded"
+
+    # A shape change without a bump is caught.
+    decl = json.loads(json.dumps(next(d for d in decls if d["kind"] == "PythonArithmeticNode")))
+    decl["controls"][0]["name"] = "operation"
+    decl["state"]["signature"] = D.state_signature(decl)
+    rules = {f["rule"] for f in D.lint(decl, manifest=manifest)}
+    assert "WL502" in rules

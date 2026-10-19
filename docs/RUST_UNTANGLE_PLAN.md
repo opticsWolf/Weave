@@ -41,7 +41,7 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 (state, wires, pull plan: done), R5c-5 (dirty flag and walk: done), R5c-6a (all flags: done), R5c-6b (scheduling from events, with R5d) |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | **R6 (P1a, done)** |
-| Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
+| Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 (schema and Qt form: P1b, done; non-Qt renderer: P9) |
 | Session, layout, recovery (`canvas/session.py`, `serializer.py`) | scene walk | `document` snapshot + history revision | R8 |
 | Groups, actions, `on_finished`, process execution | Qt objects | engine/document | **R9 (C2, done; dynamic definitions with P1a)** |
 | A second host | — | GPUI over `weave-core` | R10 |
@@ -668,7 +668,7 @@ Tests:
   - the canvas node computes in a worker;
   - the pool imports no Qt and is the canvas bridge's pool.
 
-## P1 (in progress): declarations, dynamic definitions, lint tier 1
+## P1 (done): declarations, dynamic definitions, lint tier 1
 
 Manifest step P1, in three parts: P1a hosts dynamic definitions on the engine (R6); P1b is the node declaration with its control schema, and the Qt form built from it (R7, schema half); P1c is `weave-lint` tier 1.
 
@@ -734,15 +734,124 @@ Tests:
 
 **R6 gate: met.** `tests/test_spec_dynamic.py` passes on the engine (its headless cases have engine twins), and `RustGraph.add()` accepts dynamic definitions. With it the C2 gate's last clause, "`RustGraph` refuses nothing a canvas can build", is met for definitions. The full suite is at its C2 baseline in 00, 01 and 11 (18 failed, 1390 passed, 13 skipped, 22 errors; the failures are the same tests).
 
+### P1b (done): the node declaration and its control schema (R7, schema half)
+
+A **declaration** is what a node is, as data: what the core, the palette, the linter and an agent read without running any of its code. Its format is `weave-declaration-1`, the same for every language. `weave_core::declaration` holds its Rust types.
+
+```json
+{"format": "weave-declaration-1", "kind": "MultiIntOutputNode", "module": "weave.library.multi_output",
+ "language": "python", "provider": "python", "source": "definition",
+ "meta": {"name": "Multi Int", "class": "Basic", "subclass": "MultiOutput", "description": "…",
+          "tags": […], "icon": "…", "title": "…", "version": null, "supersedes": []},
+ "execution": "active",
+ "inputs": [{"name": "count", "datatype": "int", "description": ""}], "outputs": [],
+ "controls": [{"kind": "int", "name": "count", "label": "Count", "role": "BIDIRECTIONAL",
+               "datatype": "int", "persisted": true, "default": 2, "minimum": 1, "maximum": 32,
+               "step": 1, "suffix": "", "debounce_ms": 0},
+              {"kind": "separator"}, {"kind": "dynamic"}],
+ "structure": {"keys": ["count"], "dynamic": true},
+ "capabilities": [], "examples": [], "native_kernel": null,
+ "state": {"api": 1, "signature": "sha256:…"}}
+```
+
+- **The control schema** is the `controls` list, in form order. Each row holds:
+  - its kind: `float`, `int`, `bool`, `choice`, `text`, `display`, `progress`, `action`, the layout rows `separator`, `heading` and `dynamic`, and `widget` (see probes, below);
+  - name, caption, description and role;
+  - value type and whether it is saved;
+  - default, range, step, decimals and suffix;
+  - options, as label and value (`option_pairs` says whether an option is stored as its value or as its text);
+  - placeholder, debounce, the `show_when` rule (`{"control", "values"}`), and an action's handler and enabled flag.
+- **Who emits one.**
+  - `weave.spec.declaration.declare(defn)` gives a `NodeDef`'s declaration, with no Qt.
+  - `probe(cls)` gives a hand-written Qt node class's declaration, read from a live instance: its ports, and one control per `WidgetCore` binding. The kind comes from the widget class, and the range and options from the widget. A widget with no declared kind is kind `widget` with its class name: a non-Qt front end cannot render it until it has a widget kind of its own (P9).
+  - `Declaration::from_spec` gives a native kernel's declaration (`weave_rs.native_declarations()`).
+  - `python -m weave.spec.declaration [--probe]` prints the declarations of every registered node.
+- **The state signature** names the shape of what a node saves: its ports, its saved controls (name, kind and value type) and its structure keys. It is SHA-256 over sorted-key, space-free JSON, the same bytes in Python (`state_signature`) and Rust (`Declaration::signature`). Captions, defaults, ranges and layout are not part of it.
+- **`spec_render` builds the Qt form from the schema.** Every widget is made from a schema row, never from the definition's dataclasses:
+  - `render_controls(layout)` renders `form_schema(layout)`;
+  - `render_schema(rows)` builds a form from rows alone;
+  - `create_row_widget`, `bind_control`, `update_widget` and `row_caption` take a row (or a control, turned into its row first);
+  - `visibility_rules` reads `show_when` from rows.
+
+  The canvas host's incremental reshape uses the same functions, so a dynamic node's form after a reshape is the form of its new schema.
+- **Fixed on the way.** Two bundled numpy nodes had no description (`NumpySignalGenerator(2D)Node`).
+
+Tests (`tests/test_declarations.py`):
+- a declaration holds the control schema, and the slicer's dynamic rows carry ranges sized to its data;
+- every row of every definition, static and dynamic, is JSON, and a row rebuilt from its schema gives the same row;
+- the Rust core computes the same signature as Python, and captions and defaults do not change it;
+- for every converted definition, the Qt form a node gets equals the form built from its exported rows after a JSON round trip (widget classes, captions, ranges, options, values, bindings and visibility rules);
+- a reshaped form is the form of its new schema.
+
+### P1c (done): weave-lint tier 1
+
+`rust/crates/weave-lint` is the declaration lint, the first of the manifest's three tiers. It checks declarations only and never reads source, so it treats a node in any language the same way.
+
+- **Findings.** Every tier writes the same record: rule, severity, plugin, node kind, location in the declaration, message and fix hint. `to_sarif` maps it to SARIF 2.1.0 for editors and CI.
+- **Rules.**
+  - format and kind (WL100–102);
+  - names: unique, not shared between a control and an output, only value controls back an input, padded or non-identifier names (WL110–114);
+  - control kinds; number ranges, steps and defaults; choices; `show_when`; actions without a handler; roles against the ports; default types; probed widgets with no kind (WL120–127);
+  - port types: lower case, and registered when the registry is given (WL130);
+  - dynamic structure (WL140), metadata (WL150), execution mode (WL160);
+  - the state version, and a stale signature (WL170);
+  - capabilities (WL180) and examples (WL190).
+- **State manifests** (`node_state_manifest.json`, as Weave and Veil keep them).
+  - `check_manifest` reports:
+    - a recorded class that declares nothing (WL501);
+    - what a class saves changed shape without a `node_state_api` bump (WL502, error);
+    - a lowered or bumped state api (WL503);
+    - a class whose shape is not recorded yet (WL504).
+  - `update_manifest` records each declaration's signature as `declaration_signature`, beside the source linter's `signature`. The Python `weave_lint --write-state-manifest` now keeps that field.
+  - Weave's manifest records the signatures of its 79 bundled classes.
+- **CLI.** `weave-lint [--plugin NAME] [--types FILE|LIST] [--manifest FILE [--update-manifest]] [--format text|json|sarif] [--native] FILE...`. It exits 1 on an error finding and 2 on bad input.
+- **pyo3.**
+  - `weave_rs.lint`, `lint_sarif`, `declaration_signature`, `native_declarations` and `update_state_manifest`;
+  - `weave.spec.declaration.lint(decls, plugin, known_types, manifest)`;
+  - `python -m weave.spec.declaration --plugins DIR --suite NAME --lint [--manifest FILE]` lints a plugin set checked out beside Weave.
+
+**The gate.**
+- **Bundled nodes:** all 79 emit declarations that lint clean: no errors, no warnings. That is 13 definitions and 66 hand-written classes, probed. The notes left are the probed widgets with no declared kind (349, mostly sync buttons bound as values) and port names that are not identifiers (`NumpyRangeNDNode`'s `"Start 0"`).
+- **Silk** (`dev_classifier`, 2770bcb): 20 nodes, clean.
+- **Veil** (`dev`, 2008148): 22 nodes, clean.
+- **Veil's state manifest:** checked. Its 22 classes all declare themselves, and none is lowered or missing. It records no declaration signatures yet, so the shape check starts once Veil records them (`--update-manifest`, in Veil's repository).
+
+Tests:
+- `weave-lint` unit tests (7):
+  - a clean declaration has no findings;
+  - schema, role, structure, type and signature errors are found;
+  - a manifest catches a shape change without a bump, and accepts one with a bump;
+  - native kernels have no errors;
+  - SARIF output, and one kind once.
+- `tests/cli.rs` (2): exit status, JSON and SARIF output, and checking and updating a manifest.
+- `tests/test_declarations.py`:
+  - every bundled node lints clean;
+  - the lint catches contradictions, through `weave_rs`;
+  - native kernels declare themselves;
+  - the module prints the bundled declarations;
+  - the bundled nodes match Weave's state manifest, and a rename without a bump is WL502.
+- `tests/test_declarations_plugins.py`: Silk and Veil lint clean, each in its own process, against Veil's manifest. It finds the sets in `$WEAVE_PLUGIN_SOURCES` or the submodules, and is skipped without them.
+
+**P1 gate: met.**
+- `tests/test_spec_dynamic.py` passes on the engine, and `RustGraph.add()` accepts dynamic definitions (R6).
+- Every converted `NodeDef` exports its control schema, and `spec_render` builds the Qt form from it (R7).
+- Every bundled, Silk and Veil node emits a declaration that lints clean.
+- Veil's state manifest is checked by `weave-lint`.
+
+**Suites.**
+- **11:** the full suite is at the C2 baseline, but for the intermittent `test_F3_focus_frames_the_whole_node_not_the_fragment_clicked`.
+- **00 and 01:** the same, except two of the new declaration tests failed. Their fixture read every registered class, including nodes other tests register (`BulkAddOne`). It now reads the bundled suites' classes only, and the tests pass after the tests that register those nodes, in 00 and 01.
+- **Counts:** 1,399 passed and 15 skipped; the two plugin tests skip without the Silk and Veil checkouts.
+
 ## R6–R10, acceptance in one line each
 
-These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
+These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
 
 - **R6 (met, P1a; see above).** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
 - **R7.**
-  - Every converted `NodeDef` exports a control schema: kinds, order, separators, defaults, ranges, choices.
-  - `spec_render` builds the Qt form from it.
-  - A non-Qt renderer builds the same form; the GPUI mirror proof uses this.
+  - Every converted `NodeDef` exports a control schema: kinds, order, separators, defaults, ranges, choices (met, P1b).
+  - `spec_render` builds the Qt form from it (met, P1b).
+  - A non-Qt renderer builds the same form; the GPUI mirror proof uses this (P9).
 - **R8 (met, C1; see below).**
   - A session saves and restores from `Document` (nodes, wires, layout, groups) byte-stable.
   - Autosave uses `history.revision()` and `in_macro`. As built, it keys off `history.generation()`, which names one state, because a revision is a depth.

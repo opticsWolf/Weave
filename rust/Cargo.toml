@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/weave-core", "crates/weave-py"]
+members = ["crates/weave-core", "crates/weave-lint", "crates/weave-py"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+sha2 = "0.10"
 
 [profile.release]
 lto = "thin"

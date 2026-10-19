@@ -1,0 +1,398 @@
+//! Node declarations: what a node *is*, as data (manifest P1, plan R7).
+//!
+//! A declaration is everything the core, the palette, the linter and an
+//! agent read about a node without running any of its code: its ports and
+//! their types, its controls -- the **control schema**: kinds, order,
+//! separators and headings, defaults, ranges, choices, visibility rules --
+//! its execution mode, what decides a dynamic shape, its metadata, the
+//! capabilities it asks for, its examples and its saved-state version.
+//!
+//! One format for every language: a Python `NodeDef` emits one
+//! (`weave.spec.declaration.declare`), a hand-written Qt node class emits
+//! one from a probe of a live instance, and a native kernel's
+//! [`NodeSpec`] gives one ([`Declaration::from_spec`]). `weave-lint` checks
+//! them (tier 1), and any front end can build a node's form from the
+//! control schema alone (`spec_render` does it for Qt).
+//!
+//! ```json
+//! {"format": "weave-declaration-1", "kind": "MultiIntOutputNode",
+//!  "module": "weave.library.multi_output", "language": "python",
+//!  "provider": "python", "source": "definition",
+//!  "meta": {"name": "Multi Int", "class": "Basic", "subclass": "MultiOutput", ...},
+//!  "execution": "active",
+//!  "inputs": [{"name": "count", "datatype": "int", "description": ""}],
+//!  "outputs": [],
+//!  "controls": [{"kind": "int", "name": "count", "label": "Count", "role": "BIDIRECTIONAL",
+//!                "datatype": "int", "default": 2, "minimum": 1, "maximum": 32, ...},
+//!               {"kind": "separator"}, {"kind": "dynamic"}],
+//!  "structure": {"keys": ["count"], "dynamic": true},
+//!  "capabilities": [], "examples": [], "native_kernel": null,
+//!  "state": {"api": 1, "signature": "sha256:…"}}
+//! ```
+//!
+//! **The state signature** names the shape of what a node saves: its
+//! ports, its persisted controls (name, kind, value type) and what decides
+//! its dynamic shape. Defaults, ranges, labels and layout are not part of
+//! it: changing them does not change what a saved file holds. A change of
+//! the signature without a bump of `state.api` is what `weave-lint`
+//! reports against a state manifest. It is computed the same way in every
+//! language: SHA-256 over the canonical JSON of [`Declaration::state_shape`]
+//! (sorted keys, no spaces; the shape holds only strings and lists).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value as J};
+
+use crate::node::{NodeSpec, Role};
+use crate::value::Value;
+
+/// The declaration format this module reads and writes.
+pub const FORMAT: &str = "weave-declaration-1";
+
+/// The control kinds a renderer must know (`weave.spec.fields`), plus
+/// `widget`: a control a probe of a hand-written node found and could not
+/// map to a declared kind (it needs a widget kind of its own, R7 / P9).
+pub const CONTROL_KINDS: [&str; 12] = [
+    "float",
+    "int",
+    "bool",
+    "choice",
+    "text",
+    "display",
+    "progress",
+    "action",
+    "separator",
+    "heading",
+    "dynamic",
+    "widget",
+];
+
+/// Kinds that hold a saved, user-edited value.
+pub const VALUE_KINDS: [&str; 5] = ["float", "int", "bool", "choice", "text"];
+
+/// Layout-only kinds: never named, never saved.
+pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
+
+/// `Execution` members.
+pub const EXECUTIONS: [&str; 7] =
+    ["active", "manual", "threaded", "threaded_manual", "process", "process_manual", "native"];
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Declaration {
+    pub format: String,
+    /// The node kind: the class name graph files save.
+    pub kind: String,
+    /// Where it comes from (a Python module, a native catalog kind).
+    pub module: String,
+    /// The language its kernel is written in (`python`, `rust`, ...).
+    pub language: String,
+    /// The provider that runs it (`python`, `native`, `wasm`, `process`).
+    pub provider: String,
+    /// How this declaration was made: `definition` (a declarative
+    /// definition), `probe` (read from a live hand-written node) or
+    /// `native` (a native kernel's spec).
+    pub source: String,
+    pub meta: Meta,
+    pub execution: String,
+    pub inputs: Vec<PortDecl>,
+    pub outputs: Vec<PortDecl>,
+    /// The control schema, in form order.
+    pub controls: Vec<ControlDecl>,
+    pub structure: StructureDecl,
+    /// What the node asks the host for (`fs`, `net`, `secrets`, ...).
+    pub capabilities: Vec<String>,
+    /// `{"inputs": {...}, "params": {...}, "outputs": {...}}` cases a
+    /// conformance run checks (lint tier 2).
+    pub examples: Vec<J>,
+    /// A native kernel standing in for the node's compute, if any.
+    pub native_kernel: Option<String>,
+    pub state: StateDecl,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Meta {
+    pub name: Option<String>,
+    pub class: Option<String>,
+    pub subclass: Option<String>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub icon: Option<String>,
+    /// The title a fresh node gets.
+    pub title: Option<String>,
+    pub version: Option<J>,
+    /// Class names this kind replaces (old saves load as it).
+    pub supersedes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortDecl {
+    pub name: String,
+    pub datatype: String,
+    pub description: String,
+}
+
+/// One row of the control schema. `kind` says which fields apply.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlDecl {
+    pub kind: String,
+    /// `None` for a layout row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// `BIDIRECTIONAL` (backs the input of the same name), `INTERNAL`,
+    /// `DISPLAY` or `ACTION`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub datatype: Option<String>,
+    /// Saved with the node and handed to `compute`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persisted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<J>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_when: Option<ShowWhen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<String>,
+    /// A checkbox's text, a heading's text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options: Option<Vec<OptionDecl>>,
+    /// Per option: stored as its value (`true`) or shown and stored as its
+    /// label text (`false`, a bare string option).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option_pairs: Option<Vec<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debounce_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_click: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// A probed control's widget class, when its kind is `widget`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget_class: Option<String>,
+}
+
+impl ControlDecl {
+    pub fn is_value(&self) -> bool {
+        VALUE_KINDS.contains(&self.kind.as_str()) || (self.kind == "widget" && self.persisted == Some(true))
+    }
+    pub fn is_layout(&self) -> bool {
+        LAYOUT_KINDS.contains(&self.kind.as_str())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OptionDecl {
+    pub label: String,
+    pub value: J,
+}
+
+/// Show a control only while `control` holds one of `values`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowWhen {
+    pub control: String,
+    pub values: Vec<J>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StructureDecl {
+    /// The inputs and controls whose values decide the node's shape.
+    pub keys: Vec<String>,
+    /// Ports and controls beyond the declared ones come and go with the
+    /// keys (R6).
+    pub dynamic: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StateDecl {
+    /// `node_state_api`: bumped when what the node saves changes shape.
+    pub api: i64,
+    /// [`Declaration::signature`], as the producer computed it.
+    pub signature: String,
+}
+
+impl Declaration {
+    /// The shape of what the node saves: the input to [`Declaration::signature`].
+    pub fn state_shape(&self) -> J {
+        let ports = |list: &[PortDecl]| {
+            J::Array(list.iter().map(|p| json!([p.name, p.datatype])).collect::<Vec<_>>())
+        };
+        let state: Vec<J> = self
+            .controls
+            .iter()
+            .filter(|c| c.is_value() && c.persisted != Some(false))
+            .filter_map(|c| {
+                let name = c.name.as_ref()?;
+                Some(json!([name, c.kind, c.datatype.clone().unwrap_or_default()]))
+            })
+            .collect();
+        json!({
+            "inputs": ports(&self.inputs),
+            "outputs": ports(&self.outputs),
+            "state": state,
+            "structure": {"dynamic": self.structure.dynamic, "keys": self.structure.keys},
+        })
+    }
+
+    /// `"sha256:<hex>"` of the canonical [`Declaration::state_shape`].
+    pub fn signature(&self) -> String {
+        format!("sha256:{}", sha256_hex(canonical(&self.state_shape()).as_bytes()))
+    }
+
+    /// The declaration of a native kernel, from its spec: a control's kind
+    /// follows its value (a number, a flag, text), a display is a display,
+    /// an action a button.
+    pub fn from_spec(kind: &str, spec: &NodeSpec) -> Declaration {
+        let input_names: Vec<&str> = spec.inputs.iter().map(|p| p.name.as_str()).collect();
+        let controls = spec
+            .params
+            .iter()
+            .map(|p| {
+                let (kind, datatype) = match (p.role, &p.default) {
+                    (Role::Display, _) => ("display", "string"),
+                    (Role::Action, _) => ("action", "any"),
+                    (_, Value::Float(_)) => ("float", "float"),
+                    (_, Value::Int(_)) => ("int", "int"),
+                    (_, Value::Bool(_)) => ("bool", "bool"),
+                    (_, Value::Str(_)) => ("text", "string"),
+                    _ => ("widget", "any"),
+                };
+                let role = match p.role {
+                    Role::Display => "DISPLAY",
+                    Role::Action => "ACTION",
+                    Role::Internal if !input_names.contains(&p.name.as_str()) => "INTERNAL",
+                    _ => "BIDIRECTIONAL",
+                };
+                ControlDecl {
+                    kind: kind.into(),
+                    name: Some(p.name.clone()),
+                    role: Some(role.into()),
+                    datatype: Some(datatype.into()),
+                    persisted: Some(p.persist),
+                    default: p.default.to_json(),
+                    enabled: (!p.enabled).then_some(false),
+                    widget_class: (kind == "widget").then(|| "native value".to_string()),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let port = |p: &crate::node::PortSpec| PortDecl {
+            name: p.name.clone(),
+            datatype: p.datatype.clone(),
+            description: String::new(),
+        };
+        let mut decl = Declaration {
+            format: FORMAT.into(),
+            kind: spec.class_name.clone(),
+            module: kind.into(),
+            language: "rust".into(),
+            provider: "native".into(),
+            source: "native".into(),
+            meta: Meta {
+                name: Some(spec.title.clone()),
+                title: Some(spec.title.clone()),
+                ..Default::default()
+            },
+            execution: if spec.manual { "manual" } else { "native" }.into(),
+            inputs: spec.inputs.iter().map(port).collect(),
+            outputs: spec.outputs.iter().map(port).collect(),
+            controls,
+            structure: StructureDecl {
+                keys: spec.structure_keys.clone(),
+                dynamic: !spec.structure_keys.is_empty(),
+            },
+            native_kernel: Some(kind.into()),
+            state: StateDecl { api: 1, signature: String::new() },
+            ..Default::default()
+        };
+        decl.state.signature = decl.signature();
+        decl
+    }
+}
+
+/// JSON with object keys sorted at every level and no whitespace: the form
+/// [`Declaration::signature`] hashes (Python: `json.dumps(sort_keys=True,
+/// separators=(",", ":"), ensure_ascii=False)`).
+pub fn canonical(value: &J) -> String {
+    match value {
+        J::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let items: Vec<String> = keys
+                .into_iter()
+                .map(|k| format!("{}:{}", J::String(k.clone()), canonical(&map[k])))
+                .collect();
+            format!("{{{}}}", items.join(","))
+        }
+        J::Array(items) => format!("[{}]", items.iter().map(canonical).collect::<Vec<_>>().join(",")),
+        other => other.to_string(),
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernels::Catalog;
+
+    #[test]
+    fn a_native_kernel_declares_itself_and_round_trips() {
+        let catalog = Catalog::builtin();
+        let entry = catalog.get("weave.math.arithmetic").unwrap();
+        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        assert_eq!(decl.kind, "PythonArithmeticNode");
+        assert!(decl.controls.iter().any(|c| c.name.as_deref() == Some("op") && c.kind == "text"));
+        let text = serde_json::to_string(&decl).unwrap();
+        let back: Declaration = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, decl);
+        assert_eq!(back.signature(), decl.state.signature);
+    }
+
+    #[test]
+    fn the_signature_follows_the_saved_shape_only() {
+        let catalog = Catalog::builtin();
+        let entry = catalog.get("weave.math.arithmetic").unwrap();
+        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        let mut relabelled = decl.clone();
+        relabelled.controls[0].label = Some("Another caption".into());
+        relabelled.controls[0].default = Some(json!(99));
+        assert_eq!(relabelled.signature(), decl.signature(), "captions and defaults are not state");
+        let mut renamed = decl.clone();
+        renamed.controls[0].name = Some("renamed".into());
+        assert_ne!(renamed.signature(), decl.signature());
+    }
+
+    #[test]
+    fn canonical_json_sorts_keys_without_spaces() {
+        let v = json!({"b": [1, "x"], "a": {"d": true, "c": null}});
+        assert_eq!(canonical(&v), r#"{"a":{"c":null,"d":true},"b":[1,"x"]}"#);
+    }
+}

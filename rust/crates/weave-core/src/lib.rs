@@ -22,6 +22,9 @@
 //!   layout, and the history over them (`canvas/undo_commands.py`).
 //! * [`bindings`] -- parameter surfaces: the panel-mirror semantics
 //!   (`panel/mirror_*`) without widgets.
+//! * [`declaration`] -- what a node is, as data: ports, the control
+//!   schema, structure keys, metadata, capabilities, state version
+//!   (manifest P1); what `weave-lint` checks and front ends render.
 //!
 //! The `weave-py` crate wraps this as the Python module `weave_rs`.
 //!
@@ -46,6 +49,7 @@
 //! ```
 
 pub mod bindings;
+pub mod declaration;
 pub mod document;
 pub mod engine;
 pub mod fence;
