@@ -7,7 +7,9 @@
 //! the object upstream produced, as in the Python engine, and nothing is
 //! copied on the way.  A Rust kernel that needs such a value as data
 //! asks for [`Value::native`], which converts lists, tuples, dicts and
-//! NumPy scalars on demand.
+//! NumPy scalars on demand, and NumPy arrays to [`Value::Array`] without a
+//! copy (`crate::array`). A [`Value::Array`] a native kernel makes reaches
+//! Python as a read-only NumPy view of the kernel's memory.
 
 use std::any::Any;
 use std::fmt;
@@ -61,9 +63,17 @@ pub fn to_value(obj: &Bound<'_, PyAny>) -> Value {
             Ok(s) => Value::str(s),
             Err(_) => opaque(obj),
         }
+    } else if let Ok(a) = obj.cast::<crate::array::PyArray>() {
+        Value::Array(a.get().inner.clone())
     } else {
         opaque(obj)
     }
+}
+
+/// Whether *obj* is a NumPy array Weave carries as an [`Value::Array`].
+fn is_ndarray(obj: &Bound<'_, PyAny>) -> bool {
+    let ty = obj.get_type();
+    ty.name().is_ok_and(|n| n == "ndarray") && ty.module().is_ok_and(|m| m == "numpy")
 }
 
 fn opaque(obj: &Bound<'_, PyAny>) -> Value {
@@ -99,6 +109,17 @@ pub fn deep_native(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     }
     if let Ok(t) = obj.cast::<PyTuple>() {
         return Ok(Value::list(t.iter().map(|x| deep_native(&x)).collect::<PyResult<_>>()?));
+    }
+    if let Ok(a) = obj.cast::<crate::array::PyArray>() {
+        return Ok(Value::Array(a.get().inner.clone()));
+    }
+    if is_ndarray(obj) {
+        // Zero-copy where the dtype is one Weave carries; an object or
+        // string array stays the Python object it is.
+        if let Ok(a) = crate::array::from_numpy(obj) {
+            return Ok(Value::Array(Arc::new(a)));
+        }
+        return Ok(opaque(obj));
     }
     if let Ok(d) = obj.cast::<PyDict>() {
         let mut m = IndexMap::new();
@@ -142,6 +163,7 @@ pub fn to_py(py: Python<'_>, v: &Value) -> PyResult<Py<PyAny>> {
             }
             dict.into_any().unbind()
         }
+        Value::Array(a) => crate::array::to_numpy(py, a)?,
         Value::Opaque(o) => match o.as_any().downcast_ref::<PyOpaque>() {
             Some(p) => p.0.clone_ref(py),
             None => PyString::new(py, &format!("<{}>", o.type_name())).into_any().unbind(),

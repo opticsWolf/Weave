@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
+use crate::array::Array;
+
 /// A host object the core carries but cannot inspect.
 pub trait Opaque: Send + Sync + fmt::Debug {
     /// Name of the host type, for messages (`"ndarray"`).
@@ -41,6 +43,10 @@ pub enum Value {
     List(Arc<Vec<Value>>),
     Map(Arc<IndexMap<String, Value>>),
     Bytes(Arc<[u8]>),
+    /// An N-dimensional array with Arrow's layout ([`crate::array`]):
+    /// what a NumPy array becomes when a native kernel reads it, and what
+    /// a native kernel hands back.
+    Array(Arc<Array>),
     Opaque(Arc<dyn Opaque>),
 }
 
@@ -67,6 +73,9 @@ impl Value {
             Value::Float(f) => Some(*f),
             Value::Int(i) => Some(*i as f64),
             Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+            // A one-element array reads as its element, as Python's
+            // float() of it did.
+            Value::Array(a) if a.len() == 1 && !a.dtype().is_complex() => a.to_f64().first().copied(),
             Value::Opaque(o) => o.to_native().and_then(|v| match v {
                 Value::Opaque(_) => None,
                 native => native.as_f64(),
@@ -102,6 +111,7 @@ impl Value {
             Value::List(_) => "list".into(),
             Value::Map(_) => "dict".into(),
             Value::Bytes(_) => "bytes".into(),
+            Value::Array(_) => "ndarray".into(),
             Value::Opaque(o) => o.type_name(),
         }
     }
@@ -127,6 +137,7 @@ impl Value {
                 J::Object(out)
             }
             Value::Bytes(b) => J::Array(b.iter().map(|x| J::from(*x)).collect()),
+            Value::Array(a) => a.to_json(),
             Value::Opaque(_) => return None,
         })
     }
@@ -161,11 +172,33 @@ impl PartialEq for Value {
             (List(a), List(b)) => a == b,
             (Map(a), Map(b)) => a == b,
             (Bytes(a), Bytes(b)) => a == b,
+            (Array(a), Array(b)) => Arc::ptr_eq(a, b) || a == b,
             (Opaque(a), Opaque(b)) => Arc::ptr_eq(a, b),
             (a, b) => match (a.as_f64(), b.as_f64()) {
                 (Some(x), Some(y)) => x == y,
                 _ => false,
             },
+        }
+    }
+}
+
+impl From<Array> for Value {
+    fn from(a: Array) -> Self {
+        Value::Array(Arc::new(a))
+    }
+}
+
+impl Value {
+    /// The array, if this is one (or an opaque host array with a native
+    /// form, read without a copy where the host allows it).
+    pub fn as_array(&self) -> Option<Arc<Array>> {
+        match self {
+            Value::Array(a) => Some(a.clone()),
+            Value::Opaque(o) => match o.to_native() {
+                Some(Value::Array(a)) => Some(a),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }

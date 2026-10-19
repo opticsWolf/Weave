@@ -48,11 +48,13 @@
 //! assert_eq!(eng.request(mul, "result").unwrap(), Value::Float(42.0));
 //! ```
 
+pub mod array;
 pub mod bindings;
 pub mod declaration;
 pub mod document;
 pub mod engine;
 pub mod fence;
+pub mod ffi;
 pub mod history;
 pub mod kernels;
 pub mod node;

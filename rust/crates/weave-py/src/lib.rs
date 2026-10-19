@@ -25,6 +25,7 @@
 //! thread is inside it (or from a kernel calling back into its own
 //! engine) raises `RuntimeError("engine busy")` instead of deadlocking.
 
+mod array;
 mod control;
 mod convert;
 mod doc;
@@ -1233,6 +1234,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lint::native_declarations, m)?)?;
     m.add_function(wrap_pyfunction!(lint::update_state_manifest, m)?)?;
     m.add_class::<plugin::PluginHost>()?;
+    m.add_class::<array::PyArray>()?;
     m.add_function(wrap_pyfunction!(plugin::plugin_manifest, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_table, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_bind, m)?)?;
