@@ -21,11 +21,18 @@ steps, run by ``weave_rs.PluginHost`` (the Rust host, ``weave-plugin``):
    (``ask``), and the answer is kept in ``<project>/.weave/grants.json``;
 4. instantiate -- each component starts: a ``python`` component is
    imported here (:class:`PythonProvider`), a ``native`` one is looked up
-   among the kernel crates compiled into ``weave_rs``;
+   among the kernel crates compiled into ``weave_rs`` or opened as a native
+   library, and ``wasm`` and ``process`` components start in ``weave_rs``
+   (a WASM component sandboxed by its set's grants);
 5. register -- the kinds are claimed in the set's namespace (a kind
    another set owns refuses the set) and reach ``NODE_REGISTRY``;
 6. reconcile -- ghost nodes of the new kinds in open documents are bound
    (``on_reconcile``).
+
+WASM, library and process components reload in place (P4,
+:meth:`PluginHost.reload`): the new build is staged and linted, and every
+node of its kinds in an attached document or canvas gets the new kernel,
+its saved state migrated; a failure keeps the running build.
 
 A set that fails at any step is refused whole: its classes never reach
 the registry, its modules are forgotten, and no document changes.
@@ -99,6 +106,19 @@ def host_kinds() -> List[str]:
     except ImportError:
         pass
     return sorted(out)
+
+
+def _engine_of(target: Any) -> Any:
+    """The ``weave_rs.Engine`` behind a document or canvas, if it has one."""
+    try:
+        import weave_rs
+    except ImportError:
+        return None
+    for owner in (target, getattr(target, "canvas_engine", None)):
+        engine = getattr(owner, "engine", None) if owner is not None else None
+        if isinstance(engine, weave_rs.Engine):
+            return engine
+    return None
 
 
 def _package_dir(set_dir: Path, module: str) -> Path:
@@ -346,11 +366,13 @@ class PluginHost:
     capability answers (``None``: in memory, asked every run). *ask* is
     called with the set (its manifest, plus ``asked``: what is new) and
     lines describing it, and returns whether to grant; the default grants
-    nothing new. *providers* are the providers this Weave runs.
+    nothing new. *providers* are the providers this Weave runs (default:
+    every one this ``weave_rs`` starts). The project is also what a WASM
+    component granted ``fs = ["$PROJECT"]`` sees, as ``/project``.
     """
 
     def __init__(self, *, project: Optional[os.PathLike] = None, ask: Optional[Asker] = None,
-                 providers: Sequence[str] = ("python", "native"), registry=None,
+                 providers: Optional[Sequence[str]] = None, registry=None,
                  on_reconcile: Optional[Callable[[str, List[str]], int]] = None,
                  drafts: Optional[bool] = None, lint_types: bool = True):
         import weave_rs
@@ -361,9 +383,12 @@ class PluginHost:
         grants = str(self.project / ".weave" / "grants.json") if self.project is not None else None
         self.ask: Asker = ask or grant_none
         self.provider = PythonProvider(registry, on_reconcile)
+        if providers is None:
+            providers = getattr(weave_rs, "plugin_providers", lambda: ["python", "native"])()
+        extra = {"project": str(self.project)} if self.project is not None and hasattr(weave_rs, "plugin_providers") else {}
         self._host = weave_rs.PluginHost(
             __version__, list(providers), grants, drafts,
-            known_port_types() if lint_types else None, host_kinds())
+            known_port_types() if lint_types else None, host_kinds(), **extra)
 
     def load(self, roots: Optional[Iterable[os.PathLike]] = None) -> LoadReport:
         """Load every set under *roots* (default :func:`default_roots`) that
@@ -395,15 +420,39 @@ class PluginHost:
         return self._host.qualified(kind)
 
     def attach(self, target: Any) -> Any:
-        """Have loads bind *target*'s ghosts (step 6): an open
-        ``RustDocument`` or canvas. Returns *target*."""
+        """Have loads bind *target*'s ghosts (step 6), and reloads swap its
+        nodes: an open ``RustDocument`` or canvas. Returns *target*."""
         if target not in self.provider.attached:
             self.provider.attached.append(target)
+            engine = _engine_of(target)
+            if engine is not None and hasattr(self._host, "attach_engine"):
+                self._host.attach_engine(engine)
         return target
 
     def detach(self, target: Any) -> None:
         if target in self.provider.attached:
             self.provider.attached.remove(target)
+
+    def reload(self, set_id: str, component: str) -> Dict[str, Any]:
+        """Reload *component* of *set_id* from its artefact as it is now
+        (P4): ``{"outcome": "loaded" | "refused", "kinds", "added",
+        "swapped", "findings", "millis"}``. A refused reload leaves the
+        running build and every node as they were. Not an undo step."""
+        report = self._host.reload(set_id, component)
+        for f in report["findings"]:
+            log.info("plugins: reload %s %s: %s %s %s", set_id, component, f["severity"], f["rule"], f["message"])
+        return report
+
+    def changed(self) -> List[tuple]:
+        """``[(set, component)]`` whose artefact changed on disk since it
+        started: what :meth:`reload_changed` reloads."""
+        return [tuple(c) for c in self._host.changed()] if hasattr(self._host, "changed") else []
+
+    def reload_changed(self) -> List[Dict[str, Any]]:
+        """Reload every component whose artefact changed (a watcher calls
+        this on a timer; a file still being written is looked at again next
+        time)."""
+        return [self.reload(s, c) for s, c in self.changed()]
 
     def revoke(self, set_id: str) -> None:
         """Forget every capability granted to *set_id*; it is asked again."""

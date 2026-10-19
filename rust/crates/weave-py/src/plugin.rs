@@ -2,9 +2,12 @@
 //! `weave_rs.plugin_manifest`, `weave_rs.contract_table`.
 //!
 //! The six load steps run in Rust (`weave_plugin::Host`). Native components
-//! are started here, from the kernel crates compiled into this module;
-//! every other provider is a Python object with four methods (the Python
-//! host in `weave.plugin` is one):
+//! are started here: compiled-in ones from the kernel crates in this
+//! module, and WASM components, native libraries and child processes by
+//! `weave_provider::Components` (P4), whose kinds every document and engine
+//! here can make ([`plugin_registry`]) and which reload in place. Python
+//! components go to a Python object with four methods (the Python host in
+//! `weave.plugin` is one):
 //!
 //! ```text
 //! instantiate(set: dict, component: dict) -> str   # JSON text: declarations,
@@ -19,6 +22,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -28,6 +32,24 @@ use weave_core::declaration::Declaration;
 use weave_plugin::{Asker, Capabilities, Component, Grants, Host, Manifest, Planned, Provider, ProviderKind, Started};
 
 use crate::catalog;
+
+/// The kinds the WASM, library and process components of every plugin host
+/// in this process provide; a node factory for documents and engines.
+pub fn plugin_registry() -> &'static weave_provider::Registry {
+    static R: OnceLock<weave_provider::Registry> = OnceLock::new();
+    R.get_or_init(weave_provider::Registry::default)
+}
+
+/// The providers this build starts: always `python` and `native`
+/// (compiled-in crates and libraries), `process`, and `wasm` when built
+/// with it.
+pub fn providers() -> Vec<&'static str> {
+    let mut p = vec!["python", "native", "process"];
+    if cfg!(feature = "wasm") {
+        p.push("wasm");
+    }
+    p
+}
 
 /// The kernel crates compiled into this module that plugin sets may name
 /// (`crate = "..."` in a native component), with the catalog kinds each
@@ -69,15 +91,16 @@ fn text_of(e: PyErr, py: Python<'_>) -> String {
 }
 
 /// Native components here; everything else through the Python object.
-struct Mixed<'py> {
+struct Mixed<'py, 'c> {
     py: Python<'py>,
     python: Bound<'py, PyAny>,
+    components: &'c mut weave_provider::Components,
     /// The first error a Python callback raised that is not a step failure
     /// (a bug in the host itself): re-raised after the load.
     fault: Option<PyErr>,
 }
 
-impl<'py> Mixed<'py> {
+impl<'py> Mixed<'py, '_> {
     fn native_decls(&self, c: &Component) -> Result<Vec<Declaration>, String> {
         let krate = c.crate_name.as_deref().ok_or("a native library loads from P4 on")?;
         let (_, kinds) = native_crates()
@@ -101,8 +124,11 @@ impl<'py> Mixed<'py> {
     }
 }
 
-impl Provider for Mixed<'_> {
+impl Provider for Mixed<'_, '_> {
     fn instantiate(&mut self, set: &Planned, c: &Component) -> Result<Started, String> {
+        if weave_provider::serves(c) {
+            return self.components.instantiate(set, c);
+        }
         if c.provider == ProviderKind::Native {
             return self.native_decls(c).map(Started::from);
         }
@@ -124,6 +150,9 @@ impl Provider for Mixed<'_> {
     }
 
     fn register(&mut self, set: &Planned, c: &Component, kinds: &[String]) -> Result<(), String> {
+        if weave_provider::serves(c) {
+            return self.components.register(set, c, kinds);
+        }
         if c.provider == ProviderKind::Native {
             // Compiled-in kernels are in the catalog already; registering
             // them is the namespace claim.
@@ -136,6 +165,9 @@ impl Provider for Mixed<'_> {
     }
 
     fn discard(&mut self, set: &Planned, c: &Component) {
+        if weave_provider::serves(c) {
+            return self.components.discard(set, c);
+        }
         if c.provider == ProviderKind::Native {
             return;
         }
@@ -191,28 +223,33 @@ fn provider_kind(name: &str) -> PyResult<ProviderKind> {
 #[pyclass(name = "PluginHost", module = "weave_rs", unsendable)]
 pub struct PluginHost {
     host: Host,
+    components: weave_provider::Components,
 }
 
 #[pymethods]
 impl PluginHost {
     #[new]
-    #[pyo3(signature = (weave, providers=vec!["python".to_string(), "native".to_string()], grants=None, drafts=None,
-                        known_types=None, host_kinds=Vec::new()))]
+    #[pyo3(signature = (weave, providers=None, grants=None, drafts=None, known_types=None, host_kinds=Vec::new(),
+                        project=None))]
     fn new(
         weave: &str,
-        providers: Vec<String>,
+        providers: Option<Vec<String>>,
         grants: Option<PathBuf>,
         drafts: Option<bool>,
         known_types: Option<Vec<String>>,
         host_kinds: Vec<String>,
+        project: Option<PathBuf>,
     ) -> PyResult<Self> {
+        let providers = providers.unwrap_or_else(|| self::providers().into_iter().map(str::to_string).collect());
         let providers: Vec<ProviderKind> = providers.iter().map(|p| provider_kind(p)).collect::<PyResult<_>>()?;
         let policy = match drafts {
             Some(d) => Policy { drafts: d },
             None => Policy::from_env(),
         };
         let crates: Vec<&str> = native_crates().into_iter().map(|(c, _)| c).collect();
-        let info = weave_plugin::host_info(weave, &providers, &crates, policy).map_err(PyValueError::new_err)?;
+        let mut info = weave_plugin::host_info(weave, &providers, &crates, policy).map_err(PyValueError::new_err)?;
+        // Native libraries over the C ABI load from P4 on.
+        info.libraries = providers.contains(&ProviderKind::Native);
         let grants = match grants {
             Some(path) => Grants::open(&path).map_err(PyValueError::new_err)?,
             None => Grants::in_memory(),
@@ -220,7 +257,9 @@ impl PluginHost {
         let mut host = Host::new(info, grants);
         host.known_types = known_types.map(|k| k.into_iter().collect::<HashSet<_>>());
         host.claim_host_kinds(&host_kinds).map_err(|t| PyValueError::new_err(format!("{t:?}")))?;
-        Ok(PluginHost { host })
+        let mut components = weave_provider::Components::new(plugin_registry().clone());
+        components.project = project;
+        Ok(PluginHost { host, components })
     }
 
     /// Load every set under *roots* not loaded yet; returns the report
@@ -232,7 +271,7 @@ impl PluginHost {
         provider: Bound<'py, PyAny>,
         ask: Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut mixed = Mixed { py, python: provider, fault: None };
+        let mut mixed = Mixed { py, python: provider, components: &mut self.components, fault: None };
         let mut asker = PyAsker { ask, fault: None };
         let report = self.host.load(&roots, &mut mixed, &mut asker);
         if let Some(e) = mixed.fault.or(asker.fault) {
@@ -276,7 +315,49 @@ impl PluginHost {
 
     /// Forget set *id*; returns the kinds it released.
     fn unload(&mut self, id: &str) -> Vec<String> {
-        self.host.unload(id)
+        let kinds = self.host.unload(id);
+        plugin_registry().remove(&kinds);
+        kinds
+    }
+
+    /// Reloads swap the nodes of *engine* (a `weave_rs.Engine`) too.
+    fn attach_engine(&mut self, engine: PyRef<'_, crate::Engine>) {
+        let target: Arc<dyn weave_provider::SwapTarget> = engine.inner.clone();
+        self.components.attach(target);
+    }
+
+    /// Reload component *component* of set *set* from its artefact as it
+    /// is now (P4): stage the new build, lint it, swap every attached
+    /// engine's nodes of its kinds to it (waiting for running evaluations
+    /// of those kinds), or keep the running build. Not an undo step.
+    /// Returns the report (`outcome`, `kinds`, `added`, `swapped`,
+    /// `findings`, `millis`).
+    fn reload<'py>(&mut self, py: Python<'py>, set: &str, component: &str) -> PyResult<Bound<'py, PyAny>> {
+        let (host, components) = (&mut self.host, &mut self.components);
+        let report = py.detach(|| host.reload(set, component, components));
+        to_py(py, &report.to_json())
+    }
+
+    /// The started components whose artefact changed on disk since
+    /// (`[(set, component)]`): what a watcher reloads.
+    fn changed(&mut self) -> Vec<(String, String)> {
+        self.components.changed()
+    }
+
+    /// The artefact component *component* runs from.
+    fn artefact(&self, component: &str) -> Option<PathBuf> {
+        self.components.artefact(component).map(|p| p.to_path_buf())
+    }
+
+    /// How long a reload waits for running evaluations of its kinds.
+    #[getter]
+    fn reload_wait(&self) -> f64 {
+        self.components.wait.as_secs_f64()
+    }
+
+    #[setter]
+    fn set_reload_wait(&mut self, seconds: f64) {
+        self.components.wait = std::time::Duration::from_secs_f64(seconds.max(0.0));
     }
 
     /// Take back every grant to set *id* (it is asked again next load).
@@ -288,6 +369,22 @@ impl PluginHost {
     #[getter]
     fn loaded(&self) -> Vec<String> {
         self.host.loaded.keys().cloned().collect()
+    }
+}
+
+impl Drop for PluginHost {
+    /// A host's kinds leave the process's registry with it (those another
+    /// host registered since stay).
+    fn drop(&mut self) {
+        let registry = plugin_registry();
+        let mine: Vec<String> = self
+            .components
+            .entries()
+            .into_iter()
+            .filter(|e| registry.get(&e.declaration.kind).is_some_and(|r| Arc::ptr_eq(&r, e)))
+            .map(|e| e.declaration.kind.clone())
+            .collect();
+        registry.remove(&mine);
     }
 }
 
@@ -345,5 +442,23 @@ pub fn native_crates_classes() -> std::collections::BTreeMap<String, Vec<String>
             let classes = kinds.iter().filter_map(|k| cat.get(k)).map(|e| e.spec.class_name.clone()).collect();
             (krate.to_string(), classes)
         })
+        .collect()
+}
+
+/// The providers this `weave_rs` starts (`python`, `native`, `process`,
+/// and `wasm` when built with it).
+#[pyfunction]
+pub fn plugin_providers() -> Vec<&'static str> {
+    providers()
+}
+
+/// The kinds started plugin components provide now, as declarations
+/// (JSON text each).
+#[pyfunction]
+pub fn plugin_kinds() -> PyResult<Vec<(String, String)>> {
+    plugin_registry()
+        .declarations()
+        .into_iter()
+        .map(|d| Ok((d.kind.clone(), serde_json::to_string(&d).map_err(|e| PyValueError::new_err(e.to_string()))?)))
         .collect()
 }

@@ -143,13 +143,20 @@ fn a_minor_revision_only_adds() {
 }
 
 #[test]
-fn the_draft_binds_only_behind_the_flag_and_carries_every_binding() {
-    let draft = bind_str("weave-node 1.1-draft", Policy { drafts: true }).unwrap();
-    let rev = draft.revision;
-    assert_eq!(rev.status, Status::Draft);
-    assert_eq!(bind_str("weave-node 1.1-draft", Policy::default()).unwrap_err().rule, "WL402");
-    // Not yet what a new component is built against.
-    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.0");
+fn one_one_was_promoted_and_carries_every_binding() {
+    // The first draft-to-stable cycle (P4): 1.1 binds without the flag,
+    // a build still naming the draft is told it is stable now, and new
+    // components are built against it.
+    let bound = bind_str("weave-node 1.1", Policy::default()).unwrap();
+    let rev = bound.revision;
+    assert_eq!(rev.status, Status::Stable);
+    assert!(rev.frozen.is_some());
+    let stale = bind_str("weave-node 1.1-draft", Policy { drafts: true }).unwrap_err();
+    assert_eq!(stale.rule, "WL401");
+    assert!(stale.message.contains("stable"), "{}", stale.message);
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.1");
+    // 1.0 still binds: a component built against it keeps working.
+    assert_eq!(bind_str("weave-node 1.0", Policy::default()).unwrap().revision.minor, 0);
     // The C header names the revision the table gives it, as stable.
     let header = rev.file("weave_node.h").unwrap();
     let stable = format!("{} {}.{}", rev.contract, rev.major, rev.minor);

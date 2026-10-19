@@ -48,6 +48,7 @@ import time
 import weakref
 from typing import Any, Callable, Dict, Optional
 
+from weave.engine import budget
 from weave.logger import get_logger
 
 log = get_logger("ProcessPool")
@@ -195,6 +196,9 @@ class _PoolManager:
             cls._shutdown_initiated = False
 
             # Initialize pool with worker recycling to prevent memory bloat
+            if processes is None:
+                # One worker per thread of the budget (P4), not per core.
+                processes = budget.process_count()
             cls._instance = ctx.Pool(
                 processes=processes,
                 maxtasksperchild=MAX_TASKS_PER_CHILD,
@@ -524,20 +528,23 @@ def run_in_process(compute_fn: Callable[[Dict[str, Any]], Any], inputs: Dict[str
     try:
         if cancelled():
             raise ProcessCancelled("cancelled before it started")
-        result = get_multiprocessing_pool().apply_async(
-            _run_pickled, (compute_fn, payload, token._event, frames))
-        while not result.ready():
-            drain()
-            if cancelled() or token.is_cancelled():
-                token.cancel()
-                try:
-                    result.get(timeout=grace)
-                except Exception:  # noqa: BLE001 - abandoned either way
-                    pass
-                raise ProcessCancelled("cancelled while computing")
-            time.sleep(poll)
-        drain(timeout=0.05)
-        return result.get(timeout=5.0)
+        # The worker computes on a core of the budget (P4): held while it
+        # runs, so library and process plugin kernels see it taken.
+        with budget.reserve(1):
+            result = get_multiprocessing_pool().apply_async(
+                _run_pickled, (compute_fn, payload, token._event, frames))
+            while not result.ready():
+                drain()
+                if cancelled() or token.is_cancelled():
+                    token.cancel()
+                    try:
+                        result.get(timeout=grace)
+                    except Exception:  # noqa: BLE001 - abandoned either way
+                        pass
+                    raise ProcessCancelled("cancelled while computing")
+                time.sleep(poll)
+            drain(timeout=0.05)
+            return result.get(timeout=5.0)
     finally:
         _PoolManager._active_workers.discard(task)
 

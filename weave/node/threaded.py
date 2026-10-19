@@ -186,6 +186,9 @@ class ThreadedNode(BaseControlNode):
         self._cancel_token: CancellationToken = CancellationToken()
         self._current_worker: Optional[ComputeWorker] = None
         self._thread_pool: QThreadPool = QThreadPool.globalInstance()
+        # Qt's pool shares the thread budget with the engine (P4).
+        from weave.engine import budget as _budget
+        _budget.cap_qt_pool()
         self._pending_dirty: bool = False
         self._pre_compute_state: Optional[NodeState] = None
         # The running worker's FenceHold (None when no worker holds one).

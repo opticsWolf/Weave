@@ -122,7 +122,8 @@ fn parse_state(name: &str) -> PyResult<NodeState> {
 
 // ── the factory ──────────────────────────────────────────────────────
 
-/// The native catalog first, then the Python callable.
+/// The native catalog first, then plugin components' kinds, then the
+/// Python callable.
 pub(crate) struct HostFactory {
     pub(crate) python: Option<Py<PyAny>>,
 }
@@ -135,6 +136,11 @@ type DynamicRecipe =
 impl NodeFactory for HostFactory {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
         if let Some(made) = catalog().make(class_name) {
+            return Some(made);
+        }
+        // Kinds of the WASM, library and process components a plugin host
+        // started (P4).
+        if let Some(made) = weave_core::NodeFactory::make(crate::plugin::plugin_registry(), class_name) {
             return Some(made);
         }
         let factory = self.python.as_ref()?;

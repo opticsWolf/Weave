@@ -87,7 +87,7 @@ mod v10 {
 
 mod v11 {
     wasmtime::component::bindgen!({
-        path: "../weave-contracts/contracts/weave-node/1.1-draft",
+        path: "../weave-contracts/contracts/weave-node/1.1",
         world: "node",
         imports: { default: trappable },
         with: { "weave:node/types.blob": super::Blob },

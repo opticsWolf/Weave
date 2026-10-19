@@ -336,6 +336,11 @@ impl Components {
         out
     }
 
+    /// The kinds of every started component, as registered.
+    pub fn entries(&self) -> Vec<Arc<KindEntry>> {
+        self.running.values().flat_map(|(_, r)| r.entries.iter().cloned()).collect()
+    }
+
     /// The artefact a started component runs from.
     pub fn artefact(&self, component: &str) -> Option<&Path> {
         self.running.get(component).map(|(_, r)| r.artefact.as_path())

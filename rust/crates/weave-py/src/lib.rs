@@ -26,6 +26,7 @@
 //! engine) raises `RuntimeError("engine busy")` instead of deadlocking.
 
 mod array;
+mod budget;
 mod control;
 mod convert;
 mod doc;
@@ -450,7 +451,8 @@ impl Job {
 /// The Weave dataflow engine (`weave_core::Engine`).
 #[pyclass(module = "weave_rs")]
 struct Engine {
-    inner: Mutex<CoreEngine>,
+    /// Shared with a plugin host, whose reloads swap this engine's nodes.
+    inner: Arc<Mutex<CoreEngine>>,
 }
 
 impl Engine {
@@ -483,7 +485,7 @@ fn ids(roots: Option<Vec<u32>>) -> Option<Vec<NodeId>> {
 impl Engine {
     #[new]
     fn new() -> Self {
-        Engine { inner: Mutex::new(CoreEngine::new()) }
+        Engine { inner: Arc::new(Mutex::new(CoreEngine::new())) }
     }
 
     /// Evaluations in flight: prepared jobs not yet finished or dropped,
@@ -535,10 +537,16 @@ impl Engine {
     /// Add a node with a native kernel from the catalog (`kinds()`).
     #[pyo3(signature = (kind, title=None))]
     fn add_node(&self, kind: &str, title: Option<&str>) -> PyResult<u32> {
-        let entry =
-            catalog().get(kind).ok_or_else(|| PyKeyError::new_err(format!("no native kernel {kind:?}")))?;
+        let (spec, kernel) = match catalog().get(kind) {
+            Some(entry) => (entry.spec.clone(), (entry.make)()),
+            None => {
+                let made = plugin::plugin_registry().get(kind)
+                    .ok_or_else(|| PyKeyError::new_err(format!("no native kernel {kind:?}")))?;
+                (made.spec.clone(), made.kernel())
+            }
+        };
         let mut eng = self.lock()?;
-        let id = eng.add_node(&entry.spec, (entry.make)());
+        let id = eng.add_node(&spec, kernel);
         if let Some(t) = title {
             eng.set_title(id, t).map_err(err)?;
         }
@@ -1289,8 +1297,15 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lint::native_declarations, m)?)?;
     m.add_function(wrap_pyfunction!(lint::update_state_manifest, m)?)?;
     m.add_class::<plugin::PluginHost>()?;
+    m.add_class::<budget::ThreadReservation>()?;
+    m.add_function(wrap_pyfunction!(budget::thread_budget, m)?)?;
+    m.add_function(wrap_pyfunction!(budget::set_thread_budget, m)?)?;
+    m.add_function(wrap_pyfunction!(budget::thread_budget_snapshot, m)?)?;
+    m.add_function(wrap_pyfunction!(budget::reserve_threads, m)?)?;
     m.add_class::<array::PyArray>()?;
     m.add_function(wrap_pyfunction!(plugin::plugin_manifest, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin::plugin_providers, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin::plugin_kinds, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_table, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_bind, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::native_crates_classes, m)?)?;

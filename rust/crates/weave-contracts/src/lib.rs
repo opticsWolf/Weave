@@ -176,10 +176,10 @@ pub const TABLE: &[Revision] = &[
         contract: "weave-node",
         major: 1,
         minor: 1,
-        status: Status::Draft,
+        status: Status::Stable,
         binders: &[Binder::Component, Binder::Library, Binder::Process],
-        files: files!("weave-node/1.1-draft": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"),
-        frozen: None,
+        files: files!("weave-node/1.1": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"),
+        frozen: Some("5b9e3fa2f42fc14f3df6600f6a3ddcbffd4b014e1eb3e64b26994f964c35261a"),
         summary: "1.0, plus: a guest makes arrays and reads their elements directly, sets the state it saves, \
                   declares itself in full and migrates old state; the C ABI for native libraries and the \
                   framed protocol for child processes.",

@@ -2694,6 +2694,7 @@ dependencies = [
  "weave-core",
  "weave-lint",
  "weave-plugin",
+ "weave-provider",
  "weave-view",
 ]
 

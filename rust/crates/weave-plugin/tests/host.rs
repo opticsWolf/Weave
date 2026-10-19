@@ -255,7 +255,8 @@ fn contract_revisions_gate_the_components() {
     let mut p = Fake::default();
     let report = host().load(std::slice::from_ref(&tmp.0), &mut p, &mut Always(true));
     let rule = |id: &str| report.get(id).unwrap().findings[0].rule.clone();
-    assert_eq!(rule("next"), "WL402", "1.1-draft binds only with drafts allowed");
+    assert_eq!(rule("next"), "WL401", "1.1 is stable now, so its draft no longer binds");
+    assert!(report.get("next").unwrap().findings[0].message.contains("stable"));
     assert_eq!(rule("later"), "WL401", "1.9 is not in this Weave's table");
     assert_eq!(rule("old"), "WL401");
     assert!(report.get("old").unwrap().findings[0].message.contains("binds weave-node 1.0"));

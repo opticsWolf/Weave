@@ -59,7 +59,7 @@ const C_KINDS: &[&str] = &["CCount", "CLoop", "CScale"];
 fn a_1_1_component_loads_computes_and_keeps_its_state() {
     let wasm = need!(kernels11());
     let root = scratch("wasm11");
-    write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1-draft", C_KINDS);
+    write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1", C_KINDS);
     let mut host = host();
     let (components, report) = load(&mut host, &[root]);
     let line = report.get("ck").unwrap();
@@ -160,7 +160,7 @@ fn a_tensor_and_complex_values_go_to_arrow_ipc_as_their_extension_types() {
 fn cancelling_stops_a_kernel_that_never_asks() {
     let wasm = need!(kernels11());
     let root = scratch("wasm-cancel");
-    write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1-draft", C_KINDS);
+    write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1", C_KINDS);
     let mut host = host();
     let (components, _) = load(&mut host, &[root]);
     let mut doc = Doc::new(&components.registry);
@@ -198,7 +198,7 @@ fn an_edit_reloads_a_running_component_and_undo_still_works() {
     let built = work.join("c_kernels.wasm");
     build_c_guest(&src, 1, &built);
     let root = work.join("sets");
-    let set = write_set(&root, "ck", "wasm", &built, "weave-node 1.1-draft", C_KINDS);
+    let set = write_set(&root, "ck", "wasm", &built, "weave-node 1.1", C_KINDS);
     let artefact = set.join("bin/c_kernels.wasm");
     let mut host = host();
     let (mut components, report) = load(&mut host, &[root]);
@@ -264,7 +264,7 @@ fn an_edit_reloads_a_running_component_and_undo_still_works() {
 fn a_build_that_does_not_start_keeps_the_running_one() {
     let wasm = need!(kernels11());
     let root = scratch("wasm-bad");
-    let set = write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1-draft", C_KINDS);
+    let set = write_set(&root, "ck", "wasm", &wasm, "weave-node 1.1", C_KINDS);
     let mut host = host();
     let (mut components, _) = load(&mut host, &[root]);
     let mut doc = Doc::new(&components.registry);
