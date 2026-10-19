@@ -128,6 +128,9 @@ pub(crate) struct HostFactory {
 }
 
 type Recipe = (Py<PyAny>, Vec<(String, String)>, Vec<(String, String)>, Vec<Py<PyAny>>, bool);
+/// A dynamic node's recipe adds its structure keys and facts (R6).
+type DynamicRecipe =
+    (Py<PyAny>, Vec<(String, String)>, Vec<(String, String)>, Vec<Py<PyAny>>, bool, Vec<String>, Py<PyAny>);
 
 impl NodeFactory for HostFactory {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
@@ -140,8 +143,14 @@ impl NodeFactory for HostFactory {
             if out.is_none(py) {
                 return None;
             }
-            let (kernel, inputs, outputs, params, manual): Recipe = out.extract(py).ok()?;
+            let (kernel, inputs, outputs, params, manual, keys, facts): DynamicRecipe =
+                match out.extract::<Recipe>(py) {
+                    Ok((k, i, o, p, m)) => (k, i, o, p, m, Vec::new(), py.None()),
+                    Err(_) => out.extract(py).ok()?,
+                };
             let mut spec = NodeSpec::new(class_name).manual(manual);
+            spec.structure_keys = keys;
+            spec.facts = crate::convert::deep_native(facts.bind(py)).ok()?;
             spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
             spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
             for item in params {

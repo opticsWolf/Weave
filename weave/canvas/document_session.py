@@ -140,6 +140,11 @@ def save(serializer: Any, canvas: Any, view: Any = None) -> str:
         kernel = getattr(state, "kernel", None)
         if kernel is not None:
             kernel.cached_state = serializer._serialize_node(node)
+        structure = getattr(node, "_structure", None)
+        if structure is not None and structure.dynamic:
+            # A dynamic node's facts (R6): a headless host rebuilds its shape
+            # from them; the canvas reshapes its own widgets.
+            engine.set_facts_quiet(state.id, dict(structure.facts))
         pos = node.pos()
         size = None
         if hasattr(node, "saved_size"):

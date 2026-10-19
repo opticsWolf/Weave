@@ -782,3 +782,19 @@ fn a_host_driven_engine_asks_its_host_for_a_state_change() {
     assert_eq!(eng.title(s).unwrap(), "Renamed");
     assert_eq!(eng.take_events(), vec![Event::State(s, NodeState::Disabled), Event::Title(s)]);
 }
+
+#[test]
+fn evaluating_a_node_whose_gather_runs_upstream_leaves_it_clean() {
+    // The upstream run dirties its downstream on its way out, while the
+    // node's own job is gathering: that is the input the job reads, not an
+    // edit that makes its result stale (the C2 rerun rule must not fire).
+    let (src_runs, runs) = (counter(), counter());
+    let mut eng = Engine::new();
+    let src = source(&mut eng, 2.0, src_runs.clone());
+    let s = scale(&mut eng, 3.0, runs.clone());
+    eng.connect(src, "out", s, "in", false).unwrap();
+    eng.evaluate(s).unwrap();
+    assert!(!eng.is_dirty(s).unwrap() && !eng.is_dirty(src).unwrap());
+    assert_eq!(eng.request(s, "out").unwrap(), Value::Float(6.0));
+    assert_eq!((src_runs.load(Ordering::SeqCst), runs.load(Ordering::SeqCst)), (1, 1), "nothing ran twice");
+}

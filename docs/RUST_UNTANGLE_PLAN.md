@@ -40,10 +40,10 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Multiprocess evaluations, leak repair | hand-taken subprocess hold; scene-walk audit that zeroes the fence | engine job token; exact `reclaim_leaks` | **R5c-4 (done)** |
 | Canvas pulling, dirty marking, scheduling | recursive `request_data` / `set_dirty`, scheduler | engine propagation, `Event::Dirty` | R5c-3 (state, wires, pull plan: done), R5c-5 (dirty flag and walk: done), R5c-6a (all flags: done), R5c-6b (scheduling from events, with R5d) |
 | Canvas commands (`undo_commands.py`) | act on `QGraphicsItem`s | `document` ops recorded by the same history | R5d |
-| Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
+| Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | **R6 (P1a, done)** |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
 | Session, layout, recovery (`canvas/session.py`, `serializer.py`) | scene walk | `document` snapshot + history revision | R8 |
-| Groups, actions, `on_finished`, process execution | Qt objects | engine/document | **R9 (C2, done but for dynamic definitions)** |
+| Groups, actions, `on_finished`, process execution | Qt objects | engine/document | **R9 (C2, done; dynamic definitions with P1a)** |
 | A second host | — | GPUI over `weave-core` | R10 |
 
 ## R3 and R4 (this step)
@@ -637,7 +637,7 @@ Deliberate differences from the Python headless host:
   - **On `RustGraph` and `RustDocument`** a `_ProcessKernel` waits on the worker without holding the GIL. Process nodes of one level overlap under `run_parallel`, and an engine cancel reaches the worker.
 - `weave.engine.process_pool` and `rust_backend` import no Qt.
 
-**Gate.** Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document: met. "`RustGraph` refuses nothing a canvas can build": met but for dynamic definitions (`structure_keys`), which `RustGraph.add` still refuses. Hosting them is R6, the manifest's P1, whose gate names the same test. Hand-written Qt node classes (`Node` subclasses with their own widgets) are not definitions. They stay the canvas's until control schemas replace their widgets (R7).
+**Gate.** Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document: met. "`RustGraph` refuses nothing a canvas can build": met but for dynamic definitions (`structure_keys`), which `RustGraph.add` still refused. Hosting them was R6, the manifest's P1, whose gate names the same test (met with P1a, below). Hand-written Qt node classes (`Node` subclasses with their own widgets) are not definitions. They stay the canvas's until control schemas replace their widgets (R7).
 
 Tests:
 - `tests/hooks.rs` (9):
@@ -668,11 +668,77 @@ Tests:
   - the canvas node computes in a worker;
   - the pool imports no Qt and is the canvas bridge's pool.
 
+## P1 (in progress): declarations, dynamic definitions, lint tier 1
+
+Manifest step P1, in three parts: P1a hosts dynamic definitions on the engine (R6); P1b is the node declaration with its control schema, and the Qt form built from it (R7, schema half); P1c is `weave-lint` tier 1.
+
+### P1a (done): dynamic definitions on the engine (R6)
+
+A definition whose ports and controls depend on its state (`structure_keys`, `weave.spec.structure`) now runs on `RustGraph` and `RustDocument`, with no Qt. The rules are the canvas host's (`spec_host._apply_layout`), and *when* to reshape and *how* are the engine's. The definition only says what shape its facts call for.
+
+- **Declaration.** A `NodeSpec` names its `structure_keys` and the `facts` its ports and parameters were built for.
+- **Hooks.** A kernel's `Hooks` gain `facts(values)` and `shape(facts)`. `shape` returns the node's whole `Shape`: every port and parameter, static and dynamic, in order.
+  - Python: `_DefinitionKernel.facts` and `.shape` call the `StructureTracker` both Python hosts use. So facts are normalised to JSON, and every shape is validated (`SpecError` for a contradiction) in one place.
+- **When the engine reshapes** (`Engine::reshape`):
+  - **An edit of a structure key.** If the new shape cannot be built, the edit is undone and the error returned (`EngineError::Hook`; `weave_rs` re-raises the definition's own `SpecError` or `FactsError`).
+  - **After a successful run**, from the gathered values of the keys (an upstream value for a connected key), before `on_finished`. A shape that cannot be built fails the evaluation, as a raising hook does.
+  - **Unplugging a key's wire,** by the user or by another node's reshape. This hands the shape back to the control of that name at once.
+
+  The effective values follow `StructureTracker.effective_values`: a key that is a bare input with nothing gathered yet keeps the node's shape. Unchanged facts change nothing.
+- **Applying a shape** (`apply_shape`). What survives by name is kept: a port's wires, a retyped port's wires that its new type can carry, a parameter's value and enabled flag (it takes the new declaration: range, default, role). What goes is **parked**: a removed port's wires, a removed control's saved value, a wire a retype cannot carry. It comes back when a later shape brings its name back, if the other end still exists, the input is free and the types fit. A wire whose other end was rewired meanwhile is dropped.
+  - Values of outputs that went leave the cache.
+  - Inputs that lost their source are dirtied and announced (`Event::Wire`).
+  - The node emits `Event::Ports` and the new `Event::Shape`.
+- **Restoring a shape.** `Engine::restore_shape(facts)` builds the shape of saved facts outright, parking nothing. A node whose host builds its shape itself (a canvas view) only keeps the facts.
+- **Document.**
+  - A `SetParam` of a structure key is the whole undo step. Its undo reshapes back, and the parked wires and values return. Nothing else is recorded.
+  - `NodeSnapshot` carries the facts, so an undone delete comes back in its shape before its values are put back.
+  - **Sessions.** The document part of a node entry gains `"facts"` for a dynamic node. A load restores the shape from them first, so the saved ports, values and wires land. A static node writes no facts, so files without dynamic nodes are unchanged.
+- **Bindings.** On `Event::Shape` every surface of the node rebuilds (`structure_changed`). New controls start from the engine's flags. `RustBindings` turns on the engine's event recording.
+- **Python.**
+  - `RustGraph.add` and `RustDocument.register` accept dynamic definitions.
+  - `RustNode.facts`, `parked_wires`, `layout` (the shape the kernel last built), `inputs`, `outputs` and `params`; `RustDocument.facts`, `inputs` and `outputs`.
+  - `RustGraph.save` writes `state["structure"] = {"facts": ...}`, as the Python headless host does. `RustGraph.load` restores the shape from saved facts, a hand-written class's legacy keys, or the saved values (`StructureTracker.saved_facts`), so files move between the two hosts.
+  - `weave_rs`: `Engine.add_python_node(..., structure_keys=, facts=)`, `structure_keys`, `is_dynamic`, `facts`, `set_facts_quiet`, `reshape`, `restore_shape` and `parked_wires`; the `"shape"` event kind; a factory recipe of seven items for a dynamic node.
+- **The canvas** keeps reshaping its own widgets (the host-driven engine follows its ports, as before). Before a save it tells the engine each dynamic node's facts (`set_facts_quiet`). So a session the canvas writes opens headless in its shape, and a headless one opens on the canvas.
+- **Fixed on the way.** C2's rerun rule fired during a node's own gather: upstream evaluated by `evaluate` or `prepare` dirtied the node on its way out, so the node stayed dirty after its run, and the next request ran it again. The flag is now reset once the inputs are gathered (`prepare_in`, `prepare_host`).
+
+Deliberate differences from the Python headless host. In each the engine does what the canvas does:
+- What a shape takes away is parked and comes back. The Python headless host drops it and records `dropped_connections`.
+- A structure-key edit whose shape cannot be built is undone. Python keeps the new value and the old shape.
+- Unplugging a key reshapes at once. Python waits for the next run.
+
+Tests:
+- `tests/structure.rs` (9):
+  - an edit reshapes, and unchanged facts do not;
+  - parking and unparking of wires and values, and a rewired input left alone;
+  - upstream drives the shape, and unplugging hands it back;
+  - a shape that cannot be built keeps the node;
+  - a retype parks the wire it cannot carry and brings it back;
+  - document undo restores ports, wires and values;
+  - an undone delete and a session keep the shape, byte-stable;
+  - surfaces rebuild;
+  - a reshape that cuts another node's key reshapes that node.
+- `tests/engine.rs`: evaluating a node whose gather runs upstream leaves it clean.
+- `tests/test_spec_dynamic.py` gains 26 engine twins of its headless cases:
+  - the hand-written baselines for the multi outputs, paths, type adapter and slicer;
+  - the slicer's controls reach compute;
+  - upstream drives the shape;
+  - parking, and files that move between the engine and the Python headless host;
+  - contradictory shapes and non-JSON facts are refused;
+  - out-of-range counts are clamped;
+  - one script gives the same shapes and values on both hosts;
+  - the canvas undo test on the document;
+  - reshaping without Qt.
+- `tests/test_document_session.py`: a canvas session's dynamic node opens headless in its shape, and back.
+
+**R6 gate: met.** `tests/test_spec_dynamic.py` passes on the engine (its headless cases have engine twins), and `RustGraph.add()` accepts dynamic definitions. With it the C2 gate's last clause, "`RustGraph` refuses nothing a canvas can build", is met for definitions. The full suite is at its C2 baseline in 00, 01 and 11 (18 failed, 1390 passed, 13 skipped, 22 errors; the failures are the same tests).
+
 ## R6–R10, acceptance in one line each
 
-These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met but for dynamic definitions, 2026-10-19), R10 → P9. The acceptance lines are unchanged and are part of those gates.
+These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
 
-- **R6.** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
+- **R6 (met, P1a; see above).** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
 - **R7.**
   - Every converted `NodeDef` exports a control schema: kinds, order, separators, defaults, ranges, choices.
   - `spec_render` builds the Qt form from it.
@@ -682,7 +748,7 @@ These now fold into the manifest's steps (see the note at the top): R6 → P1, R
   - Autosave uses `history.revision()` and `in_macro`. As built, it keys off `history.generation()`, which names one state, because a revision is a depth.
 - **R9 (C2; see above).**
   - Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document (met).
-  - `RustGraph` refuses nothing a canvas can build (met but for dynamic definitions, which P1 hosts).
+  - `RustGraph` refuses nothing a canvas can build (met: dynamic definitions with P1a).
 - **R10.** A GPUI window opens a saved graph and edits it through `Document` and `Bindings`; the Qt canvas and the GPUI window can run side by side on one engine.
 
 ## Deliberate differences from Python (R3/R4)

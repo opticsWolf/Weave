@@ -44,9 +44,16 @@ flags, labels, the activity indicator, ``execute``).
 A definition declared ``Execution.PROCESS`` / ``PROCESS_MANUAL`` computes
 in a worker process (``weave.engine.process_pool``), without Qt.
 
-Not yet: dynamic definitions (``structure_keys``, manifest P1).  The
-module imports without the extension; :func:`available` says whether it
-is installed.
+A dynamic definition (``structure_keys``, R6 / manifest P1) changes shape
+on the engine as it does on the canvas: on an edit of a structure key,
+after a run (from the gathered upstream values) and when a key input is
+unplugged. The engine applies the shape the definition's ``structure()``
+returns, keeping what survives by name and parking what goes, so a shape
+that comes back gets its wires and values back (:attr:`RustNode.facts`,
+:attr:`RustNode.parked_wires`).
+
+The module imports without the extension; :func:`available` says whether
+it is installed.
 """
 from __future__ import annotations
 
@@ -66,7 +73,8 @@ except ImportError:  # pragma: no cover - exercised when not built
 
 log = get_logger("RustBackend")
 
-__all__ = ["available", "RustGraph", "RustNode", "FORMAT"]
+__all__ = ["available", "RustGraph", "RustNode", "FORMAT", "add_definition_node",
+           "definition_recipe"]
 
 FORMAT = "weave-headless-1.0"
 
@@ -92,32 +100,64 @@ def _require() -> Any:
 
 class _DefinitionKernel:
     """A definition's Python ``compute`` as an engine kernel, and its
-    main-thread hooks: ``on_click`` handlers and ``on_finished`` (C2).
+    main-thread hooks: ``on_click`` handlers and ``on_finished`` (C2),
+    and a dynamic definition's ``facts`` and shape (R6).
 
     The engine calls the hooks with a ``weave_rs.NodeUI`` and applies
     what they ask once they return. They run while a job holds the
     kernel too, so a button works while the node computes (as on the
     canvas, the definition's ``self`` is shared with ``compute``).
+
+    A dynamic definition's shape is worked out here by the same
+    :class:`~weave.spec.structure.StructureTracker` both Python hosts use
+    (facts normalised to JSON, every shape validated); *when* to reshape,
+    and making the node match, are the engine's.
     """
 
-    __slots__ = ("logic", "handlers", "wants_finished")
+    __slots__ = ("logic", "tracker", "layout", "wants_finished")
 
     def __init__(self, logic: Any) -> None:
         from weave.spec.definition import NodeDef
-        from weave.spec.fields import Action
+        from weave.spec.structure import StructureTracker
         self.logic = logic
         defn = type(logic)
-        self.handlers = {c.name: c.on_click for c in defn.static_layout().controls.values()
-                         if isinstance(c, Action)}
+        #: The shape the node was last given (its buttons are looked up here).
+        self.layout = defn.static_layout()
+        self.tracker = StructureTracker(defn, logic) if defn.is_dynamic() else None
+        if self.tracker is not None:
+            # A fresh node's shape, as both Python hosts make it.
+            self.layout = self.tracker.propose(self.tracker.initial_values(),
+                                               force=True) or self.tracker.layout
         #: Only a definition with its own ``on_finished`` pays for a hook
         #: after every evaluation.
         self.wants_finished = defn.on_finished is not NodeDef.on_finished
+
+    @property
+    def initial_facts(self) -> Any:
+        """The facts of a fresh node (``None`` for a static definition)."""
+        return None if self.tracker is None else dict(self.tracker.facts)
 
     def compute(self, inputs: Dict[str, Any], ctx: Any) -> Any:
         return self.logic.compute(inputs, ctx)
 
     def on_action(self, name: str, ui: Any) -> None:
-        getattr(self.logic, self.handlers[name])(ui)
+        from weave.spec.fields import Action
+        control = self.layout.control(name)
+        if not isinstance(control, Action):
+            raise KeyError(f"no action named {name!r}")
+        getattr(self.logic, control.on_click)(ui)
+
+    # -- dynamic shape (R6): called by the engine ------------------------
+
+    def facts(self, values: Dict[str, Any]) -> Any:
+        return self.tracker.facts_for(dict(values))
+
+    def shape(self, facts: Dict[str, Any]) -> Tuple[list, list, list]:
+        """The whole shape for *facts*; raises ``SpecError`` for a
+        contradictory one (the engine then keeps the node as it is)."""
+        layout = self.tracker.build(dict(facts))
+        self.layout = layout
+        return _layout_spec(layout)
 
     def on_finished(self, ui: Any) -> None:
         self.logic.on_finished(ui)
@@ -154,6 +194,26 @@ def _kernel_for(defn: Type[Any]) -> _DefinitionKernel:
     return cls(defn())
 
 
+def definition_recipe(defn: Type[Any], kernel: _DefinitionKernel) -> tuple:
+    """What the engine builds a definition's node from: ``(kernel, inputs,
+    outputs, params, manual)``, plus ``(structure_keys, facts)`` for a
+    dynamic one -- the shape a fresh node has."""
+    inputs, outputs, params = _layout_spec(kernel.layout)
+    recipe = (kernel, inputs, outputs, params, bool(defn.execution.is_manual))
+    if kernel.tracker is not None:
+        recipe += (list(defn.structure_keys), kernel.initial_facts)
+    return recipe
+
+
+def add_definition_node(engine: Any, defn: Type[Any], kernel: _DefinitionKernel,
+                        title: str) -> int:
+    """Add a node running *defn* on *kernel* to *engine*; returns its id."""
+    kernel_, inputs, outputs, params, manual, *dynamic = definition_recipe(defn, kernel)
+    keys, facts = dynamic if dynamic else (None, None)
+    return engine.add_python_node(kernel_, defn.__name__, inputs, outputs, params,
+                                  manual=manual, title=title, structure_keys=keys, facts=facts)
+
+
 class _SourceKernel:
     """A plain ``HeadlessNode`` (``set_output`` values): Python graph files
     use it for sources."""
@@ -179,12 +239,16 @@ def _cast_hook(value: Any, source: str, target: str, site: str) -> Any:
 
 
 def _spec_of(defn: Type[Any]) -> Tuple[list, list, list]:
-    """``(inputs, outputs, params)`` of a static definition, as the engine
-    takes them (see ``weave.spec.headless.ParamStore`` for the rules).
-    Each parameter is ``(name, role, default, persist, enabled)``; an
-    ``Action`` is an ``ACTION`` parameter whose value is its label."""
+    """``(inputs, outputs, params)`` of a definition's static layout."""
+    return _layout_spec(defn.static_layout())
+
+
+def _layout_spec(layout: Any) -> Tuple[list, list, list]:
+    """``(inputs, outputs, params)`` of one shape (a ``Layout``), as the
+    engine takes them (see ``weave.spec.headless.ParamStore`` for the
+    rules). Each parameter is ``(name, role, default, persist, enabled)``;
+    an ``Action`` is an ``ACTION`` parameter whose value is its label."""
     from weave.spec.fields import Action, ValueControl
-    layout = defn.static_layout()
     inputs = [(p.name, p.datatype) for p in layout.inputs]
     outputs = [(p.name, p.datatype) for p in layout.outputs]
     params = []
@@ -222,15 +286,18 @@ def _native_matches(defn: Type[Any], kind: str) -> Optional[str]:
 class RustNode:
     """A handle on one node of a :class:`RustGraph`."""
 
-    __slots__ = ("graph", "id", "definition", "native")
+    __slots__ = ("graph", "id", "definition", "native", "kernel")
 
     def __init__(self, graph: "RustGraph", node_id: int,
-                 definition: Optional[Type["NodeDef"]] = None, native: bool = False) -> None:
+                 definition: Optional[Type["NodeDef"]] = None, native: bool = False,
+                 kernel: Optional[_DefinitionKernel] = None) -> None:
         self.graph = graph
         self.id = node_id
         self.definition = definition
         #: Whether a native kernel computes it.
         self.native = native
+        #: The definition's kernel (``None``: native, or a plain source).
+        self.kernel = kernel
 
     def __repr__(self) -> str:
         kind = "native" if self.native else "python"
@@ -309,6 +376,41 @@ class RustNode:
         """The activity indicator (``ui.set_busy``)."""
         return self.engine.activity(self.id)
 
+    # ── shape (R6) ──────────────────────────────────────────────────
+
+    @property
+    def inputs(self) -> List[str]:
+        return [name for name, _t in self.engine.inputs(self.id)]
+
+    @property
+    def outputs(self) -> List[str]:
+        return [name for name, _t in self.engine.outputs(self.id)]
+
+    @property
+    def params(self) -> Dict[str, Any]:
+        """Every control's value, in the node's current order."""
+        return self.engine.params(self.id)
+
+    @property
+    def layout(self) -> Any:
+        """The node's current shape (a ``weave.spec.structure.Layout``)."""
+        if self.kernel is not None:
+            return self.kernel.layout
+        return None if self.definition is None else self.definition.static_layout()
+
+    @property
+    def facts(self) -> Dict[str, Any]:
+        """What a dynamic node's shape was built for (``{}`` if static)."""
+        return dict(self.engine.facts(self.id) or {})
+
+    @property
+    def parked_wires(self) -> List[Tuple[bool, str, "RustNode", str]]:
+        """Wires a shape change took away, as ``(output, port, peer,
+        peer_port)``: they come back with their port."""
+        by_id = {n.id: n for n in self.graph.nodes}
+        return [(out, port, by_id.get(peer), peer_port)
+                for out, port, peer, peer_port in self.engine.parked_wires(self.id)]
+
 
 class RustGraph:
     """A graph on the Rust engine, built from declarative definitions.
@@ -349,13 +451,9 @@ class RustGraph:
             self.nodes.append(node)
             return node
         defn = definition
-        if defn.is_dynamic():
-            raise NotImplementedError(
-                f"{defn.__name__}: dynamic definitions are not hosted by the Rust "
-                "engine yet (docs/RUST_CORE_DRAFT.md)")
         title = title or defn.default_title()
         kind = getattr(defn, "rust_kernel", None)
-        if kind and self.prefer_native:
+        if kind and self.prefer_native and not defn.is_dynamic():
             why = _native_matches(defn, kind)
             if why is None:
                 node_id = self.engine.add_node(kind, title)
@@ -364,11 +462,9 @@ class RustGraph:
                 return node
             log.warning("%s: native kernel %r not used (%s); running Python compute",
                         defn.__name__, kind, why)
-        inputs, outputs, params = _spec_of(defn)
-        node_id = self.engine.add_python_node(
-            _kernel_for(defn), defn.__name__, inputs, outputs, params,
-            manual=defn.execution.is_manual, title=title)
-        node = RustNode(self, node_id, defn)
+        kernel = _kernel_for(defn)
+        node_id = add_definition_node(self.engine, defn, kernel, title)
+        node = RustNode(self, node_id, defn, kernel=kernel)
         self.nodes.append(node)
         return node
 
@@ -421,10 +517,12 @@ class RustGraph:
             return state
         persisted = None
         if node.definition is not None:
-            persisted = {name for name, _r, _d, keep, *_ in _spec_of(node.definition)[2] if keep}
+            persisted = {name for name, _r, _d, keep, *_ in _layout_spec(node.layout)[2] if keep}
         params = eng.params(node.id)
         state["widget_data"] = {k: v for k, v in params.items()
                                 if persisted is None or k in persisted}
+        if node.definition is not None and node.definition.is_dynamic():
+            state["structure"] = {"facts": node.facts}
         if not node.native:
             extra = eng.kernel_state(node.id)
             if extra:
@@ -468,6 +566,11 @@ class RustGraph:
             state = entry.get("state", {})
             if name in by_name:
                 node = graph.add(by_name[name], entry.get("title", ""))
+                if node.kernel is not None and node.kernel.tracker is not None:
+                    # The saved shape first, so every saved value has its
+                    # control (saved facts, a hand-written class's, or
+                    # ones derived from the saved values).
+                    graph.engine.restore_shape(node.id, node.kernel.tracker.saved_facts(state))
             elif name in native_by_class:
                 node = graph.add(native_by_class[name], entry.get("title", ""))
             else:

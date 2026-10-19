@@ -369,6 +369,15 @@ impl Bindings {
         uid: &str,
     ) -> Result<(), BindingError> {
         let id = doc.resolve(eng, uid)?;
+        // Controls that came start from the engine's flags; those that went
+        // forget theirs.
+        let live = eng.params(id).map_err(DocError::from)?;
+        self.flags.retain(|(u, n), _| u != uid || live.contains_key(n));
+        for (name, p) in live {
+            self.flags
+                .entry((uid.to_string(), name.clone()))
+                .or_insert(Flags { visible: true, enabled: p.enabled });
+        }
         let params = self.view(eng, id, uid)?;
         self.shown.retain(|(u, _), _| u != uid);
         for p in &params {
@@ -416,6 +425,14 @@ impl Bindings {
     /// displays and streams go to every surface of their node.
     pub fn on_engine_events(&mut self, doc: &mut Document, eng: &mut Engine, events: &[Event]) {
         for ev in events {
+            if let Event::Shape(id) = ev {
+                // A dynamic node changed shape (R6): every surface rebuilds.
+                let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };
+                if self.surface_count(&uid) > 0 {
+                    let _ = self.structure_changed(doc, eng, &uid);
+                }
+                continue;
+            }
             if let Event::Ui(id, name) = ev {
                 // A hook greyed out a control or relabelled an action.
                 let Ok(uid) = eng.uid(*id).map(str::to_string) else { continue };

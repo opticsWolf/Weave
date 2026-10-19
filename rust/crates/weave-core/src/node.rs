@@ -8,7 +8,8 @@
 //!   a Python object's `compute`.
 //! * [`Hooks`] -- the main-thread half: `Action` handlers and
 //!   `on_finished`, run by the engine with a [`Ui`] (`NodeUI`) that
-//!   records what they ask (C2).
+//!   records what they ask (C2), and a dynamic node's `facts` and
+//!   [`Shape`] (R6).
 //!
 //! A kernel is `Send`: the engine may move it to a worker thread for one
 //! computation and back (see `Engine::prepare` / `Job::run`).
@@ -160,6 +161,14 @@ pub struct NodeSpec {
     pub params: Vec<ParamSpec>,
     /// Runs only when triggered (`Execution.MANUAL` / `THREADED_MANUAL`).
     pub manual: bool,
+    /// The inputs and parameters whose values decide the node's shape
+    /// (`NodeDef.structure_keys`); empty for a static node. A dynamic node's
+    /// [`Hooks`] turn their values into facts and the facts into a
+    /// [`Shape`], which the engine applies (R6).
+    pub structure_keys: Vec<String>,
+    /// The facts the ports and parameters above were built for (`None`
+    /// for a static node).
+    pub facts: Value,
 }
 
 impl NodeSpec {
@@ -204,6 +213,23 @@ impl NodeSpec {
         self.manual = manual;
         self
     }
+    /// A dynamic node: `keys` decide its shape, which is now the one for `facts`.
+    pub fn dynamic(mut self, keys: &[&str], facts: Value) -> Self {
+        self.structure_keys = keys.iter().map(|k| k.to_string()).collect();
+        self.facts = facts;
+        self
+    }
+}
+
+/// A dynamic node's whole shape for one set of facts: every port and
+/// parameter, static and dynamic, in order (R6). The engine makes the node
+/// match it, keeping what survives by name (wires, values, flags) and
+/// parking what goes, so a shape that brings it back gets it back.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    pub inputs: Vec<PortSpec>,
+    pub outputs: Vec<PortSpec>,
+    pub params: Vec<ParamSpec>,
 }
 
 /// What `compute()` returned, before normalization.
@@ -388,6 +414,22 @@ pub trait Hooks: Send + Sync {
     /// [`Ui`] after every evaluation of a node that has none).
     fn wants_finished(&self) -> bool {
         false
+    }
+
+    /// A dynamic node's facts (`NodeDef.facts`): what its shape depends on,
+    /// from the effective values of its structure keys (an unconnected
+    /// key's control value, a connected one's last gathered upstream
+    /// value). Small and JSON-able: they are saved with the node and
+    /// compared on every check, and only a change reshapes the node.
+    fn facts(&self, _values: &ValueMap) -> Result<Value, KernelError> {
+        Err(KernelError::new("the node has no dynamic shape"))
+    }
+
+    /// The node's whole shape for `facts` (`NodeDef.structure` spliced into
+    /// the static declaration). A pure function of the facts. An error
+    /// keeps the node as it is.
+    fn shape(&self, _facts: &Value) -> Result<Shape, KernelError> {
+        Err(KernelError::new("the node has no dynamic shape"))
     }
 }
 

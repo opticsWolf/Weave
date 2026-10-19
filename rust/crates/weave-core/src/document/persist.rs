@@ -306,6 +306,13 @@ impl Document {
         doc.insert("inputs".into(), ports_json(eng.inputs(id)?));
         doc.insert("outputs".into(), ports_json(eng.outputs(id)?));
         doc.insert("params".into(), J::Object(params));
+        // A dynamic node's facts (R6): a load rebuilds its shape from them
+        // before its values are put back. A static node writes none.
+        let facts = eng.facts(id)?;
+        if !facts.is_none() {
+            let facts = json_of(facts).ok_or_else(|| PersistError::Opaque(uid.into(), "its facts".into()))?;
+            doc.insert("facts".into(), facts);
+        }
         let mut entry = match record {
             Some(J::Object(rec)) => rec,
             Some(other) => {
@@ -450,6 +457,10 @@ impl Document {
             };
             added.push(id);
             eng.set_uid(id, &uid)?;
+            if let Some(facts) = doc.get("facts").filter(|_| !placeholder) {
+                // The saved shape first, so the saved ports and values land.
+                eng.restore_shape(id, Value::from_json(facts))?;
+            }
             if placeholder {
                 eng.set_opaque(id, true)?;
             } else {

@@ -37,8 +37,8 @@ use rayon::prelude::*;
 
 use crate::fence::{Fence, FenceToken};
 use crate::node::{
-    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Ui,
-    UiEffect,
+    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Shape,
+    Ui, UiEffect,
 };
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry};
@@ -112,6 +112,10 @@ pub enum Event {
     Execute(NodeId),
     /// The group with this uid was made or dissolved by a document op (C2).
     Group(String),
+    /// A dynamic node changed shape (R6): its ports and parameters are
+    /// those of its new facts. A view rebuilds its controls; `Ports` and
+    /// `Wire` events for what moved come with it.
+    Shape(NodeId),
 }
 
 impl Event {
@@ -133,8 +137,20 @@ impl Event {
             Event::Activity(_) => "activity",
             Event::Execute(_) => "execute",
             Event::Group(_) => "group",
+            Event::Shape(_) => "shape",
         }
     }
+}
+
+/// A wire a shape change took away with its port (R6), kept so a shape
+/// that brings the port back brings the wire back: `output` says which
+/// side of the dynamic node the port is on, `peer` is the other end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParkedWire {
+    pub output: bool,
+    pub port: String,
+    pub peer: NodeId,
+    pub peer_port: String,
 }
 
 #[derive(Clone, Debug)]
@@ -241,6 +257,17 @@ struct NodeData {
     streams: Vec<(String, Value)>,
     progress: i32,
     cancel: Arc<AtomicBool>,
+    /// What decides a dynamic node's shape (R6); empty for a static node.
+    structure_keys: Vec<String>,
+    /// The facts the node's shape was built for.
+    facts: Value,
+    /// The structure keys' values from the last gather (an upstream value
+    /// for a connected key).
+    gathered: ValueMap,
+    /// Wires and values a shape change took away, for a later shape that
+    /// brings their port or control back (session memory, never saved).
+    parked_wires: Vec<ParkedWire>,
+    parked_values: HashMap<String, Value>,
 }
 
 enum JobMode {
@@ -465,6 +492,11 @@ impl Engine {
             streams: Vec::new(),
             progress: 0,
             cancel: Arc::new(AtomicBool::new(false)),
+            structure_keys: spec.structure_keys.clone(),
+            facts: spec.facts.clone(),
+            gathered: ValueMap::new(),
+            parked_wires: Vec::new(),
+            parked_values: HashMap::new(),
         }));
         id
     }
@@ -472,7 +504,8 @@ impl Engine {
     pub fn remove_node(&mut self, id: NodeId) -> Result<(), EngineError> {
         let inputs: Vec<String> = self.node(id)?.inputs.iter().map(|p| p.name.clone()).collect();
         for name in inputs {
-            self.disconnect(id, &name)?;
+            // The node is going: no reshape of it for a cut wire.
+            self.disconnect_in(id, &name, false)?;
         }
         let targets: Vec<(NodeId, String)> =
             self.node(id)?.outputs.iter().flat_map(|p| p.targets.clone()).collect();
@@ -555,8 +588,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Remove the wire feeding `dst.input`, if any.
+    /// Remove the wire feeding `dst.input`, if any. Unplugging a dynamic
+    /// node's structure key hands its shape back to the control of that
+    /// name at once (`on_port_connection_changed`).
     pub fn disconnect(&mut self, dst: NodeId, input: &str) -> Result<(), EngineError> {
+        self.disconnect_in(dst, input, true)
+    }
+
+    fn disconnect_in(&mut self, dst: NodeId, input: &str, reshape: bool) -> Result<(), EngineError> {
         self.node(dst)?.inputs.iter().find(|p| p.name == input).ok_or_else(|| EngineError::NoPort {
             node: dst,
             port: input.into(),
@@ -566,6 +605,11 @@ impl Engine {
             self.emit(Event::Wire(dst, input.to_string()));
             if !self.host_driven {
                 self.set_dirty(dst);
+            }
+            if reshape && self.n(dst).structure_keys.iter().any(|k| k == input) {
+                self.n_mut(dst).gathered.shift_remove(input);
+                // A shape that cannot be built keeps the one the node has.
+                let _ = self.reshape(dst);
             }
         }
         Ok(())
@@ -853,8 +897,19 @@ impl Engine {
     /// An edit of a parameter: set it, say so (`Event::Param`), and dirty
     /// the node and its downstream -- unless the engine is host-driven,
     /// whose host dirties through its own walk once it has shown the value.
+    ///
+    /// An edit of a dynamic node's structure key reshapes the node first.
+    /// If the new shape cannot be built, the edit is undone and the error
+    /// returned: the node stays as it was.
     pub fn set_param(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
+        let old = self.param(id, name)?;
         self.set_param_quiet(id, name, value)?;
+        if self.n(id).structure_keys.iter().any(|k| k == name) {
+            if let Err(e) = self.reshape(id) {
+                self.set_param_quiet(id, name, old)?;
+                return Err(e);
+            }
+        }
         self.emit(Event::Param(id, name.to_string()));
         if !self.host_driven {
             self.set_dirty(id);
@@ -1091,6 +1146,301 @@ impl Engine {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    // ── dynamic shape (R6) ──────────────────────────────────────────
+
+    /// The inputs and parameters that decide the node's shape (empty for
+    /// a static node).
+    pub fn structure_keys(&self, id: NodeId) -> Result<&[String], EngineError> {
+        Ok(&self.node(id)?.structure_keys)
+    }
+
+    /// Whether the node changes shape with its structure keys.
+    pub fn is_dynamic(&self, id: NodeId) -> Result<bool, EngineError> {
+        let node = self.node(id)?;
+        Ok(!node.structure_keys.is_empty() && node.hooks.is_some())
+    }
+
+    /// The facts the node's current shape was built for (`None`: static).
+    pub fn facts(&self, id: NodeId) -> Result<&Value, EngineError> {
+        Ok(&self.node(id)?.facts)
+    }
+
+    /// Record the facts a host built the node's shape for itself (a canvas
+    /// node that reshapes its own widgets), so the document saves them.
+    pub fn set_facts_quiet(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
+        self.node_mut(id)?.facts = facts;
+        Ok(())
+    }
+
+    /// Wires a shape change took away and keeps for a shape that brings
+    /// their port back.
+    pub fn parked_wires(&self, id: NodeId) -> Result<&[ParkedWire], EngineError> {
+        Ok(&self.node(id)?.parked_wires)
+    }
+
+    /// What each structure key is now, as `StructureTracker.effective_values`
+    /// works it out: a control whose input is unconnected (or that has no
+    /// input) gives its value; a connected input gives its last gathered
+    /// upstream value, or its control's value until one has been seen. An
+    /// input with no control and no gathered value makes the answer
+    /// unknown (`None`): a node keeps its shape until real data arrives.
+    fn effective_values(&self, id: NodeId) -> Option<ValueMap> {
+        let node = self.n(id);
+        let mut values = ValueMap::new();
+        for key in &node.structure_keys {
+            let control = node.params.get(key).filter(|p| !matches!(p.role, Role::Output | Role::Action));
+            let connected = node.inputs.iter().any(|p| &p.name == key && p.source.is_some());
+            let value = match (control, connected) {
+                (Some(p), false) => p.value.clone(),
+                _ => match (node.gathered.get(key), control) {
+                    (Some(v), _) => v.clone(),
+                    (None, Some(p)) => p.value.clone(),
+                    (None, None) => return None,
+                },
+            };
+            values.insert(key.clone(), value);
+        }
+        Some(values)
+    }
+
+    /// Re-derive a dynamic node's facts from its structure keys and, if
+    /// they moved, make the node match the shape they call for. Returns
+    /// whether it changed shape. A static node, or one whose keys are not
+    /// known yet, does not change. An error from the node's hooks leaves
+    /// it as it was (`EngineError::Hook`).
+    pub fn reshape(&mut self, id: NodeId) -> Result<bool, EngineError> {
+        let node = self.node(id)?;
+        let Some(hooks) = node.hooks.clone().filter(|_| !node.structure_keys.is_empty()) else {
+            return Ok(false);
+        };
+        let Some(values) = self.effective_values(id) else { return Ok(false) };
+        let hook_error = |name: &str, error| EngineError::Hook { node: id, name: name.into(), error };
+        let facts = hooks.facts(&values).map_err(|e| hook_error("facts()", e))?;
+        if facts == self.n(id).facts {
+            return Ok(false);
+        }
+        let shape = hooks.shape(&facts).map_err(|e| hook_error("structure()", e))?;
+        self.apply_shape(id, shape, true);
+        self.n_mut(id).facts = facts;
+        Ok(true)
+    }
+
+    /// Give a dynamic node the shape of saved `facts` outright, with no
+    /// comparison and nothing parked (a load, an undone delete). Values
+    /// set afterwards land in the controls this makes. A node whose host
+    /// builds its shape itself (a canvas view) only keeps the facts.
+    pub fn restore_shape(&mut self, id: NodeId, facts: Value) -> Result<(), EngineError> {
+        let node = self.node(id)?;
+        let Some(hooks) = node.hooks.clone().filter(|_| !node.structure_keys.is_empty()) else {
+            self.n_mut(id).facts = facts;
+            return Ok(());
+        };
+        let shape = hooks.shape(&facts).map_err(|error| EngineError::Hook {
+            node: id,
+            name: "structure()".into(),
+            error,
+        })?;
+        self.apply_shape(id, shape, false);
+        self.n_mut(id).facts = facts;
+        Ok(())
+    }
+
+    /// Make the node match `shape`, keeping what survives by name: a kept
+    /// port keeps its wires (a retyped one those its new type can carry), a
+    /// kept parameter its value and flag. With `park`, what goes is kept
+    /// aside -- a removed port's wires, a removed control's saved value, a
+    /// wire a retype cannot carry -- and comes back when a later shape
+    /// brings the name back and the other end is still free. That is the
+    /// canvas host's rule (`_apply_layout`); a restore parks nothing.
+    fn apply_shape(&mut self, id: NodeId, shape: Shape, park: bool) {
+        let new_in: HashMap<String, TypeId> =
+            shape.inputs.iter().map(|p| (p.name.clone(), self.types.resolve(&p.datatype))).collect();
+        let new_out: HashMap<String, TypeId> =
+            shape.outputs.iter().map(|p| (p.name.clone(), self.types.resolve(&p.datatype))).collect();
+
+        // 1. The wires that go: with a port that goes, or across a retype
+        //    that cannot carry them.
+        let mut parked: Vec<ParkedWire> = Vec::new();
+        let mut retype_cut: Vec<(NodeId, String)> = Vec::new(); // (dst, input) to unlink
+        let node = self.n(id);
+        for p in &node.inputs {
+            let Some((src, out)) = &p.source else { continue };
+            let wire =
+                || ParkedWire { output: false, port: p.name.clone(), peer: *src, peer_port: out.clone() };
+            match new_in.get(&p.name) {
+                None => parked.push(wire()),
+                Some(&ty) if ty != p.ty => {
+                    let src_ty = self.port_type(*src, out, true);
+                    if src_ty.is_some_and(|s| !self.types.can_connect(s, ty)) {
+                        parked.push(wire());
+                        retype_cut.push((id, p.name.clone()));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        for p in &node.outputs {
+            let new_ty = new_out.get(&p.name).copied();
+            for (dst, input) in &p.targets {
+                let wire = || ParkedWire {
+                    output: true,
+                    port: p.name.clone(),
+                    peer: *dst,
+                    peer_port: input.clone(),
+                };
+                match new_ty {
+                    None => parked.push(wire()),
+                    Some(ty) if ty != p.ty => {
+                        let dst_ty = self.port_type(*dst, input, false);
+                        if dst_ty.is_some_and(|d| !self.types.can_connect(ty, d)) {
+                            parked.push(wire());
+                            retype_cut.push((*dst, input.clone()));
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        // Inputs of other nodes that lose their source.
+        let mut orphaned: Vec<(NodeId, String)> =
+            parked.iter().filter(|w| w.output).map(|w| (w.peer, w.peer_port.clone())).collect();
+        orphaned.dedup();
+        for (dst, input) in &retype_cut {
+            self.unlink(*dst, input);
+        }
+
+        // 2. Ports: kept by name, retyped in place, removed with their wires.
+        let ports = |list: &[crate::node::PortSpec]| {
+            list.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect::<Vec<_>>()
+        };
+        self.set_ports(id, ports(&shape.inputs), ports(&shape.outputs)).expect("live node");
+
+        // 3. Parameters, in the shape's order: a kept one keeps its value and
+        //    flag and takes the new declaration; a new one starts from its
+        //    parked value, if any, else its default.
+        let mut displays_gone: Vec<String> = Vec::new();
+        {
+            let node = self.n_mut(id);
+            let mut old = std::mem::take(&mut node.params);
+            let mut params = IndexMap::new();
+            for spec in shape.params {
+                let param = match old.shift_remove(&spec.name) {
+                    Some(p) => Param {
+                        role: spec.role,
+                        value: p.value,
+                        default: spec.default,
+                        persist: spec.persist,
+                        enabled: p.enabled,
+                    },
+                    None => {
+                        let value =
+                            node.parked_values.remove(&spec.name).unwrap_or_else(|| spec.default.clone());
+                        if spec.role == Role::Display {
+                            node.displays.insert(spec.name.clone(), value.clone());
+                        }
+                        Param {
+                            role: spec.role,
+                            value,
+                            default: spec.default,
+                            persist: spec.persist,
+                            enabled: spec.enabled,
+                        }
+                    }
+                };
+                params.insert(spec.name, param);
+            }
+            for (name, p) in old {
+                if park && p.persist {
+                    node.parked_values.insert(name.clone(), p.value);
+                }
+                if p.role == Role::Display {
+                    displays_gone.push(name);
+                }
+            }
+            for name in &displays_gone {
+                node.displays.shift_remove(name);
+            }
+            node.params = params;
+            // 4. Values of outputs that went.
+            node.cache.retain(|k, _| new_out.contains_key(k));
+            node.last_valid.retain(|k, _| new_out.contains_key(k));
+            node.port_defaults.retain(|k, _| new_out.contains_key(k));
+            node.gathered.retain(|k, _| new_in.contains_key(k) || node.params.contains_key(k));
+            if park {
+                node.parked_wires.extend(parked);
+            }
+        }
+        let cut: Vec<(NodeId, String)> =
+            orphaned.into_iter().chain(retype_cut.into_iter().filter(|(d, _)| *d != id)).collect();
+        for (dst, input) in &cut {
+            if self.contains(*dst) {
+                self.emit(Event::Wire(*dst, input.clone()));
+                if !self.host_driven {
+                    self.set_dirty(*dst);
+                }
+            }
+        }
+        self.emit(Event::Ports(id));
+        self.emit(Event::Shape(id));
+        // A cut wire that fed another dynamic node's structure key hands its
+        // shape back to its control, as unplugging it would.
+        for (dst, input) in cut {
+            if self.contains(dst) && self.n(dst).structure_keys.contains(&input) {
+                self.n_mut(dst).gathered.shift_remove(&input);
+                let _ = self.reshape(dst);
+            }
+        }
+
+        // 5. Parked wires whose port is back.
+        self.unpark_wires(id);
+    }
+
+    fn port_type(&self, id: NodeId, port: &str, output: bool) -> Option<TypeId> {
+        let node = self.node(id).ok()?;
+        if output {
+            node.outputs.iter().find(|p| p.name == port).map(|p| p.ty)
+        } else {
+            node.inputs.iter().find(|p| p.name == port).map(|p| p.ty)
+        }
+    }
+
+    /// Reconnect the parked wires whose port the node has again, where the
+    /// other end still exists, its input (or the node's) is free, and the
+    /// types fit. A wire whose types do not fit yet stays parked (a later
+    /// retype may fit); one whose other end is gone or rewired is dropped.
+    fn unpark_wires(&mut self, id: NodeId) {
+        let parked = std::mem::take(&mut self.n_mut(id).parked_wires);
+        let mut keep = Vec::new();
+        for wire in parked {
+            let here = self.port_type(id, &wire.port, wire.output);
+            let there = self.port_type(wire.peer, &wire.peer_port, !wire.output);
+            let (Some(here), Some(there)) = (here, there) else {
+                if here.is_none() && there.is_some() {
+                    keep.push(wire); // the port is still away
+                }
+                continue;
+            };
+            let (src, out, dst, input, src_ty, dst_ty) = if wire.output {
+                (id, wire.port.clone(), wire.peer, wire.peer_port.clone(), here, there)
+            } else {
+                (wire.peer, wire.peer_port.clone(), id, wire.port.clone(), there, here)
+            };
+            if self.source_of(dst, &input).is_some() {
+                continue; // rewired meanwhile: leave it
+            }
+            if !self.types.can_connect(src_ty, dst_ty) {
+                keep.push(wire);
+                continue;
+            }
+            let _ = self.connect(src, &out, dst, &input, false);
+        }
+        if self.contains(id) {
+            let node = self.n_mut(id);
+            keep.append(&mut node.parked_wires);
+            node.parked_wires = keep;
+        }
     }
 
     /// The downstream dirty walk, for a host that runs a hook on every
@@ -1443,6 +1793,7 @@ impl Engine {
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let mut visited = HashSet::from([id]);
         let gathered = self.gather_inputs(id, Some(&mut visited), site, Some(&overrides));
+        self.n_mut(id).rerun = false; // (see prepare_in)
         let owner = label.map(str::to_string).unwrap_or_else(|| self.owner_label(id));
         let token = self.fence.acquire_node(self.n(id).uid.clone(), owner);
         let mut job = Job {
@@ -1633,6 +1984,9 @@ impl Engine {
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(id, visited, site, None);
+        // Upstream evaluated by this gather dirtied the node on its way out:
+        // that is the input this job reads, not an edit that makes it stale.
+        self.n_mut(id).rerun = false;
         let owner = self.owner_label(id);
         let mut job = Job {
             node: id,
@@ -1718,12 +2072,33 @@ impl Engine {
                 node.state = NodeState::Error;
             }
         }
+        // A dynamic node takes the shape its gathered inputs call for
+        // (`on_evaluate_finished`), before `on_finished` runs. A shape that
+        // cannot be built fails the evaluation, as a raising hook does.
+        let mut failed_hook = false;
+        if succeeded && !node.structure_keys.is_empty() {
+            for key in node.structure_keys.clone() {
+                if let Some(v) = job.inputs.get(&key) {
+                    node.gathered.insert(key, v.clone());
+                }
+            }
+            if let Err(EngineError::Hook { error, .. }) = self.reshape(id) {
+                let node = self.n_mut(id);
+                for entry in node.cache.values_mut() {
+                    entry.valid = false;
+                }
+                node.last_error = Some(error);
+                node.state = NodeState::Error;
+                failed_hook = true;
+            }
+        }
         // `on_finished`, while the node still counts as computing (a nested
         // `ui.execute()` is turned away, as in Python). A hook that raises
         // fails the evaluation, as an exception in `on_evaluate_finished`
         // does; downstream is woken all the same.
-        let mut failed_hook = false;
-        let hooks = if succeeded { node.hooks.clone().filter(|h| h.wants_finished()) } else { None };
+        let node = self.n_mut(id);
+        let hooks =
+            if succeeded && !failed_hook { node.hooks.clone().filter(|h| h.wants_finished()) } else { None };
         if let Some(hooks) = hooks {
             let mut ui = self.ui_for(id);
             let error = hooks.on_finished(&mut ui).err();

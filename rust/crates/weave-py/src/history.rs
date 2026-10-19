@@ -240,6 +240,7 @@ impl DocOp {
                 kernel_state,
                 state: node_state,
                 meta: NodeMeta { pos, size, minimized, color },
+                facts: Value::None,
             })),
         })
     }

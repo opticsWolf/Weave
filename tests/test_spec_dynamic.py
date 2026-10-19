@@ -784,3 +784,322 @@ def test_port_signals_fire_once_per_port():
     assert removed == ["float_1", "float_2"]
     assert added == ["float_1", "float_2"]
     assert _names(node.outputs) == ["float_0", "float_1"]
+
+
+# ═════════════════════ 6. on the engine (R6, manifest P1) ═════════════════
+#
+# The headless cases above, on ``RustGraph`` / ``RustDocument``: the Rust
+# engine decides when a dynamic node changes shape and makes it match,
+# with the canvas host's rules (keep by name, park what goes, bring it
+# back). Casts are off, as on the Python headless host.
+
+def _rs():
+    pytest.importorskip("weave_rs")
+    from weave.engine.rust_backend import RustGraph
+    return RustGraph(casts=False)
+
+
+def _rs_source(g, value):
+    return g.add_source(["out"], {"out": value})
+
+
+@pytest.mark.parametrize("name,stem,values", MULTI, ids=[m[0] for m in MULTI])
+def test_engine_multi_output_matches_hand_written(name, stem, values):
+    expected = {k: _decode(v) for k, v in BASELINE[name].items()}
+    g = _rs()
+    node = g.add(_defs()[name])
+    node.set_param("count", 3)
+    assert node.outputs == [f"{stem}_{i}" for i in range(3)]
+    for i, v in enumerate(values):
+        node.set_param(f"internal_{stem}_{i}", v)
+    assert {p: node.request(p) for p in expected} == expected
+
+
+@pytest.mark.parametrize("case", BASELINE["AdvancedPathNode"], ids=lambda c: c["mode"])
+def test_engine_advanced_paths_match_hand_written(case):
+    g = _rs()
+    node = g.add(_defs()["AdvancedPathNode"])
+    node.set_param("mode", case["mode"])
+    for port, value in case["inputs"].items():
+        if value is not None:
+            g.connect(_rs_source(g, value), "out", node, port)
+    expected = {k: _decode(v) for k, v in case["result"].items()}
+    assert sorted(node.outputs) == sorted(expected)
+    assert {k: node.request(k) for k in expected} == expected
+
+
+@pytest.mark.parametrize("case", BASELINE["TypeAdapterNode"], ids=lambda c: repr(c["in"]))
+def test_engine_type_adapter_matches_hand_written(case):
+    g = _rs()
+    node = g.add(_defs()["TypeAdapterNode"])
+    if case["in"] is not None:
+        g.connect(_rs_source(g, case["in"]), "out", node, "data_in")
+    assert node.request("data_out") == case["out"]
+    assert node.facts == {"type": case["type"]}
+    assert g.engine.outputs(node.id) == [("data_out", case["type"])]
+    assert node.displays["type"] == case["type"]
+
+
+def test_engine_slicer_matches_hand_written_and_its_controls_reach_compute():
+    g = _rs()
+    node = g.add(_defs()["NumpyArraySlicerNode"])
+    a = np.arange(24).reshape(2, 3, 4)
+    g.connect(_rs_source(g, a), "out", node, "A")
+    expected = _decode(BASELINE["NumpyArraySlicerNode"]["result"])
+    assert _same(node.request("result"), expected)
+    assert node.facts == {"shape": BASELINE["NumpyArraySlicerNode"]["shape"]}
+    assert sorted(n for n in node.params if n.startswith("mode_")) == ["mode_0", "mode_1", "mode_2"]
+    assert node.param("stop_2") == 4, "a new control starts at its declared default"
+    node.set_param("mode_0", "Index")
+    node.set_param("idx_0", 1)
+    node.set_param("mode_2", "Slice")
+    node.set_param("start_2", 1)
+    node.set_param("stop_2", 3)
+    assert np.array_equal(node.request("result"), a[1, :, 1:3])
+    # The node's shape is the layout its kernel built: the rows a form shows.
+    assert [k for k, _ in node.layout.rows()].count(("control", "mode_1")) == 1
+
+
+def test_engine_upstream_count_drives_shape_and_unplugging_returns_to_the_control():
+    g = _rs()
+    node = g.add(_defs()["MultiFloatOutputNode"])
+    g.connect(_rs_source(g, 5), "out", node, "count")
+    g.run()
+    assert node.outputs == [f"float_{i}" for i in range(5)]
+    assert node.param("count") == 2, "upstream drives the shape, not the control"
+    g.disconnect(node, "count")
+    assert node.facts == {"count": 2}, "unplugging hands the shape back at once"
+    assert node.outputs == ["float_0", "float_1"]
+
+
+def _sink_def():
+    from weave.spec import Input, NodeDef, Output
+
+    class EngineSink(NodeDef):
+        inputs = (Input("x", "any"),)
+        outputs = (Output("y", "any"),)
+
+        def compute(self, inputs, ctx):
+            return {"y": inputs["x"]}
+    return EngineSink
+
+
+def test_engine_shape_change_parks_wires_and_values_and_round_trips():
+    """As the canvas does (and the Python headless host does not): what a
+    shape takes away comes back with it."""
+    defn, sink_def = _defs()["MultiIntOutputNode"], _sink_def()
+    g = _rs()
+    node = g.add(defn)
+    node.set_param("count", 4)
+    node.set_param("internal_int_3", 9)
+    sink = g.add(sink_def)
+    g.connect(node, "int_3", sink, "x")
+    node.set_param("count", 3)
+    [(output, port, peer, peer_port)] = node.parked_wires
+    assert (output, port, peer, peer_port) == (True, "int_3", sink, "x")
+    assert g.engine.source_of(sink.id, "x") is None
+    node.set_param("count", 4)
+    assert g.engine.source_of(sink.id, "x") == (node.id, "int_3"), "the wire is back"
+    assert node.param("internal_int_3") == 9, "and the value"
+
+    data = g.save()
+    assert data["nodes"][0]["state"]["structure"] == {"facts": {"count": 4}}
+    from weave.engine.rust_backend import RustGraph
+    again = RustGraph.load(data, [defn, sink_def], casts=False)
+    assert again.nodes[0].outputs == ["int_0", "int_1", "int_2", "int_3"]
+    assert again.nodes[0].param("internal_int_3") == 9
+    # The Python headless host reads the same file, and the engine reads its.
+    from weave.engine import serializer
+    from weave.spec.headless import build_registry
+    (py_node, py_sink) = serializer.load_graph(data, build_registry(defn, sink_def))
+    assert _names(py_node.outputs) == again.nodes[0].outputs and py_node.param("internal_int_3") == 9
+    assert py_sink.input("x").connected_traces, "the wire, in both hosts' files"
+    back = RustGraph.load(serializer.save_graph([py_node, py_sink]), [defn, sink_def], casts=False)
+    assert back.nodes[0].facts == {"count": 4} and back.nodes[0].param("internal_int_3") == 9
+
+
+def test_engine_a_contradictory_shape_is_refused_and_the_old_one_kept():
+    from weave.spec import Int, NodeDef, Output, SpecError, Structure
+
+    with pytest.raises(SpecError, match="duplicate output name 'out_0'"):
+        _rs().add(_bad_structure_def())
+
+    class _Later(NodeDef):
+        controls = (Int("n", default=1),)
+        structure_keys = ("n",)
+
+        def structure(self, facts):
+            if facts["n"] > 2:
+                return Structure(outputs=[Output("x"), Output("x")])
+            return Structure(outputs=[Output(f"o{i}") for i in range(facts["n"])])
+
+        def compute(self, inputs, ctx):
+            return {}
+
+    node = _rs().add(_Later)
+    node.set_param("n", 2)
+    with pytest.raises(SpecError):
+        node.set_param("n", 3)
+    assert node.facts == {"n": 2} and node.outputs == ["o0", "o1"]
+    assert node.param("n") == 2, "the engine undoes the edit too (Python keeps it)"
+
+
+def test_engine_facts_must_be_json():
+    from weave.spec import Int, NodeDef, Structure
+    from weave.spec.structure import FactsError
+
+    class _Numpy(NodeDef):
+        controls = (Int("n", default=1),)
+        structure_keys = ("n",)
+
+        def facts(self, values):
+            return {"n": np.int64(values["n"])}
+
+        def structure(self, facts):
+            return Structure()
+
+        def compute(self, inputs, ctx):
+            return {}
+
+    with pytest.raises(FactsError, match="JSON"):
+        _rs().add(_Numpy)
+
+
+def test_engine_out_of_range_upstream_count_is_clamped_alike_for_ports_and_output():
+    defn = _defs()["MultiIntOutputNode"]
+    for upstream, expected in ((99, defn.MAX_OUTPUTS), (0, 1), (-5, 1)):
+        g = _rs()
+        node = g.add(defn)
+        g.connect(_rs_source(g, upstream), "out", node, "count")
+        g.run()
+        assert node.facts == {"count": expected}
+        assert len(node.outputs) == expected
+        cached = [name for name, _v, _ok in g.engine.cache_entries(node.id)]
+        assert sorted(cached) == sorted(node.outputs)
+
+
+def test_engine_and_python_headless_take_the_same_shapes():
+    """One script of edits and wiring on both hosts: same facts, ports,
+    controls and values at every step."""
+    from weave.engine.headless import connect, disconnect
+    from weave.spec.headless import instantiate
+    defn = _defs()["MultiTextOutputNode"]
+    py, g = instantiate(defn), _rs()
+    rs = g.add(defn)
+    py_src, rs_src = _source(4), _rs_source(g, 4)
+
+    def same():
+        assert rs.facts == py.facts
+        assert rs.outputs == _names(py.outputs)
+        assert list(rs.params) == list(py.params.bindings())
+        assert {p: rs.request(p) for p in rs.outputs} == {p: py.request_data(p) for p in rs.outputs}
+
+    same()
+    for value in (3, 1, 5):
+        py.set_param("count", value)
+        rs.set_param("count", value)
+        same()
+    py.set_param("internal_text_0", "a")
+    rs.set_param("internal_text_0", "a")
+    trace = connect(py_src.output("out"), py.input("count"))
+    g.connect(rs_src, "out", rs, "count")
+    py.evaluate()
+    rs.execute()
+    same()
+    disconnect(trace)
+    py.evaluate()
+    g.disconnect(rs, "count")
+    same()
+
+
+def test_engine_document_undo_of_a_count_change_restores_ports_wires_and_values():
+    """The canvas undo test on the document: the count edit is one
+    ``SetParam`` step, and undoing it brings back the ports, the parked
+    wire and the parked value."""
+    pytest.importorskip("weave_rs")
+    from weave.engine.rust_document import RustBindings, RustDocument
+    doc = RustDocument()
+    multi = doc.add(_defs()["MultiIntOutputNode"])
+    sink = doc.add(_defs()["MultiFloatOutputNode"], pos=(300, 0))
+    doc.settle()
+    doc.set_param(multi, "count", 4)
+    doc.settle()
+    doc.set_param(multi, "internal_int_3", 3)
+    doc.settle()
+    doc.connect(multi, "int_3", sink, "count")
+    doc.settle()
+    doc.engine.run(None)
+    assert doc.facts(sink) == {"count": 3}
+    bindings = RustBindings(doc)
+    surface = bindings.open(multi)
+
+    doc.set_param(multi, "count", 2)
+    doc.settle()
+    bindings.refresh()
+    assert doc.outputs(multi) == ["int_0", "int_1"]
+    assert sorted(surface.params) == ["count", "internal_int_0", "internal_int_1"], "rebuilt"
+    assert doc.facts(sink) == {"count": 2}, "the sink falls back to its control"
+
+    assert doc.undo()
+    doc.settle()
+    bindings.refresh()
+    assert doc.outputs(multi) == ["int_0", "int_1", "int_2", "int_3"]
+    assert doc.param(multi, "internal_int_3") == 3, "parked value restored"
+    assert doc.engine.source_of(doc.node_id(sink), "count") == (doc.node_id(multi), "int_3")
+    assert "internal_int_3" in surface.params
+    doc.engine.run(None)
+    assert doc.facts(sink) == {"count": 3}
+
+    # A delete and its undo bring the node back in its shape; a session
+    # saves and loads byte-stable.
+    doc.remove(multi)
+    doc.settle()
+    doc.undo()
+    doc.settle()
+    assert doc.outputs(multi) == ["int_0", "int_1", "int_2", "int_3"]
+    assert doc.param(multi, "internal_int_3") == 3
+    text = doc.save()
+    other = RustDocument()
+    other.register(_defs()["MultiIntOutputNode"])
+    other.register(_defs()["MultiFloatOutputNode"])
+    loaded = other.load(text)
+    assert not loaded["dropped_wires"]
+    assert other.outputs(multi) == ["int_0", "int_1", "int_2", "int_3"]
+    assert other.save(loaded["sections"]) == text
+
+
+_NO_QT_ENGINE = textwrap.dedent("""
+    import sys, warnings
+    warnings.simplefilter("ignore")
+
+    class _NoQt:
+        def find_spec(self, name, path=None, target=None):
+            if name.split(".")[0] == "PySide6":
+                raise ImportError(name, name=name)
+            return None
+
+    sys.meta_path.insert(0, _NoQt())
+    sys.path.insert(0, ROOT)
+    import numpy as np
+    from weave.engine.rust_backend import RustGraph
+    from weave.library.multi_output import MultiFloatOutputNode
+    from weave.plugins.numpy.nodes.slicer import NumpyArraySlicerNode
+    g = RustGraph()
+    m = g.add(MultiFloatOutputNode)
+    m.set_param("count", 5)
+    assert m.outputs == [f"float_{i}" for i in range(5)]
+    s = g.add(NumpyArraySlicerNode)
+    g.connect(g.add_source(["o"], {"o": np.zeros((2, 3))}), "o", s, "A")
+    g.run()
+    assert s.facts == {"shape": [2, 3]}, s.facts
+    assert not any(k.split(".")[0] == "PySide6" for k in sys.modules)
+    print("OK")
+""")
+
+
+def test_engine_dynamic_definitions_reshape_without_qt():
+    pytest.importorskip("weave_rs")
+    script = f"ROOT = {ROOT!r}\n" + _NO_QT_ENGINE
+    proc = subprocess.run([sys.executable, "-c", script], cwd=ROOT,
+                          capture_output=True, text=True, timeout=180)
+    assert proc.returncode == 0 and "OK" in proc.stdout, proc.stderr[-3000:]

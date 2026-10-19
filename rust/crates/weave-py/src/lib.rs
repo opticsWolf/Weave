@@ -41,13 +41,13 @@ use weave_core::engine::{
 use weave_core::kernels::Catalog;
 use weave_core::node::{
     Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, ParamSpec,
-    PortSpec, Role, Ui,
+    PortSpec, Role, Shape, Ui,
 };
 use weave_core::serial;
 use weave_core::types::Cast;
 use weave_core::value::{Value, ValueMap};
 
-use convert::{map_to_py, to_py, to_value};
+use convert::{deep_native, map_to_py, to_py, to_value};
 
 fn catalog() -> &'static Catalog {
     static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
@@ -89,6 +89,19 @@ fn param_spec(item: &Bound<'_, PyAny>) -> PyResult<ParamSpec> {
         default: to_value(&tuple.get_item(2)?),
         persist: tuple.get_item(3)?.extract()?,
         enabled,
+    })
+}
+
+/// A shape from Python: `(inputs, outputs, params)` as `add_python_node`
+/// takes them (R6).
+type Ports = Vec<(String, String)>;
+
+fn shape_spec(item: &Bound<'_, PyAny>) -> PyResult<Shape> {
+    let (inputs, outputs, params): (Ports, Ports, Vec<Bound<'_, PyAny>>) = item.extract()?;
+    Ok(Shape {
+        inputs: inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect(),
+        outputs: outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect(),
+        params: params.iter().map(param_spec).collect::<PyResult<_>>()?,
     })
 }
 
@@ -201,6 +214,22 @@ impl Hooks for PyHooks {
     fn wants_finished(&self) -> bool {
         self.finished
     }
+    /// `obj.facts(values)`: plain JSON data.
+    fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
+        Python::attach(|py| {
+            let args = map_to_py(py, values).map_err(|e| kernel_error(py, e))?;
+            let facts = self.obj.call_method1(py, "facts", (args,)).map_err(|e| kernel_error(py, e))?;
+            deep_native(facts.bind(py)).map_err(|e| kernel_error(py, e))
+        })
+    }
+    /// `obj.shape(facts)`: `(inputs, outputs, params)`.
+    fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
+        Python::attach(|py| {
+            let facts = to_py(py, facts).map_err(|e| kernel_error(py, e))?;
+            let shape = self.obj.call_method1(py, "shape", (facts,)).map_err(|e| kernel_error(py, e))?;
+            shape_spec(shape.bind(py)).map_err(|e| kernel_error(py, e))
+        })
+    }
 }
 
 // ── Python kernels ───────────────────────────────────────────────────
@@ -261,13 +290,14 @@ impl Kernel for PyKernel {
         })
     }
 
-    /// Hooks when the object has `on_action` or `on_finished`; `on_finished`
-    /// runs after each evaluation unless `wants_finished` is false.
+    /// Hooks when the object has `on_action`, `on_finished` or, for a
+    /// dynamic node, `facts` and `shape`; `on_finished` runs after each
+    /// evaluation unless `wants_finished` is false.
     fn hooks(&self) -> Option<Arc<dyn Hooks>> {
         Python::attach(|py| {
             let obj = self.obj.bind(py);
             let has = |name: &str| obj.hasattr(name).unwrap_or(false);
-            if !has("on_action") && !has("on_finished") {
+            if !has("on_action") && !has("on_finished") && !has("shape") {
                 return None;
             }
             let finished = has("on_finished")
@@ -465,7 +495,13 @@ impl Engine {
     /// (a button; its default is its label).  `get_state()` /
     /// `set_state()` on the kernel, if present, are its saved state;
     /// `on_action(name, ui)` and `on_finished(ui)` are its hooks (C2).
-    #[pyo3(signature = (kernel, class_name, inputs, outputs, params, manual=false, title=None))]
+    ///
+    /// A dynamic node (R6) names its `structure_keys` and the `facts` its
+    /// ports and params were built for; its kernel's `facts(values)` and
+    /// `shape(facts)` (`(inputs, outputs, params)`) let the engine reshape
+    /// it.
+    #[pyo3(signature = (kernel, class_name, inputs, outputs, params, manual=false, title=None,
+                        structure_keys=None, facts=None))]
     #[allow(clippy::too_many_arguments)]
     fn add_python_node(
         &self,
@@ -476,13 +512,62 @@ impl Engine {
         params: Vec<Bound<'_, PyAny>>,
         manual: bool,
         title: Option<&str>,
+        structure_keys: Option<Vec<String>>,
+        facts: Option<Bound<'_, PyAny>>,
     ) -> PyResult<u32> {
         let mut spec = NodeSpec::new(class_name).manual(manual);
         spec.title = title.unwrap_or(class_name).to_string();
         spec.inputs = inputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
         spec.outputs = outputs.into_iter().map(|(name, datatype)| PortSpec { name, datatype }).collect();
         spec.params = params.iter().map(param_spec).collect::<PyResult<_>>()?;
+        spec.structure_keys = structure_keys.unwrap_or_default();
+        spec.facts = facts.as_ref().map(deep_native).transpose()?.unwrap_or_default();
         Ok(self.lock()?.add_node(&spec, Box::new(PyKernel { obj: kernel })).0)
+    }
+
+    // ── dynamic shape (R6) ──────────────────────────────────────────
+
+    fn structure_keys(&self, node_id: u32) -> PyResult<Vec<String>> {
+        Ok(self.lock()?.structure_keys(node(node_id)).map_err(err)?.to_vec())
+    }
+
+    fn is_dynamic(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.is_dynamic(node(node_id)).map_err(err)
+    }
+
+    /// The facts the node's shape was built for (`None`: static).
+    fn facts(&self, py: Python<'_>, node_id: u32) -> PyResult<Py<PyAny>> {
+        let facts = self.lock()?.facts(node(node_id)).map_err(err)?.clone();
+        to_py(py, &facts)
+    }
+
+    /// Record the facts a host built the node's shape for itself.
+    fn set_facts_quiet(&self, node_id: u32, facts: Bound<'_, PyAny>) -> PyResult<()> {
+        let facts = deep_native(&facts)?;
+        self.lock()?.set_facts_quiet(node(node_id), facts).map_err(err)
+    }
+
+    /// Re-derive the facts; reshape if they moved. Returns whether it did.
+    fn reshape(&self, node_id: u32) -> PyResult<bool> {
+        self.lock()?.reshape(node(node_id)).map_err(err)
+    }
+
+    /// Give the node the shape of saved `facts` outright (a load).
+    fn restore_shape(&self, node_id: u32, facts: Bound<'_, PyAny>) -> PyResult<()> {
+        let facts = deep_native(&facts)?;
+        self.lock()?.restore_shape(node(node_id), facts).map_err(err)
+    }
+
+    /// `[(output, port, peer, peer_port)]`: wires a shape change took away,
+    /// kept for a shape that brings the port back.
+    fn parked_wires(&self, node_id: u32) -> PyResult<Vec<(bool, String, u32, String)>> {
+        Ok(self
+            .lock()?
+            .parked_wires(node(node_id))
+            .map_err(err)?
+            .iter()
+            .map(|w| (w.output, w.port.clone(), w.peer.0, w.peer_port.clone()))
+            .collect())
     }
 
     // ── actions and on_finished (C2) ────────────────────────────────
@@ -968,6 +1053,7 @@ impl Engine {
                         "activity" => Ok("activity"),
                         "execute" => Ok("execute"),
                         "group" => Ok("group"),
+                        "shape" => Ok("shape"),
                         other => Err(PyValueError::new_err(format!("unknown event kind {other:?}"))),
                     })
                     .collect::<PyResult<Vec<&'static str>>>()?,
@@ -1004,6 +1090,7 @@ impl Engine {
                 Event::Activity(n) => ("activity", n.0, None),
                 Event::Execute(n) => ("execute", n.0, None),
                 Event::Group(uid) => ("group", u32::MAX, Some(uid)),
+                Event::Shape(n) => ("shape", n.0, None),
             })
             .collect())
     }

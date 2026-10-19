@@ -228,6 +228,49 @@ def test_a_document_file_without_canvas_records_opens_on_a_canvas(engine_flags):
     assert any(t.source.node is nodes[first] for t in _port(nodes[second], "A", False).connected_traces)
 
 
+def test_a_dynamic_node_saves_its_facts_and_opens_headless_in_its_shape(engine_flags):
+    """A canvas on the engine tells the document a dynamic node's facts
+    (R6): a headless document rebuilds the node's shape from them before
+    its values, so the values and wires land; and a headless session's
+    dynamic node opens on a canvas in its shape."""
+    from weave.engine.rust_document import RustDocument
+    from weave.library.multi_output import MultiIntOutputNode
+    from weave.library.python_math import PythonArithmeticNode
+    from weave.node.port_utils import ConnectionFactory
+    from weave.spec.registration import canvas_class
+    canvas = _canvas()
+    multi, arith = canvas_class(MultiIntOutputNode)(), _arith()
+    canvas.add_node(multi, (0, 0))
+    canvas.add_node(arith, (300, 0))
+    multi._widget_core.apply_port_value("count", 4, user_edit=True)
+    _pump()
+    multi._widget_core.apply_port_value("internal_int_3", 9, user_edit=True)
+    assert ConnectionFactory.create(canvas, _port(multi, "int_3", True), _port(arith, "A", False))
+    _pump()
+    text = _serializer(canvas).serialize(canvas)
+    entry = json.loads(text)["nodes"][0]
+    assert entry["document"]["facts"] == {"count": 4}
+
+    doc = RustDocument()
+    doc.register(MultiIntOutputNode)
+    doc.register(PythonArithmeticNode)
+    loaded = doc.load(text)
+    assert loaded["dropped_wires"] == []
+    assert doc.outputs(multi.unique_id) == ["int_0", "int_1", "int_2", "int_3"]
+    assert doc.param(multi.unique_id, "internal_int_3") == 9
+    assert doc.request(arith.unique_id, "result") is not None
+
+    doc.set_param(multi.unique_id, "count", 5)
+    doc.settle()
+    back, report = _reload(doc.save())
+    assert report.document["dropped_wires"] == []
+    from weave.node.core import Node
+    nodes = {n.unique_id: n for n in back.items() if isinstance(n, Node)}
+    again = nodes[multi.unique_id]
+    assert again.facts == {"count": 5} and len(again.outputs) == 5
+    assert again._widget_core.get_port_value("internal_int_3") == 9
+
+
 # ── header colours as document ops (R5d-7) ─────────────────────────────
 
 def test_a_header_colour_is_a_set_color_change(engine_flags):

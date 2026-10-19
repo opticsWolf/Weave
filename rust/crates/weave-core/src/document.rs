@@ -54,6 +54,10 @@ pub struct NodeSnapshot {
     pub kernel_state: Value,
     pub state: NodeState,
     pub meta: NodeMeta,
+    /// A dynamic node's facts (R6), so it comes back in the shape it had
+    /// before its values are put back (`None`: a static node, or the shape
+    /// a fresh node gets).
+    pub facts: Value,
 }
 
 /// An edit only the host can apply (R5d): one of its own commands, kept
@@ -350,6 +354,7 @@ impl Document {
             kernel_state: eng.kernel_state(id)?,
             state: eng.state(id)?,
             meta: self.meta(uid),
+            facts: eng.facts(id)?.clone(),
         })
     }
 
@@ -418,6 +423,14 @@ impl Document {
                 // title and state events below reach it.
                 eng.announce(Event::NodeAdded(id));
                 eng.set_title(id, &snap.title)?;
+                if !snap.facts.is_none() {
+                    // Its shape first, so every saved value has its control.
+                    if let Err(e) = eng.restore_shape(id, snap.facts.clone()) {
+                        eng.remove_node(id).ok();
+                        eng.announce(Event::NodeRemoved(snap.uid.clone()));
+                        return Err(e.into());
+                    }
+                }
                 for (name, value) in &snap.params {
                     eng.set_param_quiet(id, name, value.clone()).ok();
                 }
@@ -595,6 +608,7 @@ impl Document {
             kernel_state: Value::None,
             state: NodeState::Normal,
             meta: NodeMeta { pos, ..Default::default() },
+            facts: Value::None,
         };
         self.edit(
             eng,

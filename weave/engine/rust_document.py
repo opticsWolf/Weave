@@ -51,7 +51,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
-from weave.engine.rust_backend import _SourceKernel, _kernel_for, _spec_of
+from weave.engine.rust_backend import _SourceKernel, _kernel_for, definition_recipe
 
 try:  # optional: the compiled extension (rust/crates/weave-py)
     import weave_rs
@@ -106,16 +106,11 @@ class RustDocument:
         defn = self._definitions.get(class_name)
         if defn is None:
             return None
-        inputs, outputs, params = _spec_of(defn)
-        return (_kernel_for(defn), inputs, outputs, params,
-                bool(defn.execution.is_manual))
+        return definition_recipe(defn, _kernel_for(defn))
 
     def register(self, definition: Type[Any]) -> None:
-        """Let the document (re)build nodes of *definition*."""
-        if definition.is_dynamic():
-            raise NotImplementedError(
-                f"{definition.__name__}: dynamic definitions are not hosted by the Rust "
-                "engine yet (docs/RUST_UNTANGLE_PLAN.md, R6)")
+        """Let the document (re)build nodes of *definition* (static or
+        dynamic: a dynamic node comes back in the shape it was saved in)."""
         self._definitions[definition.__name__] = definition
 
     def now(self) -> int:
@@ -312,6 +307,16 @@ class RustDocument:
     def state(self, uid: str) -> str:
         return self.engine.state(self.node_id(uid))
 
+    def inputs(self, uid: str) -> List[str]:
+        return [name for name, _t in self.engine.inputs(self.node_id(uid))]
+
+    def outputs(self, uid: str) -> List[str]:
+        return [name for name, _t in self.engine.outputs(self.node_id(uid))]
+
+    def facts(self, uid: str) -> Dict[str, Any]:
+        """What a dynamic node's shape was built for (``{}`` if static)."""
+        return dict(self.engine.facts(self.node_id(uid)) or {})
+
 
 class Surface:
     """One view of one node's parameters (a node body, a panel mirror,
@@ -378,6 +383,9 @@ class RustBindings:
         self._b = _require().Bindings()
         self._surfaces: Dict[int, Surface] = {}
         self.on_action = on_action
+        # Displays, flags, labels and shape changes reach the surfaces
+        # through the engine's events, which :meth:`refresh` drains.
+        document.engine.record_events(True)
 
     def open(self, uid: str, kind: str = "mirror",
              on_event: Optional[Callable[[Dict[str, Any]], None]] = None) -> Surface:
