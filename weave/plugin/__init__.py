@@ -93,6 +93,9 @@ def host_kinds() -> List[str]:
     try:
         import weave_rs
         out |= {d["kind"] for d in json.loads(weave_rs.native_declarations())}
+        # A plugin's compiled-in kernels are its set's, not the host's.
+        for classes in getattr(weave_rs, "native_crates_classes", dict)().values():
+            out -= set(classes)
     except ImportError:
         pass
     return sorted(out)

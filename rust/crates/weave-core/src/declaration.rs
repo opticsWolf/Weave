@@ -315,6 +315,10 @@ impl Declaration {
             meta: Meta {
                 name: Some(spec.title.clone()),
                 title: Some(spec.title.clone()),
+                class: spec.about.as_ref().map(|a| a.class.clone()),
+                subclass: spec.about.as_ref().and_then(|a| a.subclass.clone()),
+                description: spec.about.as_ref().map(|a| a.description.clone()),
+                tags: spec.about.as_ref().map(|a| a.tags.clone()).unwrap_or_default(),
                 ..Default::default()
             },
             execution: if spec.manual { "manual" } else { "native" }.into(),

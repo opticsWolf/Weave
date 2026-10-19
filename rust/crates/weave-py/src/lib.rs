@@ -54,9 +54,62 @@ use weave_core::value::{Value, ValueMap};
 
 use convert::{deep_native, map_to_py, to_py, to_value};
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn catalog() -> &'static Catalog {
     static CATALOG: std::sync::OnceLock<Catalog> = std::sync::OnceLock::new();
-    CATALOG.get_or_init(Catalog::builtin)
+    CATALOG.get_or_init(|| {
+        #[allow(unused_mut)]
+        let mut c = Catalog::builtin();
+        // Plugin kernel crates compiled in (manifest P2): their kinds join
+        // the catalog, and `plugin::native_crates` names them to the host.
+        #[cfg(feature = "veil-kernels")]
+        for entry in veil_kernels::entries() {
+            c.add(entry);
+        }
+        c
+    })
+}
+
+/// Run the native kernel *kind* once on *inputs* (inputs and parameters,
+/// by name) and return its outputs, by name. Python values are read as
+/// native data first (NumPy arrays without a copy), the kernel runs with
+/// the GIL released, and arrays come back as NumPy views of the kernel's
+/// memory, writable while Python holds the only reference. This is how a
+/// Python node hands its compute to a compiled-in kernel (Veil's Solve).
+#[pyfunction]
+fn run_kernel<'py>(py: Python<'py>, kind: &str, inputs: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyDict>> {
+    let entry = catalog().get(kind).ok_or_else(|| PyKeyError::new_err(format!("no native kernel {kind:?}")))?;
+    let mut values = ValueMap::new();
+    for (k, v) in inputs.iter() {
+        values.insert(k.extract::<String>()?, deep_native(&v)?);
+    }
+    let outputs: Vec<String> = entry.spec.outputs.iter().map(|p| p.name.clone()).collect();
+    let make = entry.make;
+    let result = py.detach(move || {
+        let mut kernel = make();
+        let mut ctx = Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), outputs.clone());
+        kernel.compute(&values, &mut ctx).map(|out| (out, outputs))
+    });
+    let (out, names) = result.map_err(|e| PyValueError::new_err(e.message))?;
+    let map = match out {
+        KernelOutput::Map(m) => m,
+        KernelOutput::Scalar(v) => {
+            let mut m = ValueMap::new();
+            if let Some(first) = names.first() {
+                m.insert(first.clone(), v);
+            }
+            m
+        }
+        KernelOutput::Nothing => ValueMap::new(),
+    };
+    let dict = PyDict::new(py);
+    for (k, v) in map {
+        dict.set_item(k, convert::into_py(py, v)?)?;
+    }
+    Ok(dict)
 }
 
 fn err(e: EngineError) -> PyErr {
@@ -1226,6 +1279,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<history::History>()?;
     m.add_class::<history::DocOp>()?;
     m.add_function(wrap_pyfunction!(kernels, m)?)?;
+    m.add_function(wrap_pyfunction!(run_kernel, m)?)?;
     m.add_class::<control::ControlServer>()?;
     m.add("ControlError", m.py().get_type::<control::ControlError>())?;
     m.add_function(wrap_pyfunction!(lint::lint, m)?)?;
@@ -1238,6 +1292,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plugin::plugin_manifest, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_table, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_bind, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin::native_crates_classes, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_form, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_form_rules, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_group_spec, m)?)?;

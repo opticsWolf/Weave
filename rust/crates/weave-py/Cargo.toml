@@ -17,7 +17,19 @@ weave-lint = { path = "../weave-lint" }
 weave-control = { path = "../weave-control" }
 weave-contracts = { path = "../weave-contracts" }
 weave-plugin = { path = "../weave-plugin" }
+veil-kernels = { path = "../../plugins/veil-kernels", optional = true }
+mimalloc = { version = "0.1", optional = true }
 weave-view = { path = "../weave-view", default-features = false }
 indexmap.workspace = true
 serde_json.workspace = true
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
+
+[features]
+default = ["mimalloc"]
+# mimalloc as the extension's allocator, as navette-py has: the engine and
+# compiled-in kernels allocate on hot paths (Navette's expansion runs 2.5x
+# faster on it than on glibc malloc).
+mimalloc = ["dep:mimalloc"]
+# Plugin kernel crates compiled into weave_rs (manifest P2: "Native Rust,
+# compiled in"). `maturin develop --features veil-kernels`.
+veil-kernels = ["dep:veil-kernels"]

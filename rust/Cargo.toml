@@ -8,6 +8,7 @@ members = [
   "crates/weave-plugin",
   "crates/weave-py",
   "crates/weave-view",
+  "plugins/veil-kernels",
 ]
 exclude = ["apps"]
 

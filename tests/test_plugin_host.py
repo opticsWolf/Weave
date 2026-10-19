@@ -220,9 +220,15 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
     assert out.stdout, out.stderr[-3000:]
     report = json.loads(out.stdout)
     line = next(s for s in report["sets"] if s["id"] == suite)
+    # A Weave built without a set's native crate skips that component
+    # (WL311, a warning) and the set loads on its Python components.
+    skipped_crate = [f for f in line["findings"] if f["rule"] == "WL311" and ".crate" in f["location"]]
     loud = [f"{f['severity']} {f['rule']} {f['location']}: {f['message']}"
-            for f in line["findings"] if f["severity"] != "info"]
+            for f in line["findings"] if f["severity"] != "info" and f not in skipped_crate]
     assert line["outcome"] == "loaded" and not loud, loud
+    if suite == "veil" and "veil.solve" in weave_rs.kernels():
+        kinds += 1  # the native VeilSolve, compiled in (veil.kernels)
+        assert "VeilSolve" in line["kinds"]
     assert len(line["kinds"]) == kinds, line["kinds"]
     assert out.returncode == 0
     grants = json.loads((tmp_path / ".weave" / "grants.json").read_text())

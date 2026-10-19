@@ -34,6 +34,9 @@ use crate::catalog;
 /// provides. The host's own kernels (`weave-core`) are not among them:
 /// they belong to the `weave` namespace.
 pub fn native_crates() -> Vec<(&'static str, Vec<&'static str>)> {
+    #[cfg(feature = "veil-kernels")]
+    return vec![("veil-kernels", veil_kernels::KINDS.to_vec())];
+    #[cfg(not(feature = "veil-kernels"))]
     Vec::new()
 }
 
@@ -328,4 +331,19 @@ pub fn contract_bind<'py>(py: Python<'py>, reference: &str, drafts: Option<bool>
         Err(e) => json!({"rule": e.rule, "message": e.message, "severity": "error"}),
     };
     to_py(py, &out)
+}
+
+/// The plugin kernel crates compiled into this module: `{crate: [class
+/// names]}`. Their kinds belong to the sets that name the crate, not to
+/// the host.
+#[pyfunction]
+pub fn native_crates_classes() -> std::collections::BTreeMap<String, Vec<String>> {
+    let cat = catalog();
+    native_crates()
+        .into_iter()
+        .map(|(krate, kinds)| {
+            let classes = kinds.iter().filter_map(|k| cat.get(k)).map(|e| e.spec.class_name.clone()).collect();
+            (krate.to_string(), classes)
+        })
+        .collect()
 }

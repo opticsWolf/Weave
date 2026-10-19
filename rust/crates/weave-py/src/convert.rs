@@ -178,3 +178,33 @@ pub fn map_to_py<'py>(py: Python<'py>, m: &IndexMap<String, Value>) -> PyResult<
     }
     Ok(dict)
 }
+
+/// [`to_py`], taking the value: a map or list held nowhere else is taken
+/// apart rather than read, so an array in it reaches Python with its only
+/// reference (and its NumPy view is writable, see `crate::array`).
+pub fn into_py(py: Python<'_>, v: Value) -> PyResult<Py<PyAny>> {
+    match v {
+        Value::Map(m) => match Arc::try_unwrap(m) {
+            Ok(items) => {
+                let dict = PyDict::new(py);
+                for (k, item) in items {
+                    dict.set_item(k, into_py(py, item)?)?;
+                }
+                Ok(dict.into_any().unbind())
+            }
+            Err(shared) => to_py(py, &Value::Map(shared)),
+        },
+        Value::List(l) => match Arc::try_unwrap(l) {
+            Ok(items) => {
+                let list = PyList::empty(py);
+                for item in items {
+                    list.append(into_py(py, item)?)?;
+                }
+                Ok(list.into_any().unbind())
+            }
+            Err(shared) => to_py(py, &Value::List(shared)),
+        },
+        Value::Array(a) => crate::array::into_numpy(py, a),
+        other => to_py(py, &other),
+    }
+}

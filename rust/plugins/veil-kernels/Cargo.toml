@@ -1,0 +1,21 @@
+[package]
+name = "veil-kernels"
+description = "Veil's kernels compiled into Weave: the Solve node on the navette crate (Weave manifest P2)."
+version = "0.1.0"
+edition = "2021"
+license = "LGPL-3.0-only"
+authors = ["opticsWolf"]
+# navette uses let-chains (Rust 1.88).
+rust-version = "1.88"
+
+[dependencies]
+weave-core = { path = "../../crates/weave-core" }
+navette = "=0.7.27"
+num-complex = "0.4"
+serde_json.workspace = true
+indexmap.workspace = true
+
+[dev-dependencies]
+rayon = "1"
+mimalloc = "0.1"
+weave-control = { path = "../../crates/weave-control" }

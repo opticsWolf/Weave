@@ -169,6 +169,19 @@ pub struct NodeSpec {
     /// The facts the ports and parameters above were built for (`None`
     /// for a static node).
     pub facts: Value,
+    /// Palette metadata for a kernel that has no Python definition to
+    /// carry it (a plugin's compiled-in kernel): class, subclass and a
+    /// description, as `node_class`, `node_subclass`, `node_description`.
+    pub about: Option<About>,
+}
+
+/// What the palette and the declaration lint read about a native kind.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub class: String,
+    pub subclass: Option<String>,
+    pub description: String,
+    pub tags: Vec<String>,
 }
 
 impl NodeSpec {
@@ -177,6 +190,21 @@ impl NodeSpec {
     }
     pub fn input(mut self, name: &str, datatype: &str) -> Self {
         self.inputs.push(PortSpec { name: name.into(), datatype: datatype.into() });
+        self
+    }
+    /// The palette metadata ([`About`]).
+    pub fn about(mut self, class: &str, subclass: Option<&str>, description: &str, tags: &[&str]) -> Self {
+        self.about = Some(About {
+            class: class.into(),
+            subclass: subclass.map(str::to_string),
+            description: description.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        });
+        self
+    }
+    /// The title a fresh node gets (the class name otherwise).
+    pub fn titled(mut self, title: &str) -> Self {
+        self.title = title.into();
         self
     }
     pub fn output(mut self, name: &str, datatype: &str) -> Self {

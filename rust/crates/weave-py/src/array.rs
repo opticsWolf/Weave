@@ -6,7 +6,8 @@
 //!   (`numpy.ascontiguousarray`).
 //! * To NumPy without a copy: `numpy.asarray(a)` reads `a`'s
 //!   `__array_interface__` and keeps `a` as the view's base; the view is
-//!   read-only, because the memory may be shared.
+//!   read-only while the memory is shared (an engine cache, another value),
+//!   and writable when Python holds the only reference (a kernel's output).
 //! * To and from Arrow through the PyCapsule interface
 //!   (`__arrow_c_array__`): `pyarrow.array(a)` imports it, and
 //!   `Array.from_arrow(x)` imports anything that exports one -- a pyarrow
@@ -153,9 +154,16 @@ pub fn any_to_array(obj: &Bound<'_, PyAny>) -> PyResult<Arc<Array>> {
 
 /// A value Weave holds as a NumPy view (or the `Array` itself without NumPy).
 pub fn to_numpy(py: Python<'_>, a: &Arc<Array>) -> PyResult<Py<PyAny>> {
-    let wrapped = Bound::new(py, PyArray { inner: a.clone() })?;
+    into_numpy(py, a.clone())
+}
+
+/// [`to_numpy`], taking the reference: an array held nowhere else becomes
+/// a writable view.
+pub fn into_numpy(py: Python<'_>, a: Arc<Array>) -> PyResult<Py<PyAny>> {
+    let null_count = a.null_count();
+    let wrapped = Bound::new(py, PyArray { inner: a })?;
     match py.import("numpy") {
-        Ok(np) if a.null_count() == 0 => Ok(np.call_method1("asarray", (wrapped,))?.unbind()),
+        Ok(np) if null_count == 0 => Ok(np.call_method1("asarray", (wrapped,))?.unbind()),
         _ => Ok(wrapped.into_any().unbind()),
     }
 }
@@ -252,7 +260,7 @@ impl PyArray {
         Ok(py.import("numpy")?.call_method1("asarray", (wrapped,))?.unbind())
     }
 
-    /// NumPy's array interface (version 3), read-only.
+    /// NumPy's array interface (version 3).
     #[getter]
     fn __array_interface__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         if self.inner.null_count() > 0 {
@@ -264,7 +272,12 @@ impl PyArray {
         d.set_item("typestr", self.inner.dtype().typestr())?;
         // An empty array still needs a non-null, aligned address.
         let addr = if self.inner.is_empty() { weave_core::array::ALIGN } else { self.inner.data_ptr() as usize };
-        d.set_item("data", (addr, true))?;
+        // Writable only while Python holds the only reference to memory
+        // Weave allocated (a kernel's fresh output); anything the engine
+        // or another value still shares stays read-only.
+        let shared = Arc::strong_count(&self.inner) > 1 || self.inner.is_borrowed()
+            || Arc::strong_count(self.inner.buffer()) > 1;
+        d.set_item("data", (addr, shared))?;
         d.set_item("strides", py.None())?;
         Ok(d)
     }
