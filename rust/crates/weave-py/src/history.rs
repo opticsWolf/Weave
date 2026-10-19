@@ -580,7 +580,8 @@ impl History {
 
     /// The document's group specs, in the order they were made.
     fn groups(&self, py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
-        let specs: Vec<serde_json::Value> = self.document_mut(|doc| doc.groups().map(|g| g.spec.clone()).collect())?;
+        let specs: Vec<serde_json::Value> =
+            self.document_mut(|doc| doc.groups().map(|g| g.spec.clone()).collect())?;
         specs.iter().map(|s| spec_py(py, s)).collect()
     }
 

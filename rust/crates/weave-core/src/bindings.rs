@@ -339,7 +339,14 @@ impl Bindings {
         now: u64,
     ) -> Result<Option<Pushed>, BindingError> {
         let uid = self.surfaces.get(&surface).ok_or(BindingError::NoSurface(surface))?.uid.clone();
-        if !self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled {
+        // The engine holds an action's flag (a hook may have changed it
+        // since the surfaces were last told).
+        let id = doc.resolve(eng, &uid)?;
+        let enabled = match eng.is_enabled(id, name) {
+            Ok(enabled) => enabled,
+            Err(_) => self.flags.get(&(uid.clone(), name.to_string())).copied().unwrap_or_default().enabled,
+        };
+        if !enabled {
             return Err(BindingError::Disabled(name.into()));
         }
         Ok(doc.press(eng, &uid, name, now)?)

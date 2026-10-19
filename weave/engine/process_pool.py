@@ -43,6 +43,7 @@ import pickle
 import queue as queue_module
 import signal
 import sys
+import threading
 import time
 import weakref
 from typing import Any, Callable, Dict, Optional
@@ -103,6 +104,10 @@ class _PoolManager:
     # task could ever be dispatched.
     _manager = None
     _manager_participant = None
+    # Starting the pool or the manager spawns processes and lets go of the
+    # GIL: without a lock, two threads dispatching at once (engine jobs
+    # under run_parallel, two canvas workers) would each start one.
+    _start_lock = threading.RLock()
 
     @classmethod
     def get_context(cls):
@@ -129,11 +134,12 @@ class _PoolManager:
         releases in reverse order, shuts the pool down first and the
         manager after it -- no worker is left holding a dead proxy.
         """
-        if cls._manager is None:
-            cls._manager = cls.get_context().Manager()
-            log.info("Started the multiprocessing IPC manager")
-            cls._register_manager()
-        return cls._manager
+        with cls._start_lock:
+            if cls._manager is None:
+                cls._manager = cls.get_context().Manager()
+                log.info("Started the multiprocessing IPC manager")
+                cls._register_manager()
+            return cls._manager
 
     @classmethod
     def _register_manager(cls):
@@ -177,6 +183,11 @@ class _PoolManager:
     @classmethod
     def get_pool(cls, processes: Optional[int] = None) -> mp.Pool:
         """Return global process pool with maxtasksperchild for stability."""
+        with cls._start_lock:
+            return cls._get_pool_locked(processes)
+
+    @classmethod
+    def _get_pool_locked(cls, processes: Optional[int]) -> mp.Pool:
         if cls._instance is None:
             ctx = cls.get_context()
             # A pool that was shut down and is being built again is a new

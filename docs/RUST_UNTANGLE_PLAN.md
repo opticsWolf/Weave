@@ -43,7 +43,7 @@ About 62,000 of the 74,500 lines in `weave/` are in files that import PySide6. R
 | Dynamic structure (`spec/structure.py`) | Qt port objects | engine: add/remove/retype ports, parking | R6 |
 | Control layout (`widgetcore/spec_render`) | built as Qt forms | a control schema from `NodeDef` that any renderer reads | R7 |
 | Session, layout, recovery (`canvas/session.py`, `serializer.py`) | scene walk | `document` snapshot + history revision | R8 |
-| Groups, actions, `on_finished`, process execution | Qt objects | engine/document | R9 |
+| Groups, actions, `on_finished`, process execution | Qt objects | engine/document | **R9 (C2, done but for dynamic definitions)** |
 | A second host | — | GPUI over `weave-core` | R10 |
 
 ## R3 and R4 (this step)
@@ -568,9 +568,109 @@ Tests:
   - the dirty flag in both managers;
   - autosave writes each state once.
 
+## C2 (done): the engine hosts groups, actions, `on_finished` and process execution (R9)
+
+Manifest step C2, in three commits. What a node's main-thread hooks, a group and a worker process did through Qt objects, the engine and the document now do, so a host with no Qt (`RustGraph`, `RustDocument`, a GPUI view, the control API of P3) has them.
+
+### C2a: actions and `on_finished` on the engine
+
+- **Actions are parameters.** An `Action` control is a parameter with the new role `ACTION`:
+  - its value is the button's text;
+  - it is never an input and never saved;
+  - its enabled flag starts as declared (`Action(..., enabled=False)`).
+
+  Every parameter gains an enabled flag (`Engine::set_enabled`, `ParamSpec.enabled`).
+- **Hooks.** A kernel can hand out `Hooks`: `on_action(name, ui)` and `on_finished(ui)`.
+  - The engine asks once, when the kernel joins a node, and keeps the handle on the node. So a button works while a job holds the kernel: a countdown's Pause while it runs.
+  - Python kernels have hooks when the object has `on_action` or `on_finished`. `RustGraph`'s definition kernel maps them to the definition's `on_click` handlers and `on_finished`. Only a definition that overrides `on_finished` pays for a call after every evaluation.
+- **`Ui` is the `NodeUI` a hook gets.** It holds what the node shows when the hook starts (control values, cached outputs) and records what the hook asks. It never calls the engine, so a hook runs under the engine lock or while the kernel is out. `Engine::apply_ui` then applies the record in order:
+  - `display` shows a value;
+  - `set` is an edit of the control and dirties the node;
+  - `set_enabled` and `set_label` change the control (`Event::Ui`);
+  - `set_busy` sets the activity indicator (`Event::Activity`);
+  - `execute` runs the node now. On a host-driven engine it asks the host instead (`Event::Execute`). From inside `on_finished` it only marks the node dirty, as Python's evaluation guard turns the nested run away.
+- **Pressing.** `Engine::press(id, name)` runs the handler and applies what it asked.
+  - A disabled action is refused.
+  - A handler that raises fails the press, after what it asked first is applied, as in Python. `weave_rs` re-raises the handler's own exception.
+- **`on_finished`** runs after a successful evaluation, while the node still counts as computing.
+  - A hook that raises fails the evaluation: error state, cache kept but invalid. Downstream is still woken, as an exception in `on_evaluate_finished` does in Python.
+- **An edit during a job.** An edit, a button or an upstream change that reaches a node while its job runs now keeps the node dirty after the job finishes, since the result is already stale. Before, `finish` cleared the flag. This applies only when the engine is not host-driven: the canvas keeps its own flags.
+- **The document.** `Document::press` records the handler's control edits (`ui.set`) as one undo step named after the button (`Press 'Start'`). Displays, flags, labels, the indicator and runs are not recorded.
+- **Bindings.**
+  - `Bindings::press` runs a press for a front end with no runner of its own.
+  - Surfaces start from the engine's enabled flags and follow `Event::Ui`. An action's label is its value, so a relabel reaches every surface as a value.
+  - An action is read-only to `admit`.
+- **Python.**
+  - `RustNode.click`, `labels`, `is_enabled` and `busy`; `RustDocument.press`; `Surface.press`.
+  - `weave_rs.NodeUI`; `Engine.press`, `actions`, `is_enabled`, `set_enabled` and `activity`; `Document.press`; `Bindings.press`.
+  - Parameter tuples take a fifth item, `enabled`.
+- **The canvas** still runs its own handlers and `on_finished` on its Qt nodes. Its kernels are views (`CanvasKernel`) and have no hooks, so nothing runs twice.
+
+Deliberate differences from the Python headless host:
+- a press of a disabled button is refused (`SpecHeadlessNode.click` does not check);
+- `ui.get(action)` returns the button's text (Python: `None`);
+- a press's `ui.set` is an undo step in the document. On the canvas it is a programmatic write, which records nothing, although the `NodeUI` contract says "undoable".
+
+### C2b: groups in the document
+
+- **A group is document state.** `Group` holds the canvas's `GroupSpec` as JSON (title, position, pane layout, exposed ports). The document reads `uuid` and `members` and keeps the rest as given.
+  - `Op::AddGroup` and `Op::RemoveGroup` have inverses. Members must exist and be in at most one group.
+  - `Document::group_nodes` and `ungroup` are layout-only steps: no evaluation waits on them.
+  - `remove_nodes` dissolves a removed member's group in the same step, as the canvas does. A bare `RemoveNode` of a grouped member is refused.
+  - `Event::Group(uid)` tells a host.
+- **Sessions.** The document writes and reads the canvas file's `groups` key, which is now reserved, in the order the groups were made. Saves are byte-stable. A group whose members did not all load is dropped and reported (`Loaded.dropped_groups`).
+- **The canvas on the engine.**
+  - `GroupNodesCommand` and `UngroupCommand` are recorded as `AddGroup` / `RemoveGroup` ops: the document is put back to before the change, and the op records it.
+  - Undo and redo go through the document. The canvas builds or dissolves the group node (`_show_group`, what the commands' `undo` / `redo` did).
+  - The stack shows the commands the ops replaced.
+  - A save first tells the document every group the canvas shows, as it looks now. That covers moves and resizes, which stay canvas commands, and groups an older file brought in.
+- **Headless.** `RustDocument.group(uids)` lays a group out as the canvas would (`weave.group.model.build_spec`, from the document's layout and the engine's ports and wires). `group_spec`, `ungroup`, `groups` and `group_of` complete it.
+- **Not changed.** Moving or resizing a group is still a canvas command. A redo of a grouping rebuilds the group as it was made, not as it was when undone: the moves made in between are undone first, so the two agree.
+
+### C2c: process execution without Qt
+
+- **`weave.engine.process_pool`** holds the worker pool, its IPC manager and the task helpers (`emit_intermediate`, `report_progress`, `is_cancelled_from_inputs`). They moved out of the Qt bridge, which re-exports them, so there is one pool. New:
+  - `run_in_process` ships one computation, polls it, hands each preview frame to the caller, passes a cancel on, and returns the result or re-raises the worker's exception. It uses no `QRunnable`.
+  - `definition_compute` runs a definition's `compute` on a fresh instance in the worker. Its context's `display`, `stream` and `progress` calls become preview frames.
+- **`Execution.PROCESS` and `PROCESS_MANUAL`.** A definition can compute in a worker process. Its inputs and outputs must pickle, and its compute keeps no state on `self` between runs. Its buttons and `on_finished` run in the host's process.
+  - **On the canvas** it is a multiprocess node (`SpecProcessNode`); displays come back as frames.
+  - **On `RustGraph` and `RustDocument`** a `_ProcessKernel` waits on the worker without holding the GIL. Process nodes of one level overlap under `run_parallel`, and an engine cancel reaches the worker.
+- `weave.engine.process_pool` and `rust_backend` import no Qt.
+
+**Gate.** Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document: met. "`RustGraph` refuses nothing a canvas can build": met but for dynamic definitions (`structure_keys`), which `RustGraph.add` still refuses. Hosting them is R6, the manifest's P1, whose gate names the same test. Hand-written Qt node classes (`Node` subclasses with their own widgets) are not definitions. They stay the canvas's until control schemas replace their widgets (R7).
+
+Tests:
+- `tests/hooks.rs` (9):
+  - a press applies what the handler asked, in order;
+  - disabled and unknown actions are refused, and a raising handler keeps its effects;
+  - a button works while a job holds the kernel, and the edit keeps the node dirty;
+  - `on_finished` runs after a success only; a raising one fails the evaluation; a nested `execute` only dirties;
+  - a host-driven engine gets `Event::Execute`;
+  - a document press is one undo step;
+  - surfaces press through the engine and follow its flags.
+- `document.rs` and `persist.rs` (3):
+  - groups are ops with undo;
+  - removing a member dissolves its group in one step;
+  - groups save and load, byte-stable, and a broken group is dropped.
+- `tests/test_engine_hooks.py` (9):
+  - the same script of presses and runs gives the same values, displays, labels, enabled flags, indicator, outputs and compute count on `RustGraph` as on the Python headless host, for a counter using every `NodeUI` call and for the bundled countdown timer;
+  - the engine rules above;
+  - a document press is one undo step;
+  - a surface press follows the handler;
+  - buttons are not saved.
+- `tests/test_document_groups.py` (6):
+  - a headless group is laid out as the canvas would, undoes, keeps one group per node, and saves and loads;
+  - on an engine canvas, grouping, ungrouping and deleting a group go through the document;
+  - a saved session has the groups as they look.
+- `tests/test_process_execution.py` (9):
+  - results, previews, errors, cancel and overlap on the engine;
+  - undo of a delete brings back a process node;
+  - the canvas node computes in a worker;
+  - the pool imports no Qt and is the canvas bridge's pool.
+
 ## R6–R10, acceptance in one line each
 
-These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2, R10 → P9. The acceptance lines are unchanged and are part of those gates.
+These now fold into the manifest's steps (see the note at the top): R6 → P1, R7 → P1 (schema, Qt form) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met but for dynamic definitions, 2026-10-19), R10 → P9. The acceptance lines are unchanged and are part of those gates.
 
 - **R6.** `tests/test_spec_dynamic.py` passes on the engine; `RustGraph.add()` accepts dynamic definitions.
 - **R7.**
@@ -580,9 +680,9 @@ These now fold into the manifest's steps (see the note at the top): R6 → P1, R
 - **R8 (met, C1; see below).**
   - A session saves and restores from `Document` (nodes, wires, layout, groups) byte-stable.
   - Autosave uses `history.revision()` and `in_macro`. As built, it keys off `history.generation()`, which names one state, because a revision is a depth.
-- **R9.**
-  - Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document.
-  - `RustGraph` refuses nothing a canvas can build.
+- **R9 (C2; see above).**
+  - Groups, `Action` controls, `on_finished` and process execution are hosted by the engine and document (met).
+  - `RustGraph` refuses nothing a canvas can build (met but for dynamic definitions, which P1 hosts).
 - **R10.** A GPUI window opens a saved graph and edits it through `Document` and `Bindings`; the Qt canvas and the GPUI window can run side by side on one engine.
 
 ## Deliberate differences from Python (R3/R4)
