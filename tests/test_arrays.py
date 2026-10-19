@@ -54,7 +54,7 @@ def test_numpy_in_and_out_without_a_copy(dtype, shape):
     if a.size:
         assert w.borrowed and w.address == a.ctypes.data, "Weave reads NumPy's memory"
         assert np.shares_memory(v, a), "NumPy reads Weave's"
-    assert not v.flags.writeable, "a shared view is read-only"
+        assert not v.flags.writeable, "a view of borrowed memory is read-only"
 
 
 def test_the_memory_outlives_whoever_made_it():
