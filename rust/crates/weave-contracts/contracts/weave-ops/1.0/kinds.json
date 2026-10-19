@@ -1,0 +1,18 @@
+{
+  "contract": "weave-ops 1.0",
+  "kinds": [
+    "add_node",
+    "remove_node",
+    "connect",
+    "disconnect",
+    "set_param",
+    "set_title",
+    "set_state",
+    "set_meta",
+    "set_color",
+    "add_port",
+    "remove_port",
+    "add_group",
+    "remove_group"
+  ]
+}

@@ -1,0 +1,331 @@
+//! The plugin host (manifest P2) from Python: `weave_rs.PluginHost`,
+//! `weave_rs.plugin_manifest`, `weave_rs.contract_table`.
+//!
+//! The six load steps run in Rust (`weave_plugin::Host`). Native components
+//! are started here, from the kernel crates compiled into this module;
+//! every other provider is a Python object with four methods (the Python
+//! host in `weave.plugin` is one):
+//!
+//! ```text
+//! instantiate(set: dict, component: dict) -> str   # JSON text: declarations,
+//!                                                  # or {"declarations", "types"}
+//! register(set: dict, component: dict, kinds: list[str]) -> None
+//! discard(set: dict, component: dict) -> None
+//! reconcile(set: dict, kinds: list[str]) -> int    # nodes bound
+//! ```
+//!
+//! An exception from one of them is the step's failure, with its text.
+//! Grant requests go to `ask(set: dict, lines: list[str]) -> bool`.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use serde_json::{json, Value as J};
+use weave_contracts::{Policy, TABLE};
+use weave_core::declaration::Declaration;
+use weave_plugin::{Asker, Capabilities, Component, Grants, Host, Manifest, Planned, Provider, ProviderKind, Started};
+
+use crate::catalog;
+
+/// The kernel crates compiled into this module that plugin sets may name
+/// (`crate = "..."` in a native component), with the catalog kinds each
+/// provides. The host's own kernels (`weave-core`) are not among them:
+/// they belong to the `weave` namespace.
+pub fn native_crates() -> Vec<(&'static str, Vec<&'static str>)> {
+    Vec::new()
+}
+
+fn to_py<'py>(py: Python<'py>, value: &J) -> PyResult<Bound<'py, PyAny>> {
+    let json = py.import("json")?;
+    json.call_method1("loads", (value.to_string(),))
+}
+
+fn set_json(set: &Planned) -> J {
+    let mut m = set.manifest.to_json();
+    m["dir"] = J::String(set.dir.display().to_string());
+    m
+}
+
+fn component_json(c: &Component) -> J {
+    json!({
+        "id": c.id, "provider": c.provider.as_str(), "crate": c.crate_name, "path": c.path,
+        "module": c.module, "contract": c.contract.to_string(), "nodes": c.nodes,
+    })
+}
+
+fn text_of(e: PyErr, py: Python<'_>) -> String {
+    let text = e.value(py).str().map(|s| s.to_string()).unwrap_or_default();
+    let name = e.get_type(py).name().map(|n| n.to_string()).unwrap_or_default();
+    if text.is_empty() {
+        name
+    } else {
+        format!("{name}: {text}")
+    }
+}
+
+/// Native components here; everything else through the Python object.
+struct Mixed<'py> {
+    py: Python<'py>,
+    python: Bound<'py, PyAny>,
+    /// The first error a Python callback raised that is not a step failure
+    /// (a bug in the host itself): re-raised after the load.
+    fault: Option<PyErr>,
+}
+
+impl<'py> Mixed<'py> {
+    fn native_decls(&self, c: &Component) -> Result<Vec<Declaration>, String> {
+        let krate = c.crate_name.as_deref().ok_or("a native library loads from P4 on")?;
+        let (_, kinds) = native_crates()
+            .into_iter()
+            .find(|(name, _)| *name == krate)
+            .ok_or_else(|| format!("the crate {krate:?} is not compiled in"))?;
+        let cat = catalog();
+        Ok(kinds
+            .iter()
+            .map(|k| {
+                let entry = cat.get(k).expect("a compiled-in crate's kinds are in the catalog");
+                let mut d = Declaration::from_spec(k, &entry.spec);
+                d.provider = "native".into();
+                d
+            })
+            .collect())
+    }
+
+    fn call<A: pyo3::call::PyCallArgs<'py>>(&self, method: &str, args: A) -> Result<Bound<'py, PyAny>, String> {
+        self.python.call_method1(method, args).map_err(|e| text_of(e, self.py))
+    }
+}
+
+impl Provider for Mixed<'_> {
+    fn instantiate(&mut self, set: &Planned, c: &Component) -> Result<Started, String> {
+        if c.provider == ProviderKind::Native {
+            return self.native_decls(c).map(Started::from);
+        }
+        let py = self.py;
+        let (s, comp) = (to_py(py, &set_json(set)).map_err(|e| text_of(e, py))?,
+                         to_py(py, &component_json(c)).map_err(|e| text_of(e, py))?);
+        let out = self.call("instantiate", (s, comp))?;
+        let text: String = out.extract().map_err(|e| format!("instantiate returns JSON text: {}", text_of(e, py)))?;
+        // A list of declarations, or {"declarations": [...], "types": [...]}.
+        let value: J = serde_json::from_str(&text).map_err(|e| format!("instantiate: {e}"))?;
+        let (decls, types) = match value {
+            J::Object(mut o) => (o.remove("declarations").unwrap_or(J::Array(Vec::new())),
+                                 o.remove("types").unwrap_or(J::Array(Vec::new()))),
+            other => (other, J::Array(Vec::new())),
+        };
+        let declarations = weave_lint::parse_declarations(&decls.to_string())?;
+        let types = serde_json::from_value(types).map_err(|e| format!("instantiate: types: {e}"))?;
+        Ok(Started { declarations, types })
+    }
+
+    fn register(&mut self, set: &Planned, c: &Component, kinds: &[String]) -> Result<(), String> {
+        if c.provider == ProviderKind::Native {
+            // Compiled-in kernels are in the catalog already; registering
+            // them is the namespace claim.
+            return Ok(());
+        }
+        let py = self.py;
+        let (s, comp) = (to_py(py, &set_json(set)).map_err(|e| text_of(e, py))?,
+                         to_py(py, &component_json(c)).map_err(|e| text_of(e, py))?);
+        self.call("register", (s, comp, kinds.to_vec())).map(|_| ())
+    }
+
+    fn discard(&mut self, set: &Planned, c: &Component) {
+        if c.provider == ProviderKind::Native {
+            return;
+        }
+        let py = self.py;
+        let args = to_py(py, &set_json(set)).and_then(|s| Ok((s, to_py(py, &component_json(c))?)));
+        let result = args.and_then(|(s, comp)| self.python.call_method1("discard", (s, comp)));
+        if let Err(e) = result {
+            self.fault.get_or_insert(e);
+        }
+    }
+
+    fn reconcile(&mut self, set: &Planned, kinds: &[String]) -> Result<usize, String> {
+        let py = self.py;
+        let s = to_py(py, &set_json(set)).map_err(|e| text_of(e, py))?;
+        let out = self.call("reconcile", (s, kinds.to_vec()))?;
+        out.extract::<usize>().map_err(|e| text_of(e, py))
+    }
+}
+
+struct PyAsker<'py> {
+    ask: Bound<'py, PyAny>,
+    fault: Option<PyErr>,
+}
+
+impl Asker for PyAsker<'_> {
+    fn ask(&mut self, set: &Manifest, new: &Capabilities, lines: &[String]) -> bool {
+        let py = self.ask.py();
+        let mut info = set.to_json();
+        info["asked"] = new.to_json();
+        let result = to_py(py, &info).and_then(|s| self.ask.call1((s, lines.to_vec()))).and_then(|r| r.is_truthy());
+        match result {
+            Ok(yes) => yes,
+            Err(e) => {
+                self.fault.get_or_insert(e);
+                false
+            }
+        }
+    }
+}
+
+fn provider_kind(name: &str) -> PyResult<ProviderKind> {
+    ProviderKind::parse(name).ok_or_else(|| PyValueError::new_err(format!("{name:?} is not a provider")))
+}
+
+/// The plugin host.
+///
+/// `PluginHost(weave, providers=("python", "native"), grants=None,
+/// drafts=None, known_types=None, host_kinds=())`: *weave* is this Weave's
+/// version; *grants* the project's grants file (`None` keeps answers in
+/// memory); *drafts* overrides `WEAVE_CONTRACT_DRAFTS`; *known_types* the
+/// port types the registry knows (for the declaration lint); *host_kinds*
+/// the kinds the host itself provides (namespace `weave`).
+#[pyclass(name = "PluginHost", module = "weave_rs", unsendable)]
+pub struct PluginHost {
+    host: Host,
+}
+
+#[pymethods]
+impl PluginHost {
+    #[new]
+    #[pyo3(signature = (weave, providers=vec!["python".to_string(), "native".to_string()], grants=None, drafts=None,
+                        known_types=None, host_kinds=Vec::new()))]
+    fn new(
+        weave: &str,
+        providers: Vec<String>,
+        grants: Option<PathBuf>,
+        drafts: Option<bool>,
+        known_types: Option<Vec<String>>,
+        host_kinds: Vec<String>,
+    ) -> PyResult<Self> {
+        let providers: Vec<ProviderKind> = providers.iter().map(|p| provider_kind(p)).collect::<PyResult<_>>()?;
+        let policy = match drafts {
+            Some(d) => Policy { drafts: d },
+            None => Policy::from_env(),
+        };
+        let crates: Vec<&str> = native_crates().into_iter().map(|(c, _)| c).collect();
+        let info = weave_plugin::host_info(weave, &providers, &crates, policy).map_err(PyValueError::new_err)?;
+        let grants = match grants {
+            Some(path) => Grants::open(&path).map_err(PyValueError::new_err)?,
+            None => Grants::in_memory(),
+        };
+        let mut host = Host::new(info, grants);
+        host.known_types = known_types.map(|k| k.into_iter().collect::<HashSet<_>>());
+        host.claim_host_kinds(&host_kinds).map_err(|t| PyValueError::new_err(format!("{t:?}")))?;
+        Ok(PluginHost { host })
+    }
+
+    /// Load every set under *roots* not loaded yet; returns the report
+    /// (a dict: `sets`, `loaded`, `refused`, `grants_error`).
+    fn load<'py>(
+        &mut self,
+        py: Python<'py>,
+        roots: Vec<PathBuf>,
+        provider: Bound<'py, PyAny>,
+        ask: Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let mut mixed = Mixed { py, python: provider, fault: None };
+        let mut asker = PyAsker { ask, fault: None };
+        let report = self.host.load(&roots, &mut mixed, &mut asker);
+        if let Some(e) = mixed.fault.or(asker.fault) {
+            return Err(e);
+        }
+        to_py(py, &report.to_json())
+    }
+
+    /// Steps 1 and 2 (static) without starting anything: the order sets
+    /// would load in, and what would be refused.
+    fn plan<'py>(&self, py: Python<'py>, roots: Vec<PathBuf>) -> PyResult<Bound<'py, PyAny>> {
+        let res = self.host.plan(&roots);
+        let out = json!({
+            "order": res.order.iter().map(|p| json!({
+                "id": p.manifest.id, "version": p.manifest.version.to_string(), "dir": p.dir.display().to_string(),
+                "components": p.components.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+                "findings": p.findings,
+            })).collect::<Vec<_>>(),
+            "refused": res.refused.iter().map(|(key, (dir, m, f))| json!({
+                "id": m.as_ref().map(|m| m.id.clone()).unwrap_or_else(|| key.clone()),
+                "dir": dir.display().to_string(), "findings": f,
+            })).collect::<Vec<_>>(),
+        });
+        to_py(py, &out)
+    }
+
+    /// The host's state: loaded sets, their kinds, grants.
+    fn state<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.host.to_json())
+    }
+
+    /// The set that owns *kind* (bare, or `set:Kind`), or `None`.
+    fn owner(&self, kind: &str) -> Option<String> {
+        self.host.owner(kind).map(str::to_string)
+    }
+
+    /// `set:Kind` for a registered bare kind.
+    fn qualified(&self, kind: &str) -> Option<String> {
+        self.host.namespaces.qualified(kind)
+    }
+
+    /// Forget set *id*; returns the kinds it released.
+    fn unload(&mut self, id: &str) -> Vec<String> {
+        self.host.unload(id)
+    }
+
+    /// Take back every grant to set *id* (it is asked again next load).
+    fn revoke(&mut self, id: &str) -> PyResult<()> {
+        self.host.grants.revoke(id);
+        self.host.grants.save().map_err(PyValueError::new_err)
+    }
+
+    #[getter]
+    fn loaded(&self) -> Vec<String> {
+        self.host.loaded.keys().cloned().collect()
+    }
+}
+
+/// Read a manifest's text: `(manifest dict or None, findings)`.
+#[pyfunction]
+#[pyo3(signature = (text, drafts=None))]
+pub fn plugin_manifest<'py>(py: Python<'py>, text: &str, drafts: Option<bool>) -> PyResult<Bound<'py, PyAny>> {
+    let policy = drafts.map(|d| Policy { drafts: d }).unwrap_or_else(Policy::from_env);
+    let (m, findings) = weave_plugin::parse(text, policy);
+    to_py(py, &json!([m.map(|m| m.to_json()), findings]))
+}
+
+/// The contract revision table: every revision, its status, binders and
+/// digest.
+#[pyfunction]
+pub fn contract_table<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    let rows: Vec<J> = TABLE
+        .iter()
+        .map(|r| json!({
+            "contract": r.contract, "revision": r.revision(), "name": r.name(), "status": r.status.as_str(),
+            "binders": r.binders.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
+            "files": r.files.iter().map(|f| f.name).collect::<Vec<_>>(),
+            "digest": r.digest(), "frozen": r.frozen, "summary": r.summary,
+        }))
+        .collect();
+    to_py(py, &J::Array(rows))
+}
+
+/// Whether the named contract revision binds on this Weave: `None`, or the
+/// finding (`{rule, message}`) that refuses it. A retiring revision binds
+/// and comes back with its warning.
+#[pyfunction]
+#[pyo3(signature = (reference, drafts=None))]
+pub fn contract_bind<'py>(py: Python<'py>, reference: &str, drafts: Option<bool>) -> PyResult<Bound<'py, PyAny>> {
+    let policy = drafts.map(|d| Policy { drafts: d }).unwrap_or_else(Policy::from_env);
+    let out = match weave_contracts::bind_str(reference, policy) {
+        Ok(b) => match b.warning {
+            None => J::Null,
+            Some(w) => json!({"rule": w.rule, "message": w.message, "severity": "warning"}),
+        },
+        Err(e) => json!({"rule": e.rule, "message": e.message, "severity": "error"}),
+    };
+    to_py(py, &out)
+}

@@ -843,6 +843,37 @@ Tests:
 - **00 and 01:** the same, except two of the new declaration tests failed. Their fixture read every registered class, including nodes other tests register (`BulkAddOne`). It now reads the bundled suites' classes only, and the tests pass after the tests that register those nodes, in 00 and 01.
 - **Counts:** 1,399 passed and 15 skipped; the two plugin tests skip without the Silk and Veil checkouts.
 
+## P2: plugin sets, the contract table, Arrow values, native Veil
+
+Manifest step P2, done after P3 (P3 needed only C2). A plugin set is a directory with a `weave-plugin.toml`; Silk and Veil are each one. Weave loads sets in the manifest's six steps, keeps a table of every contract revision it binds, carries arrays as Arrow, reopens documents whose plugin is missing with ghost nodes, and runs Veil's Solve as a native kernel on the `navette` crate.
+
+### P2a (done): the contract table, manifests, capabilities, namespaces
+
+- **`rust/crates/weave-contracts`: the revision table.** Each contract's revisions are folders under `contracts/<contract>/<revision>/`, embedded in the crate:
+  - `weave-node 1.0`: the WIT world (`types.wit`, `host.wit`, `node.wit`); its binders are the `Kernel` trait (native kernels and Python's `PyKernel`, where 1.0 *is* the trait) and the component world (P4);
+  - `weave-control 1.0`: the method table, `methods.json`;
+  - `weave-ops 1.0`: the op kinds, `kinds.json`;
+  - `weave-plugin 1.0`: the manifest's JSON Schema.
+
+  Each row has a status (draft, stable, retiring, retired), its binders and the SHA-256 of its files, recorded when it became stable. Tests hold the digests, parse the WIT with `wit-parser`, and (in `weave-control`) check that the live method table and op kinds still equal the frozen files, so a change is a new revision, not an edit. `bind(reference, policy)` decides whether `"weave-node 1.0"` binds: an unknown contract is `WL400`, a revision this Weave does not have `WL401` (naming the ones it does), a draft without `WEAVE_CONTRACT_DRAFTS=1` `WL402`, a retired one `WL403`, a retiring one binds with `WL404`. `weave.handshake` now reads the revision from the table.
+- **`rust/crates/weave-plugin`: the host.**
+  - `manifest`: reads `weave-plugin.toml`. Unknown keys are warnings (`WL301`); a missing or ill-typed key, a bad id (lower-case dotted segments), a version that is not semver, a component outside the set's id, or a provider without its artefact key refuses the set (`WL300`–`WL310`).
+  - `resolve`: steps 1 and the static half of 2. The Weave range (`WL305`), requirements with Cargo-style ranges, ordered requirements first, transitively refused when one is missing or refused (`WL306`), cycles (`WL307`), duplicate ids (`WL308`, every copy refused). Each component's contract binds; a provider or native crate this Weave lacks skips that component with a warning (`WL311`); artefact digests (`WL312`); type schemas read (`WL318`).
+  - `capability`: what a set asks for (`fs`, `net`, `secrets` as lists, `threads`, `gpu`, `subprocess`, `control-api`, `ipc` as flags; `*` means any). `Grants` keeps a project's answers in `.weave/grants.json` (`weave-grants 1`); only what is new since the last answer is asked, and a refusal holds until it is revoked (`WL314`).
+  - `namespace`: every kind belongs to one set (`veil:VeilSolveNode`; `weave` for the host's own). Graph files keep bare names, which stay unambiguous because a set that would register a name another set owns is refused (`WL316`); a flat registry would silently replace the other set's class.
+  - `Host::load` runs steps 3 to 6 over a `Provider` and an `Asker`. Step 4 returns each component's declarations; the declaration lint runs on them (tier 1, the set's state manifest, kinds against the component's `nodes` list `WL317`, each node's capabilities within its set's `WL319`). An error refuses the set, and `Provider::discard` takes back every component that started; a warning loads it with a badge. `Report` says per set what loaded, what was skipped and why.
+- **Python** (`weave_rs.PluginHost`, `weave/plugin`).
+  - `weave_rs.PluginHost` runs the Rust host. Native components start in Rust, from the kernel crates compiled into `weave_rs`; other providers are a Python object with `instantiate`, `register`, `discard` and `reconcile`. Also `weave_rs.plugin_manifest`, `contract_table` and `contract_bind`.
+  - `weave.plugin.PluginHost` is that object for Python components. A package imports as `weave.plugins.<package>` (the name the suite loader and saved graphs use) into a scratch registry; its own classes are declared (hand-written ones probed, in an offscreen `QApplication` if there is none), and reach `NODE_REGISTRY` only at step 5. Classes from Weave's own modules that the import pulls in (Silk imports `weave.library`) go to the registry as before and are not the set's. A refused set's modules are forgotten. The types a package registers are known to the lint from then on.
+  - `python -m weave.plugin [ROOT...] [--plan] [--yes] [--project DIR] [--json]`. Roots default to `$WEAVE_PLUGIN_PATH`, the user plugin folder and `weave/plugins`; without `--yes` nothing new is granted.
+- **Manifests.** Silk (branch `p2-plugin-manifest`) asks for any host, named credentials, its data folder and the project, processes, threads and the control API. Veil (branch `p2-plugin-manifest`) asks for its library and refractiveindex.info's database folders, refractiveindex.info and GitHub, and threads, and lists its ten port types and its state manifest. Both list their nodes.
+
+**Tests.**
+- `weave-contracts` (`tests/revisions.rs` and unit tests): frozen digests, WIT parses, binding rules.
+- `weave-control` (`tests/contracts.rs`, 3): the live method table and op kinds are the frozen revisions; the handshake names the current one.
+- `weave-plugin` (7 unit tests, `tests/host.rs` 8): requirements first and namespaced; a set failing late leaves nothing registered (host kind taken, lint error, a component that does not start, a requirement refused); capabilities asked once per project and a refusal holding; a node asking for more than its set; skipped components; contract gating; duplicates and cycles.
+- `tests/test_plugin_host.py` (7): the same rules through Python with real packages (the registry and `sys.modules` unchanged after refusals, the host's class untouched), grants on disk and revoked, planning imports nothing, and **Silk (20 kinds) and Veil (22 kinds) load from their manifests**, each in its own process, with no finding above info.
+
 ## P3: the control API, and the ground for GPUI
 
 Manifest step P3. A Weave is now driven from outside through one API, `weave-control 1.0`, built in Rust: JSON-RPC 2.0 over document ops, queries and events, an MCP adapter over the same methods, and stdio and TCP transports. Python only lends it a Weave to serve. The same API is what a GPUI front end reaches the graph through, so the groundwork for replacing Qt is here too: a toolkit-free view crate and a GPUI shell over it.

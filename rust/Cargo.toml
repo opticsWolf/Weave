@@ -1,6 +1,14 @@
 [workspace]
 resolver = "2"
-members = ["crates/weave-control", "crates/weave-core", "crates/weave-lint", "crates/weave-py", "crates/weave-view"]
+members = [
+  "crates/weave-contracts",
+  "crates/weave-control",
+  "crates/weave-core",
+  "crates/weave-lint",
+  "crates/weave-plugin",
+  "crates/weave-py",
+  "crates/weave-view",
+]
 exclude = ["apps"]
 
 [workspace.package]

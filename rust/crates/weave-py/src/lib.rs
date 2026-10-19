@@ -30,6 +30,7 @@ mod convert;
 mod doc;
 mod history;
 mod lint;
+mod plugin;
 mod view;
 
 use std::sync::atomic::Ordering;
@@ -1231,6 +1232,10 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lint::declaration_signature, m)?)?;
     m.add_function(wrap_pyfunction!(lint::native_declarations, m)?)?;
     m.add_function(wrap_pyfunction!(lint::update_state_manifest, m)?)?;
+    m.add_class::<plugin::PluginHost>()?;
+    m.add_function(wrap_pyfunction!(plugin::plugin_manifest, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin::contract_table, m)?)?;
+    m.add_function(wrap_pyfunction!(plugin::contract_bind, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_form, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_form_rules, m)?)?;
     m.add_function(wrap_pyfunction!(view::view_group_spec, m)?)?;

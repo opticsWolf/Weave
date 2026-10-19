@@ -1,0 +1,354 @@
+# -*- coding: utf-8 -*-
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: LGPL-3.0-only
+
+Plugin sets from ``weave-plugin.toml`` (manifest P2).
+
+A plugin set is a directory with a ``weave-plugin.toml`` at its root; Silk
+and Veil are each one. :class:`PluginHost` loads the sets it finds in six
+steps, run by ``weave_rs.PluginHost`` (the Rust host, ``weave-plugin``):
+
+1. resolve -- manifests read, Weave ranges and requirements checked,
+   sets ordered;
+2. verify -- contract revisions, providers, artefact digests, and after
+   step 4 the declaration lint (``weave-lint`` tier 1 and the set's state
+   manifest): an error refuses the set, a warning loads it with a badge;
+3. grant -- capabilities new since the project's last answer are asked
+   (``ask``), and the answer is kept in ``<project>/.weave/grants.json``;
+4. instantiate -- each component starts: a ``python`` component is
+   imported here (:class:`PythonProvider`), a ``native`` one is looked up
+   among the kernel crates compiled into ``weave_rs``;
+5. register -- the kinds are claimed in the set's namespace (a kind
+   another set owns refuses the set) and reach ``NODE_REGISTRY``;
+6. reconcile -- ghost nodes of the new kinds in open documents are bound
+   (``on_reconcile``).
+
+A set that fails at any step is refused whole: its classes never reach
+the registry, its modules are forgotten, and no document changes.
+
+Python components import as ``weave.plugins.<package>`` -- the name the
+suite loader and every saved graph already use -- into a scratch registry
+first, so a set that imports and then fails a later step leaves nothing
+behind.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
+
+from weave.logger import get_logger
+
+log = get_logger(__name__)
+
+__all__ = ["PluginHost", "PythonProvider", "LoadReport", "default_roots", "host_kinds",
+           "grant_all", "grant_none", "MANIFEST"]
+
+MANIFEST = "weave-plugin.toml"
+
+Asker = Callable[[Dict[str, Any], List[str]], bool]
+
+
+def grant_all(_set: Dict[str, Any], _lines: List[str]) -> bool:
+    """An asker that says yes (tests, a CLI run with ``--yes``)."""
+    return True
+
+
+def grant_none(_set: Dict[str, Any], _lines: List[str]) -> bool:
+    """An asker that says no: only what the project granted before loads."""
+    return False
+
+
+def default_roots() -> List[Path]:
+    """Where sets are looked for: ``$WEAVE_PLUGIN_PATH`` (``os.pathsep``
+    separated), the user plugin directory, and Weave's own ``weave/plugins``."""
+    roots: List[Path] = []
+    for part in os.environ.get("WEAVE_PLUGIN_PATH", "").split(os.pathsep):
+        if part:
+            roots.append(Path(part))
+    try:
+        from weave.engine.suite_loader import user_plugin_dir
+        roots.append(user_plugin_dir())
+    except Exception:  # noqa: BLE001 - discovery must not raise
+        pass
+    import weave.plugins
+    roots.extend(Path(p) for p in list(weave.plugins.__path__)[:1])
+    return roots
+
+
+def host_kinds() -> List[str]:
+    """The kinds Weave itself provides (namespace ``weave``): the classes
+    ``weave.*`` registered outside ``weave.plugins``, and the native catalog."""
+    from weave.registry import NODE_REGISTRY
+    out = {cls.__name__ for cls in NODE_REGISTRY.get_all_nodes()
+           if cls.__module__.startswith("weave.") and not cls.__module__.startswith("weave.plugins.")}
+    try:
+        import weave_rs
+        out |= {d["kind"] for d in json.loads(weave_rs.native_declarations())}
+    except ImportError:
+        pass
+    return sorted(out)
+
+
+def _package_dir(set_dir: Path, module: str) -> Path:
+    top = module.split(".")[0]
+    return set_dir if set_dir.name == top else set_dir / top
+
+
+@dataclass
+class _Held:
+    """What a started Python component holds until register or discard."""
+    module: str
+    classes: List[type]
+    modules_before: frozenset
+    added_path: Optional[str]
+    preloaded: bool
+    registered: bool = False
+
+
+class PythonProvider:
+    """Starts ``python`` components: imports the package into a scratch
+    registry, declares its classes, and on register hands them to the
+    real one.
+
+    *on_reconcile(set_id, kinds) -> int* binds open documents' ghost nodes
+    of the new kinds (step 6); without it nothing is rebound.
+    """
+
+    def __init__(self, registry=None, on_reconcile: Optional[Callable[[str, List[str]], int]] = None):
+        from weave.registry import NODE_REGISTRY
+        self.registry = registry if registry is not None else NODE_REGISTRY
+        self.on_reconcile = on_reconcile
+        self._held: Dict[str, _Held] = {}
+
+    # -- the four calls weave_rs.PluginHost makes ------------------------
+
+    def instantiate(self, set_: Dict[str, Any], component: Dict[str, Any]) -> str:
+        from weave._discovery import import_node_tree
+        from weave.node.port_registry import PortRegistry
+        from weave.registry import NodeRegistry, using_registry
+        from weave.spec.declaration import declare_class
+        import weave.plugins
+
+        set_dir = Path(set_["dir"])
+        pkg = _package_dir(set_dir, component["module"])
+        if not (pkg / "__init__.py").is_file():
+            raise ImportError(f"no package {component['module']!r} at {pkg}")
+        name = f"weave.plugins.{pkg.name}"
+        before = frozenset(sys.modules)
+        types_before = set(PortRegistry._by_name)
+        added = None
+        if name in sys.modules:
+            # Imported before the host ran (an app that imports its suites):
+            # its classes are registered already.
+            classes = [c for c in self.registry.get_all_nodes() if _belongs(c.__module__, name)]
+            held = _Held(name, classes, before, None, preloaded=True, registered=True)
+        else:
+            parent = str(pkg.parent)
+            if parent not in weave.plugins.__path__:
+                weave.plugins.__path__.append(parent)
+                added = parent
+            scratch = NodeRegistry()
+            importlib.invalidate_caches()
+            try:
+                with using_registry(scratch):
+                    importlib.import_module(name)
+                    raised = import_node_tree(name)
+            except BaseException as exc:  # noqa: BLE001 - plugin isolation boundary
+                self._forget(name, before, added)
+                raise ImportError(f"{name}: {exc!r}") from exc
+            if raised:
+                self._forget(name, before, added)
+                first = next(iter(raised.items()))
+                raise ImportError(f"{len(raised)} module(s) did not import; {first[0]}: {first[1]!r}")
+            # A set's import can pull in Weave's own modules on the way
+            # (Silk imports weave.library): their classes are Weave's, not
+            # the set's, and go to the real registry as their import would.
+            own, others = [], []
+            for cls in scratch.get_all_nodes():
+                (own if _belongs(cls.__module__, name) else others).append(cls)
+            for cls in others:
+                if self.registry.get_node_class(cls.__name__) is None:
+                    self.registry.register(cls)
+            held = _Held(name, own, before, added, preloaded=False)
+        if any(_needs_probe(c) for c in held.classes):
+            _ensure_qapp()
+        decls = []
+        for cls in sorted(held.classes, key=lambda c: c.__name__):
+            try:
+                decl = dict(declare_class(cls))
+            except Exception as exc:  # noqa: BLE001 - reported as the step's failure
+                if not held.preloaded:
+                    self._forget(name, before, added)
+                raise RuntimeError(f"{cls.__name__} does not declare itself: {exc!r}") from exc
+            decl["provider"] = "python"
+            decls.append(decl)
+        self._held[component["id"]] = held
+        types = sorted(set(PortRegistry._by_name) - types_before)
+        return json.dumps({"declarations": decls, "types": types}, default=str)
+
+    def register(self, set_: Dict[str, Any], component: Dict[str, Any], kinds: List[str]) -> None:
+        held = self._held[component["id"]]
+        if held.registered:
+            return
+        for cls in held.classes:
+            self.registry.register(cls)
+        held.registered = True
+
+    def discard(self, set_: Dict[str, Any], component: Dict[str, Any]) -> None:
+        held = self._held.pop(component["id"], None)
+        if held is None or held.preloaded:
+            return
+        if held.registered:
+            for cls in held.classes:
+                if self.registry.get_node_class(cls.__name__) is cls:
+                    self.registry.unregister(cls)
+        self._forget(held.module, held.modules_before, held.added_path)
+
+    def reconcile(self, set_: Dict[str, Any], kinds: List[str]) -> int:
+        if self.on_reconcile is None:
+            return 0
+        return int(self.on_reconcile(set_["id"], list(kinds)) or 0)
+
+    # -- helpers ---------------------------------------------------------
+
+    @staticmethod
+    def _forget(name: str, before: frozenset, added_path: Optional[str]) -> None:
+        import weave.plugins
+        for mod in sorted(set(sys.modules) - before, reverse=True):
+            if _belongs(mod, name):
+                sys.modules.pop(mod, None)
+        if added_path is not None and added_path in weave.plugins.__path__:
+            weave.plugins.__path__.remove(added_path)
+
+    def classes(self, component_id: str) -> List[type]:
+        held = self._held.get(component_id)
+        return list(held.classes) if held else []
+
+
+def _needs_probe(cls: type) -> bool:
+    """A hand-written node class: its declaration is read from an instance."""
+    if getattr(cls, "node_definition", None) is not None:
+        return False
+    from weave.spec.definition import NodeDef
+    return not (isinstance(cls, type) and issubclass(cls, NodeDef))
+
+
+def _ensure_qapp() -> None:
+    """Probing a hand-written node builds its widgets, which needs a
+    ``QApplication``; a headless host gets an offscreen one."""
+    from PySide6.QtWidgets import QApplication
+    if QApplication.instance() is None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _ensure_qapp.app = QApplication([])  # type: ignore[attr-defined]
+
+
+def _belongs(module: str, prefix: str) -> bool:
+    return module == prefix or module.startswith(prefix + ".")
+
+
+@dataclass
+class LoadReport:
+    """What one :meth:`PluginHost.load` did (``weave_rs`` writes it)."""
+    data: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def loaded(self) -> List[str]:
+        return list(self.data.get("loaded", []))
+
+    @property
+    def refused(self) -> List[str]:
+        return list(self.data.get("refused", []))
+
+    @property
+    def sets(self) -> List[Dict[str, Any]]:
+        return list(self.data.get("sets", []))
+
+    def get(self, set_id: str) -> Optional[Dict[str, Any]]:
+        return next((s for s in self.sets if s["id"] == set_id), None)
+
+    def findings(self, severity: Optional[str] = None) -> List[Dict[str, Any]]:
+        out = [f for s in self.sets for f in s["findings"]]
+        return [f for f in out if severity is None or f["severity"] == severity]
+
+    def summary_lines(self) -> List[str]:
+        lines = []
+        for s in self.sets:
+            version = f" {s['version']}" if s.get("version") else ""
+            lines.append(f"{s['id']}{version}: {s['outcome']} ({len(s['kinds'])} kinds)")
+            for f in s["findings"]:
+                lines.append(f"  {f['severity']} {f['rule']} {f['location']}: {f['message']}")
+        if self.data.get("grants_error"):
+            lines.append(f"grants not saved: {self.data['grants_error']}")
+        return lines
+
+    def to_json(self, indent: Optional[int] = 2) -> str:
+        return json.dumps(self.data, indent=indent)
+
+
+class PluginHost:
+    """Loads plugin sets from their manifests.
+
+    *project* is the folder whose ``.weave/grants.json`` keeps the
+    capability answers (``None``: in memory, asked every run). *ask* is
+    called with the set (its manifest, plus ``asked``: what is new) and
+    lines describing it, and returns whether to grant; the default grants
+    nothing new. *providers* are the providers this Weave runs.
+    """
+
+    def __init__(self, *, project: Optional[os.PathLike] = None, ask: Optional[Asker] = None,
+                 providers: Sequence[str] = ("python", "native"), registry=None,
+                 on_reconcile: Optional[Callable[[str, List[str]], int]] = None,
+                 drafts: Optional[bool] = None, lint_types: bool = True):
+        import weave_rs
+        from weave.__about__ import __version__
+        from weave.spec.declaration import known_port_types
+
+        self.project = Path(project) if project is not None else None
+        grants = str(self.project / ".weave" / "grants.json") if self.project is not None else None
+        self.ask: Asker = ask or grant_none
+        self.provider = PythonProvider(registry, on_reconcile)
+        self._host = weave_rs.PluginHost(
+            __version__, list(providers), grants, drafts,
+            known_port_types() if lint_types else None, host_kinds())
+
+    def load(self, roots: Optional[Iterable[os.PathLike]] = None) -> LoadReport:
+        """Load every set under *roots* (default :func:`default_roots`) that
+        is not loaded yet."""
+        roots = [str(r) for r in (default_roots() if roots is None else roots)]
+        report = LoadReport(self._host.load(roots, self.provider, self.ask))
+        for line in report.summary_lines():
+            log.info("plugins: %s", line)
+        return report
+
+    def plan(self, roots: Optional[Iterable[os.PathLike]] = None) -> Dict[str, Any]:
+        """What would load, in what order, without starting anything."""
+        roots = [str(r) for r in (default_roots() if roots is None else roots)]
+        return self._host.plan(roots)
+
+    def state(self) -> Dict[str, Any]:
+        return self._host.state()
+
+    @property
+    def loaded(self) -> List[str]:
+        return self._host.loaded
+
+    def owner(self, kind: str) -> Optional[str]:
+        """The set that owns *kind* (``Kind`` or ``set:Kind``); ``weave``
+        for Weave's own."""
+        return self._host.owner(kind)
+
+    def qualified(self, kind: str) -> Optional[str]:
+        return self._host.qualified(kind)
+
+    def revoke(self, set_id: str) -> None:
+        """Forget every capability granted to *set_id*; it is asked again."""
+        self._host.revoke(set_id)

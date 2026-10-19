@@ -1,0 +1,12 @@
+package weave:node@1.0.0;
+
+/// What the host gives a running kernel.
+interface host {
+  /// The node's status line.
+  status: func(text: string);
+  /// Progress of this evaluation, 0.0 to 1.0.
+  progress: func(done: f32);
+  /// Whether this evaluation was cancelled; a long kernel checks between
+  /// iterations.
+  cancelled: func() -> bool;
+}

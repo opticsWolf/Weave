@@ -666,6 +666,9 @@ impl Control {
                     "contract": CONTRACT, "revision": REVISION, "op_schema": OP_SCHEMA,
                     "op_kinds": OP_KINDS, "server": "weave",
                     "methods": method_specs().iter().map(|m| m.name).collect::<Vec<_>>(),
+                    // Every contract revision this Weave binds (weave-contracts).
+                    "contracts": weave_contracts::TABLE.iter().filter(|r| r.binds())
+                        .map(|r| r.name()).collect::<Vec<_>>(),
                 }))
             }
             "weave.methods" => Ok(J::Array(method_specs().iter().map(MethodSpec::to_json).collect())),

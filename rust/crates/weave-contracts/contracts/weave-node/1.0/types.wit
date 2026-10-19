@@ -1,0 +1,41 @@
+package weave:node@1.0.0;
+
+/// The values a kernel reads and writes, and what it declares.
+interface types {
+  /// A large value: an Arrow IPC buffer holding an array, a table or a
+  /// tensor. A kernel reads only the slices it needs.
+  resource blob {
+    len: func() -> u64;
+    read: func(offset: u64, len: u64) -> list<u8>;
+  }
+
+  /// A value on a port or in a parameter. Small values travel as they
+  /// are; arrays and tables as Arrow (`array`).
+  variant value {
+    none,
+    boolean(bool),
+    int(s64),
+    float(f64),
+    text(string),
+    json(string),
+    array(blob),
+  }
+
+  record port {
+    name: string,
+    datatype: string,
+    required: bool,
+  }
+
+  /// A node kind, as `describe` lists it. `params-schema` is the control
+  /// schema of `weave-declaration-1`, as JSON.
+  record declaration {
+    kind: string,
+    version: string,
+    inputs: list<port>,
+    outputs: list<port>,
+    params-schema: string,
+    state-api: u32,
+    capabilities: list<string>,
+  }
+}

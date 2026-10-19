@@ -1,0 +1,623 @@
+//! # weave-plugin: the plugin host (manifest P2)
+//!
+//! A plugin set is a directory with a `weave-plugin.toml` at its root
+//! ([`manifest`]). Loading sets runs six steps, and a set that fails at
+//! any step is refused whole -- nothing of it stays registered, and no
+//! document is touched:
+//!
+//! 1. **Resolve** ([`resolve`]): read the manifests, check each set's
+//!    Weave range and requirements, order the sets.
+//! 2. **Verify**: contract revisions bind ([`weave_contracts`]), the host
+//!    has the providers and native crates, artefact digests match, type
+//!    schemas read; after instantiation, the declaration lint (`weave-lint`
+//!    tier 1, and the set's state manifest) -- an error refuses the set, a
+//!    warning loads it with a badge.
+//! 3. **Grant** ([`capability`]): capabilities new since the project's last
+//!    answer are asked; a refusal is recorded and refuses the set.
+//! 4. **Instantiate**: each component's provider starts and returns its
+//!    declarations ([`Provider::instantiate`]).
+//! 5. **Register**: the kinds are claimed in the set's namespace
+//!    ([`namespace`]) and made available ([`Provider::register`]).
+//! 6. **Reconcile**: document nodes of the new kinds are bound
+//!    ([`Provider::reconcile`]); a node whose kind is still missing stays a
+//!    ghost that keeps its state and wires.
+//!
+//! What a provider *is* stays outside this crate: the Python host imports
+//! modules, the native host looks crates up in its kernel catalog. This
+//! crate runs the steps and keeps the record ([`Report`]).
+
+pub mod capability;
+pub mod manifest;
+pub mod namespace;
+pub mod resolve;
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use semver::Version;
+use serde_json::{json, Value as J};
+use weave_core::declaration::Declaration;
+use weave_lint::{Finding, Severity};
+
+pub use capability::{Capabilities, Grant, Grants};
+pub use manifest::{discover, parse, Component, FoundSet, Manifest, ProviderKind, FILE_NAME};
+pub use namespace::Namespaces;
+pub use resolve::{resolve, HostInfo, Planned, Resolution};
+
+use manifest::finding;
+
+/// Every rule the host reports: the manifest's (`WL3xx`) and the
+/// contracts' (`WL4xx`).
+pub fn rules() -> Vec<(&'static str, Severity, &'static str)> {
+    let mut out: Vec<_> = manifest::RULES.to_vec();
+    for (rule, severity, text) in weave_contracts::RULES {
+        let severity = if *severity == "warning" { Severity::Warning } else { Severity::Error };
+        out.push((rule, severity, text));
+    }
+    out
+}
+
+/// What a started component offers.
+#[derive(Clone, Debug, Default)]
+pub struct Started {
+    pub declarations: Vec<Declaration>,
+    /// Port types it registered as it started (Python sets register theirs
+    /// on import), known to the declaration lint from here on.
+    pub types: Vec<String>,
+}
+
+impl From<Vec<Declaration>> for Started {
+    fn from(declarations: Vec<Declaration>) -> Self {
+        Started { declarations, types: Vec::new() }
+    }
+}
+
+/// What starts components and makes their kinds available.
+pub trait Provider {
+    /// Step 4: start *component* of *set* and read its declarations.
+    fn instantiate(&mut self, set: &Planned, component: &Component) -> Result<Started, String>;
+    /// Step 5: make *kinds* available (they are claimed already).
+    fn register(&mut self, set: &Planned, component: &Component, kinds: &[String]) -> Result<(), String>;
+    /// Take back what [`Provider::instantiate`] and [`Provider::register`]
+    /// did for *component*: its set was refused after it started.
+    fn discard(&mut self, set: &Planned, component: &Component);
+    /// Step 6: bind the document nodes of *kinds*; how many were bound.
+    fn reconcile(&mut self, _set: &Planned, _kinds: &[String]) -> Result<usize, String> {
+        Ok(0)
+    }
+}
+
+/// Who answers a grant request: a dialog, a policy, a test.
+pub trait Asker {
+    /// Whether *set* may have *new* (what it asks for that nobody has
+    /// answered yet). `lines` describes it for a person.
+    fn ask(&mut self, set: &Manifest, new: &Capabilities, lines: &[String]) -> bool;
+}
+
+/// Answers every request the same way.
+pub struct Always(pub bool);
+
+impl Asker for Always {
+    fn ask(&mut self, _: &Manifest, _: &Capabilities, _: &[String]) -> bool {
+        self.0
+    }
+}
+
+/// How a set's load ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Loaded,
+    /// It was loaded before this call; nothing was done.
+    AlreadyLoaded,
+    Refused,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Loaded => "loaded",
+            Outcome::AlreadyLoaded => "already loaded",
+            Outcome::Refused => "refused",
+        }
+    }
+}
+
+/// One component of a loaded set.
+#[derive(Clone, Debug)]
+pub struct LoadedComponent {
+    pub component: Component,
+    pub kinds: Vec<String>,
+}
+
+/// A set the host holds.
+#[derive(Clone, Debug)]
+pub struct LoadedSet {
+    pub manifest: Manifest,
+    pub dir: PathBuf,
+    pub components: Vec<LoadedComponent>,
+    /// Components the host skipped (no provider or crate yet), with why.
+    pub skipped: Vec<(Component, String)>,
+    /// What was granted at load.
+    pub granted: Capabilities,
+    /// Warnings and infos it loaded with: its badge.
+    pub findings: Vec<Finding>,
+}
+
+impl LoadedSet {
+    pub fn kinds(&self) -> Vec<String> {
+        self.components.iter().flat_map(|c| c.kinds.iter().cloned()).collect()
+    }
+}
+
+/// One set's line in a load report.
+#[derive(Clone, Debug)]
+pub struct SetReport {
+    /// The set id, or its directory's name if the manifest did not read.
+    pub id: String,
+    pub dir: PathBuf,
+    pub version: Option<String>,
+    pub outcome: Outcome,
+    /// Bare kinds registered.
+    pub kinds: Vec<String>,
+    /// `(component id, provider, "started" | "skipped" | "failed")`.
+    pub components: Vec<(String, &'static str, &'static str)>,
+    /// Document nodes bound at reconcile.
+    pub reconciled: usize,
+    pub findings: Vec<Finding>,
+}
+
+impl SetReport {
+    pub fn to_json(&self) -> J {
+        json!({
+            "id": self.id,
+            "dir": self.dir.display().to_string(),
+            "version": self.version,
+            "outcome": self.outcome.as_str(),
+            "kinds": self.kinds,
+            "components": self.components.iter().map(|(id, p, s)| json!({"id": id, "provider": p, "status": s}))
+                .collect::<Vec<_>>(),
+            "reconciled": self.reconciled,
+            "findings": self.findings,
+        })
+    }
+}
+
+/// What one [`Host::load`] did, set by set, in load order (refused sets
+/// last).
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub sets: Vec<SetReport>,
+    /// A problem writing the grants record (the loads stand).
+    pub grants_error: Option<String>,
+}
+
+impl Report {
+    pub fn get(&self, id: &str) -> Option<&SetReport> {
+        self.sets.iter().find(|s| s.id == id)
+    }
+
+    pub fn loaded(&self) -> Vec<&str> {
+        self.sets.iter().filter(|s| s.outcome == Outcome::Loaded).map(|s| s.id.as_str()).collect()
+    }
+
+    pub fn refused(&self) -> Vec<&str> {
+        self.sets.iter().filter(|s| s.outcome == Outcome::Refused).map(|s| s.id.as_str()).collect()
+    }
+
+    pub fn findings(&self) -> Vec<&Finding> {
+        self.sets.iter().flat_map(|s| s.findings.iter()).collect()
+    }
+
+    pub fn to_json(&self) -> J {
+        json!({
+            "sets": self.sets.iter().map(SetReport::to_json).collect::<Vec<_>>(),
+            "loaded": self.loaded(),
+            "refused": self.refused(),
+            "grants_error": self.grants_error,
+        })
+    }
+
+    /// One line per set and per finding, for a log or a terminal.
+    pub fn summary(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for s in &self.sets {
+            let version = s.version.as_deref().map(|v| format!(" {v}")).unwrap_or_default();
+            out.push(format!("{}{version}: {} ({} kinds)", s.id, s.outcome.as_str(), s.kinds.len()));
+            for f in &s.findings {
+                out.push(format!("  {} {} {}: {}", f.severity.name(), f.rule, f.location, f.message));
+            }
+        }
+        out
+    }
+}
+
+fn has_error(findings: &[Finding]) -> bool {
+    findings.iter().any(|f| f.severity == Severity::Error)
+}
+
+/// The plugin host: what is loaded, who owns which kind, what was granted.
+pub struct Host {
+    pub info: HostInfo,
+    pub grants: Grants,
+    pub namespaces: Namespaces,
+    pub loaded: BTreeMap<String, LoadedSet>,
+    /// Port types the host's registry knows, for the declaration lint
+    /// (`None` skips the type check).
+    pub known_types: Option<HashSet<String>>,
+}
+
+impl Host {
+    pub fn new(info: HostInfo, grants: Grants) -> Host {
+        Host { info, grants, namespaces: Namespaces::new(), loaded: BTreeMap::new(), known_types: None }
+    }
+
+    /// Claim the host's own kinds (namespace `weave`), so no set can take
+    /// them.
+    pub fn claim_host_kinds(&mut self, kinds: &[String]) -> Result<(), Vec<namespace::Taken>> {
+        self.namespaces.claim(namespace::HOST, kinds)
+    }
+
+    /// Steps 1 and 2 (static) only: what would load from *roots*, without
+    /// starting anything.
+    pub fn plan(&self, roots: &[PathBuf]) -> Resolution {
+        let found: Vec<FoundSet> = discover(roots, self.info.policy)
+            .into_iter()
+            .filter(|f| f.manifest.as_ref().map_or(true, |m| !self.loaded.contains_key(&m.id)))
+            .collect();
+        resolve(found, &self.info, &self.loaded_versions())
+    }
+
+    fn loaded_versions(&self) -> BTreeMap<String, Version> {
+        self.loaded.iter().map(|(id, s)| (id.clone(), s.manifest.version.clone())).collect()
+    }
+
+    /// Load every set under *roots* that is not loaded yet.
+    pub fn load(&mut self, roots: &[PathBuf], provider: &mut dyn Provider, asker: &mut dyn Asker) -> Report {
+        let mut report = Report::default();
+        let found = discover(roots, self.info.policy);
+        let mut fresh = Vec::new();
+        for f in found {
+            match &f.manifest {
+                Some(m) if self.loaded.contains_key(&m.id) => {
+                    let held = &self.loaded[&m.id];
+                    let mut findings = Vec::new();
+                    if held.manifest.version != m.version {
+                        findings.push(finding("WL308", Severity::Warning, &m.id, "plugin.version", format!(
+                            "{} {} is loaded; {} {} in {} waits for a restart (a reload swaps kernels from P4 on)",
+                            m.id, held.manifest.version, m.id, m.version, f.dir.display())));
+                    }
+                    report.sets.push(SetReport {
+                        id: m.id.clone(),
+                        dir: f.dir.clone(),
+                        version: Some(held.manifest.version.to_string()),
+                        outcome: Outcome::AlreadyLoaded,
+                        kinds: held.kinds(),
+                        components: Vec::new(),
+                        reconciled: 0,
+                        findings,
+                    });
+                }
+                _ => fresh.push(f),
+            }
+        }
+        let resolution = resolve(fresh, &self.info, &self.loaded_versions());
+        let mut refused = resolution.refused;
+        let mut grants_dirty = false;
+        for planned in resolution.order {
+            // A requirement refused at a later step refuses this set too.
+            let lost: Vec<String> = planned
+                .manifest
+                .requires
+                .iter()
+                .filter(|r| !self.loaded.contains_key(&r.id))
+                .map(|r| r.id.clone())
+                .collect();
+            if !lost.is_empty() {
+                let mut findings = planned.findings.clone();
+                for id in lost {
+                    findings.push(finding("WL306", Severity::Error, &planned.manifest.id, "plugin.requires",
+                                          format!("it requires {id}, which does not load")));
+                }
+                refused.insert(planned.manifest.id.clone(), (planned.dir.clone(), Some(planned.manifest.clone()), findings));
+                continue;
+            }
+            let line = self.load_one(planned, provider, asker, &mut grants_dirty);
+            report.sets.push(line);
+        }
+        for (key, (dir, manifest, findings)) in refused {
+            report.sets.push(SetReport {
+                id: manifest.as_ref().map(|m| m.id.clone()).unwrap_or(key),
+                dir,
+                version: manifest.as_ref().map(|m| m.version.to_string()),
+                outcome: Outcome::Refused,
+                kinds: Vec::new(),
+                components: Vec::new(),
+                reconciled: 0,
+                findings,
+            });
+        }
+        if grants_dirty {
+            if let Err(e) = self.grants.save() {
+                report.grants_error = Some(e);
+            }
+        }
+        report
+    }
+
+    /// Steps 3 to 6 for one resolved set.
+    fn load_one(
+        &mut self,
+        planned: Planned,
+        provider: &mut dyn Provider,
+        asker: &mut dyn Asker,
+        grants_dirty: &mut bool,
+    ) -> SetReport {
+        let id = planned.manifest.id.clone();
+        let mut findings = planned.findings.clone();
+        let mut line = SetReport {
+            id: id.clone(),
+            dir: planned.dir.clone(),
+            version: Some(planned.manifest.version.to_string()),
+            outcome: Outcome::Refused,
+            kinds: Vec::new(),
+            components: Vec::new(),
+            reconciled: 0,
+            findings: Vec::new(),
+        };
+        let skipped: Vec<(Component, String)> = planned
+            .manifest
+            .components
+            .iter()
+            .filter(|c| !planned.components.iter().any(|p| p.id == c.id))
+            .map(|c| {
+                let why = findings
+                    .iter()
+                    .find(|f| f.message.starts_with(&format!("{}:", c.id)))
+                    .map(|f| f.message.clone())
+                    .unwrap_or_default();
+                (c.clone(), why)
+            })
+            .collect();
+        for (c, _) in &skipped {
+            line.components.push((c.id.clone(), c.provider.as_str(), "skipped"));
+        }
+
+        // 3. Grant.
+        let wanted = &planned.manifest.capabilities;
+        let before = self.grants.refused(&id, wanted);
+        if !before.is_empty() {
+            findings.push(finding("WL314", Severity::Error, &id, "capabilities", format!(
+                "this project refused {id}: {} (change .weave/grants.json to ask again)",
+                before.describe().join("; "))));
+            line.findings = findings;
+            return line;
+        }
+        let new = self.grants.unanswered(&id, wanted);
+        if !new.is_empty() {
+            let yes = asker.ask(&planned.manifest, &new, &new.describe());
+            self.grants.answer(&id, &planned.manifest.version.to_string(), &new, yes);
+            *grants_dirty = true;
+            if !yes {
+                findings.push(finding("WL314", Severity::Error, &id, "capabilities",
+                                      format!("not granted: {}", new.describe().join("; "))));
+                line.findings = findings;
+                return line;
+            }
+        }
+
+        // 4. Instantiate, and 2 (dynamic): the declaration lint.
+        let mut started: Vec<(Component, Vec<Declaration>)> = Vec::new();
+        let mut new_types: Vec<String> = Vec::new();
+        let mut failed = false;
+        for c in &planned.components {
+            match provider.instantiate(&planned, c) {
+                Ok(s) => {
+                    new_types.extend(s.types);
+                    started.push((c.clone(), s.declarations));
+                }
+                Err(e) => {
+                    findings.push(finding("WL315", Severity::Error, &id, &c.id, format!("{} did not start: {e}", c.id)));
+                    line.components.push((c.id.clone(), c.provider.as_str(), "failed"));
+                    failed = true;
+                    break;
+                }
+            }
+        }
+        if !failed {
+            findings.extend(self.check_declarations(&planned, &started, &new_types));
+        }
+        if failed || has_error(&findings) {
+            for (c, _) in started.iter().rev() {
+                provider.discard(&planned, c);
+            }
+            line.findings = findings;
+            return line;
+        }
+
+        // 5. Register.
+        let all: Vec<String> = started.iter().flat_map(|(_, d)| d.iter().map(|d| d.kind.clone())).collect();
+        if let Err(taken) = self.namespaces.claim(&id, &all) {
+            for t in taken {
+                findings.push(finding("WL316", Severity::Error, &id, &t.name,
+                                      format!("{} is registered by {} already", t.name, t.owner)));
+            }
+            for (c, _) in started.iter().rev() {
+                provider.discard(&planned, c);
+            }
+            line.findings = findings;
+            return line;
+        }
+        let mut registered: Vec<LoadedComponent> = Vec::new();
+        for (c, decls) in &started {
+            let kinds: Vec<String> = decls.iter().map(|d| d.kind.clone()).collect();
+            if let Err(e) = provider.register(&planned, c, &kinds) {
+                findings.push(finding("WL315", Severity::Error, &id, &c.id, format!("{} did not register: {e}", c.id)));
+                self.namespaces.release(&id);
+                for (c, _) in started.iter().rev() {
+                    provider.discard(&planned, c);
+                }
+                line.findings = findings;
+                return line;
+            }
+            registered.push(LoadedComponent { component: c.clone(), kinds });
+        }
+        for c in &registered {
+            line.components.push((c.component.id.clone(), c.component.provider.as_str(), "started"));
+        }
+
+        // 6. Reconcile.
+        match provider.reconcile(&planned, &all) {
+            Ok(n) => line.reconciled = n,
+            Err(e) => findings.push(finding("WL315", Severity::Warning, &id, "reconcile",
+                                            format!("its nodes in the open document stay ghosts: {e}"))),
+        }
+
+        line.outcome = Outcome::Loaded;
+        line.kinds = all;
+        line.findings = findings.clone();
+        let granted = self.grants.granted(&id).intersect(wanted);
+        self.loaded.insert(id, LoadedSet {
+            manifest: planned.manifest,
+            dir: planned.dir,
+            components: registered,
+            skipped,
+            granted,
+            findings,
+        });
+        line
+    }
+
+    /// The declaration lint over a set's started components: tier 1, the
+    /// state manifest, kinds against the component lists (`WL317`) and
+    /// node capabilities against the set's (`WL319`).
+    fn check_declarations(
+        &mut self,
+        planned: &Planned,
+        started: &[(Component, Vec<Declaration>)],
+        new_types: &[String],
+    ) -> Vec<Finding> {
+        let id = planned.manifest.id.as_str();
+        let mut out = Vec::new();
+        if let Some(k) = self.known_types.as_mut() {
+            k.extend(new_types.iter().cloned());
+        }
+        let known_types = self.known_types.as_ref().map(|k| {
+            let mut k = k.clone();
+            k.extend(planned.manifest.types.iter().map(|t| t.name.clone()));
+            for req in &planned.manifest.requires {
+                if let Some(s) = self.loaded.get(&req.id) {
+                    k.extend(s.manifest.types.iter().map(|t| t.name.clone()));
+                }
+            }
+            k
+        });
+        let opts = weave_lint::Options { plugin: id.to_string(), known_types };
+        let decls: Vec<Declaration> = started.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
+        out.extend(weave_lint::lint_all(&decls, &opts));
+        if let Some(rel) = &planned.manifest.state_manifest {
+            let file = planned.dir.join(rel);
+            let read = std::fs::read_to_string(&file)
+                .map_err(|e| e.to_string())
+                .and_then(|t| serde_json::from_str::<J>(&t).map_err(|e| e.to_string()))
+                .and_then(|m| weave_lint::check_manifest(&m, &decls, &opts));
+            match read {
+                Ok(found) => out.extend(found),
+                Err(e) => out.push(finding("WL300", Severity::Error, id, "lint.state_manifest",
+                                           format!("{}: {e}", file.display()))),
+            }
+        }
+        for (c, decls) in started {
+            if c.nodes.is_empty() {
+                continue;
+            }
+            let have: Vec<&str> = decls.iter().map(|d| d.kind.as_str()).collect();
+            for listed in &c.nodes {
+                if !have.contains(&listed.as_str()) {
+                    out.push(finding("WL317", Severity::Warning, id, &format!("{}.nodes", c.id),
+                                     format!("{} lists {listed}, and does not provide it", c.id)));
+                }
+            }
+            for kind in &have {
+                if !c.nodes.iter().any(|n| n == kind) {
+                    out.push(finding("WL317", Severity::Warning, id, &format!("{}.nodes", c.id),
+                                     format!("{} provides {kind}, and does not list it", c.id)));
+                }
+            }
+        }
+        for d in &decls {
+            let asks = Capabilities::from_names(&d.capabilities);
+            if !asks.kinds_within(&planned.manifest.capabilities) {
+                let missing: Vec<&str> = asks
+                    .names()
+                    .into_iter()
+                    .filter(|n| !planned.manifest.capabilities.names().contains(n))
+                    .collect();
+                let mut f = finding("WL319", Severity::Error, id, "capabilities", format!(
+                    "{} asks for {}, which {id} does not request", d.kind, missing.join(", ")));
+                f.kind = d.kind.clone();
+                f.fix = Some(format!("add {} to [capabilities] in {FILE_NAME}", missing.join(", ")));
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// Forget set *id*: release its kinds. Returns them. (Its classes stay
+    /// where the provider put them; dropping those is the provider's.)
+    pub fn unload(&mut self, id: &str) -> Vec<String> {
+        self.loaded.remove(id);
+        self.namespaces.release(id)
+    }
+
+    /// The set that owns a kind (bare or full name).
+    pub fn owner(&self, kind: &str) -> Option<&str> {
+        let name = self.namespaces.resolve(kind)?;
+        self.namespaces.owner(name)
+    }
+
+    /// The host's state as JSON: loaded sets, kinds by set, grants.
+    pub fn to_json(&self) -> J {
+        json!({
+            "weave": self.info.weave.to_string(),
+            "providers": self.info.providers.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+            "crates": self.info.crates,
+            "drafts": self.info.policy.drafts,
+            "sets": self.loaded.values().map(|s| json!({
+                "id": s.manifest.id,
+                "version": s.manifest.version.to_string(),
+                "dir": s.dir.display().to_string(),
+                "kinds": s.kinds().iter().map(|k| namespace::qualify(&s.manifest.id, k)).collect::<Vec<_>>(),
+                "components": s.components.iter().map(|c| json!({
+                    "id": c.component.id, "provider": c.component.provider.as_str(), "kinds": c.kinds,
+                })).collect::<Vec<_>>(),
+                "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
+                "granted": s.granted.to_json(),
+                "badge": s.findings.iter().filter(|f| f.severity != Severity::Info).count(),
+            })).collect::<Vec<_>>(),
+            "grants": self.grants.to_json(),
+        })
+    }
+}
+
+/// [`HostInfo`] for a Weave of *version* with these providers and crates.
+pub fn host_info(version: &str, providers: &[ProviderKind], crates: &[&str], policy: weave_contracts::Policy)
+    -> Result<HostInfo, String> {
+    Ok(HostInfo {
+        weave: Version::parse(version).map_err(|e| format!("{version:?}: {e}"))?,
+        policy,
+        providers: providers.iter().copied().collect(),
+        crates: crates.iter().map(|c| c.to_string()).collect(),
+    })
+}
+
+/// Where a Python component's package lives: the set root when the module
+/// is the set directory's own name (Silk and Veil are their packages),
+/// else `<set>/<module>`.
+pub fn python_package_dir(set_dir: &Path, module: &str) -> PathBuf {
+    let top = module.split('.').next().unwrap_or(module);
+    if set_dir.file_name().is_some_and(|n| n == top) {
+        set_dir.to_path_buf()
+    } else {
+        set_dir.join(top)
+    }
+}

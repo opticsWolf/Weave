@@ -9,6 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 weave-core = { path = "../weave-core" }
+weave-contracts = { path = "../weave-contracts" }
 indexmap.workspace = true
 serde_json.workspace = true
 
