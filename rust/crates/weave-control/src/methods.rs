@@ -1,0 +1,318 @@
+//! What the control API answers: every method, with a summary and a JSON
+//! Schema of its parameters. `weave.methods` returns this table; the MCP
+//! adapter turns each entry into a tool.
+
+use serde_json::{json, Map, Value as J};
+
+/// One method of `weave-control`.
+#[derive(Clone, Debug)]
+pub struct MethodSpec {
+    pub name: &'static str,
+    pub summary: &'static str,
+    /// Reads only: nothing in the document changes.
+    pub read_only: bool,
+    /// The JSON Schema of its `params` object.
+    pub params: J,
+}
+
+impl MethodSpec {
+    pub fn to_json(&self) -> J {
+        json!({"name": self.name, "summary": self.summary, "read_only": self.read_only,
+               "params": self.params})
+    }
+}
+
+/// `(name, JSON type or schema, required, description)`.
+type Field = (&'static str, J, bool, &'static str);
+
+fn schema(fields: &[Field]) -> J {
+    let mut props = Map::new();
+    let mut required = Vec::new();
+    for (name, ty, req, desc) in fields {
+        let mut prop = if ty.is_string() { json!({"type": ty}) } else { ty.clone() };
+        prop["description"] = json!(desc);
+        props.insert((*name).into(), prop);
+        if *req {
+            required.push(json!(name));
+        }
+    }
+    json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
+}
+
+fn s() -> J {
+    json!("string")
+}
+fn b() -> J {
+    json!("boolean")
+}
+fn i() -> J {
+    json!("integer")
+}
+fn any() -> J {
+    json!({})
+}
+fn xy() -> J {
+    json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2})
+}
+fn uids() -> J {
+    json!({"type": "array", "items": {"type": "string"}})
+}
+fn op() -> J {
+    json!({"type": "object", "properties": {"op": {"type": "string", "enum": crate::ops::OP_KINDS}},
+           "required": ["op"]})
+}
+
+/// The whole method table, in the order `weave.methods` lists it.
+pub fn method_specs() -> Vec<MethodSpec> {
+    let m = |name, summary, read_only, fields: &[Field]| MethodSpec {
+        name,
+        summary,
+        read_only,
+        params: schema(fields),
+    };
+    vec![
+        m(
+            "weave.handshake",
+            "The contract and revision this server serves, its methods and op kinds. \
+           Name the revision you were written against; another major revision is refused.",
+            true,
+            &[("client", s(), false, "who is calling"), ("revision", s(), false, "e.g. \"1.0\"")],
+        ),
+        m("weave.methods", "Every method with a JSON Schema of its parameters.", true, &[]),
+        m(
+            "graph.describe",
+            "Every node (uid, kind, title, state, position, ports and which are connected, \
+           group), every wire as [src, output, dst, input], every group, and the history's state.",
+            true,
+            &[],
+        ),
+        m(
+            "node.describe",
+            "One node in full: its ports with their wires, every parameter (role, value, \
+           default, enabled), displays, the last error, facts of a dynamic node, actions.",
+            true,
+            &[("uid", s(), true, "the node")],
+        ),
+        m(
+            "graph.kinds",
+            "The node kinds that can be placed, as declarations (weave-declaration-1): ports, \
+           control schema, metadata.",
+            true,
+            &[("only", uids(), false, "only these kinds")],
+        ),
+        m(
+            "history.state",
+            "Undo and redo depth and labels, revision, generation, dirty flag, macro state.",
+            true,
+            &[],
+        ),
+        m(
+            "events.take",
+            "What changed since `since` (an event sequence number): engine and history events.",
+            true,
+            &[("since", i(), false, "the last sequence number seen; 0 for all kept")],
+        ),
+        m(
+            "graph.apply",
+            "Apply ops (the op schema, weave-ops 1) as one undoable step.",
+            false,
+            &[
+                ("ops", json!({"type": "array", "items": op()}), true, "the ops, in order"),
+                ("label", s(), false, "the undo step's name"),
+            ],
+        ),
+        m(
+            "ops.normalize",
+            "The ops as the server reads them (defaults filled, new uids chosen); nothing is applied.",
+            true,
+            &[("ops", json!({"type": "array", "items": op()}), true, "the ops")],
+        ),
+        m(
+            "node.add",
+            "Place a node of `kind` (a class name or native kind); one undo step with its first values.",
+            false,
+            &[
+                ("kind", s(), true, "from graph.kinds"),
+                ("pos", xy(), false, "[x, y]"),
+                ("title", s(), false, "its title"),
+                ("params", json!({"type": "object"}), false, "first values"),
+            ],
+        ),
+        m(
+            "node.remove",
+            "Remove nodes and their wires (a group they are in is dissolved), one undo step.",
+            false,
+            &[("uid", s(), false, "one node"), ("uids", uids(), false, "several")],
+        ),
+        m(
+            "wire.connect",
+            "Wire src.output to dst.input. Ports whose types do not connect are refused.",
+            false,
+            &[
+                ("src", s(), true, "source node"),
+                ("output", s(), true, "its output"),
+                ("dst", s(), true, "target node"),
+                ("input", s(), true, "its input"),
+                ("check_types", b(), false, "refuse incompatible types (default true)"),
+                ("replace", b(), false, "replace a wire already into the input (default true)"),
+            ],
+        ),
+        m(
+            "wire.disconnect",
+            "Cut the wire into dst.input.",
+            false,
+            &[("dst", s(), true, "target node"), ("input", s(), true, "its input")],
+        ),
+        m(
+            "param.set",
+            "Set a control's value as an edit; returns what the node holds after it.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "the control"),
+                ("value", any(), true, "the value"),
+                (
+                    "coalesce",
+                    json!({"type": "string", "enum": ["window", "run", "run_break"]}),
+                    false,
+                    "how it folds into the undo history",
+                ),
+            ],
+        ),
+        m(
+            "node.rename",
+            "Change a node's title.",
+            false,
+            &[("uid", s(), true, "the node"), ("title", s(), true, "the title")],
+        ),
+        m(
+            "node.set_state",
+            "NORMAL, PASSTHROUGH or DISABLED.",
+            false,
+            &[("uid", s(), true, "the node"), ("state", s(), true, "the state")],
+        ),
+        m(
+            "node.move",
+            "Move nodes: {uid: [x, y]}, one undo step.",
+            false,
+            &[("moves", json!({"type": "object", "additionalProperties": xy()}), true, "new positions")],
+        ),
+        m(
+            "node.resize",
+            "Resize a node.",
+            false,
+            &[("uid", s(), true, "the node"), ("size", xy(), true, "[w, h]")],
+        ),
+        m(
+            "node.minimize",
+            "Minimize or restore a node.",
+            false,
+            &[("uid", s(), true, "the node"), ("minimized", b(), true, "minimized or not")],
+        ),
+        m(
+            "node.color",
+            "A header colour, as a palette position (null: the theme's default).",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("color", json!({"type": ["integer", "null"]}), true, "palette position"),
+            ],
+        ),
+        m(
+            "port.add",
+            "Add a port at the end of its side.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "port name"),
+                ("datatype", s(), false, "default any"),
+                ("output", b(), false, "an output (default: an input)"),
+                ("description", s(), false, "tooltip"),
+            ],
+        ),
+        m(
+            "port.remove",
+            "Remove a port and its wires.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "port name"),
+                ("output", b(), false, "an output"),
+            ],
+        ),
+        m(
+            "group.create",
+            "Group nodes, laid out as the canvas would; returns the group's uid.",
+            false,
+            &[("uids", uids(), true, "two or more nodes"), ("title", s(), false, "the group's title")],
+        ),
+        m("group.remove", "Dissolve a group; its members stay.", false, &[("uid", s(), true, "the group")]),
+        m(
+            "node.press",
+            "Press a node's button: its handler runs; the values it sets are one undo step.",
+            false,
+            &[("uid", s(), true, "the node"), ("action", s(), true, "the button's name")],
+        ),
+        m("history.undo", "Undo the last step.", false, &[]),
+        m("history.redo", "Redo the last undone step.", false, &[]),
+        m(
+            "history.begin",
+            "Open a macro: the edits until history.end are one undo step.",
+            false,
+            &[("label", s(), false, "the step's name")],
+        ),
+        m("history.end", "Close the macro history.begin opened.", false, &[]),
+        m("history.mark_clean", "Mark the current state as saved.", false, &[]),
+        m(
+            "graph.evaluate",
+            "Evaluate every dirty node (reachable from `roots`); returns errors and what stays dirty.",
+            false,
+            &[
+                ("roots", uids(), false, "only what these need"),
+                ("parallel", b(), false, "independent nodes at once"),
+            ],
+        ),
+        m(
+            "node.request",
+            "An output's value, evaluating what it needs first.",
+            false,
+            &[("uid", s(), true, "the node"), ("port", s(), true, "an output")],
+        ),
+        m(
+            "node.cached",
+            "An output's last computed value, evaluating nothing.",
+            true,
+            &[("uid", s(), true, "the node"), ("port", s(), true, "an output")],
+        ),
+        m("node.trigger", "Run a node now, manual nodes too.", false, &[("uid", s(), true, "the node")]),
+        m(
+            "session.save",
+            "The graph as a session file (weave-document-1).",
+            true,
+            &[("sections", json!({"type": "object"}), false, "the host's own top-level keys")],
+        ),
+        m(
+            "session.load",
+            "Load a session file into the graph.",
+            false,
+            &[("text", s(), true, "the file's text")],
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_method_has_a_schema_and_a_unique_name() {
+        let specs = method_specs();
+        let mut names: Vec<&str> = specs.iter().map(|m| m.name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), specs.len());
+        for m in &specs {
+            assert_eq!(m.params["type"], "object", "{}", m.name);
+        }
+    }
+}
