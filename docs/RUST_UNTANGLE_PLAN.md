@@ -919,6 +919,11 @@ C1 made a missing class survivable: a load builds a placeholder with the saved p
 - **A document whose plugin is missing reopens with ghost nodes and saves back unchanged**: met, headless and on the canvas, and loading the plugin later binds them in place.
 - **Native Solve matches the Python path within 1e-12 and is faster per evaluation**: met. The arrays are equal over 378 comparisons, and native is 1.2 to 1.6 times faster at the sizes measured.
 
+**Suites** (with the Silk and Veil checkouts in `$WEAVE_PLUGIN_SOURCES`, so the gate tests run):
+- **11:** exactly at the P3 baseline, 18 failed, the same tests; 1,570 passed (156 new tests) and 13 skipped (the plugin tests now run).
+- **00 and 01:** the same, plus the 26 empty-array cases of `test_numpy_in_and_out_without_a_copy`. Those ran before a fix to the test itself: an empty array is copied, not borrowed, so its view is writable by the rule P2c set. In 01 the intermittent F3 focus test passed.
+- **Rust:** workspace clippy is clean and every test passes.
+
 **Left for later steps.**
 - The control API cannot load plugins yet. `plugins.load`, `plugins.list`, `document.reconcile` and `node.form` belong in a `weave-control 1.1`, which starts as a draft revision in the table.
 - The canvas does not drive `PluginHost` yet: its suite menu still goes through the suite loader, which rehydrates on its own.
