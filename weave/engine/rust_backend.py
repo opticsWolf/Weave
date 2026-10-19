@@ -41,6 +41,9 @@ A definition's main-thread hooks run on the engine too (C2): pressing an
 ``NodeUI`` whose calls the engine applies (displays, ``set``, enabled
 flags, labels, the activity indicator, ``execute``).
 
+A definition declared ``Execution.PROCESS`` / ``PROCESS_MANUAL`` computes
+in a worker process (``weave.engine.process_pool``), without Qt.
+
 Not yet: dynamic definitions (``structure_keys``, manifest P1).  The
 module imports without the extension; :func:`available` says whether it
 is installed.
@@ -125,6 +128,30 @@ class _DefinitionKernel:
     def set_state(self, state: Any) -> None:
         if state:
             self.logic.set_state(state)
+
+
+class _ProcessKernel(_DefinitionKernel):
+    """``Execution.PROCESS*``: ``compute`` runs in a worker process
+    (``weave.engine.process_pool``), on a fresh instance of the definition;
+    the hooks run here, on this instance. The engine sees an ordinary
+    kernel: the job's thread waits (without the GIL) while the worker
+    computes, relaying its displays, progress and streamed previews to the
+    job's context; an engine cancel reaches the worker."""
+
+    __slots__ = ()
+
+    def compute(self, inputs: Dict[str, Any], ctx: Any) -> Any:
+        from functools import partial
+        from weave.engine.process_pool import apply_frame, definition_compute, run_in_process
+        return run_in_process(partial(definition_compute, type(self.logic)), dict(inputs),
+                              cancelled=ctx.is_cancelled,
+                              on_frame=lambda frame: apply_frame(frame, ctx))
+
+
+def _kernel_for(defn: Type[Any]) -> _DefinitionKernel:
+    """The engine kernel of a definition: in this process, or in a worker."""
+    cls = _ProcessKernel if defn.execution.is_process else _DefinitionKernel
+    return cls(defn())
 
 
 class _SourceKernel:
@@ -339,7 +366,7 @@ class RustGraph:
                         defn.__name__, kind, why)
         inputs, outputs, params = _spec_of(defn)
         node_id = self.engine.add_python_node(
-            _DefinitionKernel(defn()), defn.__name__, inputs, outputs, params,
+            _kernel_for(defn), defn.__name__, inputs, outputs, params,
             manual=defn.execution.is_manual, title=title)
         node = RustNode(self, node_id, defn)
         self.nodes.append(node)

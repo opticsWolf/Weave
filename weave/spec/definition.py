@@ -60,20 +60,34 @@ class Execution(Enum):
     ``MANUAL``           main thread                    ``ui.execute()``
     ``THREADED``         worker thread                  upstream / edits
     ``THREADED_MANUAL``  worker thread                  ``ui.execute()``
+    ``PROCESS``          worker process                 upstream / edits
+    ``PROCESS_MANUAL``   worker process                 ``ui.execute()``
     ===================  =============================  ==================
+
+    A process node's ``compute`` runs on a fresh instance of the
+    definition in a worker process (``weave.engine.process_pool``): its
+    inputs and outputs must pickle, and it keeps no state on ``self``
+    between runs. Its ``ctx`` calls come back as previews; its buttons
+    and ``on_finished`` run in the host's process, as for any node.
     """
     ACTIVE = "active"
     MANUAL = "manual"
     THREADED = "threaded"
     THREADED_MANUAL = "threaded_manual"
+    PROCESS = "process"
+    PROCESS_MANUAL = "process_manual"
 
     @property
     def is_manual(self) -> bool:
-        return self in (Execution.MANUAL, Execution.THREADED_MANUAL)
+        return self in (Execution.MANUAL, Execution.THREADED_MANUAL, Execution.PROCESS_MANUAL)
 
     @property
     def is_threaded(self) -> bool:
         return self in (Execution.THREADED, Execution.THREADED_MANUAL)
+
+    @property
+    def is_process(self) -> bool:
+        return self in (Execution.PROCESS, Execution.PROCESS_MANUAL)
 
 
 # ───────────────────────────── host interfaces ────────────────────────────

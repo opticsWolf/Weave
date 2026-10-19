@@ -32,6 +32,7 @@ from PySide6.QtWidgets import QFormLayout
 
 from weave.logger import get_logger
 from weave.node.base import ActiveNode, ManualNode
+from weave.node.multiprocess import MultiprocessingManualNode, MultiprocessingNode
 from weave.node.threaded import ThreadedManualNode, ThreadedNode
 from weave.node.port_utils import ConnectionFactory, PortUtils
 from weave.spec.definition import Execution, NodeDef
@@ -46,7 +47,8 @@ from weave.widgetcore.spec_render import (bind_control, create_row_widget,
 log = get_logger("SpecHost")
 
 __all__ = ["canvas_class", "SpecActiveNode", "SpecManualNode",
-           "SpecThreadedNode", "SpecThreadedManualNode"]
+           "SpecThreadedNode", "SpecThreadedManualNode", "SpecProcessNode",
+           "SpecProcessManualNode"]
 
 
 class _QtComputeContext:
@@ -472,7 +474,8 @@ class _SpecHostMixin:
     def cleanup(self) -> None:
         self._parked_wires.clear()
         self._parked_values.clear()
-        if type(self).node_definition.execution.is_threaded:
+        execution = type(self).node_definition.execution
+        if execution.is_threaded or execution.is_process:
             self.cancel_compute()
         try:
             self.logic.cleanup()
@@ -514,11 +517,44 @@ class SpecThreadedManualNode(_SpecHostMixin, ThreadedManualNode):  # noqa: WV101
     spec_display = Signal(str, object)
 
 
+class _SpecProcessMixin:
+    """A process definition on the canvas (``Execution.PROCESS*``, C2): the
+    multiprocess node machinery ships ``compute`` -- the definition's, on a
+    fresh instance in the worker (``process_pool.definition_compute``,
+    set per class by :func:`canvas_class`) -- and the worker's ``ctx``
+    calls come back as preview frames: displays here, progress and
+    streamed outputs as the multiprocess node shows them."""
+
+    def _on_intermediate_result(self, results: object) -> None:
+        if isinstance(results, dict) and "_display" in results:
+            if getattr(self, "_is_computing", False) and isinstance(results["_display"], dict):
+                for name, value in results["_display"].items():
+                    self._apply_display(name, value)
+            results = {k: v for k, v in results.items() if k != "_display"}
+            if not results:
+                return
+        super()._on_intermediate_result(results)
+
+
+class SpecProcessNode(_SpecProcessMixin, _SpecHostMixin,  # noqa: WV101, WV103
+                      MultiprocessingNode):
+    """Canvas base for ``Execution.PROCESS`` definitions."""
+    spec_display = Signal(str, object)
+
+
+class SpecProcessManualNode(_SpecProcessMixin, _SpecHostMixin,  # noqa: WV101, WV103
+                            MultiprocessingManualNode):
+    """Canvas base for ``Execution.PROCESS_MANUAL`` definitions."""
+    spec_display = Signal(str, object)
+
+
 _BASES: Dict[Execution, type] = {
     Execution.ACTIVE: SpecActiveNode,
     Execution.MANUAL: SpecManualNode,
     Execution.THREADED: SpecThreadedNode,
     Execution.THREADED_MANUAL: SpecThreadedManualNode,
+    Execution.PROCESS: SpecProcessNode,
+    Execution.PROCESS_MANUAL: SpecProcessManualNode,
 }
 
 _CLASS_ATTR = "_weave_canvas_class"
@@ -542,6 +578,11 @@ def canvas_class(defn: Type[NodeDef]) -> type:
         "__qualname__": defn.__qualname__,
         "__doc__": defn.__doc__,
     })
+    if defn.execution.is_process:
+        # What the worker runs: picklable, by reference to the definition.
+        from functools import partial
+        from weave.engine.process_pool import definition_compute
+        namespace["compute"] = staticmethod(partial(definition_compute, defn))
     cls = type(defn.__name__, (_BASES[defn.execution],), namespace)
     setattr(defn, _CLASS_ATTR, cls)
     return cls

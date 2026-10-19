@@ -51,7 +51,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Type, Union
 
-from weave.engine.rust_backend import _DefinitionKernel, _SourceKernel, _spec_of
+from weave.engine.rust_backend import _SourceKernel, _kernel_for, _spec_of
 
 try:  # optional: the compiled extension (rust/crates/weave-py)
     import weave_rs
@@ -107,7 +107,7 @@ class RustDocument:
         if defn is None:
             return None
         inputs, outputs, params = _spec_of(defn)
-        return (_DefinitionKernel(defn()), inputs, outputs, params,
+        return (_kernel_for(defn), inputs, outputs, params,
                 bool(defn.execution.is_manual))
 
     def register(self, definition: Type[Any]) -> None:
