@@ -40,10 +40,42 @@ pub fn zig() -> Option<Vec<String>> {
 /// weave-node 1.*minor*) into a component at *out*. Returns how long the
 /// compile and the componentizing took.
 pub fn build_c_guest(source: &Path, minor: u32, out: &Path) -> std::time::Duration {
+    build_c_guest_in(source, &wit_dir(minor), out)
+}
+
+/// A world of weave-node 1.1 that also imports the WASI sockets a client
+/// needs (`world node` of package `weave-test:net`), written into *dir*.
+pub fn net_world(dir: &Path) -> PathBuf {
+    let deps = dir.join("deps");
+    let node = deps.join("weave-node");
+    std::fs::create_dir_all(&node).unwrap();
+    for e in std::fs::read_dir(wit_dir(1)).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "wit") {
+            std::fs::copy(&p, node.join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let wasi = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/wasi-lookup/deps");
+    for f in ["io.wit", "clocks.wit", "sockets.wit"] {
+        std::fs::copy(wasi.join(f), deps.join(f)).unwrap();
+    }
+    std::fs::write(
+        dir.join("world.wit"),
+        "package weave-test:net;\n\nworld node {\n  include weave:node/node@1.1.0;\n  \
+         import wasi:sockets/instance-network@0.2.12;\n  import wasi:sockets/ip-name-lookup@0.2.12;\n  \
+         import wasi:sockets/tcp-create-socket@0.2.12;\n  import wasi:sockets/tcp@0.2.12;\n  \
+         import wasi:io/poll@0.2.12;\n}\n",
+    )
+    .unwrap();
+    dir.to_path_buf()
+}
+
+/// Build *source* against the `node` world of the WIT folder *wit*.
+pub fn build_c_guest_in(source: &Path, wit: &Path, out: &Path) -> std::time::Duration {
     let t = std::time::Instant::now();
     let zig = zig().expect("zig (pip install ziglang)");
     let gen = out.with_extension("bindings");
-    c_bindings(&wit_dir(minor), &gen);
+    c_bindings(wit, &gen);
     let module = out.with_extension("core.wasm");
     let mut cmd = Command::new(&zig[0]);
     cmd.args(&zig[1..])

@@ -21,6 +21,7 @@ pub mod backend;
 pub mod conform;
 pub mod kernel;
 pub mod library;
+pub mod net;
 pub mod process;
 #[cfg(feature = "wasm")]
 pub mod wasm;

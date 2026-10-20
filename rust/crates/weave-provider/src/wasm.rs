@@ -31,6 +31,7 @@ use weave_core::declaration::{ControlDecl, Declaration, Meta, PortDecl, StateDec
 use weave_node::{Host, Value};
 
 use crate::backend::{read_declarations, versioned_copy, Backend};
+use crate::net::{LookupError, Policy, Use};
 
 /// An array lent to or made by a guest (`weave:node/types.blob`).
 pub struct Blob {
@@ -115,9 +116,7 @@ impl Sandbox {
     /// The sandbox *caps* grant: `fs` entries become directories
     /// (`$PROJECT` seen as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME`
     /// as `/home`, other paths as themselves; one that does not exist is
-    /// left out), `net` allows sockets and name lookups. Host names are not
-    /// matched address by address yet: a set granted any host may reach
-    /// any address.
+    /// left out), `net` entries are checked host by host ([`crate::net`]).
     pub fn from_capabilities(caps: &weave_plugin::Capabilities, project: Option<&Path>, plugin_data: Option<&Path>) -> Sandbox {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let mut dirs = Vec::new();
@@ -139,24 +138,90 @@ impl Sandbox {
         Sandbox { dirs, net }
     }
 
-    fn wasi(&self, attempts: Arc<std::sync::atomic::AtomicUsize>) -> Result<WasiCtx, String> {
+    fn wasi(&self, attempts: Arc<std::sync::atomic::AtomicUsize>) -> Result<(WasiCtx, Arc<Policy>), String> {
         let mut b = WasiCtxBuilder::new();
         b.inherit_stderr();
         for (host, guest, write) in &self.dirs {
             let perms = if *write { wasmtime_wasi::FsPerms::ReadWrite } else { wasmtime_wasi::FsPerms::ReadOnly };
             b.preopened_dir(host, guest, perms).map_err(|e| format!("{}: {e:#}", host.display()))?;
         }
-        let allowed = self.net.is_some();
-        b.allow_ip_name_lookup(allowed);
+        // Entries that do not read grant nothing (the manifest lint reports
+        // them, WL322).
+        let (policy, _) = Policy::new(self.net.as_deref().unwrap_or_default(), attempts);
+        let policy = Arc::new(policy);
+        // Name lookups are Weave's own (`lookup` below); wasmtime's stays off.
+        b.allow_ip_name_lookup(false);
         b.allow_tcp(true);
         b.allow_udp(true);
-        b.socket_addr_check(move |_, _| {
-            if !allowed {
-                attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            Box::pin(async move { allowed })
+        let check = policy.clone();
+        b.socket_addr_check(move |addr, how| {
+            use wasmtime_wasi::sockets::SocketAddrUse as U;
+            let how = match how {
+                U::TcpBind | U::UdpBind => Use::Bind,
+                U::TcpListen | U::TcpAccept => Use::Listen,
+                U::TcpConnect => Use::Connect,
+                U::UdpSend | U::UdpReceive => Use::Send,
+            };
+            let ok = check.allows(&addr, how);
+            Box::pin(async move { ok })
         });
-        Ok(b.build())
+        Ok((b.build(), policy))
+    }
+}
+
+/// WASI's `ip-name-lookup`, answered by the component's [`Policy`]: a name
+/// no `net` entry grants is refused, and a granted name's addresses become
+/// reachable.
+mod lookup {
+    wasmtime::component::bindgen!({
+        path: "wit/wasi-lookup",
+        world: "lookup",
+        imports: { default: trappable },
+        with: {
+            "wasi:io": wasmtime_wasi::p2::bindings::io,
+            "wasi:sockets/network": wasmtime_wasi::p2::bindings::sockets::network,
+            "wasi:sockets/ip-name-lookup.resolve-address-stream": super::Addresses,
+        },
+        require_store_data_send: true,
+    });
+}
+
+/// The answer to one lookup, read address by address.
+pub struct Addresses(std::vec::IntoIter<std::net::IpAddr>);
+
+#[wasmtime_wasi::async_trait]
+impl wasmtime_wasi::p2::Pollable for Addresses {
+    async fn ready(&mut self) {}
+}
+
+use lookup::wasi::sockets::ip_name_lookup as ipnl;
+use wasmtime_wasi::p2::bindings::sockets::network::{ErrorCode, IpAddress, Network};
+
+impl ipnl::Host for GuestState {
+    fn resolve_addresses(&mut self, network: Resource<Network>, name: String) -> R<Result<Resource<Addresses>, ErrorCode>> {
+        self.table.get(&network)?;
+        let answer = match self.net.resolve(&name) {
+            Ok(addrs) => Ok(self.table.push(Addresses(addrs.into_iter()))?),
+            Err(LookupError::Denied) => Err(ErrorCode::AccessDenied),
+            Err(LookupError::Invalid) => Err(ErrorCode::InvalidArgument),
+            Err(LookupError::Unresolvable) => Err(ErrorCode::NameUnresolvable),
+        };
+        Ok(answer)
+    }
+}
+
+impl ipnl::HostResolveAddressStream for GuestState {
+    fn resolve_next_address(&mut self, stream: Resource<Addresses>) -> R<Result<Option<IpAddress>, ErrorCode>> {
+        Ok(Ok(self.table.get_mut(&stream)?.0.next().map(Into::into)))
+    }
+
+    fn subscribe(&mut self, stream: Resource<Addresses>) -> R<Resource<wasmtime_wasi::p2::DynPollable>> {
+        wasmtime_wasi::p2::subscribe(&mut self.table, stream)
+    }
+
+    fn drop(&mut self, stream: Resource<Addresses>) -> R<()> {
+        self.table.delete(stream)?;
+        Ok(())
     }
 }
 
@@ -166,6 +231,7 @@ pub struct GuestState {
     wasi: WasiCtx,
     limits: StoreLimits,
     host: Option<CallHost>,
+    net: Arc<Policy>,
 }
 
 impl GuestState {
@@ -384,6 +450,11 @@ impl WasmBackend {
         }
         let mut linker: Linker<GuestState> = Linker::new(engine);
         wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("{e:#}"))?;
+        // Weave answers name lookups itself (the `net` grant, by host name).
+        linker.allow_shadowing(true);
+        ipnl::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
+            .map_err(|e| format!("{e:#}"))?;
+        linker.allow_shadowing(false);
         let pre = match wanted.minor {
             0 => {
                 v10::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
@@ -419,11 +490,13 @@ impl WasmBackend {
     }
 
     fn instantiate(&self) -> Result<Instance, String> {
+        let (wasi, net) = self.sandbox.wasi(self.refused_net.clone())?;
         let state = GuestState {
             table: ResourceTable::new(),
-            wasi: self.sandbox.wasi(self.refused_net.clone())?,
+            wasi,
             limits: StoreLimitsBuilder::new().memory_size(self.limits.memory).trap_on_grow_failure(true).build(),
             host: None,
+            net,
         };
         let engine = engine(self.fuel);
         let mut store = Store::new(engine, state);

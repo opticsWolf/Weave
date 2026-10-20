@@ -1,0 +1,8 @@
+// The one WASI interface Weave implements itself for WASM components:
+// name lookup, so a `net` grant is checked by host name (see src/net.rs).
+// The other files are wasmtime-wasi 49's own copies of the WASI 0.2.12 WIT.
+package weave:sandbox;
+
+world lookup {
+  import wasi:sockets/ip-name-lookup@0.2.12;
+}

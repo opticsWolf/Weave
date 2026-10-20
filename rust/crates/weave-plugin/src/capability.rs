@@ -14,6 +14,7 @@
 //! to what its set asked for (`WL319`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value as J};
@@ -228,7 +229,12 @@ impl Capabilities {
             };
             match key.as_str() {
                 "fs" => c.fs = list(&mut problems),
-                "net" => c.net = list(&mut problems),
+                "net" => {
+                    c.net = list(&mut problems);
+                    for bad in c.net.iter().filter_map(|e| NetEntry::parse(e).err()) {
+                        problems.push(("net".into(), "WL322", bad));
+                    }
+                }
                 "secrets" => c.secrets = list(&mut problems),
                 "threads" => c.threads = flag(&mut problems),
                 "gpu" => c.gpu = flag(&mut problems),
@@ -243,6 +249,88 @@ impl Capabilities {
             }
         }
         (c, problems)
+    }
+}
+
+/// One `net` entry: `*`, a host (`example.org`, `example.org:443`), every
+/// name under a domain (`*.example.org`), an address (`192.0.2.7`,
+/// `[2001:db8::1]:8080`) or a network (`10.0.0.0/8`). A WASM component is
+/// held to them host by host (`weave_provider::net`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetEntry {
+    Any,
+    /// A host name (lower case, no trailing dot).
+    Name { name: String, port: Option<u16> },
+    /// Names ending in `.suffix`.
+    Under { suffix: String, port: Option<u16> },
+    /// Addresses in `addr/prefix`.
+    Net { addr: IpAddr, prefix: u8, port: Option<u16> },
+}
+
+fn net_port(text: &str) -> Result<u16, String> {
+    text.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| format!("{text:?} is not a port"))
+}
+
+pub fn normal_host(name: &str) -> String {
+    name.trim_end_matches('.').to_ascii_lowercase()
+}
+
+pub fn host_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|l| {
+            !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
+
+impl NetEntry {
+    /// Read one entry of a `net` list.
+    pub fn parse(text: &str) -> Result<NetEntry, String> {
+        let t = text.trim();
+        if t == "*" {
+            return Ok(NetEntry::Any);
+        }
+        // [v6] or [v6]:port
+        if let Some(rest) = t.strip_prefix('[') {
+            let (inside, after) = rest.split_once(']').ok_or_else(|| format!("{text:?}: no closing ]"))?;
+            let addr: IpAddr = inside.parse().map_err(|_| format!("{text:?}: {inside:?} is not an address"))?;
+            let port = match after {
+                "" => None,
+                p => Some(net_port(p.strip_prefix(':').ok_or_else(|| format!("{text:?}: expected :port after ]"))?)?),
+            };
+            return Ok(NetEntry::Net { addr, prefix: if addr.is_ipv4() { 32 } else { 128 }, port });
+        }
+        // A network.
+        if let Some((a, p)) = t.split_once('/') {
+            let addr: IpAddr = a.parse().map_err(|_| format!("{text:?}: {a:?} is not an address"))?;
+            let max = if addr.is_ipv4() { 32 } else { 128 };
+            let prefix = p.parse::<u8>().ok().filter(|p| *p <= max).ok_or_else(|| format!("{text:?}: bad prefix {p:?}"))?;
+            return Ok(NetEntry::Net { addr, prefix, port: None });
+        }
+        // A bare address (v6 has more than one colon).
+        if let Ok(addr) = t.parse::<IpAddr>() {
+            return Ok(NetEntry::Net { addr, prefix: if addr.is_ipv4() { 32 } else { 128 }, port: None });
+        }
+        let (host, port) = match t.rsplit_once(':') {
+            Some((h, p)) => (h, Some(net_port(p).map_err(|e| format!("{text:?}: {e}"))?)),
+            None => (t, None),
+        };
+        if let Ok(addr) = host.parse::<std::net::Ipv4Addr>() {
+            return Ok(NetEntry::Net { addr: IpAddr::V4(addr), prefix: 32, port });
+        }
+        if let Some(suffix) = host.strip_prefix("*.") {
+            let suffix = normal_host(suffix);
+            if !host_name(&suffix) {
+                return Err(format!("{text:?}: {suffix:?} is not a domain"));
+            }
+            return Ok(NetEntry::Under { suffix, port });
+        }
+        let name = normal_host(host);
+        if !host_name(&name) {
+            return Err(format!("{text:?} is not a host, a domain (*.example.org), an address or a network"));
+        }
+        Ok(NetEntry::Name { name, port })
     }
 }
 
@@ -391,6 +479,16 @@ mod tests {
             r
         };
         assert_eq!(round.sets, g.sets);
+    }
+
+    #[test]
+    fn a_net_entry_that_is_no_host_domain_address_or_network_is_wl322() {
+        let (caps, problems) =
+            Capabilities::from_json(&json!({"net": ["example.org:443", "*.example.org", "10.0.0.0/8", "[::1]:80", "a b", "x.org:0"]}));
+        assert_eq!(caps.net.len(), 6, "kept as asked; they grant nothing");
+        let bad: Vec<_> = problems.iter().filter(|p| p.1 == "WL322").map(|p| p.2.clone()).collect();
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert!(bad.iter().any(|m| m.contains("\"a b\"")) && bad.iter().any(|m| m.contains("x.org:0")));
     }
 
     #[test]

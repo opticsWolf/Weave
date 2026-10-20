@@ -161,6 +161,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL319", Severity::Error, "a node asks for a capability its set does not request"),
     ("WL320", Severity::Error, "a reload this host cannot make (not loaded, a pinned artefact, a kind removed)"),
     ("WL321", Severity::Error, "a reload the open nodes refused (still computing, or their state does not migrate)"),
+    ("WL322", Severity::Error, "a net entry that is not a host, a domain, an address or a network"),
 ];
 
 pub(crate) fn finding(rule: &str, severity: Severity, plugin: &str, location: &str, message: impl Into<String>) -> Finding {

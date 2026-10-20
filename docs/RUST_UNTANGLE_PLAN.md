@@ -1014,7 +1014,7 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 ### P4c (done): the providers
 
 - `crates/weave-provider`: `Backend` (one loaded artefact), `PluginKernel` (the engine's `Kernel` over a backend, with state tagged by api and migrated on adopt), `Registry` (a node factory of plugin kinds), and `Components`, the plugin host's provider for the three kinds of component.
-- **WASM** (`wasm.rs`, wasmtime 49): both revisions, bound by bindgen per revision folder; the revision is read from the component's imports and must be the manifest's. An instance pool; time, memory and fuel limits; an epoch deadline that turns a cancellation into a trap, so a kernel that never asks still stops. Its sandbox comes from the set's grants: `fs` entries become preopened directories (`$PROJECT` as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME` as `/home`), `net` allows sockets, refused network attempts are counted, and nothing else reaches it but standard error. 1.0 components read arrays as Arrow IPC.
+- **WASM** (`wasm.rs`, wasmtime 49): both revisions, bound by bindgen per revision folder; the revision is read from the component's imports and must be the manifest's. An instance pool; time, memory and fuel limits; an epoch deadline that turns a cancellation into a trap, so a kernel that never asks still stops. Its sandbox comes from the set's grants: `fs` entries become preopened directories (`$PROJECT` as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME` as `/home`), `net` entries are checked host by host (see "After P4" below), refused network attempts are counted, and nothing else reaches it but standard error. 1.0 components read arrays as Arrow IPC.
 - **Native library** (`library.rs`): `weave_node.h` over `libloading`, loaded from a versioned copy and never unloaded (its pool may outlive a call); arrays cross by the C Data Interface without a copy; panics stay inside. Not sandboxed: for signed-off code.
 - **Child process** (`process.rs`): `process.md` over a pipe, large arrays through shared memory; one process per concurrent evaluation; a crash fails that evaluation only, and the next starts a new process.
 - `weave_plugin::Host::reload(set, component)`: stage the new build beside the running one, lint it, check its kinds (it may add kinds, never remove one), swap every attached engine's nodes of those kinds, then commit, or abandon and keep the running build (WL320, WL321). A pinned (`sha256`) build does not reload. `Engine::hold`, `release` and `swap_kernels` make the swap: new evaluations of a held kind wait, the swap waits for running ones, and a node keeps its uid, wires, params and migrated state. A reload is not an undo step.
@@ -1053,8 +1053,20 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 **Left for later.**
 - The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.
 - The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work.
-- `net` grants are not matched host by host yet: a set granted any host may reach any address.
+- ~~`net` grants are not matched host by host yet~~: done after P4, see below.
 - `weave-control 1.1` (`plugins.load`, `plugins.reload`, `plugins.list`, `document.reconcile`, `node.form`), as a draft revision.
+
+## After P4: `net` grants host by host (done)
+
+A WASM component is now held to its set's `net` entries host by host, not just "some network or none" (`weave_provider::net`).
+
+- **Entries** (`weave_plugin::capability::NetEntry`): `*`; a host, `example.org` or `example.org:443`; every name under a domain, `*.example.org` (not the domain itself); an address, `192.0.2.7`, `[2001:db8::1]:8080`; a network, `10.0.0.0/8`. Names are matched without case or a trailing dot. An entry that reads as none of these is `WL322` (error) in the manifest and grants nothing.
+- **Names are checked at lookup.** The sandbox sees addresses when a component connects, so Weave answers WASI's `ip-name-lookup` itself (bound by `bindgen!` from a copy of the WASI 0.2.12 WIT, shadowing wasmtime-wasi's): a name no entry grants is `access-denied`, and the addresses a granted name resolves to are remembered with that entry's port.
+- **Addresses are checked at connect and send.** An address is reachable when an address entry covers it or a granted name resolved to it, on the granted port. A made-up address (a hard-coded IP, a resolver of its own on UDP port 53) is refused unless granted as an address. Binding is for clients only (the unspecified address, an ephemeral port); listening and accepting need `*`.
+- **Every refusal is counted**, as before, so the conformance lint still reports a component that tries the network without a grant.
+- Library and process components are not fenced (they are native code); for them the grant stays the person's recorded yes, as P2 set out.
+
+**Tests.** `net.rs` unit tests cover reading entries, name and suffix matching, ports, networks, mapped IPv4 addresses, binding and counting. `tests/net.rs` builds a C component against a world that also imports WASI sockets (`common::cguest::net_world`) and has it look a name up and connect to a listener the test opens, under eleven grants: none, a name, a name on the right and on the wrong port, another name, a literal address with only a name granted, the address, its network, another network, `*`, and a granted but closed port (the network's refusal, not the sandbox's). `WL322` has its own test in `weave-plugin`. Workspace clippy is clean and every Rust test passes.
 
 ## R6–R10, acceptance in one line each
 
