@@ -994,6 +994,68 @@ On Silk branch `p3-control-seam`. `ControlSeam` (`functions/control_seam.py`) is
 
 **Left for P9.** A dynamic node's form needs its current shape as rows (`node.form`, a method of 1.1); text fields, a palette and keyboard input in the shell; the shell reading a Veil graph with Qt not loaded; Qt and GPUI side by side on one engine (the TCP path already does this across processes).
 
+## P4: plugin components outside the build, hot reload, the thread budget
+
+Kernels no longer have to be compiled into Weave. A plugin set's component can be a WASM component (sandboxed, for development and for code nobody has reviewed), a native library over a C ABI, or a child process, all three from one Rust crate, and all three reload in place while a graph is open.
+
+### P4a (done): `weave-node 1.1`, the first draft-to-stable cycle
+
+- `weave-contracts` gained `weave-node 1.1`: everything in 1.0, plus a guest that makes arrays and reads their elements directly, sets the state it saves, declares itself in full (the `weave-declaration-1` record) and migrates state saved under an older api. The C header `weave_node.h` (native libraries) and `process.md` (the child-process protocol) are part of the revision.
+- It went in as `1.1-draft`, binding only with `WEAVE_CONTRACT_DRAFTS=1`, and was promoted to stable once its three binders and the gate tests passed: the folder is `contracts/weave-node/1.1`, the digest is frozen, and `current("weave-node")` is 1.1. A build that still names `1.1-draft` is refused (WL401, "which is stable"); a 1.0 component still binds under 1.0. The revision test checks that a minor revision only adds.
+
+### P4b (done): the Rust guest SDK
+
+- `rust/sdk/weave-node` and `weave-node-macros`: a kind is a struct with `#[derive(Node)]` (ports, params with ranges and labels, class, `state_api`, `migrate`, declared `example`s) and an `impl Compute`; `export!` lists a crate's kinds. The same crate builds to a WASM component (`--target wasm32-wasip2`), a native library (`--features library`, `cdylib`), a child process (`--features process`, a bin calling `serve()`), or compiled in. The author writes no unsafe code, ABI or protocol.
+- `weave-array` is the array layer and the Arrow C Data Interface, split out of `weave-core` so the SDK shares it.
+- `rust/plugins/demo-kernels` is the SDK's demonstration and test crate: `DemoGain`, `DemoCounter` (state api 2, migrating api 1), `DemoSpin` (parallel work on the allowance, cancellable), `DemoFail` (fails, panics, aborts on request).
+- `weave-component ARTEFACT --provider native|process|wasm [--pin] [--write SET_DIR]` (in `weave-provider`) is the build tool's half: it opens a build as the host would, under the newest stable revision it binds, and prints or writes its `[[component]]` entry (revision, every kind, the digest with `--pin`), replacing a stale entry of the same id.
+- Not built here: the SDK's WASM target. This environment cannot download Rust's `wasm32-wasip2` standard library, so the glue is type-checked (`--features check-wasm`) but not compiled to a component. The WASM tests use C guests made with `wit-bindgen c` and zig instead, which bind the same WIT.
+
+### P4c (done): the providers
+
+- `crates/weave-provider`: `Backend` (one loaded artefact), `PluginKernel` (the engine's `Kernel` over a backend, with state tagged by api and migrated on adopt), `Registry` (a node factory of plugin kinds), and `Components`, the plugin host's provider for the three kinds of component.
+- **WASM** (`wasm.rs`, wasmtime 49): both revisions, bound by bindgen per revision folder; the revision is read from the component's imports and must be the manifest's. An instance pool; time, memory and fuel limits; an epoch deadline that turns a cancellation into a trap, so a kernel that never asks still stops. Its sandbox comes from the set's grants: `fs` entries become preopened directories (`$PROJECT` as `/project`, `$PLUGIN_DATA` as `/data`, `$HOME` as `/home`), `net` allows sockets, refused network attempts are counted, and nothing else reaches it but standard error. 1.0 components read arrays as Arrow IPC.
+- **Native library** (`library.rs`): `weave_node.h` over `libloading`, loaded from a versioned copy and never unloaded (its pool may outlive a call); arrays cross by the C Data Interface without a copy; panics stay inside. Not sandboxed: for signed-off code.
+- **Child process** (`process.rs`): `process.md` over a pipe, large arrays through shared memory; one process per concurrent evaluation; a crash fails that evaluation only, and the next starts a new process.
+- `weave_plugin::Host::reload(set, component)`: stage the new build beside the running one, lint it, check its kinds (it may add kinds, never remove one), swap every attached engine's nodes of those kinds, then commit, or abandon and keep the running build (WL320, WL321). A pinned (`sha256`) build does not reload. `Engine::hold`, `release` and `swap_kernels` make the swap: new evaluations of a held kind wait, the swap waits for running ones, and a node keeps its uid, wires, params and migrated state. A reload is not an undo step.
+
+### P4d (done): the thread budget
+
+- `weave_core::budget`: one budget, the core count unless `WEAVE_THREADS` or `set_total` says otherwise. The engine's pool is the budget, and compiled-in kernels' rayon loops nest on it. A library or process kernel holds a reservation of its allowance while it computes, and a second waits for room (never while nothing else is reserved).
+- From Python (`weave.engine.budget`, `weave_rs.reserve_threads` and friends): the process pool is sized to the budget, each worker computation holds one thread while it runs, and Qt's global thread pool is capped to the budget.
+
+### P4e (done): lint tier 2, conformance
+
+- `weave_provider::conform` and the `weave-conform` CLI test the built artefact, so the language does not matter. Each kind's declared examples run in a harness: WL200 computes, WL201 the declared outputs within the declared tolerance, WL202 port types, WL203 declared outputs only, WL204 repeated runs agree, WL205 to WL207 time, memory and fuel budgets, WL208 it stops once cancelled, WL209 no capability its set was not granted (WASM only; a library or process is reported unchecked), WL210 what an example cost, WL211 a kind with no examples. Findings are the shared record, as tier 1's; the exit status is 0, 1 for an error, 2 for a set that cannot be read.
+
+### P4f (done): from Python
+
+- `weave_rs.PluginHost` starts WASM, library and process components itself (`weave_provider::Components`) and the Python provider only gets Python components. Their kinds are in one process-wide registry that every `weave_rs.Document`, `History` and `Engine.add_node` reaches after the compiled-in catalog; a host's kinds leave it when the host does.
+- `weave.plugin.PluginHost` offers every provider this `weave_rs` has (`weave_rs.plugin_providers()`), passes the project (a WASM component's `/project`), and on `attach` hands the document's or canvas's engine to the Rust host, so reloads swap its nodes. `reload(set, component)`, `changed()` and `reload_changed()` are the watcher's calls.
+
+### Tests
+
+- `weave-provider`: `tests/native.rs` (7): a library and a child process compute and keep failures inside (a crash takes only its process down); a library built against another revision is refused naming both; a reload waits for the evaluation in flight, for a library and a process; an allowance sizes the kernel's pool and is reserved from the budget; an edited crate reloads as a native library during an evaluation. `tests/wasm.rs` (7): a 1.1 component computes and keeps its state; a component is the revision its manifest names or is refused; a 1.0 component binds and reads arrays as Arrow IPC; tensors and complex values as their extension types; cancelling stops a kernel that never asks; an edit reloads a running component with undo intact; a build that does not start keeps the running one. `tests/conform.rs` (4): each tier 2 rule caught on a C guest built to break it, a clean kind kept clean; a native kernel ignoring cancellation; the sandbox's file grant; the CLI. `tests/component_tool.rs` (3).
+- `weave-contracts`: 1.1 promoted, its draft name refused, 1.0 still bound; minor revisions only add. `weave-plugin`: the draft of a stable revision, and an unknown one, refuse a set (WL401).
+- `tests/test_plugin_providers.py` (7): a library set and a process set load from Python and their kinds are document kinds; a session of plugin kinds reopens with ghosts, saves back unchanged and binds on load; a reload swaps an open node in place, is neither an undo step nor a change of content, and a broken build is refused with the running one kept; a worker process holds a thread of the budget; Qt's pool is capped.
+
+**P4 gate.**
+- **Edit to reload of a WASM node under 2 s**: met with a C guest (about 1.3 s: 0.36 s to build, 0.9 s of which almost all is waiting for the evaluation that was running). A Rust-built component could not be compiled here (see P4b).
+- **Reload during an evaluation is safe**: met for all three providers. The swap waits for the evaluation in flight, which finishes on the old build, and the next runs on the new.
+- **The same crate reloads as a native library and uses all cores within its allowance**: met. `demo-kernels` edited, rebuilt and reloaded during an evaluation in about 1.75 s (0.55 s of cargo, the rest waiting for the running evaluation), and `DemoSpin` reports every thread of its allowance taking part (two on this machine, which has two cores).
+- **Undo still intact**: met. A reload adds no undo step, and undo and redo work across it, computing on the new build (in Rust for WASM and libraries, and from Python through `RustDocument`).
+
+**Suites** (Silk and Veil checkouts in `$WEAVE_PLUGIN_SOURCES`):
+- **00 and 01:** exactly at the P3 baseline: the same 18 failures, 1,577 passed (7 new) and 13 skipped. The 26 empty-array cases of P2's run 00 are gone with that test's fix.
+- **11:** the same, plus the intermittent `test_F3_focus_frames_the_whole_node_not_the_fragment_clicked`, which passes alone with the same flags.
+- **Rust:** workspace clippy is clean and every test passes, including the WASM tests (C guests built with zig) and the gate timings above.
+
+**Left for later.**
+- The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.
+- The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work.
+- `net` grants are not matched host by host yet: a set granted any host may reach any address.
+- `weave-control 1.1` (`plugins.load`, `plugins.reload`, `plugins.list`, `document.reconcile`, `node.form`), as a draft revision.
+
 ## R6–R10, acceptance in one line each
 
 These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
