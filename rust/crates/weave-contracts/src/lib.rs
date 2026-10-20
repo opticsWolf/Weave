@@ -195,6 +195,17 @@ pub const TABLE: &[Revision] = &[
         summary: "The control API: JSON-RPC 2.0 over ops, queries and events, and MCP over the same methods.",
     },
     Revision {
+        contract: "weave-control",
+        major: 1,
+        minor: 1,
+        status: Status::Draft,
+        binders: &[Binder::Control],
+        files: files!("weave-control/1.1-draft": "methods.json"),
+        frozen: None,
+        summary: "1.0, plus: plugin sets loaded, listed and reloaded through the API (which never grants a \
+                  capability), ghosts reconciled, and a node's form (its control rows with their values).",
+    },
+    Revision {
         contract: "weave-ops",
         major: 1,
         minor: 0,

@@ -39,7 +39,7 @@ import os
 import tempfile
 from typing import Any, Dict, Iterable, List, Optional
 
-from weave.control import ControlError, to_json
+from weave.control import ControlError, PluginHooks, to_json
 from weave.logger import get_logger
 
 log = get_logger("RustControl")
@@ -56,11 +56,15 @@ def available(canvas: Any) -> bool:
             and getattr(history, "on_document", False) and hasattr(manager, "apply_ops"))
 
 
-class CanvasHost:
-    """The hooks a canvas lends ``weave_rs.ControlServer``."""
+class CanvasHost(PluginHooks):
+    """The hooks a canvas lends ``weave_rs.ControlServer``. With *plugins*
+    (a :class:`weave.plugin.PluginHost`) it serves ``weave-control
+    1.1-draft``'s ``plugins.*`` methods, and the sets it loads bind the
+    canvas's ghosts."""
 
     def __init__(self, canvas: Any, *, file_ops: Any = None, view: Any = None,
-                 event_limit: int = 10_000) -> None:
+                 event_limit: int = 10_000, plugins: Any = None,
+                 plugin_roots: Optional[Iterable[str]] = None) -> None:
         if not available(canvas):
             raise ControlError(ControlError.UNSUPPORTED,
                                "the canvas has no document history (WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1)")
@@ -72,6 +76,10 @@ class CanvasHost:
         self.view = view
         self._events = self.canvas_engine.listen(event_limit)
         self._seen_revision: Optional[int] = None
+        self.plugins = plugins
+        self.plugin_roots = [str(r) for r in plugin_roots] if plugin_roots is not None else None
+        if plugins is not None:
+            plugins.attach(canvas)
 
     # -- the server's target ---------------------------------------------
 
@@ -158,6 +166,17 @@ class CanvasHost:
         self.manager._drain()
         self.canvas_engine.pump()
 
+    def reconcile(self) -> Dict[str, Any]:
+        """Bind the canvas's ghosts whose classes are registered now, as a
+        plugin load does (``weave.canvas.rehydrate``). ``bound`` and
+        ``missing`` name the ghosts' classes."""
+        from weave.canvas.rehydrate import rehydrate_placeholders
+        from weave.registry import NODE_REGISTRY
+        report = rehydrate_placeholders(self.canvas, NODE_REGISTRY)
+        self.settle()
+        return {"bound": list(report.revived), "missing": list(report.still_missing),
+                "failed": [f"{k}: {v}" for k, v in sorted(report.failed.items())]}
+
     def take_events(self) -> List[Dict[str, Any]]:
         self.canvas_engine.pump()
         out = [{"kind": kind, "uid": uid, "detail": detail} for kind, uid, detail in self._events]
@@ -214,11 +233,12 @@ class CanvasHost:
 class CanvasControl:
     """A canvas's control server, polled from a ``QTimer``."""
 
-    def __init__(self, canvas: Any, *, interval_ms: int = 15, **host_options: Any) -> None:
+    def __init__(self, canvas: Any, *, interval_ms: int = 15, drafts: Optional[bool] = None,
+                 **host_options: Any) -> None:
         import weave_rs
         from PySide6.QtCore import QTimer
         self.host = CanvasHost(canvas, **host_options)
-        self.server = weave_rs.ControlServer(self.host.target, self.host)
+        self.server = weave_rs.ControlServer(self.host.target, self.host, drafts)
         self._timer = QTimer()
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)

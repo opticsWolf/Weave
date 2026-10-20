@@ -321,3 +321,69 @@ fn the_binary_serves_stdio_and_mcp() {
         assert!(reply["result"].get(check).is_some(), "{reply}");
     }
 }
+
+#[test]
+fn the_draft_methods_are_served_only_with_drafts_on() {
+    let (mut c, mut s) = (Control::new().with_drafts(false), NativeSession::with_catalog());
+    let refused = call(&mut c, &mut s, "node.form", json!({"kind": "weave.core.constant"})).unwrap_err();
+    assert_eq!(refused.code, RpcError::METHOD_NOT_FOUND);
+    assert!(refused.message.contains("1.1-draft"), "{}", refused.message);
+    assert!(call(&mut c, &mut s, "weave.handshake", json!({"revision": "1.1-draft"}))
+        .is_err_and(|e| e.code == RpcError::REVISION));
+    let hello = ok(&mut c, &mut s, "weave.handshake", json!({"revision": "1.0"}));
+    assert_eq!(hello["drafts"], json!([]));
+    assert!(!hello["methods"].as_array().unwrap().contains(&json!("plugins.load")));
+
+    let mut c = Control::new().with_drafts(true);
+    let hello = ok(&mut c, &mut s, "weave.handshake", json!({"revision": "1.1-draft"}));
+    assert_eq!((hello["revision"].clone(), hello["drafts"].clone()), (json!("1.0"), json!(["1.1-draft"])));
+    assert!(call(&mut c, &mut s, "weave.handshake", json!({"revision": "1.2-draft"})).is_err());
+    let methods = ok(&mut c, &mut s, "weave.methods", json!({}));
+    let form = methods.as_array().unwrap().iter().find(|m| m["name"] == "node.form").unwrap();
+    assert_eq!(form["revision"], "1.1-draft");
+    let tools = mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), c.specs().len());
+}
+
+#[test]
+fn a_form_is_the_kinds_control_rows_with_the_nodes_values() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (_a, m) = build(&mut c, &mut s);
+    let form = ok(&mut c, &mut s, "node.form", json!({"uid": m}));
+    let rows = form["controls"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r["name"] == "B"), "{form}");
+    assert_eq!(form["values"]["B"], json!(2.0));
+    assert_eq!(form["values"]["op"], json!("Multiply (A * B)"));
+    assert_eq!(form["enabled"]["B"], json!(true));
+    // Its kind at defaults.
+    let at_defaults = ok(&mut c, &mut s, "node.form", json!({"kind": form["kind"]}));
+    assert_eq!(at_defaults["uid"], J::Null);
+    assert_eq!(at_defaults["controls"], form["controls"]);
+    assert_ne!(at_defaults["values"]["B"], json!(2.0));
+    assert!(call(&mut c, &mut s, "node.form", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(call(&mut c, &mut s, "node.form", json!({"kind": "NoSuchKind"})).is_err_and(|e| e.code == RpcError::DOCUMENT));
+}
+
+#[test]
+fn reconcile_binds_what_it_can_and_a_host_without_plugins_says_so() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (a, _m) = build(&mut c, &mut s);
+    let text = ok(&mut c, &mut s, "session.save", json!({}))["text"].as_str().unwrap().to_string();
+    let kind = ok(&mut c, &mut s, "node.describe", json!({"uid": a}))["kind"].as_str().unwrap().to_string();
+    let ghostly = text.replace(&format!("\"{kind}\""), "\"weave.test.missing\"");
+    assert_ne!(ghostly, text);
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let loaded = ok(&mut c, &mut s, "session.load", json!({"text": ghostly}));
+    assert!(loaded["nodes"].as_array().unwrap().iter().any(|n| n["placeholder"] == true));
+    let r = ok(&mut c, &mut s, "document.reconcile", json!({}));
+    assert_eq!((r["bound"].clone(), r["missing"].clone()), (json!([]), json!([a])));
+    let depth = ok(&mut c, &mut s, "history.state", json!({}))["undo_depth"].clone();
+    assert_eq!(depth, 0, "not an undo step");
+
+    for (method, params) in [("plugins.list", json!({})), ("plugins.load", json!({"roots": ["/nowhere"]})),
+                             ("plugins.reload", json!({}))] {
+        let e = call(&mut c, &mut s, method, params).unwrap_err();
+        assert_eq!(e.code, RpcError::UNSUPPORTED, "{method}");
+    }
+    assert!(call(&mut c, &mut s, "plugins.reload", json!({"set": "x"})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+}

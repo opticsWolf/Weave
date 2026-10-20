@@ -189,8 +189,15 @@ def test_manifests_and_the_contract_table_from_python():
     assert manifest is None
     assert {f["rule"] for f in findings} >= {"WL303", "WL304", "WL302"}
     table = {r["name"]: r for r in weave_rs.contract_table()}
-    assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-control 1.0", "weave-ops 1.0", "weave-plugin 1.0"}
-    assert all(r["status"] == "stable" and r["digest"] == r["frozen"] for r in table.values())
+    assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-control 1.0", "weave-control 1.1-draft",
+                          "weave-ops 1.0", "weave-plugin 1.0"}
+    stable = {n: r for n, r in table.items() if not n.endswith("-draft")}
+    assert all(r["status"] == "stable" and r["digest"] == r["frozen"] for r in stable.values())
+    # weave-control 1.1 is a draft (plugin loading through the API): no
+    # frozen digest, and it binds only with drafts on.
+    assert table["weave-control 1.1-draft"]["status"] == "draft" and table["weave-control 1.1-draft"]["frozen"] is None
+    assert weave_rs.contract_bind("weave-control 1.1-draft")["rule"] == "WL402"
+    assert weave_rs.contract_bind("weave-control 1.1-draft", True) is None
     assert weave_rs.contract_bind("weave-node 1.0") is None
     # 1.1 went from draft to stable (P4): its draft name no longer binds.
     assert weave_rs.contract_bind("weave-node 1.1") is None

@@ -18,7 +18,11 @@
 //!   `("value", uid, name, coalesce)`, `("structure",)` or `("ui",)`);
 //! * `evaluate(roots, parallel)`, `request(uid, port, evaluate)` -- a host
 //!   that evaluates itself;
-//! * `take_events() -> [dict]`, `save(sections) -> str`, `load(text) -> dict`.
+//! * `take_events() -> [dict]`, `save(sections) -> str`, `load(text) -> dict`;
+//! * `plugins_list()`, `plugins_load(roots)`, `plugins_reload(set,
+//!   component)`, `reconcile()` -- weave-control 1.1-draft (a host with a
+//!   plugin host; without the first three, those methods are unsupported,
+//!   and reconcile binds the document's placeholders).
 //!
 //! Hooks run with the engine released, so they may use the engine.
 
@@ -272,6 +276,37 @@ impl Session for PySession {
         }
     }
 
+    fn plugins_list(&mut self) -> Result<J, RpcError> {
+        self.call_hook("plugins_list", |py| Ok(PyTuple::empty(py)))
+            .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
+        self.call_hook("plugins_load", |py| PyTuple::new(py, [roots.into_pyobject(py)?.into_any()]))
+            .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
+        self.call_hook("plugins_reload", |py| {
+            PyTuple::new(py, [set.into_pyobject(py)?.into_any(), component.into_pyobject(py)?.into_any()])
+        })
+        .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn reconcile(&mut self) -> Result<J, RpcError> {
+        if let Some(r) = self.call_hook("reconcile", |py| Ok(PyTuple::empty(py))) {
+            return r;
+        }
+        let mut out = J::Null;
+        self.graph(&mut |eng, doc| {
+            let r = doc.reconcile(eng).map_err(|e| RpcError::new(RpcError::DOCUMENT, e.to_string()))?;
+            out = serde_json::json!({"bound": r.bound, "missing": r.missing, "failed": r.failed});
+            Ok(())
+        })?;
+        self.settle()?;
+        Ok(out)
+    }
+
     fn group_spec(&mut self, uid: &str, members: &[String], title: Option<&str>) -> Result<J, RpcError> {
         let hooked = self.call_hook("group_spec", |py| {
             PyTuple::new(
@@ -412,11 +447,23 @@ fn protocol(mcp: bool) -> Protocol {
 
 #[pymethods]
 impl ControlServer {
+    /// *drafts*: serve the draft revision's methods (`weave-control
+    /// 1.1-draft`); `None` follows `WEAVE_CONTRACT_DRAFTS`.
     #[new]
-    #[pyo3(signature = (target, host=None))]
-    fn new(target: Py<PyAny>, host: Option<Py<PyAny>>) -> Self {
+    #[pyo3(signature = (target, host=None, drafts=None))]
+    fn new(target: Py<PyAny>, host: Option<Py<PyAny>>, drafts: Option<bool>) -> Self {
         let session = PySession { target, host, started: Instant::now() };
-        ControlServer { inner: Mutex::new(Inner { control: Control::new(), server: Server::new(), session }) }
+        let mut control = Control::new();
+        if let Some(on) = drafts {
+            control = control.with_drafts(on);
+        }
+        ControlServer { inner: Mutex::new(Inner { control, server: Server::new(), session }) }
+    }
+
+    /// Whether this server answers the draft revision's methods.
+    #[getter]
+    fn drafts(&self) -> PyResult<bool> {
+        Ok(self.lock()?.control.drafts)
     }
 
     /// Call one method in this process; raises `ControlError(code, message)`.
@@ -511,10 +558,13 @@ impl ControlServer {
         Ok(self.lock()?.server.connections())
     }
 
-    /// Every method with its parameter schema.
+    /// Every method with its parameter schema (with *drafts*, the draft
+    /// revision's too).
     #[staticmethod]
-    fn methods(py: Python<'_>) -> PyResult<Py<PyAny>> {
-        json_py(py, &J::Array(weave_control::method_specs().iter().map(|m| m.to_json()).collect()))
+    #[pyo3(signature = (drafts=false))]
+    fn methods(py: Python<'_>, drafts: bool) -> PyResult<Py<PyAny>> {
+        let specs = Control::new().with_drafts(drafts).specs();
+        json_py(py, &J::Array(specs.iter().map(|m| m.to_json()).collect()))
     }
 
     /// `(contract, revision)`.

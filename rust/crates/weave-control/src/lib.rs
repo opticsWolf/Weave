@@ -23,6 +23,9 @@
 //!
 //! Revisions follow the manifest's rules: `1.0` is the first stable
 //! revision; a minor revision only adds methods or optional parameters.
+//! `1.1-draft` adds plugin loading and reloading, reconcile and node forms
+//! ([`draft_method_specs`]); a server answers them only with drafts on
+//! (`WEAVE_CONTRACT_DRAFTS=1`, or [`Control::with_drafts`]).
 //! A client names the revision it was written against in
 //! `weave.handshake`; a major revision the server does not serve is
 //! refused (`REVISION`).
@@ -42,13 +45,17 @@ use weave_core::history::{Coalesce, HistoryEvent, Kind};
 use weave_core::node::{NodeState, Role};
 use weave_core::value::Value;
 
-pub use methods::{method_specs, MethodSpec};
+pub use methods::{draft_method_specs, method_specs, MethodSpec};
 use ops::{op_from_json, op_to_json, Fields, OP_KINDS};
 
 /// The contract this crate serves.
 pub const CONTRACT: &str = "weave-control";
 /// Its revision.
 pub const REVISION: &str = "1.0";
+/// The draft revision a server also serves when drafts are on: 1.0 plus
+/// `plugins.list`, `plugins.load`, `plugins.reload`, `document.reconcile`
+/// and `node.form`.
+pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
 pub const OP_SCHEMA: &str = "weave-ops 1";
 
@@ -271,6 +278,41 @@ pub trait Session {
         Ok(json!({"uuid": uid, "members": members, "title": title.unwrap_or("Group")}))
     }
 
+    /// The plugin sets loaded (`plugins.list`, weave-control 1.1-draft):
+    /// `{"sets": [...], "providers": [...]}`. A host without a plugin host
+    /// refuses (`UNSUPPORTED`).
+    fn plugins_list(&mut self) -> Result<J, RpcError> {
+        Err(no_plugins())
+    }
+
+    /// Load the sets under *roots* (`None`: the host's roots): the load
+    /// report. The host's own asker answers new capabilities; the API
+    /// never grants one.
+    fn plugins_load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
+        let _ = roots;
+        Err(no_plugins())
+    }
+
+    /// Reload *set*'s *component*, or every changed component when both are
+    /// `None`: `{"reports": [...]}`.
+    fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
+        let _ = (set, component);
+        Err(no_plugins())
+    }
+
+    /// Bind the ghosts whose kinds can be built now. The default binds the
+    /// document's placeholders in place; a canvas binds its scene's too.
+    fn reconcile(&mut self) -> Result<J, RpcError> {
+        let mut out = J::Null;
+        self.graph(&mut |eng, doc| {
+            let r = doc.reconcile(eng).map_err(|e| RpcError::new(RpcError::DOCUMENT, e.to_string()))?;
+            out = json!({"bound": r.bound, "missing": r.missing, "failed": r.failed});
+            Ok(())
+        })?;
+        self.settle()?;
+        Ok(out)
+    }
+
     /// Step the history until the change just made has settled.
     fn settle(&mut self) -> Result<(), RpcError> {
         let now = self.now();
@@ -329,6 +371,10 @@ pub trait Session {
         })?;
         Ok(out)
     }
+}
+
+fn no_plugins() -> RpcError {
+    RpcError::unsupported("this host has no plugin host")
 }
 
 /// One control call is one undo step, unless the client opened a macro.
@@ -530,6 +576,8 @@ pub struct Control {
     seq: u64,
     /// The oldest events are dropped beyond this many.
     pub log_limit: usize,
+    /// Whether the draft revision's methods are served.
+    pub drafts: bool,
 }
 
 impl Default for Control {
@@ -540,7 +588,34 @@ impl Default for Control {
 
 impl Control {
     pub fn new() -> Self {
-        Control { log: VecDeque::new(), seq: 0, log_limit: 10_000 }
+        Control {
+            log: VecDeque::new(),
+            seq: 0,
+            log_limit: 10_000,
+            drafts: weave_contracts::Policy::from_env().drafts,
+        }
+    }
+
+    /// Serve the draft revision's methods, or not (the default follows
+    /// `WEAVE_CONTRACT_DRAFTS`).
+    pub fn with_drafts(mut self, on: bool) -> Self {
+        self.drafts = on;
+        self
+    }
+
+    /// The methods this server answers: 1.0's, and the draft's when
+    /// drafts are on.
+    pub fn specs(&self) -> Vec<MethodSpec> {
+        let mut specs = method_specs();
+        if self.drafts {
+            specs.extend(draft_method_specs());
+        }
+        specs
+    }
+
+    /// Their names.
+    pub fn method_names(&self) -> Vec<&'static str> {
+        self.specs().iter().map(|m| m.name).collect()
     }
 
     /// The sequence number of the newest event logged.
@@ -652,6 +727,13 @@ impl Control {
     }
 
     fn dispatch(&mut self, s: &mut dyn Session, method: &str, params: &J) -> Result<J, RpcError> {
+        if !self.drafts && methods::is_draft(method) {
+            return Err(RpcError::new(
+                RpcError::METHOD_NOT_FOUND,
+                format!("{method} is in {CONTRACT} {DRAFT_REVISION}; this server serves drafts only with \
+                         WEAVE_CONTRACT_DRAFTS=1"),
+            ));
+        }
         let p = Fields::of(method, params)?;
         match method {
             "weave.handshake" => {
@@ -663,17 +745,93 @@ impl Control {
                             format!("this server serves {CONTRACT} {REVISION}, not {rev}"),
                         ));
                     }
+                    if rev.ends_with("-draft") && !(self.drafts && rev == DRAFT_REVISION) {
+                        let served = if self.drafts { DRAFT_REVISION } else { "no draft (WEAVE_CONTRACT_DRAFTS=1 serves one)" };
+                        return Err(RpcError::new(
+                            RpcError::REVISION,
+                            format!("this server serves {CONTRACT} {REVISION} and {served}, not {rev}"),
+                        ));
+                    }
                 }
                 Ok(json!({
                     "contract": CONTRACT, "revision": REVISION, "op_schema": OP_SCHEMA,
                     "op_kinds": OP_KINDS, "server": "weave",
-                    "methods": method_specs().iter().map(|m| m.name).collect::<Vec<_>>(),
+                    "drafts": if self.drafts { vec![DRAFT_REVISION] } else { Vec::new() },
+                    "methods": self.method_names(),
                     // Every contract revision this Weave binds (weave-contracts).
                     "contracts": weave_contracts::TABLE.iter().filter(|r| r.binds())
                         .map(|r| r.name()).collect::<Vec<_>>(),
                 }))
             }
-            "weave.methods" => Ok(J::Array(method_specs().iter().map(MethodSpec::to_json).collect())),
+            "weave.methods" => {
+                let mut out: Vec<J> = method_specs().iter().map(MethodSpec::to_json).collect();
+                if self.drafts {
+                    out.extend(draft_method_specs().iter().map(|m| {
+                        let mut j = m.to_json();
+                        j["revision"] = json!(DRAFT_REVISION);
+                        j
+                    }));
+                }
+                Ok(J::Array(out))
+            }
+
+            // ── plugins, reconcile, forms (1.1-draft) ────────────────
+            "plugins.list" => s.plugins_list(),
+            "plugins.load" => {
+                let roots = match p.get("roots") {
+                    None | Some(J::Null) => None,
+                    Some(_) => Some(uid_list_key(&p, "roots")?),
+                };
+                s.plugins_load(roots)
+            }
+            "plugins.reload" => {
+                let (set, component) = (p.opt_str("set")?, p.opt_str("component")?);
+                if set.is_some() != component.is_some() {
+                    return Err(RpcError::params("plugins.reload: give both \"set\" and \"component\", or neither"));
+                }
+                s.plugins_reload(set.as_deref(), component.as_deref())
+            }
+            "document.reconcile" => s.reconcile(),
+            "node.form" => {
+                let (uid, kind) = (p.opt_str("uid")?, p.opt_str("kind")?);
+                let mut values = Map::new();
+                let mut enabled = Map::new();
+                let mut kind_of = kind.clone();
+                let mut dynamic = false;
+                let mut pending = Pending::default();
+                if let Some(uid) = &uid {
+                    s.graph(&mut |eng, doc| {
+                        let id = doc.resolve(eng, uid)?;
+                        kind_of = Some(eng.class_name(id)?.to_string());
+                        dynamic = eng.is_dynamic(id)?;
+                        for (name, param) in eng.params(id)? {
+                            values.insert(name.clone(), pending.put(&param.value));
+                            enabled.insert(name.clone(), json!(param.enabled));
+                        }
+                        Ok(())
+                    })?;
+                }
+                let Some(kind) = kind_of else {
+                    return Err(RpcError::params("node.form: give \"uid\" or \"kind\""));
+                };
+                let decl = s.kinds()?.into_iter().find(|d| d["kind"].as_str() == Some(kind.as_str()));
+                let Some(decl) = decl else {
+                    return Err(RpcError::new(RpcError::DOCUMENT, format!("no declaration of {kind:?} (graph.kinds)")));
+                };
+                let controls = decl.get("controls").cloned().unwrap_or_else(|| json!([]));
+                if uid.is_none() {
+                    for row in controls.as_array().into_iter().flatten() {
+                        if let (Some(name), Some(default)) = (row["name"].as_str(), row.get("default")) {
+                            values.insert(name.to_string(), default.clone());
+                            enabled.insert(name.to_string(), json!(true));
+                        }
+                    }
+                }
+                let mut out = json!({"uid": uid, "kind": kind, "controls": controls,
+                                     "values": values, "enabled": enabled, "dynamic": dynamic});
+                pending.resolve(&mut out, s);
+                Ok(out)
+            }
 
             // ── reading ──────────────────────────────────────────────
             "graph.describe" => {
@@ -1164,7 +1322,7 @@ impl Control {
                 Ok(json!({"ops": out}))
             }
             other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("no method {other:?}"))
-                .with_data(json!({"methods": method_specs().iter().map(|m| m.name).collect::<Vec<_>>()}))),
+                .with_data(json!({"methods": self.method_names()}))),
         }
     }
 }

@@ -2,18 +2,21 @@
 //! records: `weave-control 1.0` is `methods.json`, `weave-ops 1.0` is
 //! `kinds.json`. A change to either fails here, and is a new revision.
 //!
+//! `weave-control 1.1-draft` is 1.0's methods and the draft's, in
+//! `1.1-draft/methods.json`.
+//!
 //! `WEAVE_BLESS=1` writes the files instead, for a revision that is still
 //! a draft (`weave-contracts` holds a stable revision's digest, so a
 //! blessed edit of a frozen one fails there).
 
 use serde_json::{json, Value as J};
 use weave_contracts::revisions;
-use weave_control::{method_specs, ops::OP_KINDS};
+use weave_control::{draft_method_specs, method_specs, ops::OP_KINDS};
 
-fn check(contract: &str, file: &str, now: J) {
-    let rev = revisions(contract).max_by_key(|r| (r.major, r.minor)).expect("in the table");
+fn check(contract: &str, minor: u32, file: &str, now: J) {
+    let rev = revisions(contract).find(|r| r.major == 1 && r.minor == minor).expect("in the table");
     let path = format!("{}/../weave-contracts/contracts/{contract}/{}/{file}", env!("CARGO_MANIFEST_DIR"),
-                       rev.revision().trim_end_matches("-draft"));
+                       rev.revision());
     let text = serde_json::to_string_pretty(&now).unwrap() + "\n";
     if std::env::var("WEAVE_BLESS").as_deref() == Ok("1") {
         std::fs::write(&path, &text).unwrap();
@@ -26,12 +29,19 @@ fn check(contract: &str, file: &str, now: J) {
 #[test]
 fn the_method_table_is_weave_control_1_0() {
     let methods: Vec<J> = method_specs().iter().map(|m| m.to_json()).collect();
-    check("weave-control", "methods.json", json!({"contract": "weave-control 1.0", "methods": methods}));
+    check("weave-control", 0, "methods.json", json!({"contract": "weave-control 1.0", "methods": methods}));
+}
+
+#[test]
+fn the_draft_method_table_is_weave_control_1_1_draft() {
+    // 1.0's methods, then the draft's: a minor revision only adds.
+    let methods: Vec<J> = method_specs().iter().chain(draft_method_specs().iter()).map(|m| m.to_json()).collect();
+    check("weave-control", 1, "methods.json", json!({"contract": "weave-control 1.1-draft", "methods": methods}));
 }
 
 #[test]
 fn the_op_kinds_are_weave_ops_1_0() {
-    check("weave-ops", "kinds.json", json!({"contract": "weave-ops 1.0", "kinds": OP_KINDS}));
+    check("weave-ops", 0, "kinds.json", json!({"contract": "weave-ops 1.0", "kinds": OP_KINDS}));
 }
 
 #[test]

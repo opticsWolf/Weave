@@ -9,7 +9,7 @@
 
 use serde_json::{json, Value as J};
 
-use crate::{method_specs, Control, RpcError, Session, CONTRACT, REVISION};
+use crate::{Control, RpcError, Session, CONTRACT, REVISION};
 
 /// The MCP protocol revision this adapter speaks.
 pub const MCP_PROTOCOL: &str = "2025-06-18";
@@ -18,8 +18,8 @@ pub fn tool_name(method: &str) -> String {
     method.replace('.', "_")
 }
 
-fn method_of(tool: &str) -> Option<&'static str> {
-    method_specs().into_iter().map(|m| m.name).find(|name| tool_name(name) == tool)
+fn method_of(control: &Control, tool: &str) -> Option<&'static str> {
+    control.method_names().into_iter().find(|name| tool_name(name) == tool)
 }
 
 /// Handle one MCP message; `None` for a notification.
@@ -36,18 +36,18 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
                              nodes, set values, evaluate and read outputs. Every edit is one undo step.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": method_specs().iter().map(|m| {
+        "tools/list" => Ok(json!({"tools": control.specs().iter().map(|m| {
             let mut annotations = json!({"readOnlyHint": m.read_only});
             if !m.read_only {
                 annotations["destructiveHint"] = json!(matches!(m.name, "node.remove" | "wire.disconnect"
-                    | "port.remove" | "group.remove" | "session.load"));
+                    | "port.remove" | "group.remove" | "session.load" | "plugins.load" | "plugins.reload"));
             }
             json!({"name": tool_name(m.name), "description": m.summary, "inputSchema": m.params,
                    "annotations": annotations})
         }).collect::<Vec<_>>()})),
         "tools/call" => {
             let name = params.get("name").and_then(J::as_str).unwrap_or("");
-            match method_of(name) {
+            match method_of(control, name) {
                 None => Err(RpcError::new(RpcError::INVALID_PARAMS, format!("no tool {name:?}"))),
                 Some(method) => {
                     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));

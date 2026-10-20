@@ -1054,7 +1054,7 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 - The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.
 - The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work.
 - ~~`net` grants are not matched host by host yet~~: done after P4, see below.
-- `weave-control 1.1` (`plugins.load`, `plugins.reload`, `plugins.list`, `document.reconcile`, `node.form`), as a draft revision.
+- ~~`weave-control 1.1` as a draft revision~~: done after P4, see below.
 
 ## After P4: `net` grants host by host (done)
 
@@ -1067,6 +1067,34 @@ A WASM component is now held to its set's `net` entries host by host, not just "
 - Library and process components are not fenced (they are native code); for them the grant stays the person's recorded yes, as P2 set out.
 
 **Tests.** `net.rs` unit tests cover reading entries, name and suffix matching, ports, networks, mapped IPv4 addresses, binding and counting. `tests/net.rs` builds a C component against a world that also imports WASI sockets (`common::cguest::net_world`) and has it look a name up and connect to a listener the test opens, under eleven grants: none, a name, a name on the right and on the wrong port, another name, a literal address with only a name granted, the address, its network, another network, `*`, and a granted but closed port (the network's refusal, not the sandbox's). `WL322` has its own test in `weave-plugin`. Workspace clippy is clean and every Rust test passes.
+
+## After P4: `weave-control 1.1-draft` (done)
+
+The control API can load and reload plugin sets, bind ghosts and give a node's form. These are a draft revision, so they can still change before 1.1 is frozen.
+
+- **The table.** `weave-control 1.1` is a `Draft` row with no frozen digest; its folder `contracts/weave-control/1.1-draft/methods.json` is 1.0's methods followed by the draft's (a minor revision only adds). The contract test checks both files: 1.0's is unchanged.
+- **Served only with drafts on.** `Control::with_drafts` (default: `WEAVE_CONTRACT_DRAFTS=1`); without it a draft method is `METHOD_NOT_FOUND` naming `1.1-draft`. The handshake reports `drafts` (`["1.1-draft"]` or `[]`), accepts `revision: "1.1-draft"` only when served, and still answers `revision: "1.0"`. `weave.methods` and MCP's `tools/list` add the draft's methods (with `revision`) when served.
+- **The methods.**
+  - `plugins.list`: the loaded sets (id, version, kinds, components with provider, contract and whether the artefact `changed` on disk), the sets refused by the last load, the providers.
+  - `plugins.load {roots?}`: the load report; without `roots`, the host's own.
+  - `plugins.reload {set, component}`, or neither for every changed component: the reload reports. Not an undo step.
+  - `document.reconcile`: `{bound, missing, failed}`. The default binds the document's placeholders (`Document::reconcile`); a canvas rebuilds its ghosts (`weave.canvas.rehydrate`), and names their classes.
+  - `node.form {uid}` or `{kind}`: the declaration's control rows with each parameter's value and `enabled` (at defaults for a kind) -- what `weave-view`'s `Form` and the Qt renderer build widgets from.
+- **The API never grants a capability.** A set asking for one the project has not granted loads only if the plugin host's own *ask* says yes: the person's answer on a canvas, or `--grant-new` given when the headless server was started. Otherwise it is refused (`WL314`) and `plugins.list` shows it under `refused`.
+- **Hosts.** `Session` has four new hooks (`plugins_list`, `plugins_load`, `plugins_reload`, `reconcile`) with defaults (unsupported; the document's reconcile). From Python, `weave.control.PluginHooks` implements them over a `weave.plugin.PluginHost`: `DocumentHost(document, plugins, plugin_roots)`, `serve(..., plugins=, plugin_roots=, drafts=)`, `CanvasHost(..., plugins=)` and `serve_canvas(canvas, drafts=True, plugins=...)`. `python -m weave.control serve --drafts --plugins ROOT --project DIR --grant-new`; `ControlClient.spawn(plugins=, project=, grant_new=, drafts=)`. A headless host's `graph.kinds` now includes the kinds plugin components serve. `weave_rs.ControlServer(target, host, drafts)`; `ControlServer.methods(drafts)`.
+- The Rust-only `NativeSession` has no plugin host yet; GPUI's will come with P9.
+
+**Tests.**
+- Rust (`weave-control`): served only with drafts on, the handshake and MCP listing, `node.form` against the catalog's arithmetic node and at defaults, reconcile of a ghost (missing, not an undo step), and the plugin methods unsupported without a plugin host.
+- Python (`tests/test_control_plugins.py`, 7 tests):
+  - not served without drafts;
+  - a client loads a `native` set, lists it, places and evaluates its kinds, and reads a form;
+  - a reload through the API: `changed`, swapped, not an undo step, and a broken build refused;
+  - the API never grants (`WL314`, listed as refused);
+  - a ghost from another process stays missing until its set loads, then binds;
+  - a spawned server with `--plugins`, `--project`, `--grant-new` and `--drafts`;
+  - a canvas serves the draft.
+- `test_plugin_host.py`'s contract table now expects the draft row.
 
 ## R6–R10, acceptance in one line each
 

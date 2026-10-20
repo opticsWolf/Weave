@@ -10,12 +10,20 @@ SPDX-License-Identifier: LGPL-3.0-only
 
     python -m weave.control serve [--mcp] [--tcp ADDR] [--load MODULE]...
                                   [--bundled] [--session FILE]
+                                  [--drafts] [--plugins ROOT]... [--project DIR]
+                                  [--grant-new]
 
 Serves standard input and output (JSON-RPC, or MCP with ``--mcp``), or TCP
 connections on ADDR (its address is printed to standard error). The graph
 can build the definitions *MODULE* registers (``--bundled``: Weave's own
 suites) and the native kernels; ``--session`` loads a saved session first.
 No Qt is imported.
+
+``--drafts`` serves ``weave-control 1.1-draft`` too. With ``--plugins``,
+its ``plugins.*`` methods load the plugin sets under each ROOT (``--project``
+keeps the capability answers in DIR's ``.weave/grants.json``); a
+capability the project has not granted is refused unless the server was
+started with ``--grant-new`` -- the API itself never grants one.
 """
 from __future__ import annotations
 
@@ -39,15 +47,25 @@ def main(argv=None) -> int:
                    help="import MODULE and register its definitions")
     s.add_argument("--bundled", action="store_true", help="load Weave's own node suites")
     s.add_argument("--session", metavar="FILE", help="load a session file first")
+    s.add_argument("--drafts", action="store_true", help="serve weave-control 1.1-draft too")
+    s.add_argument("--plugins", action="append", default=None, metavar="ROOT",
+                   help="serve plugins.* over the plugin sets under ROOT")
+    s.add_argument("--project", metavar="DIR", help="keep capability answers in DIR/.weave/grants.json")
+    s.add_argument("--grant-new", action="store_true",
+                   help="say yes to capabilities the project has not granted")
     args = parser.parse_args(argv)
 
     # Standard output is the transport: anything else goes to stderr.
     real_stdout = sys.stdout
     sys.stdout = sys.stderr
     doc = headless_document(args.load, bundled=args.bundled)
+    plugins = None
+    if args.plugins is not None or args.drafts:
+        from weave.plugin import PluginHost, grant_all, grant_none
+        plugins = PluginHost(project=args.project, ask=grant_all if args.grant_new else grant_none)
     if args.session:
         doc.load_file(args.session)
-    server = serve(doc)
+    server = serve(doc, plugins=plugins, plugin_roots=args.plugins, drafts=True if args.drafts else None)
     if args.tcp:
         host, port = server.listen_tcp(args.tcp, args.mcp)
         print(f"weave-control: listening on {host}:{port}", file=sys.stderr, flush=True)

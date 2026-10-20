@@ -6,7 +6,8 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: LGPL-3.0-only
 
-The control API (``weave-control 1.0``, manifest P3), from Python.
+The control API (``weave-control 1.0``, manifest P3, and the draft
+``1.1-draft``), from Python.
 
 The API itself -- the JSON-RPC dispatcher, the op schema, the transports,
 the MCP adapter -- is Rust (``rust/crates/weave-control``). This package
@@ -19,6 +20,17 @@ only lends it a Weave to serve and gives Python callers a client:
 * :class:`ControlClient` -- a client over a stream: a headless Weave run
   as a child process (:meth:`ControlClient.spawn`) or a TCP server
   (:meth:`ControlClient.connect`). It imports neither Qt nor ``weave_rs``.
+
+* :class:`PluginHooks` -- ``weave-control 1.1-draft``'s plugin methods
+  (``plugins.list``, ``plugins.load``, ``plugins.reload``) over a
+  :class:`weave.plugin.PluginHost`; a host given one also binds its
+  ghosts on load (``document.reconcile``).
+
+The draft's methods are served only with drafts on (``serve(...,
+drafts=True)`` or ``WEAVE_CONTRACT_DRAFTS=1``). The API never grants a
+capability: a set that asks for one the project has not granted loads
+only if the plugin host's own *ask* says yes -- the person's answer, or
+the ``--grant-new`` they started the server with.
 
 A canvas serves the same API through ``weave.canvas.rust_control``.
 ``python -m weave.control`` runs a headless Weave serving stdio or TCP,
@@ -36,11 +48,12 @@ import threading
 from pathlib import PurePath
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-__all__ = ["CONTRACT", "REVISION", "ControlError", "DocumentHost", "LocalControl", "ControlClient",
-           "serve", "to_json"]
+__all__ = ["CONTRACT", "REVISION", "DRAFT_REVISION", "ControlError", "DocumentHost", "PluginHooks",
+           "LocalControl", "ControlClient", "serve", "to_json"]
 
 CONTRACT = "weave-control"
 REVISION = "1.0"
+DRAFT_REVISION = "1.1-draft"
 
 
 class ControlError(RuntimeError):
@@ -100,17 +113,71 @@ def to_json(value: Any) -> Any:
     return {"$type": f"{module}.{type(value).__qualname__}".strip("."), "$repr": repr(value)[:2000]}
 
 
+# ── plugin sets through the API (1.1-draft) ──────────────────────────────
+
+class PluginHooks:
+    """The hooks ``plugins.list``, ``plugins.load`` and ``plugins.reload``
+    call, over :attr:`plugins` (a :class:`weave.plugin.PluginHost`, or
+    ``None``: the methods are unsupported). :attr:`plugin_roots` are the
+    roots a load without ``roots`` uses (``None``: the plugin host's
+    defaults)."""
+
+    plugins: Any = None
+    plugin_roots: Optional[List[str]] = None
+
+    def _plugin_host(self) -> Any:
+        if self.plugins is None:
+            raise ControlError(ControlError.UNSUPPORTED, "this host has no plugin host")
+        return self.plugins
+
+    def plugins_list(self) -> Dict[str, Any]:
+        host = self._plugin_host()
+        state = host.state()
+        changed = {tuple(c) for c in host.changed()}
+        for s in state.get("sets", []):
+            for c in s.get("components", []):
+                c["changed"] = (s["id"], c["id"]) in changed
+        refused = [dict(line) for line in getattr(self, "_refused", {}).values()]
+        return {"sets": state.get("sets", []), "refused": refused, "providers": state.get("providers", []),
+                "drafts": state.get("drafts", False)}
+
+    def plugins_load(self, roots: Optional[List[str]]) -> Dict[str, Any]:
+        host = self._plugin_host()
+        if roots is None:
+            roots = self.plugin_roots
+        report = host.load(roots)
+        refused = getattr(self, "_refused", None)
+        if refused is None:
+            refused = self._refused = {}
+        for line in report.sets:
+            if line["outcome"] == "refused":
+                refused[line["id"]] = line
+            else:
+                refused.pop(line["id"], None)
+        return report.data
+
+    def plugins_reload(self, set_id: Optional[str], component: Optional[str]) -> Dict[str, Any]:
+        host = self._plugin_host()
+        if set_id is None:
+            return {"reports": host.reload_changed()}
+        return {"reports": [host.reload(set_id, component)]}
+
+
 # ── serving a headless document ──────────────────────────────────────────
 
-class DocumentHost:
+class DocumentHost(PluginHooks):
     """The hooks a headless :class:`~weave.engine.rust_document.RustDocument`
     lends the control API: its clock, the kinds it can build (each
     registered definition's declaration, and the native kernels'), Python
     values as JSON, and a group's pane layout as the canvas makes it."""
 
-    def __init__(self, document: Any) -> None:
+    def __init__(self, document: Any, plugins: Any = None, plugin_roots: Optional[Sequence[str]] = None) -> None:
         self.document = document
         document.engine.record_events(True)
+        self.plugins = plugins
+        self.plugin_roots = [str(r) for r in plugin_roots] if plugin_roots is not None else None
+        if plugins is not None:
+            plugins.attach(document)
 
     def now(self) -> int:
         return self.document.now()
@@ -121,7 +188,14 @@ class DocumentHost:
         decls = [declare(defn) for _name, defn in sorted(self.document._definitions.items())]
         native = json.loads(weave_rs.native_declarations())
         have = {d["kind"] for d in decls}
-        return decls + [d for d in native if d["kind"] not in have]
+        out = decls + [d for d in native if d["kind"] not in have]
+        # Kinds plugin components serve (WASM, library, process).
+        if hasattr(weave_rs, "plugin_kinds"):
+            have = {d["kind"] for d in out}
+            for kind, text in weave_rs.plugin_kinds():
+                if kind not in have:
+                    out.append(json.loads(text))
+        return out
 
     def value_json(self, value: Any) -> Any:
         return to_json(value)
@@ -130,10 +204,19 @@ class DocumentHost:
         return self.document.layout_group(members, title, uid=uid)
 
 
-def serve(document: Any, host: Any = None) -> Any:
-    """A ``weave_rs.ControlServer`` over *document* (a ``RustDocument``)."""
+def serve(document: Any, host: Any = None, *, plugins: Any = None, plugin_roots: Optional[Sequence[str]] = None,
+          drafts: Optional[bool] = None) -> Any:
+    """A ``weave_rs.ControlServer`` over *document* (a ``RustDocument``).
+    *plugins* (a :class:`weave.plugin.PluginHost`) serves the draft's
+    plugin methods; *drafts* serves the draft (``None``:
+    ``WEAVE_CONTRACT_DRAFTS``)."""
     import weave_rs
-    return weave_rs.ControlServer(document._doc, host if host is not None else DocumentHost(document))
+    if host is None:
+        host = DocumentHost(document, plugins, plugin_roots)
+    try:
+        return weave_rs.ControlServer(document._doc, host, drafts)
+    except TypeError:  # a weave_rs before 1.1-draft
+        return weave_rs.ControlServer(document._doc, host)
 
 
 def _raise(exc: Exception) -> None:
@@ -146,9 +229,9 @@ def _raise(exc: Exception) -> None:
 class LocalControl:
     """The control API in this process: ``call(method, **params)``."""
 
-    def __init__(self, document: Any, host: Any = None) -> None:
+    def __init__(self, document: Any, host: Any = None, **options: Any) -> None:
         self.document = document
-        self.server = serve(document, host)
+        self.server = serve(document, host, **options)
 
     def call(self, method: str, **params: Any) -> Any:
         import weave_rs
@@ -170,22 +253,27 @@ class ControlClient:
     """
 
     def __init__(self, reader: Any, writer: Any, process: Optional[subprocess.Popen] = None,
-                 handshake: bool = True) -> None:
+                 handshake: bool = True, revision: str = REVISION) -> None:
         self._reader, self._writer, self.process = reader, writer, process
         self._next = 0
         self._lock = threading.Lock()
         self.events: List[Dict[str, Any]] = []
         self.server_info: Dict[str, Any] = {}
         if handshake:
-            self.server_info = self.call("weave.handshake", client="weave.control", revision=REVISION)
+            self.server_info = self.call("weave.handshake", client="weave.control", revision=revision)
 
     @classmethod
     def spawn(cls, modules: Iterable[str] = (), *, bundled: bool = False, session: Optional[str] = None,
               python: str = sys.executable, env: Optional[Dict[str, str]] = None,
-              cwd: Optional[str] = None) -> "ControlClient":
+              cwd: Optional[str] = None, plugins: Optional[Iterable[str]] = None, project: Optional[str] = None,
+              grant_new: bool = False, drafts: bool = False) -> "ControlClient":
         """Run a headless Weave as a child process and talk to it over its
         standard input and output. *modules* are imported there and their
-        definitions registered; *bundled* loads Weave's own suites."""
+        definitions registered; *bundled* loads Weave's own suites.
+        *plugins* are plugin roots it serves through the draft's
+        ``plugins.*`` methods (with *drafts*, which names ``1.1-draft`` in
+        the handshake); *grant_new* says yes to capabilities the *project*
+        has not granted."""
         cmd = [python, "-m", "weave.control", "serve"]
         for module in modules:
             cmd += ["--load", module]
@@ -193,11 +281,19 @@ class ControlClient:
             cmd.append("--bundled")
         if session:
             cmd += ["--session", session]
+        for root in plugins or ():
+            cmd += ["--plugins", str(root)]
+        if project:
+            cmd += ["--project", str(project)]
+        if grant_new:
+            cmd.append("--grant-new")
+        if drafts:
+            cmd.append("--drafts")
         child_env = dict(os.environ if env is None else env)
         child_env.setdefault("QT_QPA_PLATFORM", "offscreen")
         process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                    bufsize=1, env=child_env, cwd=cwd)
-        return cls(process.stdout, process.stdin, process)
+        return cls(process.stdout, process.stdin, process, revision=DRAFT_REVISION if drafts else REVISION)
 
     @classmethod
     def connect(cls, host: str, port: int, timeout: float = 10.0) -> "ControlClient":

@@ -300,9 +300,76 @@ pub fn method_specs() -> Vec<MethodSpec> {
     ]
 }
 
+/// The revision the draft methods belong to.
+pub const DRAFT: &str = "1.1-draft";
+
+/// The methods `weave-control 1.1-draft` adds: plugin sets loaded and
+/// reloaded through the API, ghosts bound, a node's form. Served only when
+/// drafts are (`WEAVE_CONTRACT_DRAFTS=1`, or [`crate::Control::with_drafts`]).
+pub fn draft_method_specs() -> Vec<MethodSpec> {
+    let m = |name, summary, read_only, fields: &[Field]| MethodSpec { name, summary, read_only, params: schema(fields) };
+    vec![
+        m(
+            "plugins.list",
+            "The plugin sets this host has loaded or refused (id, version, outcome, kinds, components with \
+           their provider, contract and whether their artefact changed on disk) and the providers it can start.",
+            true,
+            &[],
+        ),
+        m(
+            "plugins.load",
+            "Load the plugin sets under `roots` (or the host's own roots): resolve, verify, grant, start, \
+           register, reconcile. The API never grants a capability: a set that asks for one the project has \
+           not granted loads only if the host asks its person and they say yes; otherwise it is refused \
+           (WL314) with what it asks.",
+            false,
+            &[("roots", uids(), false, "folders that hold plugin sets (each a folder with weave-plugin.toml)")],
+        ),
+        m(
+            "plugins.reload",
+            "Reload one component (`set` and `component`) or, with neither, every component whose artefact \
+           changed on disk: staged, linted, swapped into the open nodes in place; not an undo step. A build \
+           that fails keeps the running one.",
+            false,
+            &[("set", s(), false, "the set's id"), ("component", s(), false, "the component's id")],
+        ),
+        m(
+            "document.reconcile",
+            "Bind every ghost node whose kind can be built now, in place (same uid, wires, values); not an \
+           undo step. Returns the uids bound, still missing and failed.",
+            false,
+            &[],
+        ),
+        m(
+            "node.form",
+            "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt \
+           renderer and weave-view's Form build widgets from) with each parameter's value and whether it is \
+           enabled. With `kind` and no `uid`, the kind's form at its defaults.",
+            true,
+            &[("uid", s(), false, "the node"), ("kind", s(), false, "a kind, for its form at defaults")],
+        ),
+    ]
+}
+
+/// Whether *name* is a draft method.
+pub fn is_draft(name: &str) -> bool {
+    draft_method_specs().iter().any(|m| m.name == name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_methods_are_new_names_with_schemas() {
+        let stable: Vec<&str> = method_specs().iter().map(|m| m.name).collect();
+        for m in draft_method_specs() {
+            assert!(!stable.contains(&m.name), "{} is already in 1.0", m.name);
+            assert_eq!(m.params["type"], "object", "{}", m.name);
+            assert!(is_draft(m.name));
+        }
+        assert!(!is_draft("graph.describe"));
+    }
 
     #[test]
     fn every_method_has_a_schema_and_a_unique_name() {

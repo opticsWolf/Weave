@@ -739,6 +739,7 @@ impl Host {
                 "kinds": s.kinds().iter().map(|k| namespace::qualify(&s.manifest.id, k)).collect::<Vec<_>>(),
                 "components": s.components.iter().map(|c| json!({
                     "id": c.component.id, "provider": c.component.provider.as_str(), "kinds": c.kinds,
+                    "contract": c.component.contract.to_string(),
                 })).collect::<Vec<_>>(),
                 "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
                 "granted": s.granted.to_json(),

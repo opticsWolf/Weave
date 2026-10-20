@@ -1,0 +1,900 @@
+{
+  "contract": "weave-control 1.1-draft",
+  "methods": [
+    {
+      "name": "weave.handshake",
+      "summary": "The contract and revision this server serves, its methods and op kinds. Name the revision you were written against; another major revision is refused.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "description": "who is calling"
+          },
+          "revision": {
+            "type": "string",
+            "description": "e.g. \"1.0\""
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "weave.methods",
+      "summary": "Every method with a JSON Schema of its parameters.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "graph.describe",
+      "summary": "Every node (uid, kind, title, state, position, ports and which are connected, group), every wire as [src, output, dst, input], every group, and the history's state.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.describe",
+      "summary": "One node in full: its ports with their wires, every parameter (role, value, default, enabled), displays, the last error, facts of a dynamic node, actions.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "graph.kinds",
+      "summary": "The node kinds that can be placed, as declarations (weave-declaration-1): ports, control schema, metadata.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "only": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "only these kinds"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.state",
+      "summary": "Undo and redo depth and labels, revision, generation, dirty flag, macro state.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "events.take",
+      "summary": "What changed since `since` (an event sequence number): engine and history events.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "integer",
+            "description": "the last sequence number seen; 0 for all kept"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "graph.apply",
+      "summary": "Apply ops (the op schema, weave-ops 1) as one undoable step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "add_node",
+                    "remove_node",
+                    "connect",
+                    "disconnect",
+                    "set_param",
+                    "set_title",
+                    "set_state",
+                    "set_meta",
+                    "set_color",
+                    "add_port",
+                    "remove_port",
+                    "add_group",
+                    "remove_group"
+                  ]
+                }
+              },
+              "required": [
+                "op"
+              ]
+            },
+            "description": "the ops, in order"
+          },
+          "label": {
+            "type": "string",
+            "description": "the undo step's name"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ops.normalize",
+      "summary": "The ops as the server reads them (defaults filled, new uids chosen); nothing is applied.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "ops": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "op": {
+                  "type": "string",
+                  "enum": [
+                    "add_node",
+                    "remove_node",
+                    "connect",
+                    "disconnect",
+                    "set_param",
+                    "set_title",
+                    "set_state",
+                    "set_meta",
+                    "set_color",
+                    "add_port",
+                    "remove_port",
+                    "add_group",
+                    "remove_group"
+                  ]
+                }
+              },
+              "required": [
+                "op"
+              ]
+            },
+            "description": "the ops"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.add",
+      "summary": "Place a node of `kind` (a class name or native kind); one undo step with its first values.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "from graph.kinds"
+          },
+          "pos": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[x, y]"
+          },
+          "title": {
+            "type": "string",
+            "description": "its title"
+          },
+          "params": {
+            "type": "object",
+            "description": "first values"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.remove",
+      "summary": "Remove nodes and their wires (a group they are in is dissolved), one undo step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "one node"
+          },
+          "uids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "several"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wire.connect",
+      "summary": "Wire src.output to dst.input. Ports whose types do not connect are refused.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "src": {
+            "type": "string",
+            "description": "source node"
+          },
+          "output": {
+            "type": "string",
+            "description": "its output"
+          },
+          "dst": {
+            "type": "string",
+            "description": "target node"
+          },
+          "input": {
+            "type": "string",
+            "description": "its input"
+          },
+          "check_types": {
+            "type": "boolean",
+            "description": "refuse incompatible types (default true)"
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "replace a wire already into the input (default true)"
+          }
+        },
+        "required": [
+          "src",
+          "output",
+          "dst",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "wire.disconnect",
+      "summary": "Cut the wire into dst.input.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "dst": {
+            "type": "string",
+            "description": "target node"
+          },
+          "input": {
+            "type": "string",
+            "description": "its input"
+          }
+        },
+        "required": [
+          "dst",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "param.set",
+      "summary": "Set a control's value as an edit; returns what the node holds after it.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "the control"
+          },
+          "value": {
+            "description": "the value"
+          },
+          "coalesce": {
+            "type": "string",
+            "enum": [
+              "window",
+              "run",
+              "run_break"
+            ],
+            "description": "how it folds into the undo history"
+          }
+        },
+        "required": [
+          "uid",
+          "name",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.rename",
+      "summary": "Change a node's title.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "title": {
+            "type": "string",
+            "description": "the title"
+          }
+        },
+        "required": [
+          "uid",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.set_state",
+      "summary": "NORMAL, PASSTHROUGH or DISABLED.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "state": {
+            "type": "string",
+            "description": "the state"
+          }
+        },
+        "required": [
+          "uid",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.move",
+      "summary": "Move nodes: {uid: [x, y]}, one undo step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "moves": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "description": "new positions"
+          }
+        },
+        "required": [
+          "moves"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.resize",
+      "summary": "Resize a node.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "[w, h]"
+          }
+        },
+        "required": [
+          "uid",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.minimize",
+      "summary": "Minimize or restore a node.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "minimized": {
+            "type": "boolean",
+            "description": "minimized or not"
+          }
+        },
+        "required": [
+          "uid",
+          "minimized"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.color",
+      "summary": "A header colour, as a palette position (null: the theme's default).",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "color": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "palette position"
+          }
+        },
+        "required": [
+          "uid",
+          "color"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "port.add",
+      "summary": "Add a port at the end of its side.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "port name"
+          },
+          "datatype": {
+            "type": "string",
+            "description": "default any"
+          },
+          "output": {
+            "type": "boolean",
+            "description": "an output (default: an input)"
+          },
+          "description": {
+            "type": "string",
+            "description": "tooltip"
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "port.remove",
+      "summary": "Remove a port and its wires.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "port name"
+          },
+          "output": {
+            "type": "boolean",
+            "description": "an output"
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "group.create",
+      "summary": "Group nodes, laid out as the canvas would; returns the group's uid.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "two or more nodes"
+          },
+          "title": {
+            "type": "string",
+            "description": "the group's title"
+          }
+        },
+        "required": [
+          "uids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "group.remove",
+      "summary": "Dissolve a group; its members stay.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the group"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.press",
+      "summary": "Press a node's button: its handler runs; the values it sets are one undo step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "action": {
+            "type": "string",
+            "description": "the button's name"
+          }
+        },
+        "required": [
+          "uid",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.undo",
+      "summary": "Undo the last step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.redo",
+      "summary": "Redo the last undone step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.begin",
+      "summary": "Open a macro: the edits until history.end are one undo step.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "the step's name"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.end",
+      "summary": "Close the macro history.begin opened.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "history.mark_clean",
+      "summary": "Mark the current state as saved.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "graph.evaluate",
+      "summary": "Evaluate every dirty node (reachable from `roots`); returns errors and what stays dirty.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "only what these need"
+          },
+          "parallel": {
+            "type": "boolean",
+            "description": "independent nodes at once"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.request",
+      "summary": "An output's value, evaluating what it needs first.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "port": {
+            "type": "string",
+            "description": "an output"
+          }
+        },
+        "required": [
+          "uid",
+          "port"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.cached",
+      "summary": "An output's last computed value, evaluating nothing.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "port": {
+            "type": "string",
+            "description": "an output"
+          }
+        },
+        "required": [
+          "uid",
+          "port"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.trigger",
+      "summary": "Run a node now, manual nodes too.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session.save",
+      "summary": "The graph as a session file (weave-document-1).",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sections": {
+            "type": "object",
+            "description": "the host's own top-level keys"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "session.load",
+      "summary": "Load a session file into the graph.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the file's text"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plugins.list",
+      "summary": "The plugin sets this host has loaded or refused (id, version, outcome, kinds, components with their provider, contract and whether their artefact changed on disk) and the providers it can start.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plugins.load",
+      "summary": "Load the plugin sets under `roots` (or the host's own roots): resolve, verify, grant, start, register, reconcile. The API never grants a capability: a set that asks for one the project has not granted loads only if the host asks its person and they say yes; otherwise it is refused (WL314) with what it asks.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "folders that hold plugin sets (each a folder with weave-plugin.toml)"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "plugins.reload",
+      "summary": "Reload one component (`set` and `component`) or, with neither, every component whose artefact changed on disk: staged, linted, swapped into the open nodes in place; not an undo step. A build that fails keeps the running one.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "type": "string",
+            "description": "the set's id"
+          },
+          "component": {
+            "type": "string",
+            "description": "the component's id"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "document.reconcile",
+      "summary": "Bind every ghost node whose kind can be built now, in place (same uid, wires, values); not an undo step. Returns the uids bound, still missing and failed.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "node.form",
+      "summary": "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt renderer and weave-view's Form build widgets from) with each parameter's value and whether it is enabled. With `kind` and no `uid`, the kind's form at its defaults.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "kind": {
+            "type": "string",
+            "description": "a kind, for its form at defaults"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
