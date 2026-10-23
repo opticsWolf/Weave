@@ -1167,7 +1167,7 @@ The first load was the cost to fix, so P5 turns on wasmtime's compile cache for 
 
 **Suites.**
 - **00 and 01:** the P4 baseline's failures, plus in 00 the intermittent F3 focus test and `test_the_native_solve_is_faster_per_evaluation`. That one is a timing comparison, and it ran while a release wheel was compiling; it passes alone. Passed: 1,582 and 1,584 (the new control-API tests).
-- **11:** the same, plus two failures caused by the SDK itself. `weave.sdk.__main__` set `WEAVE_HEADLESS` and `WEAVE_SDK_WORKER` when imported, and `test_imports` imports every module, so registration was off for the rest of that process. It now sets them only when the CLI runs, and both tests pass.
+- **11:** the same, plus two failures caused by the SDK itself. `weave.sdk.__main__` set `WEAVE_HEADLESS` and `WEAVE_SDK_WORKER` when imported, and `test_imports` imports every module, so registration was off for the rest of that process. It now sets them only when the CLI runs, and both tests pass. A full rerun of 11 after the fix: exactly the P4 baseline's 18 failures, 1,594 passed (the intermittent F3 test passed this time).
 - **Rust:** workspace clippy is clean and every test passes.
 
 **Left for later.**
