@@ -8,6 +8,14 @@
 //! shared memory (see [`weave_node::wire`]). A reload starts the new
 //! build's processes from a versioned copy and stops the old ones once
 //! their last evaluation ends.
+//!
+//! **Python workers** (P5). An artefact that is a `.py` file is a Python
+//! node file: each process is `python -m weave.sdk.worker FILE`, run by the
+//! interpreter [`set_python`] names (Weave's own, when Python starts the
+//! host; else `$WEAVE_PYTHON`, else `python3`). It runs the file where it
+//! is, so it can import its neighbours, and a reload starts new processes
+//! on the file as it is then -- Python's only safe reload. A worker holds
+//! one thread of the budget (the GIL).
 
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
@@ -24,6 +32,28 @@ use weave_node::{Host, Value};
 use crate::backend::{read_declarations, versioned_copy, Backend};
 
 type Frame = (Json, Vec<u8>);
+
+/// The interpreter (and `PYTHONPATH`) Python workers run with.
+static PYTHON: std::sync::RwLock<Option<(PathBuf, Option<std::ffi::OsString>)>> = std::sync::RwLock::new(None);
+
+/// Run Python workers with *exe*, and *path* as their `PYTHONPATH` (so
+/// they import the Weave that started them).
+pub fn set_python(exe: PathBuf, path: Option<std::ffi::OsString>) {
+    *PYTHON.write().unwrap_or_else(|e| e.into_inner()) = Some((exe, path));
+}
+
+/// The interpreter Python workers run with now.
+pub fn python() -> (PathBuf, Option<std::ffi::OsString>) {
+    if let Some(p) = PYTHON.read().unwrap_or_else(|e| e.into_inner()).clone() {
+        return p;
+    }
+    (std::env::var_os("WEAVE_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("python3")), None)
+}
+
+/// Whether *path* is a Python node file (served by `weave.sdk.worker`).
+pub fn is_python(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "py")
+}
 
 struct Worker {
     child: Child,
@@ -100,12 +130,17 @@ impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
-        let exe = versioned_copy(path)?;
+        let py = is_python(path);
+        let exe = if py {
+            std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?
+        } else {
+            versioned_copy(path)?
+        };
         let mut b = ProcessBackend {
             source: path.to_path_buf(),
             exe,
             revision: revision.to_string(),
-            threads: threads.max(1),
+            threads: if py { 1 } else { threads.max(1) },
             declarations: Vec::new(),
             idle: Mutex::new(Vec::new()),
         };
@@ -120,8 +155,26 @@ impl ProcessBackend {
         Ok(b)
     }
 
+    fn command(&self) -> Command {
+        if !is_python(&self.exe) {
+            return Command::new(&self.exe);
+        }
+        let (python, path) = python();
+        let mut cmd = Command::new(python);
+        cmd.args(["-m", "weave.sdk.worker"]).arg(&self.exe);
+        if let Some(path) = path {
+            cmd.env("PYTHONPATH", path);
+        }
+        cmd.env("PYTHONUNBUFFERED", "1");
+        // No .pyc files: a worker restarted on a rewritten neighbour module
+        // must read its source, not a cache written a moment before.
+        cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+        cmd
+    }
+
     fn spawn(&self) -> Result<Worker, String> {
-        let mut child = Command::new(&self.exe)
+        let mut child = self
+            .command()
             .env("WEAVE_NODE_THREADS", self.threads.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -212,7 +265,7 @@ impl ProcessBackend {
         }
     }
 
-    /// The executable copy this backend runs.
+    /// The executable copy this backend runs (a Python node file itself).
     pub fn exe(&self) -> &Path {
         &self.exe
     }
@@ -279,5 +332,19 @@ impl Backend for ProcessBackend {
 
     fn threads(&self) -> usize {
         self.threads
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_py_artefact_is_a_python_worker_run_by_the_named_interpreter() {
+        assert!(is_python(Path::new("set/nodes.py")) && !is_python(Path::new("set/bin/kernels")));
+        set_python(PathBuf::from("/opt/python/bin/python3"), Some("/a:/b".into()));
+        let (exe, path) = python();
+        assert_eq!(exe, PathBuf::from("/opt/python/bin/python3"));
+        assert_eq!(path.as_deref(), Some(std::ffi::OsStr::new("/a:/b")));
     }
 }

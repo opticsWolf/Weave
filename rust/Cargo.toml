@@ -6,6 +6,7 @@ members = [
   "crates/weave-control",
   "crates/weave-core",
   "crates/weave-lint",
+  "crates/weave-lint-rust",
   "crates/weave-plugin",
   "crates/weave-provider",
   "crates/weave-py",

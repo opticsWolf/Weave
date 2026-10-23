@@ -2619,6 +2619,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-lint-rust"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "weave-node"
 version = "0.1.0"
 dependencies = [

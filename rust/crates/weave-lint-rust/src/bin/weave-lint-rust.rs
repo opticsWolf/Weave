@@ -1,0 +1,60 @@
+//! `weave-lint-rust`: tier 3 for a Rust kernel crate.
+//!
+//! ```text
+//! weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]
+//! ```
+//!
+//! Weave's rules over the crate's source, then Clippy's findings (unless
+//! `--no-clippy`). Lines as `location: severity rule [kind]: message`, or
+//! `{"tier": 3, "findings": [...]}` with `--json`. Exit status: 0 clean or
+//! info only, 1 warnings, 2 errors.
+
+use std::path::PathBuf;
+
+use weave_lint_rust::{clippy, lint_crate};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let (mut dir, mut plugin, mut as_json, mut no_clippy, mut target) = (None, String::new(), false, false, None);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--plugin" => plugin = args.next().unwrap_or_default(),
+            "--json" => as_json = true,
+            "--no-clippy" => no_clippy = true,
+            "--target-dir" => target = args.next().map(PathBuf::from),
+            "-h" | "--help" => {
+                eprintln!("usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]");
+                std::process::exit(0)
+            }
+            other => dir = Some(PathBuf::from(other)),
+        }
+    }
+    let Some(dir) = dir else {
+        eprintln!("usage: weave-lint-rust CRATE_DIR [--plugin ID] [--json] [--no-clippy] [--target-dir DIR]");
+        std::process::exit(2)
+    };
+    let mut found = lint_crate(&dir, &plugin);
+    if !no_clippy {
+        match clippy(&dir.join("Cargo.toml"), target.as_deref(), &plugin) {
+            Some(more) => found.extend(more),
+            None => eprintln!("weave-lint-rust: cargo clippy is not installed; Weave's rules only"),
+        }
+    }
+    if as_json {
+        let list: Vec<_> = found.iter().map(|f| f.to_json()).collect();
+        println!("{}", serde_json::json!({"tier": 3, "findings": list}));
+    } else {
+        for f in &found {
+            let kind = f.kind.as_deref().map(|k| format!(" [{k}]")).unwrap_or_default();
+            println!("{}: {} {}{kind}: {}", f.location, f.severity, f.rule, f.message);
+        }
+    }
+    let code = if found.iter().any(|f| f.severity == "error") {
+        2
+    } else if found.iter().any(|f| f.severity == "warning") {
+        1
+    } else {
+        0
+    };
+    std::process::exit(code)
+}

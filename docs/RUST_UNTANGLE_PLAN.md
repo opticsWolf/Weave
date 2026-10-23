@@ -1096,6 +1096,85 @@ The control API can load and reload plugin sets, bind ghosts and give a node's f
   - a canvas serves the draft.
 - `test_plugin_host.py`'s contract table now expects the draft row.
 
+## P5: the Python SDK, tier 3 for Python, Python workers, the componentize-py trial
+
+P5 gives Python nodes what P4 gave Rust ones: one authoring surface, a node file that runs in process or in a worker, a worker reload, and a code lint. The trial of componentize-py is written down below.
+
+### P5a (done): the SDK, `weave.sdk`
+
+- **`@node`** makes a declarative node (`NodeDef`) of a function, registered with Weave. Parameters become ports and controls: an annotated parameter is an input; a default makes a control (a plain number, bool or string becomes `Float`, `Int`, `Bool` or `Text`; or give a control); both make an input whose control stands in while it is unconnected (`BIDIRECTIONAL`, P1's rule). `outputs` names what it returns (a name, names, or `{name: datatype}`); a parameter named `ctx` gets the `ComputeContext`. `category`, `description`, `tags`, `examples` (what tier 2 runs), `capabilities` (held to the set's, `WL319`) and `state_api` go into the declaration. A default that makes no control is a `SpecError`.
+- Class-style nodes stay `NodeDef` subclasses (re-exported, with `register`).
+- `definitions(module)`, `declarations(module)`, `load(path)`, `check(path)` (tiers 1 and 3).
+- `python -m weave.sdk declare | check | serve | component NODES.py`. None of it imports Qt.
+
+### P5b (done): Python workers, restart-reload
+
+- A `process` component whose `path` is a `.py` file is a Python node file: each process is `python -m weave.sdk.worker FILE`, speaking `weave-node 1.1`'s child-process binding (`process.md`) -- the same provider, frames and shared memory as a Rust process component. No manifest change: the artefact's extension says how it starts.
+- `weave.sdk.wire` is the protocol's Python side (frames; values; arrays inline under 4096 bytes, else a shared-memory file the receiver maps and unlinks). `weave.sdk.worker` answers `describe`, `compute` (a fresh instance per compute, saved state restored first and sent back when it changed; `cancel` makes `ctx.is_cancelled()` true; `progress` and `display` reach the host as `progress` and `status`), `migrate` (the definition's `migrate_state`) and `bye`. Standard output is the protocol, so a node's prints go to standard error.
+- The interpreter is the one `weave_rs.set_process_python(executable, sys.path)` names -- `weave.plugin.PluginHost` sets its own -- else `$WEAVE_PYTHON`, else `python3`. A worker runs the file where it is (it imports its neighbours) and holds one thread of the budget.
+- **Restart-reload.** A reload starts new workers on the file as it is now and stops the old ones once their last evaluation ends: Python's only safe reload (in-place module reload leaves stale classes and Qt objects). It is the process provider's existing reload, so the open nodes are swapped in place and it is not an undo step; a file that no longer imports is refused and the running workers stay. `changed()` watches the node file itself, not the modules it imports.
+- A worker that dies fails its compute with the exit status; the next compute starts a new one.
+
+### P5c (done): tier 3 for Python, `weave.sdk.lint`
+
+Ruff has no plugin interface (its rules are compiled in), so Weave's rules are AST checks of their own and Ruff runs beside them through an adapter. Both write the findings record of tiers 1 and 2, with `location` as `file:line:col`.
+
+- **Weave's rules**, over *compute code* (a function made a node with `@node`, every `compute` method) and *main-thread hooks* (`on_finished`, `cleanup`, the methods an `Action` names with `on_click`):
+  - `WL500` (error): the file does not parse;
+  - `WL501` (error): Qt in compute code (imported or used);
+  - `WL502` (warning): the node module imports Qt at its top, so it cannot run in a worker or headless;
+  - `WL503` (warning): compute code writes module-level state (`global`/`nonlocal`, a write into a module-level name, or a mutating call on one);
+  - `WL504` (warning): a blocking call in a main-thread hook (`time.sleep`, `subprocess`, network, `input`);
+  - `WL505` (warning): unseeded randomness or the clock in compute code (what tier 2's `WL204` sees from outside);
+  - `WL506` (info): `print` in compute code.
+- **Ruff** (when installed): `ruff check --select E9,F,B`, each finding `ruff:<code>`; syntax errors and undefined names (`E9`, `F82`) are errors, the rest warnings.
+- `python -m weave.sdk.lint FILE... [--json] [--no-ruff]`: exit 0 clean or info only, 1 warnings, 2 errors (as `weave-conform`).
+
+### P5d (done): the componentize-py trial
+
+componentize-py 0.25.1 (CPython 3.14 for WASI) builds a node file into a `weave:node 1.1` component: `python -m weave.sdk component NODES.py -o NODES.wasm` (`weave.sdk.component`), with the SDK and the pure-Python part of `weave.spec` inside, run once at build time (componentize-py pre-initialises). The WASM provider loads it like any component: sandboxed by the set's grants, hot-reloadable. Arrays reach a component node as Python lists. Measured here on two small pure-Python nodes:
+
+| | |
+|---|---|
+| Build | 12.9 s |
+| Size | 19.5 MB (CPython and the standard library) |
+| First load (compiling the component) | 7.5 to 9.6 s |
+| Load with the compiled code cached | 0.19 s |
+| A compute | 0.3 ms |
+| C extensions | **No.** `import numpy` fails at build time: the installed NumPy's `_multiarray_umath.cpython-313-x86_64-linux-gnu.so` cannot load into CPython 3.14 for WASI. A WASI build of the extension, for that CPython, would be needed; none is on PyPI, and none was tried. |
+
+The first load was the cost to fix, so P5 turns on wasmtime's compile cache for every WASM component (`~/.cache/weave/wasmtime`, or `$WEAVE_WASM_CACHE_DIR`; `WEAVE_WASM_CACHE=0` turns it off). **Verdict:** componentize-py is usable for pure-Python, sandboxed nodes (an LLM's or an unreviewed node, glue, formatters), at 20 MB a component. Nodes that need NumPy, SciPy or anything compiled run in a worker (`weave.sdk.worker`) or in process.
+
+### Tests
+
+- `tests/test_sdk.py` (10 tests):
+  - a function becomes a declared node (ports, roles, examples, category);
+  - a default that makes no control is refused;
+  - the CLI declares and checks with Qt blocked;
+  - **the gate test:** one node file in a `python` component and in a `process` component gives the same results (a float, an array through shared memory, an error), in this process or in a worker;
+  - a worker that dies fails its compute, and the next compute starts a new one;
+  - a worker reload restarts it on the rewritten file, and a file that no longer imports is refused;
+  - tier 3's rules, each where it is broken, and a clean file;
+  - Ruff's findings join tier 3;
+  - a pure-Python file builds into a component that loads and computes.
+- Rust: the Python-worker plumbing (`process.rs`).
+- `weave-lint-rust`, tier 3 for Rust, which P6 needs, came with P5: Weave's rules for a kernel's `compute` (`WL510`–`WL516`, see its crate docs) as a `syn` pass, and Clippy's findings through `cargo clippy --message-format=json`. Its unit tests break each rule, and a CLI test lints the demo crate (Clippy clean, the `unwrap` infos) and exits by severity.
+
+### P5 gate: met
+
+- **One SDK node runs in-process and in a worker:** met. The same file runs as a `python` component and as a `process` component, with the same results; the worker's results come from another process.
+- **Trial result written down (size, start time, C-extension support):** met, in P5d above.
+
+**Suites.**
+- **00 and 01:** the P4 baseline's failures, plus in 00 the intermittent F3 focus test and `test_the_native_solve_is_faster_per_evaluation`. That one is a timing comparison, and it ran while a release wheel was compiling; it passes alone. Passed: 1,582 and 1,584 (the new control-API tests).
+- **11:** the same, plus two failures caused by the SDK itself. `weave.sdk.__main__` set `WEAVE_HEADLESS` and `WEAVE_SDK_WORKER` when imported, and `test_imports` imports every module, so registration was off for the rest of that process. It now sets them only when the CLI runs, and both tests pass.
+- **Rust:** workspace clippy is clean and every test passes.
+
+**Left for later.**
+- WASI builds of NumPy for componentize-py's CPython (none on PyPI).
+- `changed()` watches a Python node file, not the modules it imports.
+- The existing `weave_lint` package (WV rules for Qt node classes) and `weave.sdk.lint` (declarative and SDK nodes) stay separate linters.
+
 ## R6–R10, acceptance in one line each
 
 These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.

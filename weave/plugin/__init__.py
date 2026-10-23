@@ -29,6 +29,10 @@ steps, run by ``weave_rs.PluginHost`` (the Rust host, ``weave-plugin``):
 6. reconcile -- ghost nodes of the new kinds in open documents are bound
    (``on_reconcile``).
 
+A ``process`` component whose artefact is a ``.py`` file is a Python
+node file run in a worker process (P5, :mod:`weave.sdk.worker`); its
+reload restarts the worker on the file as it is then.
+
 WASM, library and process components reload in place (P4,
 :meth:`PluginHost.reload`): the new build is staged and linted, and every
 node of its kinds in an attached document or canvas gets the new kernel,
@@ -389,6 +393,10 @@ class PluginHost:
         self._host = weave_rs.PluginHost(
             __version__, list(providers), grants, drafts,
             known_port_types() if lint_types else None, host_kinds(), **extra)
+        # Python workers (a process component that is a .py file, P5) run
+        # on this interpreter and import this Weave.
+        if hasattr(weave_rs, "set_process_python"):
+            weave_rs.set_process_python(sys.executable, [p for p in sys.path if p])
 
     def load(self, roots: Optional[Iterable[os.PathLike]] = None) -> LoadReport:
         """Load every set under *roots* (default :func:`default_roots`) that

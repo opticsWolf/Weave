@@ -362,6 +362,20 @@ impl Default for Limits {
 /// How often the epoch advances (and cancellation is looked at).
 pub const TICK: Duration = Duration::from_millis(5);
 
+/// Where compiled components are cached, across runs: `$WEAVE_WASM_CACHE_DIR`,
+/// else `$XDG_CACHE_HOME/weave/wasmtime` or `~/.cache/weave/wasmtime`, else
+/// the temporary directory's.
+pub fn compile_cache_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("WEAVE_WASM_CACHE_DIR") {
+        return PathBuf::from(d);
+    }
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("weave").join("wasmtime")
+}
+
 fn engine(fuel: bool) -> &'static Engine {
     static PLAIN: OnceLock<Engine> = OnceLock::new();
     static FUELLED: OnceLock<Engine> = OnceLock::new();
@@ -371,6 +385,17 @@ fn engine(fuel: bool) -> &'static Engine {
         c.wasm_component_model(true);
         c.epoch_interruption(true);
         c.consume_fuel(fuel);
+        // Compiled code is cached on disk by the component's bytes, so a
+        // component Weave has seen starts without compiling again (a large
+        // one -- CPython built by componentize-py -- takes seconds to
+        // compile). `WEAVE_WASM_CACHE=0` turns it off.
+        if std::env::var("WEAVE_WASM_CACHE").as_deref() != Ok("0") {
+            let mut cc = wasmtime::CacheConfig::new();
+            cc.with_directory(compile_cache_dir());
+            if let Ok(cache) = wasmtime::Cache::new(cc) {
+                c.cache(Some(cache));
+            }
+        }
         let engine = Engine::new(&c).expect("a wasmtime engine");
         let weak = engine.weak();
         std::thread::Builder::new()

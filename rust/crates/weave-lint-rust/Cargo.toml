@@ -1,0 +1,17 @@
+[package]
+name = "weave-lint-rust"
+description = "weave-lint tier 3 for Rust kernels: Weave's code rules over a kernel crate's source (syn), and Clippy's findings through an adapter."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+
+[[bin]]
+name = "weave-lint-rust"
+path = "src/bin/weave-lint-rust.rs"

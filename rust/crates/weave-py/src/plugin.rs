@@ -445,6 +445,20 @@ pub fn native_crates_classes() -> std::collections::BTreeMap<String, Vec<String>
         .collect()
 }
 
+/// Python workers (a `process` component whose artefact is a `.py` file,
+/// P5) run with *executable*, and *path* (`sys.path`) as their
+/// `PYTHONPATH`, so they import this Weave.
+#[pyfunction]
+#[pyo3(signature = (executable, path=None))]
+pub fn set_process_python(executable: std::path::PathBuf, path: Option<Vec<String>>) -> PyResult<()> {
+    let joined = match path {
+        Some(p) => Some(std::env::join_paths(p.iter().filter(|s| !s.is_empty())).map_err(|e| PyValueError::new_err(e.to_string()))?),
+        None => None,
+    };
+    weave_provider::process::set_python(executable, joined);
+    Ok(())
+}
+
 /// The providers this `weave_rs` starts (`python`, `native`, `process`,
 /// and `wasm` when built with it).
 #[pyfunction]
