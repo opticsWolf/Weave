@@ -1175,6 +1175,16 @@ The first load was the cost to fix, so P5 turns on wasmtime's compile cache for 
 - `changed()` watches a Python node file, not the modules it imports.
 - The existing `weave_lint` package (WV rules for Qt node classes) and `weave.sdk.lint` (declarative and SDK nodes) stay separate linters.
 
+## P9 groundwork: the toolkit and what to learn from GPUI node editors
+
+P9 builds the GPUI front end on **GPUI Kit 0.8** (GPUI as `gpui-pre` 0.3.9, with gpui-component and its assets), with **GPUI Fast** as a feature that a frame-time benchmark decides on. The P3 shell moves off `gpui` 0.2.2. gpui-flow (MIT), ferrum-flow and gpui-node-graph (Apache-2.0) were read for ideas and portable code, not as dependencies. P9 ports into `weave-view`, toolkit-free and with their notices kept, these three:
+
+- xyflow's edge geometry;
+- ferrum-flow's layered and packed layouts;
+- node-graph-core's orthogonal "subway" router.
+
+The analysis, the licence rules and the order are in `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`.
+
 ## R6–R10, acceptance in one line each
 
 These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
