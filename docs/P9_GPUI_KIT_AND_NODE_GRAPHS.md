@@ -56,7 +56,13 @@ GPUI Kit selects it with one feature, `gpui-kit = { version = "0.8", features = 
 - The headless shell tests run on both backends.
 - A frame-time benchmark on a 500-node graph (idle, pan, an evaluation updating 50 nodes) decides the default.
 - Upstream stays the default until those numbers and the tests are in.
-- GPUI Fast's repository pins Rust 1.98.1, but its crates declare no minimum version; whether they build on this environment's 1.97 is tested when the shell moves.
+- GPUI Fast's repository pins Rust 1.98.1, but its crates declare no minimum version.
+
+**Checked here (2026-10-23).** A probe crate on `gpui-kit = "0.8"` -- a view with a kit `Button` and `Checkbox`, drawn under `#[gpui_kit::test]` on the test platform -- builds with Rust 1.97 on Linux and passes headless:
+- on the default backend: 841 crates, a 4 min 20 s cold debug build;
+- with `--features gpui-fast`: 1 min 48 s more.
+
+The `xattr` patch the 0.2.2 shell needed is not needed. One trap to remember: `use gpui_kit::*` also imports the kit's `test` macro, which shadows the built-in `#[test]` and makes it recurse. Import names explicitly in tests.
 
 ## 3. The three node editors
 
