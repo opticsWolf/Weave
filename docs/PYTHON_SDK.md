@@ -77,3 +77,23 @@ python -m weave.sdk component nodes.py -o bin/nodes.wasm
 ```
 
 The build takes about 13 s. The first load compiles the component, about 8 s; Weave caches the compiled code, so later loads take about 0.2 s. A node that imports NumPy or any other C extension cannot be built this way: run it in a worker instead. Arrays reach a component node as Python lists.
+
+## Porting a node to Rust
+
+A declared kind scaffolds a Rust guest crate (`weave.sdk.rust`, P6):
+
+```
+python -m weave.sdk scaffold-rust nodes.py -o crates/sum_squares --kind SumSquares
+```
+
+The crate has one `#[derive(Node)]` struct whose fields are the kind's ports and controls (a control that also takes a wire becomes a parameter), its examples as conformance cases, and a `compute` that is left for you to write. It builds to every provider: `--features library` for a native library, `--features process` for a child process, `--target wasm32-wasip2` for a WASM component. From Python:
+
+```python
+from weave.sdk import rust
+built = rust.build("crates/sum_squares", "native")          # cargo; compile errors as findings
+rust.write_set("sets/dev", "dev", built.artefact)           # bin/ and the [[component]] entry
+report = rust.check("crates/sum_squares", built, "sets/dev", plugin="dev")
+report["ok"], report["tiers"][1], report["tiers"][2], report["tiers"][3]
+```
+
+`check` runs tier 1 on what the build declares (`weave-component --declarations`), tier 2 by running the examples on the build (`weave-conform`), and tier 3 over the source (`weave-lint-rust`, with Clippy). Silk's `node-dev` tools drive the same steps for an agent.

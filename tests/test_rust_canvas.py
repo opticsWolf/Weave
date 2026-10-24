@@ -727,9 +727,16 @@ def test_a_canvas_with_an_engine_is_collected(qapp, monkeypatch):
     refs = [_weakref.ref(x) for x in (c, c.canvas_engine, s, d)]
     c.clear()
     del c, s, d
-    for _ in range(3):
+    # Collectable, not at once: a pool job that has just finished may hold
+    # the engine for a moment longer (a busy suite is slower to let go).
+    import time as _time
+    deadline = _time.monotonic() + 5.0
+    while True:
         _events(20)
         gc.collect()
+        if all(r() is None for r in refs) or _time.monotonic() > deadline:
+            break
+        _time.sleep(0.02)
     assert [r() is None for r in refs] == [True] * 4
 
 

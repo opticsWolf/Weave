@@ -1052,7 +1052,7 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 
 **Left for later.**
 - The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.
-- The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work.
+- The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work (done in P9d).
 - ~~`net` grants are not matched host by host yet~~: done after P4, see below.
 - ~~`weave-control 1.1` as a draft revision~~: done after P4, see below.
 
@@ -1175,15 +1175,136 @@ The first load was the cost to fix, so P5 turns on wasmtime's compile cache for 
 - `changed()` watches a Python node file, not the modules it imports.
 - The existing `weave_lint` package (WV rules for Qt node classes) and `weave.sdk.lint` (declarative and SDK nodes) stay separate linters.
 
-## P9 groundwork: the toolkit and what to learn from GPUI node editors
+## P6: Silk's node-dev toolset, the scratch set, promotion on the approval seam
 
-P9 builds the GPUI front end on **GPUI Kit 0.8** (GPUI as `gpui-pre` 0.3.9, with gpui-component and its assets), with **GPUI Fast** as a feature that a frame-time benchmark decides on. The P3 shell moves off `gpui` 0.2.2. gpui-flow (MIT), ferrum-flow and gpui-node-graph (Apache-2.0) were read for ideas and portable code, not as dependencies. P9 ports into `weave-view`, toolkit-free and with their notices kept, these three:
+From a spec, an agent writes a Rust compute node, and Silk carries it through every step to a person's sign-off: tier 1 before any code, a Python reference as the oracle, a scaffolded guest crate, lint tiers 1 to 3, a proof against the reference, a hot-load into the project's `scratch` set, a benchmark in Weave, and promotion into a real plugin set. Weave gives the loop its tools (P6a); Silk's tools drive them (P6b, Silk branch `p6-node-dev`).
 
-- xyflow's edge geometry;
-- ferrum-flow's layered and packed layouts;
-- node-graph-core's orthogonal "subway" router.
+### P6a (done): Weave's half
 
-The analysis, the licence rules and the order are in `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`.
+- **Per-node compute timing.** The engine times each kernel `compute`, the compute alone without gathering inputs (`Timing`: runs, last, mean, min, total; `Engine::timing`, `reset_timing`). The control API serves it as `node.timing` (1.1-draft, with `reset` for after a warm-up).
+- **`weave-component --declarations FILE`** writes what a built artefact declares, so tier 1 lints the build itself and not the source.
+- **`weave.sdk.rust`**:
+  - `scaffold` writes a guest crate for a declared kind (`python -m weave.sdk scaffold-rust`);
+  - `build` builds it for any provider, with compiler errors returned as findings (`rustc:<code>`, at `file:line:col`);
+  - `write_set` puts a component into a set and keeps the set's other components;
+  - `check` runs tiers 1 to 3: `weave-component --declarations` and `weave_rs.lint`, then `weave-conform`, then `weave-lint-rust` with Clippy. The workspace's binaries are built on first use.
+- A list of numbers for an `ndarray` port reaches the kernel as an array directly. It used to go through a JSON tree on every compute: about 4 ms for 100,000 samples, now about 0.5 ms.
+- `weave.sdk`: a string annotation (`"np.ndarray"`, or any annotation under `from __future__ import annotations`) names its datatype.
+
+### P6b (done): the toolset, in Silk
+
+`functions/node_dev.py` holds the steps and `functions/tools/node_dev_tools.py` the tools, mounted as the `node_dev` tool group. The tools are:
+
+- `node_dev_declare`: the spec (ports, params, examples with expected outputs, `budget_ms`, `speedup`, `tolerance`, input generators) becomes a declaration that must lint clean;
+- `node_dev_reference`: the reference, a `weave.sdk` `@node` whose body the agent writes, checked against the examples;
+- `node_dev_scaffold` and `node_dev_write_kernel`: the crate, then its `src/lib.rs`;
+- `node_dev_build`: release build into the scratch set, then tiers 1 to 3. It also checks that the build declares the declared ports and params;
+- `node_dev_prove`: the examples and generated cases, kernel against reference, within the tolerance;
+- `node_dev_load`: the scratch set (the kernel and its reference, a Python worker) loaded or reloaded in place through `plugins.load` and `plugins.reload`;
+- `node_dev_bench`: a test graph built through the control API, each node triggered N times and timed with `node.timing` (the fastest compute), then taken down. It checks the declared speedup and budget;
+- `node_dev_promote`: the crate, the library and a `PROVENANCE.json` go to a named set under the user plugin root, and the kernel leaves the scratch set;
+- `node_dev_status`.
+
+Who is asked:
+
+- **Building and proving run processes and enter neither Silk's process nor Weave's.** They are cargo and a fresh interpreter (`python -I`) that loads the kernel and imports the reference. They are `risk="high"` tools, gated by the Role and risk axis like Silk's `run_python` and `cargo_build`.
+- **Loading into Weave asks every time** (D77's rule). A native library and a Python reference run with the Weave process's authority, so the request carries the code (the kernel and the reference, or their diffs since the last load), and no grant, preset or "don't ask again" lowers it. Only a proven build is offered. A set of WASM components would be sandboxed by its grants and need not ask, but this environment has no `wasm32-wasip2` target (rustup does not run here), so kernels build native.
+- **Promotion asks every time and is the person's decision.** Before anyone is asked, the floor checks that the build, the proof and the bench passed on the same build. A classifier bound with `bind_signoff_advisor` adds a suggestion to the request; it never answers it.
+
+### Tests
+
+- Weave:
+  - `tests/test_sdk_rust.py` (6 tests): the scaffold's fields, examples and other shapes; a written crate builds, declares its kind and passes tiers 1 to 3, while unwritten it fails tier 2; a compile error comes back as a finding at its line; the CLI; a string annotation's datatype; a set keeps its other components;
+  - `weave-control`: `node.timing` counts computes and starts over on reset;
+  - `weave-provider`: `--declarations` is what the build declares and lints clean; numeric lists become arrays and anything else does not;
+  - `weave-provider`: the plugin cache sweep.
+- Silk, `tests/test_silk_node_dev.py` (5 tests, through tool dispatch, with a scripted person on the decision seam and a headless Weave as a child process):
+  - **the gate test**, below;
+  - a kernel that is right on the examples but wrong on long signals is not proven, and is not offered for loading;
+  - a bad spec and a compile error come back as findings, and the steps come in order;
+  - a reference that misses an example is not the oracle;
+  - denied or unasked, nothing loads and nothing is promoted.
+
+### P6 gate: met
+
+**From a spec, Silk delivers a Rust node that passes tiers 1 to 3, beats its reference by the declared factor and is promoted after sign-off.** The gate test declares `SumSquares` (an array in, a float out, a `scale` parameter; required speedup 5, budget 50 ms), writes a Python loop as the reference and a Rust iterator as the kernel, and then:
+
+- the build passes tiers 1 to 3 with no error;
+- the kernel agrees with the reference on the 2 examples and 6 generated 100,000-sample cases;
+- the person is shown the code and approves the load;
+- the bench measures 0.49 ms against 8.9 ms, an 18-fold speedup;
+- a second load asks again, though the person had said "don't ask again";
+- the promotion request carries the classifier's suggestion and the person's answer decides it. The promoted set loads in a fresh plugin host.
+
+**Suites.** Run with everything from P9d and P6 in place (the final wheel):
+- **00 and 01:** exactly the P4 baseline's 18 failures; 1,605 passed each.
+- **11:** the baseline's failures, without the intermittent F3 focus test (it passed this time), plus `test_legacy_graph_loads_into_declarative_nodes`, an intermittent of flag set 11 that earlier runs (C1) also showed. It passes alone and next to the new SDK tests. 1,604 passed.
+- **Rust:** workspace clippy is clean and all 258 tests pass.
+- **Silk** (`p6-node-dev` against its base, `p2-plugin-manifest`): 833 passed against 828, the 5 new tests. Both have the same 3 collection errors: modules that import `weave.plugins.silk`, which a separate Silk checkout does not provide.
+
+**Left for later.**
+- WASM kernels for the loop. They need the `wasm32-wasip2` target, and would load sandboxed by their grants without asking.
+- A kind added to a scratch set that is already loaded loads with the next session; a promoted set loads with the next session too. Both need a `plugins.unload`, which the control API does not have yet.
+- Front ends do not mark the scratch set's kinds as unreviewed yet (`plugins.list` names the set).
+- The tool runs on a worker thread. An in-process `LocalControl` with a plugin host must be called on the thread that made it, so Silk reaches Weave over the control API from another process or from the canvas's thread.
+
+## P9: the GPUI front end
+
+P9 builds the GPUI front end on **GPUI Kit 0.8** (GPUI as `gpui-pre` 0.3.9, with gpui-component and its assets), with **GPUI Fast** as a feature (`weave-gpui --features gpui-fast`). The P3 shell moves off `gpui` 0.2.2. gpui-flow (MIT), ferrum-flow and gpui-node-graph (Apache-2.0) were read for ideas and portable code, not as dependencies; the analysis, the licence rules and the order are in `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`, and the notices of what was ported are in `rust/THIRD_PARTY_NOTICES.md`.
+
+### P9a (done): the toolkit
+
+- `weave-gpui` (edition 2024) opens its window through `gpui_kit::application`, `init` and `open_window` (a kit `Root`), and draws with kit widgets: `Button`, `Checkbox`, `Radio`, `Progress`, and `Input` with `-`/`+` steppers for numbers (a value commits on Enter or blur, one undo step).
+- A toolbar: undo, redo, evaluate, fit, arrange, wire style, copy, paste, delete.
+- Every drawn element has a selector for tests (`node:`, `header:`, `port:`, `field:<k>:input|-|+`, `tool:<id>`, `catalog`, `catalog:<kind>`).
+
+### P9b (done): what was ported into `weave-view`
+
+Toolkit-free, so the Qt canvas or another front end can use them:
+
+- `geometry.rs`: xyflow's Bezier rule (`bezier`, `CURVATURE`), an orthogonal route, `WireStyle` (bezier, orthogonal, subway), and `Layout::visible` for culling;
+- `subway.rs`: node-graph-core's orthogonal "subway" router;
+- `arrange.rs`: ferrum-flow's layered layout (`layered`, `Spacing`), one undo step.
+
+### P9c (done): editing on the canvas
+
+- A wire let go over empty canvas opens a catalog of the kinds that can take its type (`types.connects`, a 1.1-draft method); the chosen kind is placed there, already connected.
+- Copy and paste (with the wires among the copied nodes), delete, snapping with guides, dimmed ports that a dragged wire cannot reach, a painted grid, and culling outside the view.
+
+### P9d (done): plugin kinds on the canvas, the reload watcher
+
+- `weave_rs.PluginKernel(kind)` runs a WASM, library or process component's kernel from Python and follows reloads, its state carried over.
+- `weave.plugin.component_kinds` gives each such kind a `NodeDef` class from its declaration, registered while a host holds it (released on `PluginHost.unload` or when the host goes), so the Qt canvas places, saves, undoes and evaluates it like any node, and a canvas's ghosts of it bind on load.
+- `Kernel::reloads()`: a reload swaps component kernels only, never a Python node of the same class name that runs the plugin kernel itself.
+- `PluginWatcher` (any loop) and `weave.canvas.plugin_watch.CanvasPluginWatcher` (a Qt timer) call `reload_changed`; the headless server takes `--watch SECONDS`.
+- The plugin cache (`$TMP/weave-plugin-cache/<pid>`) now sweeps the folders of ended processes; before, every process left its copies behind.
+
+### Tests
+
+- `apps/weave-gpui/tests/shell.rs` (8 tests, on both GPUI backends): the shell draws a graph and its inspector edits it; a header drag is one move; a wire dragged port to port connects and evaluates; the shell follows another client over TCP; the kit form takes typed numbers and text; a wire let go over nothing opens the catalog and places a connected node; arrange, copy, paste and routed wires from the toolbar; only nodes on screen are drawn.
+- `crates/weave-view/tests/view.rs` (13 tests, toolkit-free): the view follows the server's events; drags, zoom and fit; forms from declarations and their `show_when` rules; the line client over TCP; snapping with a guide; the layered arrange as one undo step; a drawn wire reaching only ports its type connects to; copy and paste with wires and values; painting only what is on screen, and routing around nodes.
+- `tests/test_canvas_plugin_kinds.py` (3 tests): a component kind gets a class from its declaration and keeps its state; unloading takes it away; the canvas places one and the watcher reloads it.
+- **The gate tests**, `tests/test_gpui_gate.py` with the window half in `apps/weave-gpui/tests/remote.rs` (they run when `WEAVE_GPUI_GATE=1` or the GPUI crate is built):
+  - a headless Weave with PySide6 blocked serves a saved Veil graph; the window opens it, evaluates it from its toolbar (the reflectance matches the quarter-wave formula) and types an angle into its inspector, one undo step on the server;
+  - a Qt canvas serves its control API over TCP; the window types a value and drags a node; the canvas shows both and undoes them as its own steps.
+
+### P9 gate: met
+
+- **A GPUI window opens a saved graph and edits it through `Document` (R10):** met, by the first gate test.
+- **It evaluates a Veil graph with Qt not loaded:** met, by the same test.
+- **Qt and GPUI run side by side on one engine (R10):** met, by the second gate test.
+- **A non-Qt renderer builds the same form (R7):** met; the inspector renders `node.form`'s rows with kit widgets.
+
+**Suites.** The first run, with P9d in place, showed two failures against the P4 baseline in 00 and 01:
+- The intermittent F3 focus test.
+- `test_a_canvas_with_an_engine_is_collected`. It passed alone, with its own file, and with each half of the files before it. It failed only with all of them, because a pool job that had just finished could still hold the engine during the test's three collection rounds. The test now waits for collection, up to 5 s.
+
+In 11, the run matched the baseline, and the F3 test passed. The final runs, after P6, are under P6 above: 00 and 01 match the baseline exactly.
+
+**Left for later.**
+- The frame-time benchmark that decides whether `gpui-fast` is the default (a 500-node graph: idle, pan, an evaluation updating 50 nodes). It needs a display and a GPU; this container has neither.
+- A dangling wire (one end on a port, the other on the pointer) is not drawn while it is dragged.
+- The Rust-only `NativeSession` has no plugin host; GPUI's window loads plugins through the server it talks to.
 
 ## R6–R10, acceptance in one line each
 
