@@ -126,10 +126,12 @@ pub struct Local {
 
 #[cfg(feature = "local")]
 impl Local {
-    /// A document that can build every native kernel.
+    /// A document that can build every native kernel. The front end's own
+    /// session serves `weave-control 1.1-draft` too (`types.connects`, the
+    /// plugin methods): it is built with the draft it was written against.
     pub fn native() -> Self {
         Local {
-            control: weave_control::Control::new(),
+            control: weave_control::Control::new().with_drafts(true),
             session: Box::new(weave_control::native::NativeSession::with_catalog()),
         }
     }

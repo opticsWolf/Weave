@@ -53,8 +53,8 @@ pub const CONTRACT: &str = "weave-control";
 /// Its revision.
 pub const REVISION: &str = "1.0";
 /// The draft revision a server also serves when drafts are on: 1.0 plus
-/// `plugins.list`, `plugins.load`, `plugins.reload`, `document.reconcile`
-/// and `node.form`.
+/// `plugins.list`, `plugins.load`, `plugins.reload`, `document.reconcile`,
+/// `node.form` and `types.connects`.
 pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
 pub const OP_SCHEMA: &str = "weave-ops 1";
@@ -792,6 +792,25 @@ impl Control {
                 s.plugins_reload(set.as_deref(), component.as_deref())
             }
             "document.reconcile" => s.reconcile(),
+            "types.connects" => {
+                let mut out = J::Null;
+                s.graph(&mut |eng, _doc| {
+                    let ids = eng.types.ids();
+                    let name = |id| eng.types.name(id).to_lowercase();
+                    let names: Vec<String> = ids.iter().map(|&i| name(i)).collect();
+                    let connects: Map<String, J> = ids
+                        .iter()
+                        .map(|&a| {
+                            let to: Vec<String> =
+                                ids.iter().filter(|&&b| eng.types.can_connect(a, b)).map(|&b| name(b)).collect();
+                            (name(a), json!(to))
+                        })
+                        .collect();
+                    out = json!({"types": names, "connects": connects, "generic": name(0)});
+                    Ok(())
+                })?;
+                Ok(out)
+            }
             "node.form" => {
                 let (uid, kind) = (p.opt_str("uid")?, p.opt_str("kind")?);
                 let mut values = Map::new();

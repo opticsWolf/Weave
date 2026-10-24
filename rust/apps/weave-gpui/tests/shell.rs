@@ -16,6 +16,7 @@ struct Shell {
 }
 
 fn open(cx: &mut TestAppContext, client: Box<dyn Client>) -> Shell {
+    cx.update(gpui_kit::init);
     let win: WindowHandle<WeaveWindow> =
         cx.add_window(move |_w, _cx| WeaveWindow::open(client).expect("opens"));
     let view = win.root(cx).unwrap();
@@ -147,4 +148,82 @@ fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
     // The window keeps its connection; the server stops once idle.
     drop(other);
     serving.join().unwrap();
+}
+
+fn type_into(s: &mut Shell, selector: String, text: &str) {
+    click(s, selector);
+    s.vcx.simulate_keystrokes("cmd-a");
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input(text);
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:B:input").is_some(), "a kit input for B");
+    type_into(&mut s, "field:B:input".into(), "4.5");
+    assert_eq!(param(&mut s, &m, "B"), json!(4.5), "typed and entered: one param.set");
+    // The native kernel declares its op as text: a kit text input.
+    type_into(&mut s, "field:op:input".into(), "Add (A + B)");
+    assert_eq!(param(&mut s, &m, "op"), json!("Add (A + B)"));
+    // Garbage is refused in the window, not sent.
+    type_into(&mut s, "field:B:input".into(), "abc");
+    assert_eq!(param(&mut s, &m, "B"), json!(4.5));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.status.clone()).is_some_and(|e| e.contains("not a number")));
+}
+
+#[gpui_kit::test]
+fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let from = center(&mut s, format!("port:{a}:out:result"));
+    let empty = gpui_kit::point(from.x + gpui_kit::px(260.0), from.y + gpui_kit::px(160.0));
+    drag(&mut s, from, empty);
+    assert!(s.vcx.debug_bounds("catalog").is_some(), "the catalog opens where the wire was let go");
+    assert!(s.vcx.debug_bounds("catalog:Constant").is_none(), "a constant takes no wire");
+    click(&mut s, "catalog:PythonArithmeticNode".into());
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["wires"].as_array().unwrap().len(), 1, "placed and connected in one step");
+    assert!(s.vcx.debug_bounds("catalog").is_none());
+}
+
+#[gpui_kit::test]
+fn arrange_copy_paste_and_routed_wires_from_the_toolbar(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let c = add(&mut s, "weave.core.constant", [400.0, 300.0], json!({"value": 1.0}));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    call(&mut s, "wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false}));
+    refresh(&mut s);
+    click(&mut s, "tool:arrange".into());
+    let graph = call(&mut s, "graph.describe", json!({}));
+    let x = |uid: &str| graph["nodes"].as_array().unwrap().iter().find(|n| n["uid"] == uid).unwrap()["pos"][0].as_f64().unwrap();
+    assert!(x(&c) < x(&m), "the source comes first");
+    click(&mut s, "tool:wires".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| !w.canvas.layout.wires[0].route.is_empty()), "routed wires");
+    // Select both with a band, copy, paste.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection = [c.clone(), m.clone()].into_iter().collect());
+    click(&mut s, "tool:copy".into());
+    click(&mut s, "tool:paste".into());
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 4);
+    assert_eq!(graph["wires"].as_array().unwrap().len(), 2);
+    click(&mut s, "tool:delete".into());
+    assert_eq!(call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 2, "the pasted pair goes");
+}
+
+#[gpui_kit::test]
+fn only_nodes_on_screen_are_drawn(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let near = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    let far = add(&mut s, "weave.core.constant", [3000.0, 3000.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("node:{near}"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("node:{far}"))).is_none(), "culled");
+    click(&mut s, "tool:fit".into());
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node:{far}"))).is_some(), "fitted: both on screen");
 }

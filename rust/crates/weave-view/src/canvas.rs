@@ -14,7 +14,7 @@ use serde_json::{json, Value as J};
 
 use crate::client::{Client, ViewError};
 use crate::form::Form;
-use crate::geometry::{Hit, Layout, Metrics, Point, Rect, Viewport};
+use crate::geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
 use crate::graph::{GraphModel, Stale};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub enum Gesture {
         start: Point,
         from: BTreeMap<String, (f64, f64)>,
         moved: bool,
+        /// The node grabbed: the one snapped to the guides.
+        anchor: String,
     },
     /// A wire from a port to the pointer.
     Wire {
@@ -68,6 +70,45 @@ pub enum Outcome {
     Connected { src: String, output: String, dst: String, input: String },
     Refused(ViewError),
     Selected(Vec<String>),
+    /// A wire let go over nothing: the shell offers the kinds that can take
+    /// it ([`CanvasView::kinds_for`]) and places one with
+    /// [`CanvasView::place_connected`].
+    Dropped { node: String, port: String, output: bool, at: Point },
+}
+
+/// An alignment guide shown while dragging (world): a vertical line at
+/// `x = at`, or a horizontal one at `y = at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Guide {
+    pub vertical: bool,
+    pub at: f64,
+}
+
+/// How close (screen pixels) an edge or centre must come to another node's
+/// to snap to it.
+pub const SNAP_PX: f64 = 6.0;
+
+/// A copied sub-graph: nodes (kind, title, offset from the copy's corner,
+/// size, values) and the wires among them, by index.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Copied {
+    pub nodes: Vec<J>,
+    pub wires: Vec<(usize, String, usize, String)>,
+}
+
+fn new_uid() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    let a = h.finish();
+    h.write_u64(a);
+    let b = h.finish();
+    let v = ((a as u128) << 64) | b as u128;
+    let x = format!("{v:032x}");
+    format!("{}-{}-4{}-{}-{}", &x[0..8], &x[8..12], &x[13..16], &x[16..20], &x[20..32])
 }
 
 /// A canvas over a client.
@@ -83,6 +124,17 @@ pub struct CanvasView<C: Client> {
     pub kinds: BTreeMap<String, J>,
     /// Bumped whenever what is drawn changed (a shell repaints on it).
     pub generation: u64,
+    /// How wires are drawn.
+    pub wire_style: WireStyle,
+    /// Whether a drag snaps to other nodes' edges and centres.
+    pub snap: bool,
+    /// The guides of the drag in progress.
+    pub guides: Vec<Guide>,
+    /// Which port types connect to which (`types.connects`), when the server
+    /// says: lower-case source type -> target types.
+    pub connects: Option<BTreeMap<String, BTreeSet<String>>>,
+    /// The last copy.
+    pub copied: Option<Copied>,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -108,7 +160,23 @@ impl<C: Client> CanvasView<C> {
             gesture: Gesture::Idle,
             kinds,
             generation: 0,
+            wire_style: WireStyle::Curve,
+            snap: true,
+            guides: Vec::new(),
+            connects: None,
+            copied: None,
         };
+        // weave-control 1.1-draft; a server without it leaves every port open.
+        if let Ok(t) = view.client.call("types.connects", json!({})) {
+            view.connects = t["connects"].as_object().map(|m| {
+                m.iter()
+                    .map(|(k, v)| {
+                        let to = v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string));
+                        (k.clone(), to.collect())
+                    })
+                    .collect()
+            });
+        }
         for uid in view.graph.order.clone() {
             view.graph.describe(&mut view.client, &uid)?;
         }
@@ -117,8 +185,181 @@ impl<C: Client> CanvasView<C> {
     }
 
     fn relayout(&mut self) {
-        self.layout = Layout::of(&self.graph, &self.metrics);
+        self.layout = Layout::styled(&self.graph, &self.metrics, self.wire_style);
         self.generation += 1;
+    }
+
+    /// Draw wires as *style*.
+    pub fn set_wire_style(&mut self, style: WireStyle) {
+        self.wire_style = style;
+        self.relayout();
+    }
+
+    /// What is on a *screen* of this size: what a shell paints.
+    pub fn visible(&self, screen: Rect, margin_px: f64) -> Visible {
+        self.layout.visible(self.viewport.rect_to_world(screen), margin_px / self.viewport.zoom)
+    }
+
+    /// Arrange the selection (every node when nothing is selected) in
+    /// layers, as one `node.move`: one undo step. Returns the nodes moved.
+    pub fn arrange(&mut self) -> Result<usize, ViewError> {
+        let only: Vec<String> = self.selection.iter().cloned().collect();
+        let to = crate::arrange::layered(&self.graph, &self.layout, &only, crate::arrange::Spacing::default());
+        let moves: serde_json::Map<String, J> = to
+            .iter()
+            .filter(|(u, p)| self.graph.nodes.get(*u).is_some_and(|n| (n.pos.0 - p.x).abs() > 1e-6 || (n.pos.1 - p.y).abs() > 1e-6))
+            .map(|(u, p)| (u.clone(), json!([p.x, p.y])))
+            .collect();
+        if moves.is_empty() {
+            return Ok(0);
+        }
+        let n = moves.len();
+        self.client.call("node.move", json!({"moves": moves}))?;
+        self.sync()?;
+        Ok(n)
+    }
+
+    /// Whether a wire may run from an output of type *src* to an input of
+    /// type *dst* (`types.connects`; open when the server does not say).
+    pub fn types_connect(&self, src: &str, dst: &str) -> bool {
+        let Some(c) = &self.connects else { return true };
+        let (src, dst) = (src.to_lowercase(), dst.to_lowercase());
+        match c.get(&src) {
+            Some(to) => to.contains(&dst) || to.contains(&resolve_generic(&dst, c)),
+            // A type the server does not know is generic, which reaches only generic.
+            None => c.get("generic").is_some_and(|to| to.contains(&dst)) || dst == "any" || dst == "generic",
+        }
+    }
+
+    /// While a wire is drawn: the ports it can end on (node, port, output).
+    pub fn wire_targets(&self) -> BTreeSet<(String, String, bool)> {
+        let Gesture::Wire { node, port, output, .. } = &self.gesture else { return BTreeSet::new() };
+        let Some(from) = self.port_type(node, port, *output) else { return BTreeSet::new() };
+        let mut out = BTreeSet::new();
+        for n in self.graph.ordered().filter(|n| &n.uid != node) {
+            let side = if *output { &n.inputs } else { &n.outputs };
+            for p in side {
+                let ok = if *output { self.types_connect(&from, &p.datatype) } else { self.types_connect(&p.datatype, &from) };
+                if ok {
+                    out.insert((n.uid.clone(), p.name.clone(), !*output));
+                }
+            }
+        }
+        out
+    }
+
+    fn port_type(&self, node: &str, port: &str, output: bool) -> Option<String> {
+        let n = self.graph.nodes.get(node)?;
+        let side = if output { &n.outputs } else { &n.inputs };
+        side.iter().find(|p| p.name == port).map(|p| p.datatype.clone())
+    }
+
+    /// The kinds a wire let go from (*node*, *port*, *output*) can be
+    /// joined to: those with a port of the other direction that its type
+    /// connects to, with that port's name.
+    pub fn kinds_for(&self, node: &str, port: &str, output: bool) -> Vec<(String, String)> {
+        let Some(ty) = self.port_type(node, port, output) else { return Vec::new() };
+        let key = if output { "inputs" } else { "outputs" };
+        let mut out = Vec::new();
+        for (kind, decl) in &self.kinds {
+            let ports = decl[key].as_array().into_iter().flatten();
+            for p in ports {
+                let (name, dt) = (p["name"].as_str().unwrap_or(""), p["datatype"].as_str().unwrap_or("any"));
+                let ok = if output { self.types_connect(&ty, dt) } else { self.types_connect(dt, &ty) };
+                if ok && !name.is_empty() {
+                    out.push((kind.clone(), name.to_string()));
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Place a node of *kind* at the world point *at*, wired to (*node*,
+    /// *port*, *output*) through its port *their_port*: one `graph.apply`,
+    /// one undo step. Returns the new node's uid.
+    pub fn place_connected(
+        &mut self,
+        kind: &str,
+        at: Point,
+        (node, port, output): (&str, &str, bool),
+        their_port: &str,
+    ) -> Result<String, ViewError> {
+        let uid = new_uid();
+        let wire = if output {
+            json!({"op": "connect", "src": node, "output": port, "dst": uid, "input": their_port})
+        } else {
+            json!({"op": "connect", "src": uid, "output": their_port, "dst": node, "input": port})
+        };
+        self.client.call(
+            "graph.apply",
+            json!({"label": format!("Add {kind}"), "ops": [
+                {"op": "add_node", "uid": uid, "kind": kind, "pos": [at.x, at.y]}, wire]}),
+        )?;
+        self.sync()?;
+        self.selection = BTreeSet::from([uid.clone()]);
+        Ok(uid)
+    }
+
+    /// Copy the selection: its nodes' kinds, titles, places and saved
+    /// values, and the wires among them.
+    pub fn copy(&mut self) -> Result<usize, ViewError> {
+        let uids: Vec<String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
+        if uids.is_empty() {
+            return Ok(0);
+        }
+        let corner = uids.iter().filter_map(|u| self.graph.nodes.get(u)).fold((f64::MAX, f64::MAX), |c, n| {
+            (c.0.min(n.pos.0), c.1.min(n.pos.1))
+        });
+        let mut nodes = Vec::new();
+        for u in &uids {
+            let d = self.client.call("node.describe", json!({"uid": u}))?;
+            let params: serde_json::Map<String, J> = d["params"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["persisted"] == true && p["role"] != "DISPLAY")
+                .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["value"].clone())))
+                .collect();
+            let n = &self.graph.nodes[u];
+            nodes.push(json!({"kind": n.kind, "title": n.title, "offset": [n.pos.0 - corner.0, n.pos.1 - corner.1],
+                              "size": n.size.map(|s| json!([s.0, s.1])), "params": params}));
+        }
+        let index = |u: &str| uids.iter().position(|x| x == u);
+        let wires = self
+            .graph
+            .wires
+            .iter()
+            .filter_map(|w| Some((index(&w.src)?, w.output.clone(), index(&w.dst)?, w.input.clone())))
+            .collect();
+        let n = nodes.len();
+        self.copied = Some(Copied { nodes, wires });
+        Ok(n)
+    }
+
+    /// Paste the last copy with its corner at the world point *at*: new
+    /// nodes and their wires in one `graph.apply`, one undo step. The new
+    /// nodes become the selection.
+    pub fn paste(&mut self, at: Point) -> Result<Vec<String>, ViewError> {
+        let Some(c) = self.copied.clone() else { return Ok(Vec::new()) };
+        let uids: Vec<String> = c.nodes.iter().map(|_| new_uid()).collect();
+        let mut ops = Vec::new();
+        for (n, uid) in c.nodes.iter().zip(&uids) {
+            let pos = [at.x + n["offset"][0].as_f64().unwrap_or(0.0), at.y + n["offset"][1].as_f64().unwrap_or(0.0)];
+            let mut op = json!({"op": "add_node", "uid": uid, "kind": n["kind"], "title": n["title"], "pos": pos,
+                                "params": n["params"]});
+            if !n["size"].is_null() {
+                op["size"] = n["size"].clone();
+            }
+            ops.push(op);
+        }
+        for (a, out, b, input) in &c.wires {
+            ops.push(json!({"op": "connect", "src": uids[*a], "output": out, "dst": uids[*b], "input": input}));
+        }
+        self.client.call("graph.apply", json!({"label": "Paste", "ops": ops}))?;
+        self.sync()?;
+        self.selection = uids.iter().cloned().collect();
+        Ok(uids)
     }
 
     /// Follow what changed on the server (another client, the user of a
@@ -231,7 +472,7 @@ impl<C: Client> CanvasView<C> {
                     .iter()
                     .filter_map(|u| Some((u.clone(), self.graph.nodes.get(u)?.pos)))
                     .collect();
-                Gesture::Drag { start: world, from, moved: false }
+                Gesture::Drag { start: world, from, moved: false, anchor: uid }
             }
             (Button::Left, _) => {
                 if !(mods.shift || mods.control) {
@@ -248,14 +489,49 @@ impl<C: Client> CanvasView<C> {
         let world = self.viewport.to_world(screen);
         match &mut self.gesture {
             Gesture::Idle => return,
-            Gesture::Drag { start, from, moved } => {
-                let (dx, dy) = (world.x - start.x, world.y - start.y);
+            Gesture::Drag { start, from, moved, anchor } => {
+                let (mut dx, mut dy) = (world.x - start.x, world.y - start.y);
+                self.guides.clear();
+                if self.snap {
+                    if let (Some(&(ax, ay)), Some(b)) = (from.get(anchor.as_str()), self.layout.node(anchor)) {
+                        let (w, h) = (b.rect.w, b.rect.h);
+                        let tol = SNAP_PX / self.viewport.zoom;
+                        let others: Vec<Rect> =
+                            self.layout.boxes.iter().filter(|o| !from.contains_key(&o.uid)).map(|o| o.rect).collect();
+                        let lines = |r: &Rect, vertical: bool| {
+                            if vertical { [r.x, r.x + r.w / 2.0, r.x + r.w] } else { [r.y, r.y + r.h / 2.0, r.y + r.h] }
+                        };
+                        let mine = Rect::new(ax + dx, ay + dy, w, h);
+                        for vertical in [true, false] {
+                            let mut best: Option<(f64, f64)> = None; // (shift, line)
+                            for o in &others {
+                                for line in lines(o, vertical) {
+                                    for edge in lines(&mine, vertical) {
+                                        let shift = line - edge;
+                                        if shift.abs() <= tol && best.map_or(true, |(b, _)| shift.abs() < b.abs()) {
+                                            best = Some((shift, line));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some((shift, line)) = best {
+                                if vertical {
+                                    dx += shift;
+                                } else {
+                                    dy += shift;
+                                }
+                                self.guides.push(Guide { vertical, at: line });
+                            }
+                        }
+                    }
+                }
                 *moved |= dx != 0.0 || dy != 0.0;
                 for (uid, (x, y)) in from.iter() {
                     if let Some(n) = self.graph.nodes.get_mut(uid) {
                         n.pos = (x + dx, y + dy);
                     }
                 }
+                // Curves while dragging: routing every move would lag.
                 self.layout = Layout::of(&self.graph, &self.metrics);
             }
             Gesture::Wire { to, .. } => *to = world,
@@ -270,6 +546,7 @@ impl<C: Client> CanvasView<C> {
 
     pub fn pointer_up(&mut self, screen: Point) -> Outcome {
         let gesture = std::mem::replace(&mut self.gesture, Gesture::Idle);
+        self.guides.clear();
         self.generation += 1;
         let result = match gesture {
             Gesture::Drag { from, moved: true, .. } => {
@@ -301,6 +578,7 @@ impl<C: Client> CanvasView<C> {
                         Err(e) => Ok(Outcome::Refused(e)),
                     }
                 }
+                Hit::Empty => Ok(Outcome::Dropped { node, port, output, at: self.viewport.to_world(screen) }),
                 _ => Ok(Outcome::None),
             },
             Gesture::Band { start, to, add } => {
@@ -321,7 +599,7 @@ impl<C: Client> CanvasView<C> {
         };
         match result {
             Ok(outcome) => {
-                if !matches!(outcome, Outcome::None | Outcome::Selected(_)) {
+                if !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. }) {
                     if let Err(e) = self.sync() {
                         return Outcome::Refused(e);
                     }
@@ -358,5 +636,14 @@ impl<C: Client> CanvasView<C> {
             return None;
         };
         Some(Rect::new(start.x.min(to.x), start.y.min(to.y), (to.x - start.x).abs(), (to.y - start.y).abs()))
+    }
+}
+
+/// *dst* as the server names it: a type it does not list is generic.
+fn resolve_generic(dst: &str, c: &BTreeMap<String, BTreeSet<String>>) -> String {
+    if c.contains_key(dst) {
+        dst.to_string()
+    } else {
+        "generic".to_string()
     }
 }

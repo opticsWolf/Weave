@@ -245,6 +245,13 @@ impl TypeRegistry {
         self.by_name.get(&name.to_lowercase()).copied().unwrap_or(GENERIC)
     }
 
+    /// Every registered type, by id.
+    pub fn ids(&self) -> Vec<TypeId> {
+        let mut ids: Vec<TypeId> = self.by_id.keys().copied().collect();
+        ids.sort();
+        ids
+    }
+
     pub fn get(&self, id: TypeId) -> Option<&PortType> {
         self.by_id.get(&id)
     }

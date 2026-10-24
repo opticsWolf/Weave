@@ -23,17 +23,19 @@
 //!
 //! The GPUI shell (`rust/apps/weave-gpui`) is a painter over these.
 
+pub mod arrange;
 pub mod canvas;
 pub mod client;
 pub mod form;
 pub mod geometry;
 pub mod graph;
 pub mod group;
+pub mod subway;
 
 pub use canvas::{Button, CanvasView, Gesture, Modifiers, Outcome};
 #[cfg(feature = "local")]
 pub use client::Local;
 pub use client::{Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
-pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport};
+pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
 pub use graph::{GraphModel, NodeView, Stale};

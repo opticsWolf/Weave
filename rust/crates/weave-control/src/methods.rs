@@ -341,6 +341,14 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[],
         ),
         m(
+            "types.connects",
+            "Which port types a wire may join: every registered type (lower case, as ports name them) and, \
+           for each, the types its outputs connect to (the same, a cast, a base type, or generic). A front \
+           end dims the ports a wire being drawn cannot reach.",
+            true,
+            &[],
+        ),
+        m(
             "node.form",
             "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt \
            renderer and weave-view's Form build widgets from) with each parameter's value and whether it is \

@@ -1,5 +1,15 @@
+// SPDX-License-Identifier: LGPL-3.0-only AND MIT
+// (`bezier` follows xyflow's `getBezierPath` as gpui-flow 0.1.0 ports it,
+// both MIT; see rust/THIRD_PARTY_NOTICES.md.)
+
 //! Canvas geometry: where nodes, ports and wires are, what a point hits,
 //! and the viewport that maps the graph's coordinates to the screen.
+//!
+//! Wires are drawn in one of two styles ([`WireStyle`]): curves (xyflow's
+//! Bézier rule, which straightens short wires and loops backward ones) or
+//! orthogonal routes around the node boxes ([`route_orthogonal`], the
+//! "subway" router of [`crate::subway`]). A shell paints only what
+//! [`Layout::visible`] says is on screen.
 //!
 //! Plain numbers, no toolkit: a shell paints the rectangles and curves
 //! [`Layout`] gives it and routes pointer input through [`Layout::hit`].
@@ -95,6 +105,11 @@ impl Viewport {
     pub fn to_world(&self, p: Point) -> Point {
         Point::new((p.x - self.pan.x) / self.zoom, (p.y - self.pan.y) / self.zoom)
     }
+    /// A screen rect (the canvas area) in world coordinates.
+    pub fn rect_to_world(&self, r: Rect) -> Rect {
+        let o = self.to_world(Point::new(r.x, r.y));
+        Rect::new(o.x, o.y, r.w / self.zoom, r.h / self.zoom)
+    }
     pub fn rect_to_screen(&self, r: Rect) -> Rect {
         let o = self.to_screen(Point::new(r.x, r.y));
         Rect::new(o.x, o.y, r.w * self.zoom, r.h * self.zoom)
@@ -144,30 +159,106 @@ pub struct NodeBox {
     pub ports: Vec<PortSpot>,
 }
 
-/// A wire as a cubic Bézier: from, two controls, to.
+/// A wire: a cubic Bézier (from, two controls, to), or an orthogonal
+/// route when [`WireCurve::route`] is not empty.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WireCurve {
     pub wire: WireView,
     pub points: [Point; 4],
+    /// The orthogonal route's corners, from the output to the input
+    /// (empty: the curve).
+    pub route: Vec<Point>,
+}
+
+/// How wires are drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WireStyle {
+    /// Bézier curves.
+    #[default]
+    Curve,
+    /// Axis-aligned routes around the nodes.
+    Orthogonal,
 }
 
 impl WireCurve {
+    /// A curve from *from* to *to*.
+    pub fn curve(wire: WireView, from: Point, to: Point) -> WireCurve {
+        WireCurve { wire, points: curve(from, to), route: Vec::new() }
+    }
+
     pub fn at(&self, t: f64) -> Point {
         let [p0, p1, p2, p3] = self.points;
         let u = 1.0 - t;
         let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
         Point::new(a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y)
     }
-    /// The curve as a polyline of *n* segments (what a painter strokes).
+    /// The wire as a polyline (what a painter strokes): the route's
+    /// corners, or the curve in *n* segments.
     pub fn polyline(&self, n: usize) -> Vec<Point> {
+        if !self.route.is_empty() {
+            return self.route.clone();
+        }
         (0..=n).map(|i| self.at(i as f64 / n as f64)).collect()
+    }
+
+    /// Where a label sits: the curve's middle, or the route's middle corner.
+    pub fn middle(&self) -> Point {
+        if self.route.is_empty() {
+            self.at(0.5)
+        } else {
+            self.route[self.route.len() / 2]
+        }
     }
 }
 
-/// The curve between two port spots, bending out horizontally.
+/// How far xyflow bends a backward wire (its default curvature).
+pub const CURVATURE: f64 = 0.25;
+
+/// The curve from an output's spot to an input's: [`bezier`] at
+/// [`CURVATURE`].
 pub fn curve(from: Point, to: Point) -> [Point; 4] {
-    let dx = ((to.x - from.x).abs() / 2.0).max(40.0);
-    [from, Point::new(from.x + dx, from.y), Point::new(to.x - dx, to.y), to]
+    bezier(from, to, CURVATURE)
+}
+
+/// xyflow's Bézier from an output on a node's right edge to an input on a
+/// left edge: each control sits half the horizontal distance out, and a
+/// wire running backward bends out by `curvature * 25 * sqrt(distance)`
+/// instead, so it loops around rather than doubling back on itself.
+pub fn bezier(from: Point, to: Point, curvature: f64) -> [Point; 4] {
+    let offset = |d: f64| if d >= 0.0 { 0.5 * d } else { curvature * 25.0 * (-d).sqrt() };
+    let d = to.x - from.x;
+    [from, Point::new(from.x + offset(d), from.y), Point::new(to.x - offset(d), to.y), to]
+}
+
+/// Orthogonal routes for *wires* (output spot, input spot, the indices of
+/// their nodes in *boxes*) around *boxes*, by [`crate::subway`]'s router:
+/// one polyline of corners per wire, in order.
+pub fn route_orthogonal(boxes: &[Rect], wires: &[(Point, Point, Option<usize>, Option<usize>)]) -> Vec<Vec<Point>> {
+    use crate::subway;
+    let p = |q: Point| subway::Point::new(q.x as f32, q.y as f32);
+    let rects: Vec<subway::Rect> = boxes
+        .iter()
+        .map(|r| subway::Rect {
+            origin: subway::Point::new(r.x as f32, r.y as f32),
+            size: subway::Size { width: r.w as f32, height: r.h as f32 },
+        })
+        .collect();
+    let conns: Vec<subway::SubwayConnection> = wires
+        .iter()
+        .map(|(a, b, sa, sb)| subway::SubwayConnection { start: p(*a), end: p(*b), start_obstacle: *sa, end_obstacle: *sb })
+        .collect();
+    subway::compute_subway_routes(&rects, &conns, &subway::SubwayOptions::default())
+        .into_iter()
+        .map(|route| route.into_iter().map(|q| Point::new(f64::from(q.x), f64::from(q.y))).collect())
+        .collect()
+}
+
+/// What is on screen: indices into [`Layout::boxes`] and [`Layout::wires`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Visible {
+    pub boxes: Vec<usize>,
+    pub wires: Vec<usize>,
+    pub groups: Vec<usize>,
 }
 
 /// What a point is over.
@@ -242,6 +333,11 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
 
 impl Layout {
     pub fn of(graph: &GraphModel, m: &Metrics) -> Layout {
+        Layout::styled(graph, m, WireStyle::Curve)
+    }
+
+    /// The graph laid out with wires in *style*.
+    pub fn styled(graph: &GraphModel, m: &Metrics, style: WireStyle) -> Layout {
         let boxes: Vec<NodeBox> = graph.ordered().map(|n| node_box(n, m)).collect();
         let find = |uid: &str, name: &str, output: bool| {
             boxes
@@ -250,15 +346,26 @@ impl Layout {
                 .and_then(|b| b.ports.iter().find(|p| p.name == name && p.output == output))
                 .map(|p| p.at)
         };
-        let wires = graph
+        let mut wires: Vec<WireCurve> = graph
             .wires
             .iter()
             .filter_map(|w| {
                 let from = find(&w.src, &w.output, true)?;
                 let to = find(&w.dst, &w.input, false)?;
-                Some(WireCurve { wire: w.clone(), points: curve(from, to) })
+                Some(WireCurve::curve(w.clone(), from, to))
             })
             .collect();
+        if style == WireStyle::Orthogonal && !wires.is_empty() {
+            let index = |uid: &str| boxes.iter().position(|b| b.uid == uid);
+            let rects: Vec<Rect> = boxes.iter().map(|b| b.rect).collect();
+            let ends: Vec<_> = wires
+                .iter()
+                .map(|w| (w.points[0], w.points[3], index(&w.wire.src), index(&w.wire.dst)))
+                .collect();
+            for (w, route) in wires.iter_mut().zip(route_orthogonal(&rects, &ends)) {
+                w.route = route;
+            }
+        }
         let groups = graph
             .groups
             .iter()
@@ -270,6 +377,34 @@ impl Layout {
             })
             .collect();
         Layout { boxes, wires, groups }
+    }
+
+    /// What lies within *view* (a world rect, the screen through the
+    /// viewport) grown by *margin* world units: what a shell paints. A
+    /// wire is on screen when its bounds are.
+    pub fn visible(&self, view: Rect, margin: f64) -> Visible {
+        let v = Rect::new(view.x - margin, view.y - margin, view.w + 2.0 * margin, view.h + 2.0 * margin);
+        let bounds = |pts: &[Point]| {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for p in pts {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x);
+                y1 = y1.max(p.y);
+            }
+            Rect::new(x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0))
+        };
+        Visible {
+            boxes: (0..self.boxes.len()).filter(|&i| self.boxes[i].rect.intersects(&v)).collect(),
+            wires: (0..self.wires.len())
+                .filter(|&i| {
+                    let w = &self.wires[i];
+                    let pts: &[Point] = if w.route.is_empty() { &w.points } else { &w.route };
+                    bounds(pts).intersects(&v)
+                })
+                .collect(),
+            groups: (0..self.groups.len()).filter(|&i| self.groups[i].1.intersects(&v)).collect(),
+        }
     }
 
     /// The bounds of everything drawn (world).

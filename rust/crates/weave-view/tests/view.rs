@@ -219,3 +219,127 @@ fn a_line_client_reaches_a_server_over_tcp_and_is_pushed_events() {
     drop(v);
     serving.join().unwrap();
 }
+
+// ── P9: snapping, arranging, compatible ports, the wire catalog, copy and
+// paste, culling, orthogonal wires ──────────────────────────────────────
+
+#[test]
+fn a_drag_snaps_to_another_nodes_edge_and_shows_the_guide() {
+    let mut v = view();
+    let a = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
+    let b = add(&mut v, "weave.core.constant", (300.0, 200.0), json!({}));
+    // Grab b's header and bring its left edge within 3 px of a's.
+    let hb = v.layout.node(&b).unwrap().header;
+    let grab = Point::new(hb.x + 10.0, hb.y + 5.0);
+    v.pointer_down(at(&v, grab.x, grab.y), Button::Left, Modifiers::default());
+    v.pointer_move(at(&v, grab.x - 297.0, grab.y));
+    assert_eq!(v.graph.nodes[&b].pos.0, 0.0, "snapped to x = 0");
+    assert!(v.guides.iter().any(|g| g.vertical && g.at == 0.0), "{:?}", v.guides);
+    v.pointer_up(at(&v, grab.x - 297.0, grab.y));
+    assert!(v.guides.is_empty());
+    assert_eq!(v.graph.nodes[&b].pos.0, 0.0, "the server has it");
+    // Without snapping it lands where it is let go.
+    v.snap = false;
+    let hb = v.layout.node(&b).unwrap().header;
+    let grab = Point::new(hb.x + 10.0, hb.y + 5.0);
+    v.pointer_down(at(&v, grab.x, grab.y), Button::Left, Modifiers::default());
+    v.pointer_move(at(&v, grab.x + 3.0, grab.y));
+    v.pointer_up(at(&v, grab.x + 3.0, grab.y));
+    assert_eq!(v.graph.nodes[&b].pos.0, 3.0);
+    let _ = a;
+}
+
+#[test]
+fn arrange_lays_a_chain_out_left_to_right_in_one_undo_step() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (500.0, 500.0), json!({"value": 2.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.sync().unwrap();
+    let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
+    assert_eq!(v.arrange().unwrap(), 2);
+    assert!(v.graph.nodes[&c].pos.0 < v.graph.nodes[&m].pos.0, "the source comes first");
+    assert_eq!(v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap(), depth + 1);
+    assert_eq!(v.arrange().unwrap(), 0, "already arranged");
+    v.undo().unwrap();
+    assert_eq!(v.graph.nodes[&c].pos, (500.0, 500.0));
+}
+
+#[test]
+fn a_wire_being_drawn_reaches_only_ports_its_type_connects_to() {
+    let mut v = view();
+    assert!(v.connects.is_some(), "the native session serves types.connects (1.1-draft)");
+    assert!(v.types_connect("int", "float") && v.types_connect("float", "any") && !v.types_connect("float", "int"));
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
+    let m1 = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let m2 = add(&mut v, "weave.math.arithmetic", (600.0, 0.0), json!({}));
+    let spot = |v: &CanvasView<Local>, uid: &str| v.layout.node(uid).unwrap().ports.iter().find(|p| p.output).unwrap().at;
+    // A float output reaches the other node's float inputs, not its own.
+    let out = spot(&v, &m1);
+    v.pointer_down(at(&v, out.x, out.y), Button::Left, Modifiers::default());
+    let targets = v.wire_targets();
+    let expect: std::collections::BTreeSet<_> =
+        [(m2.clone(), "A".to_string(), false), (m2.clone(), "B".to_string(), false)].into_iter().collect();
+    assert_eq!(targets, expect);
+    // Let go over nothing: the shell is told, and offers kinds that take it.
+    let dropped = v.pointer_up(at(&v, 900.0, 900.0));
+    let Outcome::Dropped { node, port, output, at: where_ } = dropped else { panic!("{dropped:?}") };
+    assert_eq!((node.as_str(), port.as_str(), output), (m1.as_str(), "result", true));
+    let kinds = v.kinds_for(&node, &port, output);
+    assert!(kinds.iter().any(|(k, p)| k == "PythonArithmeticNode" && p == "A"), "{kinds:?}");
+    assert!(!kinds.iter().any(|(k, _)| k == "Constant"), "a constant has no input");
+    let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
+    let new = v.place_connected("PythonArithmeticNode", where_, (&node, &port, output), "A").unwrap();
+    assert!(v.graph.wires.iter().any(|w| w.src == m1 && w.dst == new && w.input == "A"));
+    assert_eq!(v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap(), depth + 1, "one step");
+    assert!(v.selection.contains(&new));
+    // A generic output reaches only generic inputs: none here.
+    let out = spot(&v, &c);
+    v.pointer_down(at(&v, out.x, out.y), Button::Left, Modifiers::default());
+    assert!(v.wire_targets().is_empty(), "the engine would refuse any -> float too");
+    v.pointer_up(at(&v, out.x, out.y));
+}
+
+#[test]
+fn a_copied_selection_pastes_as_new_nodes_with_their_wires_and_values() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 21.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({"op": "Multiply (A * B)", "B": 2.0}));
+    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.sync().unwrap();
+    v.selection = [c.clone(), m.clone()].into_iter().collect();
+    assert_eq!(v.copy().unwrap(), 2);
+    let new = v.paste(Point::new(0.0, 400.0)).unwrap();
+    assert_eq!(new.len(), 2);
+    assert!(new.iter().all(|u| !u.is_empty() && *u != c && *u != m));
+    assert_eq!(v.graph.nodes[&new[0]].pos, (0.0, 400.0));
+    assert_eq!(v.graph.nodes[&new[1]].pos, (300.0, 400.0));
+    assert!(v.graph.wires.iter().any(|w| w.src == new[0] && w.dst == new[1]), "the wire among them");
+    assert_eq!(v.graph.nodes[&new[1]].param("B").unwrap().value, json!(2.0), "and their values");
+    let out = v.client.call("node.request", json!({"uid": new[1], "port": "result"})).unwrap();
+    assert_eq!(out["value"], json!(42.0));
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.order.len(), 2, "a paste is one undo step");
+}
+
+#[test]
+fn only_what_is_on_screen_is_painted_and_wires_can_route_around_nodes() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (600.0, 0.0), json!({}));
+    let _far = add(&mut v, "weave.core.constant", (5000.0, 5000.0), json!({}));
+    // An obstacle between them.
+    add(&mut v, "weave.core.constant", (300.0, -20.0), json!({}));
+    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.sync().unwrap();
+    let shown = v.visible(Rect::new(0.0, 0.0, 1000.0, 600.0), 50.0);
+    assert_eq!(shown.boxes.len(), 3, "the far node is culled");
+    assert_eq!(shown.wires, vec![0]);
+    v.set_wire_style(weave_view::WireStyle::Orthogonal);
+    let route = v.layout.wires[0].polyline(16);
+    assert!(route.len() >= 2);
+    assert!(route.windows(2).all(|s| (s[0].x - s[1].x).abs() < 0.6 || (s[0].y - s[1].y).abs() < 0.6), "axis-aligned");
+    let obstacle = v.layout.boxes[3].rect;
+    let inside = |p: &Point| p.x > obstacle.x + 1.0 && p.x < obstacle.x + obstacle.w - 1.0 && p.y > obstacle.y + 1.0 && p.y < obstacle.y + obstacle.h - 1.0;
+    assert!(!route.iter().any(inside), "around the node between, not through it");
+}

@@ -877,6 +877,17 @@
       }
     },
     {
+      "name": "types.connects",
+      "summary": "Which port types a wire may join: every registered type (lower case, as ports name them) and, for each, the types its outputs connect to (the same, a cast, a base type, or generic). A front end dims the ports a wire being drawn cannot reach.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "node.form",
       "summary": "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt renderer and weave-view's Form build widgets from) with each parameter's value and whether it is enabled. With `kind` and no `uid`, the kind's form at its defaults.",
       "read_only": true,

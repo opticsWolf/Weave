@@ -305,6 +305,15 @@ impl GraphModel {
         Ok(())
     }
 
+    /// Add or replace *node* (after the others, if new): for tests and for
+    /// a front end that builds a model without a server.
+    pub fn insert(&mut self, node: NodeView) {
+        if !self.nodes.contains_key(&node.uid) {
+            self.order.push(node.uid.clone());
+        }
+        self.nodes.insert(node.uid.clone(), node);
+    }
+
     /// The nodes in document order.
     pub fn ordered(&self) -> impl Iterator<Item = &NodeView> {
         self.order.iter().filter_map(|u| self.nodes.get(u))

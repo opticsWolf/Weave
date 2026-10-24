@@ -54,8 +54,11 @@ fn main() {
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
-        cx.open_window(
+        // GPUI Kit's window: its Root holds the kit's overlays (dialogs,
+        // notifications, menus) above the Weave window.
+        gpui_kit::open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
+            cx,
             move |_, cx| {
                 cx.new(move |cx| {
                     window.start_polling(Duration::from_millis(50), cx);
