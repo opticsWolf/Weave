@@ -160,6 +160,10 @@ impl PluginKernel {
 }
 
 impl Kernel for PluginKernel {
+    fn reloads(&self) -> bool {
+        true
+    }
+
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if let Some((api, _, why)) = &self.stale {
             return Err(KernelError::new(format!("the saved state (api {api}) is not readable: {why}")));

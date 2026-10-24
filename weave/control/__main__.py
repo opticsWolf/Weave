@@ -23,7 +23,8 @@ No Qt is imported.
 its ``plugins.*`` methods load the plugin sets under each ROOT (``--project``
 keeps the capability answers in DIR's ``.weave/grants.json``); a
 capability the project has not granted is refused unless the server was
-started with ``--grant-new`` -- the API itself never grants one.
+started with ``--grant-new`` -- the API itself never grants one. With
+``--watch SECONDS`` the server reloads components whose artefact changed.
 """
 from __future__ import annotations
 
@@ -53,6 +54,8 @@ def main(argv=None) -> int:
     s.add_argument("--project", metavar="DIR", help="keep capability answers in DIR/.weave/grants.json")
     s.add_argument("--grant-new", action="store_true",
                    help="say yes to capabilities the project has not granted")
+    s.add_argument("--watch", type=float, metavar="SECONDS", default=0.0,
+                   help="with --plugins: reload components whose artefact changed, every SECONDS")
     args = parser.parse_args(argv)
 
     # Standard output is the transport: anything else goes to stderr.
@@ -69,11 +72,24 @@ def main(argv=None) -> int:
     if args.tcp:
         host, port = server.listen_tcp(args.tcp, args.mcp)
         print(f"weave-control: listening on {host}:{port}", file=sys.stderr, flush=True)
-        server.serve()
     else:
         sys.stdout = real_stdout
         server.attach_stdio(args.mcp)
-        server.serve()
+    if plugins is not None and args.watch > 0:
+        # Requests and reloads on this one thread, which owns the document.
+        import time
+        from weave.plugin import PluginWatcher
+        watcher = PluginWatcher(plugins, interval=args.watch)
+        served = False
+        while True:
+            if server.poll():
+                served = True
+            else:
+                time.sleep(0.01)
+            watcher.tick()
+            if served and server.connections() == 0:
+                return 0
+    server.serve()
     return 0
 
 

@@ -33,6 +33,10 @@ A ``process`` component whose artefact is a ``.py`` file is a Python
 node file run in a worker process (P5, :mod:`weave.sdk.worker`); its
 reload restarts the worker on the file as it is then.
 
+A kind from a WASM, library or process component gets a node class
+(:mod:`weave.plugin.component_kinds`): a ``NodeDef`` from its declaration
+whose compute runs the plugin kernel, so a canvas places it like any node.
+
 WASM, library and process components reload in place (P4,
 :meth:`PluginHost.reload`): the new build is staged and linted, and every
 node of its kinds in an attached document or canvas gets the new kernel,
@@ -60,7 +64,7 @@ from weave.logger import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["PluginHost", "PythonProvider", "LoadReport", "default_roots", "host_kinds",
+__all__ = ["PluginHost", "PluginWatcher", "PythonProvider", "LoadReport", "default_roots", "host_kinds",
            "grant_all", "grant_none", "reconcile_targets", "MANIFEST"]
 
 MANIFEST = "weave-plugin.toml"
@@ -405,7 +409,45 @@ class PluginHost:
         report = LoadReport(self._host.load(roots, self.provider, self.ask))
         for line in report.summary_lines():
             log.info("plugins: %s", line)
+        if report.loaded:
+            self._register_component_kinds(report.loaded)
         return report
+
+    def _component_kinds(self, set_ids: Iterable[str]) -> List[str]:
+        """The kinds the WASM, library and process components of *set_ids* provide."""
+        wanted = set(set_ids)
+        out: List[str] = []
+        for s in self.state().get("sets", []):
+            if s["id"] not in wanted:
+                continue
+            for c in s.get("components", []):
+                if c.get("provider") != "python":
+                    out.extend(k.split(":")[-1] for k in c.get("kinds", []))
+        return out
+
+    def _register_component_kinds(self, set_ids: Iterable[str]) -> None:
+        """Give component kinds classes (``weave.plugin.component_kinds``),
+        so a canvas can place them, and bind a canvas's ghosts of them."""
+        import weakref
+        from weave.plugin.component_kinds import register_component_kinds, release_component_kinds
+        if not hasattr(self, "_kinds_finalizer"):
+            # The classes this host holds go with it.
+            self._kinds_finalizer = weakref.finalize(self, release_component_kinds, id(self), None,
+                                                     self.provider.registry)
+        kinds = register_component_kinds(self._component_kinds(set_ids), self.provider.registry, owner=id(self))
+        if kinds:
+            canvases = [t for t in self.provider.attached if not hasattr(t, "placeholders")]
+            if canvases:
+                reconcile_targets(canvases, kinds, self.provider.registry)
+
+    def unload(self, set_id: str) -> List[str]:
+        """Forget the loaded set *set_id*: its component kinds leave the
+        registry and ``weave_rs``. Open nodes of them become ghosts on the
+        next load of their document. Returns the kinds released."""
+        from weave.plugin.component_kinds import release_component_kinds
+        kinds = self._component_kinds([set_id])
+        release_component_kinds(id(self), kinds, self.provider.registry)
+        return list(self._host.unload(set_id)) if hasattr(self._host, "unload") else kinds
 
     def plan(self, roots: Optional[Iterable[os.PathLike]] = None) -> Dict[str, Any]:
         """What would load, in what order, without starting anything."""
@@ -465,3 +507,40 @@ class PluginHost:
     def revoke(self, set_id: str) -> None:
         """Forget every capability granted to *set_id*; it is asked again."""
         self._host.revoke(set_id)
+
+
+class PluginWatcher:
+    """Reloads the components whose artefact changed on disk (P9).
+
+    Call :meth:`tick` regularly on the thread that owns the open documents
+    (a canvas's timer, a headless server's loop); every *interval* seconds
+    it calls :meth:`PluginHost.reload_changed`. *on_reload(reports)* hears
+    of each reload that ran, refused ones included (a build still being
+    written is looked at again next time).
+    """
+
+    def __init__(self, host: PluginHost, interval: float = 1.0,
+                 on_reload: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+                 clock: Callable[[], float] = None) -> None:
+        import time
+        self.host = host
+        self.interval = float(interval)
+        self.on_reload = on_reload
+        self._clock = clock or time.monotonic
+        self._last = self._clock()
+        #: Every report so far, oldest first.
+        self.reports: List[Dict[str, Any]] = []
+
+    def tick(self) -> List[Dict[str, Any]]:
+        now = self._clock()
+        if now - self._last < self.interval:
+            return []
+        self._last = now
+        reports = self.host.reload_changed()
+        if reports:
+            self.reports.extend(reports)
+            for r in reports:
+                log.info("plugins: reloaded %s %s: %s", r.get("set"), r.get("component"), r.get("outcome"))
+            if self.on_reload is not None:
+                self.on_reload(reports)
+        return reports

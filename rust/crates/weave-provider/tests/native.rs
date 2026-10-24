@@ -11,6 +11,10 @@ use common::*;
 use weave_core::{Value, ValueMap};
 use weave_plugin::Outcome;
 
+/// The thread budget is one per process: the test that measures it runs
+/// alone, the others side by side.
+static BUDGET: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 fn gain_case(doc: &mut Doc) {
     let src = doc.constant(Value::list(vec![Value::Float(1.0), Value::Float(2.5), Value::Float(-4.0)]));
     let g = doc.add("DemoGain");
@@ -56,6 +60,7 @@ fn failures_case(doc: &mut Doc) {
 
 #[test]
 fn a_native_library_loads_computes_and_keeps_failures_inside() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let root = scratch("lib");
     write_set(&root, "demo", "native", &demo_library(), "weave-node 1.1", DEMO_KINDS);
     let mut host = host();
@@ -80,6 +85,7 @@ fn a_native_library_loads_computes_and_keeps_failures_inside() {
 
 #[test]
 fn a_child_process_computes_and_a_crash_takes_only_itself_down() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let root = scratch("proc");
     write_set(&root, "demo", "process", &demo_process(), "weave-node 1.1", DEMO_KINDS);
     let mut host = host();
@@ -119,6 +125,7 @@ fn a_child_process_computes_and_a_crash_takes_only_itself_down() {
 
 #[test]
 fn a_library_built_against_another_revision_is_refused_naming_both() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let root = scratch("rev");
     write_set(&root, "demo", "native", &demo_library(), "weave-node 1.0", DEMO_KINDS);
     let mut host = host();
@@ -184,16 +191,19 @@ fn reload_waits_for_the_running_evaluation(provider: &str, artefact: std::path::
 
 #[test]
 fn a_library_reload_waits_for_the_evaluation_in_flight() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     reload_waits_for_the_running_evaluation("native", demo_library());
 }
 
 #[test]
 fn a_process_reload_waits_for_the_evaluation_in_flight() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     reload_waits_for_the_running_evaluation("process", demo_process());
 }
 
 #[test]
 fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
+    let _alone = BUDGET.write().unwrap_or_else(|e| e.into_inner());
     let root = scratch("threads");
     write_set(&root, "demo", "native", &demo_library(), "weave-node 1.1", DEMO_KINDS);
     let mut one = host();
@@ -219,6 +229,8 @@ fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
     assert_eq!(doc.request(&spin, "threads"), Value::Int(total), "it used every thread of its allowance");
 
     // Two of them at once take turns: never more reserved than the budget.
+    // (An earlier test's evaluation may still be finishing on its thread.)
+    settle();
     let b = doc.add("DemoSpin");
     doc.set(&b, "work", Value::Int(20_000_000));
     doc.set(&spin, "tag", Value::Int(7));
@@ -236,8 +248,17 @@ fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
     sampler.join().unwrap();
     let peak = peak.load(std::sync::atomic::Ordering::Relaxed);
     assert!(peak >= 1 && peak <= total as usize, "peak reservation {peak} of {total}");
+    settle();
     assert_eq!(weave_core::budget::reserved(), 0);
     let _ = ValueMap::new();
+}
+
+/// Waits (up to 30 s) for every reservation in this process to end.
+fn settle() {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while weave_core::budget::reserved() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A copy of demo-kernels to edit: its own workspace, the SDK by path.
@@ -270,6 +291,7 @@ fn editable_demo(dir: &std::path::Path) -> std::path::PathBuf {
 /// allowance, and the history is intact.
 #[test]
 fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
+    let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let work = scratch("lib-edit");
     let manifest = editable_demo(&work.join("crate"));
     cargo_build(&manifest, &["--lib", "--features", "library"]);

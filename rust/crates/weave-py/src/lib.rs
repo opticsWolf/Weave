@@ -1306,6 +1306,7 @@ fn weave_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(plugin::plugin_manifest, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::plugin_providers, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::set_process_python, m)?)?;
+    m.add_class::<plugin::PyPluginKernel>()?;
     m.add_function(wrap_pyfunction!(plugin::plugin_kinds, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_table, m)?)?;
     m.add_function(wrap_pyfunction!(plugin::contract_bind, m)?)?;

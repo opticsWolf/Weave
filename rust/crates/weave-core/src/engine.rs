@@ -858,6 +858,9 @@ impl Engine {
         let mut planned: Vec<(NodeId, &NodeSpec, Box<dyn Kernel>)> = Vec::new();
         for swap in swaps {
             for id in self.nodes_of(swap.class) {
+                if !self.n(id).kernel.as_ref().is_some_and(|k| k.reloads()) {
+                    continue;
+                }
                 let old = self.n(id).kernel.as_ref().map(|k| k.get_state()).unwrap_or_default();
                 let mut kernel = (swap.make)();
                 kernel.adopt(&old).map_err(|error| SwapError::Adopt { node: id, error })?;

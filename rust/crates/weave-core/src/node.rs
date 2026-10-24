@@ -350,6 +350,14 @@ pub trait Kernel: Send {
         Ok(())
     }
 
+    /// Whether a reload of its kind's plugin component swaps this kernel
+    /// (P4): true for a component's kernel. A node of the same class name
+    /// computed some other way (a Python node that runs the plugin kernel
+    /// itself, P9) keeps its own kernel.
+    fn reloads(&self) -> bool {
+        false
+    }
+
     /// The node's main-thread half, if it has one: button handlers and
     /// the after-run hook. Asked once, when the kernel joins a node; the
     /// handle stays with the node while a job holds the kernel, so a

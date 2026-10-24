@@ -476,3 +476,114 @@ pub fn plugin_kinds() -> PyResult<Vec<(String, String)>> {
         .map(|d| Ok((d.kind.clone(), serde_json::to_string(&d).map_err(|e| PyValueError::new_err(e.to_string()))?)))
         .collect()
 }
+
+/// One node's kernel of a plugin kind (a WASM, library or process
+/// component), driven from Python: what a canvas node of a kind with no
+/// Python class computes with (`weave.plugin.component_kinds`). It follows
+/// reloads: when the kind's component was reloaded since the last compute,
+/// the next one runs on the new build, the node's state carried over
+/// (`Kernel::adopt`).
+#[pyclass(name = "PluginKernel", module = "weave_rs")]
+pub struct PyPluginKernel {
+    kind: String,
+    entry: Arc<weave_provider::KindEntry>,
+    // A Mutex only to make the class Sync; `&mut self` reaches it unlocked.
+    kernel: std::sync::Mutex<Option<Box<dyn weave_core::node::Kernel>>>,
+}
+
+impl PyPluginKernel {
+    fn current(&mut self) -> PyResult<()> {
+        let entry = plugin_registry()
+            .get(&self.kind)
+            .ok_or_else(|| PyValueError::new_err(format!("the plugin kind {:?} is not loaded", self.kind)))?;
+        if !Arc::ptr_eq(&entry, &self.entry) {
+            let mut kernel = entry.kernel();
+            let slot = self.kernel.get_mut().unwrap_or_else(|e| e.into_inner());
+            if let Some(old) = slot.as_ref() {
+                kernel.adopt(&old.get_state()).map_err(|e| PyValueError::new_err(e.message))?;
+            }
+            *slot = Some(kernel);
+            self.entry = entry;
+        }
+        Ok(())
+    }
+}
+
+#[pymethods]
+impl PyPluginKernel {
+    #[new]
+    fn new(kind: &str) -> PyResult<Self> {
+        let entry = plugin_registry()
+            .get(kind)
+            .ok_or_else(|| PyValueError::new_err(format!("the plugin kind {kind:?} is not loaded")))?;
+        let kernel = std::sync::Mutex::new(Some(entry.kernel()));
+        Ok(PyPluginKernel { kind: kind.to_string(), entry, kernel })
+    }
+
+    #[getter]
+    fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// The kind's declaration (`weave-declaration-1`), as JSON text.
+    #[getter]
+    fn declaration(&self) -> PyResult<String> {
+        serde_json::to_string(&self.entry.declaration).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// One evaluation: *values* holds the inputs and parameters by name;
+    /// the outputs come back by name. Runs with the GIL released; a
+    /// failure raises `ValueError` with the kernel's message.
+    fn compute<'py>(&mut self, py: Python<'py>, values: &Bound<'py, pyo3::types::PyDict>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        use weave_core::node::{Context, KernelOutput};
+        self.current()?;
+        let mut map = weave_core::value::ValueMap::new();
+        for (k, v) in values.iter() {
+            map.insert(k.extract::<String>()?, crate::convert::deep_native(&v)?);
+        }
+        let outputs: Vec<String> = self.entry.spec.outputs.iter().map(|p| p.name.clone()).collect();
+        let slot = self.kernel.get_mut().unwrap_or_else(|e| e.into_inner());
+        let mut kernel = slot.take().ok_or_else(|| PyValueError::new_err("the kernel is busy"))?;
+        let names = outputs.clone();
+        let (kernel, result) = py.detach(move || {
+            let mut ctx = Context::new(Arc::new(std::sync::atomic::AtomicBool::new(false)), names);
+            let r = kernel.compute(&map, &mut ctx);
+            (kernel, r)
+        });
+        *slot = Some(kernel);
+        let out = result.map_err(|e| PyValueError::new_err(e.message))?;
+        let map = match out {
+            KernelOutput::Map(m) => m,
+            KernelOutput::Scalar(v) => {
+                let mut m = weave_core::value::ValueMap::new();
+                if let Some(first) = outputs.first() {
+                    m.insert(first.clone(), v);
+                }
+                m
+            }
+            KernelOutput::Nothing => weave_core::value::ValueMap::new(),
+        };
+        let dict = pyo3::types::PyDict::new(py);
+        for (k, v) in map {
+            dict.set_item(k, crate::convert::into_py(py, v)?)?;
+        }
+        Ok(dict)
+    }
+
+    /// The state the node saves (as the kernel holds it).
+    fn get_state(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let slot = self.kernel.lock().unwrap_or_else(|e| e.into_inner());
+        let state = slot.as_ref().map(|k| k.get_state()).unwrap_or_default();
+        drop(slot);
+        crate::convert::into_py(py, state)
+    }
+
+    /// Restore saved state.
+    fn set_state(&mut self, state: &Bound<'_, PyAny>) -> PyResult<()> {
+        let v = crate::convert::deep_native(state)?;
+        if let Some(k) = self.kernel.get_mut().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            k.set_state(&v);
+        }
+        Ok(())
+    }
+}
