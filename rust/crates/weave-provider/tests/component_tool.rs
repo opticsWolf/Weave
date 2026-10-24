@@ -30,6 +30,22 @@ fn the_entry_for_a_library_names_its_revision_and_kinds() {
 }
 
 #[test]
+fn its_declarations_are_what_the_build_declares_for_tier_one() {
+    let out = tool().arg(demo_library()).args(["--provider", "native", "--declarations", "-"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("only the declarations, as JSON");
+    let decls = doc["declarations"].as_array().unwrap();
+    let gain = decls.iter().find(|d| d["kind"] == "DemoGain").expect("DemoGain declared");
+    assert_eq!(gain["inputs"][0]["name"], "signal");
+    assert_eq!(gain["provider"], "native");
+    let text = serde_json::to_string(&doc).unwrap();
+    let parsed = weave_lint::parse_declarations(&text).unwrap();
+    let opts = weave_lint::Options { plugin: "demo".into(), known_types: None };
+    let findings = weave_lint::lint_all(&parsed, &opts);
+    assert!(findings.iter().all(|f| f.severity != weave_lint::Severity::Error), "{findings:?}");
+}
+
+#[test]
 fn written_into_a_set_it_replaces_the_stale_entry_and_the_set_loads() {
     let root = scratch("component-tool");
     let set = root.join("demo");

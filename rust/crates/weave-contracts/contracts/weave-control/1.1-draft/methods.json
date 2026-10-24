@@ -888,6 +888,28 @@
       }
     },
     {
+      "name": "node.timing",
+      "summary": "How long a node's kernel took to compute: the last time, the mean, the fastest and the total, in milliseconds, over `runs` computes (the kernel's compute alone, without gathering inputs). With `reset`, its count starts over after this answer (a benchmark's warm-up is done).",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "start the count over"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "node.form",
       "summary": "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt renderer and weave-view's Form build widgets from) with each parameter's value and whether it is enabled. With `kind` and no `uid`, the kind's form at its defaults.",
       "read_only": true,

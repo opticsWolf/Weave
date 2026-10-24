@@ -74,7 +74,14 @@ def _datatype(annotation: Any) -> str:
     if annotation is inspect.Parameter.empty or annotation is None:
         return "any"
     if isinstance(annotation, str):
-        return {"float": "float", "int": "int", "bool": "bool", "str": "string"}.get(annotation, annotation)
+        # An annotation left as text (``from __future__ import annotations``,
+        # or written quoted): its last dotted part names the type, so
+        # ``"np.ndarray"`` is an ndarray as ``np.ndarray`` is.
+        base = annotation.strip().rsplit(".", 1)[-1]
+        names = {t.__name__: d for t, d in _TYPES.items()}
+        if base == "ndarray":
+            return "ndarray"
+        return names.get(base, annotation)
     if annotation in _TYPES:
         return _TYPES[annotation]
     name = getattr(annotation, "__name__", "")

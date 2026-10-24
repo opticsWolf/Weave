@@ -349,6 +349,14 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[],
         ),
         m(
+            "node.timing",
+            "How long a node's kernel took to compute: the last time, the mean, the fastest and the total, \
+           in milliseconds, over `runs` computes (the kernel's compute alone, without gathering inputs). \
+           With `reset`, its count starts over after this answer (a benchmark's warm-up is done).",
+            false,
+            &[("uid", s(), true, "the node"), ("reset", b(), false, "start the count over")],
+        ),
+        m(
             "node.form",
             "A node's form: its declaration's control rows (weave-declaration-1 `controls`, what the Qt \
            renderer and weave-view's Form build widgets from) with each parameter's value and whether it is \

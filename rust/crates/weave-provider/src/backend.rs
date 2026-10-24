@@ -59,10 +59,41 @@ pub fn file_digest(path: &Path) -> Result<String, String> {
 }
 
 /// Where versioned copies of loaded artefacts go: one folder per process.
+///
+/// The first call in a process sweeps the folders of processes that have
+/// ended (a folder cannot go with its own process: a loaded library is
+/// locked on Windows), so the cache holds what live processes loaded.
 pub fn cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("weave-plugin-cache").join(std::process::id().to_string());
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    let root = std::env::temp_dir().join("weave-plugin-cache");
+    SWEPT.call_once(|| sweep_cache(&root));
+    let dir = root.join(std::process::id().to_string());
     let _ = std::fs::create_dir_all(&dir);
     dir
+}
+
+/// Remove the folders under *root* whose process is gone.
+fn sweep_cache(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let own = std::process::id();
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        if pid != own && !process_alive(pid, &entry.path()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32, _dir: &Path) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// Without a process table to ask: a folder untouched for a week is stale.
+#[cfg(not(target_os = "linux"))]
+fn process_alive(_pid: u32, dir: &Path) -> bool {
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(true, |age| age < week)
 }
 
 /// Copy *path* to a new, versioned name in [`cache_dir`] and return it.
@@ -81,4 +112,28 @@ pub fn versioned_copy(path: &Path) -> Result<PathBuf, String> {
     let target = cache_dir().join(format!("{stem}-{n}-{}{ext}", &digest[..12]));
     std::fs::copy(path, &target).map_err(|e| format!("{} -> {}: {e}", path.display(), target.display()))?;
     Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cache_sweep_keeps_live_processes_folders_only() {
+        let root = std::env::temp_dir().join(format!("weave-cache-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let own = root.join(std::process::id().to_string());
+        // A pid above any the kernel hands out (pid_max is at most 2^22).
+        let gone = root.join("4194304999");
+        let other = root.join("not-a-pid");
+        for d in [&own, &gone, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        sweep_cache(&root);
+        assert!(own.is_dir(), "this process's folder stays");
+        assert!(other.is_dir(), "only pid folders are swept");
+        #[cfg(target_os = "linux")]
+        assert!(!gone.exists(), "an ended process's folder goes");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

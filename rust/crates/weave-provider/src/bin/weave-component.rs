@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! weave-component ARTEFACT --provider native|process|wasm [--id ID] [--path REL]
-//!                 [--pin] [--write SET_DIR]
+//!                 [--pin] [--write SET_DIR] [--declarations FILE]
 //! ```
 //!
 //! It opens *ARTEFACT* as the host would, under each stable `weave-node`
@@ -16,6 +16,11 @@
 //! the path to `bin/<artefact name>` (with `--write`, where the artefact is
 //! copied) or the artefact as given.
 //!
+//! With `--declarations`, the build's declarations (`{"declarations":
+//! [...]}`, weave-declaration-1) go to *FILE* (`-`: standard output, in
+//! place of the entry unless `--write` is given), for tier 1 to lint what
+//! was built.
+//!
 //! Exit status: 0 written or printed, 2 when nothing binds or the
 //! manifest cannot be written.
 
@@ -25,7 +30,7 @@ use weave_contracts::{ContractRef, Status};
 use weave_plugin::{Component, ProviderKind};
 
 fn usage() -> ! {
-    eprintln!("usage: weave-component ARTEFACT --provider native|process|wasm [--id ID] [--path REL] [--pin] [--write SET_DIR]");
+    eprintln!("usage: weave-component ARTEFACT --provider native|process|wasm [--id ID] [--path REL] [--pin] [--write SET_DIR] [--declarations FILE]");
     std::process::exit(2)
 }
 
@@ -37,6 +42,7 @@ fn fail(message: String) -> ! {
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut artefact, mut provider, mut id, mut rel, mut pin, mut write) = (None, None, None, None, false, None);
+    let mut declarations: Option<String> = None;
     while let Some(a) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match a.as_str() {
@@ -45,6 +51,7 @@ fn main() {
             "--path" => rel = Some(value()),
             "--pin" => pin = true,
             "--write" => write = Some(PathBuf::from(value())),
+            "--declarations" => declarations = Some(value()),
             "-h" | "--help" => usage(),
             other if artefact.is_none() => artefact = Some(PathBuf::from(other)),
             _ => usage(),
@@ -71,7 +78,18 @@ fn main() {
     });
     let rel = rel.unwrap_or_else(|| if write.is_some() { format!("bin/{name}") } else { artefact.display().to_string() });
 
-    let (entry, kinds) = describe(&artefact, provider, &id, &rel, pin).unwrap_or_else(|e| fail(e));
+    let (entry, kinds, decls) = describe(&artefact, provider, &id, &rel, pin).unwrap_or_else(|e| fail(e));
+    if let Some(out) = &declarations {
+        let text = serde_json::json!({"declarations": decls}).to_string();
+        if out == "-" {
+            println!("{text}");
+        } else {
+            std::fs::write(out, text).unwrap_or_else(|e| fail(format!("{out}: {e}")));
+        }
+        if write.is_none() && out == "-" {
+            return;
+        }
+    }
     match write {
         None => print!("{entry}"),
         Some(dir) => {
@@ -92,7 +110,13 @@ fn main() {
 }
 
 /// The entry for the newest stable revision *artefact* binds under.
-fn describe(artefact: &Path, provider: ProviderKind, id: &str, rel: &str, pin: bool) -> Result<(String, usize), String> {
+fn describe(
+    artefact: &Path,
+    provider: ProviderKind,
+    id: &str,
+    rel: &str,
+    pin: bool,
+) -> Result<(String, usize, serde_json::Value), String> {
     let dir = artefact.parent().unwrap_or(Path::new("."));
     let mut revisions: Vec<_> = weave_contracts::revisions("weave-node").filter(|r| r.status == Status::Stable).collect();
     revisions.sort_by_key(|r| std::cmp::Reverse((r.major, r.minor)));
@@ -119,7 +143,8 @@ fn describe(artefact: &Path, provider: ProviderKind, id: &str, rel: &str, pin: b
                 if pin {
                     entry.push_str(&format!("sha256 = {:?}\n", weave_provider::backend::file_digest(artefact)?));
                 }
-                return Ok((entry, kinds.len()));
+                let decls = serde_json::to_value(backend.declarations()).map_err(|e| e.to_string())?;
+                return Ok((entry, kinds.len(), decls));
             }
             Err(e) => tried.push(format!("{}: {e}", rev.name())),
         }

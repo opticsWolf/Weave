@@ -14,6 +14,10 @@ SPDX-License-Identifier: LGPL-3.0-only
     python -m weave.sdk component NODES.py -o NODES.wasm
                                                 a WASM component (componentize-py;
                                                 pure Python only)
+    python -m weave.sdk scaffold-rust DECL -o DIR [--kind KIND]
+                                                a Rust kernel crate for a declared
+                                                kind (DECL: a node file or the JSON
+                                                of its declarations; weave.sdk.rust)
 
 No Qt is imported.
 """
@@ -45,7 +49,29 @@ def main(argv=None) -> int:
     w.add_argument("file")
     w.add_argument("-o", "--out", required=True)
     w.add_argument("-p", "--path", action="append", default=[], help="another folder to bundle from")
+    r = sub.add_parser("scaffold-rust", help="write a Rust kernel crate for a declared kind")
+    r.add_argument("source", help="a node file, or JSON: a declaration, a list, or {\"declarations\": [...]}")
+    r.add_argument("-o", "--out", required=True)
+    r.add_argument("--kind", help="which kind, when the source declares several")
+    r.add_argument("--overwrite", action="store_true", help="write src/lib.rs even when it exists")
     args = parser.parse_args(argv)
+    if args.command == "scaffold-rust":
+        from weave.sdk.rust import scaffold
+        if args.source.endswith(".py"):
+            from weave.sdk import declarations, load
+            decls = declarations(load(args.source), provider="rust")
+        else:
+            with open(args.source, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            decls = doc.get("declarations", [doc]) if isinstance(doc, dict) else list(doc)
+        chosen = [d for d in decls if args.kind in (None, d.get("kind"))]
+        if len(chosen) != 1:
+            names = ", ".join(d.get("kind", "?") for d in decls) or "none"
+            print(f"scaffold-rust: name one kind with --kind (declared: {names})", file=sys.stderr)
+            return 2
+        out = scaffold(chosen[0], args.out, overwrite=args.overwrite)
+        print(f"{out}: {chosen[0]['kind']}")
+        return 0
     if args.command == "component":
         from weave.sdk.component import build
         done = build(args.file, args.out, args.path)

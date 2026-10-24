@@ -387,3 +387,25 @@ fn reconcile_binds_what_it_can_and_a_host_without_plugins_says_so() {
     }
     assert!(call(&mut c, &mut s, "plugins.reload", json!({"set": "x"})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
 }
+
+#[test]
+fn node_timing_counts_the_kernels_computes_and_starts_over_on_reset() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (_a, m) = build(&mut c, &mut s);
+    let before = ok(&mut c, &mut s, "node.timing", json!({"uid": m}));
+    assert_eq!(before["runs"], json!(0), "{before}");
+    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": m, "port": "result"}))["value"], json!(42.0));
+    ok(&mut c, &mut s, "node.describe", json!({"uid": m}));
+    for b in [3.0, 4.0] {
+        ok(&mut c, &mut s, "param.set", json!({"uid": m, "name": "B", "value": b}));
+        ok(&mut c, &mut s, "node.request", json!({"uid": m, "port": "result"}));
+    }
+    let t = ok(&mut c, &mut s, "node.timing", json!({"uid": m, "reset": true}));
+    assert_eq!(t["runs"], json!(3), "{t}");
+    let (last, mean, min, total) =
+        (t["last_ms"].as_f64().unwrap(), t["mean_ms"].as_f64().unwrap(), t["min_ms"].as_f64().unwrap(), t["total_ms"].as_f64().unwrap());
+    assert!(min <= mean && min <= last && total >= last && (total / 3.0 - mean).abs() < 1e-6, "{t}");
+    assert_eq!(ok(&mut c, &mut s, "node.timing", json!({"uid": m}))["runs"], json!(0), "reset after the answer");
+    let refused = call(&mut Control::new().with_drafts(false), &mut s, "node.timing", json!({"uid": m})).unwrap_err();
+    assert_eq!(refused.code, RpcError::METHOD_NOT_FOUND, "a draft method");
+}

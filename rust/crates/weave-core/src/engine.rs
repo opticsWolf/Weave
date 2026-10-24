@@ -249,6 +249,8 @@ struct NodeData {
     /// The host computes the node outside any engine job (a Python
     /// evaluate or worker on its way): a pull leaves it alone.
     busy: bool,
+    /// How long its kernel's computes took ([`Engine::timing`]).
+    timing: Timing,
     /// The host evaluates and pulls this node itself (a node the engine
     /// only knows for its wires and dirty flag): a plan never enters it.
     opaque: bool,
@@ -293,6 +295,37 @@ pub struct Job {
     ctx: Context,
     mode: JobMode,
     result: Option<Result<KernelOutput, KernelError>>,
+    /// How long the kernel's compute took, once it ran.
+    elapsed: Option<std::time::Duration>,
+}
+
+/// A node's compute times: the last one and the run so far (the kernel's
+/// `compute` alone, without gathering inputs or storing outputs). A
+/// failed compute counts; a passthrough or a gather that failed does not.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Timing {
+    pub runs: u64,
+    pub last: std::time::Duration,
+    pub total: std::time::Duration,
+    pub min: std::time::Duration,
+}
+
+impl Timing {
+    fn add(&mut self, d: std::time::Duration) {
+        self.min = if self.runs == 0 { d } else { self.min.min(d) };
+        self.runs += 1;
+        self.last = d;
+        self.total += d;
+    }
+
+    /// The mean compute time (zero before the first).
+    pub fn mean(&self) -> std::time::Duration {
+        if self.runs == 0 {
+            std::time::Duration::ZERO
+        } else {
+            self.total / self.runs as u32
+        }
+    }
 }
 
 impl Job {
@@ -320,7 +353,9 @@ impl Job {
             return;
         }
         let kernel = self.kernel.as_mut().expect("job without kernel");
+        let started = std::time::Instant::now();
         self.result = Some(kernel.compute(&self.inputs, &mut self.ctx));
+        self.elapsed = Some(started.elapsed());
     }
 }
 
@@ -516,6 +551,7 @@ impl Engine {
             computing: false,
             rerun: false,
             busy: false,
+            timing: Timing::default(),
             opaque: false,
             manual: spec.manual,
             state: NodeState::Normal,
@@ -1120,6 +1156,18 @@ impl Engine {
 
     pub fn set_manual(&mut self, id: NodeId, manual: bool) -> Result<(), EngineError> {
         self.node_mut(id)?.manual = manual;
+        Ok(())
+    }
+
+    /// How long the node's kernel took to compute: the last time, and
+    /// every time since it was added or [`Engine::reset_timing`].
+    pub fn timing(&self, id: NodeId) -> Result<Timing, EngineError> {
+        Ok(self.node(id)?.timing)
+    }
+
+    /// Start the node's [`Timing`] over (a benchmark's warm-up is done).
+    pub fn reset_timing(&mut self, id: NodeId) -> Result<(), EngineError> {
+        self.node_mut(id)?.timing = Timing::default();
         Ok(())
     }
 
@@ -1945,6 +1993,7 @@ impl Engine {
             ctx,
             mode: JobMode::Done,
             result: None,
+            elapsed: None,
         };
         match gathered {
             Err(e) => job.result = Some(Err(e)),
@@ -2087,6 +2136,7 @@ impl Engine {
             ctx,
             mode,
             result,
+            elapsed: None,
         }))
     }
 
@@ -2141,6 +2191,7 @@ impl Engine {
             ctx,
             mode: JobMode::Done,
             result: None,
+            elapsed: None,
         };
         match gathered {
             Err(e) => job.result = Some(Err(e)),
@@ -2169,6 +2220,9 @@ impl Engine {
         }
         if let Some(kernel) = job.kernel.take() {
             self.n_mut(id).kernel = Some(kernel);
+        }
+        if let Some(d) = job.elapsed {
+            self.n_mut(id).timing.add(d);
         }
         let result = job.result.take().unwrap_or_else(|| Err(KernelError::new("job was not run")));
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();

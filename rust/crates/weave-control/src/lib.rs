@@ -54,7 +54,7 @@ pub const CONTRACT: &str = "weave-control";
 pub const REVISION: &str = "1.0";
 /// The draft revision a server also serves when drafts are on: 1.0 plus
 /// `plugins.list`, `plugins.load`, `plugins.reload`, `document.reconcile`,
-/// `node.form` and `types.connects`.
+/// `node.form`, `types.connects` and `node.timing`.
 pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
 pub const OP_SCHEMA: &str = "weave-ops 1";
@@ -807,6 +807,23 @@ impl Control {
                         })
                         .collect();
                     out = json!({"types": names, "connects": connects, "generic": name(0)});
+                    Ok(())
+                })?;
+                Ok(out)
+            }
+            "node.timing" => {
+                let uid = p.str("uid")?;
+                let reset = p.bool_or("reset", false)?;
+                let mut out = J::Null;
+                s.graph(&mut |eng, doc| {
+                    let id = doc.resolve(eng, &uid)?;
+                    let t = eng.timing(id)?;
+                    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                    out = json!({"uid": uid, "runs": t.runs, "last_ms": ms(t.last), "mean_ms": ms(t.mean()),
+                                 "min_ms": ms(t.min), "total_ms": ms(t.total)});
+                    if reset {
+                        eng.reset_timing(id)?;
+                    }
                     Ok(())
                 })?;
                 Ok(out)
