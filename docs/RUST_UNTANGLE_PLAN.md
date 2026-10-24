@@ -1306,6 +1306,33 @@ In 11, the run matched the baseline, and the F3 test passed. The final runs, aft
 - A dangling wire (one end on a port, the other on the pointer) is not drawn while it is dragged.
 - The Rust-only `NativeSession` has no plugin host; GPUI's window loads plugins through the server it talks to.
 
+## Decided 2026-10-24: the work it means (not started)
+
+The manifest's open questions were answered on 2026-10-24 (see its list). Three of the answers need new work.
+
+### D1: plugin ids are a publisher and a short id
+
+- **Manifest.** `weave-plugin.toml` gains `[plugin] publisher`. A set's full id is `publisher/id`; menus, the palette and kind names show the short id.
+- **Reserved publisher.** `weave` is reserved for sets shipped with Weave: loaded from the bundled path now, and checked by signature later. A set elsewhere that names `weave` is refused with a new lint rule. Silk, Veil and the bundled suites become `publisher = "weave"`.
+- **Collisions.** Short ids may repeat across publishers. Two loaded sets with the same full id are refused. Kind ownership ("one set owns a kind") is keyed by the full id, and a kind's qualified name carries its publisher.
+- **Documents.** Sessions store the full id. A file that names a bare id reads as `weave/<id>` when one is loaded, or else as the only loaded set with that short id; if neither, it becomes a ghost as now.
+- **Contracts.** `weave-plugin 1.1-draft` adds `publisher`; 1.0 manifests load as publisher `local`, with an info finding.
+- **Gate.** Two sets `acme/tools` and `beta/tools` load side by side and their same-named kinds both place. A third-party `weave/x` is refused. A session saved before the change reopens unchanged.
+
+### D2: one `weave lint` command over two rule sets
+
+- `python -m weave.lint FILE...`, or `weave lint` as a console script. For each file it picks the engine: the WV rules (the `weave_lint` package) for Qt node classes, and `weave.sdk.lint` (tiers 1 and 3) for declarative and SDK node files. A file with both kinds of node gets both.
+- One findings record and one exit status (0, 1, 2 as now), with `--json` and `--sarif`. The rule code stays where it is, and the Qt engine is imported only for files that need it, so the SDK path stays Qt-free.
+- The old entry points remain as aliases for one release, and say so.
+- **Gate.** One run over a folder holding a Qt node class, an `@node` file and a declaration JSON reports all three in one SARIF file, with Qt blocked for the last two.
+
+### D3: loading a sandboxed WASM kernel from node-dev asks once per build
+
+- In Silk's node-dev floor, a set whose components are all WASM asks once for each new build digest, with the code shown; reloading the same build does not ask. Native libraries and Python references still ask every time (D77).
+- **Proposed, to confirm.** The request offers "always approve this build": a pin on the build's SHA-256, kept with the project's grants, revocable, and void for any other digest. It is never offered for native code.
+- **Depends on** a machine with the `wasm32-wasip2` target (see the P4 and P6 left-for-later items).
+- **Gate.** The second load of an unchanged WASM build does not ask, and a rebuild asks again. A pinned build loads in a new session without asking. Native loads ask every time, pinned or not.
+
 ## R6–R10, acceptance in one line each
 
 These now fold into the manifest's steps (see the note at the top): R6 → P1 (met with P1a, 2026-10-19), R7 → P1 (schema, Qt form: met with P1b, 2026-10-19) and P9 (non-Qt renderer), R8 → C1 (met, 2026-10-19), R9 → C2 (met, 2026-10-19, with dynamic definitions from P1a), R10 → P9. The acceptance lines are unchanged and are part of those gates.
