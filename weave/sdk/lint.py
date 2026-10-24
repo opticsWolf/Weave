@@ -20,19 +20,19 @@ node with ``@node``, and every ``compute`` method -- and at *main-thread
 hooks* -- ``on_finished``, ``cleanup`` and the methods an ``Action``
 names with ``on_click``:
 
-* WL500 -- the file does not parse;
-* WL501 -- Qt in compute code: it runs on a worker thread, in a worker
+* WL520 -- the file does not parse;
+* WL521 -- Qt in compute code: it runs on a worker thread, in a worker
   process or headless, where there is no Qt;
-* WL502 -- the module imports Qt at its top: it cannot be served by a
+* WL522 -- the module imports Qt at its top: it cannot be served by a
   worker (``weave.sdk.worker``) or loaded headless;
-* WL503 -- hidden global state: compute code that writes a module-level
+* WL523 -- hidden global state: compute code that writes a module-level
   name (``global``, or mutating a module-level list, dict or set), which
   two nodes, two workers or a reload see differently;
-* WL504 -- a blocking call in a main-thread hook (``time.sleep``, network,
+* WL524 -- a blocking call in a main-thread hook (``time.sleep``, network,
   ``subprocess``, ``input``): the canvas freezes while it runs;
-* WL505 -- unseeded randomness or the clock in compute code: two runs
+* WL525 -- unseeded randomness or the clock in compute code: two runs
   differ, which the conformance lint (WL204) reports too;
-* WL506 -- ``print`` in compute code: it goes to the log; ``ctx.display``
+* WL526 -- ``print`` in compute code: it goes to the log; ``ctx.display``
   shows it on the node.
 
 Ruff's findings are ``ruff:<code>``: syntax errors and undefined names
@@ -53,13 +53,14 @@ __all__ = ["RULES", "lint_source", "lint_file", "ruff_findings", "main"]
 
 #: ``(rule, severity, summary)``.
 RULES: Tuple[Tuple[str, str, str], ...] = (
-    ("WL500", "error", "the file does not parse"),
-    ("WL501", "error", "Qt in compute code"),
-    ("WL502", "warning", "the module imports Qt at its top"),
-    ("WL503", "warning", "compute code writes module-level state"),
-    ("WL504", "warning", "a blocking call in a main-thread hook"),
-    ("WL505", "warning", "unseeded randomness or the clock in compute code"),
-    ("WL506", "info", "print in compute code"),
+    ("WL520", "error", "the file does not parse"),
+    ("WL521", "error", "Qt in compute code"),
+    ("WL522", "warning", "the module imports Qt at its top"),
+    ("WL523", "warning", "compute code writes module-level state"),
+    ("WL524", "warning", "a blocking call in a main-thread hook"),
+    ("WL525", "warning", "unseeded randomness or the clock in compute code"),
+    ("WL526", "info", "print in compute code"),
+    ("WL527", "error", "the node file does not import (weave lint, tier 1)"),
 )
 
 _QT_MODULES = ("PySide6", "PySide2", "PyQt5", "PyQt6", "shiboken6", "shiboken2", "qtpy",
@@ -174,7 +175,7 @@ def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[D
     try:
         tree = ast.parse(source, filename=path)
     except SyntaxError as exc:
-        return [{"rule": "WL500", "severity": "error", "plugin": plugin, "kind": None,
+        return [{"rule": "WL520", "severity": "error", "plugin": plugin, "kind": None,
                  "location": f"{path}:{exc.lineno or 0}:{exc.offset or 0}", "message": f"syntax error: {exc.msg}",
                  "fix": None}]
     imports = _Imports()
@@ -199,7 +200,7 @@ def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[D
                         hooks.append((stmt.name, item))
     has_nodes = bool(computes or hooks)
 
-    # WL502: Qt at the top of a node module.
+    # WL522: Qt at the top of a node module.
     if has_nodes:
         for stmt in tree.body:
             mods: List[str] = []
@@ -209,30 +210,30 @@ def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[D
                 mods = [stmt.module]
             for m in mods:
                 if _is_qt(m):
-                    found.append(_finding("WL502", "warning", plugin, None, path, stmt,
+                    found.append(_finding("WL522", "warning", plugin, None, path, stmt,
                                           f"the module imports {m}: it cannot run in a worker or headless",
                                           "import Qt inside the widget code that needs it, not in the node module"))
 
     for kind, fn in computes:
         local = _local_names(fn)
         for n in ast.walk(fn):
-            # WL501: Qt in compute.
+            # WL521: Qt in compute.
             if isinstance(n, (ast.Import, ast.ImportFrom)):
                 mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""]
                 for m in mods:
                     if _is_qt(m):
-                        found.append(_finding("WL501", "error", plugin, kind, path, n,
+                        found.append(_finding("WL521", "error", plugin, kind, path, n,
                                               f"compute imports {m}; compute runs where there is no Qt",
                                               "return data; let the widget draw it"))
             elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in local:
                 full = _resolve(n.id, aliases)
                 if (n.id in _QT_NAMES and n.id in aliases) or (n.id in aliases and _is_qt(full)):
-                    found.append(_finding("WL501", "error", plugin, kind, path, n,
+                    found.append(_finding("WL521", "error", plugin, kind, path, n,
                                           f"compute uses {full}; compute runs where there is no Qt",
                                           "return data; let the widget draw it"))
-            # WL503: hidden global state.
+            # WL523: hidden global state.
             if isinstance(n, (ast.Global, ast.Nonlocal)):
-                found.append(_finding("WL503", "warning", plugin, kind, path, n,
+                found.append(_finding("WL523", "warning", plugin, kind, path, n,
                                       f"compute declares {', '.join(n.names)} {type(n).__name__.lower()}: "
                                       f"state every node and every worker sees differently",
                                       "keep state on the node (get_state/set_state) or pass it as an input"))
@@ -243,27 +244,27 @@ def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[D
                         while isinstance(base, (ast.Subscript, ast.Attribute)):
                             base = base.value
                         if isinstance(base, ast.Name) and base.id in module_level and base.id not in local:
-                            found.append(_finding("WL503", "warning", plugin, kind, path, n,
+                            found.append(_finding("WL523", "warning", plugin, kind, path, n,
                                                   f"compute writes module-level {base.id}",
                                                   "keep state on the node (get_state/set_state)"))
             elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in _MUTATORS
                   and isinstance(n.func.value, ast.Name) and n.func.value.id in module_level
                   and n.func.value.id not in local):
-                found.append(_finding("WL503", "warning", plugin, kind, path, n,
+                found.append(_finding("WL523", "warning", plugin, kind, path, n,
                                       f"compute changes module-level {n.func.value.id} ({n.func.attr})",
                                       "keep state on the node (get_state/set_state)"))
-            # WL505 and WL506.
+            # WL525 and WL526.
             if isinstance(n, ast.Call):
                 name = _dotted(n.func)
                 if name:
                     full = _resolve(name, aliases)
                     mod, _, fn_name = full.rpartition(".")
                     if (mod, fn_name) in _RANDOM:
-                        found.append(_finding("WL505", "warning", plugin, kind, path, n,
+                        found.append(_finding("WL525", "warning", plugin, kind, path, n,
                                               f"compute calls {full}(): two runs give different outputs",
                                               "take a seed as a control (numpy.random.default_rng(seed))"))
                     elif full == "print":
-                        found.append(_finding("WL506", "info", plugin, kind, path, n,
+                        found.append(_finding("WL526", "info", plugin, kind, path, n,
                                               "print in compute goes to the log",
                                               "ctx.display(name, value) shows it on the node"))
 
@@ -276,7 +277,7 @@ def lint_source(source: str, path: str = "<source>", plugin: str = "") -> List[D
                 full = _resolve(name, aliases)
                 mod, _, fn_name = full.rpartition(".")
                 if (mod, fn_name) in _BLOCKING or full == "input":
-                    found.append(_finding("WL504", "warning", plugin, kind, path, n,
+                    found.append(_finding("WL524", "warning", plugin, kind, path, n,
                                           f"{getattr(fn, 'name', 'hook')} runs on the GUI thread and calls {full}()",
                                           "do it in compute (a worker thread), or start it and return"))
     return found
@@ -350,4 +351,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == "__main__":
+    print("python -m weave.sdk.lint: an alias of `weave lint` for one release; use `weave lint` (python -m weave.lint)", file=sys.stderr)
     raise SystemExit(main())

@@ -9,7 +9,8 @@ SPDX-License-Identifier: LGPL-3.0-only
 ``python -m weave.sdk``: the Python node SDK from a shell.
 
     python -m weave.sdk declare NODES.py        the declarations, as JSON
-    python -m weave.sdk check NODES.py [--json] tiers 1 and 3 (exit 0/1/2)
+    python -m weave.sdk check NODES.py [--json] tiers 1 and 3 (exit 0/1/2); an alias
+                                                of `weave lint` for one release
     python -m weave.sdk serve NODES.py          the worker (weave.sdk.worker)
     python -m weave.sdk component NODES.py -o NODES.wasm
                                                 a WASM component (componentize-py;
@@ -84,6 +85,7 @@ def main(argv=None) -> int:
     if args.command == "declare":
         print(json.dumps(declarations(load(args.file)), indent=2))
         return 0
+    print("python -m weave.sdk check: an alias of `weave lint` for one release; use `weave lint`", file=sys.stderr)
     found = check(args.file, plugin=args.plugin)
     if args.json:
         print(json.dumps({"findings": found}, indent=2))

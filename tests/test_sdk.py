@@ -263,14 +263,14 @@ def test_tier_3_reports_each_rule_where_it_is_broken():
     from weave.sdk.lint import RULES, lint_source
     found = lint_source(BAD, "bad.py", plugin="p")
     rules = sorted({f["rule"] for f in found})
-    assert rules == ["WL501", "WL502", "WL503", "WL504", "WL505", "WL506"], found
+    assert rules == ["WL521", "WL522", "WL523", "WL524", "WL525", "WL526"], found
     by = {(f["rule"], f["kind"]) for f in found}
-    assert ("WL501", "Busy") in by and ("WL504", "Busy") in by and ("WL505", "Leaky") in by
-    assert sum(1 for f in found if f["rule"] == "WL503") == 3, "global, a write and a mutation"
+    assert ("WL521", "Busy") in by and ("WL524", "Busy") in by and ("WL525", "Leaky") in by
+    assert sum(1 for f in found if f["rule"] == "WL523") == 3, "global, a write and a mutation"
     assert all(f["location"].startswith("bad.py:") and f["plugin"] == "p" for f in found)
     assert {r[0] for r in RULES} >= set(rules)
     assert lint_source(NODES, "ok.py") == [], "the SDK test nodes are clean"
-    assert lint_source("def (:\n", "broken.py")[0]["rule"] == "WL500"
+    assert lint_source("def (:\n", "broken.py")[0]["rule"] == "WL520"
 
 
 def test_ruff_findings_join_tier_3(tmp_path):

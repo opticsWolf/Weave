@@ -10,6 +10,9 @@ import sys
 from . import main
 
 if __name__ == "__main__":
+    if sys.argv[1:2] != ["widget"]:  # the widget rules have no other home yet
+        print("python -m weave_lint: an alias of `weave lint` for one release; use `weave lint` (python -m weave.lint)",
+              file=sys.stderr)
     try:
         sys.exit(main())
     except BrokenPipeError:

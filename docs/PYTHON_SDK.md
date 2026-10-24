@@ -39,22 +39,27 @@ Nodes that need more (dynamic ports, buttons, saved state on the instance) are c
 ## Checking a node file
 
 ```
+weave lint nodes.py                        # tier 1 (declarations) + tier 3 (code) + Ruff; exit 0/1/2
+weave lint plugin_folder/ --sarif -o lint.sarif
 python -m weave.sdk declare nodes.py       # the declarations, as JSON
-python -m weave.sdk check nodes.py         # tier 1 (declarations) + tier 3 (code); exit 0/1/2
-python -m weave.sdk.lint nodes.py --json   # tier 3 alone
 ```
+
+`weave lint` (also `python -m weave.lint`) is the one lint command: it sends Qt node classes to the WV rules and declarations, `NodeDef` and `@node` files to tiers 1 and 3, and runs Ruff once per file. See "One command" in `docs/WEAVE_LINTER_RULEBOOK.md`. `python -m weave.sdk check` and `python -m weave.sdk.lint` still run, as aliases for one release.
 
 Tier 3's rules for Python:
 
 | Rule | Severity | What |
 |---|---|---|
-| WL500 | error | the file does not parse |
-| WL501 | error | Qt in compute code |
-| WL502 | warning | the node module imports Qt at its top |
-| WL503 | warning | compute code writes module-level state |
-| WL504 | warning | a blocking call (`sleep`, network, `subprocess`) in a main-thread hook |
-| WL505 | warning | unseeded randomness or the clock in compute code |
-| WL506 | info | `print` in compute code |
+| WL520 | error | the file does not parse |
+| WL521 | error | Qt in compute code |
+| WL522 | warning | the node module imports Qt at its top |
+| WL523 | warning | compute code writes module-level state |
+| WL524 | warning | a blocking call (`sleep`, network, `subprocess`) in a main-thread hook |
+| WL525 | warning | unseeded randomness or the clock in compute code |
+| WL526 | info | `print` in compute code |
+| WL527 | error | the node file does not import (`weave lint`, before tier 1) |
+
+These were WL500 to WL506 until 2026-10-24. They were renumbered because tier 1's state-manifest rules are WL501 to WL504, and one SARIF file now holds both.
 
 When Ruff is installed, its findings (`E9`, `F`, `B`) join as `ruff:<code>`.
 

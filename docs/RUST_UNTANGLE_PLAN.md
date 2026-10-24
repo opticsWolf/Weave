@@ -1120,13 +1120,14 @@ P5 gives Python nodes what P4 gave Rust ones: one authoring surface, a node file
 Ruff has no plugin interface (its rules are compiled in), so Weave's rules are AST checks of their own and Ruff runs beside them through an adapter. Both write the findings record of tiers 1 and 2, with `location` as `file:line:col`.
 
 - **Weave's rules**, over *compute code* (a function made a node with `@node`, every `compute` method) and *main-thread hooks* (`on_finished`, `cleanup`, the methods an `Action` names with `on_click`):
-  - `WL500` (error): the file does not parse;
-  - `WL501` (error): Qt in compute code (imported or used);
-  - `WL502` (warning): the node module imports Qt at its top, so it cannot run in a worker or headless;
-  - `WL503` (warning): compute code writes module-level state (`global`/`nonlocal`, a write into a module-level name, or a mutating call on one);
-  - `WL504` (warning): a blocking call in a main-thread hook (`time.sleep`, `subprocess`, network, `input`);
-  - `WL505` (warning): unseeded randomness or the clock in compute code (what tier 2's `WL204` sees from outside);
-  - `WL506` (info): `print` in compute code.
+  - (numbered WL500 to WL506 until D2)
+  - `WL520` (error): the file does not parse;
+  - `WL521` (error): Qt in compute code (imported or used);
+  - `WL522` (warning): the node module imports Qt at its top, so it cannot run in a worker or headless;
+  - `WL523` (warning): compute code writes module-level state (`global`/`nonlocal`, a write into a module-level name, or a mutating call on one);
+  - `WL524` (warning): a blocking call in a main-thread hook (`time.sleep`, `subprocess`, network, `input`);
+  - `WL525` (warning): unseeded randomness or the clock in compute code (what tier 2's `WL204` sees from outside);
+  - `WL526` (info): `print` in compute code.
 - **Ruff** (when installed): `ruff check --select E9,F,B`, each finding `ruff:<code>`; syntax errors and undefined names (`E9`, `F82`) are errors, the rest warnings.
 - `python -m weave.sdk.lint FILE... [--json] [--no-ruff]`: exit 0 clean or info only, 1 warnings, 2 errors (as `weave-conform`).
 
@@ -1173,7 +1174,7 @@ The first load was the cost to fix, so P5 turns on wasmtime's compile cache for 
 **Left for later.**
 - WASI builds of NumPy for componentize-py's CPython (none on PyPI).
 - `changed()` watches a Python node file, not the modules it imports.
-- The existing `weave_lint` package (WV rules for Qt node classes) and `weave.sdk.lint` (declarative and SDK nodes) stay separate linters.
+- ~~The existing `weave_lint` package (WV rules for Qt node classes) and `weave.sdk.lint` (declarative and SDK nodes) stay separate linters.~~ One command over both since D2.
 
 ## P6: Silk's node-dev toolset, the scratch set, promotion on the approval seam
 
@@ -1306,7 +1307,7 @@ In 11, the run matched the baseline, and the F3 test passed. The final runs, aft
 - A dangling wire (one end on a port, the other on the pointer) is not drawn while it is dragged.
 - The Rust-only `NativeSession` has no plugin host; GPUI's window loads plugins through the server it talks to.
 
-## Decided 2026-10-24: the work it means (not started)
+## Decided 2026-10-24: the work it means (D2 done)
 
 The manifest's open questions were answered on 2026-10-24 (see its list). Three of the answers need new work.
 
@@ -1319,12 +1320,19 @@ The manifest's open questions were answered on 2026-10-24 (see its list). Three 
 - **Contracts.** `weave-plugin 1.1-draft` adds `publisher`; 1.0 manifests load as publisher `local`, with an info finding.
 - **Gate.** Two sets `acme/tools` and `beta/tools` load side by side and their same-named kinds both place. A third-party `weave/x` is refused. A session saved before the change reopens unchanged.
 
-### D2: one `weave lint` command over two rule sets
+### D2 (done): one `weave lint` command over two rule sets
 
-- `python -m weave.lint FILE...`, or `weave lint` as a console script. For each file it picks the engine: the WV rules (the `weave_lint` package) for Qt node classes, and `weave.sdk.lint` (tiers 1 and 3) for declarative and SDK node files. A file with both kinds of node gets both.
-- One findings record and one exit status (0, 1, 2 as now), with `--json` and `--sarif`. The rule code stays where it is, and the Qt engine is imported only for files that need it, so the SDK path stays Qt-free.
-- The old entry points remain as aliases for one release, and say so.
-- **Gate.** One run over a folder holding a Qt node class, an `@node` file and a declaration JSON reports all three in one SARIF file, with Qt blocked for the last two.
+- **The command.** `weave lint PATH...` (the `weave` console script, `weave/__main__.py`), also `python -m weave.lint` and `python -m weave lint`. `weave/lint.py` routes each file by its AST or JSON shape:
+  - Qt node classes (the WV node bases, or `@register_node`) go to the WV rules;
+  - `NodeDef` classes go to WV, tier 1 and tier 3;
+  - `@node` functions go to tiers 1 and 3;
+  - a declaration JSON file goes to tier 1;
+  - a file with no node is skipped when found in a folder.
+- **One record, one status.** `{engine, file, line, col, rule, severity, plugin, kind, location, message, fix}`, as lines, `--json` or `--sarif` (one run, with rules from every engine). Ruff runs once per file. The exit status is 0, 1 or 2 as before, and a path not found is 2.
+- **Isolation.** The WV engine is imported only for files that need it. Tier 1 on a Python file imports it, as `weave.sdk check` did (`--no-import` skips that). A file that fails to import is the new rule WL527, so the run never crashes.
+- **Renumbered.** Python tier 3 was WL500 to WL506, and those ids collided with tier 1's state-manifest rules WL501 to WL504. In one SARIF file one id must mean one thing, so tier 3 for Python is now WL520 to WL526, beside Rust's WL510 to WL516. A test keeps every id unique across engines.
+- **Aliases.** `python -m weave_lint` (node domain), `python -m weave.sdk.lint` and `python -m weave.sdk check` still run and print that they are aliases for one release. The widget rules stay under `python -m weave_lint widget` for now.
+- **Gate: met.** `tests/test_weave_lint_cli.py`: one run over a folder holding a Qt node class, an `@node` file and a declaration JSON (plus files with no node) writes one SARIF file with WV, tier 1 and tier 3 results, each on its own file. The `@node` file and the JSON lint with PySide6 and `weave_lint` blocked from import.
 
 ### D3: loading a sandboxed WASM kernel from node-dev asks once per build
 

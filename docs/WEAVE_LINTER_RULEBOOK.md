@@ -8,6 +8,33 @@
 
 ## How to Run
 
+### One command: `weave lint`
+
+```bash
+weave lint path [path ...]               # or: python -m weave.lint, python -m weave lint
+weave lint plugins/acme --sarif -o lint.sarif
+weave lint --list-rules                  # every engine's rules
+weave lint --explain WV101
+```
+
+Each file goes to the engine its nodes need, read from its AST or JSON shape:
+
+| The file holds | Engines |
+|---|---|
+| Qt node classes (`ActiveNode`, `ManualNode`, `ThreadedNode`, `ThreadedManualNode`, `@register_node`) | WV (this rulebook) |
+| `NodeDef` classes | WV, tier 1 (declarations), tier 3 (code) |
+| `@node` functions | tier 1, tier 3 |
+| a declaration JSON file | tier 1 |
+| no node | none (skipped when found in a folder) |
+
+Ruff runs once per Python file. The WV engine (`weave_lint`) is imported only when a file needs it, and the tier 1 and tier 3 path imports no Qt. Tier 1 on a Python file imports it (`--no-import` skips that; a file that fails to import is WL527).
+
+One findings record, `{engine, file, line, col, rule, severity, plugin, kind, location, message, fix}`, printed as lines, `--json`, or `--sarif` (one SARIF 2.1.0 run, rules from every engine). The exit status is 0 when clean or info only, 1 with warnings, 2 with errors or a path not found. `--mode`, `--config`, `--baseline` and `--fix`/`--diff` apply to the WV rules. `--select` and `--ignore` take codes or prefixes for every engine.
+
+`python -m weave_lint node` still runs and says it is an alias for one release; it keeps the options `weave lint` does not take (`--format github`, writing and pruning baselines, `--write-state-manifest`). The widget rules (`python -m weave_lint widget`) are not under `weave lint` yet.
+
+### The WV engine on its own
+
 ```bash
 cd weave
 python -m weave_lint widget path/to/widget.py [path2 ...]
