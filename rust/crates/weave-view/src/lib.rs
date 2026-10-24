@@ -39,3 +39,23 @@ pub use client::{Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
 pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
 pub use graph::{GraphModel, NodeView, Stale};
+
+/// The tag a scratch set's kinds carry (`weave_plugin::UNREVIEWED`).
+pub const UNREVIEWED: &str = "unreviewed";
+
+/// Whether a kind's declaration says nobody has reviewed it yet (a kind
+/// from a project's scratch set).
+pub fn unreviewed(declaration: &serde_json::Value) -> bool {
+    declaration["meta"]["tags"].as_array().is_some_and(|t| t.iter().any(|v| v.as_str() == Some(UNREVIEWED)))
+}
+
+/// A kind's name for menus and catalogs: its declared name (else *kind*),
+/// with "(unreviewed)" for a scratch set's kinds.
+pub fn kind_label(kind: &str, declaration: Option<&serde_json::Value>) -> String {
+    let name = declaration.and_then(|d| d["meta"]["name"].as_str()).unwrap_or(kind);
+    if declaration.is_some_and(unreviewed) {
+        format!("{name} (unreviewed)")
+    } else {
+        name.to_string()
+    }
+}

@@ -441,13 +441,27 @@ class PluginHost:
                 reconcile_targets(canvases, kinds, self.provider.registry)
 
     def unload(self, set_id: str) -> List[str]:
-        """Forget the loaded set *set_id*: its component kinds leave the
-        registry and ``weave_rs``. Open nodes of them become ghosts on the
-        next load of their document. Returns the kinds released."""
+        """Forget the loaded set *set_id* (``plugins.unload``): its kinds
+        leave the namespace, the palette and ``weave_rs``, so no new node of
+        them is made. Open nodes keep the build they run; when a set that
+        provides their kind loads (*set_id* again, rebuilt or grown, or the
+        set a kind was promoted to) they move to its build in place, state
+        carried over. A document saved meanwhile reopens them as ghosts.
+        Returns the kinds released (bare names).
+
+        A ``python`` component's classes stay where its provider put them;
+        only WASM, library and process components stop serving."""
         from weave.plugin.component_kinds import release_component_kinds
         kinds = self._component_kinds([set_id])
         release_component_kinds(id(self), kinds, self.provider.registry)
-        return list(self._host.unload(set_id)) if hasattr(self._host, "unload") else kinds
+        released = list(self._host.unload(set_id)) if hasattr(self._host, "unload") else kinds
+        return sorted({k.split(":")[-1] for k in released})
+
+    def open_nodes(self, kinds: Iterable[str]) -> int:
+        """How many open nodes of *kinds* the attached documents and canvases hold."""
+        if not hasattr(self._host, "open_nodes"):
+            return 0
+        return int(self._host.open_nodes([k.split(":")[-1] for k in kinds]))
 
     def plan(self, roots: Optional[Iterable[os.PathLike]] = None) -> Dict[str, Any]:
         """What would load, in what order, without starting anything."""

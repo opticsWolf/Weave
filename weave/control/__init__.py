@@ -48,7 +48,7 @@ import threading
 from pathlib import PurePath
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-__all__ = ["CONTRACT", "REVISION", "DRAFT_REVISION", "ControlError", "DocumentHost", "PluginHooks",
+__all__ = ["CONTRACT", "REVISION", "DRAFT_REVISION", "ControlError", "DocumentHost", "OwnerThread", "PluginHooks",
            "LocalControl", "ControlClient", "serve", "to_json"]
 
 CONTRACT = "weave-control"
@@ -116,8 +116,8 @@ def to_json(value: Any) -> Any:
 # ── plugin sets through the API (1.1-draft) ──────────────────────────────
 
 class PluginHooks:
-    """The hooks ``plugins.list``, ``plugins.load`` and ``plugins.reload``
-    call, over :attr:`plugins` (a :class:`weave.plugin.PluginHost`, or
+    """The hooks ``plugins.list``, ``plugins.load``, ``plugins.reload`` and
+    ``plugins.unload`` call, over :attr:`plugins` (a :class:`weave.plugin.PluginHost`, or
     ``None``: the methods are unsupported). :attr:`plugin_roots` are the
     roots a load without ``roots`` uses (``None``: the plugin host's
     defaults)."""
@@ -161,6 +161,14 @@ class PluginHooks:
         if set_id is None:
             return {"reports": host.reload_changed()}
         return {"reports": [host.reload(set_id, component)]}
+
+    def plugins_unload(self, set_id: str) -> Dict[str, Any]:
+        host = self._plugin_host()
+        if set_id not in host.loaded:
+            raise ControlError(ControlError.REFUSED,
+                               f"no loaded plugin set {set_id!r} (loaded: {', '.join(host.loaded) or 'none'})")
+        kinds = host.unload(set_id)
+        return {"set": set_id, "kinds": kinds, "open": host.open_nodes(kinds)}
 
 
 # ── serving a headless document ──────────────────────────────────────────
@@ -226,19 +234,77 @@ def _raise(exc: Exception) -> None:
     raise exc
 
 
-class LocalControl:
-    """The control API in this process: ``call(method, **params)``."""
+class OwnerThread:
+    """Calls from any thread, run on the thread that owns the server.
 
-    def __init__(self, document: Any, host: Any = None, **options: Any) -> None:
-        self.document = document
-        self.server = serve(document, host, **options)
+    The server, the document and a plugin host are bound to the thread that
+    made them (``weave_rs.PluginHost`` is unsendable). :meth:`call` on that
+    thread runs at once; on another thread it queues the call and waits for
+    the owner to :meth:`pump` -- a canvas does on its timer, a headless
+    owner calls it in its loop. A call nobody pumps within *timeout*
+    seconds fails (``ControlError.UNSUPPORTED``) rather than hang."""
 
-    def call(self, method: str, **params: Any) -> Any:
+    #: How long a call from another thread waits for the owner (seconds).
+    timeout: float = 300.0
+
+    def _init_owner(self) -> None:
+        import queue
+        self._owner = threading.get_ident()
+        self._inbox: "queue.SimpleQueue" = queue.SimpleQueue()
+
+    def _direct(self, method: str, params: Dict[str, Any]) -> Any:
         import weave_rs
         try:
             return self.server.call(method, params)
         except weave_rs.ControlError as exc:
             _raise(exc)
+
+    def call(self, method: str, **params: Any) -> Any:
+        if threading.get_ident() == self._owner:
+            return self._direct(method, params)
+        from concurrent.futures import Future, TimeoutError as Timeout
+        done: Future = Future()
+        self._inbox.put((method, params, done))
+        try:
+            return done.result(self.timeout)
+        except Timeout:
+            if done.cancel():
+                raise ControlError(ControlError.UNSUPPORTED,
+                                   f"{method}: called from another thread, and the thread that owns this Weave "
+                                   f"did not pump() within {self.timeout:g} s") from None
+            return done.result()  # started at the last moment: let it finish
+
+    def pump(self, wait: Optional[float] = None) -> int:
+        """Run the calls other threads queued (on the owner thread). With
+        *wait*, wait up to that long for the first. Returns how many ran."""
+        import queue
+        if threading.get_ident() != self._owner:
+            raise ControlError(ControlError.UNSUPPORTED, "pump() runs on the thread that owns this Weave")
+        n = 0
+        while True:
+            try:
+                method, params, done = self._inbox.get(timeout=wait) if (wait and n == 0) else \
+                    self._inbox.get_nowait()
+            except queue.Empty:
+                return n
+            if not done.set_running_or_notify_cancel():
+                continue
+            try:
+                done.set_result(self._direct(method, params))
+            except BaseException as exc:  # noqa: BLE001 -- the caller's to see
+                done.set_exception(exc)
+            n += 1
+
+
+class LocalControl(OwnerThread):
+    """The control API in this process: ``call(method, **params)``, from
+    the thread that made it or, while that thread pumps, from any other
+    (:class:`OwnerThread`)."""
+
+    def __init__(self, document: Any, host: Any = None, **options: Any) -> None:
+        self.document = document
+        self.server = serve(document, host, **options)
+        self._init_owner()
 
 
 # ── a client over a stream ───────────────────────────────────────────────

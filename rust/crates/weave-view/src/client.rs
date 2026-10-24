@@ -135,6 +135,20 @@ impl Local {
             session: Box::new(weave_control::native::NativeSession::with_catalog()),
         }
     }
+
+    /// As [`Local::native`], with a plugin host: the `plugins.*` methods
+    /// load the sets under *roots* (`NativeSession::with_plugins`).
+    #[cfg(feature = "plugins")]
+    pub fn with_plugins(
+        roots: Vec<std::path::PathBuf>,
+        project: Option<std::path::PathBuf>,
+        grant_new: bool,
+    ) -> Result<Self, String> {
+        let grants = project.as_ref().map(|p| p.join(".weave").join("grants.json"));
+        let session =
+            weave_control::native::NativeSession::with_plugins(roots, grants.as_deref(), grant_new, project)?;
+        Ok(Local { control: weave_control::Control::new().with_drafts(true), session: Box::new(session) })
+    }
 }
 
 #[cfg(feature = "local")]

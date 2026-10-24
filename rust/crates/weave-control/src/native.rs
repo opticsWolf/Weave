@@ -1,8 +1,11 @@
 //! A session that owns its engine and document: a Rust-only Weave (the
 //! `weave-control` binary, a GPUI host) serves the control API with no
-//! Python in the process.
+//! Python in the process. With the `plugins` feature it can host plugin
+//! sets too ([`NativeSession::with_plugins`]): WASM components (with
+//! `plugins-wasm`), native libraries and child processes, served through
+//! `weave-control 1.1-draft`'s `plugins.*` methods.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::Value as J;
@@ -15,11 +18,14 @@ use crate::{GraphFn, RpcError, Session};
 
 /// An engine and a document of its own, built by `factory`.
 pub struct NativeSession {
-    pub engine: Engine,
+    /// Shared so a plugin reload can swap its nodes (`weave_provider::SwapTarget`).
+    pub engine: Arc<Mutex<Engine>>,
     pub document: Document,
     /// The kinds a client can place, as declarations.
     pub declarations: Vec<Declaration>,
     started: Instant,
+    #[cfg(feature = "plugins")]
+    plugins: Option<crate::native_plugins::Plugins>,
 }
 
 impl NativeSession {
@@ -37,7 +43,41 @@ impl NativeSession {
     pub fn new(factory: Arc<dyn NodeFactory>, declarations: Vec<Declaration>) -> Self {
         let mut engine = Engine::new();
         engine.record_events(true);
-        NativeSession { engine, document: Document::new(factory), declarations, started: Instant::now() }
+        NativeSession {
+            engine: Arc::new(Mutex::new(engine)),
+            document: Document::new(factory),
+            declarations,
+            started: Instant::now(),
+            #[cfg(feature = "plugins")]
+            plugins: None,
+        }
+    }
+
+    /// Over the native catalog, with a plugin host: *roots* are the folders
+    /// a `plugins.load` without roots reads; *grants* the project's grants
+    /// file (`None`: answers kept in memory); *grant_new* says yes to a
+    /// capability nobody has granted yet (the API itself never grants).
+    #[cfg(feature = "plugins")]
+    pub fn with_plugins(
+        roots: Vec<std::path::PathBuf>,
+        grants: Option<&std::path::Path>,
+        grant_new: bool,
+        project: Option<std::path::PathBuf>,
+    ) -> Result<Self, String> {
+        let catalog = Catalog::builtin();
+        let mut declarations: Vec<Declaration> = catalog
+            .kinds()
+            .into_iter()
+            .map(|kind| Declaration::from_spec(kind, &catalog.get(kind).expect("listed").spec))
+            .collect();
+        declarations.sort_by(|a, b| a.kind.cmp(&b.kind));
+        let host_kinds: Vec<String> = declarations.iter().map(|d| d.kind.clone()).collect();
+        let registry = weave_provider::Registry::default();
+        let factory = weave_core::document::Factories(vec![Arc::new(catalog), Arc::new(registry.clone())]);
+        let mut session = Self::new(Arc::new(factory), declarations);
+        session.plugins =
+            Some(crate::native_plugins::Plugins::new(registry, &host_kinds, roots, grants, grant_new, project, session.engine.clone())?);
+        Ok(session)
     }
 }
 
@@ -47,10 +87,48 @@ impl Session for NativeSession {
     }
 
     fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError> {
-        f(&mut self.engine, &mut self.document)
+        let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut engine, &mut self.document)
     }
 
     fn kinds(&mut self) -> Result<Vec<J>, RpcError> {
-        Ok(self.declarations.iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect())
+        #[allow(unused_mut)]
+        let mut out: Vec<J> = self.declarations.iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect();
+        #[cfg(feature = "plugins")]
+        if let Some(p) = &self.plugins {
+            out.extend(p.declarations());
+        }
+        Ok(out)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_list(&mut self) -> Result<J, RpcError> {
+        self.plugins_mut()?.list()
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
+        let report = self.plugins_mut()?.load(roots)?;
+        // Ghosts of the kinds that arrived bind in place.
+        let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.document.reconcile(&mut engine);
+        Ok(report)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
+        self.plugins_mut()?.reload(set, component)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.unload(set)
+    }
+}
+
+#[cfg(feature = "plugins")]
+impl NativeSession {
+    fn plugins_mut(&mut self) -> Result<&mut crate::native_plugins::Plugins, RpcError> {
+        self.plugins.as_mut().ok_or_else(|| RpcError::unsupported("this host has no plugin host"))
     }
 }

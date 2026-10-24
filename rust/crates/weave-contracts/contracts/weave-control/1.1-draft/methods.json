@@ -866,6 +866,24 @@
       }
     },
     {
+      "name": "plugins.unload",
+      "summary": "Unload one plugin set: its kinds leave the palette and no new node of them can be made. Open nodes keep running the build they have; when a set that provides their kind loads again (the same set, rebuilt or with new kinds, or the set a kind was promoted to) they move to its build in place. Not an undo step. Returns the kinds released and how many open nodes still run them.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "set": {
+            "type": "string",
+            "description": "the set's id"
+          }
+        },
+        "required": [
+          "set"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "document.reconcile",
       "summary": "Bind every ghost node whose kind can be built now, in place (same uid, wires, values); not an undo step. Returns the uids bound, still missing and failed.",
       "read_only": false,

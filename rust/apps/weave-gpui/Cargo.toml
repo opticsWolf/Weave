@@ -14,6 +14,8 @@ publish = false
 [features]
 # GPUI Fast (retained mode) instead of upstream GPUI, through GPUI Kit.
 gpui-fast = ["gpui-kit/gpui-fast"]
+# `--plugins ROOT`: plugin sets in the window's own session (no server).
+plugins = ["weave-view/plugins"]
 
 [dependencies]
 gpui-kit = "0.8.0"

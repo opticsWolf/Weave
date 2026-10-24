@@ -343,3 +343,25 @@ fn only_what_is_on_screen_is_painted_and_wires_can_route_around_nodes() {
     let inside = |p: &Point| p.x > obstacle.x + 1.0 && p.x < obstacle.x + obstacle.w - 1.0 && p.y > obstacle.y + 1.0 && p.y < obstacle.y + obstacle.h - 1.0;
     assert!(!route.iter().any(inside), "around the node between, not through it");
 }
+
+#[test]
+fn a_wire_whose_port_has_gone_is_drawn_dangling_to_the_nodes_edge() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    v.client
+        .call("wire.connect", json!({"src": a, "output": "result", "dst": m, "input": "A"}))
+        .unwrap();
+    v.sync().unwrap();
+    assert_eq!(v.layout.wires.len(), 1);
+    assert!(!v.layout.wires[0].dangling);
+    // The document keeps a wire whose input went (a reshape, a ghost that
+    // does not list it); the view has the wire and not the port.
+    v.graph.nodes.get_mut(&m).unwrap().inputs.retain(|p| p.name != "A");
+    let layout = weave_view::Layout::of(&v.graph, &v.metrics);
+    let (w, b) = (&layout.wires[0], layout.node(&m).unwrap());
+    assert!(w.dangling, "kept, and marked");
+    let end = w.points[3];
+    assert_eq!((end.x, end.y), (b.rect.x, b.header.y + b.header.h / 2.0), "at the node's left edge, by its header");
+    assert!(matches!(layout.hit(w.at(0.5), 1.0, &v.metrics), weave_view::Hit::Wire(_)), "it can be picked to remove");
+}

@@ -7,9 +7,17 @@ license.workspace = true
 authors.workspace = true
 rust-version.workspace = true
 
+[features]
+# NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
+# libraries and child processes; WASM components with plugins-wasm).
+plugins = ["dep:weave-plugin", "dep:weave-provider"]
+plugins-wasm = ["plugins", "weave-provider/wasm"]
+
 [dependencies]
 weave-core = { path = "../weave-core" }
 weave-contracts = { path = "../weave-contracts" }
+weave-plugin = { path = "../weave-plugin", optional = true }
+weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true
 serde_json.workspace = true
 

@@ -20,7 +20,7 @@
 //!   that evaluates itself;
 //! * `take_events() -> [dict]`, `save(sections) -> str`, `load(text) -> dict`;
 //! * `plugins_list()`, `plugins_load(roots)`, `plugins_reload(set,
-//!   component)`, `reconcile()` -- weave-control 1.1-draft (a host with a
+//!   component)`, `plugins_unload(set)`, `reconcile()` -- weave-control 1.1-draft (a host with a
 //!   plugin host; without the first three, those methods are unsupported,
 //!   and reconcile binds the document's placeholders).
 //!
@@ -291,6 +291,11 @@ impl Session for PySession {
             PyTuple::new(py, [set.into_pyobject(py)?.into_any(), component.into_pyobject(py)?.into_any()])
         })
         .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
+        self.call_hook("plugins_unload", |py| PyTuple::new(py, [set.into_pyobject(py)?.into_any()]))
+            .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
     }
 
     fn reconcile(&mut self) -> Result<J, RpcError> {

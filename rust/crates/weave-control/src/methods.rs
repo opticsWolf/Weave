@@ -334,6 +334,15 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[("set", s(), false, "the set's id"), ("component", s(), false, "the component's id")],
         ),
         m(
+            "plugins.unload",
+            "Unload one plugin set: its kinds leave the palette and no new node of them can be made. Open \
+           nodes keep running the build they have; when a set that provides their kind loads again (the \
+           same set, rebuilt or with new kinds, or the set a kind was promoted to) they move to its build in \
+           place. Not an undo step. Returns the kinds released and how many open nodes still run them.",
+            false,
+            &[("set", s(), true, "the set's id")],
+        ),
+        m(
             "document.reconcile",
             "Bind every ghost node whose kind can be built now, in place (same uid, wires, values); not an \
            undo step. Returns the uids bound, still missing and failed.",

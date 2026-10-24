@@ -33,7 +33,9 @@ use serde_json::{json, Value as Json};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 use weave_node::{FromValue, Host, Value};
-use weave_plugin::{Component, ProviderKind};
+use weave_plugin::Component;
+#[cfg(feature = "wasm")]
+use weave_plugin::ProviderKind;
 
 use crate::backend::Backend;
 

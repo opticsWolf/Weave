@@ -40,6 +40,15 @@ use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 
 pub use capability::{Capabilities, Grant, Grants};
+
+/// The id of a project's scratch set: where kinds nobody has reviewed yet
+/// load (Silk's node-dev puts agent-built kernels there). Its kinds carry
+/// the tag [`UNREVIEWED`], and `plugins.list` marks the set, so front ends
+/// can show them as unreviewed; a kind leaves it when promoted.
+pub const SCRATCH_SET: &str = "scratch";
+
+/// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
+pub const UNREVIEWED: &str = "unreviewed";
 pub use manifest::{discover, parse, Component, FoundSet, Manifest, ProviderKind, FILE_NAME};
 pub use namespace::Namespaces;
 pub use resolve::{resolve, HostInfo, Planned, Resolution};
@@ -744,6 +753,7 @@ impl Host {
                 "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
                 "granted": s.granted.to_json(),
                 "badge": s.findings.iter().filter(|f| f.severity != Severity::Info).count(),
+                "unreviewed": s.manifest.id == SCRATCH_SET,
             })).collect::<Vec<_>>(),
             "grants": self.grants.to_json(),
         })

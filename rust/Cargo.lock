@@ -2594,6 +2594,8 @@ dependencies = [
  "serde_json",
  "weave-contracts",
  "weave-core",
+ "weave-plugin",
+ "weave-provider",
 ]
 
 [[package]]

@@ -510,7 +510,17 @@ impl WeaveWindow {
                         .px_2()
                         .text_color(rgb(0xeceff4))
                         .debug_selector(sel(format!("header:{}", b.uid)))
-                        .child(SharedString::from(node.title.clone())),
+                        .flex()
+                        .justify_between()
+                        .child(SharedString::from(node.title.clone()))
+                        .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+                            h.child(
+                                div()
+                                    .debug_selector(sel(format!("unreviewed:{}", b.uid)))
+                                    .text_color(rgb(0xebcb8b))
+                                    .child(SharedString::from("unreviewed")),
+                            )
+                        }),
                 );
             for spot in &b.ports {
                 let s = vp.to_screen(spot.at);
@@ -572,12 +582,7 @@ impl WeaveWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(SharedString::from(if c.kinds.is_empty() { "Nothing takes this wire" } else { "Add and connect" }));
         for (kind, port) in &c.kinds {
-            let label = self
-                .canvas
-                .kinds
-                .get(kind)
-                .and_then(|d| d["meta"]["name"].as_str().map(str::to_string))
-                .unwrap_or_else(|| kind.clone());
+            let label = weave_view::kind_label(kind, self.canvas.kinds.get(kind));
             let k = kind.clone();
             let handle = cx.entity().downgrade();
             list = list.child(div().debug_selector(sel(format!("catalog:{kind}"))).child(
@@ -604,8 +609,15 @@ impl Render for WeaveWindow {
         // What the paint step strokes, layer by layer.
         let world_view = vp.rect_to_world(self.screen());
         let groups: Vec<Rect> = shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
-        let mut strokes: Vec<(Vec<Point>, u32, f32)> =
-            shown.wires.iter().map(|&i| (self.canvas.layout.wires[i].polyline(32), 0x88c0d0, 2.0)).collect();
+        // Wires; one whose port has gone is drawn in red to its node's edge.
+        let mut strokes: Vec<(Vec<Point>, u32, f32)> = shown
+            .wires
+            .iter()
+            .map(|&i| {
+                let w = &self.canvas.layout.wires[i];
+                (w.polyline(32), if w.dangling { 0xbf616a } else { 0x88c0d0 }, 2.0)
+            })
+            .collect();
         if let Some(p) = self.canvas.pending_wire() {
             let c = weave_view::geometry::WireCurve {
                 wire: weave_view::graph::WireView {
@@ -616,6 +628,7 @@ impl Render for WeaveWindow {
                 },
                 points: p,
                 route: Vec::new(),
+                dangling: false,
             };
             strokes.push((c.polyline(32), 0xebcb8b, 2.0));
         }

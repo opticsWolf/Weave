@@ -26,7 +26,7 @@ pub mod process;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
@@ -259,7 +259,18 @@ impl Running {
             project: project.map(Path::to_path_buf),
         };
         let backend = open(&place, component, threads)?;
-        let entries = backend.declarations().iter().map(|d| Arc::new(KindEntry::new(d.clone(), backend.clone()))).collect();
+        let scratch = set.manifest.id == weave_plugin::SCRATCH_SET;
+        let entries = backend
+            .declarations()
+            .iter()
+            .map(|d| {
+                let mut d = d.clone();
+                if scratch && !d.meta.tags.iter().any(|t| t == weave_plugin::UNREVIEWED) {
+                    d.meta.tags.push(weave_plugin::UNREVIEWED.into());
+                }
+                Arc::new(KindEntry::new(d, backend.clone()))
+            })
+            .collect();
         Ok(Running { artefact, digest, modified, entries })
     }
 
@@ -290,6 +301,9 @@ pub struct Components {
     /// New builds staged by a reload.
     staged: HashMap<String, Running>,
     targets: Vec<Arc<dyn SwapTarget>>,
+    /// Kinds of sets forgotten ([`Components::forget`]) whose open nodes
+    /// still run the old build: a set that provides one again swaps them.
+    forgotten: HashSet<String>,
 }
 
 impl Default for Components {
@@ -309,7 +323,57 @@ impl Components {
             pending: HashMap::new(),
             staged: HashMap::new(),
             targets: Vec::new(),
+            forgotten: HashSet::new(),
         }
+    }
+
+    /// Forget set *set*'s components (an unload): their kinds leave the
+    /// registry, so no new node of them is made. Open nodes keep running
+    /// the build they have until a set provides their kind again, which
+    /// swaps them to its build (see [`Provider::register`]). Returns the
+    /// kinds released.
+    pub fn forget(&mut self, set: &str) -> Vec<String> {
+        let ids: Vec<String> = self.running.iter().filter(|(_, (s, _))| s == set).map(|(c, _)| c.clone()).collect();
+        let mut kinds = Vec::new();
+        for id in ids {
+            if let Some((_, r)) = self.running.remove(&id) {
+                kinds.extend(r.kinds());
+            }
+            self.staged.remove(&id);
+        }
+        self.registry.remove(&kinds);
+        self.forgotten.extend(kinds.iter().cloned());
+        kinds.sort();
+        kinds
+    }
+
+    /// How many open nodes of *kinds* the attached engines hold.
+    pub fn open_nodes(&self, kinds: &[String]) -> usize {
+        let mut n = 0;
+        for t in &self.targets {
+            t.with_engine(&mut |e| n += kinds.iter().map(|k| e.nodes_of(k).len()).sum::<usize>());
+        }
+        n
+    }
+
+    fn swap_to(&self, entries: &[Arc<KindEntry>]) -> Result<usize, String> {
+        let makes: Vec<(Arc<KindEntry>, Make)> = entries
+            .iter()
+            .map(|e| {
+                let entry = e.clone();
+                let make: Box<dyn Fn() -> Box<dyn Kernel>> = Box::new(move || entry.kernel());
+                (e.clone(), make)
+            })
+            .collect();
+        let swaps: Vec<Swap<'_>> = makes
+            .iter()
+            .map(|(e, make)| Swap { class: &e.declaration.kind, spec: &e.spec, make: make.as_ref() })
+            .collect();
+        let mut n = 0;
+        for t in &self.targets {
+            n += swap_engine(t.as_ref(), &swaps, self.wait)?;
+        }
+        Ok(n)
     }
 
     /// Reloads swap the nodes of *target* too.
@@ -366,6 +430,15 @@ impl Provider for Components {
 
     fn register(&mut self, set: &Planned, component: &Component, _kinds: &[String]) -> Result<(), String> {
         let r = self.pending.remove(&component.id).ok_or_else(|| format!("{} was not started", component.id))?;
+        // Open nodes of a kind an unload left running move to this build.
+        let back: Vec<Arc<KindEntry>> =
+            r.entries.iter().filter(|e| self.forgotten.contains(&e.declaration.kind)).cloned().collect();
+        if !back.is_empty() {
+            self.swap_to(&back)?;
+            for e in &back {
+                self.forgotten.remove(&e.declaration.kind);
+            }
+        }
         self.registry.insert(&r.entries);
         self.running.insert(component.id.clone(), (set.manifest.id.clone(), r));
         Ok(())
@@ -387,24 +460,7 @@ impl Provider for Components {
 
     fn swap(&mut self, _set: &Planned, component: &Component, _kinds: &[String]) -> Result<usize, String> {
         let staged = self.staged.get(&component.id).ok_or("nothing is staged")?;
-        let makes: Vec<(Arc<KindEntry>, Make)> = staged
-            .entries
-            .iter()
-            .map(|e| {
-                let entry = e.clone();
-                let make: Box<dyn Fn() -> Box<dyn Kernel>> = Box::new(move || entry.kernel());
-                (e.clone(), make)
-            })
-            .collect();
-        let swaps: Vec<Swap<'_>> = makes
-            .iter()
-            .map(|(e, make)| Swap { class: &e.declaration.kind, spec: &e.spec, make: make.as_ref() })
-            .collect();
-        let mut n = 0;
-        for t in &self.targets {
-            n += swap_engine(t.as_ref(), &swaps, self.wait)?;
-        }
-        Ok(n)
+        self.swap_to(&staged.entries)
     }
 
     fn commit(&mut self, _set: &Planned, component: &Component) {

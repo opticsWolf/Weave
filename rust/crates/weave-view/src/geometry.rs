@@ -168,6 +168,10 @@ pub struct WireCurve {
     /// The orthogonal route's corners, from the output to the input
     /// (empty: the curve).
     pub route: Vec<Point>,
+    /// One end's port has gone (a dynamic node reshaped, a ghost that does
+    /// not list it): the document keeps the wire, so the view draws it to
+    /// that node's edge, beside its header, to be seen and removed.
+    pub dangling: bool,
 }
 
 /// How wires are drawn.
@@ -183,7 +187,7 @@ pub enum WireStyle {
 impl WireCurve {
     /// A curve from *from* to *to*.
     pub fn curve(wire: WireView, from: Point, to: Point) -> WireCurve {
-        WireCurve { wire, points: curve(from, to), route: Vec::new() }
+        WireCurve { wire, points: curve(from, to), route: Vec::new(), dangling: false }
     }
 
     pub fn at(&self, t: f64) -> Point {
@@ -346,13 +350,24 @@ impl Layout {
                 .and_then(|b| b.ports.iter().find(|p| p.name == name && p.output == output))
                 .map(|p| p.at)
         };
+        // Where a wire whose port has gone ends: the node's edge (right for
+        // an output, left for an input) beside its header.
+        let stub = |uid: &str, output: bool| {
+            boxes.iter().find(|b| b.uid == uid).map(|b| {
+                Point::new(if output { b.rect.x + b.rect.w } else { b.rect.x }, b.header.y + b.header.h / 2.0)
+            })
+        };
         let mut wires: Vec<WireCurve> = graph
             .wires
             .iter()
             .filter_map(|w| {
-                let from = find(&w.src, &w.output, true)?;
-                let to = find(&w.dst, &w.input, false)?;
-                Some(WireCurve::curve(w.clone(), from, to))
+                let (from, to) = (find(&w.src, &w.output, true), find(&w.dst, &w.input, false));
+                let dangling = from.is_none() || to.is_none();
+                let from = from.or_else(|| stub(&w.src, true))?;
+                let to = to.or_else(|| stub(&w.dst, false))?;
+                let mut c = WireCurve::curve(w.clone(), from, to);
+                c.dangling = dangling;
+                Some(c)
             })
             .collect();
         if style == WireStyle::Orthogonal && !wires.is_empty() {

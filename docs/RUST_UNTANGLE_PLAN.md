@@ -1078,11 +1078,12 @@ The control API can load and reload plugin sets, bind ghosts and give a node's f
   - `plugins.list`: the loaded sets (id, version, kinds, components with provider, contract and whether the artefact `changed` on disk), the sets refused by the last load, the providers.
   - `plugins.load {roots?}`: the load report; without `roots`, the host's own.
   - `plugins.reload {set, component}`, or neither for every changed component: the reload reports. Not an undo step.
+  - `plugins.unload {set}` (added after P6): `{set, kinds, open}`. See "After P6 and P9".
   - `document.reconcile`: `{bound, missing, failed}`. The default binds the document's placeholders (`Document::reconcile`); a canvas rebuilds its ghosts (`weave.canvas.rehydrate`), and names their classes.
   - `node.form {uid}` or `{kind}`: the declaration's control rows with each parameter's value and `enabled` (at defaults for a kind) -- what `weave-view`'s `Form` and the Qt renderer build widgets from.
 - **The API never grants a capability.** A set asking for one the project has not granted loads only if the plugin host's own *ask* says yes: the person's answer on a canvas, or `--grant-new` given when the headless server was started. Otherwise it is refused (`WL314`) and `plugins.list` shows it under `refused`.
 - **Hosts.** `Session` has four new hooks (`plugins_list`, `plugins_load`, `plugins_reload`, `reconcile`) with defaults (unsupported; the document's reconcile). From Python, `weave.control.PluginHooks` implements them over a `weave.plugin.PluginHost`: `DocumentHost(document, plugins, plugin_roots)`, `serve(..., plugins=, plugin_roots=, drafts=)`, `CanvasHost(..., plugins=)` and `serve_canvas(canvas, drafts=True, plugins=...)`. `python -m weave.control serve --drafts --plugins ROOT --project DIR --grant-new`; `ControlClient.spawn(plugins=, project=, grant_new=, drafts=)`. A headless host's `graph.kinds` now includes the kinds plugin components serve. `weave_rs.ControlServer(target, host, drafts)`; `ControlServer.methods(drafts)`.
-- The Rust-only `NativeSession` has no plugin host yet; GPUI's will come with P9.
+- The Rust-only `NativeSession` gained a plugin host after P9 (`--features plugins`; see "After P6 and P9").
 
 **Tests.**
 - Rust (`weave-control`): served only with drafts on, the handshake and MCP listing, `node.form` against the catalog's arithmetic node and at defaults, reconcile of a ghost (missing, not an undo step), and the plugin methods unsupported without a plugin host.
@@ -1245,9 +1246,9 @@ Who is asked:
 
 **Left for later.**
 - WASM kernels for the loop. They need the `wasm32-wasip2` target, and would load sandboxed by their grants without asking.
-- A kind added to a scratch set that is already loaded loads with the next session; a promoted set loads with the next session too. Both need a `plugins.unload`, which the control API does not have yet.
-- Front ends do not mark the scratch set's kinds as unreviewed yet (`plugins.list` names the set).
-- The tool runs on a worker thread. An in-process `LocalControl` with a plugin host must be called on the thread that made it, so Silk reaches Weave over the control API from another process or from the canvas's thread.
+- ~~A kind added to a scratch set that is already loaded loads with the next session; a promoted set loads with the next session too. Both need a `plugins.unload`.~~ Done after P6: `plugins.unload` (see "After P6 and P9" below).
+- ~~Front ends do not mark the scratch set's kinds as unreviewed yet.~~ Done after P6.
+- ~~An in-process `LocalControl` with a plugin host must be called on the thread that made it.~~ Done after P6: calls from other threads run on the owner thread.
 
 ## P9: the GPUI front end
 
@@ -1304,8 +1305,84 @@ In 11, the run matched the baseline, and the F3 test passed. The final runs, aft
 
 **Left for later.**
 - The frame-time benchmark that decides whether `gpui-fast` is the default (a 500-node graph: idle, pan, an evaluation updating 50 nodes). It needs a display and a GPU; this container has neither.
-- A dangling wire (one end on a port, the other on the pointer) is not drawn while it is dragged.
-- The Rust-only `NativeSession` has no plugin host; GPUI's window loads plugins through the server it talks to.
+- ~~A dangling wire is not drawn.~~ Done after P9. (This item first read "while it is dragged", but the wire being drawn was already shown, through `pending_wire`. The gap was a wire whose port has gone; see below.)
+- ~~The Rust-only `NativeSession` has no plugin host.~~ Done after P9.
+
+## After P6 and P9: unload, unreviewed kinds, calls across threads, dangling wires, a Rust-only plugin host (done)
+
+These are the left-for-later items of P6 and P9 that do not need the `wasm32-wasip2` target, a display or a GPU.
+
+### `plugins.unload` (weave-control 1.1-draft)
+
+- **The method.** `plugins.unload {set}` returns `{set, kinds, open}`.
+  - The set's kinds leave the namespace, the registry and the palette, so no new node of them can be made.
+  - `open` counts the open nodes that keep running the build they have.
+  - A set that is not loaded is refused (`REFUSED`). MCP marks the method destructive. It is not an undo step.
+- **Open nodes move when the kind comes back.** `weave_provider::Components::forget` releases a set's components and remembers their kinds. When a set that provides one of those kinds registers, its build is swapped into the open nodes in place, with state carried over (`Engine::swap_kernels`, emitting `rebound`). That set can be:
+  - the same set again, rebuilt or grown;
+  - the set a kind was promoted to.
+
+  A canvas's generated class (`weave_rs.PluginKernel`) keeps its build while the kind is out of the registry, as engine nodes do, rather than failing.
+- **Python.** `PluginHost.unload` returns the bare kinds, and `PluginHost.open_nodes(kinds)` counts the open nodes. The hook is `PluginHooks.plugins_unload`, and the Rust session's hook is `Session::plugins_unload`. A `python` component's classes stay where its provider put them.
+- **Silk's node-dev uses it.**
+  - Builds are linted and proven in a staging set, `ROOT/staging/scratch`, which only the proof harness loads.
+  - The scratch set Weave loads, `ROOT/sets/scratch`, receives a build only at `node_dev_load`, after the person's yes. That build must match the proven digest.
+  - A kind already in the loaded set is reloaded in place: only its own components, and only if they changed. Before this, a load reloaded every changed component, including builds nobody had approved.
+  - A kind new to the set reloads the set (unload, then load).
+  - `node_dev_promote`, given a Weave, moves the kind at once. It unloads scratch, loads the promoted set (from the build that was loaded and benchmarked), then loads scratch again with what is left.
+  - A Weave without `plugins.unload` falls back to "the next session".
+
+### Unreviewed kinds
+
+- `weave_plugin::SCRATCH_SET` is `"scratch"`, a project's scratch set (decided: one per project). Its kinds carry the tag `unreviewed` (`weave_plugin::UNREVIEWED`) in their declarations' `meta.tags`, and `plugins.list` marks the set `"unreviewed": true`.
+- **Qt.** The generated class is named "Kind (unreviewed)", in the palette, the menus and a new node's header, and has `node_unreviewed = True`.
+- **GPUI.** The catalog uses `weave_view::kind_label`, and a node of such a kind shows an "unreviewed" badge on its header (selector `unreviewed:<uid>`).
+- A promoted kind loads from its own set and carries no tag.
+
+### Calls from another thread
+
+- `weave.control.OwnerThread`, the base of `LocalControl` and `CanvasControl`, makes `call` safe from any thread.
+  - On the owner thread a call runs at once.
+  - On another thread the call is queued and waits until the owner `pump()`s: a canvas does on its timer, a headless owner in its loop.
+  - A call nobody pumps fails after `timeout` (300 s) with `UNSUPPORTED` and is dropped, not run late.
+- So Silk's tools, which run on a worker thread, can drive a canvas, or an in-process document with an unsendable `weave_rs.PluginHost`, directly.
+
+### Dangling wires
+
+- `weave_view::Layout` keeps a wire whose port has gone: a dynamic node that reshaped, or a ghost that does not list the port. The document keeps such wires (P2d).
+- The wire is drawn to that node's edge beside its header, marked `WireCurve::dangling`. The shell strokes it red, and it can be picked to remove.
+
+### A plugin host for the Rust-only Weave
+
+- `weave-control --features plugins` (WASM with `plugins-wasm`) adds `NativeSession::with_plugins(roots, grants, grant_new, project)`. It is `weave_plugin::Host` with `weave_provider::Components` and a document whose factory asks the core's catalog, then the plugin registry. It serves `plugins.list`, `load` (then binds ghosts), `reload` and `unload`.
+- `python` components and compiled-in crates other than the core's are refused. The API never grants a capability; `--grant-new` answers yes for the person who started it.
+- `NativeSession::engine` is now an `Arc<Mutex<Engine>>`, so a reload can swap its nodes.
+- **Entry points.**
+  - `weave-control --plugins ROOT [--project DIR] [--grant-new]` serves the draft.
+  - `weave_view::Local::with_plugins`.
+  - `weave-gpui --features plugins` with `--plugins ROOT`: the window's own session loads the sets, with no server.
+
+### Tests
+
+- **Python.**
+  - `tests/test_control_plugins.py` (+2):
+    - an unloaded set's kinds are gone, its open node runs on, and the rebuilt set loads with the node moved (`rebound`) and no undo step;
+    - a kind moves from `scratch` to the set it was promoted to, which was refused while scratch owned the kind.
+  - `tests/test_control_threads.py` (4):
+    - a worker's calls run on the owner, and reach an unsendable plugin host;
+    - errors come back to the calling thread;
+    - an unpumped call times out and is dropped, and only the owner pumps;
+    - a canvas serves a worker on its timer.
+- **Rust.**
+  - `weave-control/tests/native_plugins.rs` (2, `--features plugins`):
+    - load, list (unreviewed), evaluate, unload (the open node runs on), load again (moved), reload a rebuilt library;
+    - unsupported without a host, and a capability refused without `--grant-new`.
+  - `weave-view`: a wire whose input went is dangling, ends at the node's edge, and can be hit.
+  - `weave-gpui`: the header badge.
+- **Silk** (`tests/test_silk_node_dev.py`):
+  - the gate now also checks that nothing reaches the loaded scratch set before the yes;
+  - the promotion moves in the same session (`fast_math` owns the kind; scratch keeps the reference, still unreviewed);
+  - a second kind added to a loaded scratch set loads in the same session, beside an open node.
 
 ## Decided 2026-10-24: the work it means (D2 done)
 

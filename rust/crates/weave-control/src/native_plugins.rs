@@ -1,0 +1,136 @@
+//! A plugin host for [`crate::native::NativeSession`]: the Rust-only
+//! Weave's `plugins.*` methods (`weave-control 1.1-draft`), over the
+//! plugin host (`weave_plugin::Host`) and the out-of-build providers
+//! (`weave_provider::Components`). A `python` component needs a Python
+//! Weave and is refused; a `native` component that names a compiled-in
+//! crate is refused too (only the core's kernels are compiled in here).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value as J};
+use weave_core::engine::Engine;
+use weave_plugin::{Asker, Capabilities, Grants, Host, Manifest, ProviderKind};
+
+use crate::RpcError;
+
+/// Says yes to new capabilities only when the server was started so.
+struct Answer(bool);
+
+impl Asker for Answer {
+    fn ask(&mut self, _set: &Manifest, _new: &Capabilities, _lines: &[String]) -> bool {
+        self.0
+    }
+}
+
+pub(crate) struct Plugins {
+    host: Host,
+    components: weave_provider::Components,
+    roots: Vec<PathBuf>,
+    grant_new: bool,
+    refused: BTreeMap<String, J>,
+}
+
+fn providers() -> Vec<ProviderKind> {
+    let mut p = vec![ProviderKind::Native, ProviderKind::Process];
+    if cfg!(feature = "plugins-wasm") {
+        p.push(ProviderKind::Wasm);
+    }
+    p
+}
+
+impl Plugins {
+    pub(crate) fn new(
+        registry: weave_provider::Registry,
+        host_kinds: &[String],
+        roots: Vec<PathBuf>,
+        grants: Option<&Path>,
+        grant_new: bool,
+        project: Option<PathBuf>,
+        engine: Arc<Mutex<Engine>>,
+    ) -> Result<Plugins, String> {
+        let mut info = weave_plugin::host_info(env!("CARGO_PKG_VERSION"), &providers(), &[],
+                                               weave_contracts::Policy::from_env())?;
+        info.libraries = true;
+        let grants = match grants {
+            Some(path) => Grants::open(path)?,
+            None => Grants::in_memory(),
+        };
+        let mut host = Host::new(info, grants);
+        host.claim_host_kinds(host_kinds).map_err(|t| format!("{t:?}"))?;
+        let mut components = weave_provider::Components::new(registry);
+        components.project = project;
+        components.attach(engine);
+        Ok(Plugins { host, components, roots, grant_new, refused: BTreeMap::new() })
+    }
+
+    /// The declarations of the kinds plugin components serve now.
+    pub(crate) fn declarations(&self) -> Vec<J> {
+        self.components.registry.declarations().iter().map(|d| serde_json::to_value(d).unwrap_or(J::Null)).collect()
+    }
+
+    pub(crate) fn list(&mut self) -> Result<J, RpcError> {
+        let mut state = self.host.to_json();
+        let changed = self.components.changed();
+        if let Some(sets) = state["sets"].as_array_mut() {
+            for s in sets {
+                let id = s["id"].as_str().unwrap_or("").to_string();
+                if let Some(cs) = s["components"].as_array_mut() {
+                    for c in cs {
+                        let cid = c["id"].as_str().unwrap_or("").to_string();
+                        c["changed"] = json!(changed.iter().any(|(a, b)| *a == id && *b == cid));
+                    }
+                }
+            }
+        }
+        Ok(json!({"sets": state["sets"], "refused": self.refused.values().cloned().collect::<Vec<_>>(),
+                  "providers": state["providers"], "drafts": state["drafts"]}))
+    }
+
+    pub(crate) fn load(&mut self, roots: Option<Vec<String>>) -> Result<J, RpcError> {
+        let roots: Vec<PathBuf> = match roots {
+            Some(r) => r.into_iter().map(PathBuf::from).collect(),
+            None => self.roots.clone(),
+        };
+        let mut asker = Answer(self.grant_new);
+        let report = self.host.load(&roots, &mut self.components, &mut asker);
+        for s in &report.sets {
+            if s.outcome == weave_plugin::Outcome::Refused {
+                self.refused.insert(s.id.clone(), s.to_json());
+            } else {
+                self.refused.remove(&s.id);
+            }
+        }
+        Ok(report.to_json())
+    }
+
+    pub(crate) fn reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
+        let targets: Vec<(String, String)> = match (set, component) {
+            (Some(s), Some(c)) => vec![(s.to_string(), c.to_string())],
+            _ => self.components.changed(),
+        };
+        let reports: Vec<J> =
+            targets.iter().map(|(s, c)| self.host.reload(s, c, &mut self.components).to_json()).collect();
+        Ok(json!({"reports": reports}))
+    }
+
+    pub(crate) fn unload(&mut self, set: &str) -> Result<J, RpcError> {
+        if !self.host.loaded.contains_key(set) {
+            let loaded: Vec<&str> = self.host.loaded.keys().map(String::as_str).collect();
+            return Err(RpcError::new(RpcError::REFUSED, format!(
+                "no loaded plugin set {set:?} (loaded: {})", if loaded.is_empty() { "none".into() } else { loaded.join(", ") })));
+        }
+        let mut kinds = self.host.unload(set);
+        for k in self.components.forget(set) {
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        let mut bare: Vec<String> = kinds.iter().map(|k| k.rsplit(':').next().unwrap_or(k).to_string()).collect();
+        bare.sort();
+        bare.dedup();
+        let open = self.components.open_nodes(&bare);
+        Ok(json!({"set": set, "kinds": bare, "open": open}))
+    }
+}

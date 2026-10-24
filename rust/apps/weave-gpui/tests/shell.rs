@@ -227,3 +227,19 @@ fn only_nodes_on_screen_are_drawn(cx: &mut TestAppContext) {
     refresh(&mut s);
     assert!(s.vcx.debug_bounds(leak(format!("node:{far}"))).is_some(), "fitted: both on screen");
 }
+
+#[gpui_kit::test]
+fn a_scratch_sets_kind_is_marked_unreviewed_on_its_header(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("unreviewed:{a}"))).is_none(), "a reviewed kind has no badge");
+    // A scratch set's kinds carry the tag in their declarations (weave_plugin::UNREVIEWED).
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        decl["meta"]["tags"] = json!(["unreviewed"]);
+        assert_eq!(weave_view::kind_label(&kind, Some(decl)).rsplit(' ').next(), Some("(unreviewed)"));
+    });
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("unreviewed:{a}"))).is_some(), "the header says unreviewed");
+}

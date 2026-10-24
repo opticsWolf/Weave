@@ -39,7 +39,7 @@ import os
 import tempfile
 from typing import Any, Dict, Iterable, List, Optional
 
-from weave.control import ControlError, PluginHooks, to_json
+from weave.control import ControlError, OwnerThread, PluginHooks, to_json
 from weave.logger import get_logger
 
 log = get_logger("RustControl")
@@ -230,8 +230,10 @@ class CanvasHost(PluginHooks):
                 "groups": list(loaded.get("groups", ()))}
 
 
-class CanvasControl:
-    """A canvas's control server, polled from a ``QTimer``."""
+class CanvasControl(OwnerThread):
+    """A canvas's control server, polled from a ``QTimer`` on the GUI
+    thread. :meth:`call` works from any thread: a call from another (an
+    agent's tool on a worker) runs on the GUI thread at the next tick."""
 
     def __init__(self, canvas: Any, *, interval_ms: int = 15, drafts: Optional[bool] = None,
                  **host_options: Any) -> None:
@@ -239,6 +241,7 @@ class CanvasControl:
         from PySide6.QtCore import QTimer
         self.host = CanvasHost(canvas, **host_options)
         self.server = weave_rs.ControlServer(self.host.target, self.host, drafts)
+        self._init_owner()
         self._timer = QTimer()
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -249,15 +252,7 @@ class CanvasControl:
             self.server.poll()
         except Exception as exc:  # noqa: BLE001 - a bad request must not stop serving
             log.error(f"control: poll failed ({exc})")
-
-    def call(self, method: str, **params: Any) -> Any:
-        """A call on the GUI thread, in this process."""
-        import weave_rs
-        from weave.control import _raise
-        try:
-            return self.server.call(method, params)
-        except weave_rs.ControlError as exc:
-            _raise(exc)
+        self.pump()
 
     def listen_tcp(self, addr: str = "127.0.0.1:0", mcp: bool = False) -> tuple:
         """Serve on TCP; returns the ``(host, port)`` bound."""

@@ -8,7 +8,7 @@ SPDX-License-Identifier: LGPL-3.0-only
 
 Plugin sets through the control API (``weave-control 1.1-draft``).
 
-``plugins.load``, ``plugins.list`` and ``plugins.reload`` reach a
+``plugins.load``, ``plugins.list``, ``plugins.reload`` and ``plugins.unload`` reach a
 :class:`weave.plugin.PluginHost` lent to the server; ``document.reconcile``
 binds ghosts; ``node.form`` gives a node's control rows with its values.
 The API never grants a capability. The draft is served only with drafts
@@ -141,6 +141,65 @@ def test_a_reload_through_the_api_swaps_the_build_and_is_not_an_undo_step(tmp_pa
     with pytest.raises(ControlError) as e:
         control.call("plugins.reload", set="demo_rl")
     assert e.value.code == ControlError.INVALID_PARAMS
+
+
+def _rebound(control, uid):
+    return [e for e in control.call("events.take")["events"] if e.get("kind") == "rebound" and e.get("uid") == uid]
+
+
+def test_an_unloaded_set_takes_its_kinds_and_its_nodes_move_when_it_loads_again(tmp_path, library):
+    sets = tmp_path / "sets"
+    set_dir = _write_set(sets, "demo_ul", library)
+    control, host = _local(roots=[str(sets)])
+    assert control.call("plugins.load")["loaded"] == ["demo_ul"]
+    src = control.call("node.add", kind="weave.core.constant", params={"value": [1.0]})["uid"]
+    gain = control.call("node.add", kind="DemoGain", params={"k": 2.0})["uid"]
+    control.call("wire.connect", src=src, output="out", dst=gain, input="signal", check_types=False)
+    assert control.call("node.request", uid=gain, port="out")["value"]["data"] == [2.0]
+    depth = control.call("history.state")["undo_depth"]
+
+    out = control.call("plugins.unload", set="demo_ul")
+    assert out == {"set": "demo_ul", "kinds": KINDS, "open": 1}, out
+    assert control.call("plugins.list")["sets"] == []
+    assert not set(KINDS) & {d["kind"] for d in control.call("graph.kinds")["kinds"]}
+    with pytest.raises(ControlError):
+        control.call("node.add", kind="DemoGain")
+    control.call("param.set", uid=gain, name="k", value=5.0)
+    assert control.call("node.request", uid=gain, port="out")["value"]["data"] == [5.0], "the open node runs on"
+    with pytest.raises(ControlError) as e:
+        control.call("plugins.unload", set="demo_ul")
+    assert "no loaded plugin set" in e.value.message
+    with pytest.raises(ControlError) as e:
+        control.call("plugins.unload")
+    assert e.value.code == ControlError.INVALID_PARAMS
+
+    # A rebuilt set loads again and the open node moves to its build in place.
+    artefact = set_dir / "bin" / library.name
+    artefact.write_bytes(artefact.read_bytes() + b"\0weave-control-unload")
+    control.call("events.take")
+    assert control.call("plugins.load")["loaded"] == ["demo_ul"]
+    assert _rebound(control, gain), "moved to the new build"
+    assert control.call("node.request", uid=gain, port="out")["value"]["data"] == [5.0]
+    assert control.call("node.add", kind="DemoGain")["uid"]
+    assert control.call("history.state")["undo_depth"] == depth + 2, "the set and add are the only steps"
+
+
+def test_a_kind_moves_to_the_set_it_was_promoted_to(tmp_path, library):
+    scratch, promoted = tmp_path / "scratch", tmp_path / "promoted"
+    _write_set(scratch, "scratch", library)
+    _write_set(promoted, "acme_tools", library)
+    control, _ = _local()
+    assert control.call("plugins.load", roots=[str(scratch)])["loaded"] == ["scratch"]
+    gain = control.call("node.add", kind="DemoGain", params={"k": 4.0})["uid"]
+    clash = control.call("plugins.load", roots=[str(promoted)])
+    assert clash["refused"] == ["acme_tools"], "one set owns a kind"
+    control.call("plugins.unload", set="scratch")
+    control.call("events.take")
+    assert control.call("plugins.load", roots=[str(promoted)])["loaded"] == ["acme_tools"]
+    assert _rebound(control, gain)
+    (s,) = control.call("plugins.list")["sets"]
+    assert s["id"] == "acme_tools" and "acme_tools:DemoGain" in s["kinds"]
+    assert control.call("node.describe", uid=gain)["kind"] == "DemoGain"
 
 
 def test_the_api_never_grants_a_capability(tmp_path, library):

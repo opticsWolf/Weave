@@ -33,6 +33,8 @@
 pub mod mcp;
 pub mod methods;
 pub mod native;
+#[cfg(feature = "plugins")]
+mod native_plugins;
 pub mod ops;
 pub mod server;
 
@@ -53,7 +55,7 @@ pub const CONTRACT: &str = "weave-control";
 /// Its revision.
 pub const REVISION: &str = "1.0";
 /// The draft revision a server also serves when drafts are on: 1.0 plus
-/// `plugins.list`, `plugins.load`, `plugins.reload`, `document.reconcile`,
+/// `plugins.list`, `plugins.load`, `plugins.reload`, `plugins.unload`, `document.reconcile`,
 /// `node.form`, `types.connects` and `node.timing`.
 pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
@@ -297,6 +299,14 @@ pub trait Session {
     /// `None`: `{"reports": [...]}`.
     fn plugins_reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
         let _ = (set, component);
+        Err(no_plugins())
+    }
+
+    /// Unload set *set* (`plugins.unload`, 1.1-draft): `{"set", "kinds",
+    /// "open"}`, the kinds released and how many open nodes of them keep
+    /// running the old build until a set provides the kind again.
+    fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
+        let _ = set;
         Err(no_plugins())
     }
 
@@ -790,6 +800,10 @@ impl Control {
                     return Err(RpcError::params("plugins.reload: give both \"set\" and \"component\", or neither"));
                 }
                 s.plugins_reload(set.as_deref(), component.as_deref())
+            }
+            "plugins.unload" => {
+                let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unload: \"set\" is required"))?;
+                s.plugins_unload(&set)
             }
             "document.reconcile" => s.reconcile(),
             "types.connects" => {

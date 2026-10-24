@@ -31,8 +31,12 @@ from weave.logger import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["definition_for", "register_component_kinds", "release_component_kinds", "unregister_component_kinds",
+__all__ = ["UNREVIEWED", "definition_for", "register_component_kinds", "release_component_kinds", "unregister_component_kinds",
            "component_kind_names"]
+
+#: The tag a scratch set's kinds carry (``weave_plugin::UNREVIEWED``):
+#: nobody has reviewed them yet.
+UNREVIEWED = "unreviewed"
 
 #: The module generated classes claim (their saved ``module``).
 MODULE = "weave.plugins.components"
@@ -63,6 +67,8 @@ def definition_for(decl: Dict[str, Any]) -> type:
 
     kind = decl["kind"]
     meta = decl.get("meta") or {}
+    tags = list(meta.get("tags") or [])
+    unreviewed = UNREVIEWED in tags
 
     def compute(self: Any, values: Dict[str, Any], ctx: Any) -> Dict[str, Any]:
         if self._kernel is None:
@@ -89,11 +95,14 @@ def definition_for(decl: Dict[str, Any]) -> type:
         "__module__": MODULE,
         "__qualname__": kind,
         "__doc__": meta.get("description") or f"{kind} (a plugin component's kind)",
-        "node_name": meta.get("name") or kind,
+        # A scratch set's kind says so wherever its name shows: the
+        # palette, menus and a new node's header.
+        "node_name": (meta.get("name") or kind) + (" (unreviewed)" if unreviewed else ""),
         "node_class": meta.get("class") or "Plugins",
         "node_subclass": meta.get("subclass"),
         "node_description": meta.get("description") or "",
-        "node_tags": list(meta.get("tags") or []),
+        "node_tags": tags,
+        "node_unreviewed": unreviewed,
         "node_examples": list(decl.get("examples") or []),
         "node_capabilities": list(decl.get("capabilities") or []),
         "node_state_api": int((decl.get("state") or {}).get("api") or 1),

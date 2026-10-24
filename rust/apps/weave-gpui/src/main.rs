@@ -1,9 +1,13 @@
-//! `weave-gpui [--connect HOST:PORT] [--session FILE]`
+//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ...
+//! [--project DIR] [--grant-new]]`
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
 //! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`) or
 //! a Qt canvas serving TCP. `--session` loads a saved session first.
+//! `--plugins` (built with the `plugins` feature) loads the plugin sets
+//! under ROOT into the window's own session; `--grant-new` says yes to
+//! capabilities the project has not granted.
 
 use std::time::Duration;
 
@@ -12,15 +16,33 @@ use serde_json::json;
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local};
 
+#[cfg(feature = "plugins")]
+fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> Box<dyn Client> {
+    Box::new(Local::with_plugins(roots, project, grant_new).unwrap_or_else(|e| {
+        eprintln!("weave-gpui: plugins: {e}");
+        std::process::exit(1)
+    }))
+}
+
+#[cfg(not(feature = "plugins"))]
+fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>, _: bool) -> Box<dyn Client> {
+    eprintln!("weave-gpui: --plugins needs a build with the plugins feature (cargo run -p weave-gpui --features plugins)");
+    std::process::exit(2)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut connect, mut session) = (None, None);
+    let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
             "--session" => session = args.next(),
+            "--plugins" => roots.extend(args.next().map(Into::into)),
+            "--project" => project = args.next().map(std::path::PathBuf::from),
+            "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT] [--session FILE]");
+                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ... [--project DIR] [--grant-new]]");
                 return;
             }
             other => {
@@ -34,8 +56,15 @@ fn main() {
             eprintln!("weave-gpui: cannot connect to {addr}: {e}");
             std::process::exit(1)
         })),
-        None => Box::new(Local::native()),
+        None if roots.is_empty() => Box::new(Local::native()),
+        None => local_with_plugins(roots.clone(), project, grant_new),
     };
+    if !roots.is_empty() {
+        match client.call("plugins.load", json!({})) {
+            Ok(r) => eprintln!("weave-gpui: plugins loaded {}, refused {}", r["loaded"], r["refused"]),
+            Err(e) => eprintln!("weave-gpui: plugins: {e}"),
+        }
+    }
     if let Some(path) = session {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             eprintln!("weave-gpui: cannot read {path}: {e}");

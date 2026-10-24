@@ -313,11 +313,26 @@ impl PluginHost {
         self.host.namespaces.qualified(kind)
     }
 
-    /// Forget set *id*; returns the kinds it released.
+    /// Forget set *id* (`plugins.unload`): its kinds leave the namespace
+    /// and the registry, and its WASM, library and process components stop
+    /// serving new nodes. Open nodes keep the build they run until a set
+    /// that provides their kind loads again, which swaps them to its build.
+    /// Returns the kinds released (bare names).
     fn unload(&mut self, id: &str) -> Vec<String> {
-        let kinds = self.host.unload(id);
+        let mut kinds = self.host.unload(id);
         plugin_registry().remove(&kinds);
+        for k in self.components.forget(id) {
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        kinds.sort();
         kinds
+    }
+
+    /// How many open nodes of *kinds* the attached engines hold.
+    fn open_nodes(&self, kinds: Vec<String>) -> usize {
+        self.components.open_nodes(&kinds)
     }
 
     /// Reloads swap the nodes of *engine* (a `weave_rs.Engine`) too.
@@ -492,10 +507,13 @@ pub struct PyPluginKernel {
 }
 
 impl PyPluginKernel {
+    /// Follow the registry to the kind's current build. A kind its set's
+    /// unload took out of the registry keeps the build it has until a set
+    /// provides it again (as engine nodes do).
     fn current(&mut self) -> PyResult<()> {
-        let entry = plugin_registry()
-            .get(&self.kind)
-            .ok_or_else(|| PyValueError::new_err(format!("the plugin kind {:?} is not loaded", self.kind)))?;
+        let Some(entry) = plugin_registry().get(&self.kind) else {
+            return Ok(());
+        };
         if !Arc::ptr_eq(&entry, &self.entry) {
             let mut kernel = entry.kernel();
             let slot = self.kernel.get_mut().unwrap_or_else(|e| e.into_inner());

@@ -40,7 +40,7 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
             let mut annotations = json!({"readOnlyHint": m.read_only});
             if !m.read_only {
                 annotations["destructiveHint"] = json!(matches!(m.name, "node.remove" | "wire.disconnect"
-                    | "port.remove" | "group.remove" | "session.load" | "plugins.load" | "plugins.reload"));
+                    | "port.remove" | "group.remove" | "session.load" | "plugins.load" | "plugins.reload" | "plugins.unload"));
             }
             json!({"name": tool_name(m.name), "description": m.summary, "inputSchema": m.params,
                    "annotations": annotations})
