@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use gpui::{px, size, App, AppContext, Application, Bounds, WindowBounds, WindowOptions};
+use gpui_kit::{px, size, App, AppContext, Bounds, WindowBounds, WindowOptions};
 use serde_json::json;
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local};
@@ -51,7 +51,8 @@ fn main() {
         eprintln!("weave-gpui: {e}");
         std::process::exit(1)
     });
-    Application::new().run(move |cx: &mut App| {
+    gpui_kit::application().run(move |cx: &mut App| {
+        gpui_kit::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },

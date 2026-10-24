@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{
+use gpui_kit::{
     canvas, div, point, prelude::*, px, rgb, Bounds, Context, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, Pixels, ScrollWheelEvent, SharedString, Window,
 };
@@ -59,7 +59,7 @@ fn sel(s: String) -> impl FnOnce() -> String {
     move || s
 }
 
-fn mods(m: &gpui::Modifiers) -> Modifiers {
+fn mods(m: &gpui_kit::Modifiers) -> Modifiers {
     Modifiers { shift: m.shift, control: m.control || m.platform }
 }
 
@@ -80,13 +80,13 @@ impl WeaveWindow {
     }
 
     /// A window pixel as a point in the canvas area.
-    fn local(&self, p: gpui::Point<Pixels>) -> Point {
+    fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
         let o = self.area.get().origin;
         Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
     }
 
     /// The canvas area point a world point is drawn at, in window pixels.
-    pub fn window_point(&self, world: Point) -> gpui::Point<Pixels> {
+    pub fn window_point(&self, world: Point) -> gpui_kit::Point<Pixels> {
         let s = self.canvas.viewport.to_screen(world);
         let o = self.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
@@ -208,7 +208,7 @@ impl WeaveWindow {
             .on_click(cx.listener(move |this, _ev, _window, cx| on(this, cx)))
     }
 
-    fn field_row(&self, uid: &str, f: &Field, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn field_row(&self, uid: &str, f: &Field, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
         if !f.visible {
             return None;
         }
@@ -348,7 +348,7 @@ impl WeaveWindow {
         panel
     }
 
-    fn nodes(&self) -> Vec<gpui::AnyElement> {
+    fn nodes(&self) -> Vec<gpui_kit::AnyElement> {
         let vp = self.canvas.viewport;
         let m = self.canvas.metrics;
         let mut out = Vec::new();

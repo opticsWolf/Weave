@@ -1,7 +1,7 @@
 //! The GPUI shell, headless (GPUI's test platform: real layout, real hit
 //! testing, simulated input), on a native document and over TCP.
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
+use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle};
 use serde_json::{json, Value as J};
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local, Outcome};
@@ -35,7 +35,7 @@ fn refresh(s: &mut Shell) {
     s.vcx.run_until_parked();
 }
 
-fn center(s: &mut Shell, selector: String) -> gpui::Point<gpui::Pixels> {
+fn center(s: &mut Shell, selector: String) -> gpui_kit::Point<gpui_kit::Pixels> {
     s.vcx
         .debug_bounds(leak(selector.clone()))
         .unwrap_or_else(|| panic!("nothing drawn as {selector}"))
@@ -48,9 +48,9 @@ fn click(s: &mut Shell, selector: String) {
     s.vcx.run_until_parked();
 }
 
-fn drag(s: &mut Shell, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+fn drag(s: &mut Shell, from: gpui_kit::Point<gpui_kit::Pixels>, to: gpui_kit::Point<gpui_kit::Pixels>) {
     s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    let mid = gpui::point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+    let mid = gpui_kit::point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
     s.vcx.simulate_mouse_move(mid, MouseButton::Left, Modifiers::none());
     s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     s.vcx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
@@ -71,7 +71,7 @@ fn param(s: &mut Shell, uid: &str, name: &str) -> J {
     node["params"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap()["value"].clone()
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn the_shell_draws_the_graph_and_its_inspector_edits_it(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
@@ -90,13 +90,13 @@ fn the_shell_draws_the_graph_and_its_inspector_edits_it(cx: &mut TestAppContext)
     assert_eq!(param(&mut s, &m, "B"), json!(3.0));
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn dragging_a_header_moves_the_node_in_one_step(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
     let depth = call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap();
     let from = center(&mut s, format!("header:{a}"));
-    drag(&mut s, from, gpui::point(from.x + gpui::px(120.0), from.y + gpui::px(60.0)));
+    drag(&mut s, from, gpui_kit::point(from.x + gpui_kit::px(120.0), from.y + gpui_kit::px(60.0)));
     let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
     assert!(matches!(outcome, Some(Outcome::Moved(_))), "{outcome:?}");
     let graph = call(&mut s, "graph.describe", json!({}));
@@ -104,10 +104,10 @@ fn dragging_a_header_moves_the_node_in_one_step(cx: &mut TestAppContext) {
     assert_eq!(call(&mut s, "history.state", json!({}))["undo_depth"].as_u64().unwrap(), depth + 1);
     refresh(&mut s);
     let moved = center(&mut s, format!("header:{a}"));
-    assert!((moved.x - from.x - gpui::px(120.0)).abs() < gpui::px(1.0), "drawn where it went");
+    assert!((moved.x - from.x - gpui_kit::px(120.0)).abs() < gpui_kit::px(1.0), "drawn where it went");
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
@@ -124,7 +124,7 @@ fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
     assert_eq!(second["value"].as_f64().unwrap(), first["value"].as_f64().unwrap() + 5.0);
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
     use weave_control::{native::NativeSession, server::Protocol, server::Server, Control};
     let mut server = Server::new();
