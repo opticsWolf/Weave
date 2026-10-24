@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 __all__ = ["RUST_ROOT", "SDK_PATH", "Built", "scaffold", "build", "declarations_of", "tool",
-           "tier1", "tier2", "tier3", "check", "errors_in", "write_set"]
+           "tier1", "tier2", "tier3", "check", "errors_in", "write_set", "put_component", "manifest_head"]
 
 #: The Rust workspace this Weave was built from.
 RUST_ROOT = Path(os.environ.get("WEAVE_RUST_ROOT") or Path(__file__).resolve().parents[2] / "rust")
@@ -433,11 +433,36 @@ def tier3(crate_dir: os.PathLike, *, plugin: str = "", clippy: bool = True,
     return _json_tier(args, 3, timeout)
 
 
+def put_component(text: str, component_id: str, entry: str) -> str:
+    """Manifest *text* with the ``[[component]]`` whose id is *component_id*
+    replaced by *entry* (a whole ``[[component]]`` table), or *entry*
+    appended: the other components and the set's own tables stay as they are."""
+    blocks = re.split(r"(?m)^(?=\[\[component\]\]\s*$)", text)
+    head, comps = blocks[0], blocks[1:]
+    ident = re.compile(r'(?m)^\s*id\s*=\s*"([^"]*)"')
+    kept = [b for b in comps if (ident.search(b) or [None, None])[1] != component_id]
+    entry = entry.strip() + "\n"
+    parts = [head.rstrip() + "\n"] + [b.rstrip() + "\n" for b in kept] + [entry]
+    return "\n".join(parts)
+
+
+def manifest_head(set_id: str, *, version: str = "0.1.0", description: str = "",
+                  capabilities: Mapping[str, Any] = None) -> str:
+    """A new set's ``[plugin]`` table (and ``[capabilities]``, if any)."""
+    caps = "".join(f"{k} = {json.dumps(v)}\n" for k, v in (capabilities or {}).items())
+    return (f'format = "weave-plugin 1.0"\n\n[plugin]\nid = "{set_id}"\nversion = "{version}"\n'
+            f'weave = ">=0.1, <0.2"\n' + (f"description = {json.dumps(description)}\n" if description else "")
+            + (f"\n[capabilities]\n{caps}" if caps else ""))
+
+
 def write_set(set_dir: os.PathLike, set_id: str, artefact: os.PathLike, provider: str = "native", *,
               component: Optional[str] = None, capabilities: Mapping[str, Any] = None,
               version: str = "0.1.0", description: str = "") -> Path:
-    """A plugin set holding one built component: its manifest and the
-    artefact under ``bin/`` (``weave-component --write`` writes the entry)."""
+    """Put a built component into the set at *set_dir*: the artefact under
+    ``bin/`` and its ``[[component]]`` entry (``weave-component``) in the
+    manifest, replacing the component of the same id. A set that does not
+    exist yet is made, its manifest headed by *set_id*, *version*,
+    *description* and *capabilities*."""
     set_dir, artefact = Path(set_dir), Path(artefact)
     (set_dir / "bin").mkdir(parents=True, exist_ok=True)
     manifest = set_dir / "weave-plugin.toml"
@@ -454,10 +479,9 @@ def write_set(set_dir: os.PathLike, set_id: str, artefact: os.PathLike, provider
     out = subprocess.run(args, capture_output=True, text=True, timeout=300)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip() or "weave-component failed")
-    caps = "".join(f"{k} = {json.dumps(v)}\n" for k, v in (capabilities or {}).items())
-    manifest.write_text(f'[plugin]\nid = "{set_id}"\nversion = "{version}"\nweave = ">=0.1, <0.2"\n'
-                        + (f"description = {json.dumps(description)}\n" if description else "")
-                        + (f"\n[capabilities]\n{caps}" if caps else "") + "\n" + out.stdout)
+    text = manifest.read_text() if manifest.is_file() else manifest_head(
+        set_id, version=version, description=description, capabilities=capabilities)
+    manifest.write_text(put_component(text, component, out.stdout))
     return set_dir
 
 

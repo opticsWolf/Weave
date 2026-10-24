@@ -143,3 +143,17 @@ def test_a_string_annotation_names_its_datatype(tmp_path, monkeypatch):
     f.write_text("from __future__ import annotations\n" + NODE_FILE.replace("def SumSquares", "def Deferred"))
     (d,) = declarations(load(f))
     assert [p["datatype"] for p in d["inputs"]] == ["ndarray", "float"]
+
+
+def test_a_set_keeps_its_other_components_when_one_is_written():
+    from weave.sdk.rust import manifest_head, put_component
+    text = manifest_head("s", description="two kinds", capabilities={"threads": True})
+    text = put_component(text, "s.a", '[[component]]\nid = "s.a"\nprovider = "native"\n')
+    text = put_component(text, "s.b", '[[component]]\nid = "s.b"\nprovider = "process"\n')
+    text = put_component(text, "s.a", '[[component]]\nid = "s.a"\nprovider = "wasm"\n')
+    assert text.count("[[component]]") == 2 and 'provider = "wasm"' in text and 'provider = "native"' not in text
+    assert text.index('id = "s.b"') < text.index('id = "s.a"'), "a replaced component goes last"
+    assert 'description = "two kinds"' in text and "threads = true" in text
+    import tomllib
+    doc = tomllib.loads(text)
+    assert doc["plugin"]["id"] == "s" and [c["id"] for c in doc["component"]] == ["s.b", "s.a"]

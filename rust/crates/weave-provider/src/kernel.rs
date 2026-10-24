@@ -58,6 +58,45 @@ fn as_port_type(v: Sdk, datatype: &str) -> Sdk {
     }
 }
 
+/// A list of numbers, or a rectangular list of such lists, as a float
+/// array; anything else is `None` (and goes the general way).
+fn numeric_list(value: &Value) -> Option<weave_array::Array> {
+    // Every number sits at one depth, under lists of one length per depth.
+    fn walk(v: &Value, depth: usize, shape: &mut Vec<usize>, leaf: &mut Option<usize>, flat: &mut Vec<f64>) -> Option<()> {
+        let x = match v {
+            Value::List(items) => {
+                if leaf.is_some_and(|d| depth >= d) {
+                    return None;
+                }
+                if shape.len() == depth {
+                    shape.push(items.len());
+                } else if shape[depth] != items.len() {
+                    return None;
+                }
+                return items.iter().try_for_each(|x| walk(x, depth + 1, shape, leaf, flat));
+            }
+            Value::Float(f) => *f,
+            Value::Int(i) => *i as f64,
+            _ => return None,
+        };
+        match *leaf {
+            None if depth == shape.len() => *leaf = Some(depth),
+            Some(d) if d == depth => {}
+            _ => return None,
+        }
+        flat.push(x);
+        Some(())
+    }
+    let Value::List(items) = value else { return None };
+    let (mut shape, mut leaf) = (Vec::new(), None);
+    let mut flat = Vec::with_capacity(items.len());
+    walk(value, 0, &mut shape, &mut leaf, &mut flat)?;
+    if flat.len() != shape.iter().product::<usize>() {
+        return None;
+    }
+    weave_array::Array::from_vec(flat, shape).ok()
+}
+
 /// The contract's value as an engine value.
 pub fn from_sdk(v: Sdk) -> Value {
     match v {
@@ -173,8 +212,18 @@ impl Kernel for PluginKernel {
         for (name, value) in inputs.iter() {
             match self.ports.iter().find(|(p, _)| p == name) {
                 Some((_, datatype)) => {
-                    let v = to_sdk(value).map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?;
-                    ports.push((name.clone(), as_port_type(v, datatype)));
+                    // A list of numbers for an array port goes as an array,
+                    // straight (not by way of JSON: a long signal costs a
+                    // JSON tree per compute otherwise).
+                    let direct = if datatype.eq_ignore_ascii_case("ndarray") { numeric_list(value) } else { None };
+                    let v = match direct {
+                        Some(a) => Sdk::Array(a),
+                        None => {
+                            let v = to_sdk(value).map_err(|e| KernelError::new(format!("input {name:?}: {e}")))?;
+                            as_port_type(v, datatype)
+                        }
+                    };
+                    ports.push((name.clone(), v));
                 }
                 None => {
                     if let Some(j) = value.native().to_json() {
@@ -241,4 +290,27 @@ fn state_value(api: u32, text: Option<&String>) -> Value {
     m.insert("api".to_string(), Value::Int(api as i64));
     m.insert("state".to_string(), text.map(Value::str).unwrap_or_default());
     Value::map(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(x: f64) -> Value {
+        Value::Float(x)
+    }
+
+    #[test]
+    fn a_list_of_numbers_is_an_array_and_anything_else_is_not() {
+        let flat = numeric_list(&Value::list(vec![f(1.0), Value::Int(2), f(3.5)])).unwrap();
+        assert_eq!((flat.shape().to_vec(), flat.to_f64()), (vec![3], vec![1.0, 2.0, 3.5]));
+        let rows = Value::list(vec![Value::list(vec![f(1.0), f(2.0)]), Value::list(vec![f(3.0), f(4.0)])]);
+        let grid = numeric_list(&rows).unwrap();
+        assert_eq!((grid.shape().to_vec(), grid.to_f64()), (vec![2, 2], vec![1.0, 2.0, 3.0, 4.0]));
+        let ragged = Value::list(vec![Value::list(vec![f(1.0), f(2.0)]), Value::list(vec![f(3.0)])]);
+        assert!(numeric_list(&ragged).is_none());
+        assert!(numeric_list(&Value::list(vec![f(1.0), Value::str("x")])).is_none());
+        assert!(numeric_list(&Value::list(vec![f(1.0), Value::list(vec![f(2.0)])])).is_none());
+        assert!(numeric_list(&f(1.0)).is_none(), "a number is not a list");
+    }
 }
