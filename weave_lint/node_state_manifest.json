@@ -538,7 +538,13 @@
       "suite": "weave.plugins.silk.nodes.agent",
       "file": "weave/plugins/silk/nodes/agent.py",
       "state_api": 1,
-      "signature": "sha256:22deafff59304e77f888dbf47ce4eccd83d0127d42b5daa9f7f509887921944d"
+      "signature": "sha256:4b747a40dd974ae4de902237e523140f90817e5b2bd8e3eade949a44b8b1b3a6"
+    },
+    "SilkClassifierNode": {
+      "suite": "weave.plugins.silk.nodes.classifier",
+      "file": "weave/plugins/silk/nodes/classifier.py",
+      "state_api": 1,
+      "signature": "sha256:1a6e5c72e4dfa28c1876702cb3c01f5bc33e8446a9be4c368cd6f2b7d2555606"
     },
     "SilkHookMonitorNode": {
       "suite": "weave.plugins.silk.nodes.hook_monitor",
@@ -713,6 +719,10 @@
     }
   },
   "widgets": {
+    "BandsTableWidget": {
+      "file": "weave/plugins/silk/widgets/bands_table.py",
+      "signature": "sha256:c31f5f67bc016aedc978c137e8856aa5cc1e08a5362e1ba20c6ff81647d74a8c"
+    },
     "CodeWidget": {
       "file": "weave/library/code/widgets/code_widget.py",
       "signature": "sha256:00a353d33a0a5637e1927c5d44e05589494b958df376c3f084ddc857f9bb0933"
