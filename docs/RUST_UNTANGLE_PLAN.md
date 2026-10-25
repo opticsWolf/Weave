@@ -1421,6 +1421,7 @@ What was built:
     - a kind name clash across publishers is still `WL316`;
     - a short-id grant moves to the full id.
   - Python (`tests/test_plugin_host.py`): the same through `PluginHost` and the control API. A session saved with a 1.0 set's kind reopens, and its ghost binds when the set loads again as `acme/saved`. The first-party suite gate loads Silk and Veil as `weave/silk` and `weave/veil` from `WEAVE_FIRST_PARTY_ROOTS`.
+- **Suites.** 00, 01 and 11 match the P4 baseline's 18 failures (1,621 passed); in 11 the intermittent F3 test passed. Silk: 834 passed, plus the 3 known collection errors.
 
 ### D2 (done): one `weave lint` command over two rule sets
 
