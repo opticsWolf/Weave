@@ -242,6 +242,7 @@ class CanvasControl(OwnerThread):
         self.host = CanvasHost(canvas, **host_options)
         self.server = weave_rs.ControlServer(self.host.target, self.host, drafts)
         self._init_owner()
+        self.pumping = True  # the timer pumps
         self._timer = QTimer()
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)

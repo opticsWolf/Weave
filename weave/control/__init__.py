@@ -237,12 +237,14 @@ def _raise(exc: Exception) -> None:
 class OwnerThread:
     """Calls from any thread, run on the thread that owns the server.
 
-    The server, the document and a plugin host are bound to the thread that
-    made them (``weave_rs.PluginHost`` is unsendable). :meth:`call` on that
-    thread runs at once; on another thread it queues the call and waits for
-    the owner to :meth:`pump` -- a canvas does on its timer, a headless
-    owner calls it in its loop. A call nobody pumps within *timeout*
-    seconds fails (``ControlError.UNSUPPORTED``) rather than hang."""
+    A plugin host is bound to the thread that made it (``weave_rs.PluginHost``
+    is unsendable), and a canvas to the GUI thread. :meth:`call` on the
+    owner thread runs at once. Once the owner pumps -- a canvas does on its
+    timer from the start, a headless owner by calling :meth:`pump` in its
+    loop -- a call on another thread is queued and waits for the next pump.
+    Until then it runs directly on the calling thread, as before (fine for
+    a document without a plugin host). A queued call nobody pumps within
+    *timeout* seconds fails (``ControlError.UNSUPPORTED``) rather than hang."""
 
     #: How long a call from another thread waits for the owner (seconds).
     timeout: float = 300.0
@@ -251,6 +253,8 @@ class OwnerThread:
         import queue
         self._owner = threading.get_ident()
         self._inbox: "queue.SimpleQueue" = queue.SimpleQueue()
+        #: Whether the owner pumps: calls from other threads queue only then.
+        self.pumping = False
 
     def _direct(self, method: str, params: Dict[str, Any]) -> Any:
         import weave_rs
@@ -260,7 +264,7 @@ class OwnerThread:
             _raise(exc)
 
     def call(self, method: str, **params: Any) -> Any:
-        if threading.get_ident() == self._owner:
+        if threading.get_ident() == self._owner or not self.pumping:
             return self._direct(method, params)
         from concurrent.futures import Future, TimeoutError as Timeout
         done: Future = Future()
@@ -280,6 +284,7 @@ class OwnerThread:
         import queue
         if threading.get_ident() != self._owner:
             raise ControlError(ControlError.UNSUPPORTED, "pump() runs on the thread that owns this Weave")
+        self.pumping = True
         n = 0
         while True:
             try:

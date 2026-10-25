@@ -1343,7 +1343,7 @@ These are the left-for-later items of P6 and P9 that do not need the `wasm32-was
 
 - `weave.control.OwnerThread`, the base of `LocalControl` and `CanvasControl`, makes `call` safe from any thread.
   - On the owner thread a call runs at once.
-  - On another thread the call is queued and waits until the owner `pump()`s: a canvas does on its timer, a headless owner in its loop.
+  - Once the owner pumps (a canvas on its timer from the start, a headless owner after its first `pump()`), a call on another thread is queued and waits for the next pump. Until then such a call runs directly, as before, which a document without a plugin host allows. Queuing from the start would hang Silk's control-seam tests, whose owner never pumps.
   - A call nobody pumps fails after `timeout` (300 s) with `UNSUPPORTED` and is dropped, not run late.
 - So Silk's tools, which run on a worker thread, can drive a canvas, or an in-process document with an unsendable `weave_rs.PluginHost`, directly.
 
@@ -1364,15 +1364,17 @@ These are the left-for-later items of P6 and P9 that do not need the `wasm32-was
 
 ### Tests
 
+- **Suites.** 00, 01 and 11 match the P4 baseline's failures (18 each). In 11, the intermittent F3 test passed. Silk: 831 passed, plus the 3 known collection errors.
 - **Python.**
   - `tests/test_control_plugins.py` (+2):
     - an unloaded set's kinds are gone, its open node runs on, and the rebuilt set loads with the node moved (`rebound`) and no undo step;
     - a kind moves from `scratch` to the set it was promoted to, which was refused while scratch owned the kind.
-  - `tests/test_control_threads.py` (4):
+  - `tests/test_control_threads.py` (5):
     - a worker's calls run on the owner, and reach an unsendable plugin host;
     - errors come back to the calling thread;
     - an unpumped call times out and is dropped, and only the owner pumps;
-    - a canvas serves a worker on its timer.
+    - a canvas serves a worker on its timer;
+    - until the owner pumps, a worker's call runs directly.
 - **Rust.**
   - `weave-control/tests/native_plugins.rs` (2, `--features plugins`):
     - load, list (unreviewed), evaluate, unload (the open node runs on), load again (moved), reload a rebuilt library;

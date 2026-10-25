@@ -39,6 +39,7 @@ def _in_thread(fn):
 def test_a_call_from_another_thread_runs_on_the_owner_when_it_pumps():
     from weave.plugin import PluginHost
     control = LocalControl(headless_document(), plugins=PluginHost(), drafts=True)
+    control.pump()
     t, out = _in_thread(lambda: [control.call("node.add", kind="weave.core.constant")["uid"],
                                  control.call("plugins.list")["sets"]])
     deadline = time.monotonic() + 30
@@ -53,6 +54,7 @@ def test_a_call_from_another_thread_runs_on_the_owner_when_it_pumps():
 
 def test_errors_come_back_to_the_calling_thread():
     control = LocalControl(headless_document())
+    control.pump()
     t, out = _in_thread(lambda: control.call("node.describe", uid="nope"))
     while t.is_alive():
         control.pump(wait=0.05)
@@ -62,6 +64,7 @@ def test_errors_come_back_to_the_calling_thread():
 
 def test_a_call_nobody_pumps_fails_instead_of_hanging():
     control = LocalControl(headless_document())
+    control.pump()  # the owner says it pumps: other threads' calls queue from now on
     control.timeout = 0.2
     t, out = _in_thread(lambda: control.call("graph.describe"))
     t.join(10)
@@ -98,3 +101,10 @@ def test_a_canvas_serves_calls_from_a_worker_on_its_timer(monkeypatch):
     finally:
         control.close()
         canvas.undo_manager.clear()
+
+
+def test_until_the_owner_pumps_a_call_from_another_thread_runs_directly():
+    control = LocalControl(headless_document())
+    t, out = _in_thread(lambda: control.call("graph.describe"))
+    t.join(30)
+    assert out.get("value", {}).get("nodes") == [], out
