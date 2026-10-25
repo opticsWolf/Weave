@@ -39,13 +39,23 @@ use serde_json::{json, Value as J};
 use weave_core::declaration::Declaration;
 use weave_lint::{Finding, Severity};
 
-pub use capability::{Capabilities, Grant, Grants};
+pub use capability::{is_sha256, utc_now, Capabilities, Grant, Grants, Pin};
 
 /// The id of a project's scratch set: where kinds nobody has reviewed yet
 /// load (Silk's node-dev puts agent-built kernels there). Its kinds carry
 /// the tag [`UNREVIEWED`], and `plugins.list` marks the set, so front ends
 /// can show them as unreviewed; a kind leaves it when promoted.
 pub const SCRATCH_SET: &str = "scratch";
+
+/// The scratch set whose components are all WASM (D3): agent-built kernels
+/// that run sandboxed by the set's grants. Its kinds are unreviewed too.
+pub const SCRATCH_WASM_SET: &str = "scratch_wasm";
+
+/// Whether the set with short id *id* is a scratch set (its kinds are
+/// unreviewed).
+pub fn is_scratch(id: &str) -> bool {
+    id == SCRATCH_SET || id == SCRATCH_WASM_SET
+}
 
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
@@ -747,6 +757,67 @@ impl Host {
         self.namespaces.release(&id)
     }
 
+    /// Pin the build of *component* of the loaded set *set* (full or short
+    /// id) that is on disk now as approved for good (D3, "always approve
+    /// this build"): kept with the project's grants by its SHA-256, which
+    /// must be *sha256*. Only a WASM component's build can be pinned: native
+    /// and Python code runs with the host's authority and is asked about
+    /// every time. Returns the pin as JSON. The caller saves the grants.
+    pub fn pin(&mut self, set: &str, component: &str, sha256: &str, at: &str) -> Result<J, String> {
+        let id = self.resolve_set(set)?;
+        let held = &self.loaded[&id];
+        let Some(lc) = held.components.iter().find(|c| c.component.id == component) else {
+            return Err(format!("{id} has no started component {component}"));
+        };
+        if lc.component.provider != ProviderKind::Wasm {
+            return Err(format!("{component} is a {} component: only a WASM build, sandboxed by its set's \
+                                grants, can be pinned", lc.component.provider.as_str()));
+        }
+        if !capability::is_sha256(sha256) {
+            return Err(format!("{sha256:?} is not a SHA-256 (64 lower-case hex digits)"));
+        }
+        let artefact = held.dir.join(lc.component.path.as_deref().unwrap_or(""));
+        let on_disk = resolve::sha256_file(&artefact).map_err(|e| format!("{}: {e}", artefact.display()))?;
+        if on_disk != sha256 {
+            return Err(format!("{component}'s build is {on_disk}, not {sha256}: only the build approved can be pinned"));
+        }
+        let new = self.grants.pin(&id, component, sha256, at);
+        Ok(json!({"set": id, "component": component, "sha256": sha256, "at": at, "new": new}))
+    }
+
+    /// Take back pins of *set* (full id, or a short id naming one loaded set
+    /// or one set on record): of *component* and of the build *sha256* when
+    /// given, else all. How many went. The caller saves the grants.
+    pub fn unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> usize {
+        let id = self.record_id(set);
+        self.grants.unpin(&id, component, sha256)
+    }
+
+    /// The pinned builds, of one set (full or short id) or of all:
+    /// `[{set, component, sha256, at}]`.
+    pub fn pins(&self, set: Option<&str>) -> Vec<J> {
+        let only = set.map(|s| self.record_id(s));
+        self.grants
+            .sets
+            .iter()
+            .filter(|(id, _)| only.as_ref().map_or(true, |o| o == *id))
+            .flat_map(|(id, g)| g.pins.iter().map(move |p| {
+                let mut j = p.to_json();
+                j["set"] = json!(id);
+                j
+            }))
+            .collect()
+    }
+
+    /// A set's id as the grants keep it: a loaded set's full id, else the
+    /// one set on record with that short id, else *id* as given.
+    fn record_id(&self, id: &str) -> String {
+        self.resolve_set(id).ok().unwrap_or_else(|| {
+            let recorded: Vec<String> = self.grants.sets.keys().cloned().collect();
+            resolve::requirement_target(id, recorded.iter()).ok().flatten().unwrap_or_else(|| id.to_string())
+        })
+    }
+
     /// The full id of a loaded set named by its full id or its short id
     /// (`weave/<id>` first, else the only one; several is `WL325`).
     pub fn resolve_set(&self, id: &str) -> Result<String, String> {
@@ -786,7 +857,7 @@ impl Host {
                 "skipped": s.skipped.iter().map(|(c, why)| json!({"id": c.id, "why": why})).collect::<Vec<_>>(),
                 "granted": s.granted.to_json(),
                 "badge": s.findings.iter().filter(|f| f.severity != Severity::Info).count(),
-                "unreviewed": s.manifest.id == SCRATCH_SET,
+                "unreviewed": is_scratch(&s.manifest.id),
             })).collect::<Vec<_>>(),
             "grants": self.grants.to_json(),
         })

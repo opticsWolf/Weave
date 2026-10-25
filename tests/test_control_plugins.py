@@ -11,11 +11,14 @@ Plugin sets through the control API (``weave-control 1.1-draft``).
 ``plugins.load``, ``plugins.list``, ``plugins.reload`` and ``plugins.unload`` reach a
 :class:`weave.plugin.PluginHost` lent to the server; ``document.reconcile``
 binds ghosts; ``node.form`` gives a node's control rows with its values.
-The API never grants a capability. The draft is served only with drafts
-on. The components are the SDK's ``demo-kernels`` crate, built with cargo.
+The API never grants a capability. ``plugins.pin`` keeps a person's
+"always approve this build" for a WASM build by its SHA-256, in the
+project's grants (D3). The draft is served only with drafts on. The
+components are the SDK's ``demo-kernels`` crate, built with cargo.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -49,7 +52,21 @@ def library() -> Path:
     return GUESTS / "debug" / "libdemo_kernels.so"
 
 
-def _write_set(root: Path, set_id: str, artefact: Path, extra_caps: str = "") -> Path:
+@pytest.fixture(scope="module")
+def component() -> Path:
+    """demo-kernels as a WASM component (D3), or a skip without the target."""
+    cargo = shutil.which("cargo")
+    if cargo is None:
+        pytest.skip("no cargo to build demo-kernels")
+    out = subprocess.run([cargo, "build", "--manifest-path", str(RUST / "plugins/demo-kernels/Cargo.toml"),
+                          "-p", "demo-kernels", "--lib", "--release", "--target", "wasm32-wasip2"],
+                         capture_output=True, text=True, timeout=1800, env={**os.environ, "CARGO_TARGET_DIR": str(GUESTS)})
+    if out.returncode != 0:
+        pytest.skip("no wasm32-wasip2 target: " + out.stderr[-300:])
+    return GUESTS / "wasm32-wasip2" / "release" / "demo_kernels.wasm"
+
+
+def _write_set(root: Path, set_id: str, artefact: Path, extra_caps: str = "", provider: str = "native") -> Path:
     d = root / set_id
     (d / "bin").mkdir(parents=True)
     shutil.copy2(artefact, d / "bin" / artefact.name)
@@ -66,7 +83,7 @@ def _write_set(root: Path, set_id: str, artefact: Path, extra_caps: str = "") ->
 
         [[component]]
         id = "{set_id}.kernels"
-        provider = "native"
+        provider = "{provider}"
         path = "bin/{artefact.name}"
         contract = "weave-node 1.1"
         nodes = [{nodes}]
@@ -275,3 +292,34 @@ def test_a_canvas_serves_the_draft(monkeypatch):
     finally:
         control.close()
         canvas.undo_manager.clear()
+
+
+def test_a_wasm_build_is_pinned_by_its_digest_and_native_code_never(tmp_path, library, component):
+    """D3: "always approve this build", kept with the project's grants."""
+    import hashlib
+    from weave.plugin import PluginHost, grant_all
+    wasm = _write_set(tmp_path / "w", "scratch_wasm", component, provider="wasm")
+    native = _write_set(tmp_path / "n", "tools", library)
+    host = PluginHost(ask=grant_all, project=tmp_path / "project")
+    control = LocalControl(headless_document(), plugins=host, drafts=True)
+    assert control.call("plugins.load", roots=[str(tmp_path / "w")])["loaded"] == ["local/scratch_wasm"]
+    digest = hashlib.sha256((wasm / "bin" / component.name).read_bytes()).hexdigest()
+    pin = control.call("plugins.pin", set="scratch_wasm", component="scratch_wasm.kernels", sha256=digest)
+    assert pin["set"] == "local/scratch_wasm" and pin["new"] and pin["at"].endswith("Z")
+    assert host.pinned("scratch_wasm", "scratch_wasm.kernels", digest)
+    grants = json.loads((tmp_path / "project" / ".weave" / "grants.json").read_text())
+    assert grants["sets"]["local/scratch_wasm"]["pins"][0]["sha256"] == digest
+    with pytest.raises(ControlError, match="only the build approved"):
+        control.call("plugins.pin", set="scratch_wasm", component="scratch_wasm.kernels", sha256="0" * 64)
+    # Native code: asked about every time, never pinned.
+    other = PluginHost(ask=grant_all)
+    other_control = LocalControl(headless_document(), plugins=other, drafts=True)
+    assert other_control.call("plugins.load", roots=[str(tmp_path / "n")])["loaded"] == ["local/tools"]
+    lib_digest = hashlib.sha256((native / "bin" / library.name).read_bytes()).hexdigest()
+    with pytest.raises(ControlError, match="only a WASM build"):
+        other_control.call("plugins.pin", set="tools", component="tools.kernels", sha256=lib_digest)
+    # Read back in a new host on the project; revocable.
+    again = PluginHost(ask=grant_all, project=tmp_path / "project")
+    assert [p["sha256"] for p in again.pins()] == [digest]
+    assert again.unpin("scratch_wasm") == 1 and again.pins() == []
+    assert PluginHost(ask=grant_all, project=tmp_path / "project").pins() == []

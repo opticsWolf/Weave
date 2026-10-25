@@ -55,7 +55,8 @@ pub const CONTRACT: &str = "weave-control";
 /// Its revision.
 pub const REVISION: &str = "1.0";
 /// The draft revision a server also serves when drafts are on: 1.0 plus
-/// `plugins.list`, `plugins.load`, `plugins.reload`, `plugins.unload`, `document.reconcile`,
+/// `plugins.list`, `plugins.load`, `plugins.reload`, `plugins.unload`, `plugins.pins`,
+/// `plugins.pin`, `plugins.unpin`, `document.reconcile`,
 /// `node.form`, `types.connects` and `node.timing`.
 pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
@@ -307,6 +308,26 @@ pub trait Session {
     /// running the old build until a set provides the kind again.
     fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
         let _ = set;
+        Err(no_plugins())
+    }
+
+    /// The pinned builds (`plugins.pins`, 1.1-draft, D3): `{"pins": [{set,
+    /// component, sha256, at}]}`, of *set* or of all.
+    fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
+        let _ = set;
+        Err(no_plugins())
+    }
+
+    /// Pin the build *sha256* of *set*'s WASM *component* (`plugins.pin`):
+    /// `{"set", "component", "sha256", "at", "new"}`.
+    fn plugins_pin(&mut self, set: &str, component: &str, sha256: &str) -> Result<J, RpcError> {
+        let _ = (set, component, sha256);
+        Err(no_plugins())
+    }
+
+    /// Take back *set*'s pins (`plugins.unpin`): `{"set", "removed"}`.
+    fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+        let _ = (set, component, sha256);
         Err(no_plugins())
     }
 
@@ -804,6 +825,18 @@ impl Control {
             "plugins.unload" => {
                 let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unload: \"set\" is required"))?;
                 s.plugins_unload(&set)
+            }
+            "plugins.pins" => s.plugins_pins(p.opt_str("set")?.as_deref()),
+            "plugins.pin" => {
+                let need = |k: &str| -> Result<String, RpcError> {
+                    p.opt_str(k)?.ok_or_else(|| RpcError::params(format!("plugins.pin: \"{k}\" is required")))
+                };
+                let (set, component, sha256) = (need("set")?, need("component")?, need("sha256")?);
+                s.plugins_pin(&set, &component, &sha256)
+            }
+            "plugins.unpin" => {
+                let set = p.opt_str("set")?.ok_or_else(|| RpcError::params("plugins.unpin: \"set\" is required"))?;
+                s.plugins_unpin(&set, p.opt_str("component")?.as_deref(), p.opt_str("sha256")?.as_deref())
             }
             "document.reconcile" => s.reconcile(),
             "types.connects" => {

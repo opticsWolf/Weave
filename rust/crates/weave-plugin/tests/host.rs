@@ -358,3 +358,47 @@ fn a_grant_kept_under_a_short_id_moves_to_the_full_id() {
     let text = std::fs::read_to_string(&grants_file).unwrap();
     assert!(text.contains("local/veil"), "{text}");
 }
+
+#[test]
+fn only_a_loaded_wasm_build_that_is_on_disk_can_be_pinned() {
+    // D3: "always approve this build" is a pin on the build's SHA-256.
+    let tmp = Tmp::new("pin");
+    let wasm = "[[component]]\nid = \"scratch_wasm.gain\"\nprovider = \"wasm\"\npath = \"bin/gain.wasm\"\n\
+                contract = \"weave-node 1.0\"\nnodes = [\"Gain\"]\n";
+    let dir = tmp.set("scratch_wasm", &set11("local", "scratch_wasm", "", wasm));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::write(dir.join("bin/gain.wasm"), b"\0asm build one").unwrap();
+    tmp.set("tools", &set11("acme", "tools", "", &python("tools.ui", "tools")));
+    let info = host_info("0.1.3", &[ProviderKind::Python, ProviderKind::Wasm], &[], Policy { drafts: true }).unwrap();
+    let mut h = Host::new(info, Grants::in_memory());
+    let mut p = Fake::default().with("scratch_wasm.gain", vec![decl("Gain", &[])]).with("tools.ui", vec![decl("Tool", &[])]);
+    let report = h.load(std::slice::from_ref(&tmp.0), &mut p, &mut Always(true));
+    assert_eq!(report.loaded(), ["acme/tools", "local/scratch_wasm"], "{:?}", report.summary());
+    assert_eq!(h.to_json()["sets"][1]["unreviewed"], json!(true), "a scratch set");
+
+    use sha2::Digest;
+    let digest = |bytes: &[u8]| -> String { sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect() };
+    let one = digest(b"\0asm build one");
+    let pin = h.pin("scratch_wasm", "scratch_wasm.gain", &one, "2026-10-25T10:00:00Z").unwrap();
+    assert_eq!((pin["set"].as_str(), pin["new"].as_bool()), (Some("local/scratch_wasm"), Some(true)));
+    assert!(h.grants.pinned("local/scratch_wasm", "scratch_wasm.gain", &one));
+    assert_eq!(h.pins(Some("scratch_wasm")).len(), 1);
+    assert_eq!(h.pins(None)[0]["sha256"], json!(one));
+
+    // Not another digest than the build on disk, not native or Python code,
+    // not a component the set does not have.
+    let two = digest(b"\0asm build two");
+    assert!(h.pin("scratch_wasm", "scratch_wasm.gain", &two, "t").unwrap_err().contains("only the build approved"));
+    assert!(h.pin("tools", "tools.ui", &one, "t").unwrap_err().contains("only a WASM build"));
+    assert!(h.pin("scratch_wasm", "scratch_wasm.nothing", &one, "t").unwrap_err().contains("no started component"));
+    assert!(h.pin("scratch_wasm", "scratch_wasm.gain", "ABC", "t").unwrap_err().contains("not a SHA-256"));
+
+    // A rebuild is another digest: the pin does not cover it.
+    std::fs::write(dir.join("bin/gain.wasm"), b"\0asm build two").unwrap();
+    assert!(!h.grants.pinned("local/scratch_wasm", "scratch_wasm.gain", &two));
+
+    // Revocable by the short id, after the set is gone too.
+    h.unload("scratch_wasm");
+    assert_eq!(h.unpin("scratch_wasm", None, Some(&one)), 1);
+    assert!(h.pins(None).is_empty());
+}

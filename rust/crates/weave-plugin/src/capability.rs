@@ -12,6 +12,13 @@
 //! cannot be fenced, so for them the grant is the person's informed yes,
 //! recorded, and the declaration lint holds each node's own `capabilities`
 //! to what its set asked for (`WL319`).
+//!
+//! The same record keeps a set's *pinned builds* (D3): "always approve this
+//! build", answered for a WASM component's artefact by its SHA-256. A pin
+//! is the person's standing yes to *load* that exact build without being
+//! asked (the asker that honours it is the one that asks, such as Silk's
+//! node-dev floor); it grants no capability, is void for any other digest,
+//! and goes with [`Grants::revoke`] or [`Grants::unpin`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -341,6 +348,47 @@ pub struct Grant {
     pub version: String,
     pub granted: Capabilities,
     pub refused: Capabilities,
+    /// Builds approved for good (D3), oldest first.
+    pub pins: Vec<Pin>,
+}
+
+/// One pinned build: a component's artefact by its SHA-256.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pin {
+    pub component: String,
+    /// Lower-case hex.
+    pub sha256: String,
+    /// When it was pinned, as the caller wrote it (an ISO 8601 time).
+    pub at: String,
+}
+
+impl Pin {
+    pub fn to_json(&self) -> J {
+        json!({"component": self.component, "sha256": self.sha256, "at": self.at})
+    }
+}
+
+/// Now, in UTC, as an ISO 8601 time to the second (`2026-10-25T10:00:00Z`):
+/// when a pin was made.
+pub fn utc_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Howard Hinnant's days-to-civil.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3_600, rem % 3_600 / 60, rem % 60)
+}
+
+/// Whether *digest* reads as a SHA-256: 64 lower-case hex digits.
+pub fn is_sha256(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// What a project granted, set by set (`.weave/grants.json`).
@@ -386,7 +434,19 @@ impl Grants {
             let version = entry.get("version").and_then(J::as_str).unwrap_or("").to_string();
             let granted = Capabilities::from_json(entry.get("granted").unwrap_or(&json!({}))).0;
             let refused = Capabilities::from_json(entry.get("refused").unwrap_or(&json!({}))).0;
-            self.sets.insert(id.clone(), Grant { version, granted, refused });
+            let pins = entry
+                .get("pins")
+                .and_then(J::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    let text = |k: &str| p.get(k).and_then(J::as_str).unwrap_or("").to_string();
+                    let pin = Pin { component: text("component"), sha256: text("sha256"), at: text("at") };
+                    // A pin that does not read is no pin: it is asked again.
+                    (!pin.component.is_empty() && is_sha256(&pin.sha256)).then_some(pin)
+                })
+                .collect();
+            self.sets.insert(id.clone(), Grant { version, granted, refused, pins });
         }
         Ok(())
     }
@@ -396,7 +456,11 @@ impl Grants {
             .sets
             .iter()
             .map(|(id, g)| {
-                (id.clone(), json!({"version": g.version, "granted": g.granted.to_json(), "refused": g.refused.to_json()}))
+                let mut entry = json!({"version": g.version, "granted": g.granted.to_json(), "refused": g.refused.to_json()});
+                if !g.pins.is_empty() {
+                    entry["pins"] = J::Array(g.pins.iter().map(Pin::to_json).collect());
+                }
+                (id.clone(), entry)
             })
             .collect();
         json!({"format": GRANTS_FORMAT, "sets": sets})
@@ -463,6 +527,39 @@ impl Grants {
     pub fn revoke(&mut self, id: &str) {
         self.sets.remove(id);
     }
+
+    /// Pin *sha256* as an approved build of *id*'s *component* (D3). Whether
+    /// it is new. The caller has checked that the artefact is that digest
+    /// and that the component is WASM: a pin is never kept for native code.
+    pub fn pin(&mut self, id: &str, component: &str, sha256: &str, at: &str) -> bool {
+        if self.pinned(id, component, sha256) {
+            return false;
+        }
+        let entry = self.sets.entry(id.to_string()).or_default();
+        entry.pins.push(Pin { component: component.to_string(), sha256: sha256.to_string(), at: at.to_string() });
+        true
+    }
+
+    /// Whether *id*'s *component* has the build *sha256* pinned.
+    pub fn pinned(&self, id: &str, component: &str, sha256: &str) -> bool {
+        self.sets
+            .get(id)
+            .is_some_and(|g| g.pins.iter().any(|p| p.component == component && p.sha256 == sha256))
+    }
+
+    /// *id*'s pins, oldest first.
+    pub fn pins(&self, id: &str) -> &[Pin] {
+        self.sets.get(id).map(|g| g.pins.as_slice()).unwrap_or_default()
+    }
+
+    /// Take back *id*'s pins: those of *component* when given, of the build
+    /// *sha256* when given, else all. How many went.
+    pub fn unpin(&mut self, id: &str, component: Option<&str>, sha256: Option<&str>) -> usize {
+        let Some(g) = self.sets.get_mut(id) else { return 0 };
+        let before = g.pins.len();
+        g.pins.retain(|p| !(component.map_or(true, |c| p.component == c) && sha256.map_or(true, |d| p.sha256 == d)));
+        before - g.pins.len()
+    }
 }
 
 #[cfg(test)]
@@ -495,6 +592,53 @@ mod tests {
             r
         };
         assert_eq!(round.sets, g.sets);
+    }
+
+    #[test]
+    fn now_reads_as_an_iso_time() {
+        let now = utc_now();
+        assert_eq!((now.len(), &now[4..5], &now[10..11], &now[19..]), (20, "-", "T", "Z"), "{now}");
+        assert!(now.as_str() >= "2026-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn a_pinned_build_is_one_digest_kept_with_the_grants_and_revocable() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let mut g = Grants::in_memory();
+        assert!(g.pin("local/scratch_wasm", "scratch_wasm.gain", &a, "2026-10-25T10:00:00Z"));
+        assert!(!g.pin("local/scratch_wasm", "scratch_wasm.gain", &a, "later"), "pinned once");
+        assert!(g.pinned("local/scratch_wasm", "scratch_wasm.gain", &a));
+        assert!(!g.pinned("local/scratch_wasm", "scratch_wasm.gain", &b), "void for any other digest");
+        assert!(!g.pinned("local/scratch_wasm", "scratch_wasm.other", &a), "and for another component");
+        assert!(!g.pinned("local/other", "scratch_wasm.gain", &a), "and for another set");
+        assert!(g.unanswered("local/scratch_wasm", &caps(json!({"threads": true}))).threads, "a pin grants nothing");
+        g.pin("local/scratch_wasm", "scratch_wasm.gain", &b, "2026-10-25T11:00:00Z");
+        // Kept in the record, and read back.
+        let text = g.to_json();
+        assert_eq!(text["sets"]["local/scratch_wasm"]["pins"][1]["sha256"], json!(b));
+        let mut round = Grants::in_memory();
+        round.read_json(&text).unwrap();
+        assert_eq!(round.sets, g.sets);
+        // A pin that does not read is dropped (it is asked again).
+        let mut bad = text.clone();
+        bad["sets"]["local/scratch_wasm"]["pins"][0]["sha256"] = json!("not a digest");
+        let mut r = Grants::in_memory();
+        r.read_json(&bad).unwrap();
+        assert_eq!(r.pins("local/scratch_wasm").len(), 1);
+        // A record without pins writes none (older readers see what they knew).
+        assert!(Grants::in_memory().to_json()["sets"].as_object().unwrap().is_empty());
+        // Revocable: one build, or all.
+        assert_eq!(g.unpin("local/scratch_wasm", None, Some(&a)), 1);
+        assert!(!g.pinned("local/scratch_wasm", "scratch_wasm.gain", &a));
+        assert!(g.pinned("local/scratch_wasm", "scratch_wasm.gain", &b));
+        g.revoke("local/scratch_wasm");
+        assert!(g.pins("local/scratch_wasm").is_empty(), "revoke takes the pins too");
+        // Moved with the rest of the record (D1's short-id grants).
+        let mut old = Grants::in_memory();
+        old.pin("scratch_wasm", "scratch_wasm.gain", &a, "t");
+        assert!(old.adopt("scratch_wasm", "local/scratch_wasm"));
+        assert!(old.pinned("local/scratch_wasm", "scratch_wasm.gain", &a));
     }
 
     #[test]

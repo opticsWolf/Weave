@@ -259,7 +259,7 @@ impl Running {
             project: project.map(Path::to_path_buf),
         };
         let backend = open(&place, component, threads)?;
-        let scratch = set.manifest.id == weave_plugin::SCRATCH_SET;
+        let scratch = weave_plugin::is_scratch(&set.manifest.id);
         let entries = backend
             .declarations()
             .iter()

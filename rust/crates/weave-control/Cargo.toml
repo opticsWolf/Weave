@@ -24,3 +24,6 @@ serde_json.workspace = true
 [[bin]]
 name = "weave-control"
 path = "src/bin/weave-control.rs"
+
+[dev-dependencies]
+sha2.workspace = true

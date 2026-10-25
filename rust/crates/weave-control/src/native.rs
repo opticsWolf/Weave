@@ -124,6 +124,21 @@ impl Session for NativeSession {
     fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
         self.plugins_mut()?.unload(set)
     }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
+        self.plugins_mut()?.pins(set)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_pin(&mut self, set: &str, component: &str, sha256: &str) -> Result<J, RpcError> {
+        self.plugins_mut()?.pin(set, component, sha256)
+    }
+
+    #[cfg(feature = "plugins")]
+    fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+        self.plugins_mut()?.unpin(set, component, sha256)
+    }
 }
 
 #[cfg(feature = "plugins")]

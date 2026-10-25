@@ -116,8 +116,8 @@ def to_json(value: Any) -> Any:
 # ── plugin sets through the API (1.1-draft) ──────────────────────────────
 
 class PluginHooks:
-    """The hooks ``plugins.list``, ``plugins.load``, ``plugins.reload`` and
-    ``plugins.unload`` call, over :attr:`plugins` (a :class:`weave.plugin.PluginHost`, or
+    """The hooks ``plugins.list``, ``plugins.load``, ``plugins.reload``,
+    ``plugins.unload``, ``plugins.pins``, ``plugins.pin`` and ``plugins.unpin`` call, over :attr:`plugins` (a :class:`weave.plugin.PluginHost`, or
     ``None``: the methods are unsupported). :attr:`plugin_roots` are the
     roots a load without ``roots`` uses (``None``: the plugin host's
     defaults)."""
@@ -173,6 +173,18 @@ class PluginHooks:
                                f"no loaded plugin set {set_id!r} (loaded: {', '.join(host.loaded) or 'none'})")
         kinds = host.unload(full)
         return {"set": full, "kinds": kinds, "open": host.open_nodes(kinds)}
+
+    def plugins_pins(self, set_id: Optional[str]) -> Dict[str, Any]:
+        return {"pins": self._plugin_host().pins(set_id)}
+
+    def plugins_pin(self, set_id: str, component: str, sha256: str) -> Dict[str, Any]:
+        try:
+            return self._plugin_host().pin(set_id, component, sha256)
+        except ValueError as exc:
+            raise ControlError(ControlError.REFUSED, str(exc)) from None
+
+    def plugins_unpin(self, set_id: str, component: Optional[str], sha256: Optional[str]) -> Dict[str, Any]:
+        return {"set": set_id, "removed": self._plugin_host().unpin(set_id, component, sha256)}
 
 
 # ── serving a headless document ──────────────────────────────────────────
