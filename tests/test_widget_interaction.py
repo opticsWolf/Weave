@@ -740,7 +740,12 @@ def test_F3_focus_frames_the_whole_node_not_the_fragment_clicked():
     node._width = 2400.0
     node._total_height = 1800.0
     node.update()
-    pump(50)
+    # The scene grows to fit it on a 50 ms debounce after the scene's
+    # changed signal; until then centerOn clamps to the old scene rect.
+    for _ in range(40):
+        pump(25)
+        if canvas.sceneRect().contains(node.sceneBoundingRect()):
+            break
 
     view._focus_on_item(port)
     pump(50)

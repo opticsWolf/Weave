@@ -41,8 +41,8 @@ def _source(suite: str):
     return None
 
 
-# Silk: the 19 nodes of the pinned submodule.
-@pytest.mark.parametrize("suite,expected", [("silk", 19), ("veil", 22)])
+# Silk: the 20 nodes of the pinned submodule.
+@pytest.mark.parametrize("suite,expected", [("silk", 20), ("veil", 22)])
 def test_a_plugin_set_emits_declarations_that_lint_clean(suite, expected):
     base = _source(suite)
     if base is None:
