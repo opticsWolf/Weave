@@ -34,6 +34,29 @@ fn demo_library() -> PathBuf {
     .clone()
 }
 
+/// demo-kernels as a WASM component (`wasm32-wasip2`), or `None` on a
+/// machine without the target.
+#[cfg(feature = "plugins-wasm")]
+fn demo_component() -> Option<PathBuf> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| {
+        let target = workspace().join("target").join("p4-guests");
+        let out = Command::new(env!("CARGO"))
+            .args(["build", "--manifest-path"])
+            .arg(workspace().join("plugins/demo-kernels/Cargo.toml"))
+            .args(["-p", "demo-kernels", "--lib", "--release", "--target", "wasm32-wasip2"])
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .expect("cargo");
+        if !out.status.success() {
+            eprintln!("no wasm32-wasip2 build: {}", String::from_utf8_lossy(&out.stderr));
+            return None;
+        }
+        Some(target.join("wasm32-wasip2").join("release").join("demo_kernels.wasm"))
+    })
+    .clone()
+}
+
 fn fresh(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("weave-native-plugins-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -130,5 +153,65 @@ fn without_a_plugin_host_or_a_grant_nothing_loads() {
     let report = ok(&mut c, &mut s, "plugins.load", json!({}));
     assert_eq!(report["refused"], json!(["local/netty"]), "the API never grants: {report}");
     assert_eq!(ok(&mut c, &mut s, "plugins.list", json!({}))["refused"][0]["id"], "local/netty");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(feature = "plugins-wasm")]
+#[test]
+fn a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants() {
+    // D3: "always approve this build", kept with the project's grants.
+    let Some(wasm) = demo_component() else { return };
+    let root = fresh("pin");
+    let (wasm_root, native_root) = (root.join("wasm"), root.join("native"));
+    let dir = wasm_root.join("scratch_wasm");
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    std::fs::copy(&wasm, dir.join("bin/demo.wasm")).unwrap();
+    std::fs::write(dir.join("weave-plugin.toml"),
+        "[plugin]\nid = \"scratch_wasm\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n\
+         [[component]]\nid = \"scratch_wasm.demo\"\nprovider = \"wasm\"\npath = \"bin/demo.wasm\"\n\
+         contract = \"weave-node 1.1\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n").unwrap();
+    write_set(&native_root, "scratch");
+    let grants = root.join("project/.weave/grants.json");
+    let mut c = Control::new().with_drafts(true);
+    let mut s = NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    let report = ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(report["loaded"], json!(["local/scratch_wasm"]), "{report}");
+    assert_eq!(ok(&mut c, &mut s, "plugins.list", json!({}))["sets"][0]["unreviewed"], json!(true), "a scratch set");
+    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": [1.0, 2.0]}}))["uid"]
+        .as_str().unwrap().to_string();
+    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "DemoGain", "params": {"k": 3.0}}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "wire.connect", json!({"src": k, "output": "out", "dst": g, "input": "signal", "check_types": false}));
+    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([3.0, 6.0]),
+               "the SDK's WASM build computes");
+
+    let digest = |p: &Path| -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(std::fs::read(p).unwrap()).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    let one = digest(&dir.join("bin/demo.wasm"));
+    assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({}))["pins"], json!([]));
+    let pin = ok(&mut c, &mut s, "plugins.pin", json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": one}));
+    assert_eq!((pin["set"].as_str(), pin["new"].as_bool()), (Some("local/scratch_wasm"), Some(true)), "{pin}");
+    let kept: J = serde_json::from_str(&std::fs::read_to_string(&grants).unwrap()).unwrap();
+    assert_eq!(kept["sets"]["local/scratch_wasm"]["pins"][0]["sha256"], json!(one), "in the project's grants: {kept}");
+    assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({"set": "scratch_wasm"}))["pins"][0]["component"], "scratch_wasm.demo");
+
+    // Never another digest; never native code.
+    let other = c.call(&mut s, "plugins.pin", &json!({"set": "scratch_wasm", "component": "scratch_wasm.demo", "sha256": "0".repeat(64)}));
+    assert!(other.is_err_and(|e| e.message.contains("only the build approved")));
+    let mut n = NativeSession::with_plugins(vec![native_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    ok(&mut c, &mut n, "plugins.load", json!({}));
+    let lib = native_root.join("scratch/bin").join(demo_library().file_name().unwrap());
+    let native = c.call(&mut n, "plugins.pin", &json!({"set": "scratch", "component": "scratch.kernels", "sha256": digest(&lib)}));
+    assert!(native.is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("only a WASM build")));
+    drop(n);
+
+    // A new session reads the pin back; unpinning takes it out of the file.
+    drop(s);
+    let mut s = NativeSession::with_plugins(vec![wasm_root.clone()], Some(grants.as_path()), true, None).unwrap();
+    assert_eq!(ok(&mut c, &mut s, "plugins.pins", json!({}))["pins"][0]["sha256"], json!(one));
+    assert_eq!(ok(&mut c, &mut s, "plugins.unpin", json!({"set": "scratch_wasm"}))["removed"], json!(1));
+    let kept: J = serde_json::from_str(&std::fs::read_to_string(&grants).unwrap()).unwrap();
+    assert!(kept["sets"]["local/scratch_wasm"].get("pins").is_none(), "{kept}");
     let _ = std::fs::remove_dir_all(&root);
 }

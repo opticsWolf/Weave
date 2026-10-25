@@ -156,7 +156,7 @@ def world(module: Any) -> type:
             except Err:
                 raise
             except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
-                raise Err(f"{type(exc).__name__}: {exc}")
+                raise Err(f"{type(exc).__name__}: {exc}") from exc
 
         def migrate(self, kind: str, from_api: int, state: str) -> str:
             hook = getattr(defs.get(kind), "migrate_state", None)
@@ -164,7 +164,7 @@ def world(module: Any) -> type:
                 try:
                     return json.dumps(hook(json.loads(state) if state else {}, from_api))
                 except Exception as exc:  # noqa: BLE001
-                    raise Err(f"{type(exc).__name__}: {exc}")
+                    raise Err(f"{type(exc).__name__}: {exc}") from exc
             return state
 
     return WitWorld

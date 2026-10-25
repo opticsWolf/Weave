@@ -59,7 +59,7 @@ def _corner_and_body(node, view):
 
 
 def _close(a, b, tol=3):
-    return all(abs(x - y) <= tol for x, y in zip(a, b))
+    return all(abs(x - y) <= tol for x, y in zip(a, b, strict=False))
 
 
 @pytest.mark.parametrize("theme", ["light", "dark", "slate"])

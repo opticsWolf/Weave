@@ -342,7 +342,15 @@ fn the_draft_methods_are_served_only_with_drafts_on() {
     let form = methods.as_array().unwrap().iter().find(|m| m["name"] == "node.form").unwrap();
     assert_eq!(form["revision"], "1.1-draft");
     let tools = mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), c.specs().len());
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    // Every method but `plugins.pin`: a pin records a person's answer, and
+    // an MCP client is a model (D3).
+    assert_eq!(tools.len(), c.specs().len() - 1);
+    assert!(!tools.iter().any(|t| t["name"] == "plugins_pin") && tools.iter().any(|t| t["name"] == "plugins_pins"));
+    let called = mcp::handle(&mut c, &mut s, &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "plugins_pin", "arguments": {"set": "scratch_wasm", "component": "c", "sha256": "0"}}}))
+        .unwrap();
+    assert!(called["error"]["message"].as_str().is_some_and(|m| m.contains("no tool")), "{called}");
 }
 
 #[test]

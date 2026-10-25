@@ -560,8 +560,33 @@ class PluginHost:
         return [self.reload(s, c) for s, c in self.changed()]
 
     def revoke(self, set_id: str) -> None:
-        """Forget every capability granted to *set_id*; it is asked again."""
+        """Forget every capability granted to *set_id*, and its pinned
+        builds; it is asked again."""
         self._host.revoke(set_id)
+
+    def pin(self, set_id: str, component: str, sha256: str) -> Dict[str, Any]:
+        """Keep a person's "always approve this build" (D3) for the loaded
+        set *set_id*'s WASM *component*: its artefact on disk must have the
+        SHA-256 *sha256*, and the pin, kept in the project's grants, is void
+        for any other digest. ``ValueError`` for native or Python code, which
+        runs with Weave's authority and is asked about every time. The pin
+        grants no capability; the asker that asked the person honours it.
+        Returns ``{set, component, sha256, at, new}``."""
+        return dict(self._host.pin(set_id, component, sha256))
+
+    def unpin(self, set_id: str, component: Optional[str] = None, sha256: Optional[str] = None) -> int:
+        """Take back *set_id*'s pinned builds (of *component*, of the build
+        *sha256*, or all). How many went."""
+        return int(self._host.unpin(set_id, component, sha256))
+
+    def pins(self, set_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """The pinned builds, of *set_id* or of all: ``[{set, component,
+        sha256, at}]``."""
+        return [dict(p) for p in self._host.pins(set_id)]
+
+    def pinned(self, set_id: str, component: str, sha256: str) -> bool:
+        """Whether the build *sha256* of *set_id*'s *component* is pinned."""
+        return any(p["component"] == component and p["sha256"] == sha256 for p in self.pins(set_id))
 
 
 class PluginWatcher:

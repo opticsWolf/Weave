@@ -216,7 +216,6 @@ weave_node::export!({struct});
 
 
 def cargo_toml(name: str, sdk: Path = SDK_PATH) -> str:
-    lib = name.replace("-", "_")
     return f'''[package]
 name = "{name}"
 version = "0.1.0"

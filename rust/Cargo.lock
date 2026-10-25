@@ -2592,6 +2592,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "serde_json",
+ "sha2",
  "weave-contracts",
  "weave-core",
  "weave-plugin",

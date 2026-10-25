@@ -1051,7 +1051,7 @@ Kernels no longer have to be compiled into Weave. A plugin set's component can b
 - **Rust:** workspace clippy is clean and every test passes, including the WASM tests (C guests built with zig) and the gate timings above.
 
 **Left for later.**
-- The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.
+- ~~The SDK's WASM build of a Rust crate, and the WASM gate with it, on a machine with the `wasm32-wasip2` target.~~ Done with D3: the target installs here now, and a written crate builds to a component that passes tiers 1 to 3.
 - The canvas can make plugin kinds only through `RustDocument` today: a `NODE_REGISTRY` class for kinds without a Python class, and a file watcher calling `reload_changed`, belong with P9's canvas work (done in P9d).
 - ~~`net` grants are not matched host by host yet~~: done after P4, see below.
 - ~~`weave-control 1.1` as a draft revision~~: done after P4, see below.
@@ -1245,7 +1245,7 @@ Who is asked:
 - **Silk** (`p6-node-dev` against its base, `p2-plugin-manifest`): 833 passed against 828, the 5 new tests. Both have the same 3 collection errors: modules that import `weave.plugins.silk`, which a separate Silk checkout does not provide.
 
 **Left for later.**
-- WASM kernels for the loop. They need the `wasm32-wasip2` target, and would load sandboxed by their grants without asking.
+- ~~WASM kernels for the loop. They need the `wasm32-wasip2` target, and would load sandboxed by their grants without asking.~~ Done with D3, which asks once per build instead of not at all.
 - ~~A kind added to a scratch set that is already loaded loads with the next session; a promoted set loads with the next session too. Both need a `plugins.unload`.~~ Done after P6: `plugins.unload` (see "After P6 and P9" below).
 - ~~Front ends do not mark the scratch set's kinds as unreviewed yet.~~ Done after P6.
 - ~~An in-process `LocalControl` with a plugin host must be called on the thread that made it.~~ Done after P6: calls from other threads run on the owner thread.
@@ -1386,7 +1386,7 @@ These are the left-for-later items of P6 and P9 that do not need the `wasm32-was
   - the promotion moves in the same session (`fast_math` owns the kind; scratch keeps the reference, still unreviewed);
   - a second kind added to a loaded scratch set loads in the same session, beside an open node.
 
-## Decided 2026-10-24: the work it means (D1 and D2 done)
+## Decided 2026-10-24: the work it means (D1, D2 and D3 done)
 
 The manifest's open questions were answered on 2026-10-24 (see its list). Three of the answers need new work.
 
@@ -1437,12 +1437,37 @@ What was built:
 - **Aliases.** `python -m weave_lint` (node domain), `python -m weave.sdk.lint` and `python -m weave.sdk check` still run and print that they are aliases for one release. The widget rules stay under `python -m weave_lint widget` for now.
 - **Gate: met.** `tests/test_weave_lint_cli.py`: one run over a folder holding a Qt node class, an `@node` file and a declaration JSON (plus files with no node) writes one SARIF file with WV, tier 1 and tier 3 results, each on its own file. The `@node` file and the JSON lint with PySide6 and `weave_lint` blocked from import.
 
-### D3: loading a sandboxed WASM kernel from node-dev asks once per build
+### D3 (done): loading a sandboxed WASM kernel from node-dev asks once per build
+
+Settled 2026-10-25: the pin was confirmed as proposed.
 
 - In Silk's node-dev floor, a set whose components are all WASM asks once for each new build digest, with the code shown; reloading the same build does not ask. Native libraries and Python references still ask every time (D77).
-- **Proposed, to confirm.** The request offers "always approve this build": a pin on the build's SHA-256, kept with the project's grants, revocable, and void for any other digest. It is never offered for native code.
-- **Depends on** a machine with the `wasm32-wasip2` target (see the P4 and P6 left-for-later items).
-- **Gate.** The second load of an unchanged WASM build does not ask, and a rebuild asks again. A pinned build loads in a new session without asking. Native loads ask every time, pinned or not.
+- The request offers "always approve this build": a pin on the build's SHA-256, kept with the project's grants, revocable, and void for any other digest. It is never offered for native code.
+
+What was built, in Weave:
+- **Pins in the grants record.** `weave_plugin::Grants` keeps, per set (full id), `pins: [{component, sha256, at}]` in `.weave/grants.json`, under the same format `weave-grants 1` (a record without pins writes none, and a pin that does not read is dropped and so asked again). `pin`, `pinned`, `pins`, `unpin`; `revoke` takes the pins with the grants, and `adopt` moves them with a short-id record. A pin grants no capability.
+- **`Host::pin(set, component, sha256, at)`** pins only a loaded set's WASM component, and only the build on disk with that digest. Native and Python components are refused: they run with the host's authority. `Host::unpin` and `Host::pins` resolve short ids as D1 does.
+- **The scratch set of WASM kernels.** `scratch_wasm` (`SCRATCH_WASM_SET`) holds only WASM components and asks for no capability, so it runs fully sandboxed. `weave_plugin::is_scratch` marks it unreviewed, like `scratch` (`plugins.list`, the kinds' `unreviewed` tag).
+- **`weave-control 1.1-draft`** gains `plugins.pins {set?}` (read-only), `plugins.pin {set, component, sha256}` and `plugins.unpin {set, component?, sha256?}`, served by the Python hosts (`PluginHooks` over `PluginHost.pin`/`unpin`/`pins`/`pinned`) and the Rust-only `NativeSession` (`--features plugins`). The MCP adapter does not offer `plugins.pin` as a tool: a pin records a person's answer, and an MCP client is a model. A control client could already load code with `plugins.load`, so `plugins.pin` gives it nothing more; the asker that honours a pin is the one that asked.
+- **The SDK's WASM build.** With the `wasm32-wasip2` target installed (`rustup target add wasm32-wasip2`), `weave.sdk.rust.build(crate, "wasm")` builds the scaffolded crate to a component, and `demo-kernels` builds and runs as one.
+
+What was built, in Silk (branch `claude/d3-wasm-pin`, on `p6-node-dev`):
+- **`node_dev_build(kind, provider="wasm")`** builds the kernel as a WASM component; the proof is unchanged. Its load goes into `scratch_wasm`, alone; the kernel's Python reference stays in `scratch`.
+- **The floor.** For a WASM kernel it works out what the load would start that the Weave does not run yet (`load_plan`: the kernel's build, and the set's other builds when the set starts again). Builds approved earlier in the run or pinned (`plugins.pins`) load without asking; otherwise it asks, with the kernel's code, the sandbox, the builds by digest and the pin offered. Answered `remember="always"`, each build asked about is pinned with `plugins.pin` once it has loaded.
+- **The reference enters at the bench.** `node_dev_bench` is on the floor now: when a WASM kernel's reference is not served as published, bringing it into `scratch` asks first (D77, every time, never pinned). A native kernel loads with its reference as before.
+- **Promotion** moves a WASM kernel to its set as a WASM component, and `scratch_wasm` is loaded again only when something is left in it. A kind rebuilt for the other provider leaves the other scratch set, so one set owns it.
+
+**Gate: met.**
+- Silk (`tests/test_silk_node_dev.py`, through tool dispatch with a scripted person and a headless Weave as a child process):
+  - the second load of an unchanged WASM build does not ask, and a rebuild asks again;
+  - answered "always approve this build", the rebuild is pinned in the project's grants, and in a new session (a new Weave on the same project, a new run) it loads without asking; a third build asks again, and the pin can be taken back;
+  - the same kernel built native asks at every load, "always" or not, nothing native is pinned, and Weave refuses to pin it;
+  - a WASM kernel is benched (its reference asked for once) and promoted as WASM.
+- Weave: `weave-plugin` (`a_pinned_build_is_one_digest_kept_with_the_grants_and_revocable`, `only_a_loaded_wasm_build_that_is_on_disk_can_be_pinned`), `weave-control` (`a_wasm_build_is_pinned_by_its_digest_in_the_projects_grants`, `--features plugins-wasm`: the SDK's WASM build of `demo-kernels` loads, computes and is pinned in a Rust-only Weave; MCP lists no `plugins_pin`), `tests/test_control_plugins.py` (the same through `PluginHost` and the control API) and `tests/test_sdk_rust.py` (a written crate builds to a WASM component that passes tiers 1 to 3).
+- **Suites** (with the Silk submodule checked out, so its tests collect; the base is this branch before D3, run the same way):
+  - **00, 01 and 11:** the same failures as the base, no new ones: 8 in 00 and 01, and in 11 those 8 plus the intermittent F3 focus test. The base's 00 run had the same 8 plus F3. 1,838 passed in 00 and 01 (the base: 1,835 in 00) and 1,837 in 11. The 8 are three declaration-lint tests, three node-elision tests, `test_plan_viewer_node` and `test_all_silk_nodes_spawn_and_cleanup` (that one passes alone, on both branches).
+  - **Rust:** `weave-plugin` and `weave-control --features plugins-wasm` pass; clippy is clean on both and on `weave-py`.
+  - **Silk** (`claude/d3-wasm-pin` against `p6-node-dev`): 912 passed against 909, the 3 new tests, and no failures.
 
 ## R6–R10, acceptance in one line each
 

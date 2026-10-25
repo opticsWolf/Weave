@@ -43,8 +43,10 @@ def bundled(qapp):
     failed = D.load_bundled()
     assert set(failed) <= {"weave.plugins.polars.nodes.tableview"}, failed  # polars is optional
     # What the bundled suites register (other tests register classes of their own).
+    # Silk is a submodule with its own manifest (test_declarations_plugins).
     return {name: cls for name, cls in D.registered_classes().items()
-            if cls.__module__.startswith(("weave.library.", "weave.plugins."))}
+            if cls.__module__.startswith(("weave.library.", "weave.plugins."))
+            and not cls.__module__.startswith("weave.plugins.silk.")}
 
 
 @pytest.fixture(scope="module")

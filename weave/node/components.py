@@ -440,7 +440,9 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
 
         full_text = self.full_title()
 
-        elided_text = fm.elidedText(full_text, Qt.ElideRight, int(max_title_width))
+        # round, not int(): float sums land just under a whole width (96.99…),
+        # and truncating it elides a title that fits exactly.
+        elided_text = fm.elidedText(full_text, Qt.ElideRight, round(max_title_width))
         if full_text and not elided_text:
             # Narrower than an ellipsis (mid-animation, a node below its
             # minimum): say there is a title rather than show none.

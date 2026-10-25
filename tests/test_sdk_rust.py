@@ -112,6 +112,29 @@ def test_a_written_crate_builds_declares_its_kind_and_passes_the_three_tiers(dec
     assert "nodes = [\"SumSquares\"]" in (set_dir / "weave-plugin.toml").read_text()
 
 
+def _wasm_target() -> bool:
+    out = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True)
+    return out.returncode == 0 and (Path(out.stdout.strip()) / "lib" / "rustlib" / "wasm32-wasip2").is_dir()
+
+
+@pytest.mark.skipif(not _wasm_target(), reason="no wasm32-wasip2 target")
+def test_a_written_crate_builds_to_a_wasm_component_that_passes_the_three_tiers(decl, tmp_path, target):
+    """The SDK's WASM build (left for later in P5, D3): the same crate is a
+    WASM component that declares the kind and passes tiers 1 to 3."""
+    from weave.sdk import rust
+    crate = rust.scaffold(decl, tmp_path / "crate")
+    lib = crate / "src" / "lib.rs"
+    lib.write_text(lib.read_text().replace(UNWRITTEN, COMPUTE))
+    built = rust.build(crate, "wasm", release=True, target_dir=target)
+    assert built.ok and built.artefact.suffix == ".wasm", built.findings or built.log
+    (built_decl,) = rust.declarations_of(built.artefact, "wasm")
+    assert built_decl["kind"] == "SumSquares" and [c["name"] for c in built_decl["controls"]] == ["scale"]
+    set_dir = rust.write_set(tmp_path / "sets" / "dev", "dev", built.artefact, "wasm")
+    assert 'provider = "wasm"' in (set_dir / "weave-plugin.toml").read_text()
+    done = rust.check(crate, built, set_dir, plugin="dev", clippy=False, target_dir=target)
+    assert done["ok"], json.dumps(done["tiers"], indent=1)
+
+
 def test_a_compile_error_is_a_finding_at_its_line(decl, tmp_path, target):
     from weave.sdk import rust
     crate = rust.scaffold(decl, tmp_path / "broken")

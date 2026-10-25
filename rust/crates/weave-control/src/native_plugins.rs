@@ -120,6 +120,27 @@ impl Plugins {
         Ok(json!({"reports": reports}))
     }
 
+    pub(crate) fn pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
+        Ok(json!({"pins": self.host.pins(set)}))
+    }
+
+    pub(crate) fn pin(&mut self, set: &str, component: &str, sha256: &str) -> Result<J, RpcError> {
+        let pin = self.host.pin(set, component, sha256, &weave_plugin::utc_now())
+            .map_err(|why| RpcError::new(RpcError::REFUSED, why))?;
+        self.save_grants()?;
+        Ok(pin)
+    }
+
+    pub(crate) fn unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+        let removed = self.host.unpin(set, component, sha256);
+        self.save_grants()?;
+        Ok(json!({"set": set, "removed": removed}))
+    }
+
+    fn save_grants(&self) -> Result<(), RpcError> {
+        self.host.grants.save().map_err(|e| RpcError::new(RpcError::REFUSED, format!("grants not saved: {e}")))
+    }
+
     pub(crate) fn unload(&mut self, set: &str) -> Result<J, RpcError> {
         let set = match self.host.resolve_set(set) {
             Ok(full) => full,

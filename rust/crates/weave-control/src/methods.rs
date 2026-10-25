@@ -343,6 +343,32 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[("set", s(), true, "the set's id")],
         ),
         m(
+            "plugins.pins",
+            "The builds approved for good (\"always approve this build\"): each a WASM component's artefact by \
+           its SHA-256, kept with the project's grants, of one set or of all. A pin is a person's standing yes \
+           to load that exact build without being asked again; it grants no capability.",
+            true,
+            &[("set", s(), false, "a set's id; all sets when left out")],
+        ),
+        m(
+            "plugins.pin",
+            "Record a person's \"always approve this build\" for a loaded set's WASM component: its artefact on \
+           disk must have the SHA-256 given, and the pin is void for any other digest. Native and Python \
+           components are refused: they run with Weave's authority and are asked about every time. The caller \
+           is the one that asked the person (such as Silk's node-dev floor); the pin grants no capability.",
+            false,
+            &[("set", s(), true, "the set's id"), ("component", s(), true, "the component's id"),
+              ("sha256", s(), true, "the build's SHA-256, lower-case hex")],
+        ),
+        m(
+            "plugins.unpin",
+            "Take back pinned builds of a set: of one component, of one build (`sha256`), or all of the set's. \
+           The next load of such a build is asked about again. Returns how many went.",
+            false,
+            &[("set", s(), true, "the set's id"), ("component", s(), false, "only this component's pins"),
+              ("sha256", s(), false, "only this build's pins")],
+        ),
+        m(
             "document.reconcile",
             "Bind every ghost node whose kind can be built now, in place (same uid, wires, values); not an \
            undo step. Returns the uids bound, still missing and failed.",

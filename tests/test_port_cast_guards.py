@@ -22,7 +22,6 @@ from __future__ import annotations
 import os
 import sys
 from enum import Enum
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -97,7 +96,7 @@ def test_sequence_to_color_checks_the_channels(cast, source):
     value = seq if source == "list" else tuple(seq)
     assert cast(source, "color", value).red() == 10
 
-    for bad, why in [([10, 20], "too few channels"),
+    for bad, _why in [([10, 20], "too few channels"),
                      ([1.5, 2, 3], "floats truncate"),
                      ([300, 0, 0], "outside 0-255")]:
         with pytest.raises(PortCastError):

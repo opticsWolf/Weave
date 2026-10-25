@@ -20,7 +20,8 @@
 //!   that evaluates itself;
 //! * `take_events() -> [dict]`, `save(sections) -> str`, `load(text) -> dict`;
 //! * `plugins_list()`, `plugins_load(roots)`, `plugins_reload(set,
-//!   component)`, `plugins_unload(set)`, `reconcile()` -- weave-control 1.1-draft (a host with a
+//!   component)`, `plugins_unload(set)`, `plugins_pins(set)`, `plugins_pin(set, component,
+//!   sha256)`, `plugins_unpin(set, component, sha256)`, `reconcile()` -- weave-control 1.1-draft (a host with a
 //!   plugin host; without the first three, those methods are unsupported,
 //!   and reconcile binds the document's placeholders).
 //!
@@ -296,6 +297,27 @@ impl Session for PySession {
     fn plugins_unload(&mut self, set: &str) -> Result<J, RpcError> {
         self.call_hook("plugins_unload", |py| PyTuple::new(py, [set.into_pyobject(py)?.into_any()]))
             .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_pins(&mut self, set: Option<&str>) -> Result<J, RpcError> {
+        self.call_hook("plugins_pins", |py| PyTuple::new(py, [set.into_pyobject(py)?.into_any()]))
+            .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_pin(&mut self, set: &str, component: &str, sha256: &str) -> Result<J, RpcError> {
+        self.call_hook("plugins_pin", |py| {
+            PyTuple::new(py, [set.into_pyobject(py)?.into_any(), component.into_pyobject(py)?.into_any(),
+                              sha256.into_pyobject(py)?.into_any()])
+        })
+        .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
+    }
+
+    fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
+        self.call_hook("plugins_unpin", |py| {
+            PyTuple::new(py, [set.into_pyobject(py)?.into_any(), component.into_pyobject(py)?.into_any(),
+                              sha256.into_pyobject(py)?.into_any()])
+        })
+        .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))
     }
 
     fn reconcile(&mut self) -> Result<J, RpcError> {

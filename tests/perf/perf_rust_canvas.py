@@ -19,7 +19,6 @@ Numbers are REPORTED, not asserted. Run both paths and compare:
 Not part of the default test battery.
 """
 import os
-import statistics
 import sys
 import time
 
@@ -50,7 +49,7 @@ c = Canvas()
 nodes = [Inc(i) for i in range(N)]
 for k, n in enumerate(nodes):
     c.add_node(n, (k * 10, 0))
-for a, b in zip(nodes, nodes[1:]):
+for a, b in zip(nodes, nodes[1:], strict=False):
     assert ConnectionFactory.create(c, a.outputs[0], b.inputs[0])
 app.processEvents()
 

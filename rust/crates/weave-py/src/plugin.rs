@@ -401,6 +401,32 @@ impl PluginHost {
         self.host.grants.save().map_err(PyValueError::new_err)
     }
 
+    /// Pin the build *sha256* of the loaded set *set*'s WASM component
+    /// *component* as approved for good (D3, "always approve this build"),
+    /// in the project's grants. `ValueError` for a native or Python
+    /// component, another digest than the build on disk, or no such set.
+    /// Returns `{set, component, sha256, at, new}`.
+    fn pin<'py>(&mut self, py: Python<'py>, set: &str, component: &str, sha256: &str) -> PyResult<Bound<'py, PyAny>> {
+        let pin = self.host.pin(set, component, sha256, &weave_plugin::utc_now()).map_err(PyValueError::new_err)?;
+        self.host.grants.save().map_err(PyValueError::new_err)?;
+        to_py(py, &pin)
+    }
+
+    /// Take back pinned builds of *set*: of *component* and of the build
+    /// *sha256* when given, else all of the set's. How many went.
+    #[pyo3(signature = (set, component=None, sha256=None))]
+    fn unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> PyResult<usize> {
+        let removed = self.host.unpin(set, component, sha256);
+        self.host.grants.save().map_err(PyValueError::new_err)?;
+        Ok(removed)
+    }
+
+    /// The pinned builds, of *set* or of all: `[{set, component, sha256, at}]`.
+    #[pyo3(signature = (set=None))]
+    fn pins<'py>(&self, py: Python<'py>, set: Option<&str>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &J::Array(self.host.pins(set)))
+    }
+
     #[getter]
     fn loaded(&self) -> Vec<String> {
         self.host.loaded.keys().cloned().collect()

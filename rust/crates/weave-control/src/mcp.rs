@@ -6,6 +6,9 @@
 //! input schema is the method's parameter schema. A call's result is the
 //! method's result as JSON text; a refused call is a tool result with
 //! `isError`, not a protocol error, so the model reads why.
+//!
+//! `plugins.pin` is not a tool: a pin records a person's "always approve
+//! this build", and an MCP client is a model (D3).
 
 use serde_json::{json, Value as J};
 
@@ -18,8 +21,11 @@ pub fn tool_name(method: &str) -> String {
     method.replace('.', "_")
 }
 
+/// Methods the adapter does not offer as tools.
+const NOT_TOOLS: &[&str] = &["plugins.pin"];
+
 fn method_of(control: &Control, tool: &str) -> Option<&'static str> {
-    control.method_names().into_iter().find(|name| tool_name(name) == tool)
+    control.method_names().into_iter().filter(|name| !NOT_TOOLS.contains(name)).find(|name| tool_name(name) == tool)
 }
 
 /// Handle one MCP message; `None` for a notification.
@@ -36,11 +42,12 @@ pub fn handle(control: &mut Control, session: &mut dyn Session, msg: &J) -> Opti
                              nodes, set values, evaluate and read outputs. Every edit is one undo step.",
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": control.specs().iter().map(|m| {
+        "tools/list" => Ok(json!({"tools": control.specs().iter().filter(|m| !NOT_TOOLS.contains(&m.name)).map(|m| {
             let mut annotations = json!({"readOnlyHint": m.read_only});
             if !m.read_only {
                 annotations["destructiveHint"] = json!(matches!(m.name, "node.remove" | "wire.disconnect"
-                    | "port.remove" | "group.remove" | "session.load" | "plugins.load" | "plugins.reload" | "plugins.unload"));
+                    | "port.remove" | "group.remove" | "session.load" | "plugins.load" | "plugins.reload" | "plugins.unload"
+                    | "plugins.unpin"));
             }
             json!({"name": tool_name(m.name), "description": m.summary, "inputSchema": m.params,
                    "annotations": annotations})

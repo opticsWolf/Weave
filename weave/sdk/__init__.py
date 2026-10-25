@@ -50,10 +50,10 @@ import inspect
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from weave.spec.definition import ComputeContext, Execution, NodeDef, SpecError
-from weave.spec.fields import (Action, Bool, Choice, Control, Display, Float, Heading, Input, Int, Output,
+from weave.spec.fields import (Action, Bool, Choice, Display, Float, Heading, Input, Int, Output,
                                Progress, Separator, Text, ValueControl)
 
 __all__ = [
@@ -184,7 +184,7 @@ def node(fn: Optional[Callable] = None, *, outputs: Union[None, str, Sequence[st
         if len(names) == 1 and not (isinstance(result, dict) and set(result) == set(names)):
             return {names[0]: result}
         if isinstance(result, tuple):
-            return dict(zip(names, result))
+            return dict(zip(names, result, strict=False))
         if isinstance(result, dict):
             return result
         raise TypeError(f"{fn.__qualname__} returned {type(result).__name__}; it has outputs {names}")
