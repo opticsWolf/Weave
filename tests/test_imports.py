@@ -42,6 +42,10 @@ def check_all() -> list:
     skipped = []
 
     for name in sorted(set(iter_weave_modules())):
+        # An entry point (weave.control.__main__) sets WEAVE_HEADLESS as it
+        # imports; left set, every module after it, and every later test,
+        # registers its declarative nodes without their canvas classes.
+        environ = dict(os.environ)
         try:
             importlib.import_module(name)
         except ModuleNotFoundError as exc:
@@ -51,6 +55,9 @@ def check_all() -> list:
                 hard_failures.append((name, traceback.format_exc()))
         except Exception:
             hard_failures.append((name, traceback.format_exc()))
+        finally:
+            os.environ.clear()
+            os.environ.update(environ)
 
     for name, dep in skipped:
         print(f"SKIP {name} (optional dependency '{dep}' not installed)")

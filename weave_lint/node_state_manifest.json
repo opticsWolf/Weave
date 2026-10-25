@@ -497,7 +497,8 @@
       "suite": "weave.plugins.polars.nodes.tableview",
       "file": "weave/plugins/polars/nodes/tableview.py",
       "state_api": 1,
-      "signature": "sha256:c4af0ca38306c5822e3a119b0ca5f8ced118d9c853e6c9fe90c89b00b4582ba1"
+      "signature": "sha256:c4af0ca38306c5822e3a119b0ca5f8ced118d9c853e6c9fe90c89b00b4582ba1",
+      "declaration_signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b"
     },
     "PoolMonitorNode": {
       "suite": "weave.plugins.silk.nodes.pool_monitor",

@@ -48,7 +48,7 @@ from weave.widgetcore.binding_policy import TRANSIENT
 from ..widgets.polars_table import PolarsTableWidget
 
 #: The engine's registered polars port type (case-insensitive).
-DATAFRAME_PORT: str = "DataFrame"
+DATAFRAME_PORT: str = "dataframe"
 
 
 @register_node

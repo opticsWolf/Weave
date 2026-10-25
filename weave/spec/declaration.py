@@ -455,10 +455,13 @@ def load_suite_from(path: str, name: str) -> Dict[str, type]:
     from weave._discovery import import_node_tree
     if path not in weave.plugins.__path__:
         weave.plugins.__path__.append(path)
-    before = set(registered_classes())
-    importlib.import_module(f"weave.plugins.{name}")
-    import_node_tree(f"weave.plugins.{name}")
-    return {n: c for n, c in registered_classes().items() if n not in before}
+    package = f"weave.plugins.{name}"
+    importlib.import_module(package)
+    import_node_tree(package)
+    # By module, not by what is new: a suite in weave/plugins (Silk, a
+    # submodule) was already imported with the bundled ones.
+    return {n: c for n, c in registered_classes().items()
+            if c.__module__ == package or c.__module__.startswith(package + ".")}
 
 
 def _main(argv: Optional[Sequence[str]] = None) -> int:
