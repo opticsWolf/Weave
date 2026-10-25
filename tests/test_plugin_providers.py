@@ -172,7 +172,7 @@ def test_a_reload_swaps_open_nodes_in_place_and_is_not_an_undo_step(tmp_path, li
     new = tmp_path / "new.so"
     new.write_bytes(artefact.read_bytes() + b"\0weave-reload-test")
     os.replace(new, artefact)
-    assert host.changed() == [("demo_rl", "demo_rl.kernels")]
+    assert host.changed() == [("local/demo_rl", "demo_rl.kernels")]
     reports = host.reload_changed()
     assert [r["outcome"] for r in reports] == ["loaded"], reports
     assert reports[0]["swapped"] == 1

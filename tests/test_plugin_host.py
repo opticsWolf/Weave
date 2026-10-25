@@ -97,6 +97,11 @@ def clean():
     weave.plugins.__path__[:] = before_path
 
 
+def _first_error(line):
+    """A line's first finding that is not info (a 1.0 manifest's WL324 says only that it has no publisher)."""
+    return next(f for f in line["findings"] if f["severity"] != "info")
+
+
 def _host(**kw):
     from weave.plugin import PluginHost, grant_all
     kw.setdefault("ask", grant_all)
@@ -141,7 +146,7 @@ def test_a_set_that_fails_any_step_leaves_nothing_behind(tmp_path, clean):
         assert NODE_REGISTRY.get_node_class(name) is None, name
     leaked = [m for m in set(sys.modules) - modules if m.startswith("weave.plugins.p2_")]
     assert leaked == [], leaked
-    raised = report.get("p2_raises")["findings"][0]["message"]
+    raised = _first_error(report.get("p2_raises"))["message"]
     assert "no compute here" in raised
 
 
@@ -161,13 +166,13 @@ def test_capabilities_are_asked_once_per_project(tmp_path, clean):
     assert report.refused == ["local/p2_net"]
     grants = json.loads((project / ".weave" / "grants.json").read_text())
     assert grants["format"] == "weave-grants 1"
-    assert grants["sets"]["p2_net"]["refused"] == {"net": ["refractiveindex.info"], "threads": True}
+    assert grants["sets"]["local/p2_net"]["refused"] == {"net": ["refractiveindex.info"], "threads": True}
 
     # The refusal holds: nobody is asked, the set stays out.
     asked.clear()
     report = _host(project=project, ask=ask).load([sets])
     assert asked == [] and report.refused == ["local/p2_net"]
-    assert "refused" in report.get("p2_net")["findings"][0]["message"]
+    assert "refused" in _first_error(report.get("p2_net"))["message"]
 
     # Revoked, it is asked again; granted, it loads, and is not asked a third time.
     host = _host(project=project, ask=lambda s, lines: asked.append(s["id"]) or True)
@@ -181,9 +186,9 @@ def test_planning_starts_nothing(tmp_path, clean):
     _write_set(tmp_path, "p2_plan", body="raise RuntimeError('imported')\n")
     _write_set(tmp_path, "p2_future", body=["P2FutureNode"], weave=">=9")
     plan = _host().plan([tmp_path])
-    assert [p["id"] for p in plan["order"]] == ["p2_plan"]
+    assert [p["id"] for p in plan["order"]] == ["local/p2_plan"]
     assert [r["id"] for r in plan["refused"]] == ["p2_future"]
-    assert plan["refused"][0]["findings"][0]["rule"] == "WL305"
+    assert _first_error(plan["refused"][0])["rule"] == "WL305"
     assert "weave.plugins.p2_plan" not in sys.modules
 
 
@@ -193,7 +198,7 @@ def test_manifests_and_the_contract_table_from_python():
     assert {f["rule"] for f in findings} >= {"WL303", "WL304", "WL302"}
     table = {r["name"]: r for r in weave_rs.contract_table()}
     assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-control 1.0", "weave-control 1.1-draft",
-                          "weave-ops 1.0", "weave-plugin 1.0"}
+                          "weave-ops 1.0", "weave-plugin 1.0", "weave-plugin 1.1-draft"}
     stable = {n: r for n, r in table.items() if not n.endswith("-draft")}
     assert all(r["status"] == "stable" and r["digest"] == r["frozen"] for r in stable.values())
     # weave-control 1.1 is a draft (plugin loading through the API): no
@@ -291,7 +296,9 @@ def test_a_session_saved_before_publishers_reopens_unchanged(tmp_path, clean):
         host = PluginHost(ask=grant_all)
         assert host.load([{str(tmp_path / "sets")!r}]).loaded == ["local/saved"]
         doc = RustDocument()
-        doc.add("D1SavedNode", (10.0, 20.0))
+        from weave.registry import NODE_REGISTRY
+        cls = NODE_REGISTRY.get_node_class("D1SavedNode")
+        doc.add(getattr(cls, "node_definition", cls), (10.0, 20.0))
         sys.stdout.write(doc.save({{}}))
         ''')], cwd=ROOT, capture_output=True, text=True, timeout=300)
     assert made.returncode == 0, made.stderr[-3000:]

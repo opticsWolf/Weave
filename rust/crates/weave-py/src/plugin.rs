@@ -390,8 +390,13 @@ impl PluginHost {
 
     /// Take back every grant to set *id* (it is asked again next load).
     fn revoke(&mut self, id: &str) -> PyResult<()> {
-        let full = self.host.resolve_set(id).unwrap_or_else(|_| id.to_string());
-        self.host.grants.revoke(&full);
+        // A loaded set by its full or short id; else the one set with
+        // answers on record under that short id (a refused set is not loaded).
+        let full = self.host.resolve_set(id).ok().or_else(|| {
+            let recorded: Vec<String> = self.host.grants.sets.keys().cloned().collect();
+            weave_plugin::resolve::requirement_target(id, recorded.iter()).ok().flatten()
+        });
+        self.host.grants.revoke(full.as_deref().unwrap_or(id));
         self.host.grants.save().map_err(PyValueError::new_err)
     }
 

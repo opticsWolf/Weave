@@ -212,7 +212,7 @@ def test_the_api_never_grants_a_capability(tmp_path, library):
     (line,) = report["sets"]
     assert any(f["rule"] == "WL314" for f in line["findings"]), line["findings"]
     listed = control.call("plugins.list")
-    assert listed["sets"] == [] and [r["id"] for r in listed["refused"]] == ["demo_net"]
+    assert listed["sets"] == [] and [r["id"] for r in listed["refused"]] == ["local/demo_net"]
     with pytest.raises(ControlError):
         control.call("node.add", kind="DemoGain")
 

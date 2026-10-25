@@ -212,7 +212,7 @@ def test_a_worker_reload_restarts_it_on_the_file_as_it_is_now(tmp_path):
     assert doc.request(g, "y") == 6.0
     nodes = set_dir / "sdk_w_nodes" / "nodes.py"
     nodes.write_text(NODES.replace("return (x or 0.0) * k", "return (x or 0.0) + k"))
-    assert host.changed() == [("sdk_w", "sdk_w.kernels")]
+    assert host.changed() == [("local/sdk_w", "sdk_w.kernels")]
     (report,) = host.reload_changed()
     assert report["outcome"] == "loaded" and report["swapped"] == 1, report
     doc.set_param(g, "k", 4.0)
