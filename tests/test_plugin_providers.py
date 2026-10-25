@@ -107,7 +107,7 @@ def test_a_component_set_loads_and_its_kinds_are_document_kinds(tmp_path, librar
     line = report.get(f"demo_{provider}")
     assert line["outcome"] == "loaded", report.summary_lines()
     assert sorted(line["kinds"]) == KINDS
-    assert host.owner("DemoGain") == f"demo_{provider}"
+    assert host.owner("DemoGain") == f"local/demo_{provider}"
     src = doc.add("weave.core.constant")
     doc.set_param(src, "value", [1.0, 2.0, 4.0])
     gain = doc.add("DemoGain", (200.0, 0.0))
@@ -128,7 +128,7 @@ def test_a_session_of_plugin_kinds_reopens_with_ghosts_that_bind_on_load(tmp_pat
         from weave.plugin import PluginHost, grant_all
         from weave.engine.rust_document import RustDocument
         host = PluginHost(ask=grant_all)
-        assert host.load([{str(sets)!r}]).loaded == ["demo_lib"]
+        assert host.load([{str(sets)!r}]).loaded == ["local/demo_lib"]
         doc = RustDocument()
         g = doc.add("DemoGain", (10.0, 20.0))
         doc.set_param(g, "k", 4.0)
@@ -156,7 +156,7 @@ def test_a_reload_swaps_open_nodes_in_place_and_is_not_an_undo_step(tmp_path, li
     set_dir = _write_set(sets, "demo_rl", "native", library)
     host = _host()
     doc = host.attach(RustDocument())
-    assert host.load([sets]).loaded == ["demo_rl"]
+    assert host.load([sets]).loaded == ["local/demo_rl"]
     src = doc.add("weave.core.constant")
     doc.set_param(src, "value", [1.0, 3.0])
     gain = doc.add("DemoGain")

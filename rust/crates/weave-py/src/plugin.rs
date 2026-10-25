@@ -215,7 +215,9 @@ fn provider_kind(name: &str) -> PyResult<ProviderKind> {
 /// The plugin host.
 ///
 /// `PluginHost(weave, providers=("python", "native"), grants=None,
-/// drafts=None, known_types=None, host_kinds=())`: *weave* is this Weave's
+/// drafts=None, known_types=None, host_kinds=(), project=None,
+/// first_party=())`: *first_party* are the folders whose sets may name the
+/// publisher `weave`; *weave* is this Weave's
 /// version; *grants* the project's grants file (`None` keeps answers in
 /// memory); *drafts* overrides `WEAVE_CONTRACT_DRAFTS`; *known_types* the
 /// port types the registry knows (for the declaration lint); *host_kinds*
@@ -230,7 +232,7 @@ pub struct PluginHost {
 impl PluginHost {
     #[new]
     #[pyo3(signature = (weave, providers=None, grants=None, drafts=None, known_types=None, host_kinds=Vec::new(),
-                        project=None))]
+                        project=None, first_party=Vec::new()))]
     fn new(
         weave: &str,
         providers: Option<Vec<String>>,
@@ -239,6 +241,7 @@ impl PluginHost {
         known_types: Option<Vec<String>>,
         host_kinds: Vec<String>,
         project: Option<PathBuf>,
+        first_party: Vec<PathBuf>,
     ) -> PyResult<Self> {
         let providers = providers.unwrap_or_else(|| self::providers().into_iter().map(str::to_string).collect());
         let providers: Vec<ProviderKind> = providers.iter().map(|p| provider_kind(p)).collect::<PyResult<_>>()?;
@@ -250,6 +253,8 @@ impl PluginHost {
         let mut info = weave_plugin::host_info(weave, &providers, &crates, policy).map_err(PyValueError::new_err)?;
         // Native libraries over the C ABI load from P4 on.
         info.libraries = providers.contains(&ProviderKind::Native);
+        // Where sets may name the publisher `weave` (D1).
+        info.first_party = first_party;
         let grants = match grants {
             Some(path) => Grants::open(&path).map_err(PyValueError::new_err)?,
             None => Grants::in_memory(),
@@ -286,7 +291,8 @@ impl PluginHost {
         let res = self.host.plan(&roots);
         let out = json!({
             "order": res.order.iter().map(|p| json!({
-                "id": p.manifest.id, "version": p.manifest.version.to_string(), "dir": p.dir.display().to_string(),
+                "id": p.manifest.full_id(), "short_id": p.manifest.id, "publisher": p.manifest.publisher,
+                "version": p.manifest.version.to_string(), "dir": p.dir.display().to_string(),
                 "components": p.components.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
                 "findings": p.findings,
             })).collect::<Vec<_>>(),
@@ -313,15 +319,22 @@ impl PluginHost {
         self.host.namespaces.qualified(kind)
     }
 
-    /// Forget set *id* (`plugins.unload`): its kinds leave the namespace
+    /// The full id of the loaded set *id* names (full, or a unique short
+    /// id); `ValueError` when none or several do.
+    fn resolve_set(&self, id: &str) -> PyResult<String> {
+        self.host.resolve_set(id).map_err(PyValueError::new_err)
+    }
+
+    /// Forget set *id* (full, or a unique short id; `plugins.unload`): its kinds leave the namespace
     /// and the registry, and its WASM, library and process components stop
     /// serving new nodes. Open nodes keep the build they run until a set
     /// that provides their kind loads again, which swaps them to its build.
     /// Returns the kinds released (bare names).
     fn unload(&mut self, id: &str) -> Vec<String> {
-        let mut kinds = self.host.unload(id);
+        let full = self.host.resolve_set(id).unwrap_or_else(|_| id.to_string());
+        let mut kinds = self.host.unload(&full);
         plugin_registry().remove(&kinds);
-        for k in self.components.forget(id) {
+        for k in self.components.forget(&full) {
             if !kinds.contains(&k) {
                 kinds.push(k);
             }
@@ -377,7 +390,8 @@ impl PluginHost {
 
     /// Take back every grant to set *id* (it is asked again next load).
     fn revoke(&mut self, id: &str) -> PyResult<()> {
-        self.host.grants.revoke(id);
+        let full = self.host.resolve_set(id).unwrap_or_else(|_| id.to_string());
+        self.host.grants.revoke(&full);
         self.host.grants.save().map_err(PyValueError::new_err)
     }
 

@@ -167,7 +167,7 @@ fn reload_waits_for_the_running_evaluation(provider: &str, artefact: std::path::
     let mut bytes = std::fs::read(&bin).unwrap();
     bytes.extend_from_slice(b"\0"); // a different digest, the same code
     std::fs::write(&bin, bytes).unwrap();
-    assert_eq!(components.changed(), vec![("demo".to_string(), "demo.kernels".to_string())]);
+    assert_eq!(components.changed(), vec![("local/demo".to_string(), "demo.kernels".to_string())]);
     let t = Instant::now();
     let r = host.reload("demo", "demo.kernels", &mut components);
     let waited = t.elapsed();

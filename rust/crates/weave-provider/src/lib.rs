@@ -327,7 +327,7 @@ impl Components {
         }
     }
 
-    /// Forget set *set*'s components (an unload): their kinds leave the
+    /// Forget set *set*'s components (an unload; *set* is the full id): their kinds leave the
     /// registry, so no new node of them is made. Open nodes keep running
     /// the build they have until a set provides their kind again, which
     /// swaps them to its build (see [`Provider::register`]). Returns the
@@ -382,7 +382,7 @@ impl Components {
     }
 
     /// The components whose artefact changed on disk since it was started
-    /// (`(set, component)`): what a watcher reloads. A file touched but
+    /// (`(set's full id, component)`): what a watcher reloads. A file touched but
     /// unchanged is not.
     pub fn changed(&mut self) -> Vec<(String, String)> {
         let mut out = Vec::new();
@@ -440,7 +440,7 @@ impl Provider for Components {
             }
         }
         self.registry.insert(&r.entries);
-        self.running.insert(component.id.clone(), (set.manifest.id.clone(), r));
+        self.running.insert(component.id.clone(), (set.manifest.full_id(), r));
         Ok(())
     }
 

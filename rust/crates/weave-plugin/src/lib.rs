@@ -49,7 +49,7 @@ pub const SCRATCH_SET: &str = "scratch";
 
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
-pub use manifest::{discover, parse, Component, FoundSet, Manifest, ProviderKind, FILE_NAME};
+pub use manifest::{discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, FILE_NAME, FIRST_PARTY, LOCAL_PUBLISHER};
 pub use namespace::Namespaces;
 pub use resolve::{resolve, HostInfo, Planned, Resolution};
 
@@ -222,8 +222,15 @@ pub struct Report {
 }
 
 impl Report {
+    /// The line of set *id*: its full id, or a short id one line has.
     pub fn get(&self, id: &str) -> Option<&SetReport> {
-        self.sets.iter().find(|s| s.id == id)
+        self.sets.iter().find(|s| s.id == id).or_else(|| {
+            let mut short = self.sets.iter().filter(|s| manifest::split_id(&s.id).1 == id);
+            match (short.next(), short.next()) {
+                (Some(one), None) => Some(one),
+                _ => None,
+            }
+        })
     }
 
     pub fn loaded(&self) -> Vec<&str> {
@@ -320,7 +327,7 @@ impl Host {
     pub fn plan(&self, roots: &[PathBuf]) -> Resolution {
         let found: Vec<FoundSet> = discover(roots, self.info.policy)
             .into_iter()
-            .filter(|f| f.manifest.as_ref().map_or(true, |m| !self.loaded.contains_key(&m.id)))
+            .filter(|f| f.manifest.as_ref().map_or(true, |m| !self.loaded.contains_key(&m.full_id())))
             .collect();
         resolve(found, &self.info, &self.loaded_versions())
     }
@@ -336,8 +343,8 @@ impl Host {
         let mut fresh = Vec::new();
         for f in found {
             match &f.manifest {
-                Some(m) if self.loaded.contains_key(&m.id) => {
-                    let held = &self.loaded[&m.id];
+                Some(m) if self.loaded.contains_key(&m.full_id()) => {
+                    let held = &self.loaded[&m.full_id()];
                     let mut findings = Vec::new();
                     if held.manifest.version != m.version {
                         findings.push(finding("WL308", Severity::Warning, &m.id, "plugin.version", format!(
@@ -345,7 +352,7 @@ impl Host {
                             m.id, held.manifest.version, m.id, m.version, f.dir.display())));
                     }
                     report.sets.push(SetReport {
-                        id: m.id.clone(),
+                        id: m.full_id(),
                         dir: f.dir.clone(),
                         version: Some(held.manifest.version.to_string()),
                         outcome: Outcome::AlreadyLoaded,
@@ -367,7 +374,8 @@ impl Host {
                 .manifest
                 .requires
                 .iter()
-                .filter(|r| !self.loaded.contains_key(&r.id))
+                .filter(|r| !matches!(resolve::requirement_target(&r.id, self.loaded.keys()),
+                                      Ok(Some(t)) if self.loaded.contains_key(&t)))
                 .map(|r| r.id.clone())
                 .collect();
             if !lost.is_empty() {
@@ -376,7 +384,7 @@ impl Host {
                     findings.push(finding("WL306", Severity::Error, &planned.manifest.id, "plugin.requires",
                                           format!("it requires {id}, which does not load")));
                 }
-                refused.insert(planned.manifest.id.clone(), (planned.dir.clone(), Some(planned.manifest.clone()), findings));
+                refused.insert(planned.manifest.full_id(), (planned.dir.clone(), Some(planned.manifest.clone()), findings));
                 continue;
             }
             let line = self.load_one(planned, provider, asker, &mut grants_dirty);
@@ -384,7 +392,7 @@ impl Host {
         }
         for (key, (dir, manifest, findings)) in refused {
             report.sets.push(SetReport {
-                id: manifest.as_ref().map(|m| m.id.clone()).unwrap_or(key),
+                id: manifest.as_ref().map(|m| m.full_id()).unwrap_or(key),
                 dir,
                 version: manifest.as_ref().map(|m| m.version.to_string()),
                 outcome: Outcome::Refused,
@@ -410,8 +418,15 @@ impl Host {
         asker: &mut dyn Asker,
         grants_dirty: &mut bool,
     ) -> SetReport {
-        let id = planned.manifest.id.clone();
+        let id = planned.manifest.full_id();
         let mut findings = planned.findings.clone();
+        // A grant recorded before sets had publishers was keyed by the
+        // short id: a local or first-party set keeps it under its full id.
+        if matches!(planned.manifest.publisher.as_str(), manifest::LOCAL_PUBLISHER | manifest::FIRST_PARTY)
+            && self.grants.adopt(&planned.manifest.id, &id)
+        {
+            *grants_dirty = true;
+        }
         let mut line = SetReport {
             id: id.clone(),
             dir: planned.dir.clone(),
@@ -563,7 +578,8 @@ impl Host {
             let mut k = k.clone();
             k.extend(planned.manifest.types.iter().map(|t| t.name.clone()));
             for req in &planned.manifest.requires {
-                if let Some(s) = self.loaded.get(&req.id) {
+                let target = resolve::requirement_target(&req.id, self.loaded.keys()).ok().flatten();
+                if let Some(s) = target.and_then(|t| self.loaded.get(&t)) {
                     k.extend(s.manifest.types.iter().map(|t| t.name.clone()));
                 }
             }
@@ -628,6 +644,8 @@ impl Host {
     /// leaves the running build in place and every node as it was; a
     /// warning reloads with a badge. Not an undo step.
     pub fn reload(&mut self, set: &str, component: &str, provider: &mut dyn Provider) -> ReloadReport {
+        let resolved = self.resolve_set(set).unwrap_or_else(|_| set.to_string());
+        let set = resolved.as_str();
         let started = std::time::Instant::now();
         let mut report = ReloadReport {
             set: set.to_string(),
@@ -720,11 +738,24 @@ impl Host {
         finish(report)
     }
 
-    /// Forget set *id*: release its kinds. Returns them. (Its classes stay
-    /// where the provider put them; dropping those is the provider's.)
+    /// Forget set *id* (full, or a short id naming one loaded set):
+    /// release its kinds. Returns them. (Its classes stay where the
+    /// provider put them; dropping those is the provider's.)
     pub fn unload(&mut self, id: &str) -> Vec<String> {
-        self.loaded.remove(id);
-        self.namespaces.release(id)
+        let id = self.resolve_set(id).unwrap_or_else(|_| id.to_string());
+        self.loaded.remove(&id);
+        self.namespaces.release(&id)
+    }
+
+    /// The full id of a loaded set named by its full id or its short id
+    /// (`weave/<id>` first, else the only one; several is `WL325`).
+    pub fn resolve_set(&self, id: &str) -> Result<String, String> {
+        match resolve::requirement_target(id, self.loaded.keys()) {
+            Ok(Some(full)) if self.loaded.contains_key(&full) => Ok(full),
+            Ok(_) => Err(format!("no loaded plugin set {id:?}")),
+            Err(several) => Err(format!("WL325: {id:?} names {} loaded sets ({}); give the full id",
+                                        several.len(), several.join(", "))),
+        }
     }
 
     /// The set that owns a kind (bare or full name).
@@ -742,10 +773,12 @@ impl Host {
             "libraries": self.info.libraries,
             "drafts": self.info.policy.drafts,
             "sets": self.loaded.values().map(|s| json!({
-                "id": s.manifest.id,
+                "id": s.manifest.full_id(),
+                "short_id": s.manifest.id,
+                "publisher": s.manifest.publisher,
                 "version": s.manifest.version.to_string(),
                 "dir": s.dir.display().to_string(),
-                "kinds": s.kinds().iter().map(|k| namespace::qualify(&s.manifest.id, k)).collect::<Vec<_>>(),
+                "kinds": s.kinds().iter().map(|k| namespace::qualify(&s.manifest.full_id(), k)).collect::<Vec<_>>(),
                 "components": s.components.iter().map(|c| json!({
                     "id": c.component.id, "provider": c.component.provider.as_str(), "kinds": c.kinds,
                     "contract": c.component.contract.to_string(),
@@ -769,6 +802,7 @@ pub fn host_info(version: &str, providers: &[ProviderKind], crates: &[&str], pol
         providers: providers.iter().copied().collect(),
         crates: crates.iter().map(|c| c.to_string()).collect(),
         libraries: false,
+        first_party: Vec::new(),
     })
 }
 

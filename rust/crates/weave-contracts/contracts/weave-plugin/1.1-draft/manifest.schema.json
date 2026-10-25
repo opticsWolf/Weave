@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "weave-plugin 1.1-draft",
+  "title": "weave-plugin.toml",
+  "description": "A plugin set's manifest, at the root of the set's directory. Read by the plugin host in six steps: resolve, verify, grant, instantiate, register, reconcile. 1.1 adds [plugin] publisher: a set's full id is publisher/id.",
+  "type": "object",
+  "required": [
+    "plugin",
+    "component"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "description": "The manifest's own contract revision: \"weave-plugin 1.1-draft\" to name a publisher. Absent means weave-plugin 1.0.",
+      "type": "string",
+      "pattern": "^weave-plugin [0-9]+(\\.[0-9]+)?(-draft)?$"
+    },
+    "plugin": {
+      "type": "object",
+      "required": [
+        "publisher",
+        "id",
+        "version",
+        "weave"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "publisher": {
+          "description": "Who publishes the set: lower case, dotted segments (\"acme\"). With the id it makes the set's full id, publisher/id. \"weave\" is reserved for sets shipped with Weave (under its first-party roots). A 1.0 manifest names none and loads as \"local\".",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+        },
+        "id": {
+          "description": "The set's short id: lower case, dotted segments. Short ids may repeat across publishers; the palette and menus show it, and component ids start with it. Kinds it registers are namespaced by the full id (\"weave/veil:VeilSolveNode\").",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+        },
+        "version": {
+          "description": "The set's version, semver.",
+          "type": "string"
+        },
+        "weave": {
+          "description": "The Weave versions the set runs on, a semver range (\">=0.1, <0.2\").",
+          "type": "string"
+        },
+        "name": {
+          "description": "A display name.",
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "description": "An SPDX expression.",
+          "type": "string"
+        },
+        "requires": {
+          "description": "Other plugin sets this one needs loaded first: \"<id>\" or \"<id> <semver range>\", the id full (\"weave/veil\") or short (resolved to weave/<id> first, else the only set with that short id).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "capabilities": {
+      "description": "What the set's code needs beyond compute. Granted at load, per project; a capability new since the last load is asked again.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fs": {
+          "description": "Paths it reads or writes; $PLUGIN_DATA, $PROJECT and $HOME expand.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "net": {
+          "description": "Hosts it reaches.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "secrets": {
+          "description": "Named credentials it reads.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "threads": {
+          "description": "It runs threads or a thread pool of its own.",
+          "type": "boolean"
+        },
+        "gpu": {
+          "type": "boolean"
+        },
+        "subprocess": {
+          "description": "It starts processes.",
+          "type": "boolean"
+        },
+        "control-api": {
+          "description": "It drives a Weave through the control API.",
+          "type": "boolean"
+        },
+        "ipc": {
+          "description": "It talks to other processes (sockets, pipes, shared memory).",
+          "type": "boolean"
+        }
+      }
+    },
+    "component": {
+      "description": "The set's components: one provider artefact each.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "contract"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Unique in the set, and starts with the set's id and a dot.",
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "native",
+              "wasm",
+              "python",
+              "process"
+            ]
+          },
+          "crate": {
+            "description": "native: the kernel crate compiled into this Weave.",
+            "type": "string"
+          },
+          "path": {
+            "description": "wasm, process, or a native library: the artefact, relative to the set.",
+            "type": "string"
+          },
+          "module": {
+            "description": "python: the package whose import registers the node classes.",
+            "type": "string"
+          },
+          "contract": {
+            "description": "The kernel contract revision the component was built against (\"weave-node 1.0\").",
+            "type": "string"
+          },
+          "nodes": {
+            "description": "The node kinds it provides. For a native component, the kernels' kinds; for a Python one, the class names, checked after import.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sha256": {
+            "description": "The artefact's digest; checked at verify.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "types": {
+      "description": "Port types the set adds, as schemas rather than code.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "description": "A JSON Schema of the value, relative to the set.",
+            "type": "string"
+          },
+          "arrow": {
+            "description": "Paths into the value that hold arrays, which cross boundaries as Arrow (\"channels.*\").",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "base": {
+            "description": "The type it specialises (\"dict\", \"ndarray\").",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state_manifest": {
+          "description": "The set's state manifest, relative to the set.",
+          "type": "string"
+        }
+      }
+    },
+    "provenance": {
+      "description": "Free-form: who or what made the set (an agent, a prompt hash, the reviewer).",
+      "type": "object"
+    }
+  }
+}

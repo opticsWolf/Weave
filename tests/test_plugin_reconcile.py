@@ -130,7 +130,7 @@ from weave.plugin import PluginHost, grant_all
 from weave.engine.rust_document import RustDocument
 from weave.registry import NODE_REGISTRY
 report = PluginHost(ask=grant_all).load([sys.argv[1]])
-assert report.loaded == ["p2d_optics"], report.summary_lines()
+assert report.loaded == ["local/p2d_optics"], report.summary_lines()
 cls = NODE_REGISTRY.get_node_class("P2dScaleNode")
 doc = RustDocument()
 doc.register(getattr(cls, "node_definition", None) or cls)

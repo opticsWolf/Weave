@@ -187,7 +187,7 @@ def _worker_host(tmp_path):
     set_dir = _write_set(tmp_path / "sets", "sdk_w", "process")
     host = PluginHost(ask=grant_all)
     doc = host.attach(RustDocument())
-    assert host.load([tmp_path / "sets"]).loaded == ["sdk_w"]
+    assert host.load([tmp_path / "sets"]).loaded == ["local/sdk_w"]
     return host, doc, set_dir
 
 
@@ -335,7 +335,7 @@ def test_a_pure_python_node_file_builds_into_a_component_that_loads(tmp_path):
         '''))
     host = PluginHost(ask=grant_all)
     doc = host.attach(RustDocument())
-    assert host.load([tmp_path / "sets"]).loaded == ["pyc"]
+    assert host.load([tmp_path / "sets"]).loaded == ["local/pyc"]
     c = doc.add("weave.core.constant")
     doc.set_param(c, "value", 2.5)
     g = doc.add("PyGain")

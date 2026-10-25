@@ -444,6 +444,22 @@ impl Grants {
     }
 
     /// Take back everything granted to *id* (the person changed their mind).
+    /// Move the record kept under *from* (a short id, as grants were kept
+    /// before sets had publishers) to *to* (the set's full id), when *to*
+    /// has none. Whether anything moved.
+    pub fn adopt(&mut self, from: &str, to: &str) -> bool {
+        if from == to || self.sets.contains_key(to) {
+            return false;
+        }
+        match self.sets.remove(from) {
+            Some(g) => {
+                self.sets.insert(to.to_string(), g);
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn revoke(&mut self, id: &str) {
         self.sets.remove(id);
     }

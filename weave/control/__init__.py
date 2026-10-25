@@ -164,11 +164,15 @@ class PluginHooks:
 
     def plugins_unload(self, set_id: str) -> Dict[str, Any]:
         host = self._plugin_host()
-        if set_id not in host.loaded:
+        try:
+            full = host.resolve_set(set_id)
+        except ValueError as exc:
+            raise ControlError(ControlError.REFUSED, str(exc)) from None
+        if full is None:
             raise ControlError(ControlError.REFUSED,
                                f"no loaded plugin set {set_id!r} (loaded: {', '.join(host.loaded) or 'none'})")
-        kinds = host.unload(set_id)
-        return {"set": set_id, "kinds": kinds, "open": host.open_nodes(kinds)}
+        kinds = host.unload(full)
+        return {"set": full, "kinds": kinds, "open": host.open_nodes(kinds)}
 
 
 # ── serving a headless document ──────────────────────────────────────────

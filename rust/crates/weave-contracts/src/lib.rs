@@ -225,6 +225,17 @@ pub const TABLE: &[Revision] = &[
         frozen: Some("8c80137b6c544bf3938e0814bc70408f31a6ced843ecf9da9c98c11ea9733ab0"),
         summary: "The plugin set manifest, weave-plugin.toml.",
     },
+    Revision {
+        contract: "weave-plugin",
+        major: 1,
+        minor: 1,
+        status: Status::Draft,
+        binders: &[Binder::Manifest],
+        files: files!("weave-plugin/1.1-draft": "manifest.schema.json"),
+        frozen: None,
+        summary: "1.0, plus: [plugin] publisher, so a set's full id is publisher/id; the publisher weave is \
+                  reserved for sets shipped with Weave.",
+    },
 ];
 
 /// The contracts [`TABLE`] names, in order.

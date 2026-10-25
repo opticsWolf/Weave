@@ -75,7 +75,7 @@ def loaded(tmp_path, library):
     from weave.plugin import PluginHost, grant_all
     set_dir = _write_set(tmp_path / "sets", "demo_cv", library)
     host = PluginHost(ask=grant_all)
-    assert host.load([tmp_path / "sets"]).loaded == ["demo_cv"]
+    assert host.load([tmp_path / "sets"]).loaded == ["local/demo_cv"]
     yield host, set_dir
     host.unload("demo_cv")
 
@@ -105,7 +105,7 @@ def test_unloading_a_set_takes_its_classes_away(tmp_path, library):
     from weave.registry import NODE_REGISTRY
     _write_set(tmp_path / "sets", "demo_gone", library)
     host = PluginHost(ask=grant_all)
-    assert host.load([tmp_path / "sets"]).loaded == ["demo_gone"]
+    assert host.load([tmp_path / "sets"]).loaded == ["local/demo_gone"]
     assert NODE_REGISTRY.get_node_class("DemoGain") is not None
     host.unload("demo_gone")
     assert NODE_REGISTRY.get_node_class("DemoGain") is None

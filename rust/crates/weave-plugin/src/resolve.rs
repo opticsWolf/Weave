@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use weave_contracts::Policy;
 use weave_lint::{Finding, Severity};
 
-use crate::manifest::{finding, Component, FoundSet, Manifest, ProviderKind};
+use crate::manifest::{finding, split_id, Component, FoundSet, Manifest, ProviderKind, FIRST_PARTY};
 
 /// What the host is: its version, its contract policy, and the providers
 /// and native crates it has.
@@ -24,6 +24,21 @@ pub struct HostInfo {
     /// Whether it loads native libraries (`provider = "native"` with a
     /// `path`; P4).
     pub libraries: bool,
+    /// Folders whose sets may name the publisher `weave` (Weave's bundled
+    /// sets, and first-party checkouts the host is given): until sets are
+    /// signed, where a set lives is what makes it first-party (D1).
+    pub first_party: Vec<std::path::PathBuf>,
+}
+
+impl HostInfo {
+    /// Whether *dir* is under one of the first-party roots.
+    pub fn is_first_party(&self, dir: &Path) -> bool {
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        self.first_party.iter().any(|root| {
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            dir.starts_with(&root)
+        })
+    }
 }
 
 /// A set that can load, with the components that will start.
@@ -41,7 +56,7 @@ pub struct Planned {
 pub struct Resolution {
     /// Sets to load, requirements first.
     pub order: Vec<Planned>,
-    /// Sets that will not load, by id (or directory), with why.
+    /// Sets that will not load, by full id (or directory), with why.
     pub refused: BTreeMap<String, (std::path::PathBuf, Option<Manifest>, Vec<Finding>)>,
 }
 
@@ -57,6 +72,11 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 /// The static checks of one set: contracts, providers, artefacts, types.
 fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -> Vec<Component> {
     let id = set.id.as_str();
+    if set.publisher == FIRST_PARTY && !host.is_first_party(dir) {
+        out.push(finding("WL323", Severity::Error, id, "plugin.publisher", format!(
+            "the publisher {FIRST_PARTY:?} is reserved for sets shipped with Weave, and {} is outside its first-party \
+             roots; name your own publisher", dir.display())));
+    }
     if !set.weave.matches(&host.weave) {
         out.push(finding("WL305", Severity::Error, id, "plugin.weave",
                          format!("{id} {} runs on Weave {}, and this is Weave {}", set.version, set.weave, host.weave)));
@@ -132,15 +152,37 @@ fn verify(set: &Manifest, dir: &Path, host: &HostInfo, out: &mut Vec<Finding>) -
     ready
 }
 
+/// The full id a requirement names: itself when it names a publisher;
+/// for a short id, `weave/<id>` when that is known, else the only known
+/// set with that short id (`Err` when several are), else `None`.
+pub fn requirement_target<'a>(req: &str, known: impl Iterator<Item = &'a String>) -> Result<Option<String>, Vec<String>> {
+    if split_id(req).0.is_some() {
+        return Ok(Some(req.to_string()));
+    }
+    let mut matches: Vec<String> = known.filter(|k| split_id(k).1 == req).cloned().collect();
+    matches.sort();
+    matches.dedup();
+    let first = format!("{FIRST_PARTY}/{req}");
+    if matches.contains(&first) {
+        return Ok(Some(first));
+    }
+    match matches.len() {
+        0 => Ok(None),
+        1 => Ok(matches.pop()),
+        _ => Err(matches),
+    }
+}
+
 /// Resolve *found* against the host and the sets already *loaded*
-/// (id → version).
+/// (full id → version).
 pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, Version>) -> Resolution {
     let mut res = Resolution::default();
-    // Duplicate ids: none of the copies loads.
+    // Duplicate full ids: none of the copies loads. Short ids may repeat
+    // across publishers.
     let mut count: BTreeMap<String, usize> = BTreeMap::new();
     for f in &found {
         if let Some(m) = &f.manifest {
-            *count.entry(m.id.clone()).or_default() += 1;
+            *count.entry(m.full_id()).or_default() += 1;
         }
     }
     let mut candidates: BTreeMap<String, Planned> = BTreeMap::new();
@@ -151,27 +193,34 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
             res.refused.insert(key, (f.dir, None, findings));
             continue;
         };
-        if count[&m.id] > 1 {
+        let full = m.full_id();
+        if count[&full] > 1 {
             findings.push(finding("WL308", Severity::Error, &m.id, "plugin.id",
-                                  format!("{} sets have the id {:?}; none of them loads ({})", count[&m.id], m.id,
+                                  format!("{} sets have the id {full:?}; none of them loads ({})", count[&full],
                                           f.dir.display())));
-            let key = format!("{}@{}", m.id, f.dir.display());
+            let key = format!("{full}@{}", f.dir.display());
             res.refused.insert(key, (f.dir, Some(m), findings));
             continue;
         }
         let components = verify(&m, &f.dir, host, &mut findings);
         if has_error(&findings) {
-            res.refused.insert(m.id.clone(), (f.dir, Some(m), findings));
+            res.refused.insert(full, (f.dir, Some(m), findings));
             continue;
         }
-        candidates.insert(m.id.clone(), Planned { manifest: m, dir: f.dir, components, findings });
+        candidates.insert(full, Planned { manifest: m, dir: f.dir, components, findings });
     }
+    // Every full id a requirement may name: loaded, about to load, refused.
+    let mut known: Vec<String> = loaded.keys().cloned().collect();
+    known.extend(candidates.keys().cloned());
+    known.extend(res.refused.values().filter_map(|(_, m, _)| m.as_ref().map(Manifest::full_id)));
 
     // Order by requirements; refuse what cannot be satisfied, transitively.
     let mut done: BTreeSet<String> = BTreeSet::new();
     let mut visiting: Vec<String> = Vec::new();
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         id: &str,
+        known: &[String],
         candidates: &mut BTreeMap<String, Planned>,
         loaded: &BTreeMap<String, Version>,
         done: &mut BTreeSet<String>,
@@ -201,21 +250,30 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
         visiting.push(id.to_string());
         let mut problems = Vec::new();
         for req in &requires {
-            let planned = |res: &Resolution| {
-                res.order.iter().find(|q| q.manifest.id == req.id).map(|q| q.manifest.version.clone())
+            let target = match requirement_target(&req.id, known.iter()) {
+                Ok(Some(t)) => t,
+                Ok(None) => req.id.clone(),
+                Err(several) => {
+                    problems.push(format!("it requires {}, which names {} sets ({}); name the publisher",
+                                          req.id, several.len(), several.join(", ")));
+                    continue;
+                }
             };
-            let version = if let Some(v) = loaded.get(&req.id) {
+            let planned = |res: &Resolution| {
+                res.order.iter().find(|q| q.manifest.full_id() == target).map(|q| q.manifest.version.clone())
+            };
+            let version = if let Some(v) = loaded.get(&target) {
                 Some(v.clone())
-            } else if done.contains(&req.id) {
+            } else if done.contains(&target) {
                 planned(res)
-            } else if candidates.contains_key(&req.id) || visiting.contains(&req.id) {
-                if visit(&req.id, candidates, loaded, done, visiting, res) {
+            } else if candidates.contains_key(&target) || visiting.contains(&target) {
+                if visit(&target, known, candidates, loaded, done, visiting, res) {
                     planned(res)
                 } else {
                     problems.push(format!("it requires {}, which does not load", req.id));
                     None
                 }
-            } else if res.refused.contains_key(&req.id) {
+            } else if res.refused.contains_key(&target) {
                 problems.push(format!("it requires {}, which does not load", req.id));
                 None
             } else {
@@ -243,7 +301,7 @@ pub fn resolve(found: Vec<FoundSet>, host: &HostInfo, loaded: &BTreeMap<String, 
     }
     let ids: Vec<String> = candidates.keys().cloned().collect();
     for id in ids {
-        visit(&id, &mut candidates, loaded, &mut done, &mut visiting, &mut res);
+        visit(&id, &known, &mut candidates, loaded, &mut done, &mut visiting, &mut res);
     }
     res
 }

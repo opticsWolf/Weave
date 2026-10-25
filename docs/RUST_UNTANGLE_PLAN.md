@@ -1392,6 +1392,11 @@ The manifest's open questions were answered on 2026-10-24 (see its list). Three 
 
 ### D1: plugin ids are a publisher and a short id
 
+Settled 2026-10-25 (three follow-up answers):
+- **Kind names stay unique across all sets.** Set ids may repeat across publishers, but a bare kind name has one owner (WL316), so saved files keep bare kind names and need no change. This replaces the earlier gate wording "their same-named kinds both place".
+- **Who may use publisher `weave`, until signatures.** Sets under Weave's bundled path, or under first-party roots the host is given (`WEAVE_FIRST_PARTY_ROOTS`, the host's settings: the Silk and Veil checkouts). Anywhere else the set is refused.
+- **The format.** `weave-plugin 1.1-draft` carries `publisher`. Once the gate passes, 1.1 is promoted to stable (as `weave-node 1.1` was), and Silk's manifest moves to it.
+
 - **Manifest.** `weave-plugin.toml` gains `[plugin] publisher`. A set's full id is `publisher/id`; menus, the palette and kind names show the short id.
 - **Reserved publisher.** `weave` is reserved for sets shipped with Weave: loaded from the bundled path now, and checked by signature later. A set elsewhere that names `weave` is refused with a new lint rule. Silk, Veil and the bundled suites become `publisher = "weave"`.
 - **Collisions.** Short ids may repeat across publishers. Two loaded sets with the same full id are refused. Kind ownership ("one set owns a kind") is keyed by the full id, and a kind's qualified name carries its publisher.

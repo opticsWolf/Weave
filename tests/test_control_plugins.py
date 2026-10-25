@@ -94,10 +94,10 @@ def test_a_client_loads_a_set_places_its_kinds_and_reads_their_forms(tmp_path, l
     control, _ = _local()
     assert control.call("weave.handshake", revision="1.1-draft")["drafts"] == ["1.1-draft"]
     report = control.call("plugins.load", roots=[str(sets)])
-    assert report["loaded"] == ["demo_api"], report
+    assert report["loaded"] == ["local/demo_api"], report
     listed = control.call("plugins.list")
     (s,) = listed["sets"]
-    assert s["id"] == "demo_api" and sorted(k.split(":")[-1] for k in s["kinds"]) == KINDS
+    assert s["id"] == "local/demo_api" and sorted(k.split(":")[-1] for k in s["kinds"]) == KINDS
     (c,) = s["components"]
     assert (c["provider"], c["contract"], c["changed"]) == ("native", "weave-node 1.1", False)
     assert "native" in listed["providers"]
@@ -120,7 +120,7 @@ def test_a_reload_through_the_api_swaps_the_build_and_is_not_an_undo_step(tmp_pa
     sets = tmp_path / "sets"
     set_dir = _write_set(sets, "demo_rl", library)
     control, _ = _local(roots=[str(sets)])
-    assert control.call("plugins.load")["loaded"] == ["demo_rl"], "the server's roots"
+    assert control.call("plugins.load")["loaded"] == ["local/demo_rl"], "the server's roots"
     gain = control.call("node.add", kind="DemoGain", params={"k": 2.0})["uid"]
     depth = control.call("history.state")["undo_depth"]
     assert control.call("plugins.reload")["reports"] == [], "nothing changed"
@@ -151,7 +151,7 @@ def test_an_unloaded_set_takes_its_kinds_and_its_nodes_move_when_it_loads_again(
     sets = tmp_path / "sets"
     set_dir = _write_set(sets, "demo_ul", library)
     control, host = _local(roots=[str(sets)])
-    assert control.call("plugins.load")["loaded"] == ["demo_ul"]
+    assert control.call("plugins.load")["loaded"] == ["local/demo_ul"]
     src = control.call("node.add", kind="weave.core.constant", params={"value": [1.0]})["uid"]
     gain = control.call("node.add", kind="DemoGain", params={"k": 2.0})["uid"]
     control.call("wire.connect", src=src, output="out", dst=gain, input="signal", check_types=False)
@@ -159,7 +159,7 @@ def test_an_unloaded_set_takes_its_kinds_and_its_nodes_move_when_it_loads_again(
     depth = control.call("history.state")["undo_depth"]
 
     out = control.call("plugins.unload", set="demo_ul")
-    assert out == {"set": "demo_ul", "kinds": KINDS, "open": 1}, out
+    assert out == {"set": "local/demo_ul", "kinds": KINDS, "open": 1}, out
     assert control.call("plugins.list")["sets"] == []
     assert not set(KINDS) & {d["kind"] for d in control.call("graph.kinds")["kinds"]}
     with pytest.raises(ControlError):
@@ -177,7 +177,7 @@ def test_an_unloaded_set_takes_its_kinds_and_its_nodes_move_when_it_loads_again(
     artefact = set_dir / "bin" / library.name
     artefact.write_bytes(artefact.read_bytes() + b"\0weave-control-unload")
     control.call("events.take")
-    assert control.call("plugins.load")["loaded"] == ["demo_ul"]
+    assert control.call("plugins.load")["loaded"] == ["local/demo_ul"]
     assert _rebound(control, gain), "moved to the new build"
     assert control.call("node.request", uid=gain, port="out")["value"]["data"] == [5.0]
     assert control.call("node.add", kind="DemoGain")["uid"]
@@ -189,16 +189,16 @@ def test_a_kind_moves_to_the_set_it_was_promoted_to(tmp_path, library):
     _write_set(scratch, "scratch", library)
     _write_set(promoted, "acme_tools", library)
     control, _ = _local()
-    assert control.call("plugins.load", roots=[str(scratch)])["loaded"] == ["scratch"]
+    assert control.call("plugins.load", roots=[str(scratch)])["loaded"] == ["local/scratch"]
     gain = control.call("node.add", kind="DemoGain", params={"k": 4.0})["uid"]
     clash = control.call("plugins.load", roots=[str(promoted)])
-    assert clash["refused"] == ["acme_tools"], "one set owns a kind"
+    assert clash["refused"] == ["local/acme_tools"], "one set owns a kind"
     control.call("plugins.unload", set="scratch")
     control.call("events.take")
-    assert control.call("plugins.load", roots=[str(promoted)])["loaded"] == ["acme_tools"]
+    assert control.call("plugins.load", roots=[str(promoted)])["loaded"] == ["local/acme_tools"]
     assert _rebound(control, gain)
     (s,) = control.call("plugins.list")["sets"]
-    assert s["id"] == "acme_tools" and "acme_tools:DemoGain" in s["kinds"]
+    assert s["id"] == "local/acme_tools" and "local/acme_tools:DemoGain" in s["kinds"]
     assert control.call("node.describe", uid=gain)["kind"] == "DemoGain"
 
 
@@ -208,7 +208,7 @@ def test_the_api_never_grants_a_capability(tmp_path, library):
     _write_set(sets, "demo_net", library, 'net = ["example.org"]')
     control, _ = _local(ask=grant_none)
     report = control.call("plugins.load", roots=[str(sets)])
-    assert report["refused"] == ["demo_net"], report
+    assert report["refused"] == ["local/demo_net"], report
     (line,) = report["sets"]
     assert any(f["rule"] == "WL314" for f in line["findings"]), line["findings"]
     listed = control.call("plugins.list")
@@ -225,7 +225,7 @@ def test_ghosts_bind_when_their_set_loads_and_reconcile_reports_the_rest(tmp_pat
         from weave.plugin import PluginHost, grant_all
         from weave.engine.rust_document import RustDocument
         host = PluginHost(ask=grant_all)
-        assert host.load([{str(sets)!r}]).loaded == ["demo_gh"]
+        assert host.load([{str(sets)!r}]).loaded == ["local/demo_gh"]
         doc = RustDocument()
         doc.add("DemoGain", (10.0, 20.0))
         sys.stdout.write(doc.save({{}}))
@@ -248,7 +248,7 @@ def test_a_spawned_server_serves_the_draft_with_its_plugin_roots(tmp_path, libra
     with ControlClient.spawn(plugins=[str(sets)], project=str(tmp_path / "proj"), grant_new=True, drafts=True,
                              env=env, cwd=str(ROOT)) as client:
         assert client.server_info["drafts"] == ["1.1-draft"]
-        assert client.call("plugins.load")["loaded"] == ["demo_sp"]
+        assert client.call("plugins.load")["loaded"] == ["local/demo_sp"]
         gain = client.call("node.add", kind="DemoGain")["uid"]
         assert client.call("node.form", uid=gain)["kind"] == "DemoGain"
     assert (tmp_path / "proj" / ".weave" / "grants.json").is_file(), "the answer is the project's"

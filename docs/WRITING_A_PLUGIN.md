@@ -41,6 +41,28 @@ Rules of thumb:
 - **Shared widgets** (used by more than one suite) belong in the framework
   toolkit `weave/widgets/`, not in a suite's private `widgets/`.
 
+## A set's manifest and its id
+
+A suite that ships as a **plugin set** has a `weave-plugin.toml` at its root, which the plugin host reads (`weave.plugin.PluginHost`, manifest P2). From `weave-plugin 1.1-draft` the set names its publisher:
+
+```toml
+format = "weave-plugin 1.1-draft"
+
+[plugin]
+publisher = "acme"          # who publishes it
+id = "tools"                # the short id: menus and the palette show it
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+requires = ["weave/numpy >=0.1", "veil"]   # full ids, or short ones
+```
+
+- **The full id is `publisher/id`** (`acme/tools`). The host keys loaded sets, grants and kind ownership by it, and `plugins.list` reports it with `short_id` and `publisher`. A kind's qualified name carries it: `acme/tools:AcmeGain`.
+- **Short ids may repeat** across publishers: `acme/tools` and `beta/tools` load side by side. Two sets with one full id are both refused (`WL308`).
+- **A short id resolves** where one is expected: in `requires`, in `plugins.unload` and `plugins.reload`, in `PluginHost.unload`. It goes to `weave/<id>` when that is loaded, else to the only set with that short id. If several sets match, it is refused (`WL325`) and you give the full id.
+- **Kind names stay unique** across every set, whatever the publisher (`WL316`). Saved graphs keep bare kind names, so they reopen unchanged.
+- **`weave` is reserved** for sets shipped with Weave. Until sets are signed, a set may name it only from a first-party root: Weave's own `weave/plugins`, or a folder in `$WEAVE_FIRST_PARTY_ROOTS` (`PluginHost(first_party=...)`). Elsewhere it is refused (`WL323`).
+- **A 1.0 manifest** names no publisher and loads as `local/<id>` (info `WL324`). Capability grants recorded under the short id before publishers existed move to the full id of a `local` or `weave` set.
+
 ## Wiring
 
 Point the suite's `__init__.py` at the recursive scanner:

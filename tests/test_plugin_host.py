@@ -35,7 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _write_set(base, name, *, set_id=None, requires=(), caps="", body=None, contract="weave-node 1.0",
-               weave=">=0.1, <0.2"):
+               weave=">=0.1, <0.2", publisher=None):
     """A set *name* whose package (same name) declares one node per entry
     of *body* (class name -> NodeDef source), or the raw ``nodes.py``."""
     set_dir = base / name
@@ -62,8 +62,9 @@ def _write_set(base, name, *, set_id=None, requires=(), caps="", body=None, cont
                 '''))
         (set_dir / "nodes" / "main.py").write_text("".join(src))
     reqs = ", ".join(f'"{r}"' for r in requires)
-    (set_dir / "weave-plugin.toml").write_text(textwrap.dedent(f'''\
-        [plugin]
+    head = (f'format = "weave-plugin 1.1-draft"\n[plugin]\npublisher = "{publisher}"\n' if publisher
+            else "[plugin]\n")
+    (set_dir / "weave-plugin.toml").write_text(head + textwrap.dedent(f'''\
         id = "{set_id or name}"
         version = "1.0.0"
         weave = "{weave}"
@@ -108,15 +109,16 @@ def test_sets_load_requirements_first_into_their_namespaces(tmp_path, clean):
     _write_set(tmp_path, "p2_base", body=["P2BaseNode", "P2GridNode"])
     host = _host()
     report = host.load([tmp_path])
-    assert report.loaded == ["p2_base", "p2_optics"], report.summary_lines()
+    assert report.loaded == ["local/p2_base", "local/p2_optics"], report.summary_lines()
     assert NODE_REGISTRY.get_node_class("P2OpticsNode").__module__ == "weave.plugins.p2_optics.nodes.main"
-    assert host.owner("P2GridNode") == "p2_base"
-    assert host.owner("p2_base:P2GridNode") == "p2_base"
-    assert host.owner("p2_optics:P2GridNode") is None
+    assert host.owner("P2GridNode") == "local/p2_base"
+    assert host.owner("local/p2_base:P2GridNode") == "local/p2_base"
+    assert host.owner("local/p2_optics:P2GridNode") is None
     assert host.owner("PythonArithmeticNode") == "weave", "the host's own kinds"
-    assert host.qualified("P2OpticsNode") == "p2_optics:P2OpticsNode"
+    assert host.qualified("P2OpticsNode") == "local/p2_optics:P2OpticsNode"
     state = host.state()
-    assert [s["id"] for s in state["sets"]] == ["p2_base", "p2_optics"]
+    assert [s["id"] for s in state["sets"]] == ["local/p2_base", "local/p2_optics"]
+    assert [s["short_id"] for s in state["sets"]] == ["p2_base", "p2_optics"]
     again = host.load([tmp_path])
     assert {s["outcome"] for s in again.sets} == {"already loaded"}
 
@@ -132,7 +134,8 @@ def test_a_set_that_fails_any_step_leaves_nothing_behind(tmp_path, clean):
     report = _host().load([tmp_path])
     assert report.loaded == [], report.summary_lines()
     rules = {s["id"]: sorted({f["rule"] for f in s["findings"] if f["severity"] == "error"}) for s in report.sets}
-    assert rules == {"p2_thief": ["WL316"], "p2_raises": ["WL315"], "p2_needs": ["WL306"], "p2_draft": ["WL401"]}
+    assert rules == {"local/p2_thief": ["WL316"], "local/p2_raises": ["WL315"], "local/p2_needs": ["WL306"],
+                     "local/p2_draft": ["WL401"]}
     assert NODE_REGISTRY.get_node_class("PythonArithmeticNode") is host_class, "the host's class is untouched"
     for name in ("P2ThiefNode", "P2NeedsNode", "P2DraftNode"):
         assert NODE_REGISTRY.get_node_class(name) is None, name
@@ -155,7 +158,7 @@ def test_capabilities_are_asked_once_per_project(tmp_path, clean):
     project = tmp_path / "project"
     report = _host(project=project, ask=ask).load([sets])
     assert asked == [("p2_net", ["reach refractiveindex.info", "run threads of its own"], ["net", "threads"])]
-    assert report.refused == ["p2_net"]
+    assert report.refused == ["local/p2_net"]
     grants = json.loads((project / ".weave" / "grants.json").read_text())
     assert grants["format"] == "weave-grants 1"
     assert grants["sets"]["p2_net"]["refused"] == {"net": ["refractiveindex.info"], "threads": True}
@@ -163,13 +166,13 @@ def test_capabilities_are_asked_once_per_project(tmp_path, clean):
     # The refusal holds: nobody is asked, the set stays out.
     asked.clear()
     report = _host(project=project, ask=ask).load([sets])
-    assert asked == [] and report.refused == ["p2_net"]
+    assert asked == [] and report.refused == ["local/p2_net"]
     assert "refused" in report.get("p2_net")["findings"][0]["message"]
 
     # Revoked, it is asked again; granted, it loads, and is not asked a third time.
     host = _host(project=project, ask=lambda s, lines: asked.append(s["id"]) or True)
     host.revoke("p2_net")
-    assert host.load([sets]).loaded == ["p2_net"]
+    assert host.load([sets]).loaded == ["local/p2_net"]
     assert asked == ["p2_net"]
     assert _host(project=project, ask=lambda s, lines: pytest.fail("asked again")).plan([sets])["order"]
 
@@ -229,7 +232,7 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
     assert out.stdout, out.stderr[-3000:]
     report = json.loads(out.stdout)
-    line = next(s for s in report["sets"] if s["id"] == suite)
+    line = next(s for s in report["sets"] if s["id"].split("/")[-1] == suite)
     # A Weave built without a set's native crate skips that component
     # (WL311, a warning) and the set loads on its Python components.
     skipped_crate = [f for f in line["findings"] if f["rule"] == "WL311" and ".crate" in f["location"]]
@@ -242,4 +245,62 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
     assert len(line["kinds"]) == kinds, line["kinds"]
     assert out.returncode == 0
     grants = json.loads((tmp_path / ".weave" / "grants.json").read_text())
-    assert suite in grants["sets"], "what was granted is kept with the project"
+    assert f"local/{suite}" in grants["sets"], "what was granted is kept with the project, under the full id"
+
+
+def test_publishers_full_ids_and_the_reserved_weave_publisher(tmp_path, clean):
+    """D1: a set's full id is publisher/id; short ids repeat across
+    publishers; ``weave`` is for first-party roots only."""
+    from weave.control import LocalControl, headless_document
+    third, first = tmp_path / "third", tmp_path / "first"
+    _write_set(third, "d1_acme", set_id="tools", publisher="acme", body=["D1AcmeNode"])
+    _write_set(third, "d1_beta", set_id="tools", publisher="beta", body=["D1BetaNode"])
+    _write_set(third, "d1_fake", set_id="fake", publisher="weave", body=["D1FakeNode"])
+    _write_set(first, "d1_core", set_id="core", publisher="weave", body=["D1CoreNode"])
+    _write_set(third, "d1_user", set_id="user", publisher="acme", requires=["core", "acme/tools"], body=["D1UserNode"])
+    host = _host(drafts=True, first_party=[first])
+    report = host.load([third, first])
+    assert sorted(report.loaded) == ["acme/tools", "acme/user", "beta/tools", "weave/core"], report.summary_lines()
+    assert [f["rule"] for f in report.get("weave/fake")["findings"] if f["severity"] == "error"] == ["WL323"]
+    assert host.owner("D1BetaNode") == "beta/tools" and host.qualified("D1CoreNode") == "weave/core:D1CoreNode"
+    assert host.resolve_set("core") == "weave/core"
+    with pytest.raises(ValueError, match="WL325"):
+        host.resolve_set("tools")
+    assert report.get("tools") is None, "two lines have that short id"
+    control = LocalControl(headless_document(), plugins=host, drafts=True)
+    from weave.control import ControlError
+    with pytest.raises(ControlError, match="WL325"):
+        control.call("plugins.unload", set="tools")
+    out = control.call("plugins.unload", set="beta/tools")
+    assert out["set"] == "beta/tools" and out["kinds"] == ["D1BetaNode"]
+    listed = {s["id"]: s for s in control.call("plugins.list")["sets"]}
+    assert listed["acme/tools"]["short_id"] == "tools" and listed["acme/tools"]["publisher"] == "acme"
+    # Now one set has the short id tools: it resolves.
+    assert host.resolve_set("tools") == "acme/tools"
+
+
+def test_a_session_saved_before_publishers_reopens_unchanged(tmp_path, clean):
+    """D1's third gate: saved files name bare kinds, so a session saved with
+    a 1.0 set's kind binds again when that set loads under a publisher."""
+    from weave.control import LocalControl, headless_document
+    _write_set(tmp_path / "sets", "d1_saved", set_id="saved", body=["D1SavedNode"])
+    made = subprocess.run([sys.executable, "-c", textwrap.dedent(f'''
+        import sys
+        from weave.plugin import PluginHost, grant_all
+        from weave.engine.rust_document import RustDocument
+        host = PluginHost(ask=grant_all)
+        assert host.load([{str(tmp_path / "sets")!r}]).loaded == ["local/saved"]
+        doc = RustDocument()
+        doc.add("D1SavedNode", (10.0, 20.0))
+        sys.stdout.write(doc.save({{}}))
+        ''')], cwd=ROOT, capture_output=True, text=True, timeout=300)
+    assert made.returncode == 0, made.stderr[-3000:]
+    manifest = tmp_path / "sets" / "d1_saved" / "weave-plugin.toml"
+    manifest.write_text('format = "weave-plugin 1.1-draft"\n'
+                        + manifest.read_text().replace("[plugin]\n", '[plugin]\npublisher = "acme"\n'))
+    control = LocalControl(headless_document(), plugins=_host(drafts=True), drafts=True)
+    loaded = control.call("session.load", text=made.stdout)
+    (ghost,) = [n["uid"] for n in loaded["nodes"] if n["placeholder"]]
+    line = control.call("plugins.load", roots=[str(tmp_path / "sets")])["sets"][0]
+    assert (line["id"], line["outcome"], line["reconciled"]) == ("acme/saved", "loaded", 1), line
+    assert control.call("node.describe", uid=ghost)["kind"] == "D1SavedNode"

@@ -53,6 +53,11 @@ impl Plugins {
         let mut info = weave_plugin::host_info(env!("CARGO_PKG_VERSION"), &providers(), &[],
                                                weave_contracts::Policy::from_env())?;
         info.libraries = true;
+        // Sets that may name the publisher `weave`: $WEAVE_FIRST_PARTY_ROOTS
+        // (a Rust-only Weave has no bundled sets of its own).
+        info.first_party = std::env::var_os("WEAVE_FIRST_PARTY_ROOTS")
+            .map(|v| std::env::split_paths(&v).filter(|p| !p.as_os_str().is_empty()).collect())
+            .unwrap_or_default();
         let grants = match grants {
             Some(path) => Grants::open(path)?,
             None => Grants::in_memory(),
@@ -107,7 +112,7 @@ impl Plugins {
 
     pub(crate) fn reload(&mut self, set: Option<&str>, component: Option<&str>) -> Result<J, RpcError> {
         let targets: Vec<(String, String)> = match (set, component) {
-            (Some(s), Some(c)) => vec![(s.to_string(), c.to_string())],
+            (Some(s), Some(c)) => vec![(self.host.resolve_set(s).unwrap_or_else(|_| s.to_string()), c.to_string())],
             _ => self.components.changed(),
         };
         let reports: Vec<J> =
@@ -116,11 +121,15 @@ impl Plugins {
     }
 
     pub(crate) fn unload(&mut self, set: &str) -> Result<J, RpcError> {
-        if !self.host.loaded.contains_key(set) {
-            let loaded: Vec<&str> = self.host.loaded.keys().map(String::as_str).collect();
-            return Err(RpcError::new(RpcError::REFUSED, format!(
-                "no loaded plugin set {set:?} (loaded: {})", if loaded.is_empty() { "none".into() } else { loaded.join(", ") })));
-        }
+        let set = match self.host.resolve_set(set) {
+            Ok(full) => full,
+            Err(why) => {
+                let loaded: Vec<&str> = self.host.loaded.keys().map(String::as_str).collect();
+                return Err(RpcError::new(RpcError::REFUSED, format!(
+                    "{why} (loaded: {})", if loaded.is_empty() { "none".into() } else { loaded.join(", ") })));
+            }
+        };
+        let set = set.as_str();
         let mut kinds = self.host.unload(set);
         for k in self.components.forget(set) {
             if !kinds.contains(&k) {

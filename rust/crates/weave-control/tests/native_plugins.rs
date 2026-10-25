@@ -78,10 +78,10 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     let mut c = Control::new().with_drafts(true);
     let mut s = NativeSession::with_plugins(vec![root.clone()], None, true, None).unwrap();
     let report = ok(&mut c, &mut s, "plugins.load", json!({}));
-    assert_eq!(report["loaded"], json!(["scratch"]), "{report}");
+    assert_eq!(report["loaded"], json!(["local/scratch"]), "{report}");
     let listed = ok(&mut c, &mut s, "plugins.list", json!({}));
     let set = &listed["sets"][0];
-    assert_eq!((set["id"].as_str(), set["unreviewed"].as_bool()), (Some("scratch"), Some(true)));
+    assert_eq!((set["id"].as_str(), set["short_id"].as_str(), set["unreviewed"].as_bool()), (Some("local/scratch"), Some("scratch"), Some(true)));
     let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
     let gain = kinds["kinds"].as_array().unwrap().iter().find(|d| d["kind"] == "DemoGain").expect("served");
     assert!(gain["meta"]["tags"].as_array().unwrap().iter().any(|t| t == "unreviewed"), "a scratch set's kind");
@@ -93,7 +93,7 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([3.0, 6.0]));
 
     let out = ok(&mut c, &mut s, "plugins.unload", json!({"set": "scratch"}));
-    assert_eq!(out, json!({"set": "scratch", "kinds": ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"], "open": 1}));
+    assert_eq!(out, json!({"set": "local/scratch", "kinds": ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"], "open": 1}));
     assert!(c.call(&mut s, "node.add", &json!({"kind": "DemoGain"})).is_err(), "no new node of an unloaded kind");
     assert!(c.call(&mut s, "plugins.unload", &json!({"set": "scratch"})).is_err_and(|e| e.code == RpcError::REFUSED));
     ok(&mut c, &mut s, "param.set", json!({"uid": g, "name": "k", "value": 4.0}));
@@ -101,7 +101,7 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
                "the open node runs on");
 
     ok(&mut c, &mut s, "events.take", json!({}));
-    assert_eq!(ok(&mut c, &mut s, "plugins.load", json!({}))["loaded"], json!(["scratch"]));
+    assert_eq!(ok(&mut c, &mut s, "plugins.load", json!({}))["loaded"], json!(["local/scratch"]));
     assert!(rebound(&mut c, &mut s, &g), "the open node moved to the loaded build");
     assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "out"}))["value"], json!([4.0, 8.0]));
 
@@ -128,7 +128,7 @@ fn without_a_plugin_host_or_a_grant_nothing_loads() {
     std::fs::write(dir.join("weave-plugin.toml"), text.replace("threads = true", "threads = true\nnet = [\"example.org\"]")).unwrap();
     let mut s = NativeSession::with_plugins(vec![root.clone()], None, false, None).unwrap();
     let report = ok(&mut c, &mut s, "plugins.load", json!({}));
-    assert_eq!(report["refused"], json!(["netty"]), "the API never grants: {report}");
-    assert_eq!(ok(&mut c, &mut s, "plugins.list", json!({}))["refused"][0]["id"], "netty");
+    assert_eq!(report["refused"], json!(["local/netty"]), "the API never grants: {report}");
+    assert_eq!(ok(&mut c, &mut s, "plugins.list", json!({}))["refused"][0]["id"], "local/netty");
     let _ = std::fs::remove_dir_all(&root);
 }

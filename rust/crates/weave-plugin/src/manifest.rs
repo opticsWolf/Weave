@@ -1,4 +1,5 @@
-//! `weave-plugin.toml`, read (`weave-plugin 1.0`).
+//! `weave-plugin.toml`, read (`weave-plugin 1.0`, and `1.1-draft`, which
+//! adds `[plugin] publisher`: a set's full id is `publisher/id`, D1).
 //!
 //! The reader is lenient where the format may grow and strict where a
 //! mistake would load the wrong thing: an unknown key is a warning
@@ -88,10 +89,22 @@ pub struct TypeDecl {
     pub description: Option<String>,
 }
 
+/// The publisher of a 1.0 manifest, which names none.
+pub const LOCAL_PUBLISHER: &str = "local";
+
+/// The publisher reserved for sets shipped with Weave (first-party):
+/// only sets under the host's first-party roots may name it (`WL323`).
+pub const FIRST_PARTY: &str = "weave";
+
 /// A whole manifest.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Manifest {
     pub format: ContractRef,
+    /// Who publishes the set (`weave-plugin 1.1`); `local` for a 1.0
+    /// manifest. With the id it makes the set's full id.
+    pub publisher: String,
+    /// The short id: menus and the palette show it, component ids start
+    /// with it, and it may repeat across publishers.
     pub id: String,
     pub version: Version,
     pub weave: VersionReq,
@@ -112,9 +125,16 @@ impl Manifest {
         self.name.as_deref().unwrap_or(&self.id)
     }
 
+    /// `publisher/id`: what the host keys the set by.
+    pub fn full_id(&self) -> String {
+        full_id(&self.publisher, &self.id)
+    }
+
     pub fn to_json(&self) -> J {
         json!({
             "format": self.format.to_string(),
+            "publisher": self.publisher,
+            "full_id": self.full_id(),
             "id": self.id,
             "version": self.version.to_string(),
             "weave": self.weave.to_string(),
@@ -162,7 +182,31 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL320", Severity::Error, "a reload this host cannot make (not loaded, a pinned artefact, a kind removed)"),
     ("WL321", Severity::Error, "a reload the open nodes refused (still computing, or their state does not migrate)"),
     ("WL322", Severity::Error, "a net entry that is not a host, a domain, an address or a network"),
+    ("WL323", Severity::Error, "the publisher `weave` on a set outside Weave's first-party roots"),
+    ("WL324", Severity::Info, "a weave-plugin 1.0 manifest names no publisher: the set loads as local/<id>"),
+    ("WL325", Severity::Error, "a short set id that names more than one loaded set"),
 ];
+
+/// `"acme/tools"`.
+pub fn full_id(publisher: &str, id: &str) -> String {
+    format!("{publisher}/{id}")
+}
+
+/// `"acme/tools"` -> `(Some("acme"), "tools")`; a short id has no publisher.
+pub fn split_id(id: &str) -> (Option<&str>, &str) {
+    match id.split_once('/') {
+        Some((p, s)) => (Some(p), s),
+        None => (None, id),
+    }
+}
+
+/// Whether *id* is a short id, or a full one (`publisher/id`).
+pub fn is_set_ref(id: &str) -> bool {
+    match split_id(id) {
+        (Some(p), s) => is_id(p) && is_id(s),
+        (None, s) => is_id(s),
+    }
+}
 
 pub(crate) fn finding(rule: &str, severity: Severity, plugin: &str, location: &str, message: impl Into<String>) -> Finding {
     Finding {
@@ -191,14 +235,15 @@ pub fn parse_range(text: &str) -> Result<VersionReq, String> {
     VersionReq::parse(text).map_err(|e| format!("{text:?} is not a version range: {e}"))
 }
 
-/// A requirement: `"veil"` or `"weave.numpy >=1"`.
+/// A requirement: `"veil"`, `"weave.numpy >=1"` or, naming the publisher,
+/// `"weave/veil >=0.2"`.
 pub fn parse_requirement(text: &str) -> Result<Requirement, String> {
     let text = text.trim();
     let (id, range) = match text.find(char::is_whitespace) {
         Some(at) => (&text[..at], text[at..].trim()),
         None => (text, "*"),
     };
-    if !is_id(id) {
+    if !is_set_ref(id) {
         return Err(format!("{id:?} is not a set id"));
     }
     Ok(Requirement { id: id.to_string(), versions: parse_range(range)? })
@@ -206,6 +251,7 @@ pub fn parse_requirement(text: &str) -> Result<Requirement, String> {
 
 struct Reader<'a> {
     plugin: String,
+    format: String,
     out: &'a mut Vec<Finding>,
     fatal: bool,
 }
@@ -222,7 +268,7 @@ impl Reader<'_> {
         for key in table.keys() {
             if !known.contains(&key.as_str()) {
                 let at = if location.is_empty() { key.clone() } else { format!("{location}.{key}") };
-                self.warn("WL301", &at, format!("unknown key {key:?} (this Weave reads weave-plugin 1.0)"));
+                self.warn("WL301", &at, format!("unknown key {key:?} (in {})", self.format));
             }
         }
     }
@@ -290,7 +336,7 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         .and_then(toml::Value::as_str)
         .unwrap_or("")
         .to_string();
-    let mut r = Reader { plugin: plugin_id.clone(), out: &mut out, fatal: false };
+    let mut r = Reader { plugin: plugin_id.clone(), format: "weave-plugin 1.0".into(), out: &mut out, fatal: false };
     r.unknown_keys(&table, &["format", "plugin", "capabilities", "component", "types", "lint", "provenance"], "");
 
     let format = match r.str(&table, "format", "", false) {
@@ -308,6 +354,9 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     } else if let Err(e) = weave_contracts::bind(&format, policy) {
         r.error("WL300", "format", e.message);
     }
+    r.format = format.to_string();
+    // 1.1 adds [plugin] publisher.
+    let has_publisher = format.contract == "weave-plugin" && (format.major, format.minor) >= (1, 1);
 
     // [plugin]
     let empty = toml::Table::new();
@@ -318,7 +367,23 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
             &empty
         }
     };
-    r.unknown_keys(plugin, &["id", "version", "weave", "name", "description", "license", "requires"], "plugin");
+    let keys: &[&str] = if has_publisher {
+        &["publisher", "id", "version", "weave", "name", "description", "license", "requires"]
+    } else {
+        &["id", "version", "weave", "name", "description", "license", "requires"]
+    };
+    r.unknown_keys(plugin, keys, "plugin");
+    let publisher = if has_publisher {
+        let p = r.str(plugin, "publisher", "plugin", true).unwrap_or_default();
+        if !p.is_empty() && !is_id(&p) {
+            r.error("WL303", "plugin.publisher", format!("{p:?} is not a publisher id (lower-case dotted segments, as \"acme\")"));
+        }
+        p
+    } else {
+        r.out.push(finding("WL324", Severity::Info, &plugin_id, "plugin",
+            format!("{} names no publisher: the set loads as {LOCAL_PUBLISHER}/{plugin_id}", r.format)));
+        LOCAL_PUBLISHER.to_string()
+    };
     let id = r.str(plugin, "id", "plugin", true).unwrap_or_default();
     if !id.is_empty() && !is_id(&id) {
         r.error("WL303", "plugin.id", format!("{id:?} is not a set id (lower-case dotted segments, as \"veil\" or \"weave.numpy\")"));
@@ -340,7 +405,9 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     let mut requires = Vec::new();
     for (i, text) in r.strings(plugin, "requires", "plugin").into_iter().enumerate() {
         match parse_requirement(&text) {
-            Ok(req) if req.id == id => r.error("WL307", &format!("plugin.requires[{i}]"), "a set cannot require itself"),
+            Ok(req) if req.id == id || req.id == full_id(&publisher, &id) => {
+                r.error("WL307", &format!("plugin.requires[{i}]"), "a set cannot require itself")
+            }
             Ok(req) => requires.push(req),
             Err(e) => r.error("WL304", &format!("plugin.requires[{i}]"), e),
         }
@@ -488,6 +555,7 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
     };
     let manifest = Manifest {
         format,
+        publisher,
         id: plugin_id,
         version,
         weave,
@@ -529,8 +597,10 @@ impl FoundSet {
         }
     }
 
+    /// The set's full id (`publisher/id`), or its folder's name when the
+    /// manifest did not read.
     pub fn id(&self) -> String {
-        self.manifest.as_ref().map(|m| m.id.clone()).unwrap_or_else(|| {
+        self.manifest.as_ref().map(|m| m.full_id()).unwrap_or_else(|| {
             self.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
         })
     }
@@ -598,9 +668,11 @@ state_manifest = "weave_lint/node_state_manifest.json"
     #[test]
     fn a_manifest_reads_whole() {
         let (m, findings) = parse(VEIL, Policy::default());
-        assert!(findings.is_empty(), "{findings:?}");
+        let rules: Vec<&str> = findings.iter().map(|f| f.rule.as_str()).collect();
+        assert_eq!(rules, ["WL324"], "a 1.0 manifest says only that it names no publisher: {findings:?}");
         let m = m.unwrap();
         assert_eq!((m.id.as_str(), m.version.to_string().as_str()), ("veil", "0.2.0"));
+        assert_eq!((m.publisher.as_str(), m.full_id().as_str()), ("local", "local/veil"));
         assert!(m.weave.matches(&Version::new(0, 1, 0)) && !m.weave.matches(&Version::new(0, 2, 0)));
         assert_eq!(m.requires[0].id, "weave.numpy");
         assert!(m.capabilities.threads && m.capabilities.net.contains("refractiveindex.info"));
@@ -610,6 +682,29 @@ state_manifest = "weave_lint/node_state_manifest.json"
         assert_eq!(m.types[0].arrow, ["wavelengths", "channels.*"]);
         assert_eq!(m.state_manifest.as_deref(), Some("weave_lint/node_state_manifest.json"));
         assert_eq!(m.format.to_string(), "weave-plugin 1.0");
+    }
+
+    #[test]
+    fn a_1_1_manifest_names_its_publisher() {
+        let drafts = Policy { drafts: true };
+        let v11 = format!("format = \"weave-plugin 1.1-draft\"\n{}", VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"));
+        let (m, findings) = parse(&v11, drafts);
+        assert!(findings.is_empty(), "{findings:?}");
+        let m = m.unwrap();
+        assert_eq!(m.full_id(), "acme/veil");
+        assert_eq!(m.to_json()["full_id"], "acme/veil");
+        // 1.1 requires it, and checks it is an id.
+        let missing = parse(&v11.replace("publisher = \"acme\"\n", ""), drafts).1;
+        assert!(missing.iter().any(|f| f.rule == "WL302" && f.message.contains("publisher")), "{missing:?}");
+        let bad = parse(&v11.replace("\"acme\"", "\"Acme Inc\""), drafts).1;
+        assert!(bad.iter().any(|f| f.rule == "WL303" && f.location == "plugin.publisher"), "{bad:?}");
+        // In 1.0 the key is unknown; a requirement may name a publisher.
+        let early = parse(&VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"), Policy::default()).1;
+        assert!(early.iter().any(|f| f.rule == "WL301" && f.location == "plugin.publisher"), "{early:?}");
+        assert_eq!(parse_requirement("weave/veil >=0.2").unwrap().id, "weave/veil");
+        assert!(parse_requirement("weave/Veil").is_err());
+        // Without drafts, a 1.1-draft manifest does not read.
+        assert!(parse(&v11, Policy::default()).1.iter().any(|f| f.rule == "WL300"));
     }
 
     #[test]

@@ -64,7 +64,8 @@ from weave.logger import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["PluginHost", "PluginWatcher", "PythonProvider", "LoadReport", "default_roots", "host_kinds",
+__all__ = ["PluginHost", "PluginWatcher", "PythonProvider", "LoadReport", "default_roots", "first_party_roots",
+           "host_kinds",
            "grant_all", "grant_none", "reconcile_targets", "MANIFEST"]
 
 MANIFEST = "weave-plugin.toml"
@@ -96,6 +97,20 @@ def default_roots() -> List[Path]:
         pass
     import weave.plugins
     roots.extend(Path(p) for p in list(weave.plugins.__path__)[:1])
+    return roots
+
+
+def first_party_roots() -> List[Path]:
+    """Folders whose sets may name the publisher ``weave`` (D1): Weave's
+    own ``weave/plugins`` and ``$WEAVE_FIRST_PARTY_ROOTS`` (``os.pathsep``
+    separated; the Silk and Veil checkouts). Until sets are signed, where a
+    set lives is what makes it first-party; a set elsewhere that names
+    ``weave`` is refused (``WL323``)."""
+    import weave.plugins
+    roots = [Path(p) for p in list(weave.plugins.__path__)[:1]]
+    for part in os.environ.get("WEAVE_FIRST_PARTY_ROOTS", "").split(os.pathsep):
+        if part:
+            roots.append(Path(part))
     return roots
 
 
@@ -346,7 +361,13 @@ class LoadReport:
         return list(self.data.get("sets", []))
 
     def get(self, set_id: str) -> Optional[Dict[str, Any]]:
-        return next((s for s in self.sets if s["id"] == set_id), None)
+        """The line of *set_id*: its full id (``publisher/id``), or a short
+        id only one line has."""
+        exact = next((s for s in self.sets if s["id"] == set_id), None)
+        if exact is not None or "/" in set_id:
+            return exact
+        short = [s for s in self.sets if s["id"].split("/")[-1] == set_id]
+        return short[0] if len(short) == 1 else None
 
     def findings(self, severity: Optional[str] = None) -> List[Dict[str, Any]]:
         out = [f for s in self.sets for f in s["findings"]]
@@ -382,7 +403,8 @@ class PluginHost:
     def __init__(self, *, project: Optional[os.PathLike] = None, ask: Optional[Asker] = None,
                  providers: Optional[Sequence[str]] = None, registry=None,
                  on_reconcile: Optional[Callable[[str, List[str]], int]] = None,
-                 drafts: Optional[bool] = None, lint_types: bool = True):
+                 drafts: Optional[bool] = None, lint_types: bool = True,
+                 first_party: Optional[Iterable[os.PathLike]] = None):
         import weave_rs
         from weave.__about__ import __version__
         from weave.spec.declaration import known_port_types
@@ -394,6 +416,10 @@ class PluginHost:
         if providers is None:
             providers = getattr(weave_rs, "plugin_providers", lambda: ["python", "native"])()
         extra = {"project": str(self.project)} if self.project is not None and hasattr(weave_rs, "plugin_providers") else {}
+        #: Where sets may name the publisher ``weave`` (:func:`first_party_roots`).
+        self.first_party = [Path(r) for r in (first_party_roots() if first_party is None else first_party)]
+        if hasattr(weave_rs.PluginHost, "resolve_set"):
+            extra["first_party"] = [str(r) for r in self.first_party]
         self._host = weave_rs.PluginHost(
             __version__, list(providers), grants, drafts,
             known_port_types() if lint_types else None, host_kinds(), **extra)
@@ -452,6 +478,7 @@ class PluginHost:
         A ``python`` component's classes stay where its provider put them;
         only WASM, library and process components stop serving."""
         from weave.plugin.component_kinds import release_component_kinds
+        set_id = self.resolve_set(set_id) or set_id
         kinds = self._component_kinds([set_id])
         release_component_kinds(id(self), kinds, self.provider.registry)
         released = list(self._host.unload(set_id)) if hasattr(self._host, "unload") else kinds
@@ -462,6 +489,20 @@ class PluginHost:
         if not hasattr(self._host, "open_nodes"):
             return 0
         return int(self._host.open_nodes([k.split(":")[-1] for k in kinds]))
+
+    def resolve_set(self, set_id: str) -> Optional[str]:
+        """The full id (``publisher/id``) of the loaded set *set_id* names:
+        a full id, or a short one that names one loaded set (``weave/<id>``
+        first). ``None`` when it names none; ``ValueError`` (``WL325``) when
+        it names several."""
+        if not hasattr(self._host, "resolve_set"):
+            return set_id if set_id in self.loaded else None
+        try:
+            return self._host.resolve_set(set_id)
+        except ValueError as exc:
+            if "WL325" in str(exc):
+                raise
+            return None
 
     def plan(self, roots: Optional[Iterable[os.PathLike]] = None) -> Dict[str, Any]:
         """What would load, in what order, without starting anything."""
