@@ -62,7 +62,7 @@ def _status(tmp, task_id):
 
 def test_modes_and_levels():
     assert SIGNOFF_MODES == ("auto", "requested", "completions", "final", "strict")
-    assert SIGNOFF_LEVELS == ("agent", "human")  # two levels; no 'notify'
+    assert SIGNOFF_LEVELS == ("agent", "triage", "human")  # no 'notify'
 
 
 def test_policy_presets_and_custom_config():
