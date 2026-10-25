@@ -40,10 +40,21 @@ import ast
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any, Optional
 
 from ..common import keyword_map, str_const
+
+#: ``ast.dump`` stopped printing ``None`` and empty-list fields in 3.13, so
+#: the same source dumps differently across interpreters. Asking for every
+#: field keeps a fingerprint, and so the committed manifest, the same on all
+#: supported versions.
+_DUMP_KW = {"show_empty": True} if sys.version_info >= (3, 13) else {}
+
+
+def _dump(node) -> str:
+    return ast.dump(node, annotate_fields=True, **_DUMP_KW)
 
 #: Widget binding roles whose value is persisted in ``widget_data``.
 #: DISPLAY is excluded on purpose: it is documented as computed /
@@ -84,7 +95,7 @@ def _ast_fingerprint(method) -> str:
         return ""
     try:
         body = method.body_after_docstring()
-        dumped = "".join(ast.dump(stmt, annotate_fields=True) for stmt in body)
+        dumped = "".join(_dump(stmt) for stmt in body)
     except Exception:
         dumped = repr(method.name)
     return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
@@ -134,7 +145,7 @@ def _expr_fingerprint(expr) -> str:
     if expr is None:
         return ""
     try:
-        dumped = ast.dump(expr, annotate_fields=True)
+        dumped = _dump(expr)
     except Exception:
         dumped = repr(expr)
     return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
