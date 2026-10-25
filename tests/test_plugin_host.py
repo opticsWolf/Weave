@@ -62,7 +62,7 @@ def _write_set(base, name, *, set_id=None, requires=(), caps="", body=None, cont
                 '''))
         (set_dir / "nodes" / "main.py").write_text("".join(src))
     reqs = ", ".join(f'"{r}"' for r in requires)
-    head = (f'format = "weave-plugin 1.1-draft"\n[plugin]\npublisher = "{publisher}"\n' if publisher
+    head = (f'format = "weave-plugin 1.1"\n[plugin]\npublisher = "{publisher}"\n' if publisher
             else "[plugin]\n")
     (set_dir / "weave-plugin.toml").write_text(head + textwrap.dedent(f'''\
         id = "{set_id or name}"
@@ -198,7 +198,7 @@ def test_manifests_and_the_contract_table_from_python():
     assert {f["rule"] for f in findings} >= {"WL303", "WL304", "WL302"}
     table = {r["name"]: r for r in weave_rs.contract_table()}
     assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-control 1.0", "weave-control 1.1-draft",
-                          "weave-ops 1.0", "weave-plugin 1.0", "weave-plugin 1.1-draft"}
+                          "weave-ops 1.0", "weave-plugin 1.0", "weave-plugin 1.1"}
     stable = {n: r for n, r in table.items() if not n.endswith("-draft")}
     assert all(r["status"] == "stable" and r["digest"] == r["frozen"] for r in stable.values())
     # weave-control 1.1 is a draft (plugin loading through the API): no
@@ -234,7 +234,9 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
         pytest.skip(f"no {suite} checkout with a manifest (set WEAVE_PLUGIN_SOURCES)")
     cmd = [sys.executable, "-m", "weave.plugin", found[suite], "--yes", "--json", "--project", str(tmp_path)]
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600,
-                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
+                              # The checkouts are first-party: they may name the publisher weave (D1).
+                              "WEAVE_FIRST_PARTY_ROOTS": os.environ.get("WEAVE_PLUGIN_SOURCES", "")})
     assert out.stdout, out.stderr[-3000:]
     report = json.loads(out.stdout)
     line = next(s for s in report["sets"] if s["id"].split("/")[-1] == suite)
@@ -250,7 +252,7 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
     assert len(line["kinds"]) == kinds, line["kinds"]
     assert out.returncode == 0
     grants = json.loads((tmp_path / ".weave" / "grants.json").read_text())
-    assert f"local/{suite}" in grants["sets"], "what was granted is kept with the project, under the full id"
+    assert line["id"] in grants["sets"] and line["id"].endswith(f"/{suite}"), "kept with the project, by full id"
 
 
 def test_publishers_full_ids_and_the_reserved_weave_publisher(tmp_path, clean):
@@ -303,7 +305,7 @@ def test_a_session_saved_before_publishers_reopens_unchanged(tmp_path, clean):
         ''')], cwd=ROOT, capture_output=True, text=True, timeout=300)
     assert made.returncode == 0, made.stderr[-3000:]
     manifest = tmp_path / "sets" / "d1_saved" / "weave-plugin.toml"
-    manifest.write_text('format = "weave-plugin 1.1-draft"\n'
+    manifest.write_text('format = "weave-plugin 1.1"\n'
                         + manifest.read_text().replace("[plugin]\n", '[plugin]\npublisher = "acme"\n'))
     control = LocalControl(headless_document(), plugins=_host(drafts=True), drafts=True)
     loaded = control.call("session.load", text=made.stdout)

@@ -1386,23 +1386,41 @@ These are the left-for-later items of P6 and P9 that do not need the `wasm32-was
   - the promotion moves in the same session (`fast_math` owns the kind; scratch keeps the reference, still unreviewed);
   - a second kind added to a loaded scratch set loads in the same session, beside an open node.
 
-## Decided 2026-10-24: the work it means (D2 done)
+## Decided 2026-10-24: the work it means (D1 and D2 done)
 
 The manifest's open questions were answered on 2026-10-24 (see its list). Three of the answers need new work.
 
-### D1: plugin ids are a publisher and a short id
+### D1 (done): plugin ids are a publisher and a short id
 
 Settled 2026-10-25 (three follow-up answers):
-- **Kind names stay unique across all sets.** Set ids may repeat across publishers, but a bare kind name has one owner (WL316), so saved files keep bare kind names and need no change. This replaces the earlier gate wording "their same-named kinds both place".
-- **Who may use publisher `weave`, until signatures.** Sets under Weave's bundled path, or under first-party roots the host is given (`WEAVE_FIRST_PARTY_ROOTS`, the host's settings: the Silk and Veil checkouts). Anywhere else the set is refused.
-- **The format.** `weave-plugin 1.1-draft` carries `publisher`. Once the gate passes, 1.1 is promoted to stable (as `weave-node 1.1` was), and Silk's manifest moves to it.
+- **Kind names stay unique across all sets.** Set ids may repeat across publishers, but a bare kind name has one owner (WL316), so saved files keep bare kind names and need no change. This replaces the first gate wording, "their same-named kinds both place".
+- **Who may use publisher `weave`, until signatures.** Sets under Weave's bundled path, or under first-party roots the host is given (`WEAVE_FIRST_PARTY_ROOTS`, `PluginHost(first_party=...)`: the Silk and Veil checkouts). Anywhere else the set is refused.
+- **The format.** `weave-plugin 1.1` carries `publisher`. It went in as a draft and was promoted to stable once the gate passed. Silk's and Veil's manifests moved to it.
 
-- **Manifest.** `weave-plugin.toml` gains `[plugin] publisher`. A set's full id is `publisher/id`; menus, the palette and kind names show the short id.
-- **Reserved publisher.** `weave` is reserved for sets shipped with Weave: loaded from the bundled path now, and checked by signature later. A set elsewhere that names `weave` is refused with a new lint rule. Silk, Veil and the bundled suites become `publisher = "weave"`.
-- **Collisions.** Short ids may repeat across publishers. Two loaded sets with the same full id are refused. Kind ownership ("one set owns a kind") is keyed by the full id, and a kind's qualified name carries its publisher.
-- **Documents.** Sessions store the full id. A file that names a bare id reads as `weave/<id>` when one is loaded, or else as the only loaded set with that short id; if neither, it becomes a ghost as now.
-- **Contracts.** `weave-plugin 1.1-draft` adds `publisher`; 1.0 manifests load as publisher `local`, with an info finding.
-- **Gate.** Two sets `acme/tools` and `beta/tools` load side by side and their same-named kinds both place. A third-party `weave/x` is refused. A session saved before the change reopens unchanged.
+What was built:
+- **`weave-plugin 1.1` (stable, frozen `45f0ade0…`).** It adds `[plugin] publisher`, which is required and must be an id. A 1.0 manifest names no publisher and loads as `local/<id>`, with the info finding `WL324`.
+  - `Manifest::full_id()` is `publisher/id`. `to_json` adds `publisher` and `full_id`.
+  - A requirement may name a full id (`weave/veil >=0.2`).
+- **Keyed by the full id:**
+  - the host's loaded sets, the resolver's candidates and duplicates (`WL308`, now per full id);
+  - capability grants;
+  - kind ownership, so a qualified kind is `weave/veil:VeilSolveNode`;
+  - the provider's running components.
+  - `plugins.list` reports `id` (full), `short_id` and `publisher`. The load report's `loaded` and `refused` are full ids.
+- **Short ids resolve** in `requires`, `plugins.unload`, `plugins.reload`, `PluginHost.unload`/`revoke`, `Host::resolve_set` and `LoadReport.get`. A short id goes to `weave/<id>` when that set is known, else to the only set with that short id. When several match, it is `WL325` and the caller gives the full id.
+- **The reserved publisher.** `HostInfo::first_party` holds the first-party roots. A set elsewhere that names `weave` is refused with `WL323`.
+  - Python's default is `first_party_roots()`: `weave/plugins` plus `$WEAVE_FIRST_PARTY_ROOTS`.
+  - The Rust-only session reads the environment variable.
+- **Old grants move.** A grant recorded under a short id moves to the full id of a `local` or `weave` set (`Grants::adopt`), so a project is not asked again.
+- **Silk and Veil** are now `publisher = "weave"`, format 1.1 (Silk branch `p6-node-dev`, Veil branch `p2-plugin-manifest`). Weave's bundled suites have no manifest yet: they load through the suite loader, not as plugin sets.
+- **Gate: met.**
+  - Rust (`weave-plugin/tests/host.rs`):
+    - `acme/tools` and `beta/tools` load side by side;
+    - a third-party `weave/fake` is refused (`WL323`), while `weave/veil` loads from a first-party root;
+    - a short id that names both tools sets is `WL325`, and a unique one resolves;
+    - a kind name clash across publishers is still `WL316`;
+    - a short-id grant moves to the full id.
+  - Python (`tests/test_plugin_host.py`): the same through `PluginHost` and the control API. A session saved with a 1.0 set's kind reopens, and its ghost binds when the set loads again as `acme/saved`. The first-party suite gate loads Silk and Veil as `weave/silk` and `weave/veil` from `WEAVE_FIRST_PARTY_ROOTS`.
 
 ### D2 (done): one `weave lint` command over two rule sets
 

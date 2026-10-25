@@ -43,10 +43,10 @@ Rules of thumb:
 
 ## A set's manifest and its id
 
-A suite that ships as a **plugin set** has a `weave-plugin.toml` at its root, which the plugin host reads (`weave.plugin.PluginHost`, manifest P2). From `weave-plugin 1.1-draft` the set names its publisher:
+A suite that ships as a **plugin set** has a `weave-plugin.toml` at its root, which the plugin host reads (`weave.plugin.PluginHost`, manifest P2). From `weave-plugin 1.1` (stable since 2026-10-25) the set names its publisher:
 
 ```toml
-format = "weave-plugin 1.1-draft"
+format = "weave-plugin 1.1"
 
 [plugin]
 publisher = "acme"          # who publishes it

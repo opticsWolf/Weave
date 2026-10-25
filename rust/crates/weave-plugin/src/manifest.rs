@@ -1,4 +1,4 @@
-//! `weave-plugin.toml`, read (`weave-plugin 1.0`, and `1.1-draft`, which
+//! `weave-plugin.toml`, read (`weave-plugin 1.0`, and `1.1`, which
 //! adds `[plugin] publisher`: a set's full id is `publisher/id`, D1).
 //!
 //! The reader is lenient where the format may grow and strict where a
@@ -687,7 +687,7 @@ state_manifest = "weave_lint/node_state_manifest.json"
     #[test]
     fn a_1_1_manifest_names_its_publisher() {
         let drafts = Policy { drafts: true };
-        let v11 = format!("format = \"weave-plugin 1.1-draft\"\n{}", VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"));
+        let v11 = format!("format = \"weave-plugin 1.1\"\n{}", VEIL.replace("[plugin]\n", "[plugin]\npublisher = \"acme\"\n"));
         let (m, findings) = parse(&v11, drafts);
         assert!(findings.is_empty(), "{findings:?}");
         let m = m.unwrap();
@@ -703,8 +703,10 @@ state_manifest = "weave_lint/node_state_manifest.json"
         assert!(early.iter().any(|f| f.rule == "WL301" && f.location == "plugin.publisher"), "{early:?}");
         assert_eq!(parse_requirement("weave/veil >=0.2").unwrap().id, "weave/veil");
         assert!(parse_requirement("weave/Veil").is_err());
-        // Without drafts, a 1.1-draft manifest does not read.
-        assert!(parse(&v11, Policy::default()).1.iter().any(|f| f.rule == "WL300"));
+        // 1.1 is stable: it reads without drafts, and its draft no longer binds.
+        assert!(parse(&v11, Policy::default()).1.is_empty());
+        let draft = v11.replace("weave-plugin 1.1", "weave-plugin 1.1-draft");
+        assert!(parse(&draft, drafts).1.iter().any(|f| f.rule == "WL300"));
     }
 
     #[test]

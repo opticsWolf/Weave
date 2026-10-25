@@ -231,6 +231,7 @@ pub struct PluginHost {
 #[pymethods]
 impl PluginHost {
     #[new]
+    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (weave, providers=None, grants=None, drafts=None, known_types=None, host_kinds=Vec::new(),
                         project=None, first_party=Vec::new()))]
     fn new(

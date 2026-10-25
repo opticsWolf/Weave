@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "weave-plugin 1.1-draft",
+  "$id": "weave-plugin 1.1",
   "title": "weave-plugin.toml",
   "description": "A plugin set's manifest, at the root of the set's directory. Read by the plugin host in six steps: resolve, verify, grant, instantiate, register, reconcile. 1.1 adds [plugin] publisher: a set's full id is publisher/id.",
   "type": "object",
@@ -11,7 +11,7 @@
   "additionalProperties": false,
   "properties": {
     "format": {
-      "description": "The manifest's own contract revision: \"weave-plugin 1.1-draft\" to name a publisher. Absent means weave-plugin 1.0.",
+      "description": "The manifest's own contract revision: \"weave-plugin 1.1\" to name a publisher. Absent means weave-plugin 1.0.",
       "type": "string",
       "pattern": "^weave-plugin [0-9]+(\\.[0-9]+)?(-draft)?$"
     },

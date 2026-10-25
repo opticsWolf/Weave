@@ -286,7 +286,7 @@ fn python_packages_are_found_beside_or_inside_the_set() {
 }
 
 fn set11(publisher: &str, id: &str, extra: &str, components: &str) -> String {
-    format!("format = \"weave-plugin 1.1-draft\"\n[plugin]\npublisher = \"{publisher}\"\nid = \"{id}\"\nversion = \"1.2.0\"\n\
+    format!("format = \"weave-plugin 1.1\"\n[plugin]\npublisher = \"{publisher}\"\nid = \"{id}\"\nversion = \"1.2.0\"\n\
              weave = \">=0.1, <0.2\"\n{extra}\n{components}")
 }
 
@@ -347,8 +347,7 @@ fn a_grant_kept_under_a_short_id_moves_to_the_full_id() {
     let mut p = Fake::default().with("veil.ui", vec![decl("SolveNode", &[])]);
     // Granted before publishers: recorded under "veil".
     let mut g = Grants::open(&grants_file).unwrap();
-    let mut asked = Capabilities::default();
-    asked.threads = true;
+    let asked = Capabilities { threads: true, ..Default::default() };
     g.answer("veil", "1.2.0", &asked, true);
     g.save().unwrap();
     let mut h = Host::new(host().info, Grants::open(&grants_file).unwrap());

@@ -229,10 +229,10 @@ pub const TABLE: &[Revision] = &[
         contract: "weave-plugin",
         major: 1,
         minor: 1,
-        status: Status::Draft,
+        status: Status::Stable,
         binders: &[Binder::Manifest],
-        files: files!("weave-plugin/1.1-draft": "manifest.schema.json"),
-        frozen: None,
+        files: files!("weave-plugin/1.1": "manifest.schema.json"),
+        frozen: Some("45f0ade0c9148d003d1a5dd21af43b4f8222913594faf1b48f59c792fd044f2a"),
         summary: "1.0, plus: [plugin] publisher, so a set's full id is publisher/id; the publisher weave is \
                   reserved for sets shipped with Weave.",
     },
