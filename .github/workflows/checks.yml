@@ -46,6 +46,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install PySide6 numpy scipy pillow markupsafe jinja2 "lace-dock>=0.7"
+          # The plot and DataFrame extras: the theme, widget-interaction and
+          # import tests exercise them.
+          pip install pyqtgraph polars
+          # weave_rs, the Rust core's Python wheel, built from source with
+          # maturin on the runner's own Rust toolchain.
+          pip install ./rust/crates/weave-py
           pip install ruff pytest pytest-asyncio pytest-timeout
           # silk's declared extras (G5): the runtime suite in
           # weave/plugins/silk/tests skips without them; with them it runs
