@@ -47,7 +47,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 __all__ = ["RULES", "lint_source", "lint_file", "ruff_findings", "main"]
 

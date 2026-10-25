@@ -65,8 +65,6 @@
     "weave/plugins/numpy/nodes/rolling.py\u0000WV202\u0000'NumpyRollingAggregationNode': widget 'window' registered as BIDIRECTIONAL but has no matching add_input('window')",
     "weave/plugins/numpy/nodes/rolling.py\u0000WV507\u0000'NumpyMovingAverageNode': signal 'status_updated' is connected but never disconnected in cleanup() — leftover cross-thread callbacks can fire into a half-destroyed node",
     "weave/plugins/numpy/nodes/rolling.py\u0000WV507\u0000'NumpyRollingAggregationNode': signal 'status_updated' is connected but never disconnected in cleanup() — leftover cross-thread callbacks can fire into a half-destroyed node",
-    "weave/plugins/numpy/nodes/signal_generator.py\u0000WV103\u0000'NumpySignalGenerator2DNode' is missing ClassVar metadata: node_description, node_tags",
-    "weave/plugins/numpy/nodes/signal_generator.py\u0000WV103\u0000'NumpySignalGeneratorNode' is missing ClassVar metadata: node_description, node_tags",
     "weave/plugins/numpy/nodes/signal_generator.py\u0000WV507\u0000'NumpySignalGenerator2DNode': signal 'status_updated' is connected but never disconnected in cleanup() — leftover cross-thread callbacks can fire into a half-destroyed node",
     "weave/plugins/numpy/nodes/signal_generator.py\u0000WV507\u0000'NumpySignalGeneratorNode': signal 'status_updated' is connected but never disconnected in cleanup() — leftover cross-thread callbacks can fire into a half-destroyed node",
     "weave/plugins/numpy/nodes/statistics.py\u0000WV202\u0000'NumpyAdvancedStatisticsNode': widget 'percentile' registered as BIDIRECTIONAL but has no matching add_input('percentile')",

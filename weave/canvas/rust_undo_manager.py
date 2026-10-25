@@ -727,11 +727,11 @@ class RustUndoManager(UndoManager):
             return None
 
         def rewind():
-            for (_uid, pos, size, minimized), state in zip(before, states):
+            for (_uid, pos, size, minimized), state in zip(before, states, strict=False):
                 self._h.set_meta_quiet(state.uid, pos, size, minimized)
 
         ops = [weave_rs.DocOp.set_meta(state.uid, pos, size, minimized)
-               for (_uid, pos, size, minimized), state in zip(after, states)]
+               for (_uid, pos, size, minimized), state in zip(after, states, strict=False)]
         return self._record_ops(cmd, kind, ops, rewind=rewind, settle=lambda: None)
 
     def _push_ports_natively(self, cmd: UndoCommand, kind: str) -> Optional[str]:

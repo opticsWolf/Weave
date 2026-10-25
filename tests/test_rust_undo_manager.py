@@ -241,7 +241,7 @@ def test_the_change_listener_hears_every_revision_move(qapp):
     for cls in (UndoManager, rust_undo_manager.RustUndoManager):
         h = _Harness(cls)
         revisions = []
-        h.um.add_change_listener(lambda um: revisions.append((um.revision, um.is_dirty)))
+        h.um.add_change_listener(lambda um, revisions=revisions: revisions.append((um.revision, um.is_dirty)))
         _run(h, [("struct",), ("settle",), ("clean",), ("value", "x", 1), ("settle",),
                  ("undo",), ("settle",), ("undo",), ("settle",)])
         seen[cls.__name__] = revisions
@@ -349,7 +349,7 @@ def test_native_ops_and_host_commands_share_one_history(engine_canvas):
 def test_a_native_op_that_cannot_apply_records_nothing(engine_canvas):
     import weave_rs
     um = engine_canvas.undo_manager
-    with pytest.raises(Exception):
+    with pytest.raises(KeyError):
         um._h.edit([weave_rs.DocOp.set_title("no-such-node", "x")], "Rename")
     assert not um.can_undo
 

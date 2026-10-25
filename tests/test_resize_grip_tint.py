@@ -26,7 +26,7 @@ def node():
 
 
 def _dist(a, b):
-    return sum(abs(x - y) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3]))
+    return sum(abs(x - y) for x, y in zip(a.getRgb()[:3], b.getRgb()[:3], strict=False))
 
 
 @pytest.mark.parametrize("hover", [False, True])

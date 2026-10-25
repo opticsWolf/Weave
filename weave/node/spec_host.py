@@ -24,7 +24,7 @@ wiring, and the cleanup sequence.  The definition supplies only logic.
 from __future__ import annotations
 
 import weakref
-from typing import Any, ClassVar, Dict, List, Optional, Set, Tuple, Type
+from typing import Any, ClassVar, Dict, List, Optional, Tuple, Type
 
 import shiboken6
 from PySide6.QtCore import Qt, Signal, Slot

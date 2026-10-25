@@ -476,7 +476,7 @@ def test_a_cast_and_a_failed_cast_match_the_python_gather(qapp, monkeypatch, val
         _add(c, src, arith)
         arith._widget_core.apply_port_value("op", "Add (A + B)")
         _wire(c, (src, arith))
-        _until(lambda: (arith.last_error is not None or arith.request_data("result") is not None)
+        _until(lambda arith=arith, c=c: (arith.last_error is not None or arith.request_data("result") is not None)
                and c.eval_context.is_idle and not arith._is_computing, 5.0)
         err = arith.last_error
         outcomes[flag] = (arith.request_data("result"),
@@ -666,8 +666,10 @@ def test_a_visited_node_the_plan_reaches_is_not_evaluated_twice(qapp, monkeypatc
         Inc, Add, _Own = _chain_classes(order)
 
         class Boom(Inc):
+            boom_log = order
+
             def compute(self, inputs):
-                order.append(self.tag)
+                self.boom_log.append(self.tag)
                 raise ValueError("boom")
 
         a, b, c, d = Boom("A"), Inc("B"), Inc("C"), Add("D")
@@ -692,7 +694,7 @@ def test_a_long_linked_chain_is_pulled_without_recursion(canvas):
     nodes = [Inc(f"N{i}") for i in range(2000)]
     for i, n in enumerate(nodes):
         canvas.add_node(n, (i * 10, 0))
-    for a, b in zip(nodes, nodes[1:]):
+    for a, b in zip(nodes, nodes[1:], strict=False):
         assert ConnectionFactory.create(canvas, a.outputs[0], b.inputs[0])
     assert nodes[-1].request_data("out") == 2000
     assert len(order) == 2000 and nodes[-1].last_error is None
@@ -723,7 +725,7 @@ def test_a_canvas_with_an_engine_is_collected(qapp, monkeypatch):
     s, d = Src(), Double()
     _add(c, s, d)
     _wire(c, (s, d))
-    assert _until(lambda: d.request_data("out") == 42 and c.eval_context.is_idle)
+    assert _until(lambda c=c, d=d: d.request_data("out") == 42 and c.eval_context.is_idle)
     refs = [_weakref.ref(x) for x in (c, c.canvas_engine, s, d)]
     c.clear()
     del c, s, d
@@ -856,7 +858,7 @@ def test_the_engine_walk_runs_every_hook_in_pythons_order(qapp, monkeypatch):
         nodes["r"].set_dirty("edit")
         dirty = sorted(tag for tag, n in nodes.items() if n._is_dirty)
         runs[walk] = (list(log), dirty)
-        _until(lambda: canvas.eval_context.is_idle, 5.0)
+        _until(lambda canvas=canvas: canvas.eval_context.is_idle, 5.0)
     assert runs["1"][1] == runs["0"][1] == ["a", "b", "c", "d", "e", "r"]
     assert [tag for tag, _ in runs["0"][0]] == ["r", "a", "b", "c", "d", "e"]
     # The same hooks in the same order; only what each saw differs: in the
