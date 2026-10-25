@@ -236,7 +236,8 @@ def test_silk_and_veil_load_from_their_manifests(suite, kinds, tmp_path):
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=600,
                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
                               # The checkouts are first-party: they may name the publisher weave (D1).
-                              "WEAVE_FIRST_PARTY_ROOTS": os.environ.get("WEAVE_PLUGIN_SOURCES", "")})
+                              # (the folder itself: the host compares resolved paths, and a source may be a link)
+                              "WEAVE_FIRST_PARTY_ROOTS": os.path.realpath(found[suite])})
     assert out.stdout, out.stderr[-3000:]
     report = json.loads(out.stdout)
     line = next(s for s in report["sets"] if s["id"].split("/")[-1] == suite)
