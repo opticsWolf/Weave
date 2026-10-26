@@ -35,9 +35,11 @@ Removed duplicate code (now in qt_portutils):
 - ``_create_connection`` -> ``ConnectionFactory.create``
 """
 
+import sys
 import uuid
+from contextlib import contextmanager
 from typing import Any, Tuple, Dict, List, Optional, Set
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPointF, qInstallMessageHandler
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 # Import consolidated port utilities
@@ -50,6 +52,34 @@ log = get_logger("NodeManager")
 
 # Graceful import handling for external node components
 HAS_NODE_COMPONENTS = True
+
+# Qt's complaint when ``removeItem`` is handed an item already out of
+# the scene -- which is exactly what ``_release_binding_refs`` does.
+_DETACHED_REMOVE_WARNING = "QGraphicsScene::removeItem: item "
+
+
+@contextmanager
+def _quiet_detached_removes():
+    """Drop Qt's detached-``removeItem`` warning for the duration.
+
+    Every other message goes on to the handler that was installed
+    before (or to stderr, as Qt's default handler would print it).
+    """
+    previous = None
+
+    def handler(mode, context, message):
+        if message.startswith(_DETACHED_REMOVE_WARNING):
+            return
+        if previous is not None:
+            previous(mode, context, message)
+        else:
+            sys.stderr.write(message + "\n")
+
+    previous = qInstallMessageHandler(handler)
+    try:
+        yield
+    finally:
+        qInstallMessageHandler(previous)
 
 
 class NodeManager:
@@ -145,18 +175,22 @@ class NodeManager:
         collector clears first leaves the other deleting an object that
         is already gone.  Handing each child back individually is a no-op
         for Qt (they left with their parent) but releases the reference.
+        Qt warns about each such no-op, so the warning is muted here;
+        no other call drops the reference (re-setting the parent item,
+        for one, leaves it in place).
 
         The subtree itself is untouched: parents, children and widgets
         all survive, which is what undo needs to put the node back.
         """
         pending = list(node.childItems())
-        while pending:
-            child = pending.pop()
-            pending.extend(child.childItems())
-            try:
-                self._scene.removeItem(child)
-            except RuntimeError:      # already gone; nothing to release
-                pass
+        with _quiet_detached_removes():
+            while pending:
+                child = pending.pop()
+                pending.extend(child.childItems())
+                try:
+                    self._scene.removeItem(child)
+                except RuntimeError:      # already gone; nothing to release
+                    pass
 
     def bring_to_front(self, node: QGraphicsItem) -> None:
         """
