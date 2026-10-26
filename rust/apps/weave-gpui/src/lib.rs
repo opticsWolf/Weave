@@ -151,35 +151,6 @@ fn round_stroke(width: f32) -> PathBuilder {
     ))
 }
 
-/// A disc of radius *r* about *c*, or its right (`Some(true)`) or left half.
-fn disc(c: gpui_kit::Point<Pixels>, r: f32, half: Option<bool>) -> Option<gpui_kit::Path<Pixels>> {
-    let radii = point(px(r), px(r));
-    let (top, bottom) = (point(c.x, c.y - px(r)), point(c.x, c.y + px(r)));
-    let mut b = PathBuilder::fill();
-    b.move_to(top);
-    match half {
-        None => {
-            b.arc_to(radii, px(0.0), false, true, bottom);
-            b.arc_to(radii, px(0.0), false, true, top);
-        }
-        Some(right) => b.arc_to(radii, px(0.0), false, right, bottom),
-    }
-    b.close();
-    b.build().ok()
-}
-
-/// A circle's outline, *width* wide, centred on radius *r* about *c*.
-fn circle(c: gpui_kit::Point<Pixels>, r: f32, width: f32) -> Option<gpui_kit::Path<Pixels>> {
-    let radii = point(px(r), px(r));
-    let (top, bottom) = (point(c.x, c.y - px(r)), point(c.x, c.y + px(r)));
-    let mut b = PathBuilder::stroke(px(width));
-    b.move_to(top);
-    b.arc_to(radii, px(0.0), false, true, bottom);
-    b.arc_to(radii, px(0.0), false, true, top);
-    b.close();
-    b.build().ok()
-}
-
 /// Qt's OutQuad easing between two values over *secs*.
 #[derive(Clone, Copy, Debug)]
 struct Tween {
@@ -942,7 +913,6 @@ impl WeaveWindow {
         let s = vp.to_screen(spot.at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0);
         let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5);
-        let d = rad * 2.0;
         let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
         // Free: the half inside the node (an output's left, an input's
         // right); wired: the whole disc, split when fed by another type.
@@ -952,38 +922,48 @@ impl WeaveWindow {
             (true, None) => vec![(None, own)],
         };
         let ring = (wiring && reachable).then_some(t.sel_border);
-        div()
+        // Discs are GPUI quads (an antialiased SDF, unlike a tessellated
+        // path); GPUI rounds a quad's bounds out to whole pixels, so the
+        // port is placed on whole pixels and its sizes kept whole.
+        let rad = rad.round();
+        let inner_r = inner_r.round();
+        let d = rad * 2.0;
+        let disc = |c: Rgba| div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
+        let mut el = div()
             .absolute()
-            .left(px((s.x - r.x) as f32 - rad))
-            .top(px((s.y - r.y) as f32 - rad))
-            .w(px(d))
-            .h(px(d))
+            .left(px(((s.x - r.x) as f32 - rad).round()))
+            .top(px(((s.y - r.y) as f32 - rad).round()))
+            .size(px(d))
             .opacity(if wiring && !reachable { 0.33 } else { 1.0 })
-            .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, window, _| {
-                        let c = b.center();
-                        for (half, color) in halves {
-                            if let Some(p) = disc(c, rad, half) {
-                                window.paint_path(p, hsla(color));
-                            }
-                        }
-                        if let Some(p) = disc(c, inner_r, None) {
-                            window.paint_path(p, hsla(inner));
-                        }
-                        if let Some(color) = ring {
-                            if let Some(p) = circle(c, rad - 1.0, 2.0) {
-                                window.paint_path(p, hsla(color));
-                            }
-                        }
-                    },
-                )
+            .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)));
+        for (half, color) in halves {
+            el = el.child(match half {
+                None => disc(color).left_0().into_any_element(),
+                // A half: the whole disc, clipped to that side.
+                Some(right) => div()
+                    .absolute()
+                    .top_0()
+                    .left(px(if right { rad } else { 0.0 }))
+                    .w(px(rad))
+                    .h(px(d))
+                    .overflow_hidden()
+                    .child(disc(color).left(px(if right { -rad } else { 0.0 })))
+                    .into_any_element(),
+            });
+        }
+        el = el.child(
+            div()
                 .absolute()
-                .size_full(),
-            )
-            .into_any_element()
+                .left(px(rad - inner_r))
+                .top(px(rad - inner_r))
+                .size(px(inner_r * 2.0))
+                .rounded_full()
+                .bg(hsla(inner)),
+        );
+        if let Some(c) = ring {
+            el = el.child(div().absolute().size_full().rounded_full().border_2().border_color(hsla(c)));
+        }
+        el.into_any_element()
     }
 
     fn nodes(&mut self, visible: &[usize], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1043,7 +1023,10 @@ impl WeaveWindow {
                 b.rect.h = drawn_h;
             }
 
-            let r = vp.rect_to_screen(b.rect);
+            // On whole pixels: GPUI rounds each quad's bounds out to them,
+            // which would bend the node's discs and pills off a fraction.
+            let mut r = vp.rect_to_screen(b.rect);
+            (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
             let (w, h) = (r.w as f32, r.h as f32);
             let selected = self.canvas.selection.contains(&uid);
             let hovered = self.hovered.as_deref() == Some(uid.as_str());
@@ -1091,7 +1074,7 @@ impl WeaveWindow {
             // is fitted to the pixels Qt's layered strokes give.
             let (sx, sy) = (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
             let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
-            let mut under = vec![
+            let under = vec![
                 BoxShadow {
                     color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
                     offset: shadow_at,
@@ -1114,16 +1097,30 @@ impl WeaveWindow {
             } else {
                 None
             };
-            if let Some((off, width, alpha)) = glow {
-                under.push(BoxShadow {
-                    color: hsla(with_alpha(header, alpha)),
-                    offset: point(px(0.0), px(0.0)),
-                    blur_radius: px(width as f32 / 5.0 * z),
-                    spread_radius: px((off + width / 5.0) as f32 * z),
-                    inset: false,
-                });
-            }
             el = el.child(div().absolute().size_full().rounded(radius).shadow(under));
+            if let Some((off, width, alpha)) = glow {
+                // Above the shadow, as Qt paints it. GPUI keeps a drop
+                // shadow's corner radii when it spreads it, so the glow is
+                // cast by a box the size of Qt's glow path instead, whose
+                // corners are rounded `radius + offset` as Qt's are.
+                let e = ((off + width / 5.0) as f32 * z).round();
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left(px(-e))
+                        .top(px(-e))
+                        .w(px(w + 2.0 * e))
+                        .h(px(h + 2.0 * e))
+                        .rounded(radius + px(e))
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(header, alpha)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(width as f32 / 5.0 * z),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }]),
+                );
+            }
             if selected {
                 // The selection frame: Qt strokes it centred `sel_border_offset`
                 // off the body, in the header's colour.
@@ -1163,7 +1160,7 @@ impl WeaveWindow {
             slide.retarget(state_i as f64, SLIDER_SECS, now);
             animating |= slide.running(now);
             let v = slide.value(now) as f32;
-            el = el.child(self.header_row(&node, header, outline, title, body, selected, v, w, header_h, cx));
+            el = el.children(self.header_row(&node, header, outline, title, body, selected, v, w, header_h, cx));
             if !node.minimized {
                 // The line under the header, Qt's FlatCap pen centred on the
                 // header's bottom edge: the half above it shows, the body
@@ -1241,32 +1238,45 @@ impl WeaveWindow {
                 // The resize grip, `ResizeHandle`'s path from the body's
                 // corner: an arc of the corner's own radius about the
                 // corner's centre (the offset runs along the diagonal), so
-                // it lies on the outline, with straight legs `extend` long,
-                // stroked with round caps.
-                let shift = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+                // it lies on the outline, with straight legs `extend` long
+                // and round caps. Drawn as antialiased quads: a ring clipped
+                // to its quarter, two bars, two dots; its centre is kept
+                // where the ring's bounds fall on whole pixels.
                 let rr = g.resize_handle_radius as f32 * z;
                 let ext = g.resize_handle_extend as f32 * z;
-                let grip = mix_rgb(t.grip, outline, 0.25, 255);
-                let width = (g.resize_handle_width as f32 * z).max(1.0);
-                el = el.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            let o = bounds.origin;
-                            let at = |x: f32, y: f32| point(o.x + px(w + shift + x), o.y + px(h + shift + y));
-                            let mut p = round_stroke(width);
-                            p.move_to(at(rr, -ext));
-                            p.line_to(at(rr, 0.0));
-                            p.arc_to(point(px(rr), px(rr)), px(0.0), false, true, at(0.0, rr));
-                            p.line_to(at(-ext, rr));
-                            if let Ok(path) = p.build() {
-                                window.paint_path(path, hsla(grip));
-                            }
-                        },
+                let sw = (g.resize_handle_width as f32 * z).max(1.0);
+                let outer = rr + sw / 2.0;
+                let shift = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+                let (cx0, cy0) = ((w + shift - outer).round() + outer, (h + shift - outer).round() + outer);
+                let grip = hsla(mix_rgb(t.grip, outline, 0.25, 255));
+                let dot = |x: f32, y: f32| {
+                    div().absolute().left(px(x - sw / 2.0)).top(px(y - sw / 2.0)).size(px(sw)).rounded_full().bg(grip)
+                };
+                el = el
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(cx0))
+                            .top(px(cy0))
+                            .size(px(outer.ceil() + 1.0))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(-outer))
+                                    .top(px(-outer))
+                                    .size(px(2.0 * outer))
+                                    .rounded_full()
+                                    .border(px(sw))
+                                    .border_color(grip),
+                            ),
                     )
-                    .absolute()
-                    .size_full(),
-                );
+                    .when(ext > 0.0, |el| {
+                        el.child(div().absolute().left(px(cx0 + rr - sw / 2.0)).top(px(cy0 - ext)).w(px(sw)).h(px(ext)).bg(grip))
+                            .child(div().absolute().left(px(cx0 - ext)).top(px(cy0 + rr - sw / 2.0)).w(px(ext)).h(px(sw)).bg(grip))
+                    })
+                    .child(dot(cx0 + rr, cy0 - ext))
+                    .child(dot(cx0 - ext, cy0 + rr));
             }
             for spot in &b.ports {
                 if (vp.to_screen(spot.at).y - r.y) as f32 > h + 0.5 {
@@ -1319,18 +1329,26 @@ impl WeaveWindow {
         w: f32,
         header_h: f32,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let t = &self.theme;
         let g = t.geometry;
         let z = self.canvas.viewport.zoom as f32;
         let uid = node.uid.clone();
         let radius = px(g.radius as f32 * z);
         let bw = px((g.border_width as f32 * z).max(1.0));
-        let pad = SLIDER_PADDING * z;
-        let track_h = (SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z;
-        let track_w = SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z;
+        // On whole pixels (GPUI rounds quads out to them) and placed from
+        // the node's corner, not by the header's flex row, whose centring
+        // lands on half pixels: Qt's 22.8 x 16 pill and its 1.5 px edge,
+        // centred on the rim, come to 24 x 18 here.
         let edge = SLIDER_EDGE * z;
-        let knob = SLIDER_HEIGHT * z;
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
+        let track_h = ((SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z + edge).round();
+        let knob = (SLIDER_HEIGHT * z).round();
+        let inset = ((track_h - knob) / 2.0).round();
+        let knob_x = (inset + (track_w - 2.0 * inset - knob) * v / 2.0).round();
+        let mini = (MINIMIZE_SIZE * z).round();
+        let mini_x = (w - 10.0 * z - mini).round();
+        let slider_x = (mini_x - 8.0 * z - track_w).round();
         let knob_color = if v <= 1.0 {
             mix_rgb(STATES[0].1, STATES[1].1, v as f64, 255)
         } else {
@@ -1338,16 +1356,16 @@ impl WeaveWindow {
         };
         let group = SharedString::from(format!("state:{uid}"));
         let (u1, u2) = (uid.clone(), uid.clone());
-        // Qt strokes the edge centred on the pill's rim; a GPUI border lies
-        // inside it, and the knob is placed from the padding box.
+        // The knob is placed from the padding box, inside the border.
         let slider = div()
             .id(SharedString::from(format!("state:{uid}")))
             .debug_selector(sel(format!("state:{uid}")))
             .group(group.clone())
-            .flex_none()
-            .relative()
-            .w(px(track_w + edge))
-            .h(px(track_h + edge))
+            .absolute()
+            .left(px(slider_x))
+            .top(px(((header_h - track_h) / 2.0).round()))
+            .w(px(track_w))
+            .h(px(track_h))
             .rounded_full()
             .border(px(edge))
             .border_color(hsla(outline))
@@ -1356,8 +1374,8 @@ impl WeaveWindow {
             .child(
                 div()
                     .absolute()
-                    .top(px(pad - edge / 2.0))
-                    .left(px(pad - edge / 2.0 + (track_w - 2.0 * pad - knob) * v / 2.0))
+                    .top(px(inset - edge))
+                    .left(px(knob_x - edge))
                     .size(px(knob))
                     .rounded_full()
                     .bg(hsla(knob_color))
@@ -1368,8 +1386,10 @@ impl WeaveWindow {
         let minimize = div()
             .id(SharedString::from(format!("minimize:{uid}")))
             .debug_selector(sel(format!("minimize:{uid}")))
-            .flex_none()
-            .size(px(MINIMIZE_SIZE * z))
+            .absolute()
+            .left(px(mini_x))
+            .top(px(((header_h - mini) / 2.0).round()))
+            .size(px(mini))
             .rounded_full()
             .bg(hsla(t.minimize_normal))
             .hover(|s| s.bg(hsla(t.minimize_hover)))
@@ -1398,7 +1418,7 @@ impl WeaveWindow {
             .items_center()
             .gap(px(8.0 * z))
             .pl(px(10.0 * z))
-            .pr(px(10.0 * z))
+            .pr(px(w - slider_x + 8.0 * z))
             .text_size(px(TITLE_PX * z))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
@@ -1419,13 +1439,11 @@ impl WeaveWindow {
                         .child(SharedString::from("unreviewed")),
                 )
             })
-            .when(node.busy, |h| h.child(div().text_size(px(10.0 * z)).opacity(0.75).child(SharedString::from("busy"))))
-            .child(slider)
-            .child(minimize);
+            .when(node.busy, |h| h.child(div().text_size(px(10.0 * z)).opacity(0.75).child(SharedString::from("busy"))));
         if node.minimized {
             head = head.rounded(radius + px(o)).border_b(bw);
         }
-        head.into_any_element()
+        vec![head.into_any_element(), slider.into_any_element(), minimize.into_any_element()]
     }
 
     fn catalog_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1758,14 +1776,5 @@ mod tests {
         assert!((t.from - 1.5).abs() < 1e-9);
         assert_eq!(t.to, 0.0);
         assert!(!Tween::still(1.0).running(Instant::now()));
-    }
-
-    #[test]
-    fn port_shapes_build() {
-        let c = point(px(10.0), px(10.0));
-        assert!(disc(c, 8.0, None).is_some());
-        assert!(disc(c, 8.0, Some(true)).is_some());
-        assert!(disc(c, 8.0, Some(false)).is_some());
-        assert!(circle(c, 7.0, 2.0).is_some());
     }
 }
