@@ -7704,6 +7704,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "lace-gpui",
+ "lyon",
  "serde_json",
  "weave-control",
  "weave-view",
