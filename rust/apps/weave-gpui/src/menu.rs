@@ -49,6 +49,10 @@ pub enum MenuTarget {
     Drop { node: String, port: String, output: bool },
     /// The canvas's view options: grid, wire style, grid snapping.
     View,
+    /// The themes, and loading a theme file.
+    Themes,
+    /// The header colours for the selection.
+    Colors,
 }
 
 /// What a menu entry does.
@@ -72,6 +76,16 @@ pub enum MenuItem {
     Grid(GridType),
     /// Draw wires this way.
     Wires(WireStyle),
+    /// Open the themes.
+    Themes,
+    /// Draw in this theme.
+    Theme(String),
+    /// Ask for a theme file and load it.
+    LoadTheme,
+    /// Open the header colours.
+    Colors,
+    /// Give the selection this header colour (`None`: the theme's own).
+    Color(Option<i64>),
 }
 
 /// An open menu.
@@ -161,6 +175,45 @@ impl WeaveWindow {
                     .map(|id| command(id, 0))
                     .collect();
                 out.push(("View".to_string(), "▸".to_string(), MenuItem::View, "menu:view".into()));
+                out.push(("Themes".to_string(), "▸".to_string(), MenuItem::Themes, "menu:themes".into()));
+                out
+            }
+            MenuTarget::Themes => {
+                // Lace's sections: the Basics, the Neos, then files.
+                let current = &self.theme.name;
+                let mut out: Vec<_> = self
+                    .theme_names()
+                    .into_iter()
+                    .map(|n| {
+                        let pretty = n.replace('_', " ");
+                        let pretty: String = pretty
+                            .split(' ')
+                            .map(|w| {
+                                let mut c = w.chars();
+                                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let section = if self.file_themes.iter().any(|t| t.name == n) {
+                            "file"
+                        } else if n.ends_with("_neo") {
+                            "Neo"
+                        } else {
+                            "Basic"
+                        };
+                        let text = format!("{} {pretty}", if *current == n { "●" } else { "○" });
+                        (text, section.to_string(), MenuItem::Theme(n.clone()), format!("menu:theme:{n}"))
+                    })
+                    .collect();
+                out.push(("Load Theme File…".to_string(), String::new(), MenuItem::LoadTheme, "menu:load-theme".into()));
+                out
+            }
+            MenuTarget::Colors => {
+                let mut out =
+                    vec![("Theme Default".to_string(), String::new(), MenuItem::Color(None), "menu:color:default".into())];
+                out.extend((0..self.theme.headers.len()).map(|i| {
+                    (format!("Color {}", i + 1), String::new(), MenuItem::Color(Some(i as i64)), format!("menu:color:{i}"))
+                }));
                 out
             }
             MenuTarget::View => {
@@ -205,6 +258,7 @@ impl WeaveWindow {
                 if grouped {
                     out.push(command(actions::UNGROUP, count));
                 }
+                out.push(("Set Header Color".to_string(), "▸".to_string(), MenuItem::Colors, "menu:colors".into()));
                 out.extend([command(actions::DELETE, count), command(actions::UNDO, 0), command(actions::REDO, 0)]);
                 out
             }
@@ -309,6 +363,40 @@ impl WeaveWindow {
                 self.open_menu(MenuTarget::View, menu.at, window, cx);
                 return;
             }
+            MenuItem::Themes => {
+                self.open_menu(MenuTarget::Themes, menu.at, window, cx);
+                return;
+            }
+            MenuItem::Colors => {
+                self.open_menu(MenuTarget::Colors, menu.at, window, cx);
+                return;
+            }
+            MenuItem::Theme(name) => self.choose_theme(&name, cx),
+            MenuItem::Color(c) => {
+                let r = self.canvas.set_color(c);
+                self.report(r);
+            }
+            MenuItem::LoadTheme => {
+                self.close_menu(window, cx);
+                let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("Load Theme".into()),
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = paths.await else { return };
+                    let Some(path) = paths.into_iter().next() else { return };
+                    let _ = this.update(cx, |w, cx| {
+                        if let Err(e) = w.load_theme_file(&path, cx) {
+                            w.status = Some(e);
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                return;
+            }
             MenuItem::Grid(g) => {
                 self.canvas.grid_type = g;
                 self.save_settings();
@@ -367,8 +455,12 @@ impl WeaveWindow {
             list = list.child(div().px_2().py_1().text_color(muted).child(SharedString::from(empty)));
         }
         let highlight = menu.highlight.min(items.len().saturating_sub(1));
-        for (i, (label, hint, _, selector)) in items.into_iter().enumerate() {
+        for (i, (label, hint, item, selector)) in items.into_iter().enumerate() {
             let on = i == highlight;
+            let swatch = match item {
+                MenuItem::Color(c) => Some(crate::hsla(self.theme.header(c))),
+                _ => None,
+            };
             list = list.child(
                 div()
                     .id(("menu-item", i))
@@ -381,7 +473,14 @@ impl WeaveWindow {
                     .rounded_sm()
                     .when(on, |d| d.bg(accent).text_color(accent_fg))
                     .hover(move |d| d.bg(accent).text_color(accent_fg))
-                    .child(SharedString::from(label))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(swatch, |d, c| d.child(div().size(px(12.0)).rounded_sm().bg(c).border_1().border_color(border)))
+                            .child(SharedString::from(label)),
+                    )
                     .child(div().text_color(if on { accent_fg } else { muted }).child(SharedString::from(hint)))
                     .on_click(cx.listener(move |this, _, window, cx| this.menu_activate(i, window, cx))),
             );

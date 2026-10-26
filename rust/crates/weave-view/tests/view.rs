@@ -674,3 +674,15 @@ fn a_drag_lands_on_the_grid_and_wire_styles_have_qts_shapes() {
     assert_eq!(w[2].x, (w[1].x + w[4].x) / 2.0, "half way across");
     assert_eq!(weave_view::WireStyle::Angular.next(), weave_view::WireStyle::Orthogonal);
 }
+
+#[test]
+fn the_selection_takes_a_header_colour_in_one_step() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let b = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    v.selection = [a.clone(), b.clone()].into_iter().collect();
+    v.set_color(Some(3)).unwrap();
+    assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (Some(3), Some(3)));
+    assert!(v.undo().unwrap());
+    assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (None, None), "one undo step");
+}

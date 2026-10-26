@@ -57,6 +57,31 @@ impl WeaveWindow {
         if let Some(w) = saved["wire_style"].as_str().and_then(weave_view::WireStyle::from_name) {
             self.canvas.set_wire_style(w);
         }
+        // Theme files: those loaded before, and any in `themes/` beside
+        // the settings file.
+        let mut files: Vec<PathBuf> =
+            saved["theme_files"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect();
+        if let Ok(dir) = std::fs::read_dir(path.with_file_name("themes")) {
+            let mut found: Vec<PathBuf> =
+                dir.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+            found.sort();
+            for p in found {
+                if !files.contains(&p) {
+                    files.push(p);
+                }
+            }
+        }
+        for file in files {
+            match crate::theme_file::load(&file) {
+                Ok(theme) => {
+                    self.file_themes.retain(|t| t.name != theme.name);
+                    self.file_themes.push(theme);
+                    self.theme_files.push(file);
+                }
+                Err(e) => eprintln!("weave-gpui: theme file {e}"),
+            }
+        }
+        self.saved_theme = saved["theme"].as_str().map(String::from);
         self.settings = Some(path);
     }
 
@@ -71,6 +96,8 @@ impl WeaveWindow {
         saved["grid_type"] = json!(self.canvas.grid_type.name());
         saved["grid_snap"] = json!(self.canvas.grid_snap);
         saved["wire_style"] = json!(self.canvas.wire_style.name());
+        saved["theme"] = json!(self.theme.name);
+        saved["theme_files"] = json!(self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>());
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

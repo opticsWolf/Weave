@@ -61,6 +61,7 @@ pub mod map;
 pub mod pulse;
 pub mod menu;
 pub mod theme;
+pub mod theme_file;
 pub mod title;
 #[doc(hidden)]
 pub mod theme_data;
@@ -325,6 +326,11 @@ pub struct WeaveWindow {
     pub pulse: pulse::Waveform,
     /// The node title being renamed in place.
     title_edit: Option<title::TitleEdit>,
+    /// Themes loaded from files, and the files (kept in the settings).
+    pub file_themes: Vec<NodeTheme>,
+    pub theme_files: Vec<std::path::PathBuf>,
+    /// The theme the settings file last kept.
+    pub saved_theme: Option<String>,
     /// The minimap in its corner.
     pub minimap: weave_view::minimap::Minimap,
     /// The settings file the minimap's corner and pin are kept in.
@@ -381,6 +387,9 @@ impl WeaveWindow {
             pulses: HashMap::new(),
             pulse: pulse::Waveform::Orbital,
             minimap: weave_view::minimap::Minimap::default(),
+            file_themes: Vec::new(),
+            theme_files: Vec::new(),
+            saved_theme: None,
             settings: None,
         }
     }
@@ -390,7 +399,8 @@ impl WeaveWindow {
     /// `lace-gpui` skins from the same Lace palette. `false` for a name
     /// that is not one of the sixteen.
     pub fn set_theme(&mut self, name: &str, cx: &mut gpui_kit::App) -> bool {
-        let Some(theme) = NodeTheme::by_name(name) else { return false };
+        let file = self.file_themes.iter().find(|t| t.name == name).cloned();
+        let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
         lace_gpui::skin::apply_spec(&theme.chrome, cx);
         if self.font.is_none() {
             let installed = cx.text_system().all_font_names();
@@ -399,6 +409,42 @@ impl WeaveWindow {
         self.canvas.set_metrics(metrics_for(&theme));
         self.theme = theme;
         true
+    }
+
+    /// Every theme the window can draw in: the sixteen, then those loaded
+    /// from files.
+    pub fn theme_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = theme::theme_names().into_iter().map(String::from).collect();
+        for t in &self.file_themes {
+            if !names.contains(&t.name) {
+                names.push(t.name.clone());
+            }
+        }
+        names
+    }
+
+    /// Load the theme file at *path* (see [`theme_file`]), draw in it and
+    /// keep it for later sessions; its name, or why not.
+    pub fn load_theme_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> Result<String, String> {
+        let theme = theme_file::load(path)?;
+        let name = theme.name.clone();
+        self.file_themes.retain(|t| t.name != name);
+        self.file_themes.push(theme);
+        if !self.theme_files.iter().any(|p| p == path) {
+            self.theme_files.push(path.to_path_buf());
+        }
+        self.set_theme(&name, cx);
+        self.save_settings();
+        cx.notify();
+        Ok(name)
+    }
+
+    /// Draw in theme *name*, as a menu picks it, and keep the choice.
+    pub fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.set_theme(name, cx) {
+            self.save_settings();
+        }
+        cx.notify();
     }
 
     /// The next Lace palette, on the same geometry.

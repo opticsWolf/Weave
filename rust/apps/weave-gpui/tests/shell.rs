@@ -567,3 +567,37 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()));
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) > 1.5, "zoomed onto the node");
 }
+
+#[gpui_kit::test]
+fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:themes".into());
+    assert!(s.vcx.debug_bounds("menu:theme:light_neo").is_some(), "the sixteen are listed");
+    click(&mut s, "menu:theme:mocha_neo".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.name.clone()), "mocha_neo");
+
+    // A node's header colour from its menu: one step.
+    let header = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:colors".into());
+    click(&mut s, "menu:color:4".into());
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["color"], json!(4));
+
+    // A theme file: listed after the sixteen and drawn in.
+    let dir = std::env::temp_dir().join(format!("weave-gpui-theme-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ocean.json");
+    std::fs::write(&file, r##"{"__meta__": {"base_theme": "dark"}, "CANVAS": {"bg_color": "#102030"}}"##).unwrap();
+    let name = s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&file, cx)).unwrap();
+    assert_eq!(name, "ocean");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg), [0x10, 0x20, 0x30, 255]);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme_names().last().cloned()), Some("ocean".into()));
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, "[1, 2]").unwrap();
+    assert!(s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&bad, cx)).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

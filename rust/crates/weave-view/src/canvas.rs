@@ -630,6 +630,17 @@ impl<C: Client> CanvasView<C> {
         self.center_on(world, screen);
     }
 
+    /// Give the selection's headers palette colour *color* (`None`: the
+    /// theme's own), in one step (Qt's "Set Header Color").
+    pub fn set_color(&mut self, color: Option<i64>) -> Result<(), ViewError> {
+        let ops: Vec<J> = self.selection.iter().map(|u| json!({"op": "set_color", "uid": u, "color": color})).collect();
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.client.call("graph.apply", json!({"label": "Change header color", "ops": ops}))?;
+        self.sync().map(|_| ())
+    }
+
     /// Frame the selection's nodes (Qt's `_focus_on_item`: a small one
     /// zooms in, up to the most, a large one out), with 5 % round it; with
     /// nothing selected, fit everything.

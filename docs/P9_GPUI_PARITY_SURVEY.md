@@ -96,13 +96,17 @@ These come after the current parity work. The header gradient and line, slider, 
 
 | Qt feature | Qt source | GPUI |
 |---|---|---|
-| Theme menu: built-in themes, load a theme file, per-category style submenu | `menu_submenus.py` `_build_themes_submenu`, `_build_styles_submenu`; `themes/styles.py` `StyleManager`, `style_registry.py` | part: a toolbar button cycles the 8 palettes and Basic/Neo. Theme files and per-category styles are missing. |
+| Theme menu: built-in themes, load a theme file, per-category style submenu | `menu_submenus.py` `_build_themes_submenu`, `_build_styles_submenu`; `themes/styles.py` `StyleManager`, `style_registry.py` | has: a Themes menu (the sixteen, then files), Load Theme File…, and theme files with Qt's categories (`weave-gpui/src/theme_file.rs`) |
 | Live style updates to every subscriber (nodes, traces, minimap, grid) | `StyleManager` `on_style_changed` | has, via a re-render |
-| Header colour by index (swatches) | `menu_submenus.py` `_on_change_header_color_by_index`, `themes/swatches.py` | no |
+| Header colour by index (swatches) | `menu_submenus.py` `_on_change_header_color_by_index`, `themes/swatches.py` | has: Set Header Color in the node menu, one step for the selection |
 | App chrome from the Lace palette | `themes/theme_bridge.py`, `palette_bridge.py` | has (`lace-gpui` `skin::apply_spec`) |
 | Dock panels: inspectors that follow the selection, static per-node mirrors, show, hide and close all | `canvas/commands/panels.py`, `dockadapter.py` | part: one fixed inspector. The kit has `dock`. |
 | Session layouts: up to nine named panel layouts, Ctrl+1..9, Manage Layouts dialog | `canvas/commands/layouts.py`, `layouts_dialog.py` | no |
 | Node groups: group node, panel, splitter, dialog | `weave/group/` | part: group frames drawn; no group gestures or dialog |
+
+### 2.6 Theme files
+
+A GPUI theme file is the JSON Qt's `StyleManager.save_to_file` writes: style categories (`CANVAS`, `NODE`, `PORT`, `TRACE`, `MINIMAP`) of Qt's keys, colours as `[r, g, b, a]`, `"#rrggbb"` or Qt's `QColor` wrapper, over `__meta__.base_theme` (one of the sixteen). A `LACE` category of five seeds (`base`, `accent`, `text`, `surface`, `border`, and `neo`) derives the whole theme from them instead, as the built-ins are. Files load from the Themes menu, from `--theme FILE.json`, and from `themes/` beside the settings file.
 
 ## 3. Suggested order
 
