@@ -58,6 +58,7 @@ pub use weave_view;
 
 pub mod icons;
 pub mod map;
+pub mod pulse;
 pub mod menu;
 pub mod theme;
 pub mod title;
@@ -72,7 +73,7 @@ use weave_view::{
 };
 
 pub use menu::{CanvasMenu, MenuItem, MenuTarget};
-use theme::{highlight, mix_rgb, shift, title_on, with_alpha, NodeTheme, Rgba};
+use theme::{blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha, NodeTheme, Rgba};
 
 /// The toolbar's height, in pixels.
 pub const TOOLBAR: f32 = 36.0;
@@ -315,6 +316,10 @@ pub struct WeaveWindow {
     /// and its height, eased as Qt eases them.
     slides: HashMap<String, Tween>,
     folds: HashMap<String, Fold>,
+    /// When each computing node's pulse started.
+    pulses: HashMap<String, Instant>,
+    /// The waveform computing nodes pulse with (Qt's `pulse_waveform`).
+    pub pulse: pulse::Waveform,
     /// The node title being renamed in place.
     title_edit: Option<title::TitleEdit>,
     /// The minimap in its corner.
@@ -368,6 +373,8 @@ impl WeaveWindow {
             slides: HashMap::new(),
             folds: HashMap::new(),
             title_edit: None,
+            pulses: HashMap::new(),
+            pulse: pulse::Waveform::Orbital,
             minimap: weave_view::minimap::Minimap::default(),
             settings: None,
         }
@@ -442,6 +449,85 @@ impl WeaveWindow {
         let s = self.canvas.viewport.to_screen(world);
         let o = self.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// A computing node's pulse, *secs* in, round a *w* by *h* node in
+    /// *color* (its header's): the glow under the body, then the border
+    /// `sel_border_offset` out; orbital adds a spot running round the edge.
+    fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
+        use pulse::Waveform;
+        let g = self.theme.geometry;
+        let radius = g.radius as f32 * z;
+        let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
+        let (phase, band) = if self.pulse == Waveform::Orbital {
+            let b = pulse::orbital_breath(t);
+            (b, 4.0 + b * 8.0)
+        } else {
+            let p = self.pulse.phase(secs);
+            (p, pulse::width(p))
+        };
+        let mut out = Vec::new();
+        let band = band as f32 * z;
+        if phase > 0.001 || self.pulse == Waveform::Orbital {
+            // Qt's eight stacked strokes add up to about twice their
+            // tightest one's opacity at the edge.
+            let alpha = (2.0 * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64)).min(255.0) as u8;
+            out.push(
+                div()
+                    .debug_selector(sel(format!("pulse:{uid}")))
+                    .absolute()
+                    .size_full()
+                    .rounded(px(radius))
+                    .shadow(vec![BoxShadow {
+                        color: hsla(with_alpha(color, alpha)),
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(band / 4.0),
+                        spread_radius: px(band / 4.0),
+                        inset: false,
+                    }])
+                    .into_any_element(),
+            );
+        }
+        if self.pulse == Waveform::Orbital {
+            // A comet: a bright head and a fading tail, clockwise.
+            for k in 0..14 {
+                let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
+                let d = (1.4 * band * (1.0 - k as f32 * 0.05)).max(2.0);
+                let a = (255.0 * (1.0 - k as f32 / 14.0)) as u8;
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(x as f32 - d / 2.0))
+                        .top(px(y as f32 - d / 2.0))
+                        .size(px(d))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(highlight(color, 30, 0), a)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(d / 2.0),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }])
+                        .into_any_element(),
+                );
+            }
+        }
+        let sw = pulse::BORDER.0 as f32 * z;
+        let off = g.sel_border_offset as f32 * z + sw / 2.0;
+        let alpha = (pulse::BORDER.1 as f64 * (0.5 + 0.5 * phase)) as u8;
+        out.push(
+            div()
+                .absolute()
+                .left(px(-off))
+                .top(px(-off))
+                .w(px(w + 2.0 * off))
+                .h(px(h + 2.0 * off))
+                .rounded(px(radius + off))
+                .border(px(sw.max(1.0)))
+                .border_color(hsla(with_alpha(color, alpha)))
+                .into_any_element(),
+        );
+        out
     }
 
     /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
@@ -1061,7 +1147,8 @@ impl WeaveWindow {
             side.iter().find(|p| p.name == spot.name)
         });
         let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
-        let own = t.port_color(datatype);
+        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let own = blend(t.port_color(datatype), overlay);
         let connected = port.is_some_and(|p| p.connected);
         // An input fed by another type shows both colours.
         let feeding = if connected && !spot.output {
@@ -1084,7 +1171,7 @@ impl WeaveWindow {
         // right); wired: the whole disc, split when fed by another type.
         let halves: Vec<(Option<bool>, Rgba)> = match (connected, feeding) {
             (false, _) => vec![(Some(!spot.output), own)],
-            (true, Some(other)) => vec![(Some(true), own), (Some(false), t.port_color(&other))],
+            (true, Some(other)) => vec![(Some(true), own), (Some(false), blend(t.port_color(&other), overlay))],
             (true, None) => vec![(None, own)],
         };
         let ring = (wiring && reachable).then_some(t.sel_border);
@@ -1210,6 +1297,9 @@ impl WeaveWindow {
             } else {
                 (header_base, outline_base, t.body_bg, title_base)
             };
+            // Passthrough, disabled and failed nodes: tinted and faded.
+            let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+            let (header, body) = (blend(header, overlay), blend(body, overlay));
             let radius = px(g.radius as f32 * z);
             let bw = px((g.border_width as f32 * z).max(1.0));
             let header_h = (m.header as f32 * z).min(h);
@@ -1223,6 +1313,7 @@ impl WeaveWindow {
                 .w(px(w))
                 .h(px(h))
                 .debug_selector(sel(format!("node:{uid}")))
+                .opacity(opacity)
                 .when_some(self.font.clone(), |d, f| d.font_family(f))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if *over {
@@ -1286,6 +1377,13 @@ impl WeaveWindow {
                             inset: false,
                         }]),
                 );
+            }
+            if node.busy {
+                let start = *self.pulses.entry(uid.clone()).or_insert(now);
+                el = el.children(self.pulse_glow(&uid, now.duration_since(start).as_secs_f64(), header, w, h, z));
+                animating = true;
+            } else {
+                self.pulses.remove(&uid);
             }
             if selected {
                 // The selection frame: Qt strokes it centred `sel_border_offset`
@@ -1506,6 +1604,7 @@ impl WeaveWindow {
         self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;
         self.slides.retain(|u, _| nodes.contains_key(u));
+        self.pulses.retain(|u, _| nodes.contains_key(u));
         self.folds.retain(|u, _| nodes.contains_key(u));
         out
     }
@@ -1641,7 +1740,7 @@ impl WeaveWindow {
                         .child(SharedString::from("unreviewed")),
                 )
             })
-            .when(node.busy, |h| h.child(div().text_size(px(10.0 * z)).opacity(0.75).child(SharedString::from("busy"))));
+;
         if node.minimized {
             head = head.rounded(radius + px(o)).border_b(bw);
         }
@@ -1687,25 +1786,26 @@ impl Render for WeaveWindow {
                 continue;
             }
             let line = w.polyline(32);
+            let src = self.canvas.graph.nodes.get(&w.wire.src);
+            // A wire from a passthrough, disabled or failed node takes its
+            // tint and fades with it.
+            let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+            let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
             let color = if w.dangling {
                 [255, 70, 70, 255]
             } else {
-                let datatype = self
-                    .canvas
-                    .graph
-                    .nodes
-                    .get(&w.wire.src)
+                let datatype = src
                     .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
                     .map(|p| p.datatype.clone())
                     .unwrap_or_default();
-                th.port_color(&datatype)
+                fade(blend(th.port_color(&datatype), overlay))
             };
             let width = g.trace_width as f32 * z;
             // Qt's shadow pen is a pixel wider than the trace.
-            strokes.push(Stroke { line: line.clone(), color: th.trace_shadow, width: width + z, offset: (1.5 * z, 2.5 * z) });
+            strokes.push(Stroke { line: line.clone(), color: fade(th.trace_shadow), width: width + z, offset: (1.5 * z, 2.5 * z) });
             strokes.push(Stroke {
                 line: line.clone(),
-                color: th.trace_outline,
+                color: fade(th.trace_outline),
                 width: width + 2.0 * g.trace_outline_width as f32 * z,
                 offset: (0.0, 0.0),
             });

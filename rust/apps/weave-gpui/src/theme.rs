@@ -695,3 +695,32 @@ mod tests {
         assert!(NodeTheme::by_name("dracula").is_none(), "not a Basics palette");
     }
 }
+
+/// A node state's tint and opacity (Qt's `state_visuals`): the tint is
+/// blended into the header, body and ports, the opacity fades the whole
+/// node. A failed node (NORMAL with an error) takes ERROR's red tint.
+pub fn state_visual(state: &str, failed: bool) -> (Rgba, f32) {
+    match state {
+        "PASSTHROUGH" => ([128, 0, 164, 128], 0.50),
+        "DISABLED" => ([225, 40, 0, 128], 0.34),
+        _ if failed => ([255, 36, 36, 96], 1.0),
+        _ => ([0, 0, 0, 0], 1.0),
+    }
+}
+
+/// *overlay* composited over *base* by its alpha, *base*'s alpha kept (Qt's
+/// `_blend_color_with_overlay`).
+pub fn blend(base: Rgba, overlay: Rgba) -> Rgba {
+    if overlay[3] == 0 {
+        return base;
+    }
+    let f = overlay[3] as f64 / 255.0;
+    let m = |i: usize| (base[i] as f64 * (1.0 - f) + overlay[i] as f64 * f) as u8;
+    [m(0), m(1), m(2), base[3]]
+}
+
+/// How opaque a wire is drawn whose source node has *overlay* (Qt's trace
+/// fade: at least 0.35).
+pub fn wire_fade(overlay: Rgba) -> f64 {
+    if overlay[3] == 0 { 1.0 } else { (1.0 - overlay[3] as f64 / 255.0 * 0.5).max(0.35) }
+}

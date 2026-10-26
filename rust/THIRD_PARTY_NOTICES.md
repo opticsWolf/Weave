@@ -56,3 +56,13 @@ were adapted.
 Ideas taken without code (snap guides, culling, copying a sub-graph, the
 catalog a wire opens, port compatibility while wiring) are described in
 `docs/P9_GPUI_KIT_AND_NODE_GRAPHS.md`.
+
+## Tabler Icons (MIT)
+
+- Source: https://tabler.io/icons, copyright The Tabler Authors; Weave's
+  copies are in `weave/resources/` with their licence
+  (`weave/resources/LICENSE.txt`).
+- In Weave: `apps/weave-gpui` embeds `weave/resources/node_icons` (node
+  header icons, by `build.rs`) and `weave/resources/minimap_icons` (the
+  minimap's buttons), unchanged but for the stroke width set at run time.
+- Licence: MIT, https://github.com/tabler/tabler-icons/blob/main/LICENSE

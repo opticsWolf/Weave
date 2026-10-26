@@ -72,13 +72,13 @@ These come after the current parity work. The header gradient and line, slider, 
 
 | Qt feature | Qt source | GPUI |
 |---|---|---|
-| Header icons, tinted per context (header, menu, minimap) | `node/icons.py` `NodeIconProvider` | no |
-| Editable title (double-click to rename) | `subcomponents.py` `EditableTitle` | no |
-| Computing pulse glow while a node runs. Waveforms: breathe, flash, heartbeat, ripple, sawtooth, orbital | `node/pulse_mixin.py` | no ("busy" text only) |
-| State overlays: a passthrough or disabled tint over the node and its wires | `core.py` `_overlay_color`, `trace.py` `set_state_overlay` | no |
+| Header icons, tinted per context (header, menu, minimap) | `node/icons.py` `NodeIconProvider` | has: header icons (menus and minimap not yet) |
+| Editable title (double-click to rename) | `subcomponents.py` `EditableTitle` | has |
+| Computing pulse glow while a node runs. Waveforms: breathe, flash, heartbeat, ripple, sawtooth, orbital | `node/pulse_mixin.py` | has: all six waveforms, orbital by default (a spot runs the edge in place of Qt's conical gradient) |
+| State overlays: a passthrough or disabled tint over the node and its wires | `core.py` `_overlay_color`, `trace.py` `set_state_overlay` | has (passthrough, disabled, failed) |
 | Themed node tooltips | `node/tooltip.py` | no |
 | Summary ports on a minimized node | `geometry_mixin.py` `_set_ports_visible` | no |
-| Resize by the grip | `subcomponents.py` `ResizeHandle` | no: drawn but has no gesture (`weave-view` needs `Gesture::Resize` and a `node.resize` call) |
+| Resize by the grip | `subcomponents.py` `ResizeHandle` | has (`Gesture::Resize`, one `node.resize`) |
 | Ghost nodes (kind not loaded) | `node/ghost.py` | part: dangling wires show; no ghost body |
 | Field captions ("Value:", "Text:") and result readouts | `widgetcore` | part: captions missing; readout says "Waiting for input" |
 

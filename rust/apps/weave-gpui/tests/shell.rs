@@ -513,3 +513,24 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
     assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["title"], json!("Adder"));
 }
+
+#[gpui_kit::test]
+fn a_computing_node_pulses_and_a_disabled_one_fades(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_none());
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&a).unwrap().busy = true;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_some(), "computing: it pulses");
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&a).unwrap().busy = false;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_none(), "done: it stops");
+    assert_eq!(weave_gpui::theme::state_visual("DISABLED", false).1, 0.34);
+    assert_eq!(weave_gpui::theme::blend([0, 0, 0, 255], [255, 0, 0, 128])[0], 128);
+}
