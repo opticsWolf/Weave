@@ -365,3 +365,51 @@ fn a_wire_whose_port_has_gone_is_drawn_dangling_to_the_nodes_edge() {
     assert_eq!((end.x, end.y), (b.rect.x, b.header.y + b.header.h / 2.0), "at the node's left edge, by its header");
     assert!(matches!(layout.hit(w.at(0.5), 1.0, &v.metrics), weave_view::Hit::Wire(_)), "it can be picked to remove");
 }
+
+#[test]
+fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 1.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.sync().unwrap();
+    v.select_all();
+    assert_eq!(v.selection.len(), 2);
+
+    // Duplicate: beside the originals, wired among themselves, the
+    // clipboard untouched, one undo step.
+    assert!(v.copied.is_none());
+    let new = v.duplicate().unwrap();
+    assert_eq!(new.len(), 2);
+    assert!(v.copied.is_none(), "duplicating keeps the clipboard");
+    let d = weave_view::canvas::DUPLICATE_OFFSET;
+    assert_eq!(v.graph.nodes[&new[0]].pos, (d, d));
+    assert!(v.graph.wires.iter().any(|w| w.src == new[0] && w.dst == new[1]));
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.order.len(), 2);
+
+    // Group and ungroup.
+    v.selection = [c.clone(), m.clone()].into_iter().collect();
+    assert!(v.group_selected().unwrap().is_some());
+    assert_eq!(v.graph.groups.len(), 1);
+    v.selection = [c.clone()].into_iter().collect();
+    assert_eq!(v.ungroup_selected().unwrap(), 1);
+    assert!(v.graph.groups.is_empty());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.groups.len(), 1, "ungrouping is one undo step");
+    v.selection = [c].into_iter().collect();
+    assert!(v.group_selected().unwrap().is_none(), "one node is not a group");
+}
+
+#[test]
+fn reset_zoom_keeps_the_middle_of_the_screen() {
+    let mut v = view();
+    v.viewport = Viewport { pan: Point::new(30.0, -10.0), zoom: 2.5 };
+    let screen = Rect::new(0.0, 0.0, 800.0, 600.0);
+    let mid = Point::new(400.0, 300.0);
+    let before = v.viewport.to_world(mid);
+    v.reset_zoom(screen);
+    assert_eq!(v.viewport.zoom, 1.0);
+    let after = v.viewport.to_world(mid);
+    assert!((before.x - after.x).abs() < 1e-9 && (before.y - after.y).abs() < 1e-9);
+}

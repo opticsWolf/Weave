@@ -91,6 +91,7 @@ fn main() {
     });
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        weave_gpui::bind_keys(cx);
         // The node theme and, from the same Lace palette, the kit's chrome.
         window.set_theme(&theme, cx);
         window.center_on_open = true;

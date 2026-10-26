@@ -60,6 +60,7 @@ pub mod theme;
 #[doc(hidden)]
 pub mod theme_data;
 use weave_view::{
+    actions,
     form::{Field, Widget},
     geometry::NodeBox,
     graph::NodeView,
@@ -137,6 +138,56 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
         form_gap: FORM_TOP + FORM_BOTTOM,
         spread_ports: false,
     }
+}
+
+/// The key context the canvas's bindings live in.
+pub const KEY_CONTEXT: &str = "WeaveCanvas";
+
+/// Each GPUI action type with its `weave_view::actions` id: the keymap
+/// binds the id's default keys to the type, and the window runs the id.
+macro_rules! canvas_actions {
+    ($m:ident) => {
+        $m! {
+            Undo => UNDO,
+            Redo => REDO,
+            Copy => COPY,
+            Paste => PASTE,
+            Duplicate => DUPLICATE,
+            Delete => DELETE,
+            SelectAll => SELECT_ALL,
+            Group => GROUP,
+            Ungroup => UNGROUP,
+            Evaluate => EVALUATE,
+            Fit => FIT,
+            ResetZoom => RESET_ZOOM,
+            Arrange => ARRANGE,
+            ToggleWireStyle => WIRE_STYLE,
+            Cancel => CANCEL,
+        }
+    };
+}
+
+/// The canvas's GPUI actions (`weave_canvas::Undo`, ...).
+pub mod canvas_action {
+    macro_rules! declare {
+        ($($t:ident => $id:ident,)*) => { gpui_kit::actions!(weave_canvas, [$($t),*]); };
+    }
+    canvas_actions!(declare);
+}
+
+/// Bind every canvas command's default keys (`weave_view::actions`) in
+/// [`KEY_CONTEXT`].
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    let mut bindings = Vec::new();
+    macro_rules! bind {
+        ($($t:ident => $id:ident,)*) => {$(
+            for key in actions::action(actions::$id).map_or(&[][..], |a| a.keys) {
+                bindings.push(gpui_kit::KeyBinding::new(key, canvas_action::$t, Some(KEY_CONTEXT)));
+            }
+        )*};
+    }
+    canvas_actions!(bind);
+    cx.bind_keys(bindings);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -251,6 +302,8 @@ pub struct WeaveWindow {
     subscriptions: Vec<Subscription>,
     /// The node under the pointer (its hover glow).
     hovered: Option<String>,
+    /// The canvas's focus: its key bindings act while it holds it.
+    focus: Option<gpui_kit::FocusHandle>,
     /// The node font (`NODE_FONTS`), once a theme is applied.
     font: Option<SharedString>,
     /// Each node's state slider knob (0 normal, 1 passthrough, 2 disabled)
@@ -294,6 +347,7 @@ impl WeaveWindow {
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
+            focus: None,
             font: None,
             slides: HashMap::new(),
             folds: HashMap::new(),
@@ -478,6 +532,52 @@ impl WeaveWindow {
         cx.notify();
     }
 
+    /// Run the canvas command *id* (`weave_view::actions`): what its key,
+    /// its menu entry and its toolbar button do. `false` for an unknown id.
+    pub fn run_action(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        match id {
+            actions::UNDO => self.undo(cx),
+            actions::REDO => self.redo(cx),
+            actions::COPY => self.copy(cx),
+            actions::PASTE => self.paste(cx),
+            actions::DELETE => self.delete(cx),
+            actions::EVALUATE => self.evaluate(cx),
+            actions::FIT => self.fit(cx),
+            actions::ARRANGE => self.arrange(cx),
+            actions::WIRE_STYLE => self.toggle_wires(cx),
+            actions::DUPLICATE => {
+                let r = self.canvas.duplicate();
+                self.report(r);
+            }
+            actions::SELECT_ALL => self.canvas.select_all(),
+            actions::GROUP => {
+                let r = self.canvas.group_selected();
+                self.report(r);
+            }
+            actions::UNGROUP => {
+                let r = self.canvas.ungroup_selected();
+                self.report(r);
+            }
+            actions::RESET_ZOOM => {
+                let screen = self.screen();
+                self.canvas.reset_zoom(screen);
+            }
+            actions::CANCEL => {
+                self.canvas.cancel();
+                self.catalog = None;
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    /// Give the canvas the keyboard (a click on it, a toolbar button).
+    pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
+    }
+
     /// Place *kind* from the open catalog, wired to the port it was opened
     /// from: one undo step.
     pub fn choose(&mut self, kind: &str, cx: &mut Context<Self>) {
@@ -616,8 +716,11 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         div().debug_selector(sel(format!("tool:{id}"))).child(
             Button::new(SharedString::from(format!("tool:{id}"))).small().label(label.to_string()).on_click(
-                move |_ev, _window, cx| {
-                    let _ = handle.update(cx, |w, cx| on(w, cx));
+                move |_ev, window, cx| {
+                    let _ = handle.update(cx, |w, cx| {
+                        on(w, cx);
+                        w.focus_canvas(window, cx);
+                    });
                 },
             ),
         )
@@ -1689,7 +1792,8 @@ impl Render for WeaveWindow {
             .children(catalog)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
                     let p = this.local(ev.position);
                     if this.catalog.is_some() {
                         // A click outside the catalog closes it (its own
@@ -1749,12 +1853,34 @@ impl Render for WeaveWindow {
             }));
 
         let inspector = self.inspector(window, cx);
-        div()
+        // The keymap: each canvas command's keys act while the canvas holds
+        // the focus (not while a node's or the inspector's input does).
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
+            .key_context(KEY_CONTEXT)
+            .track_focus(&focus)
             .child(toolbar)
-            .child(div().flex_1().w_full().flex().child(surface).child(inspector))
+            .child(div().flex_1().w_full().flex().child(surface).child(inspector));
+        macro_rules! on {
+            ($($t:ident => $id:ident,)*) => {$(
+                let f = focus.clone();
+                root = root.on_action(cx.listener(move |this, _: &canvas_action::$t, window, cx| {
+                    if f.is_focused(window) {
+                        this.run_action(actions::$id, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }));
+            )*};
+        }
+        canvas_actions!(on);
+        root
     }
 }
 

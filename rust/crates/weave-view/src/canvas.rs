@@ -87,6 +87,8 @@ pub struct Guide {
 /// How close (screen pixels) an edge or centre must come to another node's
 /// to snap to it.
 pub const SNAP_PX: f64 = 6.0;
+/// How far a duplicate lands from what it copies (world units: a grid step).
+pub const DUPLICATE_OFFSET: f64 = 20.0;
 
 /// A copied sub-graph: nodes (kind, title, offset from the copy's corner,
 /// size, values) and the wires among them, by index.
@@ -439,6 +441,74 @@ impl<C: Client> CanvasView<C> {
         self.sync()?;
         self.selection = BTreeSet::from([uid.clone()]);
         Ok(uid)
+    }
+
+    /// Select every node.
+    pub fn select_all(&mut self) {
+        self.selection = self.graph.order.iter().cloned().collect();
+    }
+
+    /// Duplicate the selection beside itself, its wires with it (one
+    /// step); the copy becomes the selection and the clipboard is kept.
+    pub fn duplicate(&mut self) -> Result<Vec<String>, ViewError> {
+        let kept = self.copied.take();
+        let corner = self
+            .selection
+            .iter()
+            .filter_map(|u| self.graph.nodes.get(u))
+            .fold(None, |c: Option<(f64, f64)>, n| Some(c.map_or(n.pos, |c| (c.0.min(n.pos.0), c.1.min(n.pos.1)))));
+        let out = match corner {
+            Some((x, y)) if self.copy()? > 0 => self.paste(Point::new(x + DUPLICATE_OFFSET, y + DUPLICATE_OFFSET)),
+            _ => Ok(Vec::new()),
+        };
+        self.copied = kept;
+        out
+    }
+
+    /// Group the selected nodes (two or more): one `group.create`.
+    pub fn group_selected(&mut self) -> Result<Option<String>, ViewError> {
+        let uids: Vec<&String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).collect();
+        if uids.len() < 2 {
+            return Ok(None);
+        }
+        let uid = self.client.call("group.create", json!({"uids": uids}))?["uid"].as_str().map(str::to_string);
+        self.sync()?;
+        Ok(uid)
+    }
+
+    /// Remove the groups that hold a selected node (their nodes stay).
+    pub fn ungroup_selected(&mut self) -> Result<usize, ViewError> {
+        let groups: Vec<String> = self
+            .graph
+            .groups
+            .iter()
+            .filter(|g| {
+                g["members"].as_array().is_some_and(|m| m.iter().any(|u| u.as_str().is_some_and(|u| self.selection.contains(u))))
+            })
+            .filter_map(|g| g["uuid"].as_str().map(str::to_string))
+            .collect();
+        for uid in &groups {
+            self.client.call("group.remove", json!({"uid": uid}))?;
+        }
+        if !groups.is_empty() {
+            self.sync()?;
+        }
+        Ok(groups.len())
+    }
+
+    /// Zoom to 1 about the middle of *screen*.
+    pub fn reset_zoom(&mut self, screen: Rect) {
+        let mid = Point::new(screen.x + screen.w / 2.0, screen.y + screen.h / 2.0);
+        let world = self.viewport.to_world(mid);
+        self.viewport.zoom = 1.0;
+        self.viewport.pan = Point::new(mid.x - world.x, mid.y - world.y);
+        self.generation += 1;
+    }
+
+    /// Drop the gesture under way (a wire being drawn, a band), as Esc does.
+    pub fn cancel(&mut self) {
+        self.gesture = Gesture::Idle;
+        self.guides.clear();
     }
 
     /// Remove the selected nodes (one step).

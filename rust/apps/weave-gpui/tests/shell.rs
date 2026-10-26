@@ -288,3 +288,29 @@ fn the_toolbar_switches_palette_and_geometry(cx: &mut TestAppContext) {
     let bg = s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg);
     assert_eq!(bg, lace_gpui::by_name("mocha").unwrap().base, "the canvas is the palette's base");
 }
+
+#[gpui_kit::test]
+fn the_canvas_keys_select_duplicate_undo_and_delete(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [340.0, 40.0], json!({}));
+    let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
+    // The canvas took the focus on the last frame; draw once with it.
+    refresh(&mut s);
+    s.vcx.simulate_keystrokes("ctrl-a");
+    let selected = s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clone());
+    assert_eq!(selected, [a, b].into_iter().collect(), "Ctrl+A selects every node");
+    s.vcx.simulate_keystrokes("ctrl-d");
+    assert_eq!(nodes(&mut s), 4, "Ctrl+D duplicates the selection");
+    s.vcx.simulate_keystrokes("ctrl-z");
+    assert_eq!(nodes(&mut s), 2, "Ctrl+Z undoes it in one step");
+    s.vcx.simulate_keystrokes("ctrl-a delete");
+    assert_eq!(nodes(&mut s), 0, "Delete removes the selection");
+    s.vcx.simulate_keystrokes("ctrl-z");
+    assert_eq!(nodes(&mut s), 2);
+    s.vcx.simulate_keystrokes("ctrl-shift-z");
+    assert_eq!(nodes(&mut s), 0, "Ctrl+Shift+Z redoes");
+    assert!(s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::RESET_ZOOM, cx)));
+    assert!(!s.view.update(&mut s.vcx, |w, cx| w.run_action("weave.canvas.no-such", cx)));
+}
