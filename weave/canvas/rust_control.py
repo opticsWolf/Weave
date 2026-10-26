@@ -44,7 +44,8 @@ from weave.logger import get_logger
 
 log = get_logger("RustControl")
 
-__all__ = ["CanvasControl", "CanvasHost", "serve_canvas", "available"]
+__all__ = ["CanvasControl", "CanvasHost", "serve_canvas", "serve_with_plugins", "served_control",
+           "ask_in_dialog", "available"]
 
 
 def available(canvas: Any) -> bool:
@@ -233,7 +234,10 @@ class CanvasHost(PluginHooks):
 class CanvasControl(OwnerThread):
     """A canvas's control server, polled from a ``QTimer`` on the GUI
     thread. :meth:`call` works from any thread: a call from another (an
-    agent's tool on a worker) runs on the GUI thread at the next tick."""
+    agent's tool on a worker) runs on the GUI thread at the next tick.
+
+    While it serves, the canvas names it as ``control_server``, so a node
+    on the canvas finds the API its own Weave serves (:func:`served_control`)."""
 
     def __init__(self, canvas: Any, *, interval_ms: int = 15, drafts: Optional[bool] = None,
                  **host_options: Any) -> None:
@@ -247,6 +251,7 @@ class CanvasControl(OwnerThread):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+        canvas.control_server = self
 
     def _tick(self) -> None:
         try:
@@ -261,8 +266,50 @@ class CanvasControl(OwnerThread):
 
     def close(self) -> None:
         self._timer.stop()
+        if getattr(self.host.canvas, "control_server", None) is self:
+            self.host.canvas.control_server = None
 
 
 def serve_canvas(canvas: Any, **options: Any) -> CanvasControl:
     """Serve the control API from *canvas* (see :class:`CanvasControl`)."""
     return CanvasControl(canvas, **options)
+
+
+def served_control(item: Any) -> Optional[CanvasControl]:
+    """The control server of the canvas *item* is on (or *item* itself is),
+    or ``None`` when that canvas serves none."""
+    try:
+        canvas = item.scene() if hasattr(item, "scene") else item
+    except RuntimeError:      # the item's C++ side is gone
+        return None
+    return getattr(canvas, "control_server", None)
+
+
+def ask_in_dialog(window: Any = None) -> Any:
+    """A plugin-host asker that puts what a set asks for to the person, in
+    a dialog over *window*."""
+    def ask(_set: Dict[str, Any], lines: List[str]) -> bool:
+        from PySide6.QtWidgets import QMessageBox
+        answer = QMessageBox.question(
+            window, "Plugin capabilities",
+            "Grant this plugin set what it asks for?\n\n" + "\n".join(lines))
+        return answer == QMessageBox.StandardButton.Yes
+    return ask
+
+
+def serve_with_plugins(canvas: Any, *, project: Any, view: Any = None, window: Any = None,
+                       **options: Any) -> tuple:
+    """Serve *canvas*'s control API, ``plugins.*`` included, over a new
+    :class:`weave.plugin.PluginHost` whose grants *project* keeps and
+    whose new capabilities are asked in a dialog; the host's changed
+    builds reload while the canvas is open. A Silk agent on the canvas
+    loads into it (:func:`served_control`). Returns ``(control, watcher)``,
+    both to be kept alive."""
+    from pathlib import Path
+    from weave.canvas.plugin_watch import watch_plugins
+    from weave.plugin import PluginHost
+    project = Path(project)
+    project.mkdir(parents=True, exist_ok=True)
+    plugins = PluginHost(project=project, ask=ask_in_dialog(window))
+    control = serve_canvas(canvas, view=view, drafts=True, plugins=plugins, **options)
+    return control, watch_plugins(canvas, plugins)

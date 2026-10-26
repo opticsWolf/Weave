@@ -16,17 +16,39 @@ Demonstrates a **fully-docked** layout on the `lace-dock` system:
 - A full Weave session is wired in one call — autosave, the
   unsaved-changes close guard, crash recovery, the dock-layout save on
   close and restore at boot — via ``wire_session``.
+- With the compiled extension built (``weave_rs``), the canvas runs on
+  the Rust core and serves the control API with a plugin host, so a Silk
+  agent hot-loads the Rust and WASM kernels it builds into it. Without
+  the extension the demo runs on the Python engine and says so in the Log.
 """
 
+import importlib.util
 import sys
 import os
+from pathlib import Path
 os.environ["WEAVE_UNDO_DEBUG"] = "1"
+
+# Before any weave import: the canvas reads the switches when it is built.
+# The Rust core when the extension is built; set either to "0" to opt out.
+RUST_CORE = importlib.util.find_spec("weave_rs") is not None
+if RUST_CORE:
+    os.environ.setdefault("WEAVE_RUST_CANVAS", "1")
+    os.environ.setdefault("WEAVE_RUST_UNDO", "1")
 
 from PySide6.QtWidgets import QApplication, QMainWindow
 from lace import DockManager, DockWidget, DockWidgetArea, DockWidgetFeature
 
+#: The project whose grants the demo's plugin host keeps.
+PLUGIN_PROJECT = Path.home() / ".weave" / "demo-project"
+
 
 def main():
+    # The WeaveCanvas logger sits at WARNING until set up, which would
+    # drop the demo's INFO lines before they reach the Log pane.
+    import logging
+    from weave.logger import setup_logging
+    setup_logging(logging.INFO)
+
     app = QApplication.instance() or QApplication(sys.argv)
 
     # Optional: skin the whole app to match the active Weave theme, and
@@ -95,6 +117,13 @@ def main():
     # weakly); session's parts are parented to the window and exit via
     # the shutdown handlers wire_session installed.
 
+    # ── Control API with a plugin host (Rust core only) ─────────────
+    from weave.canvas import rust_control
+    served = None   # keep-alive: (control server, plugin watcher)
+    if rust_control.available(scene):
+        served = rust_control.serve_with_plugins(
+            scene, project=PLUGIN_PROJECT, view=view, window=win)
+
     # ── 1) Dynamic dock — follows canvas selection ───────────────────
     #     (normally created via the Canvas menu → Layouts; shown here
     #     un-commented for the demo)
@@ -125,6 +154,11 @@ def main():
     log.info("Lace Dock Demo started")
     log.info("Canvas dock: center area | non-closable | movable | floatable")
     log.info("Logger dock: bottom area | non-closable | movable | floatable")
+    if served is not None:
+        log.info("Rust core: control API served with a plugin host (grants in %s)", PLUGIN_PROJECT)
+    else:
+        log.warning("Python engine: no control API or plugin host (weave_rs %s)",
+                    "is not built" if not RUST_CORE else "is switched off or too old")
 
     sys.exit(app.exec())
 

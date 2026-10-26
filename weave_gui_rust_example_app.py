@@ -17,17 +17,32 @@ interpreter running this demo::
 The demo refuses to start without it, so a run can never fall back to the
 Python engine unnoticed. The Log pane reports how many nodes the engine
 holds as the graph changes.
+
+The canvas serves the control API with a plugin host
+(``weave.canvas.rust_control``, ``plugins.*`` from ``weave-control
+1.1-draft``), so a Silk agent with the ``node_dev`` tools hot-loads the
+Rust and WASM kernels it builds into this canvas and benches them here.
+Capabilities a set asks for are put to you in a dialog, and the answers
+are kept in ``~/.weave/demo-project/.weave/grants.json``. A plugin whose
+build changes on disk reloads in place.
 """
 
 import os
 import sys
+from pathlib import Path
 
-# Before any weave import: the canvas reads the switch when it is built.
+# Before any weave import: the canvas reads the switches when it is built.
+# The control API serves the document history, so the undo manager runs
+# on the Rust history too.
 os.environ["WEAVE_RUST_CANVAS"] = "1"
+os.environ["WEAVE_RUST_UNDO"] = "1"
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QMainWindow
 from lace import DockManager, DockWidget, DockWidgetArea, DockWidgetFeature
+
+#: The project whose grants the demo's plugin host keeps.
+PLUGIN_PROJECT = Path.home() / ".weave" / "demo-project"
 
 
 def main():
@@ -89,6 +104,9 @@ def main():
     from weave.bootstrap import wire_session
     session = wire_session(app, win, scene, dock_manager=manager)  # noqa: F841 -- keep-alive
 
+    from weave.canvas.rust_control import serve_with_plugins
+    served = serve_with_plugins(scene, project=PLUGIN_PROJECT, view=view, window=win)  # noqa: F841 -- keep-alive
+
     view.centerOn(0, 0)
     win.show()
 
@@ -97,6 +115,7 @@ def main():
     import weave_rs
     log.info("Rust core demo started (weave_rs %s)",
              getattr(weave_rs, "__version__", "unversioned"))
+    log.info("control API served with a plugin host (grants in %s)", PLUGIN_PROJECT)
 
     # Report engine membership when the graph changes (debounced).
     engine = scene.canvas_engine
