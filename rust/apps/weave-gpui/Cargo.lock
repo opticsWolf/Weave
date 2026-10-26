@@ -3786,6 +3786,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lace-gpui"
+version = "0.0.2"
+source = "git+https://github.com/opticsWolf/Lace-gpui?rev=964b024795501f2696edb8289c025ecc3995029f#964b024795501f2696edb8289c025ecc3995029f"
+dependencies = [
+ "gpui-kit",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7695,6 +7703,8 @@ name = "weave-gpui"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "lace-gpui",
+ "lyon",
  "serde_json",
  "weave-control",
  "weave-view",

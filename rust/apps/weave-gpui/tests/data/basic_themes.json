@@ -1,0 +1,6306 @@
+{
+ "port_types": {
+  "bool": 24,
+  "bytes": 185,
+  "collection": 221,
+  "color": 237,
+  "datetime": 58,
+  "dict": 139,
+  "dirpath": 52,
+  "dirpath_list": 150,
+  "dummy": 8,
+  "enum": 64,
+  "error": 23,
+  "exec": 17,
+  "file_permissions": 214,
+  "filepath": 55,
+  "float": 166,
+  "generic": 9,
+  "image": 223,
+  "int": 125,
+  "json": 140,
+  "list": 207,
+  "ndarray": 89,
+  "number": 7,
+  "pathbase": 53,
+  "pilimage": 240,
+  "qimage": 222,
+  "qpixmap": 217,
+  "regex": 35,
+  "set": 186,
+  "string": 59,
+  "tuple": 204
+ },
+ "midnight": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    17,
+    21,
+    31,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    206,
+    211,
+    224,
+    255
+   ],
+   "sel_border_color": [
+    95,
+    127,
+    232,
+    255
+   ],
+   "hover_glow_color": [
+    206,
+    211,
+    224,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    206,
+    211,
+    224,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    206,
+    211,
+    224,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    55,
+    95,
+    226,
+    255
+   ],
+   "header_color_palette": [
+    [
+     55,
+     95,
+     226,
+     255
+    ],
+    [
+     101,
+     55,
+     226,
+     255
+    ],
+    [
+     186,
+     55,
+     226,
+     255
+    ],
+    [
+     226,
+     55,
+     180,
+     255
+    ],
+    [
+     226,
+     55,
+     95,
+     255
+    ],
+    [
+     226,
+     101,
+     55,
+     255
+    ],
+    [
+     165,
+     136,
+     40,
+     255
+    ],
+    [
+     119,
+     149,
+     36,
+     255
+    ],
+    [
+     65,
+     155,
+     38,
+     255
+    ],
+    [
+     39,
+     160,
+     71,
+     255
+    ],
+    [
+     38,
+     155,
+     127,
+     255
+    ],
+    [
+     45,
+     148,
+     185,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    161,
+    165,
+    178,
+    255
+   ],
+   "resize_handle_hover_color": [
+    184,
+    189,
+    202,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    11,
+    13,
+    20,
+    255
+   ],
+   "label_color": [
+    168,
+    173,
+    185,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    206,
+    211,
+    224,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     76,
+     76,
+     255
+    ],
+    "bytes": [
+     59,
+     86,
+     222,
+     255
+    ],
+    "collection": [
+     156,
+     89,
+     178,
+     255
+    ],
+    "color": [
+     255,
+     76,
+     210,
+     255
+    ],
+    "datetime": [
+     255,
+     210,
+     76,
+     255
+    ],
+    "dict": [
+     54,
+     217,
+     190,
+     255
+    ],
+    "dirpath": [
+     216,
+     189,
+     162,
+     255
+    ],
+    "dirpath_list": [
+     89,
+     156,
+     178,
+     255
+    ],
+    "dummy": [
+     106,
+     120,
+     134,
+     255
+    ],
+    "enum": [
+     217,
+     190,
+     54,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     127,
+     50,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     127,
+     50,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     122,
+     135,
+     148,
+     255
+    ],
+    "image": [
+     190,
+     54,
+     217,
+     255
+    ],
+    "int": [
+     27,
+     255,
+     141,
+     255
+    ],
+    "json": [
+     59,
+     222,
+     195,
+     255
+    ],
+    "list": [
+     165,
+     76,
+     255,
+     255
+    ],
+    "ndarray": [
+     141,
+     255,
+     27,
+     255
+    ],
+    "number": [
+     93,
+     105,
+     117,
+     255
+    ],
+    "pathbase": [
+     200,
+     160,
+     100,
+     255
+    ],
+    "pilimage": [
+     217,
+     54,
+     163,
+     255
+    ],
+    "qimage": [
+     195,
+     59,
+     222,
+     255
+    ],
+    "qpixmap": [
+     210,
+     76,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     121,
+     76,
+     255
+    ],
+    "set": [
+     89,
+     89,
+     178,
+     255
+    ],
+    "string": [
+     255,
+     198,
+     27,
+     255
+    ],
+    "tuple": [
+     113,
+     59,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    11,
+    13,
+    20,
+    255
+   ],
+   "grid_color": [
+    39,
+    41,
+    49,
+    255
+   ]
+  }
+ },
+ "dark": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    25,
+    26,
+    27,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    202,
+    204,
+    207,
+    255
+   ],
+   "sel_border_color": [
+    51,
+    147,
+    221,
+    255
+   ],
+   "hover_glow_color": [
+    202,
+    204,
+    207,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    202,
+    204,
+    207,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    202,
+    204,
+    207,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    23,
+    130,
+    212,
+    255
+   ],
+   "header_color_palette": [
+    [
+     23,
+     130,
+     212,
+     255
+    ],
+    [
+     23,
+     35,
+     212,
+     255
+    ],
+    [
+     105,
+     23,
+     212,
+     255
+    ],
+    [
+     199,
+     23,
+     212,
+     255
+    ],
+    [
+     212,
+     23,
+     130,
+     255
+    ],
+    [
+     212,
+     23,
+     35,
+     255
+    ],
+    [
+     212,
+     105,
+     23,
+     255
+    ],
+    [
+     151,
+     142,
+     16,
+     255
+    ],
+    [
+     92,
+     151,
+     16,
+     255
+    ],
+    [
+     27,
+     161,
+     17,
+     255
+    ],
+    [
+     17,
+     161,
+     80,
+     255
+    ],
+    [
+     17,
+     156,
+     147,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    148,
+    150,
+    152,
+    255
+   ],
+   "resize_handle_hover_color": [
+    170,
+    172,
+    175,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    18,
+    19,
+    20,
+    255
+   ],
+   "label_color": [
+    167,
+    168,
+    171,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    202,
+    204,
+    207,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     76,
+     76,
+     255
+    ],
+    "bytes": [
+     59,
+     86,
+     222,
+     255
+    ],
+    "collection": [
+     156,
+     89,
+     178,
+     255
+    ],
+    "color": [
+     255,
+     76,
+     210,
+     255
+    ],
+    "datetime": [
+     255,
+     210,
+     76,
+     255
+    ],
+    "dict": [
+     54,
+     217,
+     190,
+     255
+    ],
+    "dirpath": [
+     216,
+     189,
+     162,
+     255
+    ],
+    "dirpath_list": [
+     89,
+     156,
+     178,
+     255
+    ],
+    "dummy": [
+     106,
+     120,
+     134,
+     255
+    ],
+    "enum": [
+     217,
+     190,
+     54,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     127,
+     50,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     127,
+     50,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     122,
+     135,
+     148,
+     255
+    ],
+    "image": [
+     190,
+     54,
+     217,
+     255
+    ],
+    "int": [
+     27,
+     255,
+     141,
+     255
+    ],
+    "json": [
+     59,
+     222,
+     195,
+     255
+    ],
+    "list": [
+     165,
+     76,
+     255,
+     255
+    ],
+    "ndarray": [
+     141,
+     255,
+     27,
+     255
+    ],
+    "number": [
+     93,
+     105,
+     117,
+     255
+    ],
+    "pathbase": [
+     200,
+     160,
+     100,
+     255
+    ],
+    "pilimage": [
+     217,
+     54,
+     163,
+     255
+    ],
+    "qimage": [
+     195,
+     59,
+     222,
+     255
+    ],
+    "qpixmap": [
+     210,
+     76,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     121,
+     76,
+     255
+    ],
+    "set": [
+     89,
+     89,
+     178,
+     255
+    ],
+    "string": [
+     255,
+     198,
+     27,
+     255
+    ],
+    "tuple": [
+     113,
+     59,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    18,
+    19,
+    20,
+    255
+   ],
+   "grid_color": [
+    44,
+    45,
+    46,
+    255
+   ]
+  }
+ },
+ "mocha": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    46,
+    39,
+    35,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    235,
+    225,
+    210,
+    255
+   ],
+   "sel_border_color": [
+    211,
+    139,
+    99,
+    255
+   ],
+   "hover_glow_color": [
+    235,
+    225,
+    210,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    235,
+    225,
+    210,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    235,
+    225,
+    210,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    180,
+    100,
+    55,
+    255
+   ],
+   "header_color_palette": [
+    [
+     180,
+     100,
+     55,
+     255
+    ],
+    [
+     160,
+     135,
+     49,
+     255
+    ],
+    [
+     125,
+     144,
+     44,
+     255
+    ],
+    [
+     89,
+     154,
+     47,
+     255
+    ],
+    [
+     47,
+     154,
+     68,
+     255
+    ],
+    [
+     47,
+     154,
+     130,
+     255
+    ],
+    [
+     55,
+     135,
+     180,
+     255
+    ],
+    [
+     55,
+     62,
+     180,
+     255
+    ],
+    [
+     121,
+     55,
+     180,
+     255
+    ],
+    [
+     180,
+     55,
+     166,
+     255
+    ],
+    [
+     180,
+     55,
+     114,
+     255
+    ],
+    [
+     180,
+     55,
+     62,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    152,
+    143,
+    133,
+    255
+   ],
+   "resize_handle_hover_color": [
+    190,
+    180,
+    168,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    36,
+    30,
+    27,
+    255
+   ],
+   "label_color": [
+    197,
+    188,
+    175,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    235,
+    225,
+    210,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     236,
+     101,
+     101,
+     255
+    ],
+    "bytes": [
+     81,
+     105,
+     225,
+     255
+    ],
+    "collection": [
+     187,
+     134,
+     204,
+     255
+    ],
+    "color": [
+     239,
+     113,
+     207,
+     255
+    ],
+    "datetime": [
+     222,
+     191,
+     95,
+     255
+    ],
+    "dict": [
+     89,
+     220,
+     198,
+     255
+    ],
+    "dirpath": [
+     222,
+     194,
+     166,
+     255
+    ],
+    "dirpath_list": [
+     106,
+     177,
+     200,
+     255
+    ],
+    "dummy": [
+     116,
+     120,
+     124,
+     255
+    ],
+    "enum": [
+     222,
+     204,
+     111,
+     255
+    ],
+    "error": [
+     231,
+     61,
+     61,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     166,
+     103,
+     194,
+     255
+    ],
+    "filepath": [
+     192,
+     161,
+     92,
+     255
+    ],
+    "float": [
+     92,
+     164,
+     236,
+     255
+    ],
+    "generic": [
+     131,
+     134,
+     139,
+     255
+    ],
+    "image": [
+     191,
+     83,
+     212,
+     255
+    ],
+    "int": [
+     66,
+     236,
+     150,
+     255
+    ],
+    "json": [
+     81,
+     225,
+     201,
+     255
+    ],
+    "list": [
+     158,
+     91,
+     226,
+     255
+    ],
+    "ndarray": [
+     158,
+     239,
+     77,
+     255
+    ],
+    "number": [
+     97,
+     105,
+     114,
+     255
+    ],
+    "pathbase": [
+     211,
+     183,
+     141,
+     255
+    ],
+    "pilimage": [
+     224,
+     119,
+     189,
+     255
+    ],
+    "qimage": [
+     206,
+     114,
+     224,
+     255
+    ],
+    "qpixmap": [
+     197,
+     94,
+     231,
+     255
+    ],
+    "regex": [
+     241,
+     155,
+     127,
+     255
+    ],
+    "set": [
+     127,
+     127,
+     202,
+     255
+    ],
+    "string": [
+     242,
+     207,
+     99,
+     255
+    ],
+    "tuple": [
+     133,
+     90,
+     219,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    36,
+    30,
+    27,
+    255
+   ],
+   "grid_color": [
+    58,
+    52,
+    48,
+    255
+   ]
+  }
+ },
+ "slate": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    168,
+    174,
+    184,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    22,
+    26,
+    34,
+    255
+   ],
+   "sel_border_color": [
+    18,
+    56,
+    120,
+    255
+   ],
+   "hover_glow_color": [
+    22,
+    26,
+    34,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    22,
+    26,
+    34,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    22,
+    26,
+    34,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    22,
+    70,
+    150,
+    255
+   ],
+   "header_color_palette": [
+    [
+     22,
+     70,
+     150,
+     255
+    ],
+    [
+     38,
+     22,
+     150,
+     255
+    ],
+    [
+     102,
+     22,
+     150,
+     255
+    ],
+    [
+     150,
+     22,
+     134,
+     255
+    ],
+    [
+     150,
+     22,
+     70,
+     255
+    ],
+    [
+     150,
+     38,
+     22,
+     255
+    ],
+    [
+     150,
+     102,
+     22,
+     255
+    ],
+    [
+     129,
+     145,
+     21,
+     255
+    ],
+    [
+     70,
+     150,
+     22,
+     255
+    ],
+    [
+     22,
+     150,
+     38,
+     255
+    ],
+    [
+     22,
+     150,
+     102,
+     255
+    ],
+    [
+     22,
+     134,
+     150,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    60,
+    64,
+    73,
+    255
+   ],
+   "resize_handle_hover_color": [
+    40,
+    44,
+    53,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    150,
+    156,
+    166,
+    255
+   ],
+   "label_color": [
+    51,
+    56,
+    64,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    22,
+    26,
+    34,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     217,
+     23,
+     23,
+     255
+    ],
+    "bytes": [
+     24,
+     57,
+     222,
+     255
+    ],
+    "collection": [
+     149,
+     62,
+     178,
+     255
+    ],
+    "color": [
+     201,
+     21,
+     156,
+     255
+    ],
+    "datetime": [
+     255,
+     197,
+     27,
+     255
+    ],
+    "dict": [
+     27,
+     255,
+     217,
+     255
+    ],
+    "dirpath": [
+     255,
+     214,
+     172,
+     255
+    ],
+    "dirpath_list": [
+     89,
+     213,
+     255,
+     255
+    ],
+    "dummy": [
+     186,
+     221,
+     255,
+     255
+    ],
+    "enum": [
+     255,
+     217,
+     27,
+     255
+    ],
+    "error": [
+     217,
+     23,
+     23,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     117,
+     17,
+     161,
+     255
+    ],
+    "filepath": [
+     255,
+     185,
+     27,
+     255
+    ],
+    "float": [
+     21,
+     111,
+     201,
+     255
+    ],
+    "generic": [
+     196,
+     226,
+     255,
+     255
+    ],
+    "image": [
+     185,
+     23,
+     217,
+     255
+    ],
+    "int": [
+     27,
+     255,
+     141,
+     255
+    ],
+    "json": [
+     28,
+     255,
+     217,
+     255
+    ],
+    "list": [
+     141,
+     27,
+     255,
+     255
+    ],
+    "ndarray": [
+     141,
+     255,
+     27,
+     255
+    ],
+    "number": [
+     187,
+     220,
+     255,
+     255
+    ],
+    "pathbase": [
+     255,
+     189,
+     89,
+     255
+    ],
+    "pilimage": [
+     202,
+     21,
+     142,
+     255
+    ],
+    "qimage": [
+     182,
+     23,
+     214,
+     255
+    ],
+    "qpixmap": [
+     179,
+     25,
+     232,
+     255
+    ],
+    "regex": [
+     194,
+     65,
+     21,
+     255
+    ],
+    "set": [
+     62,
+     62,
+     178,
+     255
+    ],
+    "string": [
+     255,
+     198,
+     27,
+     255
+    ],
+    "tuple": [
+     89,
+     24,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    150,
+    156,
+    166,
+    255
+   ],
+   "grid_color": [
+    128,
+    133,
+    143,
+    255
+   ]
+  }
+ },
+ "caramel": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    217,
+    214,
+    207,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    39,
+    34,
+    28,
+    255
+   ],
+   "sel_border_color": [
+    149,
+    78,
+    0,
+    255
+   ],
+   "hover_glow_color": [
+    39,
+    34,
+    28,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    39,
+    34,
+    28,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    39,
+    34,
+    28,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    186,
+    107,
+    20,
+    255
+   ],
+   "header_color_palette": [
+    [
+     186,
+     107,
+     20,
+     255
+    ],
+    [
+     142,
+     145,
+     16,
+     255
+    ],
+    [
+     82,
+     155,
+     17,
+     255
+    ],
+    [
+     17,
+     160,
+     21,
+     255
+    ],
+    [
+     17,
+     160,
+     92,
+     255
+    ],
+    [
+     17,
+     152,
+     155,
+     255
+    ],
+    [
+     20,
+     98,
+     186,
+     255
+    ],
+    [
+     24,
+     20,
+     186,
+     255
+    ],
+    [
+     107,
+     20,
+     186,
+     255
+    ],
+    [
+     186,
+     20,
+     182,
+     255
+    ],
+    [
+     186,
+     20,
+     98,
+     255
+    ],
+    [
+     186,
+     24,
+     20,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    104,
+    100,
+    93,
+    255
+   ],
+   "resize_handle_hover_color": [
+    84,
+    80,
+    74,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    197,
+    194,
+    189,
+    255
+   ],
+   "label_color": [
+    75,
+    70,
+    64,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    39,
+    34,
+    28,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "bytes": [
+     24,
+     57,
+     222,
+     255
+    ],
+    "collection": [
+     149,
+     62,
+     178,
+     255
+    ],
+    "color": [
+     255,
+     27,
+     198,
+     255
+    ],
+    "datetime": [
+     178,
+     138,
+     19,
+     255
+    ],
+    "dict": [
+     17,
+     156,
+     133,
+     255
+    ],
+    "dirpath": [
+     162,
+     136,
+     110,
+     255
+    ],
+    "dirpath_list": [
+     62,
+     149,
+     178,
+     255
+    ],
+    "dummy": [
+     98,
+     116,
+     134,
+     255
+    ],
+    "enum": [
+     163,
+     139,
+     17,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     117,
+     17,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     117,
+     17,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     114,
+     131,
+     148,
+     255
+    ],
+    "image": [
+     185,
+     23,
+     217,
+     255
+    ],
+    "int": [
+     17,
+     163,
+     90,
+     255
+    ],
+    "json": [
+     17,
+     161,
+     137,
+     255
+    ],
+    "list": [
+     141,
+     27,
+     255,
+     255
+    ],
+    "ndarray": [
+     86,
+     156,
+     16,
+     255
+    ],
+    "number": [
+     86,
+     101,
+     117,
+     255
+    ],
+    "pathbase": [
+     177,
+     131,
+     62,
+     255
+    ],
+    "pilimage": [
+     217,
+     23,
+     153,
+     255
+    ],
+    "qimage": [
+     189,
+     24,
+     222,
+     255
+    ],
+    "qpixmap": [
+     197,
+     27,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     85,
+     27,
+     255
+    ],
+    "set": [
+     62,
+     62,
+     178,
+     255
+    ],
+    "string": [
+     171,
+     133,
+     18,
+     255
+    ],
+    "tuple": [
+     89,
+     24,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    197,
+    194,
+    189,
+    255
+   ],
+   "grid_color": [
+    171,
+    168,
+    162,
+    255
+   ]
+  }
+ },
+ "neutral": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    210,
+    211,
+    214,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    30,
+    33,
+    40,
+    255
+   ],
+   "sel_border_color": [
+    5,
+    86,
+    157,
+    255
+   ],
+   "hover_glow_color": [
+    30,
+    33,
+    40,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    30,
+    33,
+    40,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    30,
+    33,
+    40,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    21,
+    115,
+    196,
+    255
+   ],
+   "header_color_palette": [
+    [
+     21,
+     115,
+     196,
+     255
+    ],
+    [
+     21,
+     27,
+     196,
+     255
+    ],
+    [
+     102,
+     21,
+     196,
+     255
+    ],
+    [
+     190,
+     21,
+     196,
+     255
+    ],
+    [
+     196,
+     21,
+     115,
+     255
+    ],
+    [
+     196,
+     21,
+     27,
+     255
+    ],
+    [
+     196,
+     102,
+     21,
+     255
+    ],
+    [
+     145,
+     141,
+     16,
+     255
+    ],
+    [
+     91,
+     155,
+     17,
+     255
+    ],
+    [
+     22,
+     160,
+     17,
+     255
+    ],
+    [
+     17,
+     160,
+     83,
+     255
+    ],
+    [
+     17,
+     155,
+     150,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    95,
+    97,
+    103,
+    255
+   ],
+   "resize_handle_hover_color": [
+    76,
+    78,
+    84,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    190,
+    191,
+    194,
+    255
+   ],
+   "label_color": [
+    66,
+    69,
+    75,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    30,
+    33,
+    40,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     49,
+     49,
+     255
+    ],
+    "bytes": [
+     35,
+     66,
+     222,
+     255
+    ],
+    "collection": [
+     153,
+     76,
+     178,
+     255
+    ],
+    "color": [
+     247,
+     48,
+     197,
+     255
+    ],
+    "datetime": [
+     171,
+     136,
+     33,
+     255
+    ],
+    "dict": [
+     35,
+     255,
+     219,
+     255
+    ],
+    "dirpath": [
+     155,
+     133,
+     110,
+     255
+    ],
+    "dirpath_list": [
+     73,
+     146,
+     170,
+     255
+    ],
+    "dummy": [
+     102,
+     118,
+     134,
+     255
+    ],
+    "enum": [
+     163,
+     140,
+     23,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     122,
+     33,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     122,
+     33,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     203,
+     229,
+     255,
+     255
+    ],
+    "image": [
+     186,
+     30,
+     217,
+     255
+    ],
+    "int": [
+     16,
+     156,
+     86,
+     255
+    ],
+    "json": [
+     40,
+     255,
+     219,
+     255
+    ],
+    "list": [
+     152,
+     49,
+     255,
+     255
+    ],
+    "ndarray": [
+     141,
+     255,
+     27,
+     255
+    ],
+    "number": [
+     89,
+     103,
+     117,
+     255
+    ],
+    "pathbase": [
+     169,
+     130,
+     72,
+     255
+    ],
+    "pilimage": [
+     217,
+     30,
+     155,
+     255
+    ],
+    "qimage": [
+     191,
+     35,
+     222,
+     255
+    ],
+    "qpixmap": [
+     203,
+     49,
+     255,
+     255
+    ],
+    "regex": [
+     232,
+     92,
+     45,
+     255
+    ],
+    "set": [
+     76,
+     76,
+     178,
+     255
+    ],
+    "string": [
+     171,
+     133,
+     18,
+     255
+    ],
+    "tuple": [
+     97,
+     35,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    190,
+    191,
+    194,
+    255
+   ],
+   "grid_color": [
+    164,
+    165,
+    169,
+    255
+   ]
+  }
+ },
+ "cream": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    252,
+    249,
+    243,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    48,
+    40,
+    32,
+    255
+   ],
+   "sel_border_color": [
+    141,
+    74,
+    0,
+    255
+   ],
+   "hover_glow_color": [
+    48,
+    40,
+    32,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    48,
+    40,
+    32,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    48,
+    40,
+    32,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    176,
+    101,
+    19,
+    255
+   ],
+   "header_color_palette": [
+    [
+     176,
+     101,
+     19,
+     255
+    ],
+    [
+     142,
+     145,
+     16,
+     255
+    ],
+    [
+     83,
+     156,
+     17,
+     255
+    ],
+    [
+     17,
+     161,
+     20,
+     255
+    ],
+    [
+     17,
+     156,
+     89,
+     255
+    ],
+    [
+     17,
+     152,
+     156,
+     255
+    ],
+    [
+     19,
+     94,
+     176,
+     255
+    ],
+    [
+     22,
+     19,
+     176,
+     255
+    ],
+    [
+     101,
+     19,
+     176,
+     255
+    ],
+    [
+     176,
+     19,
+     172,
+     255
+    ],
+    [
+     176,
+     19,
+     94,
+     255
+    ],
+    [
+     176,
+     22,
+     19,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    135,
+    129,
+    122,
+    255
+   ],
+   "resize_handle_hover_color": [
+    114,
+    108,
+    101,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    240,
+    235,
+    225,
+    255
+   ],
+   "label_color": [
+    89,
+    82,
+    74,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    48,
+    40,
+    32,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     49,
+     49,
+     255
+    ],
+    "bytes": [
+     35,
+     66,
+     222,
+     255
+    ],
+    "collection": [
+     153,
+     76,
+     178,
+     255
+    ],
+    "color": [
+     255,
+     49,
+     203,
+     255
+    ],
+    "datetime": [
+     209,
+     166,
+     40,
+     255
+    ],
+    "dict": [
+     27,
+     194,
+     166,
+     255
+    ],
+    "dirpath": [
+     201,
+     172,
+     143,
+     255
+    ],
+    "dirpath_list": [
+     76,
+     153,
+     178,
+     255
+    ],
+    "dummy": [
+     102,
+     118,
+     134,
+     255
+    ],
+    "enum": [
+     202,
+     173,
+     28,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     171,
+     171,
+     171,
+     255
+    ],
+    "file_permissions": [
+     122,
+     33,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     122,
+     33,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     118,
+     133,
+     148,
+     255
+    ],
+    "image": [
+     186,
+     30,
+     217,
+     255
+    ],
+    "int": [
+     21,
+     201,
+     111,
+     255
+    ],
+    "json": [
+     31,
+     199,
+     171,
+     255
+    ],
+    "list": [
+     152,
+     49,
+     255,
+     255
+    ],
+    "ndarray": [
+     107,
+     194,
+     21,
+     255
+    ],
+    "number": [
+     89,
+     103,
+     117,
+     255
+    ],
+    "pathbase": [
+     200,
+     154,
+     85,
+     255
+    ],
+    "pilimage": [
+     217,
+     30,
+     155,
+     255
+    ],
+    "qimage": [
+     191,
+     35,
+     222,
+     255
+    ],
+    "qpixmap": [
+     203,
+     49,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     101,
+     49,
+     255
+    ],
+    "set": [
+     76,
+     76,
+     178,
+     255
+    ],
+    "string": [
+     217,
+     168,
+     23,
+     255
+    ],
+    "tuple": [
+     97,
+     35,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    240,
+    235,
+    225,
+    255
+   ],
+   "grid_color": [
+    210,
+    204,
+    195,
+    255
+   ]
+  }
+ },
+ "light": {
+  "node": {
+   "radius": 4,
+   "border_width": 1.0,
+   "header_height": 24,
+   "header_gradient_shift": -12,
+   "header_bottom_line_width": 2.0,
+   "sel_border_width": 1.5,
+   "sel_border_offset": 2.0,
+   "sel_glow_width": 6.0,
+   "hover_glow_width": 4.0,
+   "shadow_offset": 2.0,
+   "shadow_blur_radius": 5.0,
+   "resize_handle_radius": 4,
+   "resize_handle_width": 2.0,
+   "resize_handle_hover_width": 2.5,
+   "resize_handle_offset": -5.656854249492381,
+   "resize_handle_extend": 8,
+   "body_bg": [
+    249,
+    249,
+    252,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    45,
+    47,
+    52,
+    255
+   ],
+   "sel_border_color": [
+    0,
+    82,
+    154,
+    255
+   ],
+   "hover_glow_color": [
+    45,
+    47,
+    52,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    45,
+    47,
+    52,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    45,
+    47,
+    52,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    21,
+    112,
+    192,
+    255
+   ],
+   "header_color_palette": [
+    [
+     21,
+     112,
+     192,
+     255
+    ],
+    [
+     21,
+     26,
+     192,
+     255
+    ],
+    [
+     101,
+     21,
+     192,
+     255
+    ],
+    [
+     187,
+     21,
+     192,
+     255
+    ],
+    [
+     192,
+     21,
+     112,
+     255
+    ],
+    [
+     192,
+     21,
+     26,
+     255
+    ],
+    [
+     192,
+     101,
+     21,
+     255
+    ],
+    [
+     146,
+     142,
+     16,
+     255
+    ],
+    [
+     91,
+     156,
+     17,
+     255
+    ],
+    [
+     22,
+     161,
+     18,
+     255
+    ],
+    [
+     17,
+     156,
+     82,
+     255
+    ],
+    [
+     17,
+     156,
+     152,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    128,
+    129,
+    133,
+    255
+   ],
+   "resize_handle_hover_color": [
+    106,
+    108,
+    112,
+    255
+   ]
+  },
+  "port": {
+   "radius": 8,
+   "inner_radius": 4,
+   "offset": 1,
+   "inner_color": [
+    238,
+    238,
+    241,
+    255
+   ],
+   "label_color": [
+    86,
+    87,
+    92,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 2.0,
+   "outline_width": 0.75,
+   "drag_width": 1.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    45,
+    47,
+    52,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     49,
+     49,
+     255
+    ],
+    "bytes": [
+     35,
+     66,
+     222,
+     255
+    ],
+    "collection": [
+     153,
+     76,
+     178,
+     255
+    ],
+    "color": [
+     255,
+     49,
+     203,
+     255
+    ],
+    "datetime": [
+     217,
+     173,
+     42,
+     255
+    ],
+    "dict": [
+     27,
+     194,
+     166,
+     255
+    ],
+    "dirpath": [
+     201,
+     172,
+     143,
+     255
+    ],
+    "dirpath_list": [
+     76,
+     153,
+     178,
+     255
+    ],
+    "dummy": [
+     102,
+     118,
+     134,
+     255
+    ],
+    "enum": [
+     202,
+     173,
+     28,
+     255
+    ],
+    "error": [
+     255,
+     27,
+     27,
+     255
+    ],
+    "exec": [
+     178,
+     178,
+     178,
+     255
+    ],
+    "file_permissions": [
+     122,
+     33,
+     161,
+     255
+    ],
+    "filepath": [
+     161,
+     122,
+     33,
+     255
+    ],
+    "float": [
+     27,
+     141,
+     255,
+     255
+    ],
+    "generic": [
+     118,
+     133,
+     148,
+     255
+    ],
+    "image": [
+     186,
+     30,
+     217,
+     255
+    ],
+    "int": [
+     21,
+     201,
+     111,
+     255
+    ],
+    "json": [
+     31,
+     199,
+     171,
+     255
+    ],
+    "list": [
+     152,
+     49,
+     255,
+     255
+    ],
+    "ndarray": [
+     111,
+     201,
+     21,
+     255
+    ],
+    "number": [
+     89,
+     103,
+     117,
+     255
+    ],
+    "pathbase": [
+     200,
+     154,
+     85,
+     255
+    ],
+    "pilimage": [
+     217,
+     30,
+     155,
+     255
+    ],
+    "qimage": [
+     191,
+     35,
+     222,
+     255
+    ],
+    "qpixmap": [
+     203,
+     49,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     101,
+     49,
+     255
+    ],
+    "set": [
+     76,
+     76,
+     178,
+     255
+    ],
+    "string": [
+     217,
+     168,
+     23,
+     255
+    ],
+    "tuple": [
+     97,
+     35,
+     222,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    238,
+    238,
+    241,
+    255
+   ],
+   "grid_color": [
+    207,
+    207,
+    211,
+    255
+   ]
+  }
+ },
+ "midnight_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    17,
+    21,
+    31,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    206,
+    211,
+    224,
+    255
+   ],
+   "sel_border_color": [
+    95,
+    127,
+    232,
+    255
+   ],
+   "hover_glow_color": [
+    206,
+    211,
+    224,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    206,
+    211,
+    224,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    206,
+    211,
+    224,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    36,
+    82,
+    233,
+    255
+   ],
+   "header_color_palette": [
+    [
+     36,
+     82,
+     233,
+     255
+    ],
+    [
+     89,
+     36,
+     233,
+     255
+    ],
+    [
+     187,
+     36,
+     233,
+     255
+    ],
+    [
+     233,
+     36,
+     180,
+     255
+    ],
+    [
+     233,
+     36,
+     82,
+     255
+    ],
+    [
+     233,
+     89,
+     36,
+     255
+    ],
+    [
+     167,
+     134,
+     26,
+     255
+    ],
+    [
+     117,
+     151,
+     23,
+     255
+    ],
+    [
+     55,
+     156,
+     24,
+     255
+    ],
+    [
+     24,
+     156,
+     60,
+     255
+    ],
+    [
+     24,
+     156,
+     126,
+     255
+    ],
+    [
+     30,
+     149,
+     192,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    156,
+    161,
+    173,
+    255
+   ],
+   "resize_handle_hover_color": [
+    180,
+    184,
+    197,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    11,
+    13,
+    20,
+    255
+   ],
+   "label_color": [
+    168,
+    173,
+    185,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    206,
+    211,
+    224,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     55,
+     55,
+     255
+    ],
+    "bytes": [
+     41,
+     72,
+     229,
+     255
+    ],
+    "collection": [
+     158,
+     81,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     55,
+     205,
+     255
+    ],
+    "datetime": [
+     255,
+     205,
+     55,
+     255
+    ],
+    "dict": [
+     35,
+     224,
+     192,
+     255
+    ],
+    "dirpath": [
+     222,
+     191,
+     160,
+     255
+    ],
+    "dirpath_list": [
+     81,
+     158,
+     183,
+     255
+    ],
+    "dummy": [
+     106,
+     122,
+     138,
+     255
+    ],
+    "enum": [
+     224,
+     192,
+     35,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     127,
+     38,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     127,
+     38,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     122,
+     137,
+     152,
+     255
+    ],
+    "image": [
+     192,
+     35,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     255,
+     127,
+     255
+    ],
+    "json": [
+     41,
+     229,
+     198,
+     255
+    ],
+    "list": [
+     154,
+     55,
+     255,
+     255
+    ],
+    "ndarray": [
+     127,
+     255,
+     0,
+     255
+    ],
+    "number": [
+     93,
+     107,
+     121,
+     255
+    ],
+    "pathbase": [
+     206,
+     160,
+     91,
+     255
+    ],
+    "pilimage": [
+     224,
+     35,
+     161,
+     255
+    ],
+    "qimage": [
+     198,
+     41,
+     229,
+     255
+    ],
+    "qpixmap": [
+     205,
+     55,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     105,
+     55,
+     255
+    ],
+    "set": [
+     81,
+     81,
+     183,
+     255
+    ],
+    "string": [
+     255,
+     191,
+     0,
+     255
+    ],
+    "tuple": [
+     103,
+     41,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    11,
+    13,
+    20,
+    255
+   ],
+   "grid_color": [
+    39,
+    41,
+    49,
+    255
+   ]
+  }
+ },
+ "dark_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    25,
+    26,
+    27,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    202,
+    204,
+    207,
+    255
+   ],
+   "sel_border_color": [
+    51,
+    147,
+    221,
+    255
+   ],
+   "hover_glow_color": [
+    202,
+    204,
+    207,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    202,
+    204,
+    207,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    202,
+    204,
+    207,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    0,
+    124,
+    218,
+    255
+   ],
+   "header_color_palette": [
+    [
+     0,
+     124,
+     218,
+     255
+    ],
+    [
+     0,
+     14,
+     218,
+     255
+    ],
+    [
+     95,
+     0,
+     218,
+     255
+    ],
+    [
+     204,
+     0,
+     218,
+     255
+    ],
+    [
+     218,
+     0,
+     124,
+     255
+    ],
+    [
+     218,
+     0,
+     14,
+     255
+    ],
+    [
+     218,
+     95,
+     0,
+     255
+    ],
+    [
+     152,
+     142,
+     0,
+     255
+    ],
+    [
+     86,
+     152,
+     0,
+     255
+    ],
+    [
+     10,
+     162,
+     0,
+     255
+    ],
+    [
+     0,
+     157,
+     68,
+     255
+    ],
+    [
+     0,
+     157,
+     147,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    144,
+    146,
+    148,
+    255
+   ],
+   "resize_handle_hover_color": [
+    172,
+    174,
+    176,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    18,
+    19,
+    20,
+    255
+   ],
+   "label_color": [
+    167,
+    168,
+    171,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    202,
+    204,
+    207,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     55,
+     55,
+     255
+    ],
+    "bytes": [
+     41,
+     72,
+     229,
+     255
+    ],
+    "collection": [
+     158,
+     81,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     55,
+     205,
+     255
+    ],
+    "datetime": [
+     255,
+     205,
+     55,
+     255
+    ],
+    "dict": [
+     35,
+     224,
+     192,
+     255
+    ],
+    "dirpath": [
+     222,
+     191,
+     160,
+     255
+    ],
+    "dirpath_list": [
+     81,
+     158,
+     183,
+     255
+    ],
+    "dummy": [
+     106,
+     122,
+     138,
+     255
+    ],
+    "enum": [
+     224,
+     192,
+     35,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     127,
+     38,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     127,
+     38,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     122,
+     137,
+     152,
+     255
+    ],
+    "image": [
+     192,
+     35,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     255,
+     127,
+     255
+    ],
+    "json": [
+     41,
+     229,
+     198,
+     255
+    ],
+    "list": [
+     154,
+     55,
+     255,
+     255
+    ],
+    "ndarray": [
+     127,
+     255,
+     0,
+     255
+    ],
+    "number": [
+     93,
+     107,
+     121,
+     255
+    ],
+    "pathbase": [
+     206,
+     160,
+     91,
+     255
+    ],
+    "pilimage": [
+     224,
+     35,
+     161,
+     255
+    ],
+    "qimage": [
+     198,
+     41,
+     229,
+     255
+    ],
+    "qpixmap": [
+     205,
+     55,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     105,
+     55,
+     255
+    ],
+    "set": [
+     81,
+     81,
+     183,
+     255
+    ],
+    "string": [
+     255,
+     191,
+     0,
+     255
+    ],
+    "tuple": [
+     103,
+     41,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    18,
+    19,
+    20,
+    255
+   ],
+   "grid_color": [
+    44,
+    45,
+    46,
+    255
+   ]
+  }
+ },
+ "mocha_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    46,
+    39,
+    35,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    235,
+    225,
+    210,
+    255
+   ],
+   "sel_border_color": [
+    211,
+    139,
+    99,
+    255
+   ],
+   "hover_glow_color": [
+    235,
+    225,
+    210,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    235,
+    225,
+    210,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    235,
+    225,
+    210,
+    230
+   ],
+   "header_bottom_line_shift": 40,
+   "header_bg": [
+    185,
+    93,
+    41,
+    255
+   ],
+   "header_color_palette": [
+    [
+     185,
+     93,
+     41,
+     255
+    ],
+    [
+     165,
+     136,
+     36,
+     255
+    ],
+    [
+     128,
+     149,
+     33,
+     255
+    ],
+    [
+     82,
+     154,
+     34,
+     255
+    ],
+    [
+     35,
+     159,
+     59,
+     255
+    ],
+    [
+     34,
+     154,
+     128,
+     255
+    ],
+    [
+     41,
+     133,
+     185,
+     255
+    ],
+    [
+     41,
+     49,
+     185,
+     255
+    ],
+    [
+     117,
+     41,
+     185,
+     255
+    ],
+    [
+     185,
+     41,
+     169,
+     255
+    ],
+    [
+     185,
+     41,
+     109,
+     255
+    ],
+    [
+     185,
+     41,
+     49,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    156,
+    147,
+    136,
+    255
+   ],
+   "resize_handle_hover_color": [
+    192,
+    183,
+    171,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    36,
+    30,
+    27,
+    255
+   ],
+   "label_color": [
+    197,
+    188,
+    175,
+    255
+   ],
+   "label_connected_color_shift": 40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    64
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    48
+   ],
+   "drag_color": [
+    235,
+    225,
+    210,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     243,
+     87,
+     87,
+     255
+    ],
+    "bytes": [
+     66,
+     93,
+     232,
+     255
+    ],
+    "collection": [
+     191,
+     129,
+     210,
+     255
+    ],
+    "color": [
+     246,
+     101,
+     209,
+     255
+    ],
+    "datetime": [
+     229,
+     193,
+     82,
+     255
+    ],
+    "dict": [
+     75,
+     227,
+     201,
+     255
+    ],
+    "dirpath": [
+     229,
+     196,
+     164,
+     255
+    ],
+    "dirpath_list": [
+     98,
+     179,
+     206,
+     255
+    ],
+    "dummy": [
+     116,
+     120,
+     124,
+     255
+    ],
+    "enum": [
+     229,
+     208,
+     101,
+     255
+    ],
+    "error": [
+     238,
+     42,
+     42,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     168,
+     95,
+     200,
+     255
+    ],
+    "filepath": [
+     198,
+     162,
+     82,
+     255
+    ],
+    "float": [
+     77,
+     160,
+     243,
+     255
+    ],
+    "generic": [
+     131,
+     134,
+     139,
+     255
+    ],
+    "image": [
+     194,
+     70,
+     218,
+     255
+    ],
+    "int": [
+     47,
+     243,
+     144,
+     255
+    ],
+    "json": [
+     66,
+     232,
+     204,
+     255
+    ],
+    "list": [
+     154,
+     77,
+     233,
+     255
+    ],
+    "ndarray": [
+     153,
+     246,
+     59,
+     255
+    ],
+    "number": [
+     98,
+     107,
+     117,
+     255
+    ],
+    "pathbase": [
+     217,
+     185,
+     137,
+     255
+    ],
+    "pilimage": [
+     231,
+     110,
+     190,
+     255
+    ],
+    "qimage": [
+     210,
+     104,
+     231,
+     255
+    ],
+    "qpixmap": [
+     199,
+     80,
+     238,
+     255
+    ],
+    "regex": [
+     248,
+     149,
+     117,
+     255
+    ],
+    "set": [
+     122,
+     122,
+     208,
+     255
+    ],
+    "string": [
+     249,
+     209,
+     84,
+     255
+    ],
+    "tuple": [
+     126,
+     77,
+     226,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    36,
+    30,
+    27,
+    255
+   ],
+   "grid_color": [
+    58,
+    52,
+    48,
+    255
+   ]
+  }
+ },
+ "slate_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    168,
+    174,
+    184,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    22,
+    26,
+    34,
+    255
+   ],
+   "sel_border_color": [
+    18,
+    56,
+    120,
+    255
+   ],
+   "hover_glow_color": [
+    22,
+    26,
+    34,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    22,
+    26,
+    34,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    22,
+    26,
+    34,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    7,
+    62,
+    155,
+    255
+   ],
+   "header_color_palette": [
+    [
+     7,
+     62,
+     155,
+     255
+    ],
+    [
+     25,
+     7,
+     155,
+     255
+    ],
+    [
+     99,
+     7,
+     155,
+     255
+    ],
+    [
+     155,
+     7,
+     136,
+     255
+    ],
+    [
+     155,
+     7,
+     62,
+     255
+    ],
+    [
+     155,
+     25,
+     7,
+     255
+    ],
+    [
+     155,
+     99,
+     7,
+     255
+    ],
+    [
+     127,
+     145,
+     7,
+     255
+    ],
+    [
+     62,
+     155,
+     7,
+     255
+    ],
+    [
+     7,
+     155,
+     25,
+     255
+    ],
+    [
+     7,
+     155,
+     99,
+     255
+    ],
+    [
+     7,
+     136,
+     155,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    61,
+    65,
+    74,
+    255
+   ],
+   "resize_handle_hover_color": [
+    41,
+    45,
+    54,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    150,
+    156,
+    166,
+    255
+   ],
+   "label_color": [
+    51,
+    56,
+    64,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    22,
+    26,
+    34,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     224,
+     0,
+     0,
+     255
+    ],
+    "bytes": [
+     0,
+     38,
+     229,
+     255
+    ],
+    "collection": [
+     150,
+     50,
+     183,
+     255
+    ],
+    "color": [
+     209,
+     0,
+     157,
+     255
+    ],
+    "datetime": [
+     255,
+     190,
+     0,
+     255
+    ],
+    "dict": [
+     0,
+     255,
+     213,
+     255
+    ],
+    "dirpath": [
+     255,
+     209,
+     163,
+     255
+    ],
+    "dirpath_list": [
+     70,
+     209,
+     255,
+     255
+    ],
+    "dummy": [
+     177,
+     216,
+     255,
+     255
+    ],
+    "enum": [
+     255,
+     213,
+     0,
+     255
+    ],
+    "error": [
+     224,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     115,
+     0,
+     166,
+     255
+    ],
+    "filepath": [
+     255,
+     177,
+     0,
+     255
+    ],
+    "float": [
+     0,
+     108,
+     217,
+     255
+    ],
+    "generic": [
+     190,
+     223,
+     255,
+     255
+    ],
+    "image": [
+     187,
+     0,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     255,
+     127,
+     255
+    ],
+    "json": [
+     0,
+     255,
+     213,
+     255
+    ],
+    "list": [
+     127,
+     0,
+     255,
+     255
+    ],
+    "ndarray": [
+     127,
+     255,
+     0,
+     255
+    ],
+    "number": [
+     179,
+     215,
+     255,
+     255
+    ],
+    "pathbase": [
+     255,
+     181,
+     69,
+     255
+    ],
+    "pilimage": [
+     209,
+     0,
+     140,
+     255
+    ],
+    "qimage": [
+     185,
+     0,
+     221,
+     255
+    ],
+    "qpixmap": [
+     179,
+     0,
+     240,
+     255
+    ],
+    "regex": [
+     209,
+     53,
+     0,
+     255
+    ],
+    "set": [
+     50,
+     50,
+     183,
+     255
+    ],
+    "string": [
+     255,
+     191,
+     0,
+     255
+    ],
+    "tuple": [
+     76,
+     0,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    150,
+    156,
+    166,
+    255
+   ],
+   "grid_color": [
+    128,
+    133,
+    143,
+    255
+   ]
+  }
+ },
+ "caramel_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    217,
+    214,
+    207,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    39,
+    34,
+    28,
+    255
+   ],
+   "sel_border_color": [
+    149,
+    78,
+    0,
+    255
+   ],
+   "hover_glow_color": [
+    39,
+    34,
+    28,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    39,
+    34,
+    28,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    39,
+    34,
+    28,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    192,
+    101,
+    0,
+    255
+   ],
+   "header_color_palette": [
+    [
+     192,
+     101,
+     0,
+     255
+    ],
+    [
+     137,
+     141,
+     0,
+     255
+    ],
+    [
+     74,
+     156,
+     0,
+     255
+    ],
+    [
+     0,
+     161,
+     4,
+     255
+    ],
+    [
+     0,
+     161,
+     85,
+     255
+    ],
+    [
+     0,
+     151,
+     156,
+     255
+    ],
+    [
+     0,
+     91,
+     192,
+     255
+    ],
+    [
+     5,
+     0,
+     192,
+     255
+    ],
+    [
+     101,
+     0,
+     192,
+     255
+    ],
+    [
+     192,
+     0,
+     186,
+     255
+    ],
+    [
+     192,
+     0,
+     91,
+     255
+    ],
+    [
+     192,
+     5,
+     0,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    105,
+    101,
+    94,
+    255
+   ],
+   "resize_handle_hover_color": [
+    85,
+    81,
+    75,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    197,
+    194,
+    189,
+    255
+   ],
+   "label_color": [
+    75,
+    70,
+    64,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    39,
+    34,
+    28,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "bytes": [
+     0,
+     38,
+     229,
+     255
+    ],
+    "collection": [
+     150,
+     50,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     0,
+     192,
+     255
+    ],
+    "datetime": [
+     178,
+     133,
+     0,
+     255
+    ],
+    "dict": [
+     0,
+     155,
+     130,
+     255
+    ],
+    "dirpath": [
+     168,
+     138,
+     108,
+     255
+    ],
+    "dirpath_list": [
+     50,
+     150,
+     183,
+     255
+    ],
+    "dummy": [
+     96,
+     117,
+     138,
+     255
+    ],
+    "enum": [
+     163,
+     136,
+     0,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     115,
+     0,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     115,
+     0,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     113,
+     133,
+     152,
+     255
+    ],
+    "image": [
+     187,
+     0,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     163,
+     81,
+     255
+    ],
+    "json": [
+     0,
+     160,
+     134,
+     255
+    ],
+    "list": [
+     127,
+     0,
+     255,
+     255
+    ],
+    "ndarray": [
+     77,
+     156,
+     0,
+     255
+    ],
+    "number": [
+     85,
+     102,
+     121,
+     255
+    ],
+    "pathbase": [
+     183,
+     130,
+     50,
+     255
+    ],
+    "pilimage": [
+     224,
+     0,
+     150,
+     255
+    ],
+    "qimage": [
+     191,
+     0,
+     229,
+     255
+    ],
+    "qpixmap": [
+     190,
+     0,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     65,
+     0,
+     255
+    ],
+    "set": [
+     50,
+     50,
+     183,
+     255
+    ],
+    "string": [
+     178,
+     134,
+     0,
+     255
+    ],
+    "tuple": [
+     76,
+     0,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    197,
+    194,
+    189,
+    255
+   ],
+   "grid_color": [
+    171,
+    168,
+    162,
+    255
+   ]
+  }
+ },
+ "neutral_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    210,
+    211,
+    214,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    30,
+    33,
+    40,
+    255
+   ],
+   "sel_border_color": [
+    5,
+    86,
+    157,
+    255
+   ],
+   "hover_glow_color": [
+    30,
+    33,
+    40,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    30,
+    33,
+    40,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    30,
+    33,
+    40,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    0,
+    108,
+    202,
+    255
+   ],
+   "header_color_palette": [
+    [
+     0,
+     108,
+     202,
+     255
+    ],
+    [
+     0,
+     7,
+     202,
+     255
+    ],
+    [
+     94,
+     0,
+     202,
+     255
+    ],
+    [
+     194,
+     0,
+     202,
+     255
+    ],
+    [
+     202,
+     0,
+     108,
+     255
+    ],
+    [
+     202,
+     0,
+     7,
+     255
+    ],
+    [
+     202,
+     94,
+     0,
+     255
+    ],
+    [
+     146,
+     140,
+     0,
+     255
+    ],
+    [
+     83,
+     156,
+     0,
+     255
+    ],
+    [
+     6,
+     161,
+     0,
+     255
+    ],
+    [
+     0,
+     161,
+     75,
+     255
+    ],
+    [
+     0,
+     156,
+     150,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    96,
+    98,
+    104,
+    255
+   ],
+   "resize_handle_hover_color": [
+    77,
+    79,
+    85,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    190,
+    191,
+    194,
+    255
+   ],
+   "label_color": [
+    66,
+    69,
+    75,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    30,
+    33,
+    40,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     24,
+     24,
+     255
+    ],
+    "bytes": [
+     13,
+     49,
+     229,
+     255
+    ],
+    "collection": [
+     154,
+     66,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     24,
+     197,
+     255
+    ],
+    "datetime": [
+     171,
+     132,
+     16,
+     255
+    ],
+    "dict": [
+     9,
+     255,
+     214,
+     255
+    ],
+    "dirpath": [
+     161,
+     135,
+     109,
+     255
+    ],
+    "dirpath_list": [
+     63,
+     148,
+     175,
+     255
+    ],
+    "dummy": [
+     101,
+     120,
+     138,
+     255
+    ],
+    "enum": [
+     163,
+     137,
+     6,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     255,
+     255,
+     255,
+     255
+    ],
+    "file_permissions": [
+     121,
+     18,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     121,
+     18,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     118,
+     135,
+     152,
+     255
+    ],
+    "image": [
+     188,
+     8,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     156,
+     77,
+     255
+    ],
+    "json": [
+     14,
+     255,
+     215,
+     255
+    ],
+    "list": [
+     140,
+     24,
+     255,
+     255
+    ],
+    "ndarray": [
+     127,
+     255,
+     0,
+     255
+    ],
+    "number": [
+     88,
+     104,
+     121,
+     255
+    ],
+    "pathbase": [
+     175,
+     130,
+     62,
+     255
+    ],
+    "pilimage": [
+     224,
+     8,
+     152,
+     255
+    ],
+    "qimage": [
+     193,
+     13,
+     229,
+     255
+    ],
+    "qpixmap": [
+     197,
+     24,
+     255,
+     255
+    ],
+    "regex": [
+     247,
+     81,
+     23,
+     255
+    ],
+    "set": [
+     66,
+     66,
+     183,
+     255
+    ],
+    "string": [
+     178,
+     134,
+     0,
+     255
+    ],
+    "tuple": [
+     84,
+     13,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    190,
+    191,
+    194,
+    255
+   ],
+   "grid_color": [
+    164,
+    165,
+    169,
+    255
+   ]
+  }
+ },
+ "cream_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    252,
+    249,
+    243,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    48,
+    40,
+    32,
+    255
+   ],
+   "sel_border_color": [
+    141,
+    74,
+    0,
+    255
+   ],
+   "hover_glow_color": [
+    48,
+    40,
+    32,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    48,
+    40,
+    32,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    48,
+    40,
+    32,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    181,
+    95,
+    0,
+    255
+   ],
+   "header_color_palette": [
+    [
+     181,
+     95,
+     0,
+     255
+    ],
+    [
+     142,
+     145,
+     0,
+     255
+    ],
+    [
+     75,
+     155,
+     0,
+     255
+    ],
+    [
+     0,
+     161,
+     4,
+     255
+    ],
+    [
+     0,
+     161,
+     84,
+     255
+    ],
+    [
+     0,
+     152,
+     155,
+     255
+    ],
+    [
+     0,
+     87,
+     181,
+     255
+    ],
+    [
+     4,
+     0,
+     181,
+     255
+    ],
+    [
+     95,
+     0,
+     181,
+     255
+    ],
+    [
+     181,
+     0,
+     177,
+     255
+    ],
+    [
+     181,
+     0,
+     87,
+     255
+    ],
+    [
+     181,
+     4,
+     0,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    136,
+    130,
+    123,
+    255
+   ],
+   "resize_handle_hover_color": [
+    115,
+    109,
+    102,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    240,
+    235,
+    225,
+    255
+   ],
+   "label_color": [
+    89,
+    82,
+    74,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    48,
+    40,
+    32,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     24,
+     24,
+     255
+    ],
+    "bytes": [
+     13,
+     49,
+     229,
+     255
+    ],
+    "collection": [
+     154,
+     66,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     24,
+     197,
+     255
+    ],
+    "datetime": [
+     217,
+     167,
+     20,
+     255
+    ],
+    "dict": [
+     7,
+     193,
+     162,
+     255
+    ],
+    "dirpath": [
+     199,
+     168,
+     135,
+     255
+    ],
+    "dirpath_list": [
+     66,
+     154,
+     183,
+     255
+    ],
+    "dummy": [
+     101,
+     120,
+     138,
+     255
+    ],
+    "enum": [
+     201,
+     169,
+     7,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     171,
+     171,
+     171,
+     255
+    ],
+    "file_permissions": [
+     121,
+     18,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     121,
+     18,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     118,
+     135,
+     152,
+     255
+    ],
+    "image": [
+     188,
+     8,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     201,
+     100,
+     255
+    ],
+    "json": [
+     11,
+     198,
+     167,
+     255
+    ],
+    "list": [
+     140,
+     24,
+     255,
+     255
+    ],
+    "ndarray": [
+     97,
+     194,
+     0,
+     255
+    ],
+    "number": [
+     88,
+     104,
+     121,
+     255
+    ],
+    "pathbase": [
+     206,
+     153,
+     73,
+     255
+    ],
+    "pilimage": [
+     224,
+     8,
+     152,
+     255
+    ],
+    "qimage": [
+     193,
+     13,
+     229,
+     255
+    ],
+    "qpixmap": [
+     197,
+     24,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     83,
+     24,
+     255
+    ],
+    "set": [
+     66,
+     66,
+     183,
+     255
+    ],
+    "string": [
+     224,
+     168,
+     0,
+     255
+    ],
+    "tuple": [
+     84,
+     13,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    240,
+    235,
+    225,
+    255
+   ],
+   "grid_color": [
+    210,
+    204,
+    195,
+    255
+   ]
+  }
+ },
+ "light_neo": {
+  "node": {
+   "radius": 10,
+   "border_width": 2.0,
+   "header_height": 28,
+   "header_gradient_shift": -22,
+   "header_bottom_line_width": 3.0,
+   "sel_border_width": 2.0,
+   "sel_border_offset": 3.0,
+   "sel_glow_width": 10.0,
+   "hover_glow_width": 7.0,
+   "shadow_offset": 4.0,
+   "shadow_blur_radius": 10.0,
+   "resize_handle_radius": 10,
+   "resize_handle_width": 3.0,
+   "resize_handle_hover_width": 3.5,
+   "resize_handle_offset": -14,
+   "resize_handle_extend": 3,
+   "body_bg": [
+    249,
+    249,
+    252,
+    255
+   ],
+   "title_text_color": [
+    240,
+    242,
+    246,
+    255
+   ],
+   "body_text_color": [
+    45,
+    47,
+    52,
+    255
+   ],
+   "sel_border_color": [
+    0,
+    82,
+    154,
+    255
+   ],
+   "hover_glow_color": [
+    45,
+    47,
+    52,
+    200
+   ],
+   "minimize_btn_normal_color": [
+    45,
+    47,
+    52,
+    192
+   ],
+   "minimize_btn_hover_color": [
+    45,
+    47,
+    52,
+    230
+   ],
+   "header_bottom_line_shift": -30,
+   "header_bg": [
+    0,
+    105,
+    198,
+    255
+   ],
+   "header_color_palette": [
+    [
+     0,
+     105,
+     198,
+     255
+    ],
+    [
+     0,
+     6,
+     198,
+     255
+    ],
+    [
+     93,
+     0,
+     198,
+     255
+    ],
+    [
+     192,
+     0,
+     198,
+     255
+    ],
+    [
+     198,
+     0,
+     105,
+     255
+    ],
+    [
+     198,
+     0,
+     6,
+     255
+    ],
+    [
+     198,
+     93,
+     0,
+     255
+    ],
+    [
+     147,
+     143,
+     0,
+     255
+    ],
+    [
+     83,
+     157,
+     0,
+     255
+    ],
+    [
+     5,
+     162,
+     0,
+     255
+    ],
+    [
+     0,
+     157,
+     74,
+     255
+    ],
+    [
+     0,
+     152,
+     147,
+     255
+    ]
+   ],
+   "resize_handle_color": [
+    129,
+    130,
+    134,
+    255
+   ],
+   "resize_handle_hover_color": [
+    107,
+    109,
+    113,
+    255
+   ]
+  },
+  "port": {
+   "radius": 9,
+   "inner_radius": 5,
+   "offset": 3,
+   "inner_color": [
+    238,
+    238,
+    241,
+    255
+   ],
+   "label_color": [
+    86,
+    87,
+    92,
+    255
+   ],
+   "label_connected_color_shift": -40
+  },
+  "trace": {
+   "width": 3.5,
+   "outline_width": 1.25,
+   "drag_width": 2.5,
+   "outline_color": [
+    0,
+    0,
+    0,
+    32
+   ],
+   "shadow_color": [
+    0,
+    0,
+    0,
+    24
+   ],
+   "drag_color": [
+    45,
+    47,
+    52,
+    200
+   ],
+   "type_colors": {
+    "bool": [
+     255,
+     24,
+     24,
+     255
+    ],
+    "bytes": [
+     13,
+     49,
+     229,
+     255
+    ],
+    "collection": [
+     154,
+     66,
+     183,
+     255
+    ],
+    "color": [
+     255,
+     24,
+     197,
+     255
+    ],
+    "datetime": [
+     217,
+     167,
+     20,
+     255
+    ],
+    "dict": [
+     7,
+     201,
+     169,
+     255
+    ],
+    "dirpath": [
+     199,
+     168,
+     135,
+     255
+    ],
+    "dirpath_list": [
+     66,
+     154,
+     183,
+     255
+    ],
+    "dummy": [
+     101,
+     120,
+     138,
+     255
+    ],
+    "enum": [
+     209,
+     175,
+     7,
+     255
+    ],
+    "error": [
+     255,
+     0,
+     0,
+     255
+    ],
+    "exec": [
+     178,
+     178,
+     178,
+     255
+    ],
+    "file_permissions": [
+     121,
+     18,
+     166,
+     255
+    ],
+    "filepath": [
+     166,
+     121,
+     18,
+     255
+    ],
+    "float": [
+     0,
+     127,
+     255,
+     255
+    ],
+    "generic": [
+     118,
+     135,
+     152,
+     255
+    ],
+    "image": [
+     188,
+     8,
+     224,
+     255
+    ],
+    "int": [
+     0,
+     201,
+     100,
+     255
+    ],
+    "json": [
+     11,
+     198,
+     167,
+     255
+    ],
+    "list": [
+     140,
+     24,
+     255,
+     255
+    ],
+    "ndarray": [
+     100,
+     201,
+     0,
+     255
+    ],
+    "number": [
+     88,
+     104,
+     121,
+     255
+    ],
+    "pathbase": [
+     206,
+     153,
+     73,
+     255
+    ],
+    "pilimage": [
+     224,
+     8,
+     152,
+     255
+    ],
+    "qimage": [
+     193,
+     13,
+     229,
+     255
+    ],
+    "qpixmap": [
+     197,
+     24,
+     255,
+     255
+    ],
+    "regex": [
+     255,
+     83,
+     24,
+     255
+    ],
+    "set": [
+     66,
+     66,
+     183,
+     255
+    ],
+    "string": [
+     224,
+     168,
+     0,
+     255
+    ],
+    "tuple": [
+     84,
+     13,
+     229,
+     255
+    ]
+   }
+  },
+  "canvas": {
+   "bg_color": [
+    238,
+    238,
+    241,
+    255
+   ],
+   "grid_color": [
+    207,
+    207,
+    211,
+    255
+   ]
+  }
+ }
+}

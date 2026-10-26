@@ -10,15 +10,23 @@
 //! port compatibility, the catalog a wire opens, and node forms from
 //! control rows. This crate only draws them and forwards input:
 //!
-//! * the canvas, painted in layers: background grid, groups, wires, nodes
-//!   (header, ports, state badge), overlays (the wire being drawn, the
-//!   rubber band, snap guides, the catalog). Only what is on screen is
-//!   painted; while a wire is drawn, the ports it cannot reach are dimmed;
-//! * the inspector: the selected node's [`Form`] as GPUI Kit widgets --
-//!   inputs with steppers for numbers and text, checkboxes, radio buttons,
-//!   buttons, progress bars, readouts -- each edit one `param.set`;
+//! * the canvas, painted in layers: background dot grid, groups, wires,
+//!   nodes, overlays (the wire being drawn, the rubber band, snap guides, the
+//!   catalog). Only what is on screen is painted; while a wire is drawn, the
+//!   ports it cannot reach are dimmed. Nodes are drawn as the Qt canvas
+//!   draws them -- header gradient and bottom line, state slider and
+//!   minimize button, typed and labelled ports, the node's form as kit
+//!   widgets in its body, the resize grip -- in one of Weave's sixteen node
+//!   themes ([`theme`]: Lace's Basics palettes on the Basic or Neo
+//!   geometry), with the kit chrome skinned to match by `lace-gpui`;
+//! * the dock ([`dock`], the kit's `DockArea`): the canvas in the centre and
+//!   node panels around it, in tabs and splits -- inspectors (the selected
+//!   node's [`Form`], or a pinned node's, as GPUI Kit widgets: inputs with
+//!   steppers for numbers and text, checkboxes, radio buttons, buttons,
+//!   progress bars, readouts, each edit one `param.set`) and per-node
+//!   mirrors -- and the session layouts that put them back (Ctrl+1...9);
 //! * the toolbar (kit buttons): undo, redo, evaluate, fit, arrange, wire
-//!   style, copy, paste, delete.
+//!   style, copy, paste, delete, and the theme (palette, Basic or Neo).
 //!
 //! Every element a test needs carries a debug selector (`node:<uid>`,
 //! `port:<uid>:<in|out>:<name>`, `field:<name>`, `field:<name>:input`,
@@ -30,47 +38,259 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use lyon::tessellation::{LineCap, LineJoin};
+
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::{ActiveTheme as _, IndexPath};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::{
-    canvas, div, point, prelude::*, px, rgb, AnyElement, Bounds, Context, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, BoxShadow,
+    Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
+    Pixels, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
 };
 use serde_json::{json, Value as J};
 pub use weave_view;
+
+pub mod dock;
+pub mod icons;
+pub mod map;
+pub mod pulse;
+pub mod menu;
+pub mod theme;
+pub mod theme_file;
+pub mod title;
+#[doc(hidden)]
+pub mod theme_data;
 use weave_view::{
+    actions,
     form::{Field, Widget},
-    Button as PointerButton, CanvasView, Client, Form, Modifiers, Outcome, Point, Rect, WireStyle,
+    geometry::NodeBox,
+    graph::NodeView,
+    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
+
+pub use menu::{CanvasMenu, MenuItem, MenuTarget};
+use theme::{blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha, NodeTheme, Rgba};
 
 /// The toolbar's height, in pixels.
 pub const TOOLBAR: f32 = 36.0;
-/// The inspector's width, in pixels.
+/// The right dock's width, where panels open, in pixels.
 pub const INSPECTOR: f32 = 300.0;
 /// Painted beyond the canvas's edge, so a node half off screen is whole.
 pub const CULL_MARGIN: f64 = 120.0;
-/// The background grid's pitch (world units).
-pub const GRID: f64 = 40.0;
+/// The background grid's pitch (world units): the Qt canvas's dot grid.
+pub const GRID: f64 = 20.0;
+/// The theme a window opens with.
+pub const DEFAULT_THEME: &str = "dark";
+/// A node's header as the Qt canvas lays it out: the title row (icon,
+/// title, state slider, minimize button), at least the theme's height.
+pub const HEADER: f64 = 32.0;
+/// A node's form in its body: a field row, a separator row, the gap above
+/// the first field and the room below the last.
+pub const FIELD_ROW: f64 = 34.0;
+pub const SEPARATOR_ROW: f64 = 8.0;
+pub const FORM_TOP: f64 = 14.0;
+pub const FORM_BOTTOM: f64 = 10.0;
+/// Below this zoom a node's form is not drawn (its widgets keep their size).
+pub const FORM_MIN_ZOOM: f64 = 0.55;
+/// A port label's room from its port, and the side inset of the form.
+const LABEL_INSET: f64 = 15.0;
+const FORM_INSET: f64 = 14.0;
+/// The node font Qt asks for, then what fontconfig gives Qt in its place
+/// on Linux, then the usual sans faces; the first one installed is used.
+const NODE_FONTS: [&str; 5] = ["Segoe UI", "Inter", "Noto Sans", "Cantarell", "DejaVu Sans"];
+/// Qt's node fonts at 96 dpi: the title 10 pt, port labels 9 pt.
+const TITLE_PX: f32 = 10.0 * 96.0 / 72.0;
+const LABEL_PX: f32 = 9.0 * 96.0 / 72.0;
+/// `StateSlider`: knob height, padding round it, width over height, the
+/// edge's pen; and the minimize button's diameter.
+const SLIDER_HEIGHT: f32 = 12.0;
+const SLIDER_PADDING: f32 = 2.0;
+const SLIDER_WIDTH_RATIO: f32 = 1.9;
+const SLIDER_EDGE: f32 = 1.5;
+const MINIMIZE_SIZE: f32 = 12.0;
+/// Qt's animation lengths: the state slider's and minimizing.
+const SLIDER_SECS: f64 = 0.075;
+const MINIMIZE_SECS: f64 = 0.05;
+/// The schema's shadow and glow: the shadow's solid core alpha (30) and
+/// its soft edge (four alpha-5 layers, faint: Qt clips them to outside);
+/// the selection glow `sel_glow_offset` past the frame (six alpha-20
+/// layers, 0.39 on its path) and the hover glow `hover_glow_offset` out
+/// (three alpha-25 layers, 0.27), as a Gaussian's peak.
+const SHADOW_CORE_ALPHA: u8 = 30;
+const SHADOW_SOFT_ALPHA: u8 = 20;
+const SEL_GLOW_OFFSET: f64 = 1.0;
+const SEL_GLOW_ALPHA: u8 = 118;
+const HOVER_GLOW_OFFSET: f64 = 3.0;
+const HOVER_GLOW_ALPHA: u8 = 82;
+/// Shown for a node's state on its header slider (`state_visuals`).
+const STATES: [(&str, Rgba); 3] =
+    [("NORMAL", [100, 220, 100, 255]), ("PASSTHROUGH", [255, 180, 50, 255]), ("DISABLED", [220, 60, 60, 255])];
 
-const HEADER_COLORS: [u32; 8] =
-    [0x3b4252, 0x5e81ac, 0xa3be8c, 0xebcb8b, 0xd08770, 0xbf616a, 0xb48ead, 0x88c0d0];
+/// The sizes a window lays nodes out with under *theme*: Qt's.
+pub fn metrics_for(theme: &NodeTheme) -> Metrics {
+    Metrics {
+        node_width: 200.0,
+        header: HEADER.max(theme.geometry.header_height),
+        port_row: if theme.neo { 28.0 } else { 26.0 },
+        body_padding: if theme.neo { 5.0 } else { 4.5 },
+        port_radius: theme.geometry.port_radius,
+        wire_slop: 5.0,
+        field_row: FIELD_ROW,
+        separator_row: SEPARATOR_ROW,
+        form_gap: FORM_TOP + FORM_BOTTOM,
+        spread_ports: false,
+    }
+}
 
-/// The catalog a wire let go over nothing opens: what it can be joined to.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Catalog {
-    pub node: String,
-    pub port: String,
-    pub output: bool,
-    /// Where it was let go (world).
-    pub at: Point,
-    /// `(kind, its port that takes the wire)`.
-    pub kinds: Vec<(String, String)>,
+/// How far (pixels) a right press may move and still be a click.
+const MENU_CLICK_SLOP: f64 = 4.0;
+
+/// The key context the canvas's bindings live in.
+pub const KEY_CONTEXT: &str = "WeaveCanvas";
+
+/// Each GPUI action type with its `weave_view::actions` id: the keymap
+/// binds the id's default keys to the type, and the window runs the id.
+macro_rules! canvas_actions {
+    ($m:ident) => {
+        $m! {
+            Undo => UNDO,
+            Redo => REDO,
+            Copy => COPY,
+            Paste => PASTE,
+            Duplicate => DUPLICATE,
+            Delete => DELETE,
+            SelectAll => SELECT_ALL,
+            Group => GROUP,
+            Ungroup => UNGROUP,
+            Evaluate => EVALUATE,
+            Fit => FIT,
+            ResetZoom => RESET_ZOOM,
+            Arrange => ARRANGE,
+            ToggleWireStyle => WIRE_STYLE,
+            Cancel => CANCEL,
+            Focus => FOCUS,
+            CycleGrid => GRID_TYPE,
+            ToggleGridSnap => GRID_SNAP,
+            Layout1 => LAYOUT_1,
+            Layout2 => LAYOUT_2,
+            Layout3 => LAYOUT_3,
+            Layout4 => LAYOUT_4,
+            Layout5 => LAYOUT_5,
+            Layout6 => LAYOUT_6,
+            Layout7 => LAYOUT_7,
+            Layout8 => LAYOUT_8,
+            Layout9 => LAYOUT_9,
+        }
+    };
+}
+
+/// The canvas's GPUI actions (`weave_canvas::Undo`, ...).
+pub mod canvas_action {
+    macro_rules! declare {
+        ($($t:ident => $id:ident,)*) => { gpui_kit::actions!(weave_canvas, [$($t),*]); };
+    }
+    canvas_actions!(declare);
+}
+
+/// Bind every canvas command's default keys (`weave_view::actions`) in
+/// [`KEY_CONTEXT`].
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    let mut bindings = Vec::new();
+    macro_rules! bind {
+        ($($t:ident => $id:ident,)*) => {$(
+            for key in actions::action(actions::$id).map_or(&[][..], |a| a.keys) {
+                bindings.push(gpui_kit::KeyBinding::new(key, canvas_action::$t, Some(KEY_CONTEXT)));
+            }
+        )*};
+    }
+    canvas_actions!(bind);
+    cx.bind_keys(bindings);
+    menu::bind_menu_keys(cx);
+    title::bind_title_keys(cx);
+}
+
+fn hsla(c: Rgba) -> Hsla {
+    lace_gpui::skin::hsla(c)
+}
+
+/// Qt's `PortLabel` text: the port and its type.
+/// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
+fn round_stroke(width: f32) -> PathBuilder {
+    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(
+        StrokeOptions::default().with_line_width(width).with_line_cap(LineCap::Round).with_line_join(LineJoin::Round),
+    ))
+}
+
+/// Qt's OutQuad easing between two values over *secs*.
+#[derive(Clone, Copy, Debug)]
+struct Tween {
+    from: f64,
+    to: f64,
+    start: Instant,
+    secs: f64,
+}
+
+impl Tween {
+    fn still(at: f64) -> Self {
+        Tween { from: at, to: at, start: Instant::now(), secs: 0.0 }
+    }
+
+    fn progress(&self, now: Instant) -> f64 {
+        if self.secs <= 0.0 {
+            return 1.0;
+        }
+        let t = (now.saturating_duration_since(self.start).as_secs_f64() / self.secs).min(1.0);
+        1.0 - (1.0 - t) * (1.0 - t)
+    }
+
+    fn value(&self, now: Instant) -> f64 {
+        self.from + (self.to - self.from) * self.progress(now)
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        self.progress(now) < 1.0
+    }
+
+    /// Head for *to* from wherever it is now.
+    fn retarget(&mut self, to: f64, secs: f64, now: Instant) {
+        if to != self.to {
+            *self = Tween { from: self.value(now), to, start: now, secs };
+        }
+    }
+}
+
+/// A node's height between minimized and expanded (Qt's 50 ms animation),
+/// with what it looked like expanded, drawn while it folds away.
+struct Fold {
+    minimized: bool,
+    height: Tween,
+    expanded: Option<(NodeBox, NodeView)>,
+    last: Option<(NodeBox, NodeView)>,
+}
+
+fn port_label(name: &str, datatype: &str) -> String {
+    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
+        name.to_string()
+    } else {
+        format!("{name} ({datatype})")
+    }
+}
+
+/// A line the canvas strokes: a wire's shadow, outline or core, a guide.
+struct Stroke {
+    line: Vec<Point>,
+    color: Rgba,
+    width: f32,
+    offset: (f32, f32),
 }
 
 /// A Weave window: toolbar, canvas, inspector.
@@ -82,12 +302,65 @@ pub struct WeaveWindow {
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
     pub last_outcome: Option<Outcome>,
-    /// The catalog open after a wire was let go over nothing.
-    pub catalog: Option<Catalog>,
+    /// The open menu: a right-click's, or the catalog a wire let go over
+    /// nothing opens.
+    pub menu: Option<CanvasMenu>,
+    menu_input: Option<Entity<InputState>>,
+    menu_subscription: Option<Subscription>,
+    menu_focus: Option<gpui_kit::FocusHandle>,
+    menu_scroll: gpui_kit::ScrollHandle,
+    /// Where the right button went down (a click there opens a menu).
+    right_down: Option<Point>,
     pub renders: usize,
-    /// The inspector's text inputs, per (node, field).
-    inputs: BTreeMap<(String, String), Entity<InputState>>,
+    /// The node theme the canvas is drawn in.
+    pub theme: NodeTheme,
+    /// Centre the graph at zoom 1 once the canvas has a size (as the Qt
+    /// view opens); a live window sets it, the headless tests keep the
+    /// view's origin.
+    pub center_on_open: bool,
+    open_size: Option<(f64, f64)>,
+    /// The text inputs, per (node, field, where: `node` or a panel's key).
+    inputs: BTreeMap<(String, String, String), Entity<InputState>>,
+    /// The choice fields drawn in nodes, per (node, field).
+    selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
+    /// The node under the pointer (its hover glow).
+    hovered: Option<String>,
+    /// The canvas's focus: its key bindings act while it holds it.
+    focus: Option<gpui_kit::FocusHandle>,
+    /// The node font (`NODE_FONTS`), once a theme is applied.
+    font: Option<SharedString>,
+    /// Each node's state slider knob (0 normal, 1 passthrough, 2 disabled)
+    /// and its height, eased as Qt eases them.
+    slides: HashMap<String, Tween>,
+    folds: HashMap<String, Fold>,
+    /// When each computing node's pulse started.
+    pulses: HashMap<String, Instant>,
+    /// The waveform computing nodes pulse with (Qt's `pulse_waveform`).
+    pub pulse: pulse::Waveform,
+    /// The node title being renamed in place.
+    title_edit: Option<title::TitleEdit>,
+    /// Themes loaded from files, and the files (kept in the settings).
+    pub file_themes: Vec<NodeTheme>,
+    pub theme_files: Vec<std::path::PathBuf>,
+    /// The theme the settings file last kept.
+    pub saved_theme: Option<String>,
+    /// The minimap in its corner.
+    pub minimap: weave_view::minimap::Minimap,
+    /// The settings file the minimap's corner and pin are kept in.
+    pub settings: Option<std::path::PathBuf>,
+    /// The node panels and the session layouts.
+    pub panels: weave_view::panels::Panels,
+    /// The dock: the canvas, and the panels' views by key.
+    dock: Option<Entity<gpui_kit::component::dock::DockArea>>,
+    canvas_panel: Option<Entity<dock::CanvasPanel>>,
+    panel_views: HashMap<String, Entity<dock::NodePanel>>,
+    /// A layout's dock arrangement, applied on the next frame.
+    pub(crate) pending_layout: Option<J>,
+    /// The Manage Layouts dialog: its list, its name fields, what is wrong.
+    layout_draft: Option<weave_view::panels::LayoutDraft>,
+    layout_names: Vec<Entity<InputState>>,
+    layout_problem: Option<String>,
 }
 
 fn sel(s: String) -> impl FnOnce() -> String {
@@ -109,17 +382,141 @@ fn input_text(f: &Field) -> String {
 }
 
 impl WeaveWindow {
-    pub fn new(canvas: CanvasView<Box<dyn Client>>) -> Self {
+    pub fn new(mut canvas: CanvasView<Box<dyn Client>>) -> Self {
+        let theme = NodeTheme::by_name(DEFAULT_THEME).expect("a basic theme");
+        canvas.set_metrics(metrics_for(&theme));
+        // Dropped nodes land on the grid, as Qt's `snapping_enabled`.
+        canvas.grid_snap = true;
         WeaveWindow {
             canvas,
             area: Rc::new(Cell::new(Bounds::default())),
             status: None,
             last_outcome: None,
-            catalog: None,
+            menu: None,
+            menu_input: None,
+            menu_subscription: None,
+            menu_focus: None,
+            menu_scroll: gpui_kit::ScrollHandle::new(),
+            right_down: None,
             renders: 0,
+            theme,
+            center_on_open: false,
+            open_size: None,
             inputs: BTreeMap::new(),
+            selects: BTreeMap::new(),
             subscriptions: Vec::new(),
+            hovered: None,
+            focus: None,
+            font: None,
+            slides: HashMap::new(),
+            folds: HashMap::new(),
+            title_edit: None,
+            pulses: HashMap::new(),
+            pulse: pulse::Waveform::Orbital,
+            minimap: weave_view::minimap::Minimap::default(),
+            file_themes: Vec::new(),
+            theme_files: Vec::new(),
+            saved_theme: None,
+            settings: None,
+            panels: weave_view::panels::Panels::with_inspector(),
+            dock: None,
+            canvas_panel: None,
+            panel_views: HashMap::new(),
+            pending_layout: None,
+            layout_draft: None,
+            layout_names: Vec::new(),
+            layout_problem: None,
         }
+    }
+
+    /// Draw in theme *name* (`dark`, `dark_neo`, ...; see
+    /// [`theme::theme_names`]): the canvas and the kit chrome, which
+    /// `lace-gpui` skins from the same Lace palette. `false` for a name
+    /// that is not one of the sixteen.
+    pub fn set_theme(&mut self, name: &str, cx: &mut gpui_kit::App) -> bool {
+        let file = self.file_themes.iter().find(|t| t.name == name).cloned();
+        let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
+        lace_gpui::skin::apply_spec(&theme.chrome, cx);
+        if self.font.is_none() {
+            let installed = cx.text_system().all_font_names();
+            self.font = NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
+        }
+        self.canvas.set_metrics(metrics_for(&theme));
+        self.theme = theme;
+        true
+    }
+
+    /// Every theme the window can draw in: the sixteen, then those loaded
+    /// from files.
+    pub fn theme_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = theme::theme_names().into_iter().map(String::from).collect();
+        for t in &self.file_themes {
+            if !names.contains(&t.name) {
+                names.push(t.name.clone());
+            }
+        }
+        names
+    }
+
+    /// Load the theme file at *path* (see [`theme_file`]), draw in it and
+    /// keep it for later sessions; its name, or why not.
+    pub fn load_theme_file(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> Result<String, String> {
+        let theme = theme_file::load(path)?;
+        let name = theme.name.clone();
+        self.file_themes.retain(|t| t.name != name);
+        self.file_themes.push(theme);
+        if !self.theme_files.iter().any(|p| p == path) {
+            self.theme_files.push(path.to_path_buf());
+        }
+        self.set_theme(&name, cx);
+        self.save_settings();
+        cx.notify();
+        Ok(name)
+    }
+
+    /// Draw in theme *name*, as a menu picks it, and keep the choice.
+    pub fn choose_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.set_theme(name, cx) {
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    /// The next Lace palette, on the same geometry.
+    pub fn next_palette(&mut self, cx: &mut Context<Self>) {
+        let names = theme::BASIC_NAMES;
+        let i = names.iter().position(|n| *n == self.theme.lace).map_or(0, |i| (i + 1) % names.len());
+        let name = if self.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
+        self.set_theme(&name, cx);
+        cx.notify();
+    }
+
+    /// Basic <-> Neo, on the same palette.
+    pub fn toggle_geometry(&mut self, cx: &mut Context<Self>) {
+        let name = if self.theme.neo { self.theme.lace.clone() } else { format!("{}_neo", self.theme.lace) };
+        self.set_theme(&name, cx);
+        cx.notify();
+    }
+
+    /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
+    pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
+        let r = self.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
+    }
+
+    /// A node's minimize button.
+    pub fn toggle_minimized(&mut self, uid: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let r = self.canvas.client.call("node.minimize", json!({"uid": uid, "minimized": !node.minimized}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
     }
 
     /// Open what *client* serves.
@@ -140,13 +537,125 @@ impl WeaveWindow {
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
     }
 
+    /// A computing node's pulse, *secs* in, round a *w* by *h* node in
+    /// *color* (its header's): the glow under the body, then the border
+    /// `sel_border_offset` out; orbital adds a spot running round the edge.
+    fn pulse_glow(&self, uid: &str, secs: f64, color: Rgba, w: f32, h: f32, z: f32) -> Vec<AnyElement> {
+        use pulse::Waveform;
+        let g = self.theme.geometry;
+        let radius = g.radius as f32 * z;
+        let t = (secs / pulse::PERIOD_SECS).rem_euclid(1.0);
+        let (phase, band) = if self.pulse == Waveform::Orbital {
+            let b = pulse::orbital_breath(t);
+            (b, 4.0 + b * 8.0)
+        } else {
+            let p = self.pulse.phase(secs);
+            (p, pulse::width(p))
+        };
+        let mut out = Vec::new();
+        let band = band as f32 * z;
+        if phase > 0.001 || self.pulse == Waveform::Orbital {
+            // Qt's eight stacked strokes add up to about twice their
+            // tightest one's opacity at the edge.
+            let alpha = (2.0 * (pulse::OPACITY.0 as f64 + phase * (pulse::OPACITY.1 - pulse::OPACITY.0) as f64)).min(255.0) as u8;
+            out.push(
+                div()
+                    .debug_selector(sel(format!("pulse:{uid}")))
+                    .absolute()
+                    .size_full()
+                    .rounded(px(radius))
+                    .shadow(vec![BoxShadow {
+                        color: hsla(with_alpha(color, alpha)),
+                        offset: point(px(0.0), px(0.0)),
+                        blur_radius: px(band / 4.0),
+                        spread_radius: px(band / 4.0),
+                        inset: false,
+                    }])
+                    .into_any_element(),
+            );
+        }
+        if self.pulse == Waveform::Orbital {
+            // A comet: a bright head and a fading tail, clockwise.
+            for k in 0..14 {
+                let (x, y) = pulse::around(w as f64, h as f64, radius as f64, t - k as f64 * 0.01);
+                let d = (1.4 * band * (1.0 - k as f32 * 0.05)).max(2.0);
+                let a = (255.0 * (1.0 - k as f32 / 14.0)) as u8;
+                out.push(
+                    div()
+                        .absolute()
+                        .left(px(x as f32 - d / 2.0))
+                        .top(px(y as f32 - d / 2.0))
+                        .size(px(d))
+                        .rounded_full()
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(highlight(color, 30, 0), a)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(d / 2.0),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }])
+                        .into_any_element(),
+                );
+            }
+        }
+        let sw = pulse::BORDER.0 as f32 * z;
+        let off = g.sel_border_offset as f32 * z + sw / 2.0;
+        let alpha = (pulse::BORDER.1 as f64 * (0.5 + 0.5 * phase)) as u8;
+        out.push(
+            div()
+                .absolute()
+                .left(px(-off))
+                .top(px(-off))
+                .w(px(w + 2.0 * off))
+                .h(px(h + 2.0 * off))
+                .rounded(px(radius + off))
+                .border(px(sw.max(1.0)))
+                .border_color(hsla(with_alpha(color, alpha)))
+                .into_any_element(),
+        );
+        out
+    }
+
+    /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
+    /// as the title's line and `header_item_spacing / 3` before it.
+    fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
+        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
+        let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
+        let side = (TITLE_PX * 1.3).round() * z;
+        Some(
+            gpui_kit::svg()
+                .data(&svg)
+                .debug_selector(sel(format!("icon:{}", node.uid)))
+                .flex_none()
+                .size(px(side))
+                // The row's gap is 8; Qt leaves a third of its 10 here.
+                .mr(px((10.0 / 3.0 - 8.0) * z))
+                .text_color(hsla(ink))
+                .into_any_element(),
+        )
+    }
+
+    /// The node whose title (its header, short of the slider and the
+    /// minimize button) is under canvas point *p*.
+    fn title_at(&self, p: Point) -> Option<String> {
+        let uid = match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, .. } => uid,
+            _ => return None,
+        };
+        let b = self.canvas.layout.node(&uid)?;
+        let head = self.canvas.viewport.rect_to_screen(b.header);
+        let controls = (10.0 + MINIMIZE_SIZE as f64 + 8.0 + SLIDER_HEIGHT as f64 * SLIDER_WIDTH_RATIO as f64 + 8.0)
+            * self.canvas.viewport.zoom;
+        (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
+    }
+
     /// The canvas area, in its own pixels.
-    fn screen(&self) -> Rect {
+    pub(crate) fn screen(&self) -> Rect {
         let b = self.area.get();
         Rect::new(0.0, 0.0, f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)))
     }
 
-    fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
+    pub(crate) fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
         match r {
             Ok(v) => {
                 self.status = None;
@@ -212,11 +721,9 @@ impl WeaveWindow {
     }
 
     pub fn toggle_wires(&mut self, cx: &mut Context<Self>) {
-        let next = match self.canvas.wire_style {
-            WireStyle::Curve => WireStyle::Orthogonal,
-            WireStyle::Orthogonal => WireStyle::Curve,
-        };
+        let next = self.canvas.wire_style.next();
         self.canvas.set_wire_style(next);
+        self.save_settings();
         cx.notify();
     }
 
@@ -247,14 +754,86 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// Place *kind* from the open catalog, wired to the port it was opened
-    /// from: one undo step.
-    pub fn choose(&mut self, kind: &str, cx: &mut Context<Self>) {
-        let Some(c) = self.catalog.take() else { return };
-        let Some((_, their)) = c.kinds.iter().find(|(k, _)| k == kind).cloned() else { return };
-        let r = self.canvas.place_connected(kind, c.at, (&c.node, &c.port, c.output), &their);
-        self.report(r);
+    /// Run the canvas command *id* (`weave_view::actions`): what its key,
+    /// its menu entry and its toolbar button do. `false` for an unknown id.
+    pub fn run_action(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        match id {
+            actions::UNDO => self.undo(cx),
+            actions::REDO => self.redo(cx),
+            actions::COPY => self.copy(cx),
+            actions::PASTE => self.paste(cx),
+            actions::DELETE => self.delete(cx),
+            actions::EVALUATE => self.evaluate(cx),
+            actions::FIT => self.fit(cx),
+            actions::ARRANGE => self.arrange(cx),
+            actions::WIRE_STYLE => self.toggle_wires(cx),
+            actions::DUPLICATE => {
+                let r = self.canvas.duplicate();
+                self.report(r);
+            }
+            actions::SELECT_ALL => self.canvas.select_all(),
+            actions::GROUP => {
+                let r = self.canvas.group_selected();
+                self.report(r);
+            }
+            actions::UNGROUP => {
+                let r = self.canvas.ungroup_selected();
+                self.report(r);
+            }
+            actions::RESET_ZOOM => {
+                let screen = self.screen();
+                self.canvas.reset_zoom(screen);
+            }
+            actions::FOCUS => {
+                let screen = self.screen();
+                self.canvas.focus_selection(screen);
+            }
+            actions::GRID_TYPE => {
+                self.canvas.grid_type = self.canvas.grid_type.next();
+                self.save_settings();
+            }
+            actions::GRID_SNAP => {
+                self.canvas.grid_snap = !self.canvas.grid_snap;
+                self.save_settings();
+            }
+            actions::CANCEL => {
+                self.canvas.cancel();
+                self.menu = None;
+                self.menu_input = None;
+                self.menu_subscription = None;
+            }
+            id => match actions::LAYOUTS.iter().position(|l| *l == id) {
+                Some(i) => return self.apply_layout_at(i, cx),
+                None => return false,
+            },
+        }
         cx.notify();
+        true
+    }
+
+    /// The menu a right-click at the canvas point *p* opens: a node's (it
+    /// becomes the selection unless it is in it), a port's, a wire's, or
+    /// the canvas's own.
+    pub fn context_menu(&mut self, p: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.canvas.viewport.to_world(p);
+        let target = match self.canvas.hit(p) {
+            weave_view::Hit::Port { node, name, output } => MenuTarget::Port { node, port: name, output },
+            weave_view::Hit::Node { uid, .. } => {
+                if !self.canvas.selection.contains(&uid) {
+                    self.canvas.selection = [uid.clone()].into_iter().collect();
+                }
+                MenuTarget::Node(uid)
+            }
+            weave_view::Hit::Wire(w) => MenuTarget::Wire(w),
+            _ => MenuTarget::Canvas,
+        };
+        self.open_menu(target, at, window, cx);
+    }
+
+    /// Give the canvas the keyboard (a click on it, a toolbar button).
+    pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        window.focus(&focus, cx);
     }
 
     /// A form edit: the field's widget value, sent as its parameter value.
@@ -306,10 +885,10 @@ impl WeaveWindow {
 
     /// The text input of (*uid*, *field*), made the first time it is shown
     /// and kept in step with the server while it is not being typed in.
-    fn input_for(&mut self, uid: &str, f: &Field, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input_for(&mut self, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let key = f.name.clone().unwrap_or_default();
         let text = input_text(f);
-        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone())).cloned() {
+        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone(), place.to_string())).cloned() {
             let focused = state.read(cx).focus_handle(cx).is_focused(window);
             if !focused && state.read(cx).value().as_ref() != text {
                 state.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -325,7 +904,59 @@ impl WeaveWindow {
             }
         });
         self.subscriptions.push(sub);
-        self.inputs.insert((uid.to_string(), key), state.clone());
+        if place == "node" {
+            // The node's spin box steps by the field's own step.
+            let (u, f2) = (uid.to_string(), f.clone());
+            let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &NumberInputEvent, _window, cx| {
+                let NumberInputEvent::Step(action) = ev;
+                this.step_field(&u, &f2, *action, cx);
+            });
+            self.subscriptions.push(sub);
+        }
+        self.inputs.insert((uid.to_string(), key, place.to_string()), state.clone());
+        state
+    }
+
+    /// A spin box's step: the field's value one step up or down.
+    fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
+        let Some(name) = &f.name else { return };
+        let Some(current) = self.canvas.form(uid).and_then(|form| form.get(name).cloned()) else { return };
+        let sign = if action == StepAction::Increment { 1.0 } else { -1.0 };
+        let v = current.value.as_f64().unwrap_or(0.0);
+        let value = match current.widget {
+            Widget::Int { step, .. } => json!((v + sign * step as f64) as i64),
+            Widget::Float { step, .. } => json!(v + sign * step),
+            _ => return,
+        };
+        self.edit_field(uid, &current, value, cx);
+    }
+
+    /// The dropdown of choice field (*uid*, *f*), made the first time it is
+    /// shown and kept on the server's choice.
+    fn select_for(&mut self, uid: &str, f: &Field, items: &[(String, Option<J>)], window: &mut Window, cx: &mut Context<Self>) -> Entity<SelectState<Vec<SharedString>>> {
+        let key = (uid.to_string(), f.name.clone().unwrap_or_default());
+        let titles: Vec<SharedString> = items.iter().map(|(t, _)| SharedString::from(t.clone())).collect();
+        let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| IndexPath::new(i as usize));
+        if let Some((known, state)) = self.selects.get(&key).cloned() {
+            if known == titles {
+                if state.read(cx).selected_index(cx) != current {
+                    state.update(cx, |s, cx| s.set_selected_index(current, window, cx));
+                }
+                return state;
+            }
+        }
+        let state = cx.new(|cx| SelectState::new(titles.clone(), current, window, cx));
+        let (u, fc, t2) = (uid.to_string(), f.clone(), titles.clone());
+        let sub = cx.subscribe_in(&state, window, move |this, _s, ev: &SelectEvent<Vec<SharedString>>, _w, cx| {
+            let SelectEvent::Confirm(Some(v)) = ev else { return };
+            if let Some(i) = t2.iter().position(|t| t == v) {
+                if fc.value.as_i64() != Some(i as i64) {
+                    this.edit_field(&u, &fc, json!(i), cx);
+                }
+            }
+        });
+        self.subscriptions.push(sub);
+        self.selects.insert(key, (titles, state.clone()));
         state
     }
 
@@ -333,8 +964,11 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         div().debug_selector(sel(format!("tool:{id}"))).child(
             Button::new(SharedString::from(format!("tool:{id}"))).small().label(label.to_string()).on_click(
-                move |_ev, _window, cx| {
-                    let _ = handle.update(cx, |w, cx| on(w, cx));
+                move |_ev, window, cx| {
+                    let _ = handle.update(cx, |w, cx| {
+                        on(w, cx);
+                        w.focus_canvas(window, cx);
+                    });
                 },
             ),
         )
@@ -351,12 +985,12 @@ impl WeaveWindow {
         .into_any_element()
     }
 
-    fn field_row(&mut self, uid: &str, f: &Field, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn field_row(&mut self, uid: &str, f: &Field, prefix: &str, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !f.visible {
             return None;
         }
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
-        let mut row = div().flex().gap_2().items_center().debug_selector(sel(format!("field:{key}")));
+        let mut row = div().flex().gap_2().items_center().debug_selector(sel(format!("{prefix}field:{key}")));
         if let Some(caption) = &f.caption {
             row = row.child(div().min_w(px(80.0)).child(SharedString::from(caption.clone())));
         }
@@ -371,23 +1005,23 @@ impl WeaveWindow {
                 };
                 let is_int = matches!(f.widget, Widget::Int { .. });
                 let v = f.value.as_f64().unwrap_or(0.0);
-                let state = self.input_for(uid, f, window, cx);
+                let state = self.input_for(uid, f, place, window, cx);
                 let (a, b) = (f.clone(), f.clone());
                 let (u1, u2) = (uid_s.clone(), uid_s.clone());
                 let num = move |x: f64| if is_int { json!(x as i64) } else { json!(x) };
-                row.child(self.stepper(format!("field:{key}:-"), "-", move |w, cx| w.edit_field(&u1, &a, num(v - numeric_step), cx), cx))
-                    .child(div().w(px(90.0)).debug_selector(sel(format!("field:{key}:input"))).child(Input::new(&state).small()))
-                    .child(self.stepper(format!("field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
+                row.child(self.stepper(format!("{prefix}field:{key}:-"), "-", move |w, cx| w.edit_field(&u1, &a, num(v - numeric_step), cx), cx))
+                    .child(div().w(px(90.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
+                    .child(self.stepper(format!("{prefix}field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
             }
             Widget::Text { .. } if f.name.is_some() => {
-                let state = self.input_for(uid, f, window, cx);
-                row.child(div().flex_1().debug_selector(sel(format!("field:{key}:input"))).child(Input::new(&state).small()))
+                let state = self.input_for(uid, f, place, window, cx);
+                row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
             }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
                 let fc = f.clone();
-                row.child(div().debug_selector(sel(format!("field:{key}:toggle"))).child(
-                    Checkbox::new(SharedString::from(format!("field:{key}:toggle")))
+                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:toggle"))).child(
+                    Checkbox::new(SharedString::from(format!("{prefix}field:{key}:toggle")))
                         .label(text.clone())
                         .checked(on)
                         .on_click(move |checked, _, cx| {
@@ -401,8 +1035,8 @@ impl WeaveWindow {
                 let mut wrap = div().flex().flex_wrap().gap_2();
                 for (i, (text, _)) in items.iter().enumerate() {
                     let (fc, u, h) = (f.clone(), uid_s.clone(), handle.clone());
-                    wrap = wrap.child(div().debug_selector(sel(format!("field:{key}:{i}"))).child(
-                        Radio::new(SharedString::from(format!("field:{key}:{i}")))
+                    wrap = wrap.child(div().debug_selector(sel(format!("{prefix}field:{key}:{i}"))).child(
+                        Radio::new(SharedString::from(format!("{prefix}field:{key}:{i}")))
                             .label(text.clone())
                             .checked(current == Some(i))
                             .on_click(move |_, _, cx| {
@@ -416,8 +1050,8 @@ impl WeaveWindow {
             Widget::Action { .. } => {
                 let label = f.caption_text();
                 let name = key.clone();
-                row.child(div().debug_selector(sel(format!("field:{key}:press"))).child(
-                    Button::new(SharedString::from(format!("field:{key}:press")))
+                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:press"))).child(
+                    Button::new(SharedString::from(format!("{prefix}field:{key}:press")))
                         .small()
                         .label(label)
                         .disabled(!f.enabled)
@@ -429,195 +1063,873 @@ impl WeaveWindow {
             }
             Widget::Progress => {
                 let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
-                row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("field:{key}:progress"))).value(pct)))
+                row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("{prefix}field:{key}:progress"))).value(pct)))
                     .child(SharedString::from(format!("{pct:.0}%")))
             }
             Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
                 row.child(SharedString::from(input_text(f)))
             }
             Widget::Heading { text } => row.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
-            Widget::Separator => row.h(px(1.0)).w_full().bg(rgb(0x4c566a)),
+            Widget::Separator => row.h(px(1.0)).w_full().bg(cx.theme().border),
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))),
         };
         Some(row.into_any_element())
     }
 
-    fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mut panel = div()
-            .w(px(INSPECTOR))
-            .h_full()
+    /// Panel *key*'s body: the node it shows (the selected one, or the
+    /// one it is pinned to or mirrors), its form as kit widgets.
+    pub(crate) fn panel_body(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(panel) = self.panels.get(key).cloned() else { return div().into_any_element() };
+        let first = key == dock::FIRST_INSPECTOR;
+        let prefix = if first { String::new() } else { format!("{key}/") };
+        let mut body = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap_2()
             .p_2()
-            .bg(rgb(0x2e3440))
-            .text_color(rgb(0xd8dee9))
-            .debug_selector(sel("inspector".into()));
+            .bg(cx.theme().sidebar)
+            .text_color(cx.theme().sidebar_foreground)
+            .debug_selector(sel(if first { "inspector".into() } else { format!("panel:{key}") }));
         let selected: Vec<String> = self.canvas.selection.iter().cloned().collect();
-        match selected.as_slice() {
-            [uid] => {
-                let uid = uid.clone();
-                if let Some(node) = self.canvas.graph.nodes.get(&uid) {
-                    panel = panel.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
+        let shown = panel.shows(&selected).map(String::from);
+        if let weave_view::panels::PanelKind::Inspector { pinned } = &panel.kind {
+            // Qt's pin: keep showing this node whatever is selected.
+            let (label, enabled) = if pinned.is_some() { ("Unpin", true) } else { ("Pin", shown.is_some()) };
+            let (handle, k) = (cx.entity().downgrade(), key.to_string());
+            let id = format!("{prefix}pin");
+            body = body.child(
+                div().flex().justify_end().child(div().debug_selector(sel(id.clone())).child(
+                    Button::new(SharedString::from(id)).xsmall().label(label).disabled(!enabled).on_click(move |_, _, cx| {
+                        let k = k.clone();
+                        let _ = handle.update(cx, |w, cx| w.toggle_pin(&k, cx));
+                    }),
+                )),
+            );
+        }
+        match &shown {
+            Some(uid) => {
+                if let Some(node) = self.canvas.graph.nodes.get(uid) {
+                    body = body.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
                     if let Some(e) = &node.error {
-                        panel = panel.child(div().text_color(rgb(0xbf616a)).child(SharedString::from(e.clone())));
+                        body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
                     }
                 }
-                let form: Option<Form> = self.canvas.form(&uid);
+                let form: Option<Form> = self.canvas.form(uid);
                 for f in form.map(|f| f.fields).unwrap_or_default() {
-                    if let Some(row) = self.field_row(&uid, &f, window, cx) {
-                        panel = panel.child(row);
+                    if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
+                        body = body.child(row);
                     }
                 }
             }
-            [] => panel = panel.child("Nothing selected"),
-            many => panel = panel.child(SharedString::from(format!("{} nodes selected", many.len()))),
+            None if selected.is_empty() => body = body.child("Nothing selected"),
+            None => body = body.child(SharedString::from(format!("{} nodes selected", selected.len()))),
         }
-        // Inputs of nodes no longer shown are dropped.
-        let shown: Vec<String> = selected;
-        self.inputs.retain(|(u, _), _| shown.contains(u));
-        panel.into_any_element()
+        // Inputs of nodes no longer shown here are dropped.
+        self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        body.into_any_element()
     }
 
-    fn nodes(&self, visible: &[usize]) -> Vec<AnyElement> {
+    /// One field of a node's form, drawn in the node's body the way the Qt
+    /// node lays out its widgets: a caption and the kit widget, a row each.
+    fn node_field(&mut self, uid: &str, f: &Field, z: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !f.visible {
+            return None;
+        }
+        // A field that backs an input greys out while a wire feeds it.
+        let wired = self.canvas.graph.nodes.get(uid).is_some_and(|n| {
+            n.inputs.iter().any(|p| p.connected && f.name.as_deref() == Some(p.name.as_str()))
+                && n.params.iter().any(|p| p.backs_input && f.name.as_deref() == Some(p.name.as_str()))
+        });
+        let mut f = f.clone();
+        f.enabled &= !wired;
+        let f = &f;
+        let t = self.theme.clone();
+        let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
+        let id = format!("node-field:{uid}:{key}");
+        let row_h = px((FIELD_ROW as f32) * z);
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * z))
+            .h(row_h)
+            .w_full()
+            .text_size(px(12.0 * z))
+            .text_color(hsla(t.body_text))
+            .debug_selector(sel(id.clone()));
+        let caption = |row: gpui_kit::Div, f: &Field| match &f.caption {
+            Some(c) if !c.is_empty() => {
+                let c = if c.ends_with(':') { c.clone() } else { format!("{c}:") };
+                row.child(div().flex_none().child(SharedString::from(c)))
+            }
+            _ => row,
+        };
+        let uid_s = uid.to_string();
+        let handle = cx.entity().downgrade();
+        let el = match &f.widget {
+            Widget::Separator => div()
+                .h(px((SEPARATOR_ROW as f32) * z))
+                .w_full()
+                .flex()
+                .items_center()
+                .child(div().h(px(1.0)).w_full().bg(hsla(mix_rgb(t.body_bg, t.body_text, 0.12, 255))))
+                .into_any_element(),
+            Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(NumberInput::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Text { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Choice { items } => {
+                let state = self.select_for(uid, f, items, window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:select"))).child(Select::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Bool { text } => {
+                let on = f.value.as_bool().unwrap_or(false);
+                let fc = f.clone();
+                caption(row, f)
+                    .child(div().debug_selector(sel(format!("{id}:toggle"))).child(
+                        Checkbox::new(SharedString::from(format!("{id}:toggle"))).label(text.clone()).checked(on).on_click(
+                            move |checked, _, cx| {
+                                let (fc, u, v) = (fc.clone(), uid_s.clone(), *checked);
+                                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &fc, json!(v), cx));
+                            },
+                        ),
+                    ))
+                    .into_any_element()
+            }
+            Widget::Action { .. } => {
+                let name = key.clone();
+                row.child(
+                    div().flex_1().debug_selector(sel(format!("{id}:press"))).child(
+                        Button::new(SharedString::from(format!("{id}:press")))
+                            .small()
+                            .w_full()
+                            .label(f.caption_text())
+                            .disabled(!f.enabled)
+                            .on_click(move |_, _, cx| {
+                                let (u, n) = (uid_s.clone(), name.clone());
+                                let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                            }),
+                    ),
+                )
+                .into_any_element()
+            }
+            Widget::Progress => {
+                let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
+                row.child(div().flex_1().child(Progress::new(SharedString::from(format!("{id}:progress"))).value(pct)))
+                    .into_any_element()
+            }
+            Widget::Heading { text } => {
+                row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
+            }
+            // Read-only values (a disabled spin box, a display): muted text.
+            Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
+                let text = match &f.caption {
+                    Some(c) if !c.is_empty() => format!("{} {}", if c.ends_with(':') { c.clone() } else { format!("{c}:") }, input_text(f)),
+                    _ => input_text(f),
+                };
+                row.text_color(hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255)))
+                    .child(SharedString::from(text))
+                    .into_any_element()
+            }
+            Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
+            Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))).into_any_element(),
+        };
+        Some(el)
+    }
+
+    /// A port as the Qt canvas paints it: a half circle on the node's edge
+    /// while it is free, a full one (or split with the feeding type's
+    /// colour) once wired, and an inner dot from the node's outline.
+    fn port_element(&self, spot: &weave_view::geometry::PortSpot, r: &Rect, outline: Rgba, wiring: bool, reachable: bool) -> AnyElement {
+        let t = &self.theme;
+        let vp = self.canvas.viewport;
+        let z = vp.zoom as f32;
+        let node = self.canvas.graph.nodes.get(&spot.node);
+        let port = node.and_then(|n| {
+            let side = if spot.output { &n.outputs } else { &n.inputs };
+            side.iter().find(|p| p.name == spot.name)
+        });
+        let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
+        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let own = blend(t.port_color(datatype), overlay);
+        let connected = port.is_some_and(|p| p.connected);
+        // An input fed by another type shows both colours.
+        let feeding = if connected && !spot.output {
+            self.canvas
+                .graph
+                .wires
+                .iter()
+                .find(|w| w.dst == spot.node && w.input == spot.name)
+                .and_then(|w| self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output))
+                .map(|p| p.datatype.clone())
+                .filter(|d| !d.eq_ignore_ascii_case(datatype))
+        } else {
+            None
+        };
+        let s = vp.to_screen(spot.at);
+        let rad = (t.geometry.port_radius as f32 * z).max(3.0);
+        let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5);
+        let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        // Free: the half inside the node (an output's left, an input's
+        // right); wired: the whole disc, split when fed by another type.
+        let halves: Vec<(Option<bool>, Rgba)> = match (connected, feeding) {
+            (false, _) => vec![(Some(!spot.output), own)],
+            (true, Some(other)) => vec![(Some(true), own), (Some(false), blend(t.port_color(&other), overlay))],
+            (true, None) => vec![(None, own)],
+        };
+        let ring = (wiring && reachable).then_some(t.sel_border);
+        // Discs are GPUI quads (an antialiased SDF, unlike a tessellated
+        // path); GPUI rounds a quad's bounds out to whole pixels, so the
+        // port is placed on whole pixels and its sizes kept whole.
+        let rad = rad.round();
+        let inner_r = inner_r.round();
+        let d = rad * 2.0;
+        let disc = |c: Rgba| div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(c));
+        let mut el = div()
+            .absolute()
+            .left(px(((s.x - r.x) as f32 - rad).round()))
+            .top(px(((s.y - r.y) as f32 - rad).round()))
+            .size(px(d))
+            .opacity(if wiring && !reachable { 0.33 } else { 1.0 })
+            .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)));
+        for (half, color) in halves {
+            el = el.child(match half {
+                None => disc(color).left_0().into_any_element(),
+                // A half: the whole disc, clipped to that side.
+                Some(right) => div()
+                    .absolute()
+                    .top_0()
+                    .left(px(if right { rad } else { 0.0 }))
+                    .w(px(rad))
+                    .h(px(d))
+                    .overflow_hidden()
+                    .child(disc(color).left(px(if right { -rad } else { 0.0 })))
+                    .into_any_element(),
+            });
+        }
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(rad - inner_r))
+                .top(px(rad - inner_r))
+                .size(px(inner_r * 2.0))
+                .rounded_full()
+                .bg(hsla(inner)),
+        );
+        if let Some(c) = ring {
+            el = el.child(div().absolute().size_full().rounded_full().border_2().border_color(hsla(c)));
+        }
+        el.into_any_element()
+    }
+
+    fn nodes(&mut self, visible: &[usize], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let vp = self.canvas.viewport;
         let m = self.canvas.metrics;
+        let z = vp.zoom as f32;
+        let t = self.theme.clone();
+        let g = t.geometry;
         let targets = self.canvas.wire_targets();
         let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
+        let now = Instant::now();
+        let mut animating = false;
         let mut out = Vec::new();
+        let mut shown_fields: Vec<(String, String)> = Vec::new();
         for &i in visible {
-            let b = &self.canvas.layout.boxes[i];
-            let Some(node) = self.canvas.graph.nodes.get(&b.uid) else { continue };
-            let r = vp.rect_to_screen(b.rect);
-            let selected = self.canvas.selection.contains(&b.uid);
-            let color = HEADER_COLORS[node.color.unwrap_or(0).rem_euclid(HEADER_COLORS.len() as i64) as usize];
+            let mut b = self.canvas.layout.boxes[i].clone();
+            let Some(mut node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
+            let uid = b.uid.clone();
+
+            // Minimizing eases the height (Qt's 50 ms OutQuad); while a node
+            // folds away it is drawn as it was expanded, its labels fading.
+            let fold = self.folds.entry(uid.clone()).or_insert_with(|| Fold {
+                minimized: node.minimized,
+                height: Tween::still(b.rect.h),
+                expanded: None,
+                last: None,
+            });
+            if fold.minimized != node.minimized {
+                fold.minimized = node.minimized;
+                fold.expanded = if node.minimized { fold.last.clone() } else { None };
+                let from = fold.height.value(now);
+                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
+            } else if !fold.height.running(now) {
+                fold.height = Tween::still(b.rect.h);
+            }
+            if !node.minimized {
+                fold.last = Some((b.clone(), node.clone()));
+            }
+            let folding = fold.height.running(now);
+            let mut fade = 1.0f32;
+            if folding {
+                animating = true;
+                let drawn_h = fold.height.value(now);
+                if let Some((eb, en)) = fold.expanded.clone() {
+                    let (dx, dy) = (b.rect.x - eb.rect.x, b.rect.y - eb.rect.y);
+                    b.ports = eb.ports;
+                    for p in &mut b.ports {
+                        p.at = Point::new(p.at.x + dx, p.at.y + dy);
+                    }
+                    node = en;
+                }
+                let open = fold.height.from.max(fold.height.to);
+                if open - m.header > 0.1 {
+                    fade = ((drawn_h - m.header) / (open - m.header)).clamp(0.0, 1.0) as f32;
+                }
+                node.minimized = false;
+                b.rect.h = drawn_h;
+            }
+
+            // On whole pixels: GPUI rounds each quad's bounds out to them,
+            // which would bend the node's discs and pills off a fraction.
+            let mut r = vp.rect_to_screen(b.rect);
+            (r.x, r.y, r.w, r.h) = (r.x.round(), r.y.round(), r.w.round(), r.h.round());
+            let (w, h) = (r.w as f32, r.h as f32);
+            let selected = self.canvas.selection.contains(&uid);
+            let hovered = self.hovered.as_deref() == Some(uid.as_str());
+            // The node's colours as `NodeConfigMixin._update_colors` sets them.
+            let header_base = t.header(node.color);
+            let outline_base = highlight(header_base, -25, -25);
+            let title_base = title_on(t.title_ink, header_base);
+            let (header, outline, body, title) = if selected {
+                (
+                    highlight(header_base, 15, 25),
+                    highlight(outline_base, 10, 0),
+                    highlight(t.body_bg, 5, 0),
+                    highlight(title_base, 25, 0),
+                )
+            } else {
+                (header_base, outline_base, t.body_bg, title_base)
+            };
+            // Passthrough, disabled and failed nodes: tinted and faded.
+            let (overlay, opacity) = state_visual(&node.state, node.error.is_some());
+            let (header, body) = (blend(header, overlay), blend(body, overlay));
+            let radius = px(g.radius as f32 * z);
+            let bw = px((g.border_width as f32 * z).max(1.0));
+            let header_h = (m.header as f32 * z).min(h);
+
+            let u0 = uid.clone();
             let mut el = div()
+                .id(SharedString::from(format!("node:{uid}")))
                 .absolute()
                 .left(px(r.x as f32))
                 .top(px(r.y as f32))
-                .w(px(r.w as f32))
-                .h(px(r.h as f32))
-                .rounded_md()
-                .border_1()
-                .border_color(if selected { rgb(0xebcb8b) } else { rgb(0x4c566a) })
-                .bg(rgb(0x3b4252))
-                .debug_selector(sel(format!("node:{}", b.uid)))
-                .child(
-                    div()
-                        .h(px((m.header * vp.zoom) as f32))
-                        .bg(rgb(color))
-                        .px_2()
-                        .text_color(rgb(0xeceff4))
-                        .debug_selector(sel(format!("header:{}", b.uid)))
-                        .flex()
-                        .justify_between()
-                        .child(SharedString::from(node.title.clone()))
-                        .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
-                            h.child(
-                                div()
-                                    .debug_selector(sel(format!("unreviewed:{}", b.uid)))
-                                    .text_color(rgb(0xebcb8b))
-                                    .child(SharedString::from("unreviewed")),
-                            )
-                        }),
-                );
-            for spot in &b.ports {
-                let s = vp.to_screen(spot.at);
-                let d = (m.port_radius * 2.0 * vp.zoom).max(6.0) as f32;
-                let reachable = targets.contains(&(spot.node.clone(), spot.name.clone(), spot.output));
-                let base = if spot.output { 0xa3be8c } else { 0x88c0d0 };
+                .w(px(w))
+                .h(px(h))
+                .debug_selector(sel(format!("node:{uid}")))
+                .opacity(opacity)
+                .when_some(self.font.clone(), |d, f| d.font_family(f))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.hovered = Some(u0.clone());
+                    } else if this.hovered.as_deref() == Some(u0.as_str()) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }));
+            // Under the node, as `Node.paint` draws them: the drop shadow
+            // (always: a solid core `shadow_offset` away at 60 degrees, and
+            // its soft edge), then the glow (selected: in the header's
+            // colour round the selection frame; hovered: a fainter one
+            // closer in). GPUI blurs each as one Gaussian box shadow; its sigma
+            // is fitted to the pixels Qt's layered strokes give.
+            let (sx, sy) = (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
+            let shadow_at = point(px(sx as f32 * z), px(sy as f32 * z));
+            let under = vec![
+                BoxShadow {
+                    color: hsla([0, 0, 0, SHADOW_CORE_ALPHA]),
+                    offset: shadow_at,
+                    blur_radius: px(0.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: hsla([0, 0, 0, SHADOW_SOFT_ALPHA]),
+                    offset: shadow_at,
+                    blur_radius: px(g.shadow_blur_radius as f32 / 2.0 * z),
+                    spread_radius: px(0.0),
+                    inset: false,
+                },
+            ];
+            let glow = if selected {
+                Some((g.sel_border_offset + SEL_GLOW_OFFSET, g.sel_glow_width, SEL_GLOW_ALPHA))
+            } else if hovered {
+                Some((HOVER_GLOW_OFFSET, g.hover_glow_width, HOVER_GLOW_ALPHA))
+            } else {
+                None
+            };
+            el = el.child(div().absolute().size_full().rounded(radius).shadow(under));
+            if let Some((off, width, alpha)) = glow {
+                // Above the shadow, as Qt paints it. GPUI keeps a drop
+                // shadow's corner radii when it spreads it, so the glow is
+                // cast by a box the size of Qt's glow path instead, whose
+                // corners are rounded `radius + offset` as Qt's are.
+                let e = ((off + width / 5.0) as f32 * z).round();
                 el = el.child(
                     div()
                         .absolute()
-                        .left(px((s.x - r.x) as f32 - d / 2.0))
-                        .top(px((s.y - r.y) as f32 - d / 2.0))
-                        .w(px(d))
-                        .h(px(d))
-                        .rounded_full()
-                        .bg(rgb(base))
-                        .opacity(if wiring && !reachable { 0.25 } else { 1.0 })
-                        .when(wiring && reachable, |e| e.border_2().border_color(rgb(0xebcb8b)))
-                        .debug_selector(sel(format!(
-                            "port:{}:{}:{}",
-                            b.uid,
-                            if spot.output { "out" } else { "in" },
-                            spot.name
-                        ))),
+                        .left(px(-e))
+                        .top(px(-e))
+                        .w(px(w + 2.0 * e))
+                        .h(px(h + 2.0 * e))
+                        .rounded(radius + px(e))
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(header, alpha)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(width as f32 / 5.0 * z),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }]),
                 );
             }
-            if node.busy || node.state != "NORMAL" || node.dirty {
-                let tag = if node.busy {
-                    "busy".to_string()
-                } else if node.state != "NORMAL" {
-                    node.state.to_lowercase()
-                } else {
-                    "dirty".into()
+            if node.busy {
+                let start = *self.pulses.entry(uid.clone()).or_insert(now);
+                el = el.children(self.pulse_glow(&uid, now.duration_since(start).as_secs_f64(), header, w, h, z));
+                animating = true;
+            } else {
+                self.pulses.remove(&uid);
+            }
+            if selected {
+                // The selection frame: Qt strokes it centred `sel_border_offset`
+                // off the body, in the header's colour.
+                let sw = g.sel_border_width as f32 * z;
+                let off = g.sel_border_offset as f32 * z + sw / 2.0;
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left(px(-off))
+                        .top(px(-off))
+                        .w(px(w + 2.0 * off))
+                        .h(px(h + 2.0 * off))
+                        .rounded(px(g.radius as f32 * z + off))
+                        .border(px(sw.max(1.0)))
+                        .border_color(hsla(header)),
+                );
+            }
+            // Qt strokes the outline centred on the node's edge; a GPUI border
+            // lies inside its box, so the box reaches half a border out.
+            let o = f32::from(bw) / 2.0;
+            el = el.child(
+                div()
+                    .absolute()
+                    .left(px(-o))
+                    .top(px(-o))
+                    .w(px(w + 2.0 * o))
+                    .h(px(h + 2.0 * o))
+                    .rounded(radius + px(o))
+                    .bg(hsla(body))
+                    .border(bw)
+                    .border_color(hsla(outline)),
+            );
+            // The header: a left-to-right gradient, the outline around its top,
+            // a lighter line under it; title, state slider, minimize button.
+            let state_i = STATES.iter().position(|(s, _)| *s == node.state).unwrap_or(0);
+            let slide = self.slides.entry(uid.clone()).or_insert_with(|| Tween::still(state_i as f64));
+            slide.retarget(state_i as f64, SLIDER_SECS, now);
+            animating |= slide.running(now);
+            let v = slide.value(now) as f32;
+            el = el.children(self.header_row(&node, header, outline, title, body, selected, v, w, header_h, cx));
+            if !node.minimized {
+                // The line under the header, Qt's FlatCap pen centred on the
+                // header's bottom edge: the half above it shows, the body
+                // covers the rest, and it runs to the outline either side.
+                let line = highlight(header, t.header_bottom_line_shift, t.header_bottom_line_shift);
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(header_h - g.header_bottom_line_width as f32 / 2.0 * z))
+                        .w(px(w))
+                        .px(px(o))
+                        .child(div().w_full().h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0))).bg(hsla(line))),
+                );
+                // Port labels: "name (Type)", bold and lighter once wired.
+                for spot in &b.ports {
+                    let side = if spot.output { &node.outputs } else { &node.inputs };
+                    let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
+                    let s = vp.to_screen(spot.at);
+                    if (s.y - r.y) as f32 > h {
+                        continue;
+                    }
+                    let color = if p.connected {
+                        highlight(t.port_label, t.port_label_connected_shift, 0)
+                    } else {
+                        t.port_label
+                    };
+                    let row = (m.port_row as f32) * z;
+                    let mut label = div()
+                        .absolute()
+                        .top(px((s.y - r.y) as f32 - row / 2.0))
+                        .h(px(row))
+                        .flex()
+                        .items_center()
+                        .text_size(px(LABEL_PX * z))
+                        .text_color(hsla(color))
+                        .opacity(fade)
+                        .whitespace_nowrap()
+                        .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
+                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
+                    label = if spot.output {
+                        label.right(px(LABEL_INSET as f32 * z)).justify_end()
+                    } else {
+                        label.left(px(LABEL_INSET as f32 * z))
+                    };
+                    el = el.child(label);
+                }
+                // The form, in the body under the ports.
+                if vp.zoom >= FORM_MIN_ZOOM && !folding {
+                    let rows = node.inputs.len().max(node.outputs.len()) as f64;
+                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
+                    let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
+                    let mut form = div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(FORM_INSET as f32 * z))
+                        .right(px(FORM_INSET as f32 * z))
+                        .flex()
+                        .flex_col()
+                        .debug_selector(sel(format!("form:{uid}")))
+                        // Its clicks are the widgets', not the canvas's.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                    let mut any = false;
+                    for f in &fields {
+                        if let Some(row) = self.node_field(&uid, f, z, window, cx) {
+                            form = form.child(row);
+                            any = true;
+                            shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
+                        }
+                    }
+                    if any {
+                        el = el.child(form);
+                    }
+                }
+                // The resize grip, `ResizeHandle`'s path from the body's
+                // corner: an arc of the corner's own radius about the
+                // corner's centre (the offset runs along the diagonal), so
+                // it lies on the outline, with straight legs `extend` long
+                // and round caps. Drawn as antialiased quads: a ring clipped
+                // to its quarter, two bars, two dots; its centre is kept
+                // where the ring's bounds fall on whole pixels.
+                let rr = g.resize_handle_radius as f32 * z;
+                let ext = g.resize_handle_extend as f32 * z;
+                let sw = (g.resize_handle_width as f32 * z).max(1.0);
+                let outer = rr + sw / 2.0;
+                let shift = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+                let (cx0, cy0) = ((w + shift - outer).round() + outer, (h + shift - outer).round() + outer);
+                let grip = hsla(mix_rgb(t.grip, outline, 0.25, 255));
+                let lit = hsla(mix_rgb(t.grip_hover, outline, 0.25, 255));
+                let gname = SharedString::from(format!("grip:{uid}"));
+                let dot = |x: f32, y: f32| {
+                    div()
+                        .absolute()
+                        .left(px(x - sw / 2.0))
+                        .top(px(y - sw / 2.0))
+                        .size(px(sw))
+                        .rounded_full()
+                        .bg(grip)
+                        .group_hover(gname.clone(), move |s| s.bg(lit))
                 };
-                el = el.child(div().absolute().right(px(4.0)).top(px(4.0)).text_xs().child(SharedString::from(tag)));
+                let bar = |x: f32, y: f32, bw: f32, bh: f32| {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(bw))
+                        .h(px(bh))
+                        .bg(grip)
+                        .group_hover(gname.clone(), move |s| s.bg(lit))
+                };
+                // Where a press takes the grip (`weave_view::canvas::GRIP_PX`).
+                let reach = weave_view::canvas::GRIP_PX as f32;
+                el = el
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(cx0))
+                            .top(px(cy0))
+                            .size(px(outer.ceil() + 1.0))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(-outer))
+                                    .top(px(-outer))
+                                    .size(px(2.0 * outer))
+                                    .rounded_full()
+                                    .border(px(sw))
+                                    .border_color(grip)
+                                    .group_hover(gname.clone(), move |s| s.border_color(lit)),
+                            ),
+                    )
+                    .when(ext > 0.0, |el| {
+                        el.child(bar(cx0 + rr - sw / 2.0, cy0 - ext, sw, ext))
+                            .child(bar(cx0 - ext, cy0 + rr - sw / 2.0, ext, sw))
+                    })
+                    .child(dot(cx0 + rr, cy0 - ext))
+                    .child(dot(cx0 - ext, cy0 + rr))
+                    .child(
+                        div()
+                            .id(gname.clone())
+                            .debug_selector(sel(format!("grip:{uid}")))
+                            .group(gname.clone())
+                            .absolute()
+                            .left(px(w - reach))
+                            .top(px(h - reach))
+                            .size(px(reach))
+                            .cursor_nwse_resize(),
+                    );
+            }
+            for spot in &b.ports {
+                if (vp.to_screen(spot.at).y - r.y) as f32 > h + 0.5 {
+                    continue;
+                }
+                let reachable = targets.contains(&(spot.node.clone(), spot.name.clone(), spot.output));
+                el = el.child(self.port_element(spot, &r, outline, wiring, reachable));
+            }
+            if let Some(e) = &node.error {
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(h + 4.0 * z))
+                        .text_size(px(11.0 * z))
+                        .text_color(hsla([255, 70, 70, 255]))
+                        .child(SharedString::from(e.clone())),
+                );
             }
             out.push(el.into_any_element());
         }
+        if animating {
+            window.request_animation_frame();
+        }
+        // Widgets of fields no longer drawn in a node are dropped, and the
+        // animations of nodes that are gone.
+        self.inputs.retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.selects.retain(|key, _| shown_fields.contains(key));
+        let nodes = &self.canvas.graph.nodes;
+        self.slides.retain(|u, _| nodes.contains_key(u));
+        self.pulses.retain(|u, _| nodes.contains_key(u));
+        self.folds.retain(|u, _| nodes.contains_key(u));
         out
     }
 
-    fn catalog_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = self.catalog.as_ref()?;
-        let s = self.canvas.viewport.to_screen(c.at);
-        let mut list = div()
+    /// A node's header: its gradient and outline, the title, then the state
+    /// slider (`StateSlider`: a pill `state_slider_height` high plus its
+    /// padding, 1.9 times as wide, outlined in the node's outline colour
+    /// over the body's, its knob sliding between the three states and
+    /// blending their colours) and the minimize button.
+    #[allow(clippy::too_many_arguments)]
+    fn header_row(
+        &self,
+        node: &NodeView,
+        header: Rgba,
+        outline: Rgba,
+        title: Rgba,
+        body: Rgba,
+        selected: bool,
+        v: f32,
+        w: f32,
+        header_h: f32,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let t = &self.theme;
+        let g = t.geometry;
+        let z = self.canvas.viewport.zoom as f32;
+        let uid = node.uid.clone();
+        let radius = px(g.radius as f32 * z);
+        let bw = px((g.border_width as f32 * z).max(1.0));
+        // On whole pixels (GPUI rounds quads out to them) and placed from
+        // the node's corner, not by the header's flex row, whose centring
+        // lands on half pixels: Qt's 22.8 x 16 pill and its 1.5 px edge,
+        // centred on the rim, come to 24 x 18 here.
+        let edge = SLIDER_EDGE * z;
+        let track_w = (SLIDER_HEIGHT * SLIDER_WIDTH_RATIO * z + edge).round();
+        let track_h = ((SLIDER_HEIGHT + 2.0 * SLIDER_PADDING) * z + edge).round();
+        let knob = (SLIDER_HEIGHT * z).round();
+        let inset = ((track_h - knob) / 2.0).round();
+        let knob_x = (inset + (track_w - 2.0 * inset - knob) * v / 2.0).round();
+        let mini = (MINIMIZE_SIZE * z).round();
+        let mini_x = (w - 10.0 * z - mini).round();
+        let slider_x = (mini_x - 8.0 * z - track_w).round();
+        let knob_color = if v <= 1.0 {
+            mix_rgb(STATES[0].1, STATES[1].1, v as f64, 255)
+        } else {
+            mix_rgb(STATES[1].1, STATES[2].1, (v - 1.0) as f64, 255)
+        };
+        let group = SharedString::from(format!("state:{uid}"));
+        let (u1, u2) = (uid.clone(), uid.clone());
+        // The knob is placed from the padding box, inside the border.
+        let slider = div()
+            .id(SharedString::from(format!("state:{uid}")))
+            .debug_selector(sel(format!("state:{uid}")))
+            .group(group.clone())
             .absolute()
-            .left(px(s.x as f32))
-            .top(px(s.y as f32))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(0x4c566a))
-            .bg(rgb(0x2e3440))
-            .text_color(rgb(0xd8dee9))
-            .debug_selector(sel("catalog".into()))
-            // Its own clicks are not the canvas's (which would close it).
+            .left(px(slider_x))
+            .top(px(((header_h - track_h) / 2.0).round()))
+            .w(px(track_w))
+            .h(px(track_h))
+            .rounded_full()
+            .border(px(edge))
+            .border_color(hsla(outline))
+            .bg(hsla(body))
+            .hover(|s| s.bg(hsla(highlight(body, 5, 0))))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(inset - edge))
+                    .left(px(knob_x - edge))
+                    .size(px(knob))
+                    .rounded_full()
+                    .bg(hsla(knob_color))
+                    .group_hover(group, |s| s.bg(hsla(highlight(knob_color, 20, 0)))),
+            )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(SharedString::from(if c.kinds.is_empty() { "Nothing takes this wire" } else { "Add and connect" }));
-        for (kind, port) in &c.kinds {
-            let label = weave_view::kind_label(kind, self.canvas.kinds.get(kind));
-            let k = kind.clone();
-            let handle = cx.entity().downgrade();
-            list = list.child(div().debug_selector(sel(format!("catalog:{kind}"))).child(
-                Button::new(SharedString::from(format!("catalog:{kind}")))
-                    .ghost()
-                    .small()
-                    .label(format!("{label} ({port})"))
-                    .on_click(move |_, _, cx| {
-                        let k = k.clone();
-                        let _ = handle.update(cx, |w, cx| w.choose(&k, cx));
-                    }),
-            ));
+            .on_click(cx.listener(move |w, _, _, cx| w.cycle_state(&u1, cx)));
+        let minimize = div()
+            .id(SharedString::from(format!("minimize:{uid}")))
+            .debug_selector(sel(format!("minimize:{uid}")))
+            .absolute()
+            .left(px(mini_x))
+            .top(px(((header_h - mini) / 2.0).round()))
+            .size(px(mini))
+            .rounded_full()
+            .bg(hsla(t.minimize_normal))
+            .hover(|s| s.bg(hsla(t.minimize_hover)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |w, _, _, cx| w.toggle_minimized(&u2, cx)));
+        // Half a border out, as the body (Qt's outline is centred on the edge).
+        let o = f32::from(bw) / 2.0;
+        let mut head = div()
+            .absolute()
+            .top(px(-o))
+            .left(px(-o))
+            .w(px(w + 2.0 * o))
+            .h(px(header_h + if node.minimized { 2.0 * o } else { o }))
+            .rounded_tl(radius + px(o))
+            .rounded_tr(radius + px(o))
+            .bg(linear_gradient(
+                90.0,
+                linear_color_stop(hsla(header), 0.0),
+                linear_color_stop(hsla(shift(header, g.header_gradient_shift)), 1.0),
+            ))
+            .border_t(bw)
+            .border_l(bw)
+            .border_r(bw)
+            .border_color(hsla(outline))
+            .flex()
+            .items_center()
+            .gap(px(8.0 * z))
+            .pl(px(10.0 * z))
+            .pr(px(w - slider_x + 8.0 * z))
+            .text_size(px(TITLE_PX * z))
+            .text_color(hsla(title))
+            .debug_selector(sel(format!("header:{uid}")))
+            .children(self.header_icon(node, title, selected, z))
+            .child(self.title_field(&uid, cx).unwrap_or_else(|| {
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .debug_selector(sel(format!("title:{uid}")))
+                    .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
+                    .child(SharedString::from(node.title.clone()))
+                    .into_any_element()
+            }))
+            .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+                h.child(
+                    div()
+                        .debug_selector(sel(format!("unreviewed:{uid}")))
+                        .text_size(px(10.0 * z))
+                        .text_color(hsla([235, 203, 139, 255]))
+                        .child(SharedString::from("unreviewed")),
+                )
+            })
+;
+        if node.minimized {
+            head = head.rounded(radius + px(o)).border_b(bw);
         }
-        Some(list.into_any_element())
+        vec![head.into_any_element(), slider.into_any_element(), minimize.into_any_element()]
     }
 }
 
-impl Render for WeaveWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
+impl WeaveWindow {
+    /// The canvas: the grid, groups, wires, nodes, minimap and menus, and
+    /// the pointer gestures over them (the dock's centre panel draws it).
+    pub(crate) fn surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.center_on_open {
+            let screen = self.screen();
+            // Once the canvas has a size and keeps it a frame (the dock
+            // settles its splits over the first frames).
+            let settled = self.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
+            if screen.w > 0.0 && screen.h > 0.0 && settled {
+                if let Some(b) = self.canvas.layout.bounds() {
+                    let zoom = self.canvas.viewport.zoom;
+                    self.canvas.viewport.pan =
+                        Point::new(screen.w / 2.0 - (b.x + b.w / 2.0) * zoom, screen.h / 2.0 - (b.y + b.h / 2.0) * zoom);
+                }
+                self.center_on_open = false;
+            } else {
+                // The canvas is laid out on this frame: centre on the next
+                // that has the same size.
+                window.request_animation_frame();
+            }
+        }
         let vp = self.canvas.viewport;
         let area = self.area.clone();
         let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
         // What the paint step strokes, layer by layer.
         let world_view = vp.rect_to_world(self.screen());
         let groups: Vec<Rect> = shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
-        // Wires; one whose port has gone is drawn in red to its node's edge.
-        let mut strokes: Vec<(Vec<Point>, u32, f32)> = shown
-            .wires
-            .iter()
-            .map(|&i| {
-                let w = &self.canvas.layout.wires[i];
-                (w.polyline(32), if w.dangling { 0xbf616a } else { 0x88c0d0 }, 2.0)
-            })
-            .collect();
+        // Wires in their source port's type colour, each over its shadow and
+        // its outline (Qt's trace); one whose port has gone is drawn in red
+        // to its node's edge.
+        let th = self.theme.clone();
+        let g = th.geometry;
+        let z = vp.zoom as f32;
+        let mut strokes: Vec<Stroke> = Vec::new();
+        let detached = self.canvas.detached_wire().cloned();
+        for &i in &shown.wires {
+            let w = &self.canvas.layout.wires[i];
+            // A wire picked up by its input end is drawn as the pending wire.
+            if detached.as_ref() == Some(&w.wire) {
+                continue;
+            }
+            let line = w.polyline(32);
+            let src = self.canvas.graph.nodes.get(&w.wire.src);
+            // A wire from a passthrough, disabled or failed node takes its
+            // tint and fades with it.
+            let overlay = src.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+            let fade = |c: Rgba| with_alpha(c, (c[3] as f64 * wire_fade(overlay)).round() as u8);
+            let color = if w.dangling {
+                [255, 70, 70, 255]
+            } else {
+                let datatype = src
+                    .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
+                    .map(|p| p.datatype.clone())
+                    .unwrap_or_default();
+                fade(blend(th.port_color(&datatype), overlay))
+            };
+            let width = g.trace_width as f32 * z;
+            // Qt's shadow pen is a pixel wider than the trace.
+            strokes.push(Stroke { line: line.clone(), color: fade(th.trace_shadow), width: width + z, offset: (1.5 * z, 2.5 * z) });
+            strokes.push(Stroke {
+                line: line.clone(),
+                color: fade(th.trace_outline),
+                width: width + 2.0 * g.trace_outline_width as f32 * z,
+                offset: (0.0, 0.0),
+            });
+            strokes.push(Stroke { line, color, width, offset: (0.0, 0.0) });
+        }
         if let Some(p) = self.canvas.pending_wire() {
             let c = weave_view::geometry::WireCurve {
                 wire: weave_view::graph::WireView {
@@ -630,7 +1942,7 @@ impl Render for WeaveWindow {
                 route: Vec::new(),
                 dangling: false,
             };
-            strokes.push((c.polyline(32), 0xebcb8b, 2.0));
+            strokes.push(Stroke { line: c.polyline(32), color: th.drag_color, width: g.drag_width as f32 * z, offset: (0.0, 0.0) });
         }
         if let Some(b) = self.canvas.band() {
             let corners = vec![
@@ -640,31 +1952,37 @@ impl Render for WeaveWindow {
                 Point::new(b.x, b.y + b.h),
                 Point::new(b.x, b.y),
             ];
-            strokes.push((corners, 0xebcb8b, 1.0));
+            strokes.push(Stroke { line: corners, color: th.sel_border, width: 1.0, offset: (0.0, 0.0) });
         }
-        for g in &self.canvas.guides {
-            let line = if g.vertical {
-                vec![Point::new(g.at, world_view.y), Point::new(g.at, world_view.y + world_view.h)]
+        for gd in &self.canvas.guides {
+            let line = if gd.vertical {
+                vec![Point::new(gd.at, world_view.y), Point::new(gd.at, world_view.y + world_view.h)]
             } else {
-                vec![Point::new(world_view.x, g.at), Point::new(world_view.x + world_view.w, g.at)]
+                vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
             };
-            strokes.push((line, 0xd08770, 1.0));
+            strokes.push(Stroke { line, color: with_alpha(th.sel_border, 200), width: 1.0, offset: (0.0, 0.0) });
         }
-        // The grid: lines every GRID world units, faint, skipped when dense.
-        let mut grid: Vec<(Point, Point)> = Vec::new();
-        if GRID * vp.zoom >= 12.0 {
-            let (x0, y0) = ((world_view.x / GRID).floor() * GRID, (world_view.y / GRID).floor() * GRID);
-            let mut x = x0;
-            while x <= world_view.x + world_view.w {
-                grid.push((Point::new(x, world_view.y), Point::new(x, world_view.y + world_view.h)));
-                x += GRID;
-            }
-            let mut y = y0;
-            while y <= world_view.y + world_view.h {
-                grid.push((Point::new(world_view.x, y), Point::new(world_view.x + world_view.w, y)));
-                y += GRID;
+        // The grid, as Qt's `GridRenderer` draws it (none when too dense).
+        let grid_type = self.canvas.grid_type;
+        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
+        let mut dots: Vec<(Point, bool)> = Vec::new();
+        if grid_type.dots() {
+            for &(x, ax) in &xs {
+                for &(y, ay) in &ys {
+                    dots.push((Point::new(x, y), ax && ay));
+                }
             }
         }
+        let (grid_lines, grid_ys) = if grid_type.dots() { (Vec::new(), Vec::new()) } else { (xs, ys) };
+        let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
+        let dot_w = move |major: bool| {
+            let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
+            (w as f32 * z).max(1.0)
+        };
+        let line_w = move |major: bool| {
+            let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
+            (w as f32 * z).max(0.5)
+        };
         let painter = canvas(
             move |bounds, _window, _cx| {
                 area.set(bounds);
@@ -676,13 +1994,22 @@ impl Render for WeaveWindow {
                     let s = vp.to_screen(p);
                     point(o.x + px(s.x as f32), o.y + px(s.y as f32))
                 };
-                for (a, b) in &grid {
-                    let mut pb = PathBuilder::stroke(px(1.0));
-                    pb.move_to(at(*a));
-                    pb.line_to(at(*b));
-                    if let Ok(path) = pb.build() {
-                        window.paint_path(path, rgb(0x262b35));
-                    }
+                for (p, major) in &dots {
+                    let (c, dot) = (at(*p), dot_w(*major));
+                    window.paint_quad(
+                        fill(Bounds::new(point(c.x - px(dot / 2.0), c.y - px(dot / 2.0)), size(px(dot), px(dot))), grid_color)
+                            .corner_radii(px(dot / 2.0)),
+                    );
+                }
+                let (top, bottom) = (o.y, o.y + bounds.size.height);
+                let (left, right) = (o.x, o.x + bounds.size.width);
+                for &(x, major) in &grid_lines {
+                    let (c, w) = (at(Point::new(x, 0.0)).x, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(c - px(w / 2.0), top), size(px(w), bottom - top)), grid_color));
+                }
+                for &(y, major) in &grid_ys {
+                    let (c, w) = (at(Point::new(0.0, y)).y, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(left, c - px(w / 2.0)), size(right - left, px(w))), grid_color));
                 }
                 for r in &groups {
                     let mut b = PathBuilder::stroke(px(1.5));
@@ -693,20 +2020,21 @@ impl Render for WeaveWindow {
                     b.line_to(sat(r.x, r.y + r.h));
                     b.close();
                     if let Ok(path) = b.build() {
-                        window.paint_path(path, rgb(0x5e81ac));
+                        window.paint_path(path, group_color);
                     }
                 }
-                for (line, color, width) in strokes {
-                    let mut b = PathBuilder::stroke(px(width));
-                    for (i, p) in line.iter().enumerate() {
+                for s in strokes {
+                    let mut b = round_stroke(s.width.max(0.5));
+                    let d = point(px(s.offset.0), px(s.offset.1));
+                    for (i, p) in s.line.iter().enumerate() {
                         if i == 0 {
-                            b.move_to(at(*p));
+                            b.move_to(at(*p) + d);
                         } else {
-                            b.line_to(at(*p));
+                            b.line_to(at(*p) + d);
                         }
                     }
                     if let Ok(path) = b.build() {
-                        window.paint_path(path, rgb(color));
+                        window.paint_path(path, hsla(s.color));
                     }
                 }
             },
@@ -714,39 +2042,9 @@ impl Render for WeaveWindow {
         .absolute()
         .size_full();
 
-        let style = match self.canvas.wire_style {
-            WireStyle::Curve => "Wires: curves",
-            WireStyle::Orthogonal => "Wires: routed",
-        };
-        let toolbar = div()
-            .h(px(TOOLBAR))
-            .w_full()
-            .flex()
-            .gap_2()
-            .items_center()
-            .px_2()
-            .bg(rgb(0x242933))
-            .text_color(rgb(0xd8dee9))
-            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
-            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
-            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
-            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
-            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
-            .child(self.tool("wires", style, |w, cx| w.toggle_wires(cx), cx))
-            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
-            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
-            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
-            .child(SharedString::from(format!(
-                "rev {}{}",
-                self.canvas.graph.revision,
-                if self.canvas.graph.dirty { " *" } else { "" }
-            )))
-            .children(self.status.clone().map(|s| {
-                div().text_color(rgb(0xbf616a)).debug_selector(sel("status".into())).child(SharedString::from(s))
-            }));
-
-        let nodes = self.nodes(&shown.boxes);
-        let catalog = self.catalog_overlay(cx);
+        let nodes = self.nodes(&shown.boxes, window, cx);
+        let minimap = self.minimap_overlay(window, cx);
+        let catalog = self.menu_overlay(cx);
         let surface = div()
             .id("canvas")
             .debug_selector(sel("canvas".into()))
@@ -754,20 +2052,73 @@ impl Render for WeaveWindow {
             .flex_1()
             .h_full()
             .overflow_hidden()
-            .bg(rgb(0x1f232b))
+            .bg(hsla(th.canvas_bg))
             .child(painter)
             .children(nodes)
+            .children(minimap)
             .children(catalog)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
                     let p = this.local(ev.position);
-                    if this.catalog.is_some() {
-                        // A click outside the catalog closes it (its own
-                        // buttons handle their clicks first).
-                        this.catalog = None;
+                    if this.menu.is_some() {
+                        // A click outside the menu closes it (its own
+                        // entries handle their clicks first).
+                        this.menu = None;
+                        this.menu_input = None;
+                        this.menu_subscription = None;
+                    }
+                    // A double-click on a title renames the node there.
+                    if ev.click_count >= 2 {
+                        if let Some(uid) = this.title_at(p) {
+                            this.canvas.cancel();
+                            // After the press: the window's own focus
+                            // handling would take the field's focus back.
+                            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
+                            return;
+                        }
                     }
                     this.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
+                    let p = this.local(ev.position);
+                    this.menu = None;
+                    // Ctrl + right double-click frames the node there, or
+                    // everything (Qt's `_focus_on_item`).
+                    if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
+                        this.right_down = None;
+                        this.canvas.selection = match this.canvas.hit(p) {
+                            weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
+                            _ => Default::default(),
+                        };
+                        let screen = this.screen();
+                        this.canvas.focus_selection(screen);
+                        cx.notify();
+                        return;
+                    }
+                    this.right_down = Some(p);
+                    // A right drag on the empty canvas pans, as in Qt.
+                    this.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    let p = this.local(ev.position);
+                    this.last_outcome = Some(this.canvas.pointer_up(p));
+                    // A click, not a drag: the menu for what is under it
+                    // (not with Ctrl, which Qt keeps for framing).
+                    let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) && !ctrl {
+                        this.context_menu(p, window, cx);
+                    }
                     cx.notify();
                 }),
             )
@@ -780,22 +2131,31 @@ impl Render for WeaveWindow {
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
-                if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
-                    let p = this.local(ev.position);
+                let p = this.local(ev.position);
+                let (was, due) = (this.minimap.minimized(), this.minimap.due());
+                if this.minimap_move(p) {
+                    cx.notify();
+                } else if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
                     this.canvas.pointer_move(p);
+                    cx.notify();
+                } else if this.minimap.minimized() != was || this.minimap.due() != due {
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseUpEvent, _w, cx| {
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    if this.minimap_release() {
+                        cx.notify();
+                        return;
+                    }
                     let p = this.local(ev.position);
                     let outcome = this.canvas.pointer_up(p);
                     match &outcome {
                         Outcome::Refused(e) => this.status = Some(e.to_string()),
                         Outcome::Dropped { node, port, output, at } => {
-                            let kinds = this.canvas.kinds_for(node, port, *output);
-                            this.catalog = Some(Catalog { node: node.clone(), port: port.clone(), output: *output, at: *at, kinds });
+                            let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
+                            this.open_menu(target, *at, window, cx);
                         }
                         _ => {}
                     }
@@ -819,12 +2179,103 @@ impl Render for WeaveWindow {
                 cx.notify();
             }));
 
-        let inspector = self.inspector(window, cx);
+        surface.into_any_element()
+    }
+
+    /// The toolbar over the dock.
+    fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let style = format!("Wires: {}", self.canvas.wire_style.label());
         div()
+            .h(px(TOOLBAR))
+            .w_full()
+            .flex()
+            .gap_2()
+            .items_center()
+            .px_2()
+            .bg(cx.theme().title_bar)
+            .text_color(cx.theme().foreground)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
+            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
+            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
+            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
+            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
+            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
+            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
+            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
+            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
+            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
+            .child(self.tool("geometry", if self.theme.neo { "Neo" } else { "Basic" }, |w, cx| w.toggle_geometry(cx), cx))
+            .child(SharedString::from(format!(
+                "rev {}{}",
+                self.canvas.graph.revision,
+                if self.canvas.graph.dirty { " *" } else { "" }
+            )))
+            .children(self.status.clone().map(|s| {
+                div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for WeaveWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        // The keymap: each canvas command's keys act while the canvas holds
+        // the focus (not while a node's or a panel's input does).
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
+        self.sync_dock(window, cx);
+        let toolbar = self.toolbar(cx);
+        let dock = self.dock.clone();
+        let dialog = self.layouts_dialog(cx);
+        let mut root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
+            .key_context(KEY_CONTEXT)
+            .track_focus(&focus)
             .child(toolbar)
-            .child(div().flex_1().w_full().flex().child(surface).child(inspector))
+            .child(div().flex_1().w_full().min_h_0().children(dock))
+            .children(dialog);
+        macro_rules! on {
+            ($($t:ident => $id:ident,)*) => {$(
+                let f = focus.clone();
+                root = root.on_action(cx.listener(move |this, _: &canvas_action::$t, window, cx| {
+                    if f.is_focused(window) {
+                        this.run_action(actions::$id, cx);
+                    } else {
+                        cx.propagate();
+                    }
+                }));
+            )*};
+        }
+        canvas_actions!(on);
+        root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tween_eases_out_and_retargets_from_where_it_is() {
+        let start = Instant::now();
+        let mut t = Tween { from: 0.0, to: 2.0, start, secs: 0.1 };
+        let half = start + Duration::from_millis(50);
+        // OutQuad: three quarters of the way at half the time.
+        assert!((t.value(half) - 1.5).abs() < 1e-9);
+        assert!(t.running(half));
+        assert_eq!(t.value(start + Duration::from_millis(100)), 2.0);
+        assert!(!t.running(start + Duration::from_millis(100)));
+        t.retarget(0.0, 0.1, half);
+        assert!((t.from - 1.5).abs() < 1e-9);
+        assert_eq!(t.to, 0.0);
+        assert!(!Tween::still(1.0).running(Instant::now()));
     }
 }

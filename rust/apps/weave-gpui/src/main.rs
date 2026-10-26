@@ -1,5 +1,5 @@
-//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ...
-//! [--project DIR] [--grant-new]]`
+//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
+//! [--plugins ROOT ... [--project DIR] [--grant-new]]`
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
@@ -7,7 +7,11 @@
 //! a Qt canvas serving TCP. `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to
-//! capabilities the project has not granted.
+//! capabilities the project has not granted. `--theme` picks one of the
+//! sixteen node themes (`dark`, `dark_neo`, `midnight`, ...; default
+//! `dark`), or a theme file (`--theme FILE.json`); the toolbar switches
+//! palette and geometry live, and the canvas menu's Themes entry picks a
+//! theme or loads a file. Without `--theme`, the last one chosen.
 
 use std::time::Duration;
 
@@ -33,16 +37,19 @@ fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>,
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut connect, mut session) = (None, None);
+    let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
             "--session" => session = args.next(),
+            "--theme" => theme = args.next(),
             "--plugins" => roots.extend(args.next().map(Into::into)),
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ... [--project DIR] [--grant-new]]");
+                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new]]");
+                println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
             other => {
@@ -76,12 +83,43 @@ fn main() {
         }
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
-    let window = WeaveWindow::open(client).unwrap_or_else(|e| {
+    if let Some(t) = theme.as_deref().filter(|t| weave_gpui::theme::NodeTheme::by_name(t).is_none()) {
+        if !t.ends_with(".json") {
+            eprintln!("weave-gpui: no theme {t:?} (themes: {}; or a theme file)", weave_gpui::theme::theme_names().join(", "));
+            std::process::exit(2);
+        }
+    }
+    let mut window = WeaveWindow::open(client).unwrap_or_else(|e| {
         eprintln!("weave-gpui: {e}");
         std::process::exit(1)
     });
+    // The minimap's corner and pin, as the last window left them.
+    if let Some(path) = weave_gpui::map::default_settings_path() {
+        window.use_settings(path);
+    }
+    // `--theme` first, then the settings' theme, then dark; `--theme
+    // FILE.json` loads a theme file.
+    let theme = theme.or_else(|| window.saved_theme.clone()).unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        weave_gpui::bind_keys(cx);
+        // The node theme and, from the same Lace palette, the kit's chrome.
+        if theme.ends_with(".json") {
+            match weave_gpui::theme_file::load(std::path::Path::new(&theme)) {
+                Ok(t) => {
+                    let name = t.name.clone();
+                    window.file_themes.push(t);
+                    window.set_theme(&name, cx);
+                }
+                Err(e) => {
+                    eprintln!("weave-gpui: theme file {e}");
+                    window.set_theme(weave_gpui::DEFAULT_THEME, cx);
+                }
+            }
+        } else if !window.set_theme(&theme, cx) {
+            window.set_theme(weave_gpui::DEFAULT_THEME, cx);
+        }
+        window.center_on_open = true;
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         // GPUI Kit's window: its Root holds the kit's overlays (dialogs,
         // notifications, menus) above the Weave window.

@@ -365,3 +365,324 @@ fn a_wire_whose_port_has_gone_is_drawn_dangling_to_the_nodes_edge() {
     assert_eq!((end.x, end.y), (b.rect.x, b.header.y + b.header.h / 2.0), "at the node's left edge, by its header");
     assert!(matches!(layout.hit(w.at(0.5), 1.0, &v.metrics), weave_view::Hit::Wire(_)), "it can be picked to remove");
 }
+
+#[test]
+fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 1.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": m, "input": "A", "check_types": false})).unwrap();
+    v.sync().unwrap();
+    v.select_all();
+    assert_eq!(v.selection.len(), 2);
+
+    // Duplicate: beside the originals, wired among themselves, the
+    // clipboard untouched, one undo step.
+    assert!(v.copied.is_none());
+    let new = v.duplicate().unwrap();
+    assert_eq!(new.len(), 2);
+    assert!(v.copied.is_none(), "duplicating keeps the clipboard");
+    let d = weave_view::canvas::DUPLICATE_OFFSET;
+    assert_eq!(v.graph.nodes[&new[0]].pos, (d, d));
+    assert!(v.graph.wires.iter().any(|w| w.src == new[0] && w.dst == new[1]));
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.order.len(), 2);
+
+    // Group and ungroup.
+    v.selection = [c.clone(), m.clone()].into_iter().collect();
+    assert!(v.group_selected().unwrap().is_some());
+    assert_eq!(v.graph.groups.len(), 1);
+    v.selection = [c.clone()].into_iter().collect();
+    assert_eq!(v.ungroup_selected().unwrap(), 1);
+    assert!(v.graph.groups.is_empty());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.groups.len(), 1, "ungrouping is one undo step");
+    v.selection = [c].into_iter().collect();
+    assert!(v.group_selected().unwrap().is_none(), "one node is not a group");
+}
+
+#[test]
+fn reset_zoom_centres_the_content_and_focus_frames_the_selection() {
+    let mut v = view();
+    v.viewport = Viewport { pan: Point::new(30.0, -10.0), zoom: 2.5 };
+    let screen = Rect::new(0.0, 0.0, 800.0, 600.0);
+    let mid = Point::new(400.0, 300.0);
+    // Nothing on the canvas: the middle of the screen stays put.
+    let before = v.viewport.to_world(mid);
+    v.reset_zoom(screen);
+    assert_eq!(v.viewport.zoom, 1.0);
+    let after = v.viewport.to_world(mid);
+    assert!((before.x - after.x).abs() < 1e-9 && (before.y - after.y).abs() < 1e-9);
+    // With content: its middle comes to the screen's.
+    let a = add(&mut v, "weave.math.arithmetic", (1000.0, 1000.0), json!({}));
+    v.reset_zoom(screen);
+    let b = v.layout.bounds().unwrap();
+    let at = v.viewport.to_world(mid);
+    assert!((at.x - (b.x + b.w / 2.0)).abs() < 1e-9 && (at.y - (b.y + b.h / 2.0)).abs() < 1e-9);
+    // Focus: the selected node fills the screen, 5 % round it.
+    add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    v.selection = [a.clone()].into_iter().collect();
+    v.focus_selection(screen);
+    let r = v.viewport.rect_to_screen(v.layout.node(&a).unwrap().rect);
+    assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 800.0 + 1e-6 && r.y + r.h <= 600.0 + 1e-6, "{r:?}");
+    assert!(r.w > 600.0 || r.h > 500.0 || v.viewport.zoom == Viewport::MAX_ZOOM, "{r:?}");
+}
+
+#[test]
+fn a_port_disconnects_all_its_wires_in_one_step_and_search_finds_kinds() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
+    let a = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    for input in ["A", "B"] {
+        v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": a, "input": input, "check_types": false})).unwrap();
+    }
+    v.sync().unwrap();
+    assert_eq!(v.disconnect_port(&c, "out", true).unwrap(), 2);
+    assert!(v.graph.wires.is_empty());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.wires.len(), 2, "one undo step brings both back");
+    let w = v.graph.wires[0].clone();
+    v.remove_wire(&w).unwrap();
+    assert_eq!(v.graph.wires.len(), 1);
+
+    let all = v.search_kinds("");
+    assert_eq!(all.len(), v.kinds.len());
+    let found = v.search_kinds("arith");
+    assert!(!found.is_empty() && found.iter().all(|k| all.contains(k)));
+    assert!(found.contains(&v.graph.nodes[&a].kind));
+    assert!(v.search_kinds("zzzz-nothing").is_empty());
+    let takes = v.search_kinds_for(&a, "result", true, "arith");
+    assert!(takes.iter().any(|(k, _)| *k == v.graph.nodes[&a].kind));
+}
+
+#[test]
+fn a_wired_input_picks_its_wire_up_and_a_wire_snaps_to_a_near_port() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let spot = |v: &CanvasView<Local>, uid: &str, name: &str| {
+        v.viewport.to_screen(v.layout.node(uid).unwrap().ports.iter().find(|p| p.name == name).unwrap().at)
+    };
+    let none = Modifiers::default();
+
+    // Snapping: let go 12 px off input A, which it reaches, and it connects.
+    v.pointer_down(spot(&v, &a, "result"), Button::Left, none);
+    let near = Point::new(spot(&v, &m, "A").x + 12.0, spot(&v, &m, "A").y);
+    v.pointer_move(near);
+    assert_eq!(v.snap_target(near).map(|t| t.1), Some("A".to_string()));
+    assert_eq!(v.pending_wire().unwrap()[3], v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at);
+    assert!(matches!(v.pointer_up(near), Outcome::Connected { ref input, .. } if input == "A"));
+    assert!(v.graph.wire_into(&m, "A").is_some());
+
+    // Picked up by its input and put back: nothing changes.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    assert!(v.detached_wire().is_some(), "the wire is picked up");
+    assert!(matches!(v.pointer_up(spot(&v, &m, "A")), Outcome::None));
+    assert!(v.graph.wire_into(&m, "A").is_some());
+
+    // Moved to input B: one step.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    let outcome = v.pointer_up(spot(&v, &m, "B"));
+    assert!(matches!(outcome, Outcome::Connected { ref input, .. } if input == "B"), "{outcome:?}");
+    assert!(v.graph.wire_into(&m, "A").is_none() && v.graph.wire_into(&m, "B").is_some());
+    assert!(v.undo().unwrap());
+    assert!(v.graph.wire_into(&m, "A").is_some() && v.graph.wire_into(&m, "B").is_none(), "one undo step");
+
+    // Let go over nothing: removed, and the catalog is offered for its source.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    let far = Point::new(spot(&v, &m, "A").x + 200.0, spot(&v, &m, "A").y + 300.0);
+    v.pointer_move(far);
+    let outcome = v.pointer_up(far);
+    assert!(matches!(outcome, Outcome::Dropped { ref node, output: true, .. } if *node == a), "{outcome:?}");
+    assert!(v.graph.wires.is_empty());
+}
+
+#[test]
+fn shaking_a_node_disconnects_it_in_one_step() {
+    let mut v = view();
+    v.snap = false;
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let c = add(&mut v, "weave.math.arithmetic", (600.0, 0.0), json!({}));
+    let spot = |v: &CanvasView<Local>, uid: &str, name: &str| {
+        v.viewport.to_screen(v.layout.node(uid).unwrap().ports.iter().find(|p| p.name == name).unwrap().at)
+    };
+    let none = Modifiers::default();
+    for (src, dst) in [(&a, &m), (&m, &c)] {
+        v.pointer_down(spot(&v, src, "result"), Button::Left, none);
+        v.pointer_up(spot(&v, dst, "A"));
+    }
+    assert_eq!(v.graph.wires.len(), 2);
+
+    // A slow drag back and forth is a move, not a shake.
+    let hm = v.layout.node(&m).unwrap().header;
+    let grab = at(&v, hm.x + 10.0, hm.y + 5.0);
+    v.pointer_down(grab, Button::Left, none);
+    v.pointer_move(Point::new(grab.x + 10.0, grab.y));
+    v.pointer_move(Point::new(grab.x, grab.y));
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert_eq!(v.graph.wires.len(), 2, "short strokes are not a shake");
+
+    // Four reversals of 60-unit strokes: both wires go, the node stays put.
+    v.shake_to_disconnect = true;
+    v.pointer_down(grab, Button::Left, none);
+    for i in 0..6 {
+        let x = if i % 2 == 0 { grab.x + 60.0 } else { grab.x };
+        v.pointer_move(Point::new(x, grab.y));
+    }
+    assert!(v.graph.wires.is_empty(), "shaken off");
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert!(v.graph.wires.is_empty());
+    // One undo for the move, one for the shake.
+    assert!(v.undo().unwrap());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.wires.len(), 2, "the shake was one step");
+
+    // Turned off, the same shake only moves the node.
+    v.shake_to_disconnect = false;
+    let hm = v.layout.node(&m).unwrap().header;
+    let grab = at(&v, hm.x + 10.0, hm.y + 5.0);
+    v.pointer_down(grab, Button::Left, none);
+    for i in 0..6 {
+        let x = if i % 2 == 0 { grab.x + 60.0 } else { grab.x };
+        v.pointer_move(Point::new(x, grab.y));
+    }
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert_eq!(v.graph.wires.len(), 2);
+}
+
+#[test]
+fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
+    use std::time::{Duration, Instant};
+    use weave_view::minimap::*;
+    let screen = Rect::new(0.0, 0.0, 1000.0, 700.0);
+    let t0 = Instant::now();
+    let mut m = Minimap::default();
+    assert_eq!(m.corner, Corner::TopRight);
+    assert!(m.pinned() && !m.minimized());
+    let f = m.frame(screen, t0);
+    assert_eq!((f.x, f.y, f.w, f.h), (780.0, 20.0, 200.0, 150.0));
+    let b = buttons(f, &m.size);
+    assert_eq!(b.iter().map(|x| x.0).collect::<Vec<_>>(), MapButton::ALL);
+    assert_eq!(b[3].1.x + b[3].1.w, f.x + f.w - 6.0, "fit is rightmost");
+
+    // Ctrl-drag toward the bottom left and let go: it lands in that corner.
+    let grab = Point::new(f.x + 50.0, f.y + 100.0);
+    assert_eq!(m.press(grab, f, true), Some(MapPress::Move));
+    m.drag(Point::new(150.0, 560.0));
+    assert_eq!(m.snap_frames(screen).len(), 4);
+    assert_eq!(m.frame(screen, t0).x, 100.0, "follows the pointer");
+    assert!(m.release(screen, t0));
+    assert_eq!(m.corner, Corner::BottomLeft);
+    let f = m.frame(screen, t0);
+    assert_eq!((f.x, f.y), (20.0, 530.0));
+    assert_eq!(Corner::from_name("BOTTOM_LEFT"), Some(Corner::BottomLeft));
+
+    // Unpinned, it shrinks a while after the pointer leaves and grows back.
+    m.hover(true, t0);
+    m.toggle_pin(t0);
+    assert!(!m.pinned() && m.due().is_none(), "the pointer is on it");
+    m.hover(false, t0);
+    assert!(!m.tick(t0 + Duration::from_millis(100)));
+    assert!(m.tick(t0 + LEAVE_DELAY));
+    assert!(m.minimized());
+    let t1 = t0 + LEAVE_DELAY;
+    assert!(m.animating(t1 + Duration::from_millis(10)));
+    assert_eq!(m.frame(screen, t1 + ANIMATION).w, 40.0, "the icon");
+    m.hover(true, t1 + ANIMATION);
+    assert!(m.tick(t1 + ANIMATION + ENTER_DELAY));
+    assert!(!m.minimized());
+    // A click on the icon grows it at once.
+    m.hover(false, t1);
+    m.tick(t1 + Duration::from_secs(1));
+    let icon = m.frame(screen, t1 + Duration::from_secs(2));
+    assert_eq!(m.press(Point::new(icon.x + 5.0, icon.y + 5.0), icon, false), Some(MapPress::Expand));
+
+    // A click on the map centres the canvas there.
+    let mut v = view();
+    add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    add(&mut v, "weave.math.arithmetic", (900.0, 600.0), json!({}));
+    let frame = Rect::new(780.0, 20.0, 200.0, 150.0);
+    let map = v.map_transform(screen, frame);
+    let target = map.to_map(Point::new(900.0, 600.0));
+    let w = map.to_world(target);
+    v.center_on(w, screen);
+    let mid = v.viewport.to_world(Point::new(500.0, 350.0));
+    assert!((mid.x - 900.0).abs() < 1e-6 && (mid.y - 600.0).abs() < 1e-6);
+    // The lens is the canvas's view, inside the frame.
+    let l = lens(&v.map_transform(screen, frame), &v.viewport, screen);
+    assert!(l.x >= frame.x && l.x + l.w <= frame.x + frame.w + 1e-9, "{l:?}");
+    assert_eq!(zoom_label(v.viewport.zoom), "100%");
+}
+
+#[test]
+fn a_node_resizes_by_its_grip_in_one_step_and_not_below_its_content() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let r = v.layout.node(&a).unwrap().rect;
+    let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
+    assert_eq!(v.grip_at(grip), Some(a.clone()));
+    assert_eq!(v.grip_at(v.viewport.to_screen(Point::new(r.x + 10.0, r.y + r.h - 3.0))), None, "only the corner");
+    let none = Modifiers::default();
+    v.pointer_down(grip, Button::Left, none);
+    assert!(matches!(v.gesture, weave_view::Gesture::Resize { .. }));
+    let to = Point::new(grip.x + 80.0, grip.y + 40.0);
+    v.pointer_move(to);
+    assert_eq!(v.layout.node(&a).unwrap().rect.w, r.w + 80.0, "drawn as it goes");
+    assert!(matches!(v.pointer_up(to), Outcome::Resized(ref u) if *u == a));
+    assert_eq!(v.graph.nodes[&a].size, Some((r.w + 80.0, r.h + 40.0)), "the server has it");
+    assert!(v.undo().unwrap());
+    assert_eq!(v.layout.node(&a).unwrap().rect.w, r.w, "one undo step");
+
+    // Squeezed: no narrower than the least width, no shorter than its content.
+    let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
+    v.pointer_down(grip, Button::Left, none);
+    let to = Point::new(grip.x - 500.0, grip.y - 500.0);
+    v.pointer_move(to);
+    v.pointer_up(to);
+    let (w, h) = v.graph.nodes[&a].size.unwrap();
+    assert_eq!(w, weave_view::canvas::MIN_NODE_WIDTH);
+    assert_eq!(h, v.least_size(&a).1);
+    assert!(h >= r.h - 1.0, "the content still fits: {h} vs {}", r.h);
+}
+
+#[test]
+fn a_drag_lands_on_the_grid_and_wire_styles_have_qts_shapes() {
+    let mut v = view();
+    v.snap = false;
+    v.grid_snap = true;
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let hb = v.layout.node(&a).unwrap().header;
+    let grab = at(&v, hb.x + 10.0, hb.y + 5.0);
+    v.pointer_down(grab, Button::Left, Modifiers::default());
+    let to = Point::new(grab.x + 33.0, grab.y + 7.0);
+    v.pointer_move(to);
+    v.pointer_up(to);
+    assert_eq!(v.graph.nodes[&a].pos, (40.0, 0.0), "rounded to the 20 grid");
+
+    let b = add(&mut v, "weave.math.arithmetic", (400.0, 200.0), json!({}));
+    v.client.call("wire.connect", json!({"src": a, "output": "result", "dst": b, "input": "A"})).unwrap();
+    v.sync().unwrap();
+    v.set_wire_style(weave_view::WireStyle::Straight);
+    let w = v.layout.wires[0].polyline(8);
+    assert_eq!(w.len(), 4);
+    assert_eq!((w[1].x - w[0].x, w[1].y - w[0].y), (20.0, 0.0), "a 20 unit stub out");
+    v.set_wire_style(weave_view::WireStyle::Angular);
+    let w = v.layout.wires[0].polyline(8);
+    assert_eq!(w.len(), 6);
+    assert_eq!(w[2].x, w[3].x, "the turn is vertical");
+    assert_eq!(w[2].x, (w[1].x + w[4].x) / 2.0, "half way across");
+    assert_eq!(weave_view::WireStyle::Angular.next(), weave_view::WireStyle::Orthogonal);
+}
+
+#[test]
+fn the_selection_takes_a_header_colour_in_one_step() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let b = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    v.selection = [a.clone(), b.clone()].into_iter().collect();
+    v.set_color(Some(3)).unwrap();
+    assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (Some(3), Some(3)));
+    assert!(v.undo().unwrap());
+    assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (None, None), "one undo step");
+}

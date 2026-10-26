@@ -243,3 +243,459 @@ fn a_scratch_sets_kind_is_marked_unreviewed_on_its_header(cx: &mut TestAppContex
     refresh(&mut s);
     assert!(s.vcx.debug_bounds(leak(format!("unreviewed:{a}"))).is_some(), "the header says unreviewed");
 }
+
+#[gpui_kit::test]
+fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
+    let form = s.vcx.debug_bounds(leak(format!("form:{m}"))).expect("its form, in the node");
+    assert!(form.top() > node.top() && form.bottom() <= node.bottom() + gpui_kit::px(1.0), "inside the body: {form:?} in {node:?}");
+    let input = format!("node-field:{m}:B:input");
+    assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "B as a spin box in the node");
+    type_into(&mut s, input, "6.25");
+    assert_eq!(param(&mut s, &m, "B"), json!(6.25), "typed in the node: one param.set");
+    // The node's box grew to hold the form: taller than ports alone.
+    let h = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.boxes[0].rect.h);
+    let m2 = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics);
+    assert!(h > m2.header + 2.0 * m2.port_row + 2.0 * m2.body_padding, "{h}");
+}
+
+#[gpui_kit::test]
+fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    click(&mut s, format!("state:{m}"));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["state"], json!("PASSTHROUGH"));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()), "the slider is not a header click");
+    click(&mut s, format!("minimize:{m}"));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["minimized"], json!(true));
+    assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_none(), "a minimized node shows no form");
+}
+
+#[gpui_kit::test]
+fn the_toolbar_switches_palette_and_geometry(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let name = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.theme.name.clone());
+    assert_eq!(name(&mut s), "dark");
+    let row = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row);
+    click(&mut s, "tool:geometry".into());
+    assert_eq!(name(&mut s), "dark_neo");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row) > row, "neo's rows are roomier");
+    click(&mut s, "tool:theme".into());
+    assert_eq!(name(&mut s), "mocha_neo", "the next palette, on the same geometry");
+    let bg = s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg);
+    assert_eq!(bg, lace_gpui::by_name("mocha").unwrap().base, "the canvas is the palette's base");
+}
+
+#[gpui_kit::test]
+fn the_canvas_keys_select_duplicate_undo_and_delete(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [340.0, 40.0], json!({}));
+    let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
+    // The canvas took the focus on the last frame; draw once with it.
+    refresh(&mut s);
+    s.vcx.simulate_keystrokes("ctrl-a");
+    let selected = s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clone());
+    assert_eq!(selected, [a, b].into_iter().collect(), "Ctrl+A selects every node");
+    s.vcx.simulate_keystrokes("ctrl-d");
+    assert_eq!(nodes(&mut s), 4, "Ctrl+D duplicates the selection");
+    s.vcx.simulate_keystrokes("ctrl-z");
+    assert_eq!(nodes(&mut s), 2, "Ctrl+Z undoes it in one step");
+    s.vcx.simulate_keystrokes("ctrl-a delete");
+    assert_eq!(nodes(&mut s), 0, "Delete removes the selection");
+    s.vcx.simulate_keystrokes("ctrl-z");
+    assert_eq!(nodes(&mut s), 2);
+    s.vcx.simulate_keystrokes("ctrl-shift-z");
+    assert_eq!(nodes(&mut s), 0, "Ctrl+Shift+Z redoes");
+    assert!(s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::RESET_ZOOM, cx)));
+    assert!(!s.view.update(&mut s.vcx, |w, cx| w.run_action("weave.canvas.no-such", cx)));
+}
+
+fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    s.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    s.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let kind = s.view.update(&mut s.vcx, |w, _| w.canvas.graph.nodes[&a].kind.clone());
+    let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
+
+    // The empty canvas: its commands; typing searches every kind, and
+    // Enter places the best match where the menu opened.
+    let node = center(&mut s, format!("node:{a}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
+    right_click(&mut s, empty);
+    assert!(s.vcx.debug_bounds("menu").is_some(), "a right-click opens the canvas menu");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some());
+    s.vcx.simulate_input("arith");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).is_some(), "the search lists the kind");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_none(), "and only results");
+    s.vcx.simulate_keystrokes("enter");
+    assert_eq!(nodes(&mut s), 2, "Enter places it");
+    assert!(s.vcx.debug_bounds("menu").is_none(), "and closes the menu");
+    let placed = s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order[1].clone());
+
+    // A node: duplicate it from its menu.
+    let at = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.delete-selection").is_some());
+    click(&mut s, "menu:weave.canvas.duplicate-selection".into());
+    assert_eq!(nodes(&mut s), 3);
+
+    // A port: wire it, then disconnect it from its menu; Esc closes a menu.
+    call(&mut s, "wire.connect", json!({"src": a, "output": "result", "dst": placed, "input": "A"}));
+    refresh(&mut s);
+    let at = center(&mut s, format!("port:{a}:out:result"));
+    right_click(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu:disconnect").is_some());
+    s.vcx.simulate_keystrokes("escape");
+    assert!(s.vcx.debug_bounds("menu").is_none(), "Esc closes it");
+    let at = center(&mut s, format!("port:{a}:out:result"));
+    right_click(&mut s, at);
+    click(&mut s, "menu:disconnect".into());
+    let wires = call(&mut s, "graph.describe", json!({}))["wires"].as_array().unwrap().len();
+    assert_eq!(wires, 0);
+}
+
+#[gpui_kit::test]
+fn the_catalog_a_dropped_wire_opens_filters_as_it_is_typed_into(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let from = center(&mut s, format!("port:{a}:out:result"));
+    let empty = gpui_kit::point(from.x + gpui_kit::px(260.0), from.y + gpui_kit::px(160.0));
+    drag(&mut s, from, empty);
+    let count = |s: &mut Shell| {
+        s.view.update(&mut s.vcx, |w, _| w.menu.as_ref().map(|m| w.menu_items(m).len()).unwrap_or(0))
+    };
+    let all = count(&mut s);
+    assert!(all > 1, "the catalog lists what takes the wire");
+    s.vcx.simulate_input("zzzz");
+    s.vcx.run_until_parked();
+    assert_eq!(count(&mut s), 0, "a query nothing matches lists nothing");
+    for _ in 0..4 {
+        s.vcx.simulate_keystrokes("backspace");
+    }
+    s.vcx.simulate_input("arith");
+    s.vcx.run_until_parked();
+    assert!(count(&mut s) >= 1 && count(&mut s) < all);
+    s.vcx.simulate_keystrokes("down up enter");
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["wires"].as_array().unwrap().len(), 1, "placed and connected in one step");
+}
+
+#[gpui_kit::test]
+fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    use weave_view::minimap::Corner;
+    let mut s = open(cx, Box::new(Local::native()));
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    add(&mut s, "weave.math.arithmetic", [900.0, 700.0], json!({}));
+    let map = s.vcx.debug_bounds("minimap").expect("the minimap is drawn");
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some());
+    assert!(s.vcx.debug_bounds("minimap:zoom").is_some());
+
+    // A click on the map centres the canvas on that spot.
+    let pan = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.pan);
+    let spot = gpui_kit::point(map.origin.x + gpui_kit::px(60.0), map.origin.y + gpui_kit::px(110.0));
+    s.vcx.simulate_click(spot, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert_ne!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.pan), pan, "the canvas panned");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty() && w.canvas.band().is_none()));
+
+    // Fit and reset from its buttons; snap toggles.
+    click(&mut s, "minimap:fit".into());
+    assert_ne!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
+    click(&mut s, "minimap:reset".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
+    click(&mut s, "minimap:snap".into());
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "the snap button is grid snapping");
+
+    // Unpinned, it shrinks to an icon once the pointer has left, and a
+    // click on the icon brings it back.
+    click(&mut s, "minimap:pin".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| !w.minimap.pinned()));
+    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.minimap.due().is_some()), "a shrink is due");
+    std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:icon").is_some(), "an icon");
+    // The pointer resting on it grows it.
+    let icon = center(&mut s, "minimap:icon".into());
+    s.vcx.simulate_mouse_move(icon, None, Modifiers::none());
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some(), "grown on hover");
+    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    click(&mut s, "minimap:icon".into());
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some(), "grown back");
+
+    // A Ctrl-drag toward the bottom left lands it there.
+    click(&mut s, "minimap:pin".into());
+    let from = center(&mut s, "minimap:lens".into());
+    let ctrl = Modifiers { control: true, ..Modifiers::none() };
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, ctrl);
+    let to = gpui_kit::point(gpui_kit::px(150.0), gpui_kit::px(700.0));
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, ctrl);
+    s.vcx.simulate_mouse_up(to, MouseButton::Left, ctrl);
+    s.vcx.run_until_parked();
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.minimap.corner), Corner::BottomLeft);
+}
+
+#[gpui_kit::test]
+fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let grip = center(&mut s, format!("grip:{a}"));
+    drag(&mut s, grip, gpui_kit::point(grip.x + gpui_kit::px(60.0), grip.y + gpui_kit::px(30.0)));
+    let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
+    assert!(matches!(outcome, Some(Outcome::Resized(_))), "{outcome:?}");
+    refresh(&mut s);
+    let after = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    assert!((after.size.width - before.size.width - gpui_kit::px(60.0)).abs() < gpui_kit::px(1.5), "{before:?} {after:?}");
+    assert!((after.size.height - before.size.height - gpui_kit::px(30.0)).abs() < gpui_kit::px(1.5));
+
+    // A double-click on the title opens a field; Enter keeps what is typed.
+    let title = center(&mut s, format!("title:{a}"));
+    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
+    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    s.vcx.simulate_event(down(1));
+    s.vcx.simulate_event(up(1));
+    s.vcx.simulate_event(down(2));
+    s.vcx.simulate_event(up(2));
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_some()), "the field is open");
+    assert!(s.vcx.debug_bounds(leak(format!("title-edit:{a}"))).is_some());
+    s.vcx.simulate_input("Adder");
+    assert_eq!(s.view.read_with(&s.vcx, |w, cx| w.title_value(cx)), Some("Adder".into()));
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    let node = call(&mut s, "node.describe", json!({"uid": a}));
+    assert_eq!(node["title"], json!("Adder"), "typed over the selected title");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+
+    // Esc drops an edit.
+    refresh(&mut s);
+    let title = center(&mut s, format!("title:{a}"));
+    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
+    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    s.vcx.simulate_event(down(1));
+    s.vcx.simulate_event(up(1));
+    s.vcx.simulate_event(down(2));
+    s.vcx.simulate_event(up(2));
+    s.vcx.run_until_parked();
+    s.vcx.simulate_input("Nope");
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["title"], json!("Adder"));
+}
+
+#[gpui_kit::test]
+fn a_computing_node_pulses_and_a_disabled_one_fades(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_none());
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&a).unwrap().busy = true;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_some(), "computing: it pulses");
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&a).unwrap().busy = false;
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_none(), "done: it stops");
+    assert_eq!(weave_gpui::theme::state_visual("DISABLED", false).1, 0.34);
+    assert_eq!(weave_gpui::theme::blend([0, 0, 0, 255], [255, 0, 0, 128])[0], 128);
+}
+
+#[gpui_kit::test]
+fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the view options are open");
+    click(&mut s, "menu:grid:lines-accent".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_type), weave_view::grid::GridType::LinesAccent);
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    click(&mut s, "menu:wires:angular".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.wire_style), weave_view::WireStyle::Angular);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "snapping is on, as in Qt");
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    click(&mut s, format!("menu:{}", weave_view::actions::GRID_SNAP));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap));
+
+    // Ctrl + right double-click on the node frames it; no menu opens.
+    let at = center(&mut s, format!("header:{a}"));
+    let ctrl = Modifiers { control: true, ..Modifiers::none() };
+    for n in 1..=2 {
+        s.vcx.simulate_event(gpui_kit::MouseDownEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n, first_mouse: false });
+        s.vcx.simulate_event(gpui_kit::MouseUpEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n });
+    }
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) > 1.5, "zoomed onto the node");
+}
+
+#[gpui_kit::test]
+fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:themes".into());
+    assert!(s.vcx.debug_bounds("menu:theme:light_neo").is_some(), "the sixteen are listed");
+    click(&mut s, "menu:theme:mocha_neo".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.name.clone()), "mocha_neo");
+
+    // A node's header colour from its menu: one step.
+    let header = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:colors".into());
+    click(&mut s, "menu:color:4".into());
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["color"], json!(4));
+
+    // A theme file: listed after the sixteen and drawn in.
+    let dir = std::env::temp_dir().join(format!("weave-gpui-theme-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ocean.json");
+    std::fs::write(&file, r##"{"__meta__": {"base_theme": "dark"}, "CANVAS": {"bg_color": "#102030"}}"##).unwrap();
+    let name = s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&file, cx)).unwrap();
+    assert_eq!(name, "ocean");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg), [0x10, 0x20, 0x30, 255]);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.theme_names().last().cloned()), Some("ocean".into()));
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, "[1, 2]").unwrap();
+    assert!(s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&bad, cx)).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut TestAppContext) {
+    use weave_gpui::dock::FIRST_INSPECTOR;
+    use weave_view::panels::{mirror_key, PanelKind};
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let dir = std::env::temp_dir().join(format!("weave-gpui-layouts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = dir.join("gpui.json");
+    s.view.update(&mut s.vcx, |w, _| w.use_settings(settings.clone()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.dock().is_some()), "the canvas sits on the dock");
+    assert!(s.vcx.debug_bounds("inspector").is_some(), "with an inspector beside it");
+
+    // The inspector follows the selection; pinned, it keeps its node.
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:B").is_some());
+    click(&mut s, "pin".into());
+    let pinned = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).unwrap().kind.clone());
+    assert_eq!(pinned(&mut s), PanelKind::Inspector { pinned: Some(m.clone()) });
+    let node = center(&mut s, format!("node:{m}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
+    s.vcx.simulate_click(empty, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()));
+    assert!(s.vcx.debug_bounds("field:B").is_some(), "pinned: still the node's form");
+    click(&mut s, "pin".into());
+    assert_eq!(pinned(&mut s), PanelKind::Inspector { pinned: None });
+    assert!(s.vcx.debug_bounds("field:B").is_none(), "unpinned: nothing selected");
+
+    // A node's own panel, from its menu.
+    let header = center(&mut s, format!("header:{m}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&m);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    let field = format!("{mirror}/field:B");
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror shows its node's form");
+    click(&mut s, format!("{mirror}/field:B:+"));
+    assert_eq!(param(&mut s, &m, "B"), json!(3.0), "and edits it");
+
+    // A layout keeps both; closing every panel and Ctrl+1 brings them back.
+    let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).unwrap();
+    assert_eq!(name, "Layout 1");
+    right_click(&mut s, empty);
+    click(&mut s, "menu:panels".into());
+    click(&mut s, "menu:close-panels".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.panels.is_empty()));
+    assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
+    s.vcx.simulate_keystrokes("ctrl-1");
+    s.vcx.run_until_parked();
+    let keys = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.panels.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
+    assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string(), mirror.clone()]);
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror is back, its tab on top");
+
+    // Hidden, a panel leaves the dock and is kept; shown, it is back.
+    right_click(&mut s, empty);
+    click(&mut s, "menu:panels".into());
+    click(&mut s, format!("menu:panel:{mirror}"));
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_none());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(&mirror).unwrap().hidden));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.panels.show_all();
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some());
+
+    // Out of the dock by its own close: closed.
+    let view = s.view.read_with(&s.vcx, |w, _| w.panel_entity(&mirror)).unwrap();
+    let dock = s.view.read_with(&s.vcx, |w, _| w.dock().cloned()).unwrap();
+    s.vcx.update(|window, cx| dock.update(cx, |a, cx| a.remove_panel(view, window, cx)));
+    s.vcx.run_until_parked();
+    assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string()]);
+
+    // Manage Layouts: a copy, kept; the settings file has both.
+    s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.manage_layouts(window, cx)));
+    s.vcx.run_until_parked();
+    click(&mut s, "layout-row:0:copy".into());
+    click(&mut s, "layouts:ok".into());
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.managing_layouts()));
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), ["Layout 1", "Layout 1 copy"]);
+    let saved: J = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved["layouts"]["layouts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(saved["layouts"]["active_layout"], json!("Layout 1"));
+
+    // A node that goes takes its mirror with it.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.apply_layout("Layout 1", cx);
+    });
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    call(&mut s, "node.remove", json!({"uid": m}));
+    refresh(&mut s);
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
