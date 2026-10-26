@@ -462,3 +462,54 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     s.vcx.run_until_parked();
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.minimap.corner), Corner::BottomLeft);
 }
+
+#[gpui_kit::test]
+fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let grip = center(&mut s, format!("grip:{a}"));
+    drag(&mut s, grip, gpui_kit::point(grip.x + gpui_kit::px(60.0), grip.y + gpui_kit::px(30.0)));
+    let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());
+    assert!(matches!(outcome, Some(Outcome::Resized(_))), "{outcome:?}");
+    refresh(&mut s);
+    let after = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    assert!((after.size.width - before.size.width - gpui_kit::px(60.0)).abs() < gpui_kit::px(1.5), "{before:?} {after:?}");
+    assert!((after.size.height - before.size.height - gpui_kit::px(30.0)).abs() < gpui_kit::px(1.5));
+
+    // A double-click on the title opens a field; Enter keeps what is typed.
+    let title = center(&mut s, format!("title:{a}"));
+    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
+    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    s.vcx.simulate_event(down(1));
+    s.vcx.simulate_event(up(1));
+    s.vcx.simulate_event(down(2));
+    s.vcx.simulate_event(up(2));
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_some()), "the field is open");
+    assert!(s.vcx.debug_bounds(leak(format!("title-edit:{a}"))).is_some());
+    s.vcx.simulate_input("Adder");
+    assert_eq!(s.view.read_with(&s.vcx, |w, cx| w.title_value(cx)), Some("Adder".into()));
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    let node = call(&mut s, "node.describe", json!({"uid": a}));
+    assert_eq!(node["title"], json!("Adder"), "typed over the selected title");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+
+    // Esc drops an edit.
+    refresh(&mut s);
+    let title = center(&mut s, format!("title:{a}"));
+    let down = |n| gpui_kit::MouseDownEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n, first_mouse: false };
+    let up = |n| gpui_kit::MouseUpEvent { button: MouseButton::Left, position: title, modifiers: Modifiers::none(), click_count: n };
+    s.vcx.simulate_event(down(1));
+    s.vcx.simulate_event(up(1));
+    s.vcx.simulate_event(down(2));
+    s.vcx.simulate_event(up(2));
+    s.vcx.run_until_parked();
+    s.vcx.simulate_input("Nope");
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["title"], json!("Adder"));
+}

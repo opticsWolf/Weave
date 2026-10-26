@@ -59,6 +59,7 @@ pub use weave_view;
 pub mod map;
 pub mod menu;
 pub mod theme;
+pub mod title;
 #[doc(hidden)]
 pub mod theme_data;
 use weave_view::{
@@ -195,6 +196,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     canvas_actions!(bind);
     cx.bind_keys(bindings);
     menu::bind_menu_keys(cx);
+    title::bind_title_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -312,6 +314,8 @@ pub struct WeaveWindow {
     /// and its height, eased as Qt eases them.
     slides: HashMap<String, Tween>,
     folds: HashMap<String, Fold>,
+    /// The node title being renamed in place.
+    title_edit: Option<title::TitleEdit>,
     /// The minimap in its corner.
     pub minimap: weave_view::minimap::Minimap,
     /// The settings file the minimap's corner and pin are kept in.
@@ -362,6 +366,7 @@ impl WeaveWindow {
             font: None,
             slides: HashMap::new(),
             folds: HashMap::new(),
+            title_edit: None,
             minimap: weave_view::minimap::Minimap::default(),
             settings: None,
         }
@@ -436,6 +441,20 @@ impl WeaveWindow {
         let s = self.canvas.viewport.to_screen(world);
         let o = self.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// The node whose title (its header, short of the slider and the
+    /// minimize button) is under canvas point *p*.
+    fn title_at(&self, p: Point) -> Option<String> {
+        let uid = match self.canvas.hit(p) {
+            weave_view::Hit::Node { uid, .. } => uid,
+            _ => return None,
+        };
+        let b = self.canvas.layout.node(&uid)?;
+        let head = self.canvas.viewport.rect_to_screen(b.header);
+        let controls = (10.0 + MINIMIZE_SIZE as f64 + 8.0 + SLIDER_HEIGHT as f64 * SLIDER_WIDTH_RATIO as f64 + 8.0)
+            * self.canvas.viewport.zoom;
+        (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
     }
 
     /// The canvas area, in its own pixels.
@@ -1376,9 +1395,30 @@ impl WeaveWindow {
                 let shift = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
                 let (cx0, cy0) = ((w + shift - outer).round() + outer, (h + shift - outer).round() + outer);
                 let grip = hsla(mix_rgb(t.grip, outline, 0.25, 255));
+                let lit = hsla(mix_rgb(t.grip_hover, outline, 0.25, 255));
+                let gname = SharedString::from(format!("grip:{uid}"));
                 let dot = |x: f32, y: f32| {
-                    div().absolute().left(px(x - sw / 2.0)).top(px(y - sw / 2.0)).size(px(sw)).rounded_full().bg(grip)
+                    div()
+                        .absolute()
+                        .left(px(x - sw / 2.0))
+                        .top(px(y - sw / 2.0))
+                        .size(px(sw))
+                        .rounded_full()
+                        .bg(grip)
+                        .group_hover(gname.clone(), move |s| s.bg(lit))
                 };
+                let bar = |x: f32, y: f32, bw: f32, bh: f32| {
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(bw))
+                        .h(px(bh))
+                        .bg(grip)
+                        .group_hover(gname.clone(), move |s| s.bg(lit))
+                };
+                // Where a press takes the grip (`weave_view::canvas::GRIP_PX`).
+                let reach = weave_view::canvas::GRIP_PX as f32;
                 el = el
                     .child(
                         div()
@@ -1395,15 +1435,27 @@ impl WeaveWindow {
                                     .size(px(2.0 * outer))
                                     .rounded_full()
                                     .border(px(sw))
-                                    .border_color(grip),
+                                    .border_color(grip)
+                                    .group_hover(gname.clone(), move |s| s.border_color(lit)),
                             ),
                     )
                     .when(ext > 0.0, |el| {
-                        el.child(div().absolute().left(px(cx0 + rr - sw / 2.0)).top(px(cy0 - ext)).w(px(sw)).h(px(ext)).bg(grip))
-                            .child(div().absolute().left(px(cx0 - ext)).top(px(cy0 + rr - sw / 2.0)).w(px(ext)).h(px(sw)).bg(grip))
+                        el.child(bar(cx0 + rr - sw / 2.0, cy0 - ext, sw, ext))
+                            .child(bar(cx0 - ext, cy0 + rr - sw / 2.0, ext, sw))
                     })
                     .child(dot(cx0 + rr, cy0 - ext))
-                    .child(dot(cx0 - ext, cy0 + rr));
+                    .child(dot(cx0 - ext, cy0 + rr))
+                    .child(
+                        div()
+                            .id(gname.clone())
+                            .debug_selector(sel(format!("grip:{uid}")))
+                            .group(gname.clone())
+                            .absolute()
+                            .left(px(w - reach))
+                            .top(px(h - reach))
+                            .size(px(reach))
+                            .cursor_nwse_resize(),
+                    );
             }
             for spot in &b.ports {
                 if (vp.to_screen(spot.at).y - r.y) as f32 > h + 0.5 {
@@ -1549,14 +1601,16 @@ impl WeaveWindow {
             .text_size(px(TITLE_PX * z))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
-            .child(
+            .child(self.title_field(&uid, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .debug_selector(sel(format!("title:{uid}")))
                     .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
-                    .child(SharedString::from(node.title.clone())),
-            )
+                    .child(SharedString::from(node.title.clone()))
+                    .into_any_element()
+            }))
             .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
                 h.child(
                     div()
@@ -1794,6 +1848,16 @@ impl Render for WeaveWindow {
                         this.menu = None;
                         this.menu_input = None;
                         this.menu_subscription = None;
+                    }
+                    // A double-click on a title renames the node there.
+                    if ev.click_count >= 2 {
+                        if let Some(uid) = this.title_at(p) {
+                            this.canvas.cancel();
+                            // After the press: the window's own focus
+                            // handling would take the field's focus back.
+                            cx.defer_in(window, move |this, window, cx| this.edit_title(&uid, window, cx));
+                            return;
+                        }
                     }
                     this.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
                     cx.notify();

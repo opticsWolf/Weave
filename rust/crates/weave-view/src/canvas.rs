@@ -15,7 +15,7 @@ use serde_json::{json, Value as J};
 use crate::client::{Client, ViewError};
 use crate::form::Form;
 use crate::geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
-use crate::graph::{GraphModel, Stale, WireView};
+use crate::graph::{GraphModel, NodeView, Stale, WireView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -65,6 +65,13 @@ pub enum Gesture {
     Pan {
         last: Point,
     },
+    /// Resizing a node by its grip: where the pointer started (world) and
+    /// the node's size then.
+    Resize {
+        uid: String,
+        start: Point,
+        from: (f64, f64),
+    },
 }
 
 /// What a gesture did when it ended.
@@ -79,6 +86,7 @@ pub enum Outcome {
     /// it ([`CanvasView::kinds_for`]) and places one with
     /// [`CanvasView::place_connected`].
     Dropped { node: String, port: String, output: bool, at: Point },
+    Resized(String),
 }
 
 /// An alignment guide shown while dragging (world): a vertical line at
@@ -141,6 +149,11 @@ pub const SNAP_PX: f64 = 6.0;
 /// How close (screen pixels) a wire being drawn must come to a port it can
 /// reach to snap to it (Qt's `connection_snap_radius`).
 pub const WIRE_SNAP_PX: f64 = 20.0;
+/// How near (screen pixels) a node's bottom right corner a press must be
+/// to take its resize grip.
+pub const GRIP_PX: f64 = 14.0;
+/// A node is never resized narrower than this (Qt's `min_width`).
+pub const MIN_NODE_WIDTH: f64 = 100.0;
 /// How far a duplicate lands from what it copies (world units: a grid step).
 pub const DUPLICATE_OFFSET: f64 = 20.0;
 
@@ -659,6 +672,14 @@ impl<C: Client> CanvasView<C> {
 
     pub fn pointer_down(&mut self, screen: Point, button: Button, mods: Modifiers) {
         let world = self.viewport.to_world(screen);
+        let grip = if button == Button::Left { self.grip_at(screen) } else { None };
+        if let Some(uid) = grip {
+            let from = self.layout.node(&uid).map_or((0.0, 0.0), |b| (b.rect.w, b.rect.h));
+            self.selection = BTreeSet::from([uid.clone()]);
+            self.gesture = Gesture::Resize { uid, start: world, from };
+            self.generation += 1;
+            return;
+        }
         self.gesture = match (button, self.hit(screen)) {
             (Button::Middle, _) | (Button::Right, Hit::Empty) => Gesture::Pan { last: screen },
             // A wired input picks its wire up by that end, as in Qt.
@@ -759,12 +780,40 @@ impl<C: Client> CanvasView<C> {
                 }
             }
             Gesture::Band { to, .. } => *to = world,
+            Gesture::Resize { uid, start, from } => {
+                let (w, h) = (from.0 + world.x - start.x, from.1 + world.y - start.y);
+                let uid = uid.clone();
+                let least = self.least_size(&uid);
+                if let Some(n) = self.graph.nodes.get_mut(&uid) {
+                    n.size = Some((w.max(least.0).round(), h.max(least.1).round()));
+                }
+                self.layout = Layout::of(&self.graph, &self.metrics);
+            }
             Gesture::Pan { last } => {
                 self.viewport.pan_by(screen.x - last.x, screen.y - last.y);
                 *last = screen;
             }
         }
         self.generation += 1;
+    }
+
+    /// The node whose resize grip (its bottom right corner) is under
+    /// *screen*: not a minimized one.
+    pub fn grip_at(&self, screen: Point) -> Option<String> {
+        let p = self.viewport.to_world(screen);
+        let reach = GRIP_PX / self.viewport.zoom;
+        let b = self.layout.boxes.iter().rev().find(|b| b.rect.contains(p))?;
+        let (dx, dy) = (b.rect.x + b.rect.w - p.x, b.rect.y + b.rect.h - p.y);
+        let node = self.graph.nodes.get(&b.uid)?;
+        (!node.minimized && dx <= reach && dy <= reach).then(|| b.uid.clone())
+    }
+
+    /// The least size node *uid* resizes to: [`MIN_NODE_WIDTH`], and the
+    /// height its ports and form take.
+    pub fn least_size(&self, uid: &str) -> (f64, f64) {
+        let Some(n) = self.graph.nodes.get(uid) else { return (MIN_NODE_WIDTH, self.metrics.header) };
+        let natural = crate::geometry::node_box(&NodeView { size: None, minimized: false, ..n.clone() }, &self.metrics);
+        (MIN_NODE_WIDTH, natural.rect.h)
     }
 
     /// Shaken loose: every wire on *nodes* goes, in one `graph.apply`, and
@@ -868,6 +917,13 @@ impl<C: Client> CanvasView<C> {
                     (None, None) => Ok(Outcome::None),
                 }
             }
+            Gesture::Resize { uid, from, .. } => match self.graph.nodes.get(&uid).and_then(|n| n.size) {
+                Some(size) if size != from => self
+                    .client
+                    .call("node.resize", json!({"uid": uid, "size": [size.0, size.1]}))
+                    .map(|_| Outcome::Resized(uid)),
+                _ => Ok(Outcome::None),
+            },
             Gesture::Band { start, to, add } => {
                 let band = Rect::new(
                     start.x.min(to.x),

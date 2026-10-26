@@ -601,3 +601,34 @@ fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
     assert!(l.x >= frame.x && l.x + l.w <= frame.x + frame.w + 1e-9, "{l:?}");
     assert_eq!(zoom_label(v.viewport.zoom), "100%");
 }
+
+#[test]
+fn a_node_resizes_by_its_grip_in_one_step_and_not_below_its_content() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let r = v.layout.node(&a).unwrap().rect;
+    let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
+    assert_eq!(v.grip_at(grip), Some(a.clone()));
+    assert_eq!(v.grip_at(v.viewport.to_screen(Point::new(r.x + 10.0, r.y + r.h - 3.0))), None, "only the corner");
+    let none = Modifiers::default();
+    v.pointer_down(grip, Button::Left, none);
+    assert!(matches!(v.gesture, weave_view::Gesture::Resize { .. }));
+    let to = Point::new(grip.x + 80.0, grip.y + 40.0);
+    v.pointer_move(to);
+    assert_eq!(v.layout.node(&a).unwrap().rect.w, r.w + 80.0, "drawn as it goes");
+    assert!(matches!(v.pointer_up(to), Outcome::Resized(ref u) if *u == a));
+    assert_eq!(v.graph.nodes[&a].size, Some((r.w + 80.0, r.h + 40.0)), "the server has it");
+    assert!(v.undo().unwrap());
+    assert_eq!(v.layout.node(&a).unwrap().rect.w, r.w, "one undo step");
+
+    // Squeezed: no narrower than the least width, no shorter than its content.
+    let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
+    v.pointer_down(grip, Button::Left, none);
+    let to = Point::new(grip.x - 500.0, grip.y - 500.0);
+    v.pointer_move(to);
+    v.pointer_up(to);
+    let (w, h) = v.graph.nodes[&a].size.unwrap();
+    assert_eq!(w, weave_view::canvas::MIN_NODE_WIDTH);
+    assert_eq!(h, v.least_size(&a).1);
+    assert!(h >= r.h - 1.0, "the content still fits: {h} vs {}", r.h);
+}
