@@ -65,6 +65,11 @@ pub struct Geometry {
     pub trace_width: f64,
     pub trace_outline_width: f64,
     pub drag_width: f64,
+    /// The minimap's frame, outline, lens and node blocks.
+    pub map_radius: f64,
+    pub map_border_width: f64,
+    pub lens_radius: f64,
+    pub map_node_radius: f64,
 }
 
 /// Lace's classic 4px chassis.
@@ -93,6 +98,10 @@ pub const BASIC: Geometry = Geometry {
     trace_width: 2.0,
     trace_outline_width: 0.75,
     drag_width: 1.5,
+    map_radius: 4.0,
+    map_border_width: 1.0,
+    lens_radius: 2.0,
+    map_node_radius: 1.0,
 };
 
 /// Lace's 10px card chassis.
@@ -119,6 +128,10 @@ pub const NEO: Geometry = Geometry {
     trace_width: 3.5,
     trace_outline_width: 1.25,
     drag_width: 2.5,
+    map_radius: 10.0,
+    map_border_width: 1.5,
+    lens_radius: 4.0,
+    map_node_radius: 3.0,
 };
 
 /// The five Lace colours a basic theme is built from.
@@ -184,6 +197,43 @@ pub struct NodeTheme {
     pub trace_outline: Rgba,
     pub trace_shadow: Rgba,
     pub drag_color: Rgba,
+    pub map: MapColors,
+}
+
+/// The minimap's colours (Qt's `StyleCategory.MINIMAP` of a basic theme).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapColors {
+    pub bg: Rgba,
+    pub border: Rgba,
+    pub lens_fill: Rgba,
+    pub lens_border: Rgba,
+    /// A block whose node has no header colour.
+    pub node: Rgba,
+    /// Blocks are drawn at this opacity.
+    pub node_opacity: f64,
+    pub icon_hover: Rgba,
+    /// A button that is on (pinned, snapping), and the zoom label.
+    pub active: Rgba,
+    pub text: Rgba,
+    /// The corners a moved map can land in.
+    pub snap: Rgba,
+}
+
+impl MapColors {
+    pub fn of(p: &Palette) -> MapColors {
+        MapColors {
+            bg: with_alpha(p.surface, 200),
+            border: p.border,
+            lens_fill: with_alpha(p.accent, 40),
+            lens_border: with_alpha(p.accent, 110),
+            node: mix_rgb(p.border, p.text, 0.25, 255),
+            node_opacity: 0.6,
+            icon_hover: with_alpha(p.text, 30),
+            active: mix_rgb(p.text, p.surface, 0.3, 255),
+            text: mix_rgb(p.text, p.surface, 0.3, 255),
+            snap: with_alpha(p.accent, 140),
+        }
+    }
 }
 
 /// Node titles are light on every basic theme: all eight Lace accents are
@@ -269,6 +319,7 @@ impl NodeTheme {
             trace_outline: shade(if p.is_light { 32 } else { 64 }),
             trace_shadow: shade(if p.is_light { 24 } else { 48 }),
             drag_color: with_alpha(p.text, 200),
+            map: MapColors::of(&p),
         }
     }
 

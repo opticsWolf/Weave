@@ -46,9 +46,9 @@ Status: **has** means the GPUI shell does it now. **part** means it is partly th
 | Right-click the background: a search field with all nodes, a "Browse Nodes" tree by category, and File (New, Open, Save, Save As, Recent), Plugins..., Clear Canvas | `menu.py` `_build_registry_actions`, `SearchMenuController` | no | The shell, with kit `context_menu` and `popup_menu`. The searchable kind list is shared with the wire menu. |
 | Right-click a node: Duplicate, Delete, Group, Ungroup, Configure Group, Add Inspector, Mirror to Panel, header colour, Undo and Redo, with counts for a multi-selection ("Delete 3 Nodes") | `menu.py` `_build_node_actions`, `menu_submenus.py` | no | The shell. Actions are `weave-view` calls. |
 | Right-click a widget in a node: that widget's own menu (reset and so on) | `widgetcore` `get_binding_at`, `build_widget_menu` | no | After the node forms settle. |
-| Drag from a connected input picks its wire up (detach and re-route) | `connection_drag.py` `_try_detach` | no | `weave-view` gesture: pointer down on a wired input starts `Gesture::Wire` from the far end, and the old wire is removed in the same call. |
-| Snap to a port within `connection_snap_radius` while wiring | `connection_drag.py` | part: hit test only | `weave-view`: nearest compatible port within a radius in screen pixels. |
-| Shake a node to disconnect it | `states/shake_gesture.py` | no | `weave-view` drag gesture: detect direction reversals, then one `wire.disconnect` batch. |
+| Drag from a connected input picks its wire up (detach and re-route) | `connection_drag.py` `_try_detach` | has | `weave-view` gesture: pointer down on a wired input starts `Gesture::Wire` from the far end, and the old wire is removed in the same call. |
+| Snap to a port within `connection_snap_radius` while wiring | `connection_drag.py` | has (`WIRE_SNAP_PX`) | `weave-view`: nearest compatible port within a radius in screen pixels. |
+| Shake a node to disconnect it | `states/shake_gesture.py` | has | `weave-view` drag gesture: detect direction reversals, then one `wire.disconnect` batch. |
 
 ### 2.2 Minimap
 
@@ -60,9 +60,9 @@ Qt's `CanvasMinimap` (`canvas/minimap.py`, about 950 lines) has these features:
 - A viewport lens with rounded corners. Clicking or dragging on the map pans the main view.
 - Node blocks are drawn in their header colours. Its style comes from `StyleManager`, which can update it live.
 
-GPUI: **no**.
+GPUI: **has** (`weave-view/src/minimap.rs`, `weave-gpui/src/map.rs`). The snap button toggles the drag's edge snapping until grid snap lands (step 6). Corner and pin are kept in `$XDG_CONFIG_HOME/weave/gpui.json`.
 
-**Where it goes:**
+**Where it went:**
 - The maths goes into `weave-view`: map and world transform, lens rectangle, click-to-pan, and the corner snap rule.
 - The shell draws it as an overlay layer with a `canvas()` element. Its corner and pin state go into the window's settings.
 

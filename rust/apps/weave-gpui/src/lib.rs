@@ -56,6 +56,7 @@ use gpui_kit::{
 use serde_json::{json, Value as J};
 pub use weave_view;
 
+pub mod map;
 pub mod menu;
 pub mod theme;
 #[doc(hidden)]
@@ -311,6 +312,10 @@ pub struct WeaveWindow {
     /// and its height, eased as Qt eases them.
     slides: HashMap<String, Tween>,
     folds: HashMap<String, Fold>,
+    /// The minimap in its corner.
+    pub minimap: weave_view::minimap::Minimap,
+    /// The settings file the minimap's corner and pin are kept in.
+    pub settings: Option<std::path::PathBuf>,
 }
 
 fn sel(s: String) -> impl FnOnce() -> String {
@@ -357,6 +362,8 @@ impl WeaveWindow {
             font: None,
             slides: HashMap::new(),
             folds: HashMap::new(),
+            minimap: weave_view::minimap::Minimap::default(),
+            settings: None,
         }
     }
 
@@ -1762,6 +1769,7 @@ impl Render for WeaveWindow {
             }));
 
         let nodes = self.nodes(&shown.boxes, window, cx);
+        let minimap = self.minimap_overlay(window, cx);
         let catalog = self.menu_overlay(cx);
         let surface = div()
             .id("canvas")
@@ -1773,6 +1781,7 @@ impl Render for WeaveWindow {
             .bg(hsla(th.canvas_bg))
             .child(painter)
             .children(nodes)
+            .children(minimap)
             .children(catalog)
             .on_mouse_down(
                 MouseButton::Left,
@@ -1823,15 +1832,24 @@ impl Render for WeaveWindow {
                 }),
             )
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
-                if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
-                    let p = this.local(ev.position);
+                let p = this.local(ev.position);
+                let (was, due) = (this.minimap.minimized(), this.minimap.due());
+                if this.minimap_move(p) {
+                    cx.notify();
+                } else if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
                     this.canvas.pointer_move(p);
+                    cx.notify();
+                } else if this.minimap.minimized() != was || this.minimap.due() != due {
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    if this.minimap_release() {
+                        cx.notify();
+                        return;
+                    }
                     let p = this.local(ev.position);
                     let outcome = this.canvas.pointer_up(p);
                     match &outcome {

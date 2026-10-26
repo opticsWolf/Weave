@@ -599,6 +599,21 @@ impl<C: Client> CanvasView<C> {
         self.generation += 1;
     }
 
+    /// Centre *screen* on the world point *world*, zoom kept (a click on
+    /// the minimap).
+    pub fn center_on(&mut self, world: Point, screen: Rect) {
+        let z = self.viewport.zoom;
+        self.viewport.pan = Point::new(screen.x + screen.w / 2.0 - world.x * z, screen.y + screen.h / 2.0 - world.y * z);
+        self.generation += 1;
+    }
+
+    /// The minimap's transform for its *frame*: the content and what
+    /// *screen* shows, fitted in.
+    pub fn map_transform(&self, screen: Rect, frame: Rect) -> crate::minimap::MapTransform {
+        let ext = crate::minimap::extent(self.layout.bounds(), self.viewport.rect_to_world(screen));
+        crate::minimap::MapTransform::fit(ext, frame)
+    }
+
     /// Drop the gesture under way (a wire being drawn, a band), as Esc does.
     pub fn cancel(&mut self) {
         self.gesture = Gesture::Idle;

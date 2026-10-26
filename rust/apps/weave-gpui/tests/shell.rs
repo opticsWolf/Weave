@@ -394,3 +394,71 @@ fn the_catalog_a_dropped_wire_opens_filters_as_it_is_typed_into(cx: &mut TestApp
     assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(graph["wires"].as_array().unwrap().len(), 1, "placed and connected in one step");
 }
+
+#[gpui_kit::test]
+fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    use weave_view::minimap::Corner;
+    let mut s = open(cx, Box::new(Local::native()));
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    add(&mut s, "weave.math.arithmetic", [900.0, 700.0], json!({}));
+    let map = s.vcx.debug_bounds("minimap").expect("the minimap is drawn");
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some());
+    assert!(s.vcx.debug_bounds("minimap:zoom").is_some());
+
+    // A click on the map centres the canvas on that spot.
+    let pan = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.pan);
+    let spot = gpui_kit::point(map.origin.x + gpui_kit::px(60.0), map.origin.y + gpui_kit::px(110.0));
+    s.vcx.simulate_click(spot, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert_ne!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.pan), pan, "the canvas panned");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty() && w.canvas.band().is_none()));
+
+    // Fit and reset from its buttons; snap toggles.
+    click(&mut s, "minimap:fit".into());
+    assert_ne!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
+    click(&mut s, "minimap:reset".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
+    click(&mut s, "minimap:snap".into());
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.snap));
+
+    // Unpinned, it shrinks to an icon once the pointer has left, and a
+    // click on the icon brings it back.
+    click(&mut s, "minimap:pin".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| !w.minimap.pinned()));
+    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.minimap.due().is_some()), "a shrink is due");
+    std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:icon").is_some(), "an icon");
+    // The pointer resting on it grows it.
+    let icon = center(&mut s, "minimap:icon".into());
+    s.vcx.simulate_mouse_move(icon, None, Modifiers::none());
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some(), "grown on hover");
+    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(200.0), gpui_kit::px(500.0)), None, Modifiers::none());
+    std::thread::sleep(weave_view::minimap::LEAVE_DELAY + Duration::from_millis(20));
+    refresh(&mut s);
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    click(&mut s, "minimap:icon".into());
+    std::thread::sleep(Duration::from_millis(60));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("minimap:lens").is_some(), "grown back");
+
+    // A Ctrl-drag toward the bottom left lands it there.
+    click(&mut s, "minimap:pin".into());
+    let from = center(&mut s, "minimap:lens".into());
+    let ctrl = Modifiers { control: true, ..Modifiers::none() };
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, ctrl);
+    let to = gpui_kit::point(gpui_kit::px(150.0), gpui_kit::px(700.0));
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, ctrl);
+    s.vcx.simulate_mouse_up(to, MouseButton::Left, ctrl);
+    s.vcx.run_until_parked();
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.minimap.corner), Corner::BottomLeft);
+}

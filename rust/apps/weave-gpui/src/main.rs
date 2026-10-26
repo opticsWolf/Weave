@@ -89,6 +89,10 @@ fn main() {
         eprintln!("weave-gpui: {e}");
         std::process::exit(1)
     });
+    // The minimap's corner and pin, as the last window left them.
+    if let Some(path) = weave_gpui::map::default_settings_path() {
+        window.use_settings(path);
+    }
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         weave_gpui::bind_keys(cx);

@@ -537,3 +537,67 @@ fn shaking_a_node_disconnects_it_in_one_step() {
     v.pointer_up(Point::new(grab.x, grab.y));
     assert_eq!(v.graph.wires.len(), 2);
 }
+
+#[test]
+fn the_minimap_snaps_to_corners_hides_and_pans_the_canvas() {
+    use std::time::{Duration, Instant};
+    use weave_view::minimap::*;
+    let screen = Rect::new(0.0, 0.0, 1000.0, 700.0);
+    let t0 = Instant::now();
+    let mut m = Minimap::default();
+    assert_eq!(m.corner, Corner::TopRight);
+    assert!(m.pinned() && !m.minimized());
+    let f = m.frame(screen, t0);
+    assert_eq!((f.x, f.y, f.w, f.h), (780.0, 20.0, 200.0, 150.0));
+    let b = buttons(f, &m.size);
+    assert_eq!(b.iter().map(|x| x.0).collect::<Vec<_>>(), MapButton::ALL);
+    assert_eq!(b[3].1.x + b[3].1.w, f.x + f.w - 6.0, "fit is rightmost");
+
+    // Ctrl-drag toward the bottom left and let go: it lands in that corner.
+    let grab = Point::new(f.x + 50.0, f.y + 100.0);
+    assert_eq!(m.press(grab, f, true), Some(MapPress::Move));
+    m.drag(Point::new(150.0, 560.0));
+    assert_eq!(m.snap_frames(screen).len(), 4);
+    assert_eq!(m.frame(screen, t0).x, 100.0, "follows the pointer");
+    assert!(m.release(screen, t0));
+    assert_eq!(m.corner, Corner::BottomLeft);
+    let f = m.frame(screen, t0);
+    assert_eq!((f.x, f.y), (20.0, 530.0));
+    assert_eq!(Corner::from_name("BOTTOM_LEFT"), Some(Corner::BottomLeft));
+
+    // Unpinned, it shrinks a while after the pointer leaves and grows back.
+    m.hover(true, t0);
+    m.toggle_pin(t0);
+    assert!(!m.pinned() && m.due().is_none(), "the pointer is on it");
+    m.hover(false, t0);
+    assert!(!m.tick(t0 + Duration::from_millis(100)));
+    assert!(m.tick(t0 + LEAVE_DELAY));
+    assert!(m.minimized());
+    let t1 = t0 + LEAVE_DELAY;
+    assert!(m.animating(t1 + Duration::from_millis(10)));
+    assert_eq!(m.frame(screen, t1 + ANIMATION).w, 40.0, "the icon");
+    m.hover(true, t1 + ANIMATION);
+    assert!(m.tick(t1 + ANIMATION + ENTER_DELAY));
+    assert!(!m.minimized());
+    // A click on the icon grows it at once.
+    m.hover(false, t1);
+    m.tick(t1 + Duration::from_secs(1));
+    let icon = m.frame(screen, t1 + Duration::from_secs(2));
+    assert_eq!(m.press(Point::new(icon.x + 5.0, icon.y + 5.0), icon, false), Some(MapPress::Expand));
+
+    // A click on the map centres the canvas there.
+    let mut v = view();
+    add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    add(&mut v, "weave.math.arithmetic", (900.0, 600.0), json!({}));
+    let frame = Rect::new(780.0, 20.0, 200.0, 150.0);
+    let map = v.map_transform(screen, frame);
+    let target = map.to_map(Point::new(900.0, 600.0));
+    let w = map.to_world(target);
+    v.center_on(w, screen);
+    let mid = v.viewport.to_world(Point::new(500.0, 350.0));
+    assert!((mid.x - 900.0).abs() < 1e-6 && (mid.y - 600.0).abs() < 1e-6);
+    // The lens is the canvas's view, inside the frame.
+    let l = lens(&v.map_transform(screen, frame), &v.viewport, screen);
+    assert!(l.x >= frame.x && l.x + l.w <= frame.x + frame.w + 1e-9, "{l:?}");
+    assert_eq!(zoom_label(v.viewport.zoom), "100%");
+}
