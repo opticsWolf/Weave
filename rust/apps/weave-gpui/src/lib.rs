@@ -56,6 +56,7 @@ use gpui_kit::{
 use serde_json::{json, Value as J};
 pub use weave_view;
 
+pub mod icons;
 pub mod map;
 pub mod menu;
 pub mod theme;
@@ -441,6 +442,25 @@ impl WeaveWindow {
         let s = self.canvas.viewport.to_screen(world);
         let o = self.area.get().origin;
         point(o.x + px(s.x as f32), o.y + px(s.y as f32))
+    }
+
+    /// The kind's icon left of node *node*'s title, tinted *ink*, as tall
+    /// as the title's line and `header_item_spacing / 3` before it.
+    fn header_icon(&self, node: &NodeView, ink: Rgba, bold: bool, z: f32) -> Option<AnyElement> {
+        let stem = self.canvas.kinds.get(&node.kind)?["meta"]["icon"].as_str()?.to_string();
+        let svg = icons::header_icon(&stem, if bold { 700 } else { 400 })?;
+        let side = (TITLE_PX * 1.3).round() * z;
+        Some(
+            gpui_kit::svg()
+                .data(&svg)
+                .debug_selector(sel(format!("icon:{}", node.uid)))
+                .flex_none()
+                .size(px(side))
+                // The row's gap is 8; Qt leaves a third of its 10 here.
+                .mr(px((10.0 / 3.0 - 8.0) * z))
+                .text_color(hsla(ink))
+                .into_any_element(),
+        )
     }
 
     /// The node whose title (its header, short of the slider and the
@@ -1601,6 +1621,7 @@ impl WeaveWindow {
             .text_size(px(TITLE_PX * z))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
+            .children(self.header_icon(node, title, selected, z))
             .child(self.title_field(&uid, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
