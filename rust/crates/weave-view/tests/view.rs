@@ -441,3 +441,99 @@ fn a_port_disconnects_all_its_wires_in_one_step_and_search_finds_kinds() {
     let takes = v.search_kinds_for(&a, "result", true, "arith");
     assert!(takes.iter().any(|(k, _)| *k == v.graph.nodes[&a].kind));
 }
+
+#[test]
+fn a_wired_input_picks_its_wire_up_and_a_wire_snaps_to_a_near_port() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let spot = |v: &CanvasView<Local>, uid: &str, name: &str| {
+        v.viewport.to_screen(v.layout.node(uid).unwrap().ports.iter().find(|p| p.name == name).unwrap().at)
+    };
+    let none = Modifiers::default();
+
+    // Snapping: let go 12 px off input A, which it reaches, and it connects.
+    v.pointer_down(spot(&v, &a, "result"), Button::Left, none);
+    let near = Point::new(spot(&v, &m, "A").x + 12.0, spot(&v, &m, "A").y);
+    v.pointer_move(near);
+    assert_eq!(v.snap_target(near).map(|t| t.1), Some("A".to_string()));
+    assert_eq!(v.pending_wire().unwrap()[3], v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at);
+    assert!(matches!(v.pointer_up(near), Outcome::Connected { ref input, .. } if input == "A"));
+    assert!(v.graph.wire_into(&m, "A").is_some());
+
+    // Picked up by its input and put back: nothing changes.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    assert!(v.detached_wire().is_some(), "the wire is picked up");
+    assert!(matches!(v.pointer_up(spot(&v, &m, "A")), Outcome::None));
+    assert!(v.graph.wire_into(&m, "A").is_some());
+
+    // Moved to input B: one step.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    let outcome = v.pointer_up(spot(&v, &m, "B"));
+    assert!(matches!(outcome, Outcome::Connected { ref input, .. } if input == "B"), "{outcome:?}");
+    assert!(v.graph.wire_into(&m, "A").is_none() && v.graph.wire_into(&m, "B").is_some());
+    assert!(v.undo().unwrap());
+    assert!(v.graph.wire_into(&m, "A").is_some() && v.graph.wire_into(&m, "B").is_none(), "one undo step");
+
+    // Let go over nothing: removed, and the catalog is offered for its source.
+    v.pointer_down(spot(&v, &m, "A"), Button::Left, none);
+    let far = Point::new(spot(&v, &m, "A").x + 200.0, spot(&v, &m, "A").y + 300.0);
+    v.pointer_move(far);
+    let outcome = v.pointer_up(far);
+    assert!(matches!(outcome, Outcome::Dropped { ref node, output: true, .. } if *node == a), "{outcome:?}");
+    assert!(v.graph.wires.is_empty());
+}
+
+#[test]
+fn shaking_a_node_disconnects_it_in_one_step() {
+    let mut v = view();
+    v.snap = false;
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let c = add(&mut v, "weave.math.arithmetic", (600.0, 0.0), json!({}));
+    let spot = |v: &CanvasView<Local>, uid: &str, name: &str| {
+        v.viewport.to_screen(v.layout.node(uid).unwrap().ports.iter().find(|p| p.name == name).unwrap().at)
+    };
+    let none = Modifiers::default();
+    for (src, dst) in [(&a, &m), (&m, &c)] {
+        v.pointer_down(spot(&v, src, "result"), Button::Left, none);
+        v.pointer_up(spot(&v, dst, "A"));
+    }
+    assert_eq!(v.graph.wires.len(), 2);
+
+    // A slow drag back and forth is a move, not a shake.
+    let hm = v.layout.node(&m).unwrap().header;
+    let grab = at(&v, hm.x + 10.0, hm.y + 5.0);
+    v.pointer_down(grab, Button::Left, none);
+    v.pointer_move(Point::new(grab.x + 10.0, grab.y));
+    v.pointer_move(Point::new(grab.x, grab.y));
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert_eq!(v.graph.wires.len(), 2, "short strokes are not a shake");
+
+    // Four reversals of 60-unit strokes: both wires go, the node stays put.
+    v.shake_to_disconnect = true;
+    v.pointer_down(grab, Button::Left, none);
+    for i in 0..6 {
+        let x = if i % 2 == 0 { grab.x + 60.0 } else { grab.x };
+        v.pointer_move(Point::new(x, grab.y));
+    }
+    assert!(v.graph.wires.is_empty(), "shaken off");
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert!(v.graph.wires.is_empty());
+    // One undo for the move, one for the shake.
+    assert!(v.undo().unwrap());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.wires.len(), 2, "the shake was one step");
+
+    // Turned off, the same shake only moves the node.
+    v.shake_to_disconnect = false;
+    let hm = v.layout.node(&m).unwrap().header;
+    let grab = at(&v, hm.x + 10.0, hm.y + 5.0);
+    v.pointer_down(grab, Button::Left, none);
+    for i in 0..6 {
+        let x = if i % 2 == 0 { grab.x + 60.0 } else { grab.x };
+        v.pointer_move(Point::new(x, grab.y));
+    }
+    v.pointer_up(Point::new(grab.x, grab.y));
+    assert_eq!(v.graph.wires.len(), 2);
+}

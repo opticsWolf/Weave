@@ -15,7 +15,7 @@ use serde_json::{json, Value as J};
 use crate::client::{Client, ViewError};
 use crate::form::Form;
 use crate::geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
-use crate::graph::{GraphModel, Stale};
+use crate::graph::{GraphModel, Stale, WireView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -42,13 +42,18 @@ pub enum Gesture {
         moved: bool,
         /// The node grabbed: the one snapped to the guides.
         anchor: String,
+        /// The pointer's last place (world) and the shake it is tracing.
+        last: Point,
+        shake: Shake,
     },
-    /// A wire from a port to the pointer.
+    /// A wire from a port to the pointer: a new one, or one picked up by
+    /// its input end (`detached`), which is drawn from its source instead.
     Wire {
         node: String,
         port: String,
         output: bool,
         to: Point,
+        detached: Option<WireView>,
     },
     /// A rubber band (world corners).
     Band {
@@ -84,9 +89,58 @@ pub struct Guide {
     pub at: f64,
 }
 
+/// A shake while dragging, as Qt's `OptimizedShakeRecognizer` reads one:
+/// [`SHAKE_CHANGES`] reversals of horizontal direction, each after a stroke
+/// of [`SHAKE_STROKE`] world units, within [`SHAKE_WINDOW`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shake {
+    changes: u32,
+    last_dx: f64,
+    stroke: f64,
+    since: Option<std::time::Instant>,
+}
+
+impl Default for Shake {
+    fn default() -> Self {
+        Shake { changes: 0, last_dx: 0.0, stroke: 0.0, since: None }
+    }
+}
+
+pub const SHAKE_CHANGES: u32 = 4;
+pub const SHAKE_STROKE: f64 = 50.0;
+pub const SHAKE_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Shake {
+    /// Take a horizontal move *dx* at *now*; `true` when it completes a shake.
+    pub fn update(&mut self, dx: f64, now: std::time::Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        if now.duration_since(since) > SHAKE_WINDOW {
+            *self = Shake { since: Some(now), ..Shake::default() };
+            return false;
+        }
+        if dx.abs() < 2.0 {
+            return false;
+        }
+        if self.last_dx != 0.0 && (dx > 0.0) != (self.last_dx > 0.0) && self.stroke >= SHAKE_STROKE {
+            self.changes += 1;
+            self.stroke = 0.0;
+        }
+        self.last_dx = dx;
+        self.stroke += dx.abs();
+        if self.changes >= SHAKE_CHANGES {
+            *self = Shake { since: Some(now), ..Shake::default() };
+            return true;
+        }
+        false
+    }
+}
+
 /// How close (screen pixels) an edge or centre must come to another node's
 /// to snap to it.
 pub const SNAP_PX: f64 = 6.0;
+/// How close (screen pixels) a wire being drawn must come to a port it can
+/// reach to snap to it (Qt's `connection_snap_radius`).
+pub const WIRE_SNAP_PX: f64 = 20.0;
 /// How far a duplicate lands from what it copies (world units: a grid step).
 pub const DUPLICATE_OFFSET: f64 = 20.0;
 
@@ -121,6 +175,8 @@ pub struct CanvasView<C: Client> {
     pub viewport: Viewport,
     pub metrics: Metrics,
     pub selection: BTreeSet<String>,
+    /// Shaking a dragged node disconnects it (Qt's `shake_to_disconnect`).
+    pub shake_to_disconnect: bool,
     pub gesture: Gesture,
     /// Each node kind's declaration (`graph.kinds`), for its form.
     pub kinds: BTreeMap<String, J>,
@@ -159,6 +215,7 @@ impl<C: Client> CanvasView<C> {
             viewport: Viewport::default(),
             metrics,
             selection: BTreeSet::new(),
+            shake_to_disconnect: true,
             gesture: Gesture::Idle,
             kinds,
             generation: 0,
@@ -527,7 +584,7 @@ impl<C: Client> CanvasView<C> {
     }
 
     /// Remove one wire (the input it feeds).
-    pub fn remove_wire(&mut self, wire: &crate::graph::WireView) -> Result<(), ViewError> {
+    pub fn remove_wire(&mut self, wire: &WireView) -> Result<(), ViewError> {
         self.client.call("wire.disconnect", json!({"dst": wire.dst, "input": wire.input}))?;
         self.sync()?;
         Ok(())
@@ -589,8 +646,15 @@ impl<C: Client> CanvasView<C> {
         let world = self.viewport.to_world(screen);
         self.gesture = match (button, self.hit(screen)) {
             (Button::Middle, _) | (Button::Right, Hit::Empty) => Gesture::Pan { last: screen },
+            // A wired input picks its wire up by that end, as in Qt.
+            (Button::Left, Hit::Port { node, name, output: false })
+                if self.graph.wires.iter().any(|w| w.dst == node && w.input == name) =>
+            {
+                let w = self.graph.wires.iter().find(|w| w.dst == node && w.input == name).cloned().expect("found");
+                Gesture::Wire { node: w.src.clone(), port: w.output.clone(), output: true, to: world, detached: Some(w) }
+            }
             (Button::Left, Hit::Port { node, name, output }) => {
-                Gesture::Wire { node, port: name, output, to: world }
+                Gesture::Wire { node, port: name, output, to: world, detached: None }
             }
             (Button::Left, Hit::Node { uid, .. }) => {
                 if mods.shift || mods.control {
@@ -605,7 +669,7 @@ impl<C: Client> CanvasView<C> {
                     .iter()
                     .filter_map(|u| Some((u.clone(), self.graph.nodes.get(u)?.pos)))
                     .collect();
-                Gesture::Drag { start: world, from, moved: false, anchor: uid }
+                Gesture::Drag { start: world, from, moved: false, anchor: uid, last: world, shake: Shake::default() }
             }
             (Button::Left, _) => {
                 if !(mods.shift || mods.control) {
@@ -622,7 +686,9 @@ impl<C: Client> CanvasView<C> {
         let world = self.viewport.to_world(screen);
         match &mut self.gesture {
             Gesture::Idle => return,
-            Gesture::Drag { start, from, moved, anchor } => {
+            Gesture::Drag { start, from, moved, anchor, last, shake } => {
+                let shaken = self.shake_to_disconnect && shake.update(world.x - last.x, std::time::Instant::now());
+                *last = world;
                 let (mut dx, mut dy) = (world.x - start.x, world.y - start.y);
                 self.guides.clear();
                 if self.snap {
@@ -666,8 +732,17 @@ impl<C: Client> CanvasView<C> {
                 }
                 // Curves while dragging: routing every move would lag.
                 self.layout = Layout::of(&self.graph, &self.metrics);
+                if shaken {
+                    let nodes: Vec<String> = from.keys().cloned().collect();
+                    self.shake_off(&nodes);
+                }
             }
-            Gesture::Wire { to, .. } => *to = world,
+            Gesture::Wire { .. } => {
+                let snapped = self.snap_target(screen).map(|(_, _, _, at)| at);
+                if let Gesture::Wire { to, .. } = &mut self.gesture {
+                    *to = snapped.unwrap_or(world);
+                }
+            }
             Gesture::Band { to, .. } => *to = world,
             Gesture::Pan { last } => {
                 self.viewport.pan_by(screen.x - last.x, screen.y - last.y);
@@ -677,10 +752,36 @@ impl<C: Client> CanvasView<C> {
         self.generation += 1;
     }
 
+    /// Shaken loose: every wire on *nodes* goes, in one `graph.apply`, and
+    /// the drag carries on from where the nodes are.
+    fn shake_off(&mut self, nodes: &[String]) {
+        let ops: Vec<J> = self
+            .graph
+            .wires
+            .iter()
+            .filter(|w| nodes.contains(&w.src) || nodes.contains(&w.dst))
+            .map(|w| json!({"op": "disconnect", "dst": w.dst, "input": w.input}))
+            .collect();
+        if ops.is_empty() || self.client.call("graph.apply", json!({"label": "Shake to disconnect", "ops": ops})).is_err() {
+            return;
+        }
+        let held: Vec<(String, (f64, f64))> =
+            nodes.iter().filter_map(|u| Some((u.clone(), self.graph.nodes.get(u)?.pos))).collect();
+        let _ = self.sync();
+        for (u, pos) in held {
+            if let Some(n) = self.graph.nodes.get_mut(&u) {
+                n.pos = pos;
+            }
+        }
+        self.layout = Layout::of(&self.graph, &self.metrics);
+    }
+
     pub fn pointer_up(&mut self, screen: Point) -> Outcome {
         let gesture = std::mem::replace(&mut self.gesture, Gesture::Idle);
         self.guides.clear();
         self.generation += 1;
+        // Whether a picked-up wire was removed (the outcome may not say so).
+        let mut changed = false;
         let result = match gesture {
             Gesture::Drag { from, moved: true, .. } => {
                 let moves: serde_json::Map<String, J> = from
@@ -697,23 +798,61 @@ impl<C: Client> CanvasView<C> {
                     Err(e) => Err(e),
                 }
             }
-            Gesture::Wire { node, port, output, .. } => match self.hit(screen) {
-                Hit::Port { node: other, name, output: other_output }
-                    if other_output != output && other != node =>
-                {
-                    let (src, out, dst, input) =
-                        if output { (node, port, other, name) } else { (other, name, node, port) };
-                    match self.client.call(
-                        "wire.connect",
-                        json!({"src": src, "output": out, "dst": dst, "input": input, "replace": true}),
-                    ) {
-                        Ok(_) => Ok(Outcome::Connected { src, output: out, dst, input }),
-                        Err(e) => Ok(Outcome::Refused(e)),
+            Gesture::Wire { node, port, output, detached, .. } => {
+                let target = match self.hit(screen) {
+                    Hit::Port { node: other, name, output: other_output } if other_output != output && other != node => {
+                        Some((other, name))
                     }
+                    _ => self.snap_target_for(&node, &port, output, screen).map(|(n, p, _, _)| (n, p)),
+                };
+                match (target, detached) {
+                    // Put back where it was: nothing changed.
+                    (Some((n, p)), Some(w)) if n == w.dst && p == w.input => Ok(Outcome::None),
+                    // Moved to another input: one step.
+                    (Some((dst, input)), Some(w)) => {
+                        let ops = json!([
+                            {"op": "disconnect", "dst": w.dst, "input": w.input},
+                            {"op": "connect", "src": w.src, "output": w.output, "dst": dst, "input": input},
+                        ]);
+                        match self.client.call("graph.apply", json!({"label": "Reconnect", "ops": ops})) {
+                            Ok(_) => Ok(Outcome::Connected { src: w.src, output: w.output, dst, input }),
+                            Err(e) => Ok(Outcome::Refused(e)),
+                        }
+                    }
+                    (Some((other, name)), None) => {
+                        let (src, out, dst, input) =
+                            if output { (node, port, other, name) } else { (other, name, node, port) };
+                        match self.client.call(
+                            "wire.connect",
+                            json!({"src": src, "output": out, "dst": dst, "input": input, "replace": true}),
+                        ) {
+                            Ok(_) => Ok(Outcome::Connected { src, output: out, dst, input }),
+                            Err(e) => Ok(Outcome::Refused(e)),
+                        }
+                    }
+                    // Let go over nothing: a picked-up wire is removed, and
+                    // either way the shell offers what can take its source.
+                    (None, detached) if matches!(self.hit(screen), Hit::Empty) => {
+                        let removed = match &detached {
+                            Some(w) => self.client.call("wire.disconnect", json!({"dst": w.dst, "input": w.input})).map(|_| ()),
+                            None => Ok(()),
+                        };
+                        changed = detached.is_some();
+                        match removed {
+                            Ok(()) => Ok(Outcome::Dropped { node, port, output, at: self.viewport.to_world(screen) }),
+                            Err(e) => Ok(Outcome::Refused(e)),
+                        }
+                    }
+                    (None, Some(w)) => {
+                        changed = true;
+                        match self.client.call("wire.disconnect", json!({"dst": w.dst, "input": w.input})) {
+                            Ok(_) => Ok(Outcome::None),
+                            Err(e) => Ok(Outcome::Refused(e)),
+                        }
+                    }
+                    (None, None) => Ok(Outcome::None),
                 }
-                Hit::Empty => Ok(Outcome::Dropped { node, port, output, at: self.viewport.to_world(screen) }),
-                _ => Ok(Outcome::None),
-            },
+            }
             Gesture::Band { start, to, add } => {
                 let band = Rect::new(
                     start.x.min(to.x),
@@ -732,7 +871,7 @@ impl<C: Client> CanvasView<C> {
         };
         match result {
             Ok(outcome) => {
-                if !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. }) {
+                if changed || !matches!(outcome, Outcome::None | Outcome::Selected(_) | Outcome::Dropped { .. }) {
                     if let Err(e) = self.sync() {
                         return Outcome::Refused(e);
                     }
@@ -755,8 +894,46 @@ impl<C: Client> CanvasView<C> {
     }
 
     /// The wire being drawn, if any: from its port to the pointer (world).
+    /// The port a wire being drawn snaps to under the pointer *screen*: the
+    /// nearest one it can reach within [`WIRE_SNAP_PX`], `(node, port,
+    /// output, its spot)`.
+    pub fn snap_target(&self, screen: Point) -> Option<(String, String, bool, Point)> {
+        let Gesture::Wire { node, port, output, .. } = &self.gesture else { return None };
+        self.snap_target_for(node, port, *output, screen)
+    }
+
+    fn snap_target_for(&self, node: &str, port: &str, output: bool, screen: Point) -> Option<(String, String, bool, Point)> {
+        let from = self.port_type(node, port, output)?;
+        let mut best: Option<(f64, &crate::geometry::PortSpot)> = None;
+        for spot in self.layout.boxes.iter().flat_map(|b| b.ports.iter()) {
+            if spot.node == node || spot.output == output {
+                continue;
+            }
+            let s = self.viewport.to_screen(spot.at);
+            let d = (s.x - screen.x).hypot(s.y - screen.y);
+            if d > WIRE_SNAP_PX || best.is_some_and(|(b, _)| b <= d) {
+                continue;
+            }
+            let Some(ty) = self.port_type(&spot.node, &spot.name, spot.output) else { continue };
+            let ok = if output { self.types_connect(&from, &ty) } else { self.types_connect(&ty, &from) };
+            if ok {
+                best = Some((d, spot));
+            }
+        }
+        best.map(|(_, s)| (s.node.clone(), s.name.clone(), s.output, s.at))
+    }
+
+    /// The wire picked up by its input end, while it is being moved (the
+    /// painter leaves it out and draws the pending wire instead).
+    pub fn detached_wire(&self) -> Option<&WireView> {
+        match &self.gesture {
+            Gesture::Wire { detached, .. } => detached.as_ref(),
+            _ => None,
+        }
+    }
+
     pub fn pending_wire(&self) -> Option<[Point; 4]> {
-        let Gesture::Wire { node, port, output, to } = &self.gesture else {
+        let Gesture::Wire { node, port, output, to, .. } = &self.gesture else {
             return None;
         };
         let from = self.layout.node(node)?.ports.iter().find(|p| &p.name == port && p.output == *output)?.at;

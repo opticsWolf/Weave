@@ -1597,8 +1597,13 @@ impl Render for WeaveWindow {
         let g = th.geometry;
         let z = vp.zoom as f32;
         let mut strokes: Vec<Stroke> = Vec::new();
+        let detached = self.canvas.detached_wire().cloned();
         for &i in &shown.wires {
             let w = &self.canvas.layout.wires[i];
+            // A wire picked up by its input end is drawn as the pending wire.
+            if detached.as_ref() == Some(&w.wire) {
+                continue;
+            }
             let line = w.polyline(32);
             let color = if w.dangling {
                 [255, 70, 70, 255]
