@@ -165,6 +165,12 @@ pub struct Copied {
     pub wires: Vec<(usize, String, usize, String)>,
 }
 
+/// The layout while the pointer moves: in wire *style*, unless that is the
+/// router's (too slow for every move), then in curves.
+fn quick_layout(graph: &GraphModel, metrics: &Metrics, style: WireStyle) -> Layout {
+    Layout::styled(graph, metrics, if style.cheap() { style } else { WireStyle::Curve })
+}
+
 fn new_uid() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -199,6 +205,11 @@ pub struct CanvasView<C: Client> {
     pub wire_style: WireStyle,
     /// Whether a drag snaps to other nodes' edges and centres.
     pub snap: bool,
+    /// Whether a dragged node lands on the grid (Qt's `snapping_enabled`).
+    pub grid_snap: bool,
+    /// The grid drawn (a shell's) and snapped to, and its spacing.
+    pub grid_type: crate::grid::GridType,
+    pub grid: f64,
     /// The guides of the drag in progress.
     pub guides: Vec<Guide>,
     /// Which port types connect to which (`types.connects`), when the server
@@ -233,6 +244,9 @@ impl<C: Client> CanvasView<C> {
             kinds,
             generation: 0,
             wire_style: WireStyle::Curve,
+            grid_snap: false,
+            grid_type: crate::grid::GridType::default(),
+            grid: crate::grid::SPACING,
             snap: true,
             guides: Vec::new(),
             connects: None,
@@ -605,11 +619,30 @@ impl<C: Client> CanvasView<C> {
 
     /// Zoom to 1 about the middle of *screen*.
     pub fn reset_zoom(&mut self, screen: Rect) {
+        // On the content's middle, as Qt's `reset_zoom`; on the screen's
+        // own middle when there is none.
         let mid = Point::new(screen.x + screen.w / 2.0, screen.y + screen.h / 2.0);
-        let world = self.viewport.to_world(mid);
+        let world = self.layout.bounds().map_or_else(
+            || self.viewport.to_world(mid),
+            |b| Point::new(b.x + b.w / 2.0, b.y + b.h / 2.0),
+        );
         self.viewport.zoom = 1.0;
-        self.viewport.pan = Point::new(mid.x - world.x, mid.y - world.y);
-        self.generation += 1;
+        self.center_on(world, screen);
+    }
+
+    /// Frame the selection's nodes (Qt's `_focus_on_item`: a small one
+    /// zooms in, up to the most, a large one out), with 5 % round it; with
+    /// nothing selected, fit everything.
+    pub fn focus_selection(&mut self, screen: Rect) {
+        let r = self.selection.iter().filter_map(|u| self.layout.node(u)).map(|b| b.rect).reduce(|a, b| a.union(&b));
+        match r {
+            Some(r) => {
+                let (mx, my) = (r.w * 0.05, r.h * 0.05);
+                self.viewport.fit(Rect::new(r.x - mx, r.y - my, r.w + 2.0 * mx, r.h + 2.0 * my), screen, 0.0);
+                self.generation += 1;
+            }
+            None => self.fit(screen),
+        }
     }
 
     /// Centre *screen* on the world point *world*, zoom kept (a click on
@@ -767,7 +800,7 @@ impl<C: Client> CanvasView<C> {
                     }
                 }
                 // Curves while dragging: routing every move would lag.
-                self.layout = Layout::of(&self.graph, &self.metrics);
+                self.layout = quick_layout(&self.graph, &self.metrics, self.wire_style);
                 if shaken {
                     let nodes: Vec<String> = from.keys().cloned().collect();
                     self.shake_off(&nodes);
@@ -787,7 +820,7 @@ impl<C: Client> CanvasView<C> {
                 if let Some(n) = self.graph.nodes.get_mut(&uid) {
                     n.size = Some((w.max(least.0).round(), h.max(least.1).round()));
                 }
-                self.layout = Layout::of(&self.graph, &self.metrics);
+                self.layout = quick_layout(&self.graph, &self.metrics, self.wire_style);
             }
             Gesture::Pan { last } => {
                 self.viewport.pan_by(screen.x - last.x, screen.y - last.y);
@@ -837,7 +870,7 @@ impl<C: Client> CanvasView<C> {
                 n.pos = pos;
             }
         }
-        self.layout = Layout::of(&self.graph, &self.metrics);
+        self.layout = quick_layout(&self.graph, &self.metrics, self.wire_style);
     }
 
     pub fn pointer_up(&mut self, screen: Point) -> Outcome {
@@ -848,6 +881,13 @@ impl<C: Client> CanvasView<C> {
         let mut changed = false;
         let result = match gesture {
             Gesture::Drag { from, moved: true, .. } => {
+                if self.grid_snap {
+                    for uid in from.keys() {
+                        if let Some(n) = self.graph.nodes.get_mut(uid) {
+                            n.pos = crate::grid::snap(n.pos, self.grid);
+                        }
+                    }
+                }
                 let moves: serde_json::Map<String, J> = from
                     .keys()
                     .filter_map(|u| {

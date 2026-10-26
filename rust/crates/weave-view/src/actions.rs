@@ -34,6 +34,9 @@ pub const RESET_ZOOM: &str = "weave.canvas.reset-zoom";
 pub const ARRANGE: &str = "weave.canvas.arrange";
 pub const WIRE_STYLE: &str = "weave.canvas.toggle-wire-style";
 pub const CANCEL: &str = "weave.canvas.cancel";
+pub const FOCUS: &str = "weave.canvas.focus-selection";
+pub const GRID_TYPE: &str = "weave.canvas.cycle-grid";
+pub const GRID_SNAP: &str = "weave.canvas.toggle-grid-snap";
 
 /// Every canvas command, in menu order.
 pub const ACTIONS: &[ActionSpec] = &[
@@ -50,7 +53,10 @@ pub const ACTIONS: &[ActionSpec] = &[
     a(FIT, "Fit View", &["home"]),
     a(RESET_ZOOM, "Reset Zoom", &["secondary-0"]),
     a(ARRANGE, "Arrange", &["secondary-shift-a"]),
+    a(FOCUS, "Focus Selection", &["f"]),
     a(WIRE_STYLE, "Toggle Wire Style", &[]),
+    a(GRID_TYPE, "Cycle Grid", &[]),
+    a(GRID_SNAP, "Toggle Grid Snapping", &[]),
     a(CANCEL, "Cancel", &["escape"]),
 ];
 

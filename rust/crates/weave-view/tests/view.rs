@@ -402,18 +402,31 @@ fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
 }
 
 #[test]
-fn reset_zoom_keeps_the_middle_of_the_screen() {
+fn reset_zoom_centres_the_content_and_focus_frames_the_selection() {
     let mut v = view();
     v.viewport = Viewport { pan: Point::new(30.0, -10.0), zoom: 2.5 };
     let screen = Rect::new(0.0, 0.0, 800.0, 600.0);
     let mid = Point::new(400.0, 300.0);
+    // Nothing on the canvas: the middle of the screen stays put.
     let before = v.viewport.to_world(mid);
     v.reset_zoom(screen);
     assert_eq!(v.viewport.zoom, 1.0);
     let after = v.viewport.to_world(mid);
     assert!((before.x - after.x).abs() < 1e-9 && (before.y - after.y).abs() < 1e-9);
+    // With content: its middle comes to the screen's.
+    let a = add(&mut v, "weave.math.arithmetic", (1000.0, 1000.0), json!({}));
+    v.reset_zoom(screen);
+    let b = v.layout.bounds().unwrap();
+    let at = v.viewport.to_world(mid);
+    assert!((at.x - (b.x + b.w / 2.0)).abs() < 1e-9 && (at.y - (b.y + b.h / 2.0)).abs() < 1e-9);
+    // Focus: the selected node fills the screen, 5 % round it.
+    add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    v.selection = [a.clone()].into_iter().collect();
+    v.focus_selection(screen);
+    let r = v.viewport.rect_to_screen(v.layout.node(&a).unwrap().rect);
+    assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= 800.0 + 1e-6 && r.y + r.h <= 600.0 + 1e-6, "{r:?}");
+    assert!(r.w > 600.0 || r.h > 500.0 || v.viewport.zoom == Viewport::MAX_ZOOM, "{r:?}");
 }
-
 
 #[test]
 fn a_port_disconnects_all_its_wires_in_one_step_and_search_finds_kinds() {
@@ -631,4 +644,33 @@ fn a_node_resizes_by_its_grip_in_one_step_and_not_below_its_content() {
     assert_eq!(w, weave_view::canvas::MIN_NODE_WIDTH);
     assert_eq!(h, v.least_size(&a).1);
     assert!(h >= r.h - 1.0, "the content still fits: {h} vs {}", r.h);
+}
+
+#[test]
+fn a_drag_lands_on_the_grid_and_wire_styles_have_qts_shapes() {
+    let mut v = view();
+    v.snap = false;
+    v.grid_snap = true;
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let hb = v.layout.node(&a).unwrap().header;
+    let grab = at(&v, hb.x + 10.0, hb.y + 5.0);
+    v.pointer_down(grab, Button::Left, Modifiers::default());
+    let to = Point::new(grab.x + 33.0, grab.y + 7.0);
+    v.pointer_move(to);
+    v.pointer_up(to);
+    assert_eq!(v.graph.nodes[&a].pos, (40.0, 0.0), "rounded to the 20 grid");
+
+    let b = add(&mut v, "weave.math.arithmetic", (400.0, 200.0), json!({}));
+    v.client.call("wire.connect", json!({"src": a, "output": "result", "dst": b, "input": "A"})).unwrap();
+    v.sync().unwrap();
+    v.set_wire_style(weave_view::WireStyle::Straight);
+    let w = v.layout.wires[0].polyline(8);
+    assert_eq!(w.len(), 4);
+    assert_eq!((w[1].x - w[0].x, w[1].y - w[0].y), (20.0, 0.0), "a 20 unit stub out");
+    v.set_wire_style(weave_view::WireStyle::Angular);
+    let w = v.layout.wires[0].polyline(8);
+    assert_eq!(w.len(), 6);
+    assert_eq!(w[2].x, w[3].x, "the turn is vertical");
+    assert_eq!(w[2].x, (w[1].x + w[4].x) / 2.0, "half way across");
+    assert_eq!(weave_view::WireStyle::Angular.next(), weave_view::WireStyle::Orthogonal);
 }

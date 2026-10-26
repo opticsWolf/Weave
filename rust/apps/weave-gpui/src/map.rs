@@ -3,8 +3,8 @@
 //! the canvas shows), the pin, snap, reset and fit buttons along the top
 //! and the zoom at the bottom right. Auto-hiding, it shrinks to an icon.
 //! The state and the maths are `weave_view::minimap`'s; this draws them
-//! and forwards the pointer. Its corner and pin are kept in the window's
-//! settings file, when it has one.
+//! and forwards the pointer. Its corner and pin, and the grid and wire
+//! style, are kept in the window's settings file, when it has one.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -48,10 +48,19 @@ impl WeaveWindow {
         let corner = saved["minimap_corner"].as_str().and_then(Corner::from_name).unwrap_or(self.minimap.corner);
         let auto_hide = saved["minimap_auto_hide"].as_bool().unwrap_or(self.minimap.auto_hide);
         self.minimap = Minimap::new(corner, auto_hide);
+        if let Some(g) = saved["grid_type"].as_str().and_then(weave_view::grid::GridType::from_name) {
+            self.canvas.grid_type = g;
+        }
+        if let Some(on) = saved["grid_snap"].as_bool() {
+            self.canvas.grid_snap = on;
+        }
+        if let Some(w) = saved["wire_style"].as_str().and_then(weave_view::WireStyle::from_name) {
+            self.canvas.set_wire_style(w);
+        }
         self.settings = Some(path);
     }
 
-    fn save_settings(&self) {
+    pub(crate) fn save_settings(&self) {
         let Some(path) = &self.settings else { return };
         let mut saved: J = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
         if !saved.is_object() {
@@ -59,6 +68,9 @@ impl WeaveWindow {
         }
         saved["minimap_corner"] = json!(self.minimap.corner.name());
         saved["minimap_auto_hide"] = json!(self.minimap.auto_hide);
+        saved["grid_type"] = json!(self.canvas.grid_type.name());
+        saved["grid_snap"] = json!(self.canvas.grid_snap);
+        saved["wire_style"] = json!(self.canvas.wire_style.name());
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -92,7 +104,10 @@ impl WeaveWindow {
                 self.minimap.toggle_pin(Instant::now());
                 self.save_settings();
             }
-            MapButton::Snap => self.canvas.snap = !self.canvas.snap,
+            MapButton::Snap => {
+                self.canvas.grid_snap = !self.canvas.grid_snap;
+                self.save_settings();
+            }
             MapButton::Reset => {
                 let screen = self.screen();
                 self.canvas.reset_zoom(screen);
@@ -237,7 +252,7 @@ impl WeaveWindow {
         map = map.children(blocks).child(lens);
         // Buttons and zoom only at full size (Qt draws them once expanded).
         if fold <= 0.0 {
-            let (pinned, snapping) = (self.minimap.pinned(), self.canvas.snap);
+            let (pinned, snapping) = (self.minimap.pinned(), self.canvas.grid_snap);
             for (b, r) in minimap::buttons(frame, &self.minimap.size) {
                 let (x, y, w, h) = at(r);
                 let (icon, on) = match b {

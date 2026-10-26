@@ -60,7 +60,7 @@ Qt's `CanvasMinimap` (`canvas/minimap.py`, about 950 lines) has these features:
 - A viewport lens with rounded corners. Clicking or dragging on the map pans the main view.
 - Node blocks are drawn in their header colours. Its style comes from `StyleManager`, which can update it live.
 
-GPUI: **has** (`weave-view/src/minimap.rs`, `weave-gpui/src/map.rs`). The snap button toggles the drag's edge snapping until grid snap lands (step 6). Corner and pin are kept in `$XDG_CONFIG_HOME/weave/gpui.json`.
+GPUI: **has** (`weave-view/src/minimap.rs`, `weave-gpui/src/map.rs`). Corner and pin are kept in `$XDG_CONFIG_HOME/weave/gpui.json`.
 
 **Where it went:**
 - The maths goes into `weave-view`: map and world transform, lens rectangle, click-to-pan, and the corner snap rule.
@@ -86,10 +86,10 @@ These come after the current parity work. The header gradient and line, slider, 
 
 | Qt feature | Qt source | GPUI |
 |---|---|---|
-| Grid types: none, lines, dots, lines with accents, dots with accents | `canvas/grid.py` `GridType`, `GridRenderer` | part: dots only |
-| Trace styles: Bezier, Straight, Angular | `menu_submenus.py` `_TRACE_STYLE_LABELS`, `node/trace.py` | part: curve and orthogonal. Add straight (xyflow `straight`) and Angular (xyflow `smooth_step`). |
-| Grid snapping on or off | `core.py` `snapping_enabled`, minimap button | part: snap guides, no grid snap |
-| Fit, reset zoom, focus on an item (Ctrl + right double-click) | `canvas/view.py` | part: Fit only |
+| Grid types: none, lines, dots, lines with accents, dots with accents | `canvas/grid.py` `GridType`, `GridRenderer` | has (`weave-view/src/grid.rs`) |
+| Trace styles: Bezier, Straight, Angular | `menu_submenus.py` `_TRACE_STYLE_LABELS`, `node/trace.py` | has: Bézier, Straight and Angular in Qt's own shapes (`_calculate_path`), and routed |
+| Grid snapping on or off | `core.py` `snapping_enabled`, minimap button | has |
+| Fit, reset zoom, focus on an item (Ctrl + right double-click) | `canvas/view.py` | has (reset zoom centres the content, as Qt's) |
 | Keyboard: Ctrl+Z / Ctrl+Shift+Z, Delete / Backspace, Ctrl+D duplicate, Ctrl+A, Ctrl+G / Ctrl+Shift+G group and ungroup, Ctrl+N/O/S/Shift+S, Esc, Ctrl+1..9 and Alt+1..9 layouts | `states/default.py`, `menu.py` | no: no key bindings at all |
 
 ### 2.5 Theming and panels

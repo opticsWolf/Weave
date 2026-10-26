@@ -420,7 +420,7 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
     click(&mut s, "minimap:reset".into());
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom), 1.0);
     click(&mut s, "minimap:snap".into());
-    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.snap));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "the snap button is grid snapping");
 
     // Unpinned, it shrinks to an icon once the pointer has left, and a
     // click on the icon brings it back.
@@ -533,4 +533,37 @@ fn a_computing_node_pulses_and_a_disabled_one_fades(cx: &mut TestAppContext) {
     assert!(s.vcx.debug_bounds(leak(format!("pulse:{a}"))).is_none(), "done: it stops");
     assert_eq!(weave_gpui::theme::state_visual("DISABLED", false).1, 0.34);
     assert_eq!(weave_gpui::theme::blend([0, 0, 0, 255], [255, 0, 0, 128])[0], 128);
+}
+
+#[gpui_kit::test]
+fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the view options are open");
+    click(&mut s, "menu:grid:lines-accent".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_type), weave_view::grid::GridType::LinesAccent);
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    click(&mut s, "menu:wires:angular".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.wire_style), weave_view::WireStyle::Angular);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "snapping is on, as in Qt");
+    right_click(&mut s, empty);
+    click(&mut s, "menu:view".into());
+    click(&mut s, format!("menu:{}", weave_view::actions::GRID_SNAP));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap));
+
+    // Ctrl + right double-click on the node frames it; no menu opens.
+    let at = center(&mut s, format!("header:{a}"));
+    let ctrl = Modifiers { control: true, ..Modifiers::none() };
+    for n in 1..=2 {
+        s.vcx.simulate_event(gpui_kit::MouseDownEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n, first_mouse: false });
+        s.vcx.simulate_event(gpui_kit::MouseUpEvent { button: MouseButton::Right, position: at, modifiers: ctrl, click_count: n });
+    }
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) > 1.5, "zoomed onto the node");
 }

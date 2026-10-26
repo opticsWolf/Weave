@@ -69,7 +69,7 @@ use weave_view::{
     form::{Field, Widget},
     geometry::NodeBox,
     graph::NodeView,
-    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect, WireStyle,
+    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
 
 pub use menu::{CanvasMenu, MenuItem, MenuTarget};
@@ -172,6 +172,9 @@ macro_rules! canvas_actions {
             Arrange => ARRANGE,
             ToggleWireStyle => WIRE_STYLE,
             Cancel => CANCEL,
+            Focus => FOCUS,
+            CycleGrid => GRID_TYPE,
+            ToggleGridSnap => GRID_SNAP,
         }
     };
 }
@@ -350,6 +353,8 @@ impl WeaveWindow {
     pub fn new(mut canvas: CanvasView<Box<dyn Client>>) -> Self {
         let theme = NodeTheme::by_name(DEFAULT_THEME).expect("a basic theme");
         canvas.set_metrics(metrics_for(&theme));
+        // Dropped nodes land on the grid, as Qt's `snapping_enabled`.
+        canvas.grid_snap = true;
         WeaveWindow {
             canvas,
             area: Rc::new(Cell::new(Bounds::default())),
@@ -635,11 +640,9 @@ impl WeaveWindow {
     }
 
     pub fn toggle_wires(&mut self, cx: &mut Context<Self>) {
-        let next = match self.canvas.wire_style {
-            WireStyle::Curve => WireStyle::Orthogonal,
-            WireStyle::Orthogonal => WireStyle::Curve,
-        };
+        let next = self.canvas.wire_style.next();
         self.canvas.set_wire_style(next);
+        self.save_settings();
         cx.notify();
     }
 
@@ -699,6 +702,18 @@ impl WeaveWindow {
             actions::RESET_ZOOM => {
                 let screen = self.screen();
                 self.canvas.reset_zoom(screen);
+            }
+            actions::FOCUS => {
+                let screen = self.screen();
+                self.canvas.focus_selection(screen);
+            }
+            actions::GRID_TYPE => {
+                self.canvas.grid_type = self.canvas.grid_type.next();
+                self.save_settings();
+            }
+            actions::GRID_SNAP => {
+                self.canvas.grid_snap = !self.canvas.grid_snap;
+                self.save_settings();
             }
             actions::CANCEL => {
                 self.canvas.cancel();
@@ -1843,22 +1858,27 @@ impl Render for WeaveWindow {
             };
             strokes.push(Stroke { line, color: with_alpha(th.sel_border, 200), width: 1.0, offset: (0.0, 0.0) });
         }
-        // The dot grid: a dot every GRID world units, skipped when dense.
-        let mut dots: Vec<Point> = Vec::new();
-        if GRID * vp.zoom >= 8.0 {
-            let (x0, y0) = ((world_view.x / GRID).floor() * GRID, (world_view.y / GRID).floor() * GRID);
-            let mut x = x0;
-            while x <= world_view.x + world_view.w {
-                let mut y = y0;
-                while y <= world_view.y + world_view.h {
-                    dots.push(Point::new(x, y));
-                    y += GRID;
+        // The grid, as Qt's `GridRenderer` draws it (none when too dense).
+        let grid_type = self.canvas.grid_type;
+        let (xs, ys) = weave_view::grid::lines(world_view, self.canvas.grid, grid_type);
+        let mut dots: Vec<(Point, bool)> = Vec::new();
+        if grid_type.dots() {
+            for &(x, ax) in &xs {
+                for &(y, ay) in &ys {
+                    dots.push((Point::new(x, y), ax && ay));
                 }
-                x += GRID;
             }
         }
+        let (grid_lines, grid_ys) = if grid_type.dots() { (Vec::new(), Vec::new()) } else { (xs, ys) };
         let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
-        let dot = (2.5 * z).clamp(1.0, 4.0);
+        let dot_w = move |major: bool| {
+            let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
+            (w as f32 * z).max(1.0)
+        };
+        let line_w = move |major: bool| {
+            let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
+            (w as f32 * z).max(0.5)
+        };
         let painter = canvas(
             move |bounds, _window, _cx| {
                 area.set(bounds);
@@ -1870,12 +1890,22 @@ impl Render for WeaveWindow {
                     let s = vp.to_screen(p);
                     point(o.x + px(s.x as f32), o.y + px(s.y as f32))
                 };
-                for p in &dots {
-                    let c = at(*p);
+                for (p, major) in &dots {
+                    let (c, dot) = (at(*p), dot_w(*major));
                     window.paint_quad(
                         fill(Bounds::new(point(c.x - px(dot / 2.0), c.y - px(dot / 2.0)), size(px(dot), px(dot))), grid_color)
                             .corner_radii(px(dot / 2.0)),
                     );
+                }
+                let (top, bottom) = (o.y, o.y + bounds.size.height);
+                let (left, right) = (o.x, o.x + bounds.size.width);
+                for &(x, major) in &grid_lines {
+                    let (c, w) = (at(Point::new(x, 0.0)).x, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(c - px(w / 2.0), top), size(px(w), bottom - top)), grid_color));
+                }
+                for &(y, major) in &grid_ys {
+                    let (c, w) = (at(Point::new(0.0, y)).y, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(left, c - px(w / 2.0)), size(right - left, px(w))), grid_color));
                 }
                 for r in &groups {
                     let mut b = PathBuilder::stroke(px(1.5));
@@ -1908,10 +1938,7 @@ impl Render for WeaveWindow {
         .absolute()
         .size_full();
 
-        let style = match self.canvas.wire_style {
-            WireStyle::Curve => "Wires: curves",
-            WireStyle::Orthogonal => "Wires: routed",
-        };
+        let style = format!("Wires: {}", self.canvas.wire_style.label());
         let toolbar = div()
             .h(px(TOOLBAR))
             .w_full()
@@ -1928,7 +1955,7 @@ impl Render for WeaveWindow {
             .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
             .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
             .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
-            .child(self.tool("wires", style, |w, cx| w.toggle_wires(cx), cx))
+            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
             .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
             .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
             .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
@@ -1990,6 +2017,19 @@ impl Render for WeaveWindow {
                     this.focus_canvas(window, cx);
                     let p = this.local(ev.position);
                     this.menu = None;
+                    // Ctrl + right double-click frames the node there, or
+                    // everything (Qt's `_focus_on_item`).
+                    if ev.click_count >= 2 && (ev.modifiers.control || ev.modifiers.platform) {
+                        this.right_down = None;
+                        this.canvas.selection = match this.canvas.hit(p) {
+                            weave_view::Hit::Node { uid, .. } => [uid].into_iter().collect(),
+                            _ => Default::default(),
+                        };
+                        let screen = this.screen();
+                        this.canvas.focus_selection(screen);
+                        cx.notify();
+                        return;
+                    }
                     this.right_down = Some(p);
                     // A right drag on the empty canvas pans, as in Qt.
                     this.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
@@ -2001,8 +2041,10 @@ impl Render for WeaveWindow {
                 cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                     let p = this.local(ev.position);
                     this.last_outcome = Some(this.canvas.pointer_up(p));
-                    // A click, not a drag: the menu for what is under it.
-                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) {
+                    // A click, not a drag: the menu for what is under it
+                    // (not with Ctrl, which Qt keeps for framing).
+                    let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) && !ctrl {
                         this.context_menu(p, window, cx);
                     }
                     cx.notify();

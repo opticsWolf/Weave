@@ -196,6 +196,65 @@ pub enum WireStyle {
     Curve,
     /// Axis-aligned routes around the nodes.
     Orthogonal,
+    /// Qt's "Straight": a 20 unit stub out of each port and a line between.
+    Straight,
+    /// Qt's "Angular": 10 unit stubs, then across, down and across again,
+    /// turning half way.
+    Angular,
+}
+
+impl WireStyle {
+    /// Each style, in the order a toggle steps through them.
+    pub const ALL: [WireStyle; 4] = [WireStyle::Curve, WireStyle::Straight, WireStyle::Angular, WireStyle::Orthogonal];
+
+    /// Its settings name, as Qt's `connection_type` spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            WireStyle::Curve => "bezier",
+            WireStyle::Straight => "straight",
+            WireStyle::Angular => "angular",
+            WireStyle::Orthogonal => "routed",
+        }
+    }
+
+    /// What a menu calls it.
+    pub fn label(self) -> &'static str {
+        match self {
+            WireStyle::Curve => "Bézier",
+            WireStyle::Straight => "Straight",
+            WireStyle::Angular => "Angular",
+            WireStyle::Orthogonal => "Routed",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<WireStyle> {
+        WireStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// The style after this one.
+    pub fn next(self) -> WireStyle {
+        let i = WireStyle::ALL.iter().position(|s| *s == self).unwrap_or(0);
+        WireStyle::ALL[(i + 1) % WireStyle::ALL.len()]
+    }
+
+    /// Whether laying it out is cheap enough to do on every pointer move
+    /// (all but the router's).
+    pub fn cheap(self) -> bool {
+        self != WireStyle::Orthogonal
+    }
+}
+
+/// Qt's straight trace from an output at *from* to an input at *to*
+/// (`TracePathMixin._calculate_path`).
+pub fn straight(from: Point, to: Point) -> Vec<Point> {
+    vec![from, Point::new(from.x + 20.0, from.y), Point::new(to.x - 20.0, to.y), to]
+}
+
+/// Qt's angular trace from an output at *from* to an input at *to*.
+pub fn angular(from: Point, to: Point) -> Vec<Point> {
+    let (p1, p2) = (Point::new(from.x + 10.0, from.y), Point::new(to.x - 10.0, to.y));
+    let mid = (p1.x + p2.x) / 2.0;
+    vec![from, p1, Point::new(mid, p1.y), Point::new(mid, p2.y), p2, to]
 }
 
 impl WireCurve {
@@ -396,6 +455,12 @@ impl Layout {
                 Some(c)
             })
             .collect();
+        if matches!(style, WireStyle::Straight | WireStyle::Angular) {
+            for w in wires.iter_mut() {
+                let (from, to) = (w.points[0], w.points[3]);
+                w.route = if style == WireStyle::Straight { straight(from, to) } else { angular(from, to) };
+            }
+        }
         if style == WireStyle::Orthogonal && !wires.is_empty() {
             let index = |uid: &str| boxes.iter().position(|b| b.uid == uid);
             let rects: Vec<Rect> = boxes.iter().map(|b| b.rect).collect();

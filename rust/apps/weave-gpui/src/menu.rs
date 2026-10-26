@@ -11,7 +11,8 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window,
 };
-use weave_view::{actions, graph::WireView, Point};
+use weave_view::grid::GridType;
+use weave_view::{actions, graph::WireView, Point, WireStyle};
 
 use crate::{sel, WeaveWindow};
 
@@ -46,6 +47,8 @@ pub enum MenuTarget {
     Wire(WireView),
     /// A wire let go over nothing: the kinds that take it (the catalog).
     Drop { node: String, port: String, output: bool },
+    /// The canvas's view options: grid, wire style, grid snapping.
+    View,
 }
 
 /// What a menu entry does.
@@ -63,6 +66,12 @@ pub enum MenuItem {
     DeleteWire,
     /// Open the kinds that take the target port.
     AddFor,
+    /// Open the view options.
+    View,
+    /// Draw this grid.
+    Grid(GridType),
+    /// Draw wires this way.
+    Wires(WireStyle),
 }
 
 /// An open menu.
@@ -145,11 +154,34 @@ impl WeaveWindow {
         };
         let label = |kind: &str| weave_view::kind_label(kind, c.kinds.get(kind));
         match &menu.target {
-            MenuTarget::Canvas if menu.query.trim().is_empty() => CANVAS_COMMANDS
-                .iter()
-                .filter(|id| **id != actions::PASTE || c.copied.is_some())
-                .map(|id| command(id, 0))
-                .collect(),
+            MenuTarget::Canvas if menu.query.trim().is_empty() => {
+                let mut out: Vec<_> = CANVAS_COMMANDS
+                    .iter()
+                    .filter(|id| **id != actions::PASTE || c.copied.is_some())
+                    .map(|id| command(id, 0))
+                    .collect();
+                out.push(("View".to_string(), "▸".to_string(), MenuItem::View, "menu:view".into()));
+                out
+            }
+            MenuTarget::View => {
+                // Radio entries, as Qt's Grid and Trace Style submenus.
+                let mark = |on: bool, text: &str| format!("{} {text}", if on { "●" } else { "○" });
+                let mut out: Vec<_> = GridType::ALL
+                    .into_iter()
+                    .map(|g| {
+                        let text = mark(c.grid_type == g, g.label());
+                        (text, String::new(), MenuItem::Grid(g), format!("menu:grid:{}", g.name()))
+                    })
+                    .collect();
+                out.extend(WireStyle::ALL.into_iter().map(|w| {
+                    let text = mark(c.wire_style == w, &format!("{} Wires", w.label()));
+                    (text, String::new(), MenuItem::Wires(w), format!("menu:wires:{}", w.name()))
+                }));
+                let snap = format!("{} Snap to Grid", if c.grid_snap { "☑" } else { "☐" });
+                out.push((snap, String::new(), MenuItem::Action(actions::GRID_SNAP), format!("menu:{}", actions::GRID_SNAP)));
+                out.push(command(actions::FOCUS, 0));
+                out
+            }
             MenuTarget::Canvas => c
                 .search_kinds(&menu.query)
                 .into_iter()
@@ -272,6 +304,18 @@ impl WeaveWindow {
                 self.close_menu(window, cx);
                 self.run_action(id, cx);
                 return;
+            }
+            MenuItem::View => {
+                self.open_menu(MenuTarget::View, menu.at, window, cx);
+                return;
+            }
+            MenuItem::Grid(g) => {
+                self.canvas.grid_type = g;
+                self.save_settings();
+            }
+            MenuItem::Wires(w) => {
+                self.canvas.set_wire_style(w);
+                self.save_settings();
             }
             MenuItem::Place(kind) => {
                 let at = self.canvas.viewport.to_screen(menu.at);
