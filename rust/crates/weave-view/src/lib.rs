@@ -23,6 +23,7 @@
 //! * [`search`] -- finding kinds by name for the canvas's menus;
 //! * [`grid`] -- the grid types and snapping to the grid;
 //! * [`minimap`] -- the minimap's corners, auto-hide, lens and click-to-pan;
+//! * [`panels`] -- dock panels (inspectors, mirrors) and session layouts;
 //! * [`group`] -- a new group's spec from its members' boxes, as
 //!   `weave.group.model.build_spec` makes it.
 //!
@@ -38,6 +39,7 @@ pub mod graph;
 pub mod grid;
 pub mod group;
 pub mod minimap;
+pub mod panels;
 pub mod search;
 pub mod subway;
 

@@ -53,6 +53,10 @@ pub enum MenuTarget {
     Themes,
     /// The header colours for the selection.
     Colors,
+    /// The dock panels: add an inspector, show, hide, close.
+    Panels,
+    /// The session layouts: apply, add, replace, manage.
+    Layouts,
 }
 
 /// What a menu entry does.
@@ -86,6 +90,29 @@ pub enum MenuItem {
     Colors,
     /// Give the selection this header colour (`None`: the theme's own).
     Color(Option<i64>),
+    /// Open the panels.
+    Panels,
+    /// Open the layouts.
+    Layouts,
+    /// A new inspector, following the selection.
+    AddInspector,
+    /// Show panel *key* if hidden, else hide it.
+    TogglePanel(String),
+    ShowAllPanels,
+    HideAllPanels,
+    CloseAllPanels,
+    /// The target node's own panel (shown, or made).
+    Mirror,
+    /// Close the target node's panel.
+    CloseMirror,
+    /// Apply the Nth layout.
+    ApplyLayout(usize),
+    /// Keep the panels as a new layout.
+    AddLayout,
+    /// Keep the panels over the active layout.
+    ReplaceLayout,
+    /// Rename, reorder, duplicate or remove layouts.
+    ManageLayouts,
 }
 
 /// An open menu.
@@ -176,6 +203,46 @@ impl WeaveWindow {
                     .collect();
                 out.push(("View".to_string(), "▸".to_string(), MenuItem::View, "menu:view".into()));
                 out.push(("Themes".to_string(), "▸".to_string(), MenuItem::Themes, "menu:themes".into()));
+                out.push(("Panels".to_string(), "▸".to_string(), MenuItem::Panels, "menu:panels".into()));
+                out.push(("Layouts".to_string(), "▸".to_string(), MenuItem::Layouts, "menu:layouts".into()));
+                out
+            }
+            MenuTarget::Panels => {
+                let mut out = vec![("Add Inspector".to_string(), String::new(), MenuItem::AddInspector, "menu:add-inspector".into())];
+                // Qt's View menu: each panel, ticked while it is shown.
+                out.extend(self.panels.panels.iter().map(|p| {
+                    let text = format!("{} {}", if p.hidden { "☐" } else { "☑" }, p.title);
+                    (text, String::new(), MenuItem::TogglePanel(p.key.clone()), format!("menu:panel:{}", p.key))
+                }));
+                if !self.panels.panels.is_empty() {
+                    out.extend([
+                        ("Show All Panels".to_string(), String::new(), MenuItem::ShowAllPanels, "menu:show-panels".into()),
+                        ("Hide All Panels".to_string(), String::new(), MenuItem::HideAllPanels, "menu:hide-panels".into()),
+                        ("Close All Panels".to_string(), String::new(), MenuItem::CloseAllPanels, "menu:close-panels".into()),
+                    ]);
+                }
+                out
+            }
+            MenuTarget::Layouts => {
+                let active = self.panels.active.as_deref();
+                let mut out: Vec<_> = self
+                    .panels
+                    .layouts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, l)| {
+                        let text = format!("{} {}", if active == Some(l.name.as_str()) { "●" } else { "○" }, l.name);
+                        let hint = key_hint(actions::action(actions::LAYOUTS[i]).map_or("", |a| a.keys[0]));
+                        (text, hint, MenuItem::ApplyLayout(i), format!("menu:layout:{i}"))
+                    })
+                    .collect();
+                if self.panels.can_add_layout() {
+                    out.push(("Add Layout".to_string(), String::new(), MenuItem::AddLayout, "menu:add-layout".into()));
+                }
+                if let Some(name) = active {
+                    out.push((format!("Replace “{name}”"), String::new(), MenuItem::ReplaceLayout, "menu:replace-layout".into()));
+                }
+                out.push(("Manage Layouts…".to_string(), String::new(), MenuItem::ManageLayouts, "menu:manage-layouts".into()));
                 out
             }
             MenuTarget::Themes => {
@@ -259,6 +326,15 @@ impl WeaveWindow {
                     out.push(command(actions::UNGROUP, count));
                 }
                 out.push(("Set Header Color".to_string(), "▸".to_string(), MenuItem::Colors, "menu:colors".into()));
+                // Qt's "Mirror in Panel": the node's own panel.
+                if c.selection.len() <= 1 {
+                    if self.panels.has_mirror(uid) {
+                        out.push(("Show Node Panel".to_string(), String::new(), MenuItem::Mirror, "menu:mirror".into()));
+                        out.push(("Close Node Panel".to_string(), String::new(), MenuItem::CloseMirror, "menu:close-mirror".into()));
+                    } else {
+                        out.push(("Mirror in Panel".to_string(), String::new(), MenuItem::Mirror, "menu:mirror".into()));
+                    }
+                }
                 out.extend([command(actions::DELETE, count), command(actions::UNDO, 0), command(actions::REDO, 0)]);
                 out
             }
@@ -296,6 +372,8 @@ impl WeaveWindow {
     /// takes the keyboard in its field, another in itself.
     pub fn open_menu(&mut self, target: MenuTarget, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         let menu = CanvasMenu::new(target, at);
+        // A new menu opens at its top, whatever the last one was scrolled to.
+        self.menu_scroll.set_offset(gpui_kit::point(px(0.0), px(0.0)));
         if menu.searchable() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
             let sub = cx.subscribe_in(&input, window, |this, state, ev: &InputEvent, _w, cx| {
@@ -371,6 +449,46 @@ impl WeaveWindow {
                 self.open_menu(MenuTarget::Colors, menu.at, window, cx);
                 return;
             }
+            MenuItem::Panels => {
+                self.open_menu(MenuTarget::Panels, menu.at, window, cx);
+                return;
+            }
+            MenuItem::Layouts => {
+                self.open_menu(MenuTarget::Layouts, menu.at, window, cx);
+                return;
+            }
+            MenuItem::AddInspector => {
+                self.add_inspector(cx);
+            }
+            MenuItem::TogglePanel(key) => {
+                let hidden = self.panels.get(&key).is_some_and(|p| p.hidden);
+                self.panels.set_hidden(&key, !hidden);
+            }
+            MenuItem::ShowAllPanels => self.panels.show_all(),
+            MenuItem::HideAllPanels => self.panels.hide_all(),
+            MenuItem::CloseAllPanels => self.panels.close_all(),
+            MenuItem::Mirror => {
+                if let MenuTarget::Node(uid) = &menu.target {
+                    self.mirror_node(uid, cx);
+                }
+            }
+            MenuItem::CloseMirror => {
+                if let MenuTarget::Node(uid) = &menu.target {
+                    self.close_panel(&weave_view::panels::mirror_key(uid), cx);
+                }
+            }
+            MenuItem::ApplyLayout(i) => {
+                self.apply_layout_at(i, cx);
+            }
+            MenuItem::AddLayout => {
+                self.add_layout(cx);
+            }
+            MenuItem::ReplaceLayout => self.replace_layout(cx),
+            MenuItem::ManageLayouts => {
+                self.close_menu(window, cx);
+                self.manage_layouts(window, cx);
+                return;
+            }
             MenuItem::Theme(name) => self.choose_theme(&name, cx),
             MenuItem::Color(c) => {
                 let r = self.canvas.set_color(c);
@@ -444,7 +562,8 @@ impl WeaveWindow {
             .id("menu-items")
             .flex()
             .flex_col()
-            .max_h(px(320.0))
+            // Scrolls past 320 px, or past what a short canvas has room for.
+            .max_h(px((self.screen().h as f32 - 72.0).clamp(96.0, 320.0)))
             .overflow_y_scroll()
             .track_scroll(&self.menu_scroll);
         if items.is_empty() {
@@ -495,8 +614,20 @@ impl WeaveWindow {
         let screen = self.screen();
         let el = div()
             .absolute()
+            // The wheel scrolls the list, not the canvas under it.
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
             .map(|d| if s.x + MENU_ROOM.0 > screen.w { d.right(px((screen.w - s.x) as f32)) } else { d.left(px(s.x as f32)) })
-            .map(|d| if s.y + MENU_ROOM.1 > screen.h { d.bottom(px((screen.h - s.y) as f32)) } else { d.top(px(s.y as f32)) })
+            // Below where it opened, else above; on a canvas too short for
+            // either (a panel docked under it), as high as it goes.
+            .map(|d| {
+                if s.y + MENU_ROOM.1 <= screen.h {
+                    d.top(px(s.y as f32))
+                } else if s.y >= MENU_ROOM.1 {
+                    d.bottom(px((screen.h - s.y) as f32))
+                } else {
+                    d.top(px((screen.h - MENU_ROOM.1).clamp(0.0, s.y) as f32)).max_h(px(screen.h as f32)).overflow_hidden()
+                }
+            })
             .min_w(px(220.0))
             .flex()
             .flex_col()

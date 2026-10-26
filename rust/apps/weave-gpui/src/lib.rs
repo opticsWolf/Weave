@@ -19,9 +19,12 @@
 //!   widgets in its body, the resize grip -- in one of Weave's sixteen node
 //!   themes ([`theme`]: Lace's Basics palettes on the Basic or Neo
 //!   geometry), with the kit chrome skinned to match by `lace-gpui`;
-//! * the inspector: the selected node's [`Form`] as GPUI Kit widgets --
-//!   inputs with steppers for numbers and text, checkboxes, radio buttons,
-//!   buttons, progress bars, readouts -- each edit one `param.set`;
+//! * the dock ([`dock`], the kit's `DockArea`): the canvas in the centre and
+//!   node panels around it, in tabs and splits -- inspectors (the selected
+//!   node's [`Form`], or a pinned node's, as GPUI Kit widgets: inputs with
+//!   steppers for numbers and text, checkboxes, radio buttons, buttons,
+//!   progress bars, readouts, each edit one `param.set`) and per-node
+//!   mirrors -- and the session layouts that put them back (Ctrl+1...9);
 //! * the toolbar (kit buttons): undo, redo, evaluate, fit, arrange, wire
 //!   style, copy, paste, delete, and the theme (palette, Basic or Neo).
 //!
@@ -56,6 +59,7 @@ use gpui_kit::{
 use serde_json::{json, Value as J};
 pub use weave_view;
 
+pub mod dock;
 pub mod icons;
 pub mod map;
 pub mod pulse;
@@ -78,7 +82,7 @@ use theme::{blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade,
 
 /// The toolbar's height, in pixels.
 pub const TOOLBAR: f32 = 36.0;
-/// The inspector's width, in pixels.
+/// The right dock's width, where panels open, in pixels.
 pub const INSPECTOR: f32 = 300.0;
 /// Painted beyond the canvas's edge, so a node half off screen is whole.
 pub const CULL_MARGIN: f64 = 120.0;
@@ -176,6 +180,15 @@ macro_rules! canvas_actions {
             Focus => FOCUS,
             CycleGrid => GRID_TYPE,
             ToggleGridSnap => GRID_SNAP,
+            Layout1 => LAYOUT_1,
+            Layout2 => LAYOUT_2,
+            Layout3 => LAYOUT_3,
+            Layout4 => LAYOUT_4,
+            Layout5 => LAYOUT_5,
+            Layout6 => LAYOUT_6,
+            Layout7 => LAYOUT_7,
+            Layout8 => LAYOUT_8,
+            Layout9 => LAYOUT_9,
         }
     };
 }
@@ -305,8 +318,9 @@ pub struct WeaveWindow {
     /// view opens); a live window sets it, the headless tests keep the
     /// view's origin.
     pub center_on_open: bool,
-    /// The text inputs, per (node, field, where: `inspector` or `node`).
-    inputs: BTreeMap<(String, String, &'static str), Entity<InputState>>,
+    open_size: Option<(f64, f64)>,
+    /// The text inputs, per (node, field, where: `node` or a panel's key).
+    inputs: BTreeMap<(String, String, String), Entity<InputState>>,
     /// The choice fields drawn in nodes, per (node, field).
     selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
@@ -335,6 +349,18 @@ pub struct WeaveWindow {
     pub minimap: weave_view::minimap::Minimap,
     /// The settings file the minimap's corner and pin are kept in.
     pub settings: Option<std::path::PathBuf>,
+    /// The node panels and the session layouts.
+    pub panels: weave_view::panels::Panels,
+    /// The dock: the canvas, and the panels' views by key.
+    dock: Option<Entity<gpui_kit::component::dock::DockArea>>,
+    canvas_panel: Option<Entity<dock::CanvasPanel>>,
+    panel_views: HashMap<String, Entity<dock::NodePanel>>,
+    /// A layout's dock arrangement, applied on the next frame.
+    pub(crate) pending_layout: Option<J>,
+    /// The Manage Layouts dialog: its list, its name fields, what is wrong.
+    layout_draft: Option<weave_view::panels::LayoutDraft>,
+    layout_names: Vec<Entity<InputState>>,
+    layout_problem: Option<String>,
 }
 
 fn sel(s: String) -> impl FnOnce() -> String {
@@ -375,6 +401,7 @@ impl WeaveWindow {
             renders: 0,
             theme,
             center_on_open: false,
+            open_size: None,
             inputs: BTreeMap::new(),
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
@@ -391,6 +418,14 @@ impl WeaveWindow {
             theme_files: Vec::new(),
             saved_theme: None,
             settings: None,
+            panels: weave_view::panels::Panels::with_inspector(),
+            dock: None,
+            canvas_panel: None,
+            panel_views: HashMap::new(),
+            pending_layout: None,
+            layout_draft: None,
+            layout_names: Vec::new(),
+            layout_problem: None,
         }
     }
 
@@ -767,7 +802,10 @@ impl WeaveWindow {
                 self.menu_input = None;
                 self.menu_subscription = None;
             }
-            _ => return false,
+            id => match actions::LAYOUTS.iter().position(|l| *l == id) {
+                Some(i) => return self.apply_layout_at(i, cx),
+                None => return false,
+            },
         }
         cx.notify();
         true
@@ -847,10 +885,10 @@ impl WeaveWindow {
 
     /// The text input of (*uid*, *field*), made the first time it is shown
     /// and kept in step with the server while it is not being typed in.
-    fn input_for(&mut self, uid: &str, f: &Field, place: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input_for(&mut self, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let key = f.name.clone().unwrap_or_default();
         let text = input_text(f);
-        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone(), place)).cloned() {
+        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone(), place.to_string())).cloned() {
             let focused = state.read(cx).focus_handle(cx).is_focused(window);
             if !focused && state.read(cx).value().as_ref() != text {
                 state.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -875,7 +913,7 @@ impl WeaveWindow {
             });
             self.subscriptions.push(sub);
         }
-        self.inputs.insert((uid.to_string(), key, place), state.clone());
+        self.inputs.insert((uid.to_string(), key, place.to_string()), state.clone());
         state
     }
 
@@ -947,12 +985,12 @@ impl WeaveWindow {
         .into_any_element()
     }
 
-    fn field_row(&mut self, uid: &str, f: &Field, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn field_row(&mut self, uid: &str, f: &Field, prefix: &str, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !f.visible {
             return None;
         }
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
-        let mut row = div().flex().gap_2().items_center().debug_selector(sel(format!("field:{key}")));
+        let mut row = div().flex().gap_2().items_center().debug_selector(sel(format!("{prefix}field:{key}")));
         if let Some(caption) = &f.caption {
             row = row.child(div().min_w(px(80.0)).child(SharedString::from(caption.clone())));
         }
@@ -967,23 +1005,23 @@ impl WeaveWindow {
                 };
                 let is_int = matches!(f.widget, Widget::Int { .. });
                 let v = f.value.as_f64().unwrap_or(0.0);
-                let state = self.input_for(uid, f, "inspector", window, cx);
+                let state = self.input_for(uid, f, place, window, cx);
                 let (a, b) = (f.clone(), f.clone());
                 let (u1, u2) = (uid_s.clone(), uid_s.clone());
                 let num = move |x: f64| if is_int { json!(x as i64) } else { json!(x) };
-                row.child(self.stepper(format!("field:{key}:-"), "-", move |w, cx| w.edit_field(&u1, &a, num(v - numeric_step), cx), cx))
-                    .child(div().w(px(90.0)).debug_selector(sel(format!("field:{key}:input"))).child(Input::new(&state).small()))
-                    .child(self.stepper(format!("field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
+                row.child(self.stepper(format!("{prefix}field:{key}:-"), "-", move |w, cx| w.edit_field(&u1, &a, num(v - numeric_step), cx), cx))
+                    .child(div().w(px(90.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
+                    .child(self.stepper(format!("{prefix}field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
             }
             Widget::Text { .. } if f.name.is_some() => {
-                let state = self.input_for(uid, f, "inspector", window, cx);
-                row.child(div().flex_1().debug_selector(sel(format!("field:{key}:input"))).child(Input::new(&state).small()))
+                let state = self.input_for(uid, f, place, window, cx);
+                row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
             }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
                 let fc = f.clone();
-                row.child(div().debug_selector(sel(format!("field:{key}:toggle"))).child(
-                    Checkbox::new(SharedString::from(format!("field:{key}:toggle")))
+                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:toggle"))).child(
+                    Checkbox::new(SharedString::from(format!("{prefix}field:{key}:toggle")))
                         .label(text.clone())
                         .checked(on)
                         .on_click(move |checked, _, cx| {
@@ -997,8 +1035,8 @@ impl WeaveWindow {
                 let mut wrap = div().flex().flex_wrap().gap_2();
                 for (i, (text, _)) in items.iter().enumerate() {
                     let (fc, u, h) = (f.clone(), uid_s.clone(), handle.clone());
-                    wrap = wrap.child(div().debug_selector(sel(format!("field:{key}:{i}"))).child(
-                        Radio::new(SharedString::from(format!("field:{key}:{i}")))
+                    wrap = wrap.child(div().debug_selector(sel(format!("{prefix}field:{key}:{i}"))).child(
+                        Radio::new(SharedString::from(format!("{prefix}field:{key}:{i}")))
                             .label(text.clone())
                             .checked(current == Some(i))
                             .on_click(move |_, _, cx| {
@@ -1012,8 +1050,8 @@ impl WeaveWindow {
             Widget::Action { .. } => {
                 let label = f.caption_text();
                 let name = key.clone();
-                row.child(div().debug_selector(sel(format!("field:{key}:press"))).child(
-                    Button::new(SharedString::from(format!("field:{key}:press")))
+                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:press"))).child(
+                    Button::new(SharedString::from(format!("{prefix}field:{key}:press")))
                         .small()
                         .label(label)
                         .disabled(!f.enabled)
@@ -1025,7 +1063,7 @@ impl WeaveWindow {
             }
             Widget::Progress => {
                 let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
-                row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("field:{key}:progress"))).value(pct)))
+                row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("{prefix}field:{key}:progress"))).value(pct)))
                     .child(SharedString::from(format!("{pct:.0}%")))
             }
             Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
@@ -1039,43 +1077,58 @@ impl WeaveWindow {
         Some(row.into_any_element())
     }
 
-    fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let mut panel = div()
-            .w(px(INSPECTOR))
-            .h_full()
+    /// Panel *key*'s body: the node it shows (the selected one, or the
+    /// one it is pinned to or mirrors), its form as kit widgets.
+    pub(crate) fn panel_body(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(panel) = self.panels.get(key).cloned() else { return div().into_any_element() };
+        let first = key == dock::FIRST_INSPECTOR;
+        let prefix = if first { String::new() } else { format!("{key}/") };
+        let mut body = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap_2()
             .p_2()
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .debug_selector(sel("inspector".into()));
+            .debug_selector(sel(if first { "inspector".into() } else { format!("panel:{key}") }));
         let selected: Vec<String> = self.canvas.selection.iter().cloned().collect();
-        match selected.as_slice() {
-            [uid] => {
-                let uid = uid.clone();
-                if let Some(node) = self.canvas.graph.nodes.get(&uid) {
-                    panel = panel.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
+        let shown = panel.shows(&selected).map(String::from);
+        if let weave_view::panels::PanelKind::Inspector { pinned } = &panel.kind {
+            // Qt's pin: keep showing this node whatever is selected.
+            let (label, enabled) = if pinned.is_some() { ("Unpin", true) } else { ("Pin", shown.is_some()) };
+            let (handle, k) = (cx.entity().downgrade(), key.to_string());
+            let id = format!("{prefix}pin");
+            body = body.child(
+                div().flex().justify_end().child(div().debug_selector(sel(id.clone())).child(
+                    Button::new(SharedString::from(id)).xsmall().label(label).disabled(!enabled).on_click(move |_, _, cx| {
+                        let k = k.clone();
+                        let _ = handle.update(cx, |w, cx| w.toggle_pin(&k, cx));
+                    }),
+                )),
+            );
+        }
+        match &shown {
+            Some(uid) => {
+                if let Some(node) = self.canvas.graph.nodes.get(uid) {
+                    body = body.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
                     if let Some(e) = &node.error {
-                        panel = panel.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
+                        body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
                     }
                 }
-                let form: Option<Form> = self.canvas.form(&uid);
+                let form: Option<Form> = self.canvas.form(uid);
                 for f in form.map(|f| f.fields).unwrap_or_default() {
-                    if let Some(row) = self.field_row(&uid, &f, window, cx) {
-                        panel = panel.child(row);
+                    if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
+                        body = body.child(row);
                     }
                 }
             }
-            [] => panel = panel.child("Nothing selected"),
-            many => panel = panel.child(SharedString::from(format!("{} nodes selected", many.len()))),
+            None if selected.is_empty() => body = body.child("Nothing selected"),
+            None => body = body.child(SharedString::from(format!("{} nodes selected", selected.len()))),
         }
-        // Inputs of nodes no longer shown are dropped.
-        let shown: Vec<String> = selected;
-        self.inputs.retain(|(u, _, place), _| *place != "inspector" || shown.contains(u));
-        panel.into_any_element()
+        // Inputs of nodes no longer shown here are dropped.
+        self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        body.into_any_element()
     }
 
     /// One field of a node's form, drawn in the node's body the way the Qt
@@ -1661,7 +1714,7 @@ impl WeaveWindow {
         }
         // Widgets of fields no longer drawn in a node are dropped, and the
         // animations of nodes that are gone.
-        self.inputs.retain(|(u, k, place), _| *place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.inputs.retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;
         self.slides.retain(|u, _| nodes.contains_key(u));
@@ -1809,12 +1862,16 @@ impl WeaveWindow {
     }
 }
 
-impl Render for WeaveWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
+impl WeaveWindow {
+    /// The canvas: the grid, groups, wires, nodes, minimap and menus, and
+    /// the pointer gestures over them (the dock's centre panel draws it).
+    pub(crate) fn surface(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.center_on_open {
             let screen = self.screen();
-            if screen.w > 0.0 && screen.h > 0.0 {
+            // Once the canvas has a size and keeps it a frame (the dock
+            // settles its splits over the first frames).
+            let settled = self.open_size.replace((screen.w, screen.h)) == Some((screen.w, screen.h));
+            if screen.w > 0.0 && screen.h > 0.0 && settled {
                 if let Some(b) = self.canvas.layout.bounds() {
                     let zoom = self.canvas.viewport.zoom;
                     self.canvas.viewport.pan =
@@ -1822,7 +1879,8 @@ impl Render for WeaveWindow {
                 }
                 self.center_on_open = false;
             } else {
-                // The canvas is laid out on this frame: centre on the next.
+                // The canvas is laid out on this frame: centre on the next
+                // that has the same size.
                 window.request_animation_frame();
             }
         }
@@ -1984,38 +2042,6 @@ impl Render for WeaveWindow {
         .absolute()
         .size_full();
 
-        let style = format!("Wires: {}", self.canvas.wire_style.label());
-        let toolbar = div()
-            .h(px(TOOLBAR))
-            .w_full()
-            .flex()
-            .gap_2()
-            .items_center()
-            .px_2()
-            .bg(cx.theme().title_bar)
-            .text_color(cx.theme().foreground)
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
-            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
-            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
-            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
-            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
-            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
-            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
-            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
-            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
-            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
-            .child(self.tool("geometry", if self.theme.neo { "Neo" } else { "Basic" }, |w, cx| w.toggle_geometry(cx), cx))
-            .child(SharedString::from(format!(
-                "rev {}{}",
-                self.canvas.graph.revision,
-                if self.canvas.graph.dirty { " *" } else { "" }
-            )))
-            .children(self.status.clone().map(|s| {
-                div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
-            }));
-
         let nodes = self.nodes(&shown.boxes, window, cx);
         let minimap = self.minimap_overlay(window, cx);
         let catalog = self.menu_overlay(cx);
@@ -2153,21 +2179,69 @@ impl Render for WeaveWindow {
                 cx.notify();
             }));
 
-        let inspector = self.inspector(window, cx);
+        surface.into_any_element()
+    }
+
+    /// The toolbar over the dock.
+    fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let style = format!("Wires: {}", self.canvas.wire_style.label());
+        div()
+            .h(px(TOOLBAR))
+            .w_full()
+            .flex()
+            .gap_2()
+            .items_center()
+            .px_2()
+            .bg(cx.theme().title_bar)
+            .text_color(cx.theme().foreground)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
+            .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
+            .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
+            .child(self.tool("fit", "Fit", |w, cx| w.fit(cx), cx))
+            .child(self.tool("arrange", "Arrange", |w, cx| w.arrange(cx), cx))
+            .child(self.tool("wires", &style, |w, cx| w.toggle_wires(cx), cx))
+            .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
+            .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
+            .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
+            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
+            .child(self.tool("geometry", if self.theme.neo { "Neo" } else { "Basic" }, |w, cx| w.toggle_geometry(cx), cx))
+            .child(SharedString::from(format!(
+                "rev {}{}",
+                self.canvas.graph.revision,
+                if self.canvas.graph.dirty { " *" } else { "" }
+            )))
+            .children(self.status.clone().map(|s| {
+                div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for WeaveWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         // The keymap: each canvas command's keys act while the canvas holds
-        // the focus (not while a node's or the inspector's input does).
+        // the focus (not while a node's or a panel's input does).
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
+        self.sync_dock(window, cx);
+        let toolbar = self.toolbar(cx);
+        let dock = self.dock.clone();
+        let dialog = self.layouts_dialog(cx);
         let mut root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .key_context(KEY_CONTEXT)
             .track_focus(&focus)
             .child(toolbar)
-            .child(div().flex_1().w_full().flex().child(surface).child(inspector));
+            .child(div().flex_1().w_full().min_h_0().children(dock))
+            .children(dialog);
         macro_rules! on {
             ($($t:ident => $id:ident,)*) => {$(
                 let f = focus.clone();

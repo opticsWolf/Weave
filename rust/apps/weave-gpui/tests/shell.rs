@@ -601,3 +601,101 @@ fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppCon
     assert!(s.view.update(&mut s.vcx, |w, cx| w.load_theme_file(&bad, cx)).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[gpui_kit::test]
+fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut TestAppContext) {
+    use weave_gpui::dock::FIRST_INSPECTOR;
+    use weave_view::panels::{mirror_key, PanelKind};
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let dir = std::env::temp_dir().join(format!("weave-gpui-layouts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let settings = dir.join("gpui.json");
+    s.view.update(&mut s.vcx, |w, _| w.use_settings(settings.clone()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.dock().is_some()), "the canvas sits on the dock");
+    assert!(s.vcx.debug_bounds("inspector").is_some(), "with an inspector beside it");
+
+    // The inspector follows the selection; pinned, it keeps its node.
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:B").is_some());
+    click(&mut s, "pin".into());
+    let pinned = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).unwrap().kind.clone());
+    assert_eq!(pinned(&mut s), PanelKind::Inspector { pinned: Some(m.clone()) });
+    let node = center(&mut s, format!("node:{m}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
+    s.vcx.simulate_click(empty, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()));
+    assert!(s.vcx.debug_bounds("field:B").is_some(), "pinned: still the node's form");
+    click(&mut s, "pin".into());
+    assert_eq!(pinned(&mut s), PanelKind::Inspector { pinned: None });
+    assert!(s.vcx.debug_bounds("field:B").is_none(), "unpinned: nothing selected");
+
+    // A node's own panel, from its menu.
+    let header = center(&mut s, format!("header:{m}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:mirror".into());
+    let mirror = mirror_key(&m);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    let field = format!("{mirror}/field:B");
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror shows its node's form");
+    click(&mut s, format!("{mirror}/field:B:+"));
+    assert_eq!(param(&mut s, &m, "B"), json!(3.0), "and edits it");
+
+    // A layout keeps both; closing every panel and Ctrl+1 brings them back.
+    let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).unwrap();
+    assert_eq!(name, "Layout 1");
+    right_click(&mut s, empty);
+    click(&mut s, "menu:panels".into());
+    click(&mut s, "menu:close-panels".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.panels.is_empty()));
+    assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
+    s.vcx.simulate_keystrokes("ctrl-1");
+    s.vcx.run_until_parked();
+    let keys = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.panels.panels.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
+    assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string(), mirror.clone()]);
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror is back, its tab on top");
+
+    // Hidden, a panel leaves the dock and is kept; shown, it is back.
+    right_click(&mut s, empty);
+    click(&mut s, "menu:panels".into());
+    click(&mut s, format!("menu:panel:{mirror}"));
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_none());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(&mirror).unwrap().hidden));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.panels.show_all();
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(field.clone())).is_some());
+
+    // Out of the dock by its own close: closed.
+    let view = s.view.read_with(&s.vcx, |w, _| w.panel_entity(&mirror)).unwrap();
+    let dock = s.view.read_with(&s.vcx, |w, _| w.dock().cloned()).unwrap();
+    s.vcx.update(|window, cx| dock.update(cx, |a, cx| a.remove_panel(view, window, cx)));
+    s.vcx.run_until_parked();
+    assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string()]);
+
+    // Manage Layouts: a copy, kept; the settings file has both.
+    s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.manage_layouts(window, cx)));
+    s.vcx.run_until_parked();
+    click(&mut s, "layout-row:0:copy".into());
+    click(&mut s, "layouts:ok".into());
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.managing_layouts()));
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), ["Layout 1", "Layout 1 copy"]);
+    let saved: J = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved["layouts"]["layouts"].as_array().map(Vec::len), Some(2));
+    assert_eq!(saved["layouts"]["active_layout"], json!("Layout 1"));
+
+    // A node that goes takes its mirror with it.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.apply_layout("Layout 1", cx);
+    });
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    call(&mut s, "node.remove", json!({"uid": m}));
+    refresh(&mut s);
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

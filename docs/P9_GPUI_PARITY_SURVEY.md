@@ -44,7 +44,7 @@ Status: **has** means the GPUI shell does it now. **part** means it is partly th
 |---|---|---|---|
 | A wire dropped on empty canvas opens a **searchable** compatible-node menu: type to filter, arrow keys, Enter places and connects | `menu_controllers.py` `CompatibleNodeMenuController`, `_PortSignatureCache`; `states/connection_drag.py` | part: a catalog opens, but it is a plain button list with no search or keys | Filtering and ranking in `weave-view` (beside `kinds_for`). The shell draws it with kit `input`, `list` and `popover`. |
 | Right-click the background: a search field with all nodes, a "Browse Nodes" tree by category, and File (New, Open, Save, Save As, Recent), Plugins..., Clear Canvas | `menu.py` `_build_registry_actions`, `SearchMenuController` | no | The shell, with kit `context_menu` and `popup_menu`. The searchable kind list is shared with the wire menu. |
-| Right-click a node: Duplicate, Delete, Group, Ungroup, Configure Group, Add Inspector, Mirror to Panel, header colour, Undo and Redo, with counts for a multi-selection ("Delete 3 Nodes") | `menu.py` `_build_node_actions`, `menu_submenus.py` | no | The shell. Actions are `weave-view` calls. |
+| Right-click a node: Duplicate, Delete, Group, Ungroup, Configure Group, Add Inspector, Mirror to Panel, header colour, Undo and Redo, with counts for a multi-selection ("Delete 3 Nodes") | `menu.py` `_build_node_actions`, `menu_submenus.py` | part: all but Configure Group and Add Inspector (an inspector pins from its own Pin button) | The shell. Actions are `weave-view` calls. |
 | Right-click a widget in a node: that widget's own menu (reset and so on) | `widgetcore` `get_binding_at`, `build_widget_menu` | no | After the node forms settle. |
 | Drag from a connected input picks its wire up (detach and re-route) | `connection_drag.py` `_try_detach` | has | `weave-view` gesture: pointer down on a wired input starts `Gesture::Wire` from the far end, and the old wire is removed in the same call. |
 | Snap to a port within `connection_snap_radius` while wiring | `connection_drag.py` | has (`WIRE_SNAP_PX`) | `weave-view`: nearest compatible port within a radius in screen pixels. |
@@ -90,7 +90,7 @@ These come after the current parity work. The header gradient and line, slider, 
 | Trace styles: Bezier, Straight, Angular | `menu_submenus.py` `_TRACE_STYLE_LABELS`, `node/trace.py` | has: Bézier, Straight and Angular in Qt's own shapes (`_calculate_path`), and routed |
 | Grid snapping on or off | `core.py` `snapping_enabled`, minimap button | has |
 | Fit, reset zoom, focus on an item (Ctrl + right double-click) | `canvas/view.py` | has (reset zoom centres the content, as Qt's) |
-| Keyboard: Ctrl+Z / Ctrl+Shift+Z, Delete / Backspace, Ctrl+D duplicate, Ctrl+A, Ctrl+G / Ctrl+Shift+G group and ungroup, Ctrl+N/O/S/Shift+S, Esc, Ctrl+1..9 and Alt+1..9 layouts | `states/default.py`, `menu.py` | no: no key bindings at all |
+| Keyboard: Ctrl+Z / Ctrl+Shift+Z, Delete / Backspace, Ctrl+D duplicate, Ctrl+A, Ctrl+G / Ctrl+Shift+G group and ungroup, Ctrl+N/O/S/Shift+S, Esc, Ctrl+1..9 and Alt+1..9 layouts | `states/default.py`, `menu.py` | part: all but Ctrl+N/O/S/Shift+S (the shell has no file commands yet) |
 
 ### 2.5 Theming and panels
 
@@ -100,13 +100,20 @@ These come after the current parity work. The header gradient and line, slider, 
 | Live style updates to every subscriber (nodes, traces, minimap, grid) | `StyleManager` `on_style_changed` | has, via a re-render |
 | Header colour by index (swatches) | `menu_submenus.py` `_on_change_header_color_by_index`, `themes/swatches.py` | has: Set Header Color in the node menu, one step for the selection |
 | App chrome from the Lace palette | `themes/theme_bridge.py`, `palette_bridge.py` | has (`lace-gpui` `skin::apply_spec`) |
-| Dock panels: inspectors that follow the selection, static per-node mirrors, show, hide and close all | `canvas/commands/panels.py`, `dockadapter.py` | part: one fixed inspector. The kit has `dock`. |
-| Session layouts: up to nine named panel layouts, Ctrl+1..9, Manage Layouts dialog | `canvas/commands/layouts.py`, `layouts_dialog.py` | no |
+| Dock panels: inspectors that follow the selection, static per-node mirrors, show, hide and close all | `canvas/commands/panels.py`, `dockadapter.py` | has: the canvas and its panels on the kit's `DockArea` (tabs, splits, drag, close); inspectors pin to a node; Mirror in Panel on the node menu; a Panels menu (`weave-view/src/panels.rs`, `weave-gpui/src/dock.rs`) |
+| Session layouts: up to nine named panel layouts, Ctrl+1..9, Manage Layouts dialog | `canvas/commands/layouts.py`, `layouts_dialog.py` | has: a Layouts menu (apply, add, replace, manage), Ctrl+1..9 and Alt+1..9, a Manage Layouts dialog (rename, reorder, duplicate, remove). Kept in the settings file, not the graph file, and not undoable (see 2.7) |
 | Node groups: group node, panel, splitter, dialog | `weave/group/` | part: group frames drawn; no group gestures or dialog |
 
 ### 2.6 Theme files
 
 A GPUI theme file is the JSON Qt's `StyleManager.save_to_file` writes: style categories (`CANVAS`, `NODE`, `PORT`, `TRACE`, `MINIMAP`) of Qt's keys, colours as `[r, g, b, a]`, `"#rrggbb"` or Qt's `QColor` wrapper, over `__meta__.base_theme` (one of the sixteen). A `LACE` category of five seeds (`base`, `accent`, `text`, `surface`, `border`, and `neo`) derives the whole theme from them instead, as the built-ins are. Files load from the Themes menu, from `--theme FILE.json`, and from `themes/` beside the settings file.
+
+### 2.7 Panels and layouts: where they differ from Qt
+
+- **Where layouts live.** Qt keeps them in the graph file's `"panels"` section, and adding or editing them is an undo step. The control API has no call that writes that section, so the GPUI shell keeps them in its settings file (`gpui.json`, key `layouts`, in Qt's own shape) and edits are not undoable. Applying a layout is not undoable in Qt either. The active layout opens with the window, as a Qt file opens its own.
+- **Where a new panel goes.** Qt splits a new panel beside the last one. The kit exports no split placement for a new panel, so a new panel joins the right dock as a tab, and it can be dragged into a split from there.
+- **Add Layout** names the layout "Layout N" without asking. It is renamed in Manage Layouts.
+- **Not taken yet:** sidebar pinning of panels, and a group's panel layout.
 
 ## 3. Suggested order
 
@@ -119,7 +126,7 @@ A GPUI theme file is the JSON Qt's `StyleManager.save_to_file` writes: style cat
 5. **Node chrome**: header icons, editable title, state overlays, computing pulse, resize gesture.
 6. **View options**: grid types, trace styles (straight and angular from xyflow, MIT), grid snap, reset zoom and focus.
 7. **Theming**: theme files and style categories through `lace-gpui`, and header swatches.
-8. **Panels and layouts** on the kit's `dock`.
+8. **Panels and layouts** on the kit's `dock` (done; 2.7 lists the differences).
 
 Code taken from the three editors keeps the rules in `P9_GPUI_KIT_AND_NODE_GRAPHS.md` §4:
 - an SPDX line for each licence;

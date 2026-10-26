@@ -37,6 +37,18 @@ pub const CANCEL: &str = "weave.canvas.cancel";
 pub const FOCUS: &str = "weave.canvas.focus-selection";
 pub const GRID_TYPE: &str = "weave.canvas.cycle-grid";
 pub const GRID_SNAP: &str = "weave.canvas.toggle-grid-snap";
+/// Apply the Nth session layout (Ctrl+N or Alt+N, N 1...9).
+pub const LAYOUT_1: &str = "weave.canvas.layout-1";
+pub const LAYOUT_2: &str = "weave.canvas.layout-2";
+pub const LAYOUT_3: &str = "weave.canvas.layout-3";
+pub const LAYOUT_4: &str = "weave.canvas.layout-4";
+pub const LAYOUT_5: &str = "weave.canvas.layout-5";
+pub const LAYOUT_6: &str = "weave.canvas.layout-6";
+pub const LAYOUT_7: &str = "weave.canvas.layout-7";
+pub const LAYOUT_8: &str = "weave.canvas.layout-8";
+pub const LAYOUT_9: &str = "weave.canvas.layout-9";
+/// The nine, in order.
+pub const LAYOUTS: [&str; 9] = [LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9];
 
 /// Every canvas command, in menu order.
 pub const ACTIONS: &[ActionSpec] = &[
@@ -58,6 +70,15 @@ pub const ACTIONS: &[ActionSpec] = &[
     a(GRID_TYPE, "Cycle Grid", &[]),
     a(GRID_SNAP, "Toggle Grid Snapping", &[]),
     a(CANCEL, "Cancel", &["escape"]),
+    a(LAYOUT_1, "Layout 1", &["secondary-1", "alt-1"]),
+    a(LAYOUT_2, "Layout 2", &["secondary-2", "alt-2"]),
+    a(LAYOUT_3, "Layout 3", &["secondary-3", "alt-3"]),
+    a(LAYOUT_4, "Layout 4", &["secondary-4", "alt-4"]),
+    a(LAYOUT_5, "Layout 5", &["secondary-5", "alt-5"]),
+    a(LAYOUT_6, "Layout 6", &["secondary-6", "alt-6"]),
+    a(LAYOUT_7, "Layout 7", &["secondary-7", "alt-7"]),
+    a(LAYOUT_8, "Layout 8", &["secondary-8", "alt-8"]),
+    a(LAYOUT_9, "Layout 9", &["secondary-9", "alt-9"]),
 ];
 
 /// The command with *id*.
