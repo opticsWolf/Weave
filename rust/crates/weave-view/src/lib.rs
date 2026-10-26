@@ -20,6 +20,7 @@
 //!   (the non-Qt half of R7; a parity test holds them together);
 //! * [`actions`] -- the canvas's commands by stable id, with labels and
 //!   default keys, for menus and keymaps;
+//! * [`search`] -- finding kinds by name for the canvas's menus;
 //! * [`group`] -- a new group's spec from its members' boxes, as
 //!   `weave.group.model.build_spec` makes it.
 //!
@@ -33,6 +34,7 @@ pub mod form;
 pub mod geometry;
 pub mod graph;
 pub mod group;
+pub mod search;
 pub mod subway;
 
 pub use canvas::{Button, CanvasView, Gesture, Modifiers, Outcome};

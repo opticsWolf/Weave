@@ -413,3 +413,31 @@ fn reset_zoom_keeps_the_middle_of_the_screen() {
     let after = v.viewport.to_world(mid);
     assert!((before.x - after.x).abs() < 1e-9 && (before.y - after.y).abs() < 1e-9);
 }
+
+
+#[test]
+fn a_port_disconnects_all_its_wires_in_one_step_and_search_finds_kinds() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({}));
+    let a = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    for input in ["A", "B"] {
+        v.client.call("wire.connect", json!({"src": c, "output": "out", "dst": a, "input": input, "check_types": false})).unwrap();
+    }
+    v.sync().unwrap();
+    assert_eq!(v.disconnect_port(&c, "out", true).unwrap(), 2);
+    assert!(v.graph.wires.is_empty());
+    assert!(v.undo().unwrap());
+    assert_eq!(v.graph.wires.len(), 2, "one undo step brings both back");
+    let w = v.graph.wires[0].clone();
+    v.remove_wire(&w).unwrap();
+    assert_eq!(v.graph.wires.len(), 1);
+
+    let all = v.search_kinds("");
+    assert_eq!(all.len(), v.kinds.len());
+    let found = v.search_kinds("arith");
+    assert!(!found.is_empty() && found.iter().all(|k| all.contains(k)));
+    assert!(found.contains(&v.graph.nodes[&a].kind));
+    assert!(v.search_kinds("zzzz-nothing").is_empty());
+    let takes = v.search_kinds_for(&a, "result", true, "arith");
+    assert!(takes.iter().any(|(k, _)| *k == v.graph.nodes[&a].kind));
+}

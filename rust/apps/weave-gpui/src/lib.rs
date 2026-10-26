@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use lyon::tessellation::{LineCap, LineJoin};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction};
@@ -56,6 +56,7 @@ use gpui_kit::{
 use serde_json::{json, Value as J};
 pub use weave_view;
 
+pub mod menu;
 pub mod theme;
 #[doc(hidden)]
 pub mod theme_data;
@@ -67,6 +68,7 @@ use weave_view::{
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect, WireStyle,
 };
 
+pub use menu::{CanvasMenu, MenuItem, MenuTarget};
 use theme::{highlight, mix_rgb, shift, title_on, with_alpha, NodeTheme, Rgba};
 
 /// The toolbar's height, in pixels.
@@ -140,6 +142,9 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
     }
 }
 
+/// How far (pixels) a right press may move and still be a click.
+const MENU_CLICK_SLOP: f64 = 4.0;
+
 /// The key context the canvas's bindings live in.
 pub const KEY_CONTEXT: &str = "WeaveCanvas";
 
@@ -188,6 +193,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     }
     canvas_actions!(bind);
     cx.bind_keys(bindings);
+    menu::bind_menu_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -265,18 +271,6 @@ struct Stroke {
     offset: (f32, f32),
 }
 
-/// The catalog a wire let go over nothing opens: what it can be joined to.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Catalog {
-    pub node: String,
-    pub port: String,
-    pub output: bool,
-    /// Where it was let go (world).
-    pub at: Point,
-    /// `(kind, its port that takes the wire)`.
-    pub kinds: Vec<(String, String)>,
-}
-
 /// A Weave window: toolbar, canvas, inspector.
 pub struct WeaveWindow {
     pub canvas: CanvasView<Box<dyn Client>>,
@@ -286,8 +280,15 @@ pub struct WeaveWindow {
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
     pub last_outcome: Option<Outcome>,
-    /// The catalog open after a wire was let go over nothing.
-    pub catalog: Option<Catalog>,
+    /// The open menu: a right-click's, or the catalog a wire let go over
+    /// nothing opens.
+    pub menu: Option<CanvasMenu>,
+    menu_input: Option<Entity<InputState>>,
+    menu_subscription: Option<Subscription>,
+    menu_focus: Option<gpui_kit::FocusHandle>,
+    menu_scroll: gpui_kit::ScrollHandle,
+    /// Where the right button went down (a click there opens a menu).
+    right_down: Option<Point>,
     pub renders: usize,
     /// The node theme the canvas is drawn in.
     pub theme: NodeTheme,
@@ -339,7 +340,12 @@ impl WeaveWindow {
             area: Rc::new(Cell::new(Bounds::default())),
             status: None,
             last_outcome: None,
-            catalog: None,
+            menu: None,
+            menu_input: None,
+            menu_subscription: None,
+            menu_focus: None,
+            menu_scroll: gpui_kit::ScrollHandle::new(),
+            right_down: None,
             renders: 0,
             theme,
             center_on_open: false,
@@ -426,12 +432,12 @@ impl WeaveWindow {
     }
 
     /// The canvas area, in its own pixels.
-    fn screen(&self) -> Rect {
+    pub(crate) fn screen(&self) -> Rect {
         let b = self.area.get();
         Rect::new(0.0, 0.0, f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)))
     }
 
-    fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
+    pub(crate) fn report<T>(&mut self, r: Result<T, weave_view::ViewError>) -> Option<T> {
         match r {
             Ok(v) => {
                 self.status = None;
@@ -564,7 +570,9 @@ impl WeaveWindow {
             }
             actions::CANCEL => {
                 self.canvas.cancel();
-                self.catalog = None;
+                self.menu = None;
+                self.menu_input = None;
+                self.menu_subscription = None;
             }
             _ => return false,
         }
@@ -572,20 +580,29 @@ impl WeaveWindow {
         true
     }
 
+    /// The menu a right-click at the canvas point *p* opens: a node's (it
+    /// becomes the selection unless it is in it), a port's, a wire's, or
+    /// the canvas's own.
+    pub fn context_menu(&mut self, p: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.canvas.viewport.to_world(p);
+        let target = match self.canvas.hit(p) {
+            weave_view::Hit::Port { node, name, output } => MenuTarget::Port { node, port: name, output },
+            weave_view::Hit::Node { uid, .. } => {
+                if !self.canvas.selection.contains(&uid) {
+                    self.canvas.selection = [uid.clone()].into_iter().collect();
+                }
+                MenuTarget::Node(uid)
+            }
+            weave_view::Hit::Wire(w) => MenuTarget::Wire(w),
+            _ => MenuTarget::Canvas,
+        };
+        self.open_menu(target, at, window, cx);
+    }
+
     /// Give the canvas the keyboard (a click on it, a toolbar button).
     pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         window.focus(&focus, cx);
-    }
-
-    /// Place *kind* from the open catalog, wired to the port it was opened
-    /// from: one undo step.
-    pub fn choose(&mut self, kind: &str, cx: &mut Context<Self>) {
-        let Some(c) = self.catalog.take() else { return };
-        let Some((_, their)) = c.kinds.iter().find(|(k, _)| k == kind).cloned() else { return };
-        let r = self.canvas.place_connected(kind, c.at, (&c.node, &c.port, c.output), &their);
-        self.report(r);
-        cx.notify();
     }
 
     /// A form edit: the field's widget value, sent as its parameter value.
@@ -1548,44 +1565,6 @@ impl WeaveWindow {
         }
         vec![head.into_any_element(), slider.into_any_element(), minimize.into_any_element()]
     }
-
-    fn catalog_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = self.catalog.as_ref()?;
-        let s = self.canvas.viewport.to_screen(c.at);
-        let mut list = div()
-            .absolute()
-            .left(px(s.x as f32))
-            .top(px(s.y as f32))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
-            .text_color(cx.theme().popover_foreground)
-            .debug_selector(sel("catalog".into()))
-            // Its own clicks are not the canvas's (which would close it).
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(SharedString::from(if c.kinds.is_empty() { "Nothing takes this wire" } else { "Add and connect" }));
-        for (kind, port) in &c.kinds {
-            let label = weave_view::kind_label(kind, self.canvas.kinds.get(kind));
-            let k = kind.clone();
-            let handle = cx.entity().downgrade();
-            list = list.child(div().debug_selector(sel(format!("catalog:{kind}"))).child(
-                Button::new(SharedString::from(format!("catalog:{kind}")))
-                    .ghost()
-                    .small()
-                    .label(format!("{label} ({port})"))
-                    .on_click(move |_, _, cx| {
-                        let k = k.clone();
-                        let _ = handle.update(cx, |w, cx| w.choose(&k, cx));
-                    }),
-            ));
-        }
-        Some(list.into_any_element())
-    }
 }
 
 impl Render for WeaveWindow {
@@ -1778,7 +1757,7 @@ impl Render for WeaveWindow {
             }));
 
         let nodes = self.nodes(&shown.boxes, window, cx);
-        let catalog = self.catalog_overlay(cx);
+        let catalog = self.menu_overlay(cx);
         let surface = div()
             .id("canvas")
             .debug_selector(sel("canvas".into()))
@@ -1795,12 +1774,38 @@ impl Render for WeaveWindow {
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     this.focus_canvas(window, cx);
                     let p = this.local(ev.position);
-                    if this.catalog.is_some() {
-                        // A click outside the catalog closes it (its own
-                        // buttons handle their clicks first).
-                        this.catalog = None;
+                    if this.menu.is_some() {
+                        // A click outside the menu closes it (its own
+                        // entries handle their clicks first).
+                        this.menu = None;
+                        this.menu_input = None;
+                        this.menu_subscription = None;
                     }
                     this.canvas.pointer_down(p, PointerButton::Left, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.focus_canvas(window, cx);
+                    let p = this.local(ev.position);
+                    this.menu = None;
+                    this.right_down = Some(p);
+                    // A right drag on the empty canvas pans, as in Qt.
+                    this.canvas.pointer_down(p, PointerButton::Right, mods(&ev.modifiers));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                    let p = this.local(ev.position);
+                    this.last_outcome = Some(this.canvas.pointer_up(p));
+                    // A click, not a drag: the menu for what is under it.
+                    if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) {
+                        this.context_menu(p, window, cx);
+                    }
                     cx.notify();
                 }),
             )
@@ -1821,14 +1826,14 @@ impl Render for WeaveWindow {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseUpEvent, _w, cx| {
+                cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                     let p = this.local(ev.position);
                     let outcome = this.canvas.pointer_up(p);
                     match &outcome {
                         Outcome::Refused(e) => this.status = Some(e.to_string()),
                         Outcome::Dropped { node, port, output, at } => {
-                            let kinds = this.canvas.kinds_for(node, port, *output);
-                            this.catalog = Some(Catalog { node: node.clone(), port: port.clone(), output: *output, at: *at, kinds });
+                            let target = MenuTarget::Drop { node: node.clone(), port: port.clone(), output: *output };
+                            this.open_menu(target, *at, window, cx);
                         }
                         _ => {}
                     }

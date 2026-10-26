@@ -314,3 +314,83 @@ fn the_canvas_keys_select_duplicate_undo_and_delete(cx: &mut TestAppContext) {
     assert!(s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::RESET_ZOOM, cx)));
     assert!(!s.view.update(&mut s.vcx, |w, cx| w.run_action("weave.canvas.no-such", cx)));
 }
+
+fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
+    s.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    s.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let kind = s.view.update(&mut s.vcx, |w, _| w.canvas.graph.nodes[&a].kind.clone());
+    let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
+
+    // The empty canvas: its commands; typing searches every kind, and
+    // Enter places the best match where the menu opened.
+    let node = center(&mut s, format!("node:{a}"));
+    let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
+    right_click(&mut s, empty);
+    assert!(s.vcx.debug_bounds("menu").is_some(), "a right-click opens the canvas menu");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some());
+    s.vcx.simulate_input("arith");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).is_some(), "the search lists the kind");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_none(), "and only results");
+    s.vcx.simulate_keystrokes("enter");
+    assert_eq!(nodes(&mut s), 2, "Enter places it");
+    assert!(s.vcx.debug_bounds("menu").is_none(), "and closes the menu");
+    let placed = s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order[1].clone());
+
+    // A node: duplicate it from its menu.
+    let at = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.delete-selection").is_some());
+    click(&mut s, "menu:weave.canvas.duplicate-selection".into());
+    assert_eq!(nodes(&mut s), 3);
+
+    // A port: wire it, then disconnect it from its menu; Esc closes a menu.
+    call(&mut s, "wire.connect", json!({"src": a, "output": "result", "dst": placed, "input": "A"}));
+    refresh(&mut s);
+    let at = center(&mut s, format!("port:{a}:out:result"));
+    right_click(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu:disconnect").is_some());
+    s.vcx.simulate_keystrokes("escape");
+    assert!(s.vcx.debug_bounds("menu").is_none(), "Esc closes it");
+    let at = center(&mut s, format!("port:{a}:out:result"));
+    right_click(&mut s, at);
+    click(&mut s, "menu:disconnect".into());
+    let wires = call(&mut s, "graph.describe", json!({}))["wires"].as_array().unwrap().len();
+    assert_eq!(wires, 0);
+}
+
+#[gpui_kit::test]
+fn the_catalog_a_dropped_wire_opens_filters_as_it_is_typed_into(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let from = center(&mut s, format!("port:{a}:out:result"));
+    let empty = gpui_kit::point(from.x + gpui_kit::px(260.0), from.y + gpui_kit::px(160.0));
+    drag(&mut s, from, empty);
+    let count = |s: &mut Shell| {
+        s.view.update(&mut s.vcx, |w, _| w.menu.as_ref().map(|m| w.menu_items(m).len()).unwrap_or(0))
+    };
+    let all = count(&mut s);
+    assert!(all > 1, "the catalog lists what takes the wire");
+    s.vcx.simulate_input("zzzz");
+    s.vcx.run_until_parked();
+    assert_eq!(count(&mut s), 0, "a query nothing matches lists nothing");
+    for _ in 0..4 {
+        s.vcx.simulate_keystrokes("backspace");
+    }
+    s.vcx.simulate_input("arith");
+    s.vcx.run_until_parked();
+    assert!(count(&mut s) >= 1 && count(&mut s) < all);
+    s.vcx.simulate_keystrokes("down up enter");
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["wires"].as_array().unwrap().len(), 1, "placed and connected in one step");
+}

@@ -1,0 +1,389 @@
+//! The canvas's menus, as the Qt canvas has them: a right-click on the
+//! empty canvas (its commands, and a search over every kind), on a node or
+//! the selection (duplicate, delete, group, ...), on a port (disconnect it,
+//! add a node that takes it) or on a wire (delete it), and the menu a wire
+//! let go over nothing opens (the kinds that take it, searchable). Their
+//! entries run `weave_view::actions` commands or `CanvasView` calls, each
+//! one undo step. Up, Down and Enter pick an entry; Esc closes the menu.
+
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::{
+    div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window,
+};
+use weave_view::{actions, graph::WireView, Point};
+
+use crate::{sel, WeaveWindow};
+
+/// The key context of an open menu (and of its search field).
+pub const MENU_CONTEXT: &str = "WeaveMenu";
+
+gpui_kit::actions!(weave_menu, [MenuUp, MenuDown, MenuEnter, MenuClose]);
+
+/// Bind Up, Down, Enter and Esc in an open menu, its search field included
+/// (over the field's own bindings for them).
+pub fn bind_menu_keys(cx: &mut gpui_kit::App) {
+    let mut bindings = Vec::new();
+    for context in [MENU_CONTEXT, "WeaveMenu > Input"] {
+        bindings.push(gpui_kit::KeyBinding::new("up", MenuUp, Some(context)));
+        bindings.push(gpui_kit::KeyBinding::new("down", MenuDown, Some(context)));
+        bindings.push(gpui_kit::KeyBinding::new("enter", MenuEnter, Some(context)));
+        bindings.push(gpui_kit::KeyBinding::new("escape", MenuClose, Some(context)));
+    }
+    cx.bind_keys(bindings);
+}
+
+/// What a menu was opened on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuTarget {
+    /// The empty canvas: its commands, and a search over every kind.
+    Canvas,
+    /// A node, and the selection it is in.
+    Node(String),
+    /// A port.
+    Port { node: String, port: String, output: bool },
+    /// A wire.
+    Wire(WireView),
+    /// A wire let go over nothing: the kinds that take it (the catalog).
+    Drop { node: String, port: String, output: bool },
+}
+
+/// What a menu entry does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuItem {
+    /// A canvas command (`weave_view::actions`).
+    Action(&'static str),
+    /// Place a node of this kind where the menu opened.
+    Place(String),
+    /// Place a node of this kind wired, through its port, to the dropped wire.
+    PlaceConnected { kind: String, port: String },
+    /// Remove the target port's wires.
+    Disconnect,
+    /// Remove the target wire.
+    DeleteWire,
+    /// Open the kinds that take the target port.
+    AddFor,
+}
+
+/// An open menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasMenu {
+    pub target: MenuTarget,
+    /// Where it opened (world).
+    pub at: Point,
+    /// What its search field holds.
+    pub query: String,
+    /// The entry Enter picks.
+    pub highlight: usize,
+}
+
+impl CanvasMenu {
+    pub fn new(target: MenuTarget, at: Point) -> Self {
+        CanvasMenu { target, at, query: String::new(), highlight: 0 }
+    }
+
+    /// Whether it has a search field.
+    pub fn searchable(&self) -> bool {
+        matches!(self.target, MenuTarget::Canvas | MenuTarget::Drop { .. })
+    }
+
+    /// Its debug selector: `catalog` for a dropped wire's, else `menu`.
+    fn selector(&self) -> &'static str {
+        if matches!(self.target, MenuTarget::Drop { .. }) {
+            "catalog"
+        } else {
+            "menu"
+        }
+    }
+}
+
+/// The room (pixels) a menu needs right of and below where it opens.
+const MENU_ROOM: (f64, f64) = (260.0, 380.0);
+
+/// How many search results a menu lists.
+const RESULTS: usize = 40;
+
+/// The canvas commands the empty canvas's menu offers, in order.
+const CANVAS_COMMANDS: [&str; 9] = [
+    actions::PASTE,
+    actions::SELECT_ALL,
+    actions::UNDO,
+    actions::REDO,
+    actions::FIT,
+    actions::RESET_ZOOM,
+    actions::ARRANGE,
+    actions::WIRE_STYLE,
+    actions::EVALUATE,
+];
+
+/// A key in GPUI notation as a menu shows it: `secondary-shift-z` is
+/// "Ctrl+Shift+Z" (Cmd on macOS).
+pub fn key_hint(key: &str) -> String {
+    key.split('-')
+        .map(|part| match part {
+            "secondary" if cfg!(target_os = "macos") => "Cmd".to_string(),
+            "secondary" | "ctrl" => "Ctrl".to_string(),
+            "shift" => "Shift".to_string(),
+            "alt" => "Alt".to_string(),
+            "escape" => "Esc".to_string(),
+            "delete" => "Del".to_string(),
+            "home" => "Home".to_string(),
+            p if p.len() == 1 => p.to_uppercase(),
+            p => p.to_uppercase(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+impl WeaveWindow {
+    /// The entries of *menu*: `(label, key hint, item, selector)`.
+    pub fn menu_items(&self, menu: &CanvasMenu) -> Vec<(String, String, MenuItem, String)> {
+        let c = &self.canvas;
+        let command = |id: &'static str, count: usize| {
+            let hint = actions::action(id).and_then(|a| a.keys.first()).map(|k| key_hint(k)).unwrap_or_default();
+            (actions::label_for(id, count), hint, MenuItem::Action(id), format!("menu:{id}"))
+        };
+        let label = |kind: &str| weave_view::kind_label(kind, c.kinds.get(kind));
+        match &menu.target {
+            MenuTarget::Canvas if menu.query.trim().is_empty() => CANVAS_COMMANDS
+                .iter()
+                .filter(|id| **id != actions::PASTE || c.copied.is_some())
+                .map(|id| command(id, 0))
+                .collect(),
+            MenuTarget::Canvas => c
+                .search_kinds(&menu.query)
+                .into_iter()
+                .take(RESULTS)
+                .map(|k| {
+                    let place = weave_view::search::category(c.kinds.get(&k));
+                    (label(&k), place, MenuItem::Place(k.clone()), format!("menu:place:{k}"))
+                })
+                .collect(),
+            MenuTarget::Node(uid) => {
+                let count = c.selection.len().max(1);
+                let grouped = c.graph.groups.iter().any(|g| {
+                    g["members"].as_array().is_some_and(|m| {
+                        m.iter().any(|u| u.as_str().is_some_and(|u| c.selection.contains(u) || u == uid))
+                    })
+                });
+                let mut out = vec![command(actions::DUPLICATE, count), command(actions::COPY, count)];
+                if count >= 2 {
+                    out.push(command(actions::GROUP, count));
+                }
+                if grouped {
+                    out.push(command(actions::UNGROUP, count));
+                }
+                out.extend([command(actions::DELETE, count), command(actions::UNDO, 0), command(actions::REDO, 0)]);
+                out
+            }
+            MenuTarget::Port { node, port, output } => {
+                let connected = c.graph.wires.iter().any(|w| {
+                    if *output {
+                        w.src == *node && w.output == *port
+                    } else {
+                        w.dst == *node && w.input == *port
+                    }
+                });
+                let mut out = Vec::new();
+                if connected {
+                    out.push(("Disconnect".to_string(), String::new(), MenuItem::Disconnect, "menu:disconnect".into()));
+                }
+                out.push(("Add Connected Node…".to_string(), String::new(), MenuItem::AddFor, "menu:add-for".into()));
+                out
+            }
+            MenuTarget::Wire(_) => {
+                vec![("Delete Wire".to_string(), String::new(), MenuItem::DeleteWire, "menu:delete-wire".into())]
+            }
+            MenuTarget::Drop { node, port, output } => c
+                .search_kinds_for(node, port, *output, &menu.query)
+                .into_iter()
+                .take(RESULTS)
+                .map(|(k, their)| {
+                    let text = format!("{} ({their})", label(&k));
+                    (text, String::new(), MenuItem::PlaceConnected { kind: k.clone(), port: their }, format!("catalog:{k}"))
+                })
+                .collect(),
+        }
+    }
+
+    /// Open a menu on *target* at the world point *at*; a searchable one
+    /// takes the keyboard in its field, another in itself.
+    pub fn open_menu(&mut self, target: MenuTarget, at: Point, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = CanvasMenu::new(target, at);
+        if menu.searchable() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
+            let sub = cx.subscribe_in(&input, window, |this, state, ev: &InputEvent, _w, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let text = state.read(cx).value().to_string();
+                    if let Some(m) = this.menu.as_mut() {
+                        m.query = text;
+                        m.highlight = 0;
+                    }
+                    cx.notify();
+                }
+            });
+            self.menu_subscription = Some(sub);
+            input.update(cx, |s, cx| s.focus(window, cx));
+            self.menu_input = Some(input);
+        } else {
+            self.menu_input = None;
+            self.menu_subscription = None;
+            let focus = self.menu_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+            window.focus(&focus, cx);
+        }
+        self.menu = Some(menu);
+        cx.notify();
+    }
+
+    /// Close the open menu and give the canvas the keyboard back.
+    pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.menu_input = None;
+        self.menu_subscription = None;
+        self.focus_canvas(window, cx);
+        cx.notify();
+    }
+
+    /// Move the highlight by *by* entries, wrapping.
+    pub fn menu_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.clone() else { return };
+        let n = self.menu_items(&menu).len();
+        if n == 0 {
+            return;
+        }
+        if let Some(m) = self.menu.as_mut() {
+            m.highlight = (m.highlight as isize + by).rem_euclid(n as isize) as usize;
+        }
+        cx.notify();
+    }
+
+    /// Run the menu's entry *index* (Enter: the highlighted one).
+    pub fn menu_activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.clone() else { return };
+        let Some((_, _, item, _)) = self.menu_items(&menu).into_iter().nth(index) else { return };
+        match item {
+            MenuItem::AddFor => {
+                if let MenuTarget::Port { node, port, output } = menu.target {
+                    self.open_menu(MenuTarget::Drop { node, port, output }, menu.at, window, cx);
+                }
+                return;
+            }
+            MenuItem::Action(id) => {
+                self.close_menu(window, cx);
+                self.run_action(id, cx);
+                return;
+            }
+            MenuItem::Place(kind) => {
+                let at = self.canvas.viewport.to_screen(menu.at);
+                let r = self.canvas.add_node(&kind, at);
+                self.report(r);
+            }
+            MenuItem::PlaceConnected { kind, port } => {
+                if let MenuTarget::Drop { node, port: from, output } = &menu.target {
+                    let r = self.canvas.place_connected(&kind, menu.at, (node, from, *output), &port);
+                    self.report(r);
+                }
+            }
+            MenuItem::Disconnect => {
+                if let MenuTarget::Port { node, port, output } = &menu.target {
+                    let r = self.canvas.disconnect_port(node, port, *output);
+                    self.report(r);
+                }
+            }
+            MenuItem::DeleteWire => {
+                if let MenuTarget::Wire(w) = &menu.target {
+                    let r = self.canvas.remove_wire(w);
+                    self.report(r);
+                }
+            }
+        }
+        self.close_menu(window, cx);
+    }
+
+    /// The open menu, drawn where it opened.
+    pub(crate) fn menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let items = self.menu_items(menu);
+        let s = self.canvas.viewport.to_screen(menu.at);
+        let theme = cx.theme();
+        let (accent, accent_fg, muted, border, bg, fg) =
+            (theme.accent, theme.accent_foreground, theme.muted_foreground, theme.border, theme.popover, theme.popover_foreground);
+        let mut list = div()
+            .id("menu-items")
+            .flex()
+            .flex_col()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.menu_scroll);
+        if items.is_empty() {
+            let empty = match menu.target {
+                MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
+                _ => "No nodes found",
+            };
+            list = list.child(div().px_2().py_1().text_color(muted).child(SharedString::from(empty)));
+        }
+        let highlight = menu.highlight.min(items.len().saturating_sub(1));
+        for (i, (label, hint, _, selector)) in items.into_iter().enumerate() {
+            let on = i == highlight;
+            list = list.child(
+                div()
+                    .id(("menu-item", i))
+                    .debug_selector(sel(selector))
+                    .flex()
+                    .justify_between()
+                    .gap_4()
+                    .px_2()
+                    .py(px(3.0))
+                    .rounded_sm()
+                    .when(on, |d| d.bg(accent).text_color(accent_fg))
+                    .hover(move |d| d.bg(accent).text_color(accent_fg))
+                    .child(SharedString::from(label))
+                    .child(div().text_color(if on { accent_fg } else { muted }).child(SharedString::from(hint)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.menu_activate(i, window, cx))),
+            );
+        }
+        let title = match menu.target {
+            MenuTarget::Drop { .. } => Some("Add and connect"),
+            _ => None,
+        };
+        let focus = (!menu.searchable()).then(|| self.menu_focus.clone()).flatten();
+        // Opened near the canvas's right or bottom edge, it opens leftward or
+        // upward, so it stays whole.
+        let screen = self.screen();
+        let el = div()
+            .absolute()
+            .map(|d| if s.x + MENU_ROOM.0 > screen.w { d.right(px((screen.w - s.x) as f32)) } else { d.left(px(s.x as f32)) })
+            .map(|d| if s.y + MENU_ROOM.1 > screen.h { d.bottom(px((screen.h - s.y) as f32)) } else { d.top(px(s.y as f32)) })
+            .min_w(px(220.0))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .text_color(fg)
+            .text_sm()
+            .shadow_md()
+            .key_context(MENU_CONTEXT)
+            .when_some(focus, |d, f| d.track_focus(&f))
+            .debug_selector(sel(menu.selector().into()))
+            // Its own clicks are not the canvas's (which would close it).
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.menu_step(-1, cx)))
+            .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.menu_step(1, cx)))
+            .on_action(cx.listener(|this, _: &MenuEnter, window, cx| {
+                let i = this.menu.as_ref().map_or(0, |m| m.highlight);
+                this.menu_activate(i, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
+            .when_some(title, |d, t| d.child(div().px_2().pt_1().text_color(muted).child(SharedString::from(t))))
+            .when_some(self.menu_input.clone().filter(|_| menu.searchable()), |d, input| {
+                d.child(div().debug_selector(sel(format!("{}:search", menu.selector()))).child(Input::new(&input).small()))
+            })
+            .child(list);
+        Some(el.into_any_element())
+    }
+}

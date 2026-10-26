@@ -303,6 +303,19 @@ impl<C: Client> CanvasView<C> {
         out
     }
 
+    /// Every kind matching *query* (all kinds when it is empty), best
+    /// first: the canvas menu's search.
+    pub fn search_kinds(&self, query: &str) -> Vec<String> {
+        let items: Vec<(String, ())> = self.kinds.keys().map(|k| (k.clone(), ())).collect();
+        crate::search::rank(query, &items, |k| self.kinds.get(k).cloned()).into_iter().map(|i| i.0).collect()
+    }
+
+    /// [`kinds_for`](Self::kinds_for) filtered by *query*, best first: the
+    /// menu a dropped wire opens, as it is typed into.
+    pub fn search_kinds_for(&self, node: &str, port: &str, output: bool, query: &str) -> Vec<(String, String)> {
+        crate::search::rank(query, &self.kinds_for(node, port, output), |k| self.kinds.get(k).cloned())
+    }
+
     /// Place a node of *kind* at the world point *at*, wired to (*node*,
     /// *port*, *output*) through its port *their_port*: one `graph.apply`,
     /// one undo step. Returns the new node's uid.
@@ -494,6 +507,30 @@ impl<C: Client> CanvasView<C> {
             self.sync()?;
         }
         Ok(groups.len())
+    }
+
+    /// Remove every wire on a port (an output's fan-out, an input's
+    /// source) in one `graph.apply`: one undo step. Returns how many.
+    pub fn disconnect_port(&mut self, node: &str, port: &str, output: bool) -> Result<usize, ViewError> {
+        let ops: Vec<J> = self
+            .graph
+            .wires
+            .iter()
+            .filter(|w| if output { w.src == node && w.output == port } else { w.dst == node && w.input == port })
+            .map(|w| json!({"op": "disconnect", "dst": w.dst, "input": w.input}))
+            .collect();
+        if !ops.is_empty() {
+            self.client.call("graph.apply", json!({"label": "Disconnect", "ops": ops}))?;
+            self.sync()?;
+        }
+        Ok(ops.len())
+    }
+
+    /// Remove one wire (the input it feeds).
+    pub fn remove_wire(&mut self, wire: &crate::graph::WireView) -> Result<(), ViewError> {
+        self.client.call("wire.disconnect", json!({"dst": wire.dst, "input": wire.input}))?;
+        self.sync()?;
+        Ok(())
     }
 
     /// Zoom to 1 about the middle of *screen*.
