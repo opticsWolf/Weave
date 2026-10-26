@@ -50,6 +50,9 @@ pub struct NodeView {
     pub params: Vec<ParamView>,
     pub error: Option<String>,
     pub busy: bool,
+    /// Room its form takes in its body (see `Metrics::field_row`): the
+    /// canvas sets it from the node's declaration.
+    pub form_height: f64,
 }
 
 /// A wire: `(source uid, output, destination uid, input)`.
@@ -135,6 +138,7 @@ impl NodeView {
             params,
             error: j["error"].as_str().map(str::to_string),
             busy: j["busy"].as_bool().unwrap_or(false),
+            form_height: 0.0,
         }
     }
 

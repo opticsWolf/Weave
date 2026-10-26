@@ -10,15 +10,20 @@
 //! port compatibility, the catalog a wire opens, and node forms from
 //! control rows. This crate only draws them and forwards input:
 //!
-//! * the canvas, painted in layers: background grid, groups, wires, nodes
-//!   (header, ports, state badge), overlays (the wire being drawn, the
-//!   rubber band, snap guides, the catalog). Only what is on screen is
-//!   painted; while a wire is drawn, the ports it cannot reach are dimmed;
+//! * the canvas, painted in layers: background dot grid, groups, wires,
+//!   nodes, overlays (the wire being drawn, the rubber band, snap guides, the
+//!   catalog). Only what is on screen is painted; while a wire is drawn, the
+//!   ports it cannot reach are dimmed. Nodes are drawn as the Qt canvas
+//!   draws them -- header gradient and bottom line, state slider and
+//!   minimize button, typed and labelled ports, the node's form as kit
+//!   widgets in its body, the resize grip -- in one of Weave's sixteen node
+//!   themes ([`theme`]: Lace's Basics palettes on the Basic or Neo
+//!   geometry), with the kit chrome skinned to match by `lace-gpui`;
 //! * the inspector: the selected node's [`Form`] as GPUI Kit widgets --
 //!   inputs with steppers for numbers and text, checkboxes, radio buttons,
 //!   buttons, progress bars, readouts -- each edit one `param.set`;
 //! * the toolbar (kit buttons): undo, redo, evaluate, fit, arrange, wire
-//!   style, copy, paste, delete.
+//!   style, copy, paste, delete, and the theme (palette, Basic or Neo).
 //!
 //! Every element a test needs carries a debug selector (`node:<uid>`,
 //! `port:<uid>:<in|out>:<name>`, `field:<name>`, `field:<name>:input`,
@@ -35,19 +40,28 @@ use std::time::Duration;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction};
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::{ActiveTheme as _, IndexPath};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::Radio;
 use gpui_kit::{
-    canvas, div, point, prelude::*, px, rgb, AnyElement, Bounds, Context, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, BoxShadow,
+    Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
 };
 use serde_json::{json, Value as J};
 pub use weave_view;
+
+pub mod theme;
+#[doc(hidden)]
+pub mod theme_data;
 use weave_view::{
     form::{Field, Widget},
-    Button as PointerButton, CanvasView, Client, Form, Modifiers, Outcome, Point, Rect, WireStyle,
+    Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect, WireStyle,
 };
+
+use theme::{highlight, mix_rgb, shift, title_on, with_alpha, NodeTheme, Rgba};
 
 /// The toolbar's height, in pixels.
 pub const TOOLBAR: f32 = 36.0;
@@ -55,11 +69,64 @@ pub const TOOLBAR: f32 = 36.0;
 pub const INSPECTOR: f32 = 300.0;
 /// Painted beyond the canvas's edge, so a node half off screen is whole.
 pub const CULL_MARGIN: f64 = 120.0;
-/// The background grid's pitch (world units).
-pub const GRID: f64 = 40.0;
+/// The background grid's pitch (world units): the Qt canvas's dot grid.
+pub const GRID: f64 = 20.0;
+/// The theme a window opens with.
+pub const DEFAULT_THEME: &str = "dark";
+/// A node's header as the Qt canvas lays it out: the title row (icon,
+/// title, state slider, minimize button), at least the theme's height.
+pub const HEADER: f64 = 32.0;
+/// A node's form in its body: a field row, a separator row, the gap above
+/// the first field and the room below the last.
+pub const FIELD_ROW: f64 = 34.0;
+pub const SEPARATOR_ROW: f64 = 8.0;
+pub const FORM_TOP: f64 = 14.0;
+pub const FORM_BOTTOM: f64 = 10.0;
+/// Below this zoom a node's form is not drawn (its widgets keep their size).
+pub const FORM_MIN_ZOOM: f64 = 0.55;
+/// A port label's room from its port, and the side inset of the form.
+const LABEL_INSET: f64 = 15.0;
+const FORM_INSET: f64 = 14.0;
+/// Shown for a node's state on its header slider (`state_visuals`).
+const STATES: [(&str, Rgba); 3] =
+    [("NORMAL", [100, 220, 100, 255]), ("PASSTHROUGH", [255, 180, 50, 255]), ("DISABLED", [220, 60, 60, 255])];
 
-const HEADER_COLORS: [u32; 8] =
-    [0x3b4252, 0x5e81ac, 0xa3be8c, 0xebcb8b, 0xd08770, 0xbf616a, 0xb48ead, 0x88c0d0];
+/// The sizes a window lays nodes out with under *theme*: Qt's.
+pub fn metrics_for(theme: &NodeTheme) -> Metrics {
+    Metrics {
+        node_width: 200.0,
+        header: HEADER.max(theme.geometry.header_height),
+        port_row: if theme.neo { 28.0 } else { 26.0 },
+        body_padding: if theme.neo { 5.0 } else { 4.5 },
+        port_radius: theme.geometry.port_radius,
+        wire_slop: 5.0,
+        field_row: FIELD_ROW,
+        separator_row: SEPARATOR_ROW,
+        form_gap: FORM_TOP + FORM_BOTTOM,
+        spread_ports: false,
+    }
+}
+
+fn hsla(c: Rgba) -> Hsla {
+    lace_gpui::skin::hsla(c)
+}
+
+/// Qt's `PortLabel` text: the port and its type.
+fn port_label(name: &str, datatype: &str) -> String {
+    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
+        name.to_string()
+    } else {
+        format!("{name} ({datatype})")
+    }
+}
+
+/// A line the canvas strokes: a wire's shadow, outline or core, a guide.
+struct Stroke {
+    line: Vec<Point>,
+    color: Rgba,
+    width: f32,
+    offset: (f32, f32),
+}
 
 /// The catalog a wire let go over nothing opens: what it can be joined to.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,8 +152,16 @@ pub struct WeaveWindow {
     /// The catalog open after a wire was let go over nothing.
     pub catalog: Option<Catalog>,
     pub renders: usize,
-    /// The inspector's text inputs, per (node, field).
-    inputs: BTreeMap<(String, String), Entity<InputState>>,
+    /// The node theme the canvas is drawn in.
+    pub theme: NodeTheme,
+    /// Centre the graph at zoom 1 once the canvas has a size (as the Qt
+    /// view opens); a live window sets it, the headless tests keep the
+    /// view's origin.
+    pub center_on_open: bool,
+    /// The text inputs, per (node, field, where: `inspector` or `node`).
+    inputs: BTreeMap<(String, String, &'static str), Entity<InputState>>,
+    /// The choice fields drawn in nodes, per (node, field).
+    selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -109,7 +184,9 @@ fn input_text(f: &Field) -> String {
 }
 
 impl WeaveWindow {
-    pub fn new(canvas: CanvasView<Box<dyn Client>>) -> Self {
+    pub fn new(mut canvas: CanvasView<Box<dyn Client>>) -> Self {
+        let theme = NodeTheme::by_name(DEFAULT_THEME).expect("a basic theme");
+        canvas.set_metrics(metrics_for(&theme));
         WeaveWindow {
             canvas,
             area: Rc::new(Cell::new(Bounds::default())),
@@ -117,9 +194,61 @@ impl WeaveWindow {
             last_outcome: None,
             catalog: None,
             renders: 0,
+            theme,
+            center_on_open: false,
             inputs: BTreeMap::new(),
+            selects: BTreeMap::new(),
             subscriptions: Vec::new(),
         }
+    }
+
+    /// Draw in theme *name* (`dark`, `dark_neo`, ...; see
+    /// [`theme::theme_names`]): the canvas and the kit chrome, which
+    /// `lace-gpui` skins from the same Lace palette. `false` for a name
+    /// that is not one of the sixteen.
+    pub fn set_theme(&mut self, name: &str, cx: &mut gpui_kit::App) -> bool {
+        let Some(theme) = NodeTheme::by_name(name) else { return false };
+        lace_gpui::skin::apply_spec(&theme.chrome, cx);
+        self.canvas.set_metrics(metrics_for(&theme));
+        self.theme = theme;
+        true
+    }
+
+    /// The next Lace palette, on the same geometry.
+    pub fn next_palette(&mut self, cx: &mut Context<Self>) {
+        let names = theme::BASIC_NAMES;
+        let i = names.iter().position(|n| *n == self.theme.lace).map_or(0, |i| (i + 1) % names.len());
+        let name = if self.theme.neo { format!("{}_neo", names[i]) } else { names[i].to_string() };
+        self.set_theme(&name, cx);
+        cx.notify();
+    }
+
+    /// Basic <-> Neo, on the same palette.
+    pub fn toggle_geometry(&mut self, cx: &mut Context<Self>) {
+        let name = if self.theme.neo { self.theme.lace.clone() } else { format!("{}_neo", self.theme.lace) };
+        self.set_theme(&name, cx);
+        cx.notify();
+    }
+
+    /// A node's state slider: NORMAL -> PASSTHROUGH -> DISABLED -> NORMAL.
+    pub fn cycle_state(&mut self, uid: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let i = STATES.iter().position(|(s, _)| *s == node.state).map_or(0, |i| (i + 1) % STATES.len());
+        let r = self.canvas.client.call("node.set_state", json!({"uid": uid, "state": STATES[i].0}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
+    }
+
+    /// A node's minimize button.
+    pub fn toggle_minimized(&mut self, uid: &str, cx: &mut Context<Self>) {
+        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
+        let r = self.canvas.client.call("node.minimize", json!({"uid": uid, "minimized": !node.minimized}));
+        self.report(r);
+        let r = self.canvas.sync();
+        self.report(r);
+        cx.notify();
     }
 
     /// Open what *client* serves.
@@ -306,10 +435,10 @@ impl WeaveWindow {
 
     /// The text input of (*uid*, *field*), made the first time it is shown
     /// and kept in step with the server while it is not being typed in.
-    fn input_for(&mut self, uid: &str, f: &Field, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn input_for(&mut self, uid: &str, f: &Field, place: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let key = f.name.clone().unwrap_or_default();
         let text = input_text(f);
-        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone())).cloned() {
+        if let Some(state) = self.inputs.get(&(uid.to_string(), key.clone(), place)).cloned() {
             let focused = state.read(cx).focus_handle(cx).is_focused(window);
             if !focused && state.read(cx).value().as_ref() != text {
                 state.update(cx, |s, cx| s.set_value(text, window, cx));
@@ -325,7 +454,59 @@ impl WeaveWindow {
             }
         });
         self.subscriptions.push(sub);
-        self.inputs.insert((uid.to_string(), key), state.clone());
+        if place == "node" {
+            // The node's spin box steps by the field's own step.
+            let (u, f2) = (uid.to_string(), f.clone());
+            let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &NumberInputEvent, _window, cx| {
+                let NumberInputEvent::Step(action) = ev;
+                this.step_field(&u, &f2, *action, cx);
+            });
+            self.subscriptions.push(sub);
+        }
+        self.inputs.insert((uid.to_string(), key, place), state.clone());
+        state
+    }
+
+    /// A spin box's step: the field's value one step up or down.
+    fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
+        let Some(name) = &f.name else { return };
+        let Some(current) = self.canvas.form(uid).and_then(|form| form.get(name).cloned()) else { return };
+        let sign = if action == StepAction::Increment { 1.0 } else { -1.0 };
+        let v = current.value.as_f64().unwrap_or(0.0);
+        let value = match current.widget {
+            Widget::Int { step, .. } => json!((v + sign * step as f64) as i64),
+            Widget::Float { step, .. } => json!(v + sign * step),
+            _ => return,
+        };
+        self.edit_field(uid, &current, value, cx);
+    }
+
+    /// The dropdown of choice field (*uid*, *f*), made the first time it is
+    /// shown and kept on the server's choice.
+    fn select_for(&mut self, uid: &str, f: &Field, items: &[(String, Option<J>)], window: &mut Window, cx: &mut Context<Self>) -> Entity<SelectState<Vec<SharedString>>> {
+        let key = (uid.to_string(), f.name.clone().unwrap_or_default());
+        let titles: Vec<SharedString> = items.iter().map(|(t, _)| SharedString::from(t.clone())).collect();
+        let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| IndexPath::new(i as usize));
+        if let Some((known, state)) = self.selects.get(&key).cloned() {
+            if known == titles {
+                if state.read(cx).selected_index(cx) != current {
+                    state.update(cx, |s, cx| s.set_selected_index(current, window, cx));
+                }
+                return state;
+            }
+        }
+        let state = cx.new(|cx| SelectState::new(titles.clone(), current, window, cx));
+        let (u, fc, t2) = (uid.to_string(), f.clone(), titles.clone());
+        let sub = cx.subscribe_in(&state, window, move |this, _s, ev: &SelectEvent<Vec<SharedString>>, _w, cx| {
+            let SelectEvent::Confirm(Some(v)) = ev else { return };
+            if let Some(i) = t2.iter().position(|t| t == v) {
+                if fc.value.as_i64() != Some(i as i64) {
+                    this.edit_field(&u, &fc, json!(i), cx);
+                }
+            }
+        });
+        self.subscriptions.push(sub);
+        self.selects.insert(key, (titles, state.clone()));
         state
     }
 
@@ -371,7 +552,7 @@ impl WeaveWindow {
                 };
                 let is_int = matches!(f.widget, Widget::Int { .. });
                 let v = f.value.as_f64().unwrap_or(0.0);
-                let state = self.input_for(uid, f, window, cx);
+                let state = self.input_for(uid, f, "inspector", window, cx);
                 let (a, b) = (f.clone(), f.clone());
                 let (u1, u2) = (uid_s.clone(), uid_s.clone());
                 let num = move |x: f64| if is_int { json!(x as i64) } else { json!(x) };
@@ -380,7 +561,7 @@ impl WeaveWindow {
                     .child(self.stepper(format!("field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
             }
             Widget::Text { .. } if f.name.is_some() => {
-                let state = self.input_for(uid, f, window, cx);
+                let state = self.input_for(uid, f, "inspector", window, cx);
                 row.child(div().flex_1().debug_selector(sel(format!("field:{key}:input"))).child(Input::new(&state).small()))
             }
             Widget::Bool { text } => {
@@ -436,7 +617,7 @@ impl WeaveWindow {
                 row.child(SharedString::from(input_text(f)))
             }
             Widget::Heading { text } => row.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
-            Widget::Separator => row.h(px(1.0)).w_full().bg(rgb(0x4c566a)),
+            Widget::Separator => row.h(px(1.0)).w_full().bg(cx.theme().border),
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))),
         };
@@ -451,8 +632,10 @@ impl WeaveWindow {
             .flex_col()
             .gap_2()
             .p_2()
-            .bg(rgb(0x2e3440))
-            .text_color(rgb(0xd8dee9))
+            .bg(cx.theme().sidebar)
+            .text_color(cx.theme().sidebar_foreground)
+            .border_l_1()
+            .border_color(cx.theme().border)
             .debug_selector(sel("inspector".into()));
         let selected: Vec<String> = self.canvas.selection.iter().cloned().collect();
         match selected.as_slice() {
@@ -461,7 +644,7 @@ impl WeaveWindow {
                 if let Some(node) = self.canvas.graph.nodes.get(&uid) {
                     panel = panel.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
                     if let Some(e) = &node.error {
-                        panel = panel.child(div().text_color(rgb(0xbf616a)).child(SharedString::from(e.clone())));
+                        panel = panel.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
                     }
                 }
                 let form: Option<Form> = self.canvas.form(&uid);
@@ -476,88 +659,475 @@ impl WeaveWindow {
         }
         // Inputs of nodes no longer shown are dropped.
         let shown: Vec<String> = selected;
-        self.inputs.retain(|(u, _), _| shown.contains(u));
+        self.inputs.retain(|(u, _, place), _| *place != "inspector" || shown.contains(u));
         panel.into_any_element()
     }
 
-    fn nodes(&self, visible: &[usize]) -> Vec<AnyElement> {
+    /// One field of a node's form, drawn in the node's body the way the Qt
+    /// node lays out its widgets: a caption and the kit widget, a row each.
+    fn node_field(&mut self, uid: &str, f: &Field, z: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !f.visible {
+            return None;
+        }
+        // A field that backs an input greys out while a wire feeds it.
+        let wired = self.canvas.graph.nodes.get(uid).is_some_and(|n| {
+            n.inputs.iter().any(|p| p.connected && f.name.as_deref() == Some(p.name.as_str()))
+                && n.params.iter().any(|p| p.backs_input && f.name.as_deref() == Some(p.name.as_str()))
+        });
+        let mut f = f.clone();
+        f.enabled &= !wired;
+        let f = &f;
+        let t = self.theme.clone();
+        let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
+        let id = format!("node-field:{uid}:{key}");
+        let row_h = px((FIELD_ROW as f32) * z);
+        let row = div()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * z))
+            .h(row_h)
+            .w_full()
+            .text_size(px(12.0 * z))
+            .text_color(hsla(t.body_text))
+            .debug_selector(sel(id.clone()));
+        let caption = |row: gpui_kit::Div, f: &Field| match &f.caption {
+            Some(c) if !c.is_empty() => {
+                let c = if c.ends_with(':') { c.clone() } else { format!("{c}:") };
+                row.child(div().flex_none().child(SharedString::from(c)))
+            }
+            _ => row,
+        };
+        let uid_s = uid.to_string();
+        let handle = cx.entity().downgrade();
+        let el = match &f.widget {
+            Widget::Separator => div()
+                .h(px((SEPARATOR_ROW as f32) * z))
+                .w_full()
+                .flex()
+                .items_center()
+                .child(div().h(px(1.0)).w_full().bg(hsla(mix_rgb(t.body_bg, t.body_text, 0.12, 255))))
+                .into_any_element(),
+            Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(NumberInput::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Text { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Choice { items } => {
+                let state = self.select_for(uid, f, items, window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:select"))).child(Select::new(&state).small()))
+                    .into_any_element()
+            }
+            Widget::Bool { text } => {
+                let on = f.value.as_bool().unwrap_or(false);
+                let fc = f.clone();
+                caption(row, f)
+                    .child(div().debug_selector(sel(format!("{id}:toggle"))).child(
+                        Checkbox::new(SharedString::from(format!("{id}:toggle"))).label(text.clone()).checked(on).on_click(
+                            move |checked, _, cx| {
+                                let (fc, u, v) = (fc.clone(), uid_s.clone(), *checked);
+                                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &fc, json!(v), cx));
+                            },
+                        ),
+                    ))
+                    .into_any_element()
+            }
+            Widget::Action { .. } => {
+                let name = key.clone();
+                row.child(
+                    div().flex_1().debug_selector(sel(format!("{id}:press"))).child(
+                        Button::new(SharedString::from(format!("{id}:press")))
+                            .small()
+                            .w_full()
+                            .label(f.caption_text())
+                            .disabled(!f.enabled)
+                            .on_click(move |_, _, cx| {
+                                let (u, n) = (uid_s.clone(), name.clone());
+                                let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                            }),
+                    ),
+                )
+                .into_any_element()
+            }
+            Widget::Progress => {
+                let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
+                row.child(div().flex_1().child(Progress::new(SharedString::from(format!("{id}:progress"))).value(pct)))
+                    .into_any_element()
+            }
+            Widget::Heading { text } => {
+                row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
+            }
+            // Read-only values (a disabled spin box, a display): muted text.
+            Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
+                let text = match &f.caption {
+                    Some(c) if !c.is_empty() => format!("{} {}", if c.ends_with(':') { c.clone() } else { format!("{c}:") }, input_text(f)),
+                    _ => input_text(f),
+                };
+                row.text_color(hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255)))
+                    .child(SharedString::from(text))
+                    .into_any_element()
+            }
+            Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
+            Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))).into_any_element(),
+        };
+        Some(el)
+    }
+
+    /// A port as the Qt canvas paints it: a half circle on the node's edge
+    /// while it is free, a full one (or split with the feeding type's
+    /// colour) once wired, and an inner dot from the node's outline.
+    fn port_element(&self, spot: &weave_view::geometry::PortSpot, r: &Rect, outline: Rgba, wiring: bool, reachable: bool) -> AnyElement {
+        let t = &self.theme;
+        let vp = self.canvas.viewport;
+        let z = vp.zoom as f32;
+        let node = self.canvas.graph.nodes.get(&spot.node);
+        let port = node.and_then(|n| {
+            let side = if spot.output { &n.outputs } else { &n.inputs };
+            side.iter().find(|p| p.name == spot.name)
+        });
+        let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
+        let own = t.port_color(datatype);
+        let connected = port.is_some_and(|p| p.connected);
+        // An input fed by another type shows both colours.
+        let feeding = if connected && !spot.output {
+            self.canvas
+                .graph
+                .wires
+                .iter()
+                .find(|w| w.dst == spot.node && w.input == spot.name)
+                .and_then(|w| self.canvas.graph.nodes.get(&w.src)?.outputs.iter().find(|p| p.name == w.output))
+                .map(|p| p.datatype.clone())
+                .filter(|d| !d.eq_ignore_ascii_case(datatype))
+        } else {
+            None
+        };
+        let s = vp.to_screen(spot.at);
+        let rad = (t.geometry.port_radius as f32 * z).max(3.0);
+        let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5);
+        let d = rad * 2.0;
+        let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        let half = |left: bool, c: Rgba| {
+            let h = div().absolute().top_0().w(px(rad)).h(px(d)).bg(hsla(c));
+            if left {
+                h.left_0().rounded_tl(px(rad)).rounded_bl(px(rad))
+            } else {
+                h.right_0().rounded_tr(px(rad)).rounded_br(px(rad))
+            }
+        };
+        let mut el = div()
+            .absolute()
+            .left(px((s.x - r.x) as f32 - rad))
+            .top(px((s.y - r.y) as f32 - rad))
+            .w(px(d))
+            .h(px(d))
+            .opacity(if wiring && !reachable { 0.33 } else { 1.0 })
+            .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)));
+        el = match (connected, feeding) {
+            // Free: the half inside the node (an output's left, an input's right).
+            (false, _) => el.child(half(spot.output, own)),
+            (true, Some(other)) => el.child(half(false, own)).child(half(true, t.port_color(&other))),
+            (true, None) => el.child(div().absolute().size_full().rounded_full().bg(hsla(own))),
+        };
+        el = el.child(
+            div()
+                .absolute()
+                .left(px(rad - inner_r))
+                .top(px(rad - inner_r))
+                .w(px(inner_r * 2.0))
+                .h(px(inner_r * 2.0))
+                .rounded_full()
+                .bg(hsla(inner)),
+        );
+        if wiring && reachable {
+            el = el.child(div().absolute().size_full().rounded_full().border_2().border_color(hsla(t.sel_border)));
+        }
+        el.into_any_element()
+    }
+
+    fn nodes(&mut self, visible: &[usize], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let vp = self.canvas.viewport;
         let m = self.canvas.metrics;
+        let z = vp.zoom as f32;
+        let t = self.theme.clone();
+        let g = t.geometry;
         let targets = self.canvas.wire_targets();
         let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
         let mut out = Vec::new();
+        let mut shown_fields: Vec<(String, String)> = Vec::new();
         for &i in visible {
-            let b = &self.canvas.layout.boxes[i];
-            let Some(node) = self.canvas.graph.nodes.get(&b.uid) else { continue };
+            let b = self.canvas.layout.boxes[i].clone();
+            let Some(node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
             let r = vp.rect_to_screen(b.rect);
+            let (w, h) = (r.w as f32, r.h as f32);
             let selected = self.canvas.selection.contains(&b.uid);
-            let color = HEADER_COLORS[node.color.unwrap_or(0).rem_euclid(HEADER_COLORS.len() as i64) as usize];
+            // The node's colours as `NodeConfigMixin._update_colors` sets them.
+            let header_base = t.header(node.color);
+            let outline_base = highlight(header_base, -25, -25);
+            let title_base = title_on(t.title_ink, header_base);
+            let (header, outline, body, title) = if selected {
+                (
+                    highlight(header_base, 15, 25),
+                    highlight(outline_base, 10, 0),
+                    highlight(t.body_bg, 5, 0),
+                    highlight(title_base, 25, 0),
+                )
+            } else {
+                (header_base, outline_base, t.body_bg, title_base)
+            };
+            let radius = px(g.radius as f32 * z);
+            let bw = px((g.border_width as f32 * z).max(1.0));
+            let header_h = (m.header as f32 * z).min(h);
+            let uid = b.uid.clone();
+
             let mut el = div()
                 .absolute()
                 .left(px(r.x as f32))
                 .top(px(r.y as f32))
-                .w(px(r.w as f32))
-                .h(px(r.h as f32))
-                .rounded_md()
-                .border_1()
-                .border_color(if selected { rgb(0xebcb8b) } else { rgb(0x4c566a) })
-                .bg(rgb(0x3b4252))
-                .debug_selector(sel(format!("node:{}", b.uid)))
-                .child(
-                    div()
-                        .h(px((m.header * vp.zoom) as f32))
-                        .bg(rgb(color))
-                        .px_2()
-                        .text_color(rgb(0xeceff4))
-                        .debug_selector(sel(format!("header:{}", b.uid)))
-                        .flex()
-                        .justify_between()
-                        .child(SharedString::from(node.title.clone()))
-                        .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
-                            h.child(
-                                div()
-                                    .debug_selector(sel(format!("unreviewed:{}", b.uid)))
-                                    .text_color(rgb(0xebcb8b))
-                                    .child(SharedString::from("unreviewed")),
-                            )
-                        }),
-                );
-            for spot in &b.ports {
-                let s = vp.to_screen(spot.at);
-                let d = (m.port_radius * 2.0 * vp.zoom).max(6.0) as f32;
-                let reachable = targets.contains(&(spot.node.clone(), spot.name.clone(), spot.output));
-                let base = if spot.output { 0xa3be8c } else { 0x88c0d0 };
+                .w(px(w))
+                .h(px(h))
+                .debug_selector(sel(format!("node:{uid}")));
+            if selected {
+                // The selection frame, off the body by its offset, and its glow
+                // in the header's colour.
+                let off = (g.sel_border_offset + g.sel_border_width) as f32 * z;
                 el = el.child(
                     div()
                         .absolute()
-                        .left(px((s.x - r.x) as f32 - d / 2.0))
-                        .top(px((s.y - r.y) as f32 - d / 2.0))
-                        .w(px(d))
-                        .h(px(d))
-                        .rounded_full()
-                        .bg(rgb(base))
-                        .opacity(if wiring && !reachable { 0.25 } else { 1.0 })
-                        .when(wiring && reachable, |e| e.border_2().border_color(rgb(0xebcb8b)))
-                        .debug_selector(sel(format!(
-                            "port:{}:{}:{}",
-                            b.uid,
-                            if spot.output { "out" } else { "in" },
-                            spot.name
-                        ))),
+                        .left(px(-off))
+                        .top(px(-off))
+                        .w(px(w + 2.0 * off))
+                        .h(px(h + 2.0 * off))
+                        .rounded(px((g.radius + g.sel_border_offset) as f32 * z))
+                        .border(px((g.sel_border_width as f32 * z).max(1.0)))
+                        .border_color(hsla(t.sel_border))
+                        .shadow(vec![BoxShadow {
+                            color: hsla(with_alpha(header_base, 90)),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(g.sel_glow_width as f32 * z),
+                            spread_radius: px(1.0),
+                            inset: false,
+                        }]),
                 );
             }
-            if node.busy || node.state != "NORMAL" || node.dirty {
-                let tag = if node.busy {
-                    "busy".to_string()
-                } else if node.state != "NORMAL" {
-                    node.state.to_lowercase()
-                } else {
-                    "dirty".into()
-                };
-                el = el.child(div().absolute().right(px(4.0)).top(px(4.0)).text_xs().child(SharedString::from(tag)));
+            // The body, with its drop shadow (`shadow_offset` at 60 degrees).
+            let (sx, sy) = (g.shadow_offset * 60f64.to_radians().cos(), g.shadow_offset * 60f64.to_radians().sin());
+            el = el.child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(radius)
+                    .bg(hsla(body))
+                    .border(bw)
+                    .border_color(hsla(outline))
+                    .shadow(vec![BoxShadow {
+                        color: hsla([0, 0, 0, 90]),
+                        offset: point(px(sx as f32 * z), px(sy as f32 * z)),
+                        blur_radius: px(g.shadow_blur_radius as f32 * z),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }]),
+            );
+            // The header: a left-to-right gradient, the outline around its top,
+            // a lighter line under it; title, state slider, minimize button.
+            let state_i = STATES.iter().position(|(s, _)| *s == node.state).unwrap_or(0);
+            let knob = px(10.0 * z);
+            let track_w = px(23.0 * z);
+            let (u1, u2) = (uid.clone(), uid.clone());
+            let slider = div()
+                .id(SharedString::from(format!("state:{uid}")))
+                .debug_selector(sel(format!("state:{uid}")))
+                .flex_none()
+                .w(track_w)
+                .h(px(12.0 * z))
+                .rounded_full()
+                .bg(hsla(mix_rgb(header, [12, 13, 15, 255], 0.86, 255)))
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(1.0 * z))
+                        .left(px(1.0 * z + (23.0 - 12.0) * z * (state_i as f32 / 2.0)))
+                        .w(knob)
+                        .h(knob)
+                        .rounded_full()
+                        .bg(hsla(STATES[state_i].1)),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |w, _, _, cx| w.cycle_state(&u1, cx)));
+            let minimize = div()
+                .id(SharedString::from(format!("minimize:{uid}")))
+                .debug_selector(sel(format!("minimize:{uid}")))
+                .flex_none()
+                .w(px(12.0 * z))
+                .h(px(12.0 * z))
+                .rounded_full()
+                .bg(hsla(t.minimize_normal))
+                .hover(|s| s.bg(hsla(t.minimize_hover)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |w, _, _, cx| w.toggle_minimized(&u2, cx)));
+            let line = highlight(header, t.header_bottom_line_shift, t.header_bottom_line_shift);
+            let mut head = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(w))
+                .h(px(header_h))
+                .rounded_tl(radius)
+                .rounded_tr(radius)
+                .bg(linear_gradient(
+                    90.0,
+                    linear_color_stop(hsla(header), 0.0),
+                    linear_color_stop(hsla(shift(header, g.header_gradient_shift)), 1.0),
+                ))
+                .border_t(bw)
+                .border_l(bw)
+                .border_r(bw)
+                .border_color(hsla(outline))
+                .flex()
+                .items_center()
+                .gap(px(8.0 * z))
+                .pl(px(10.0 * z))
+                .pr(px(10.0 * z))
+                .text_size(px(13.0 * z))
+                .text_color(hsla(title))
+                .debug_selector(sel(format!("header:{uid}")))
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .when(selected, |d| d.font_weight(FontWeight::BOLD))
+                        .when(!selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(SharedString::from(node.title.clone())),
+                )
+                .when(self.canvas.kinds.get(&node.kind).is_some_and(weave_view::unreviewed), |h| {
+                    h.child(
+                        div()
+                            .debug_selector(sel(format!("unreviewed:{uid}")))
+                            .text_size(px(10.0 * z))
+                            .text_color(hsla([235, 203, 139, 255]))
+                            .child(SharedString::from("unreviewed")),
+                    )
+                })
+                .when(node.busy, |h| h.child(div().text_size(px(10.0 * z)).opacity(0.75).child(SharedString::from("busy"))))
+                .child(slider)
+                .child(minimize);
+            if node.minimized {
+                head = head.rounded(radius).border_b(bw);
+            } else {
+                head = head.child(
+                    div()
+                        .absolute()
+                        .left(bw)
+                        .right(bw)
+                        .bottom(px(0.0))
+                        .h(px((g.header_bottom_line_width as f32 * z).max(1.0)))
+                        .bg(hsla(line)),
+                );
+            }
+            el = el.child(head);
+            if !node.minimized {
+                // Port labels: "name (Type)", bold and lighter once wired.
+                for spot in &b.ports {
+                    let side = if spot.output { &node.outputs } else { &node.inputs };
+                    let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
+                    let s = vp.to_screen(spot.at);
+                    let color = if p.connected {
+                        highlight(t.port_label, t.port_label_connected_shift, 0)
+                    } else {
+                        t.port_label
+                    };
+                    let row = (m.port_row as f32) * z;
+                    let mut label = div()
+                        .absolute()
+                        .top(px((s.y - r.y) as f32 - row / 2.0))
+                        .h(px(row))
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.0 * z))
+                        .text_color(hsla(color))
+                        .whitespace_nowrap()
+                        .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
+                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
+                    label = if spot.output {
+                        label.right(px(LABEL_INSET as f32 * z)).justify_end()
+                    } else {
+                        label.left(px(LABEL_INSET as f32 * z))
+                    };
+                    el = el.child(label);
+                }
+                // The form, in the body under the ports.
+                if vp.zoom >= FORM_MIN_ZOOM {
+                    let rows = node.inputs.len().max(node.outputs.len()) as f64;
+                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
+                    let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
+                    let mut form = div()
+                        .absolute()
+                        .top(px(top))
+                        .left(px(FORM_INSET as f32 * z))
+                        .right(px(FORM_INSET as f32 * z))
+                        .flex()
+                        .flex_col()
+                        .debug_selector(sel(format!("form:{uid}")))
+                        // Its clicks are the widgets', not the canvas's.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                    let mut any = false;
+                    for f in &fields {
+                        if let Some(row) = self.node_field(&uid, f, z, window, cx) {
+                            form = form.child(row);
+                            any = true;
+                            shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
+                        }
+                    }
+                    if any {
+                        el = el.child(form);
+                    }
+                }
+                // The resize grip, concentric with the body's corner.
+                let rr = g.resize_handle_radius as f32 * z;
+                let inset = (-g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+                let side = rr + g.resize_handle_extend as f32 * z;
+                let grip = mix_rgb(t.grip, outline, 0.25, 255);
+                el = el.child(
+                    div()
+                        .absolute()
+                        .right(px(inset.min(w / 2.0)))
+                        .bottom(px(inset.min(h / 2.0)))
+                        .w(px(side))
+                        .h(px(side))
+                        .border_r(px((g.resize_handle_width as f32 * z).max(1.0)))
+                        .border_b(px((g.resize_handle_width as f32 * z).max(1.0)))
+                        .border_color(hsla(grip))
+                        .rounded_br(px(rr)),
+                );
+            }
+            for spot in &b.ports {
+                let reachable = targets.contains(&(spot.node.clone(), spot.name.clone(), spot.output));
+                el = el.child(self.port_element(spot, &r, outline, wiring, reachable));
+            }
+            if let Some(e) = &node.error {
+                el = el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(h + 4.0 * z))
+                        .text_size(px(11.0 * z))
+                        .text_color(hsla([255, 70, 70, 255]))
+                        .child(SharedString::from(e.clone())),
+                );
             }
             out.push(el.into_any_element());
         }
+        // Widgets of fields no longer drawn in a node are dropped.
+        self.inputs.retain(|(u, k, place), _| *place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.selects.retain(|key, _| shown_fields.contains(key));
         out
     }
 
@@ -574,9 +1144,9 @@ impl WeaveWindow {
             .p_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(0x4c566a))
-            .bg(rgb(0x2e3440))
-            .text_color(rgb(0xd8dee9))
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
             .debug_selector(sel("catalog".into()))
             // Its own clicks are not the canvas's (which would close it).
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -603,21 +1173,59 @@ impl WeaveWindow {
 impl Render for WeaveWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        if self.center_on_open {
+            let screen = self.screen();
+            if screen.w > 0.0 && screen.h > 0.0 {
+                if let Some(b) = self.canvas.layout.bounds() {
+                    let zoom = self.canvas.viewport.zoom;
+                    self.canvas.viewport.pan =
+                        Point::new(screen.w / 2.0 - (b.x + b.w / 2.0) * zoom, screen.h / 2.0 - (b.y + b.h / 2.0) * zoom);
+                }
+                self.center_on_open = false;
+            } else {
+                // The canvas is laid out on this frame: centre on the next.
+                window.request_animation_frame();
+            }
+        }
         let vp = self.canvas.viewport;
         let area = self.area.clone();
         let shown = self.canvas.visible(self.screen(), CULL_MARGIN);
         // What the paint step strokes, layer by layer.
         let world_view = vp.rect_to_world(self.screen());
         let groups: Vec<Rect> = shown.groups.iter().map(|&i| vp.rect_to_screen(self.canvas.layout.groups[i].1)).collect();
-        // Wires; one whose port has gone is drawn in red to its node's edge.
-        let mut strokes: Vec<(Vec<Point>, u32, f32)> = shown
-            .wires
-            .iter()
-            .map(|&i| {
-                let w = &self.canvas.layout.wires[i];
-                (w.polyline(32), if w.dangling { 0xbf616a } else { 0x88c0d0 }, 2.0)
-            })
-            .collect();
+        // Wires in their source port's type colour, each over its shadow and
+        // its outline (Qt's trace); one whose port has gone is drawn in red
+        // to its node's edge.
+        let th = self.theme.clone();
+        let g = th.geometry;
+        let z = vp.zoom as f32;
+        let mut strokes: Vec<Stroke> = Vec::new();
+        for &i in &shown.wires {
+            let w = &self.canvas.layout.wires[i];
+            let line = w.polyline(32);
+            let color = if w.dangling {
+                [255, 70, 70, 255]
+            } else {
+                let datatype = self
+                    .canvas
+                    .graph
+                    .nodes
+                    .get(&w.wire.src)
+                    .and_then(|n| n.outputs.iter().find(|p| p.name == w.wire.output))
+                    .map(|p| p.datatype.clone())
+                    .unwrap_or_default();
+                th.port_color(&datatype)
+            };
+            let width = g.trace_width as f32 * z;
+            strokes.push(Stroke { line: line.clone(), color: th.trace_shadow, width, offset: (1.5 * z, 2.5 * z) });
+            strokes.push(Stroke {
+                line: line.clone(),
+                color: th.trace_outline,
+                width: width + 2.0 * g.trace_outline_width as f32 * z,
+                offset: (0.0, 0.0),
+            });
+            strokes.push(Stroke { line, color, width, offset: (0.0, 0.0) });
+        }
         if let Some(p) = self.canvas.pending_wire() {
             let c = weave_view::geometry::WireCurve {
                 wire: weave_view::graph::WireView {
@@ -630,7 +1238,7 @@ impl Render for WeaveWindow {
                 route: Vec::new(),
                 dangling: false,
             };
-            strokes.push((c.polyline(32), 0xebcb8b, 2.0));
+            strokes.push(Stroke { line: c.polyline(32), color: th.drag_color, width: g.drag_width as f32 * z, offset: (0.0, 0.0) });
         }
         if let Some(b) = self.canvas.band() {
             let corners = vec![
@@ -640,31 +1248,32 @@ impl Render for WeaveWindow {
                 Point::new(b.x, b.y + b.h),
                 Point::new(b.x, b.y),
             ];
-            strokes.push((corners, 0xebcb8b, 1.0));
+            strokes.push(Stroke { line: corners, color: th.sel_border, width: 1.0, offset: (0.0, 0.0) });
         }
-        for g in &self.canvas.guides {
-            let line = if g.vertical {
-                vec![Point::new(g.at, world_view.y), Point::new(g.at, world_view.y + world_view.h)]
+        for gd in &self.canvas.guides {
+            let line = if gd.vertical {
+                vec![Point::new(gd.at, world_view.y), Point::new(gd.at, world_view.y + world_view.h)]
             } else {
-                vec![Point::new(world_view.x, g.at), Point::new(world_view.x + world_view.w, g.at)]
+                vec![Point::new(world_view.x, gd.at), Point::new(world_view.x + world_view.w, gd.at)]
             };
-            strokes.push((line, 0xd08770, 1.0));
+            strokes.push(Stroke { line, color: with_alpha(th.sel_border, 200), width: 1.0, offset: (0.0, 0.0) });
         }
-        // The grid: lines every GRID world units, faint, skipped when dense.
-        let mut grid: Vec<(Point, Point)> = Vec::new();
-        if GRID * vp.zoom >= 12.0 {
+        // The dot grid: a dot every GRID world units, skipped when dense.
+        let mut dots: Vec<Point> = Vec::new();
+        if GRID * vp.zoom >= 8.0 {
             let (x0, y0) = ((world_view.x / GRID).floor() * GRID, (world_view.y / GRID).floor() * GRID);
             let mut x = x0;
             while x <= world_view.x + world_view.w {
-                grid.push((Point::new(x, world_view.y), Point::new(x, world_view.y + world_view.h)));
+                let mut y = y0;
+                while y <= world_view.y + world_view.h {
+                    dots.push(Point::new(x, y));
+                    y += GRID;
+                }
                 x += GRID;
             }
-            let mut y = y0;
-            while y <= world_view.y + world_view.h {
-                grid.push((Point::new(world_view.x, y), Point::new(world_view.x + world_view.w, y)));
-                y += GRID;
-            }
         }
+        let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
+        let dot = (2.5 * z).clamp(1.0, 4.0);
         let painter = canvas(
             move |bounds, _window, _cx| {
                 area.set(bounds);
@@ -676,13 +1285,12 @@ impl Render for WeaveWindow {
                     let s = vp.to_screen(p);
                     point(o.x + px(s.x as f32), o.y + px(s.y as f32))
                 };
-                for (a, b) in &grid {
-                    let mut pb = PathBuilder::stroke(px(1.0));
-                    pb.move_to(at(*a));
-                    pb.line_to(at(*b));
-                    if let Ok(path) = pb.build() {
-                        window.paint_path(path, rgb(0x262b35));
-                    }
+                for p in &dots {
+                    let c = at(*p);
+                    window.paint_quad(
+                        fill(Bounds::new(point(c.x - px(dot / 2.0), c.y - px(dot / 2.0)), size(px(dot), px(dot))), grid_color)
+                            .corner_radii(px(dot / 2.0)),
+                    );
                 }
                 for r in &groups {
                     let mut b = PathBuilder::stroke(px(1.5));
@@ -693,20 +1301,21 @@ impl Render for WeaveWindow {
                     b.line_to(sat(r.x, r.y + r.h));
                     b.close();
                     if let Ok(path) = b.build() {
-                        window.paint_path(path, rgb(0x5e81ac));
+                        window.paint_path(path, group_color);
                     }
                 }
-                for (line, color, width) in strokes {
-                    let mut b = PathBuilder::stroke(px(width));
-                    for (i, p) in line.iter().enumerate() {
+                for s in strokes {
+                    let mut b = PathBuilder::stroke(px(s.width.max(0.5)));
+                    let d = point(px(s.offset.0), px(s.offset.1));
+                    for (i, p) in s.line.iter().enumerate() {
                         if i == 0 {
-                            b.move_to(at(*p));
+                            b.move_to(at(*p) + d);
                         } else {
-                            b.line_to(at(*p));
+                            b.line_to(at(*p) + d);
                         }
                     }
                     if let Ok(path) = b.build() {
-                        window.paint_path(path, rgb(color));
+                        window.paint_path(path, hsla(s.color));
                     }
                 }
             },
@@ -725,8 +1334,10 @@ impl Render for WeaveWindow {
             .gap_2()
             .items_center()
             .px_2()
-            .bg(rgb(0x242933))
-            .text_color(rgb(0xd8dee9))
+            .bg(cx.theme().title_bar)
+            .text_color(cx.theme().foreground)
+            .border_b_1()
+            .border_color(cx.theme().border)
             .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
             .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
             .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
@@ -736,16 +1347,18 @@ impl Render for WeaveWindow {
             .child(self.tool("copy", "Copy", |w, cx| w.copy(cx), cx))
             .child(self.tool("paste", "Paste", |w, cx| w.paste(cx), cx))
             .child(self.tool("delete", "Delete", |w, cx| w.delete(cx), cx))
+            .child(self.tool("theme", &format!("Theme: {}", self.theme.lace), |w, cx| w.next_palette(cx), cx))
+            .child(self.tool("geometry", if self.theme.neo { "Neo" } else { "Basic" }, |w, cx| w.toggle_geometry(cx), cx))
             .child(SharedString::from(format!(
                 "rev {}{}",
                 self.canvas.graph.revision,
                 if self.canvas.graph.dirty { " *" } else { "" }
             )))
             .children(self.status.clone().map(|s| {
-                div().text_color(rgb(0xbf616a)).debug_selector(sel("status".into())).child(SharedString::from(s))
+                div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
             }));
 
-        let nodes = self.nodes(&shown.boxes);
+        let nodes = self.nodes(&shown.boxes, window, cx);
         let catalog = self.catalog_overlay(cx);
         let surface = div()
             .id("canvas")
@@ -754,7 +1367,7 @@ impl Render for WeaveWindow {
             .flex_1()
             .h_full()
             .overflow_hidden()
-            .bg(rgb(0x1f232b))
+            .bg(hsla(th.canvas_bg))
             .child(painter)
             .children(nodes)
             .children(catalog)

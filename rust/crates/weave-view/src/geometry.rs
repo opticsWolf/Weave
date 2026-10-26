@@ -67,6 +67,16 @@ pub struct Metrics {
     pub port_radius: f64,
     /// How near (in screen pixels) a point must be to hit a wire.
     pub wire_slop: f64,
+    /// Below the ports, room for a node's form drawn in its body: a field
+    /// row, a separator row, and the gap above the first field (all 0: the
+    /// form is drawn elsewhere, as an inspector).
+    pub field_row: f64,
+    pub separator_row: f64,
+    pub form_gap: f64,
+    /// A sized node spreads its ports over its body; without, they keep
+    /// their rows under the header, as for an unsized node (the form
+    /// below them).
+    pub spread_ports: bool,
 }
 
 impl Default for Metrics {
@@ -78,6 +88,10 @@ impl Default for Metrics {
             body_padding: 8.0,
             port_radius: 6.0,
             wire_slop: 5.0,
+            field_row: 0.0,
+            separator_row: 0.0,
+            form_gap: 0.0,
+            spread_ports: true,
         }
     }
 }
@@ -292,13 +306,25 @@ pub struct Layout {
     pub groups: Vec<(String, Rect)>,
 }
 
+impl Metrics {
+    /// The height a form of *rows* (separator or not, per row) takes in a
+    /// node's body: nothing without a field row.
+    pub fn form_height(&self, rows: impl IntoIterator<Item = bool>) -> f64 {
+        if self.field_row <= 0.0 {
+            return 0.0;
+        }
+        let h: f64 = rows.into_iter().map(|sep| if sep { self.separator_row } else { self.field_row }).sum();
+        if h > 0.0 { h + self.form_gap } else { 0.0 }
+    }
+}
+
 /// The box a node is drawn in.
 pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
     let rows = node.inputs.len().max(node.outputs.len()) as f64;
     let (w, h) = match (node.size, node.minimized) {
         (_, true) => (node.size.map_or(m.node_width, |s| s.0), m.header),
         (Some((w, h)), false) => (w, h.max(m.header)),
-        (None, false) => (m.node_width, m.header + rows * m.port_row + 2.0 * m.body_padding),
+        (None, false) => (m.node_width, m.header + rows * m.port_row + 2.0 * m.body_padding + node.form_height),
     };
     let rect = Rect::new(node.pos.0, node.pos.1, w, h);
     let header = Rect::new(rect.x, rect.y, w, m.header);
@@ -306,7 +332,7 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
         let y = if node.minimized {
             // Minimized: every port of a side meets at the header's middle.
             rect.y + m.header / 2.0
-        } else if node.size.is_some() && n > 0 {
+        } else if node.size.is_some() && n > 0 && m.spread_ports {
             // A sized node spreads its ports over its body.
             let body = (h - m.header).max(m.port_row * n as f64);
             rect.y + m.header + body * (i as f64 + 0.5) / n as f64

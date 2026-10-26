@@ -243,3 +243,48 @@ fn a_scratch_sets_kind_is_marked_unreviewed_on_its_header(cx: &mut TestAppContex
     refresh(&mut s);
     assert!(s.vcx.debug_bounds(leak(format!("unreviewed:{a}"))).is_some(), "the header says unreviewed");
 }
+
+#[gpui_kit::test]
+fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
+    let form = s.vcx.debug_bounds(leak(format!("form:{m}"))).expect("its form, in the node");
+    assert!(form.top() > node.top() && form.bottom() <= node.bottom() + gpui_kit::px(1.0), "inside the body: {form:?} in {node:?}");
+    let input = format!("node-field:{m}:B:input");
+    assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "B as a spin box in the node");
+    type_into(&mut s, input, "6.25");
+    assert_eq!(param(&mut s, &m, "B"), json!(6.25), "typed in the node: one param.set");
+    // The node's box grew to hold the form: taller than ports alone.
+    let h = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.boxes[0].rect.h);
+    let m2 = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics);
+    assert!(h > m2.header + 2.0 * m2.port_row + 2.0 * m2.body_padding, "{h}");
+}
+
+#[gpui_kit::test]
+fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    click(&mut s, format!("state:{m}"));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["state"], json!("PASSTHROUGH"));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()), "the slider is not a header click");
+    click(&mut s, format!("minimize:{m}"));
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["minimized"], json!(true));
+    assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_none(), "a minimized node shows no form");
+}
+
+#[gpui_kit::test]
+fn the_toolbar_switches_palette_and_geometry(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let name = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.theme.name.clone());
+    assert_eq!(name(&mut s), "dark");
+    let row = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row);
+    click(&mut s, "tool:geometry".into());
+    assert_eq!(name(&mut s), "dark_neo");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.metrics.port_row) > row, "neo's rows are roomier");
+    click(&mut s, "tool:theme".into());
+    assert_eq!(name(&mut s), "mocha_neo", "the next palette, on the same geometry");
+    let bg = s.view.read_with(&s.vcx, |w, _| w.theme.canvas_bg);
+    assert_eq!(bg, lace_gpui::by_name("mocha").unwrap().base, "the canvas is the palette's base");
+}

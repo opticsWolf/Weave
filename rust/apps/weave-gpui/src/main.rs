@@ -1,5 +1,5 @@
-//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ...
-//! [--project DIR] [--grant-new]]`
+//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
+//! [--plugins ROOT ... [--project DIR] [--grant-new]]`
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
@@ -7,7 +7,9 @@
 //! a Qt canvas serving TCP. `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to
-//! capabilities the project has not granted.
+//! capabilities the project has not granted. `--theme` picks one of the
+//! sixteen node themes (`dark`, `dark_neo`, `midnight`, ...; default
+//! `dark`); the toolbar switches palette and geometry live.
 
 use std::time::Duration;
 
@@ -33,16 +35,19 @@ fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>,
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut connect, mut session) = (None, None);
+    let mut theme = weave_gpui::DEFAULT_THEME.to_string();
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
             "--session" => session = args.next(),
+            "--theme" => theme = args.next().unwrap_or(theme),
             "--plugins" => roots.extend(args.next().map(Into::into)),
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--plugins ROOT ... [--project DIR] [--grant-new]]");
+                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new]]");
+                println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
             other => {
@@ -76,12 +81,19 @@ fn main() {
         }
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
-    let window = WeaveWindow::open(client).unwrap_or_else(|e| {
+    if weave_gpui::theme::NodeTheme::by_name(&theme).is_none() {
+        eprintln!("weave-gpui: no theme {theme:?} (themes: {})", weave_gpui::theme::theme_names().join(", "));
+        std::process::exit(2);
+    }
+    let mut window = WeaveWindow::open(client).unwrap_or_else(|e| {
         eprintln!("weave-gpui: {e}");
         std::process::exit(1)
     });
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        // The node theme and, from the same Lace palette, the kit's chrome.
+        window.set_theme(&theme, cx);
+        window.center_on_open = true;
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         // GPUI Kit's window: its Root holds the kit's overlays (dialogs,
         // notifications, menus) above the Weave window.

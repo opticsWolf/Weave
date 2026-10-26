@@ -19,6 +19,9 @@ plugins = ["weave-view/plugins"]
 
 [dependencies]
 gpui-kit = "0.8.0"
+# Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
+# built on, and the skin that paints the kit widgets to match.
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", rev = "964b024795501f2696edb8289c025ecc3995029f", features = ["gpui-kit"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 weave-view = { path = "../../crates/weave-view" }
 

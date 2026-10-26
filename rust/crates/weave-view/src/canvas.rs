@@ -185,8 +185,34 @@ impl<C: Client> CanvasView<C> {
     }
 
     fn relayout(&mut self) {
+        self.measure_forms();
         self.layout = Layout::styled(&self.graph, &self.metrics, self.wire_style);
         self.generation += 1;
+    }
+
+    /// Each node's form height in its body, under the current metrics.
+    fn measure_forms(&mut self) {
+        let heights: Vec<(String, f64)> = self
+            .graph
+            .order
+            .iter()
+            .map(|uid| {
+                let rows = self.form(uid).map(|f| f.fields).unwrap_or_default();
+                let rows = rows.iter().filter(|f| f.visible).map(|f| matches!(f.widget, crate::form::Widget::Separator));
+                (uid.clone(), self.metrics.form_height(rows))
+            })
+            .collect();
+        for (uid, h) in heights {
+            if let Some(n) = self.graph.nodes.get_mut(&uid) {
+                n.form_height = h;
+            }
+        }
+    }
+
+    /// Draw nodes with *metrics* (a shell's own sizes).
+    pub fn set_metrics(&mut self, metrics: Metrics) {
+        self.metrics = metrics;
+        self.relayout();
     }
 
     /// Draw wires as *style*.
