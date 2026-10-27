@@ -558,29 +558,33 @@ class NodeGeometryMixin:
     # Port Visibility
     # ------------------------------------------------------------------
 
+    def _apply_port_hidden(self, port: NodePort, hidden: bool) -> None:
+        """Record whether *port* is hidden on purpose and show it if it
+        should be seen now: not hidden, and the node not minimized."""
+        port._hidden = hidden
+        shown = not hidden and not getattr(self, 'is_minimized', False)
+        port.setVisible(shown)
+        if hasattr(port, '_label') and port._label:
+            port._label.setVisible(shown)
+
     def set_port_visible(self, port: NodePort, visible: bool) -> None:
         """Show or hide a single port and auto-resize the node.
 
         Hidden ports are excluded from layout calculations so the node
         can shrink (if the policy allows).  Their traces remain intact —
-        use :meth:`remove_port` to disconnect them.
+        use :meth:`remove_port` to disconnect them.  A hidden port stays
+        hidden through minimize and expand; showing a port while the
+        node is minimized takes effect when it expands.
 
         Args:
             port:    The port to show or hide.
             visible: ``True`` to show, ``False`` to hide.
         """
-        if port.isVisible() == visible:
+        if port._hidden != visible:
             return
 
-        port.setVisible(visible)
-        if hasattr(port, '_label') and port._label:
-            port._label.setVisible(visible)
-
-        self.auto_resize()
-        self._recalculate_paths()
-        self.update_geometry()
-        self._update_all_connected_traces()
-        self.update()
+        self._apply_port_hidden(port, not visible)
+        self._after_port_visibility_change()
 
     def set_ports_visible_by_filter(
         self,
@@ -613,20 +617,25 @@ class NodeGeometryMixin:
         changed = 0
         for p in ports:
             want_visible = bool(predicate(p))
-            if p.isVisible() != want_visible:
-                p.setVisible(want_visible)
-                if hasattr(p, '_label') and p._label:
-                    p._label.setVisible(want_visible)
+            if p._hidden == want_visible:
+                self._apply_port_hidden(p, not want_visible)
                 changed += 1
 
         if changed:
-            self.auto_resize()
-            self._recalculate_paths()
-            self.update_geometry()
-            self._update_all_connected_traces()
-            self.update()
+            self._after_port_visibility_change()
 
         return changed
+
+    def _after_port_visibility_change(self) -> None:
+        """Relayout after ports were shown or hidden.  A minimized node
+        lays out again when it expands."""
+        if self.is_minimized:
+            return
+        self.auto_resize()
+        self._recalculate_paths()
+        self.update_geometry()
+        self._update_all_connected_traces()
+        self.update()
 
     # ------------------------------------------------------------------
     # Geometry Update & Port Layout
@@ -938,9 +947,10 @@ class NodeGeometryMixin:
             anim.start()
 
     def _set_ports_visible(self, visible: bool):
-        """Updates visibility for ports and their labels."""
+        """Shows the ports when expanding and hides them when minimizing.
+        Ports hidden on purpose (:meth:`set_port_visible`) stay hidden."""
         for p in self.inputs + self.outputs:
-            p.setVisible(visible)
+            p.setVisible(visible and not p._hidden)
 
         if visible:
             self._summary_input.setVisible(False)

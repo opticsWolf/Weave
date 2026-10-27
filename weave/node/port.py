@@ -93,6 +93,9 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         self._stands_for: Optional['NodePort'] = stands_for
         self._is_highlighted = False
         self._auto_disable: bool = False
+        # Hidden on purpose (Node.set_port_visible): stays hidden when a
+        # minimized node expands, unlike ports hidden by minimizing.
+        self._hidden: bool = False
 
         # 1. Type & Color Lookup (colour resolved from theme palette)
         self.port_type = PortRegistry.get(datatype)
@@ -566,7 +569,7 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
             "description": self.port_description,
         }
         # Only store non-default values to keep JSON compact.
-        if not self.isVisible():
+        if self._hidden:
             state["visible"] = False
         if self._auto_disable:
             state["auto_disable"] = True
