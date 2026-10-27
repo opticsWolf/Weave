@@ -465,9 +465,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             if p_data.get("auto_disable", False):
                 port._auto_disable = True
             if not p_data.get("visible", True):
-                port.setVisible(False)
-                if hasattr(port, '_label') and port._label:
-                    port._label.setVisible(False)
+                self._apply_port_hidden(port, True)
 
         for p_data in state.get("outputs", []):
             port = self.add_output(
@@ -476,9 +474,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
                 p_data.get("description", ""),
             )
             if not p_data.get("visible", True):
-                port.setVisible(False)
-                if hasattr(port, '_label') and port._label:
-                    port._label.setVisible(False)
+                self._apply_port_hidden(port, True)
 
         # 5. Node Visual State
         if "node_state" in state:

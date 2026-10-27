@@ -192,8 +192,7 @@ class GroupNode(Node):
                 if hasattr(self, "_overlay_color"):
                     alias.set_state_overlay(self._overlay_color)
                 port._alias = alias
-                if not entry.visible or self.is_minimized:
-                    alias.setVisible(False)
+                self._apply_port_hidden(alias, not entry.visible)
 
     def _drop_aliases(self) -> None:
         for alias, _entry in self._port_entries:
@@ -281,15 +280,6 @@ class GroupNode(Node):
             if alias is port:
                 return entry
         return None
-
-    def _set_ports_visible(self, visible: bool):
-        """Minimize hides every port and expanding shows every port; a
-        port the spec hides stays hidden."""
-        super()._set_ports_visible(visible)
-        if visible:
-            for alias, entry in self._port_entries:
-                if not entry.visible:
-                    alias.setVisible(False)
 
     def _update_all_connected_traces(self):
         """The group's own traces (none) and every trace on an aliased
