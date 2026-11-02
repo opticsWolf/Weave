@@ -169,6 +169,61 @@ def test_loaded_nodes_bind_to_the_engine_nodes_the_document_made(engine_flags):
     assert not manager.can_undo and not manager.is_dirty, "a loaded session starts clean"
 
 
+def _open_into(canvas, text):
+    """File > Open on a canvas that already holds a session, as FileOps
+    does it: clear the canvas, then load."""
+    canvas._node_manager.clear_all()
+    report = _serializer(canvas).deserialize(text, canvas)
+    _pump()
+    return report
+
+
+def _uids(text):
+    return [n["document"]["uid"] for n in json.loads(text)["nodes"]]
+
+
+def test_opening_over_a_session_does_not_keep_its_engine_nodes(engine_flags):
+    canvas = _canvas()
+    _session(canvas)
+    text = _serializer(canvas).serialize(canvas)
+    for _ in range(2):
+        _open_into(canvas, text)
+        assert len(canvas.canvas_engine.engine.node_ids()) == 3, \
+            "the cleared nodes left the engine too"
+        resaved = _serializer(canvas).serialize(canvas)
+        assert len(_uids(resaved)) == 3 and len(set(_uids(resaved))) == 3, \
+            "a save after the open writes each node once"
+        assert resaved == text
+        text = resaved
+
+
+def test_a_resized_node_keeps_its_size_through_save_and_open(engine_flags):
+    canvas = _canvas()
+    a, b, _c = _session(canvas)
+    fit = (b._width, b._total_height)
+    a.apply_resize(fit[0] + 150, fit[1] + 120)
+    sized = (a._width, a._total_height)
+    text = _serializer(canvas).serialize(canvas)
+    loaded, _report = _reload(text)
+    from weave.group.node import is_group_node
+    from weave.node.core import Node
+    nodes = {n.unique_id: n for n in loaded.items()
+             if isinstance(n, Node) and not is_group_node(n)}
+    assert (nodes[a.unique_id]._width, nodes[a.unique_id]._total_height) == sized, \
+        "the fits a load sets off keep the size the user gave it"
+    assert (nodes[b.unique_id]._width, nodes[b.unique_id]._total_height) == fit
+    assert nodes[b.unique_id]._user_height is None, "a fitted node still fits its content"
+
+
+def test_a_resize_back_to_the_content_fits_again(engine_flags):
+    canvas = _canvas()
+    a, _b, _c = _session(canvas)
+    a.apply_resize(a._width, a._total_height + 100)
+    assert a._user_height == a._total_height
+    a.apply_resize(a._width, 0)
+    assert a._user_height is None, "sized down to the content: it fits again"
+
+
 def test_a_missing_class_is_a_placeholder_written_back_unchanged(engine_flags):
     canvas = _canvas()
     _session(canvas)

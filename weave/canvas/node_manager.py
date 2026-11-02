@@ -568,12 +568,25 @@ class NodeManager:
     def clear_all(self) -> None:
         """
         Remove all managed nodes from the scene.
+
+        Through the scene's own ``remove_node`` when it has one, so
+        ``node_removed`` fires for every node exactly as a delete does.
+        Its listeners are what let go of a node everywhere else: the
+        engine canvas removes the engine node, the undo manager and the
+        panels drop theirs.  Removing the items here directly left the
+        engine holding every cleared node, so File -> Open's document load
+        collided on their uids and fell back to adding a second set --
+        which the next save wrote out twice.
         """
+        remove = getattr(self._scene, "remove_node", None)
         # Create a copy of the list since we're modifying it
         nodes_to_remove = list(self._managed_nodes)
 
         for node in nodes_to_remove:
-            self.remove_node(node)
+            if callable(remove):
+                remove(node)
+            else:
+                self.remove_node(node)
 
     def get_node_count(self) -> int:
         """Returns the number of managed nodes."""

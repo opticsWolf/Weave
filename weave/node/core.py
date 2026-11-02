@@ -112,6 +112,10 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         self._labelled_w: Optional[float] = None
         self._total_height = self._config['min_height']
         self._stored_height = self._config['min_height']
+        # A height the user sized the node to (apply_resize) or a file
+        # saved, taller than its content needs: a FIT node's fits keep it
+        # (auto_resize).  None: the node fits its content.
+        self._user_height: Optional[float] = None
 
         self.is_minimized = False
         self._is_hovered = False
@@ -406,6 +410,11 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # The saved size, for a group restored over this node: the scene
         # lays the node out again before the group adopts it.
         self._restored_size = (float(self._width), float(self._total_height))
+        # Kept through the fits the restore itself sets off (each port
+        # added below); whether it is taller than the content is judged
+        # once the node is laid out (_judge_user_height).
+        self._user_height = (None if state.get("minimized", False)
+                             else float(self._total_height))
 
         self.header.set_width(self._width)
         pos = state.get("pos", [0, 0])
@@ -518,6 +527,10 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
 
         self._update_colors(self.isSelected())
         self.enforce_min_dimensions()
+        # A fresh node is judged at its first sync, once its widgets are
+        # laid out; one restored in place (undo) is laid out already.
+        if getattr(self, '_proxy_flush_done', False):
+            self._judge_user_height(self._fit_min_size()[1])
         self._recalculate_paths()
         self.update_geometry()
         self.update()

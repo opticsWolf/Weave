@@ -53,6 +53,7 @@ class NodeGeometryMixin:
     Expects the host class to have:
         - self._config: Dict[str, Any]
         - self._width, self._total_height, self._stored_height: float
+        - self._user_height: Optional[float]
         - self.is_minimized: bool
         - self._vertical_size_policy: VerticalSizePolicy
         - self.header: NodeHeader (get_height, set_width, get_title_width, _recalculate_layout)
@@ -404,7 +405,9 @@ class NodeGeometryMixin:
             ``VerticalSizePolicy.FIT``
                 Height always matches the minimum required to display
                 the current content.  Removing a port or hiding a widget
-                causes the node to shrink accordingly.
+                causes the node to shrink accordingly -- but never below
+                a height the user sized it to, or a file saved
+                (``_user_height``).
 
         This method is a no-op while the node is minimised or while
         the minimise/maximise animation is running.
@@ -425,7 +428,7 @@ class NodeGeometryMixin:
         # Vertical: policy-dependent
         policy = getattr(self, '_vertical_size_policy', VerticalSizePolicy.GROW_ONLY)
         if policy == VerticalSizePolicy.FIT:
-            new_h = min_h
+            new_h = max(min_h, getattr(self, '_user_height', None) or 0.0)
         else:
             new_h = max(self._total_height, min_h)
 
@@ -467,6 +470,7 @@ class NodeGeometryMixin:
 
         # Only run auto_resize if dimensions actually need updating
         min_w, min_h = self._fit_min_size()
+        self._judge_user_height(min_h)
         if abs(self._width - min_w) > 0.1 or abs(self._total_height - min_h) > 0.1:
             self.prepareGeometryChange()
             self.auto_resize()  # Handles paths + dimensions
@@ -481,6 +485,15 @@ class NodeGeometryMixin:
             self._proxy_flush_done = True
             # Defer to next event loop tick to prevent 1-frame flicker & recursion
             QTimer.singleShot(0, self._flush_proxy_cache)
+
+    def _judge_user_height(self, min_h: float) -> None:
+        """Drop the kept height (``_user_height``) when the content fills
+        it: a restored height that was only the fit of its day, or a drag
+        back down to the content.  A FIT node then shrinks with its
+        content again."""
+        kept = getattr(self, '_user_height', None)
+        if kept is not None and kept <= min_h + 0.5:
+            self._user_height = None
 
     def _flush_proxy_cache(self) -> None:
         """Safely rebuild the QGraphicsProxyWidget backing store without flicker.
@@ -1071,6 +1084,11 @@ class NodeGeometryMixin:
         self._squeezed = (None if labelled_w is None
                           else target_w < labelled_w)
         self._total_height = target_h
+        # The height to keep through content fits (auto_resize); a size
+        # while minimized is the header's, not the user's.
+        if not self.is_minimized:
+            self._user_height = float(target_h)
+            self._judge_user_height(min_h)
 
         if hasattr(self.header, 'set_width'):
             self.header.set_width(target_w)
