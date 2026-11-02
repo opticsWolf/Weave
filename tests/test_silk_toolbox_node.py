@@ -27,8 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from weave.plugins.silk.functions.hook_catalog import (  # noqa: E402
+    DEFAULT_HOOKS,
     GATING_HOOKS,
-    HOOK_CATALOG,
 )
 from weave.plugins.silk.functions.tool_groups import (  # noqa: E402
     WRITING_GROUPS,
@@ -302,10 +302,11 @@ def test_plugin_authoring_is_in_the_tool_overview(qapp, tmp_path):
 
 
 def test_hooks_start_on_except_the_ones_that_gate(qapp):
+    """The catalog minus the gates, and minus the opt-ins (a run log on disk)."""
     node = SilkToolBoxNode()
     names = set(node._hook_select.get_value()["names"])
 
-    assert names == set(HOOK_CATALOG) - GATING_HOOKS
+    assert names == set(DEFAULT_HOOKS)
     assert not names & GATING_HOOKS, (
         "a hook that can refuse a call or stop to ask is the user's "
         "choice to make, not the node's default"
