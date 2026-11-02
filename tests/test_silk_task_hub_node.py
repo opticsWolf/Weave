@@ -99,6 +99,9 @@ def _run_checks() -> None:
     hub.on_evaluate_finished()
     text = hub._board.get_value() if hasattr(hub._board, "get_value") else ""
     assert "build the parser" in str(text) and "agent-a" in str(text)
+    # The lane glyphs went through mordant: emoji, not shortcode text.
+    from weave.plugins.silk.functions.task_board import _LANE_GLYPH
+    assert not any(code in str(text) for code in _LANE_GLYPH.values()), text
 
     empty = node("SilkTaskHubNode")
     blank = empty.compute({})

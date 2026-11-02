@@ -51,6 +51,10 @@ def _run_checks() -> None:
     assert out["plan_html"] and out["plan_html"].lstrip().startswith("<")
     # ports agree with the one renderer
     assert out["plan_html"] == plan_render.markdown_to_html(out["plan_text"])
+    # Qt draws no <input>: task items are ballot boxes it can draw (t1 done)
+    assert plan_render.BOX_CHECKED in out["plan_html"]
+    assert plan_render.BOX_OPEN in out["plan_html"]
+    assert "<input" not in out["plan_html"]
     node.on_evaluate_finished()                             # applies to widget, no crash
     node.cleanup()
     print("PASS root path")
