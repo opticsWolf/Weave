@@ -332,7 +332,10 @@ def _run_checks() -> None:
     labels = [a.text() for a in sub.actions() if a.text()]
     assert labels[0] == "Placed by you" and len(labels) == 6, labels
     assert sum(a.isChecked() for a in sub.actions()) == 1
-    print("PASS the node menu offers Agent access")
+    assert not sub.icon().isNull(), "the submenu has its icon"
+    assert all(not a.icon().isNull() for a in sub.actions() if a.text()), \
+        "every entry has its icon"
+    print("PASS the node menu offers Agent access, with icons")
 
     # ── the session ops ride the same resolver (§19, D70) ──
     import tempfile
