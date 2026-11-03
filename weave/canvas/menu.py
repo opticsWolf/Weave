@@ -60,6 +60,22 @@ from weave.logger import get_logger
 log = get_logger("ContextMenu")
 
 
+#: Entries plugins add to a node's right-click menu, by key. Each builder is
+#: called as ``builder(menu, nodes, canvas)`` with the node(s) the menu acts
+#: on, and adds what it likes. Keyed so a plugin that is reloaded replaces
+#: its entry instead of adding a second one.
+_NODE_MENU_EXTENSIONS: dict = {}
+
+
+def register_node_menu_extension(key: str, builder) -> None:
+    """Add (or replace) a plugin's entry in the node right-click menu."""
+    _NODE_MENU_EXTENSIONS[str(key)] = builder
+
+
+def unregister_node_menu_extension(key: str) -> None:
+    _NODE_MENU_EXTENSIONS.pop(str(key), None)
+
+
 class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
     """
     Provides context menu functionality for the canvas.
@@ -321,6 +337,16 @@ class ContextMenuProvider(SubmenuBuildersMixin, CanvasCommandsMixin):
                 )
                 color_menu.addAction(action)
 
+            menu.addSeparator()
+
+        # --- Plugin entries (register_node_menu_extension) ---
+        if _NODE_MENU_EXTENSIONS:
+            targets = selected_nodes if is_multi_selection else [root_node]
+            for key, builder in list(_NODE_MENU_EXTENSIONS.items()):
+                try:
+                    builder(menu, targets, self._canvas)
+                except Exception as exc:  # noqa: BLE001 - a plugin's bug is not the menu's
+                    log.warning(f"Node menu entry '{key}' failed: {exc}")
             menu.addSeparator()
 
         # Action: Select All

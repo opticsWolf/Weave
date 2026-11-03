@@ -22,7 +22,7 @@ This file retains:
 
 import sys
 import math
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from PySide6.QtWidgets import (
     QApplication, QGraphicsObject, QGraphicsView, QGraphicsScene,
     QStyleOptionGraphicsItem, QGraphicsItem, QLabel, QStyle
@@ -136,6 +136,11 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         # equivalent color from the new palette.  None means "use theme default".
         self._header_color_index: Optional[int] = None
 
+        # Per-plugin data: a plugin keeps facts about a node here (keyed by
+        # the plugin's name) and they are saved, undone and duplicated with
+        # the node. Weave never reads the values.
+        self._plugin_data: Dict[str, Any] = {}
+
         # Initialize cache containers
         self._cached_rect = QRectF()
         self._cached_outline_path = QPainterPath()
@@ -218,6 +223,26 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         if kept is not None and getattr(self, "_group", None) is not None:
             return type(self._width)(kept[0]), type(self._total_height)(kept[1])
         return self._width, self._total_height
+
+    # ==================================================================
+    # PLUGIN DATA
+    # ==================================================================
+
+    def plugin_data(self, plugin: str) -> Dict[str, Any]:
+        """A copy of what *plugin* keeps on this node (empty if nothing)."""
+        return dict(self._plugin_data.get(plugin) or {})
+
+    def set_plugin_data(self, entry: Tuple[str, Optional[Dict[str, Any]]]) -> None:
+        """Replace one plugin's data on this node: ``(plugin, data)``.
+
+        One argument so ``NodePropertyCommand`` can undo it like any other
+        node property. Empty or ``None`` data removes the plugin's entry.
+        """
+        plugin, data = entry
+        if data:
+            self._plugin_data[str(plugin)] = dict(data)
+        else:
+            self._plugin_data.pop(str(plugin), None)
 
     # ==================================================================
     # HEADER COLOR — INDEX-BASED API
@@ -364,6 +389,10 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             "minimized": self.is_minimized,
             "node_state": persist_state.value,
             "vertical_size_policy": self._vertical_size_policy.value,
+            # Only when a plugin set something, so a file without plugin
+            # data saves the same bytes it always did.
+            **({"plugin_data": {k: dict(v) for k, v in self._plugin_data.items()}}
+               if self._plugin_data else {}),
         }
 
     def restore_state(self, state: Dict[str, Any]) -> None:
@@ -422,6 +451,11 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             self.setPos(pos[0], pos[1])
         else:
             self.setPos(0, 0)
+
+        plugin_data = state.get("plugin_data")
+        self._plugin_data = ({str(k): dict(v) for k, v in plugin_data.items()
+                              if isinstance(v, dict)}
+                             if isinstance(plugin_data, dict) else {})
 
         # 3. Restore Colors
         colors = state.get("colors", {})

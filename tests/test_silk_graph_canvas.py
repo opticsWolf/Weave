@@ -258,10 +258,81 @@ def _run_checks() -> None:
     for name in internal:
         refused = perform(OP_SET_VALUE, id=task_id, port=name, value="x")
         assert not refused["ok"], (
-            "internal state is where the permission switches live, so it "
-            "is readable and never writable"
+            "a Silk node's internal state is where the permission switches "
+            "live, so it is readable and never writable"
         )
-    print("PASS display and internal widgets are read-only")
+    print("PASS display widgets, and a Silk node's internal ones, are read-only")
+
+    # ── a value node's text box is internal state, and it is the agent's ──
+    for class_name in ("StringInputNode", "TextBoxInputNode"):
+        uid = perform(OP_PLACE, class_name=class_name,
+                      position=[500.0, 40.0])["value"]["id"]
+        row = next(r for r in perform(OP_SETTINGS, id=uid)["value"]["settings"]
+                   if r["name"] == "internal_text")
+        assert row["role"] == "INTERNAL" and row["settable"], row
+        typed_in = perform(OP_SET_VALUE, id=uid, port="internal_text",
+                           value="typed by the agent")
+        assert typed_in["ok"], typed_in
+        assert typed_in["value"]["value"] == "typed by the agent", typed_in
+    print("PASS the agent can type into a String Input and a Text Box")
+
+    box_id = perform(OP_PLACE, class_name="SilkToolBoxNode",
+                     position=[700.0, 40.0])["value"]["id"]
+    locked = [r for r in perform(OP_SETTINGS, id=box_id)["value"]["settings"]
+              if r["role"] == "INTERNAL"]
+    assert locked and not any(r["settable"] for r in locked), locked
+    assert all("grants authority" in r["why_not"] for r in locked)
+    print("PASS a ToolBox's internal switches stay out of the agent's reach")
+
+    # ── access: a placed node is the agent's, and the mark is saved ──
+    from weave.plugins.silk.functions.graph_author import (
+        ACCESS_CONFIGURE, ACCESS_FULL, ACCESS_NONE, MARK_OWNER, PLUGIN_KEY,
+    )
+    from weave.plugins.silk.widgets.agent_access_menu import (
+        build_agent_access_menu, set_access,
+    )
+    from PySide6.QtWidgets import QMenu
+
+    mine = author._node_by_id(canvas, uid)
+    assert mine.plugin_data(PLUGIN_KEY) == {MARK_OWNER: agent.unique_id}
+    assert mine.get_state()["plugin_data"][PLUGIN_KEY][MARK_OWNER] == agent.unique_id, (
+        "the mark is in the node's state, so it is saved, undone and "
+        "duplicated with the node")
+
+    def access_of(node_uid, by=author):
+        nodes = by._perform(CallRequest(call_id="t", op=OP_DESCRIBE,
+                                        args={}))["value"]["nodes"]
+        return next(n["access"] for n in nodes if n["id"] == node_uid)
+
+    users = NODE_REGISTRY.instantiate("StringInputNode")
+    canvas.add_node(users, (900.0, 40.0))
+    users_uid = str(users.unique_id)
+    assert access_of(uid) == ACCESS_FULL and access_of(users_uid) == ACCESS_NONE
+    next_run = CanvasAuthor(agent, MainThreadCall(timeout_s=1.0))
+    assert access_of(uid, next_run) == ACCESS_FULL, (
+        "the node stays the agent's in its next run")
+    print("PASS a placed node is the placing agent's, in later runs too")
+
+    depth = undo_depth()
+    assert set_access([users], ACCESS_CONFIGURE, canvas) == 1
+    assert access_of(users_uid) == ACCESS_CONFIGURE
+    assert undo_depth() == depth + 1, "a level change is one undo step"
+    canvas.undo_manager.undo()
+    settle()
+    assert access_of(users_uid) == ACCESS_NONE, "and undo takes it back"
+    set_access([mine], ACCESS_NONE, canvas)
+    assert access_of(uid) == ACCESS_NONE, "the user's level beats ownership"
+    set_access([mine], "", canvas)
+    assert access_of(uid) == ACCESS_FULL
+    print("PASS the user sets a node's access, as one undo step")
+
+    menu = QMenu()
+    build_agent_access_menu(menu, [users], canvas)
+    sub = next(a.menu() for a in menu.actions() if a.text() == "Agent access")
+    labels = [a.text() for a in sub.actions() if a.text()]
+    assert labels[0] == "Placed by you" and len(labels) == 6, labels
+    assert sum(a.isChecked() for a in sub.actions()) == 1
+    print("PASS the node menu offers Agent access")
 
     # ── the session ops ride the same resolver (§19, D70) ──
     import tempfile
