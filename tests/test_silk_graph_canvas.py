@@ -78,6 +78,9 @@ def _run_checks() -> None:
     assert described["value"]["agent_id"] == str(agent.unique_id)
     assert any(n["class_name"] == "SilkAgentNode"
                for n in described["value"]["nodes"])
+    # Ports carry a unique_id too; they are not nodes.
+    assert not any(n["class_name"] == "NodePort"
+                   for n in described["value"]["nodes"]), described
     print("PASS the agent can read the canvas it is running on")
 
     listed = perform(OP_LIST, allowed=["SilkTaskNode"])
