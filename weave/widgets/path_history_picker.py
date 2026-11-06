@@ -7,8 +7,10 @@ Copyright (c) 2026 opticsWolf
 SPDX-License-Identifier: LGPL-3.0-only
 
 PathHistoryPicker — path picker whose text field is an editable dropdown
-remembering the last selected paths (MRU, capped). Modes: ``folder`` and
-``file``. Value = current path string; the history is exposed via
+remembering the last selected paths (MRU, capped). Modes: ``folder``,
+``file`` and ``save_file`` (a file that may not exist yet -- the dialog
+never asks to overwrite, picking is naming, not writing). Value =
+current path string; the history is exposed via
 :meth:`history` / :meth:`set_history` so hosting nodes can persist it in
 their state.
 """
@@ -33,11 +35,11 @@ class PathHistoryPicker(CompositeValueWidget):
     def __init__(
         self,
         parent: Optional[QWidget] = None,
-        mode: Literal["folder", "file"] = "folder",
+        mode: Literal["folder", "file", "save_file"] = "folder",
         filters: Optional[List[str]] = None,
     ) -> None:
-        if mode not in ("folder", "file"):
-            raise ValueError("mode must be 'folder' or 'file'.")
+        if mode not in ("folder", "file", "save_file"):
+            raise ValueError("mode must be 'folder', 'file' or 'save_file'.")
         super().__init__(parent)
         self._mode = mode
         self._filters = list(filters) if filters is not None else []
@@ -52,11 +54,13 @@ class PathHistoryPicker(CompositeValueWidget):
         self._combo.setToolTip("Recent selections are kept in the dropdown.")
         layout.addWidget(self._combo, stretch=1)
 
-        action = "Open" if mode == "folder" else "Import"
+        action = {"folder": "Open", "file": "Import", "save_file": "Save"}[mode]
         self.btn_browse = SyncButton(initial_text=action, show_label=False)
-        self.btn_browse.set_tooltip(
-            "Select Folder..." if mode == "folder" else "Select File..."
-        )
+        self.btn_browse.set_tooltip({
+            "folder": "Select Folder...",
+            "file": "Select File...",
+            "save_file": "Choose or Name a File...",
+        }[mode])
         self.btn_browse.setFixedWidth(30)
         layout.addWidget(self.btn_browse)
 
@@ -101,13 +105,20 @@ class PathHistoryPicker(CompositeValueWidget):
     def _open_dialog(self) -> None:
         # Parent None: inside a QGraphicsProxyWidget a widget parent
         # would spawn a ghost window (same fix as PathPickerWidget).
+        start = self._combo.currentText().strip()
         if self._mode == "folder":
-            selected = QFileDialog.getExistingDirectory(None, "Select Folder", "")
+            selected = QFileDialog.getExistingDirectory(None, "Select Folder", start)
         else:
             filter_str = ";;".join(self._filters) if self._filters else "All Files (*)"
-            selected, _ = QFileDialog.getOpenFileName(
-                None, "Select File", "", filter_str
-            )
+            if self._mode == "save_file":
+                selected, _ = QFileDialog.getSaveFileName(
+                    None, "Choose File", start, filter_str,
+                    options=QFileDialog.Option.DontConfirmOverwrite,
+                )
+            else:
+                selected, _ = QFileDialog.getOpenFileName(
+                    None, "Select File", start, filter_str
+                )
         if selected:
             self.set_value(selected)
             self._remember(selected)

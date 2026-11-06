@@ -173,13 +173,8 @@ def _run_checks() -> None:
     )
 
     def tree_names():
-        names = set()
-        for i in range(picker._tree.topLevelItemCount()):
-            parent = picker._tree.topLevelItem(i)
-            for j in range(parent.childCount()):
-                names.add(parent.child(j).data(
-                    0, Qt.ItemDataRole.UserRole))
-        return names
+        return {leaf.data(0, Qt.ItemDataRole.UserRole)
+                for leaf in picker._leaves()}
 
     assert "SilkTaskNode" in tree_names()
 
