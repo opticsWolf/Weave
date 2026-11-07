@@ -101,11 +101,14 @@ def _run_checks() -> None:
     kg.cleanup()
     print("PASS a graph that cannot start is reported")
 
-    # ── pins: a change made here re-embeds, one made elsewhere warns ──
+    # ── pins: a change of the wired model re-embeds, one made elsewhere warns ──
     knowledge_graph.OkfGraph = FakeServed
 
     def inputs(model):
-        return {"db_path": "kb.db", "device": "cpu", "model_id": model}
+        # The model comes on the wire, as an ONNX Embedder emits it.
+        return {"db_path": "kb.db", "onnx_embedder": {
+            "runtime": "embroider", "role": "embedding", "model_id": model,
+            "device": "cpu", "precision": "auto", "cache_dir": ""}}
 
     kg = node("SilkKnowledgeGraphNode")
     graph = kg.compute(inputs(SMALL))["knowledge"]
@@ -117,7 +120,7 @@ def _run_checks() -> None:
     assert "Re-embedded 1 concepts, 3 chunks in 1s." in kg._sync_status
     state = kg.get_state()
     kg.cleanup()
-    print("PASS a model change in the node re-embeds")
+    print("PASS a change of the wired model re-embeds")
 
     fresh = node("SilkKnowledgeGraphNode")
     fresh.compute(inputs(SMALL))

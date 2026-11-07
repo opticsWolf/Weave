@@ -85,7 +85,7 @@
     "EmbedderLoaderNode": {
       "suite": "weave.plugins.silk.nodes.embedder_loader",
       "file": "weave/plugins/silk/nodes/embedder_loader.py",
-      "state_api": 1,
+      "state_api": 2,
       "signature": "sha256:ca4501fcee3b54a81dc0e822caf7bb0ad76881078cd6b4d328dc66634098f93c"
     },
     "FileKeywordSearchNode": {
@@ -580,7 +580,7 @@
       "suite": "weave.plugins.silk.nodes.hf_cache_loader",
       "file": "weave/plugins/silk/nodes/hf_cache_loader.py",
       "state_api": 2,
-      "signature": "sha256:56962970d783c305d20af81e23a795d7a6f1fbcb9948efa60b05f5fafc259e08"
+      "signature": "sha256:ade32d0350ddbb32ec747fe1a29e883ea6d72b8c9c3a7c9d260024f0a4ef3233"
     },
     "SilkHFDownloadNode": {
       "suite": "weave.plugins.silk.nodes.hf_download",
@@ -597,8 +597,8 @@
     "SilkKnowledgeGraphNode": {
       "suite": "weave.plugins.silk.nodes.knowledge_graph",
       "file": "weave/plugins/silk/nodes/knowledge_graph.py",
-      "state_api": 3,
-      "signature": "sha256:8511c8b11b976d0841cd41da0638517c9d69bfdd01ee8ca854b76c73f29a95bc"
+      "state_api": 6,
+      "signature": "sha256:14799c45334d896167b6df83836cda185545ddebf24151e8232dbcc013cb13e2"
     },
     "SilkMCPAggregatorNode": {
       "suite": "weave.plugins.silk.nodes.mcp_aggregator",
@@ -629,6 +629,18 @@
       "file": "weave/plugins/silk/nodes/endpoint.py",
       "state_api": 1,
       "signature": "sha256:d4fc2f9292ef2e26ae998712bd3b3653d0b05ce664d7113abb692e98c1fb052b"
+    },
+    "SilkOnnxEmbedderNode": {
+      "suite": "weave.plugins.silk.nodes.onnx_loader",
+      "file": "weave/plugins/silk/nodes/onnx_loader.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "SilkOnnxRerankerNode": {
+      "suite": "weave.plugins.silk.nodes.onnx_loader",
+      "file": "weave/plugins/silk/nodes/onnx_loader.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "SilkOpenCodeGoNode": {
       "suite": "weave.plugins.silk.nodes.opencode_endpoint",
