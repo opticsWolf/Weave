@@ -63,6 +63,9 @@ class NodeStyleSchema:
     header_height: int = 24
     min_width: int = 100
     min_height: int = 30
+    # Gap between the body's edges and its widgets: left, right, bottom,
+    # and the top once the ports are collapsed into the header.
+    body_padding: int = 10
 
     # Animation
     minimize_anim_duration: int = 50

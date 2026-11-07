@@ -97,6 +97,20 @@ def test_collapsed_keeps_the_body_and_hides_the_ports(rig):
     assert node._total_height == pytest.approx(full_h - extent, abs=0.5)
 
 
+@pytest.mark.parametrize("padding", [10, 16])
+def test_collapsed_widgets_keep_the_body_padding_above_them(rig, padding):
+    canvas, node = rig
+    node._config['body_padding'] = padding
+    node.update_geometry()
+    _click_minimize(canvas, node)
+    rect = node.widget_host.boundingRect()
+    body_h = node._total_height - node.header.get_height()
+    assert rect.top() == pytest.approx(padding)
+    assert rect.left() == pytest.approx(padding)
+    assert node._width - rect.right() == pytest.approx(padding)
+    assert body_h - rect.bottom() == pytest.approx(padding, abs=0.5)
+
+
 def test_traces_end_at_the_summary_ports_while_collapsed(rig):
     canvas, node = rig
     _click_minimize(canvas, node)

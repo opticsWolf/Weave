@@ -313,12 +313,12 @@ class NodeGeometryMixin:
         if top_h > 0:
             total_h += top_h + padding
 
-        total_h += widget_h
+        total_h += self._widget_top_inset() + widget_h
 
         if bot_h > 0:
             total_h += padding + bot_h
 
-        total_h += 10  # Extra bottom padding
+        total_h += self._body_padding()  # below the widgets
 
         return min_w, total_h
 
@@ -696,8 +696,9 @@ class NodeGeometryMixin:
             output_rect = QRectF(half_w, area_y, half_w, bot_h)
             widget_h_alloc = widget_min_h
         else:
-            widget_y = current_y
-            widget_h_alloc = max(widget_min_h, total_body_h - widget_y - 10)
+            widget_y = current_y + self._widget_top_inset()
+            widget_h_alloc = max(widget_min_h,
+                                 total_body_h - widget_y - self._body_padding())
 
         self.body.setPos(0, header_h)
         if hasattr(self.body, 'update_layout'):
@@ -979,17 +980,28 @@ class NodeGeometryMixin:
     # Collapsed Ports
     # ------------------------------------------------------------------
 
+    def _body_padding(self) -> float:
+        """The theme's gap between the body's edges and its widgets."""
+        return float(self._config.get('body_padding', 10))
+
+    def _widget_top_inset(self) -> float:
+        """The gap above the widgets: none below a port area (its padding
+        is the gap), the body padding once the ports are collapsed."""
+        return self._body_padding() if getattr(self, 'ports_collapsed', False) else 0.0
+
     def _port_area_extent(self) -> float:
-        """The height the port area adds to the body: its rows of ports
-        not hidden on purpose, and the padding beside them.  Counted
+        """How much taller the body is with its ports than collapsed: the
+        rows of ports not hidden on purpose and the padding beside them,
+        less the gap a collapsed body keeps above its widgets.  Counted
         whether or not the ports are on show now."""
-        if not self._port_config['enable_area']:
-            return 0.0      # the ports share the body's height
-        rows = max(
-            self._port_rows_height([p for p in self.inputs if not p._hidden]),
-            self._port_rows_height([p for p in self.outputs if not p._hidden]),
-        )
-        return rows + self._port_config['area_padding'] if rows > 0 else 0.0
+        rows = 0.0
+        if self._port_config['enable_area']:   # else they share the body's height
+            rows = max(
+                self._port_rows_height([p for p in self.inputs if not p._hidden]),
+                self._port_rows_height([p for p in self.outputs if not p._hidden]),
+            )
+        area = rows + self._port_config['area_padding'] if rows > 0 else 0.0
+        return area - self._body_padding()
 
     def set_ports_collapsed(self, collapsed: bool) -> None:
         """Fold the ports into the summary ports at the ends of the

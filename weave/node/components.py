@@ -736,7 +736,8 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
             widget_h:   Available height for the widget.
             body_width: Full width of the body.
         """
-        new_rect = QRectF(10, widget_y, max(0, body_width - 20), max(0, widget_h))
+        pad = self._padding()
+        new_rect = QRectF(pad, widget_y, max(0, body_width - 2 * pad), max(0, widget_h))
         target = QSizeF(new_rect.width(), new_rect.height())
 
         # CRITICAL PERFORMANCE FIX:
@@ -762,8 +763,12 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
             self.prepareGeometryChange()
 
         self._rect = new_rect
-        self._proxy.setPos(10, widget_y)
+        self._proxy.setPos(pad, widget_y)
         self._proxy.resize(target)
+
+    def _padding(self) -> float:
+        """The theme's gap between the body's sides and the widgets."""
+        return float(self._node._config.get('body_padding', 10))
 
     @staticmethod
     def _sizes_match(a: QSizeF, b: QSizeF) -> bool:
@@ -779,7 +784,7 @@ class NodeWidgetHost(ParentOwnedItem, QGraphicsItem):
         """
         hint = (labelled_minimum_size(self._widget) if labelled
                 else self._widget.minimumSizeHint())
-        return hint.width() + 20, hint.height()
+        return hint.width() + 2 * self._padding(), hint.height()
 
     def set_content(self, widget: QWidget) -> None:
         """Replace the content widget inside the proxy root."""
