@@ -322,11 +322,13 @@ class MinimizeButton(HeaderIconButton):
     The button changes appearance when:
     - Hovered (different color)
     - When the node is minimized vs expanded
+    - When the node's ports are collapsed: half in the minimized color
     """
 
     def __init__(self, parent: 'NodeHeader'):
         super().__init__(parent)
         self._is_minimized = False
+        self._ports_collapsed = False
 
     def update_config(self) -> None:
         """
@@ -344,15 +346,18 @@ class MinimizeButton(HeaderIconButton):
         self._border_color = cfg['minimize_btn_border_color']
         super().update_config()
 
-    def sync_to_minimized_state(self, is_minimized: bool) -> None:
+    def sync_to_minimized_state(self, is_minimized: bool,
+                                ports_collapsed: bool = False) -> None:
         """
         Syncs button appearance with node's minimized state.
 
         Args:
             is_minimized: True if node is currently minimized
+            ports_collapsed: True if its ports are collapsed into the header
         """
-        if self._is_minimized != is_minimized:
+        if (self._is_minimized, self._ports_collapsed) != (is_minimized, ports_collapsed):
             self._is_minimized = is_minimized
+            self._ports_collapsed = ports_collapsed
             self.update()
 
     def paint(self, painter: QPainter, option, widget=None) -> None:
@@ -386,12 +391,18 @@ class MinimizeButton(HeaderIconButton):
             painter.setPen(Qt.PenStyle.NoPen)
 
         center = self._rect.center()
-        painter.drawEllipse(
-            center.x() - self._btn_radius,
-            center.y() - self._btn_radius,
-            self._btn_radius * 2,
-            self._btn_radius * 2
-        )
+        circle = QRectF(center.x() - self._btn_radius, center.y() - self._btn_radius,
+                        self._btn_radius * 2, self._btn_radius * 2)
+        painter.drawEllipse(circle)
+
+        # Ports collapsed, the body still open: the lower half filled.
+        if self._ports_collapsed and not self._is_minimized and not self._hovered:
+            painter.save()
+            painter.setClipRect(QRectF(circle.left(), center.y(),
+                                       circle.width(), self._btn_radius))
+            painter.setBrush(self._minimized_color)
+            painter.drawEllipse(circle)
+            painter.restore()
 
 
 class DiamondButton(HeaderIconButton):

@@ -1,0 +1,177 @@
+# -*- coding: utf-8 -*-
+"""The minimize button's three steps.
+
+A click collapses the node's ports into the summary ports at the ends of
+its header, keeping the body and its widgets; the next click minimizes
+it; the third brings the full node back.  Undo walks the same steps
+back, and a saved node keeps its ports collapsed.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
+
+from interaction_harness import make_canvas_and_view, press, pump, release  # noqa: E402
+from PySide6.QtCore import QAbstractAnimation, QDeadlineTimer  # noqa: E402
+from test_group_ops import _Double, _quiet, _Sink, _Source  # noqa: E402
+
+from weave.group.model import GroupSpec  # noqa: E402
+from weave.group.ops import group_nodes  # noqa: E402
+from weave.node.port_utils import ConnectionFactory  # noqa: E402
+
+
+@pytest.fixture
+def rig():
+    """Source → Double → Sink, Double in the middle."""
+    canvas, view = make_canvas_and_view()
+    src, dbl, sink = _Source(), _Double(), _Sink()
+    canvas.add_node(src, (0, 0))
+    canvas.add_node(dbl, (300, 20))
+    canvas.add_node(sink, (700, 0))
+    ConnectionFactory.create(canvas, src.outputs[0], dbl.inputs[0])
+    ConnectionFactory.create(canvas, dbl.outputs[0], sink.inputs[0])
+    pump(100)
+    _quiet(canvas)
+    canvas.undo_manager.clear()
+    view.centerOn(dbl)
+    pump(20)
+    yield canvas, dbl
+    canvas.undo_manager.clear()
+    view.close()
+
+
+def _settle(node) -> None:
+    deadline = QDeadlineTimer(2000)
+    while (node._anim.state() == QAbstractAnimation.State.Running
+           and not deadline.hasExpired()):
+        pump(10)
+    pump(10)
+
+
+def _click_minimize(canvas, node) -> None:
+    btn = node.header.buttons()[0]
+    pos = btn.mapToScene(btn.boundingRect().center())
+    press(canvas, pos)
+    pump(10)
+    release(canvas, pos, pos)
+    _settle(node)
+    _quiet(canvas)
+
+
+def _step(node) -> str:
+    if node.is_minimized:
+        return "minimized"
+    return "collapsed" if node.ports_collapsed else "full"
+
+
+def _ports_shown(node):
+    return [p.isVisible() for p in node.inputs + node.outputs]
+
+
+def _summaries_shown(node):
+    return [node._summary_input.isVisible(), node._summary_output.isVisible()]
+
+
+def test_the_button_cycles_full_collapsed_minimized_full(rig):
+    canvas, node = rig
+    full_h = node._total_height
+    steps = []
+    for _ in range(3):
+        _click_minimize(canvas, node)
+        steps.append(_step(node))
+    assert steps == ["collapsed", "minimized", "full"]
+    assert node._total_height == pytest.approx(full_h, abs=0.5)
+    assert all(_ports_shown(node)) and not any(_summaries_shown(node))
+
+
+def test_collapsed_keeps_the_body_and_hides_the_ports(rig):
+    canvas, node = rig
+    full_h = node._total_height
+    extent = node._port_area_extent()
+    _click_minimize(canvas, node)
+    assert not any(_ports_shown(node))
+    assert all(_summaries_shown(node))
+    assert node.body.isVisible() and node.widget_host.isVisible()
+    assert node._total_height == pytest.approx(full_h - extent, abs=0.5)
+
+
+def test_traces_end_at_the_summary_ports_while_collapsed(rig):
+    canvas, node = rig
+    _click_minimize(canvas, node)
+    assert node.inputs[0].get_visual_target() is node._summary_input
+    assert node.outputs[0].get_visual_target() is node._summary_output
+    trace = node.inputs[0].connected_traces[0]
+    end = trace.mapToScene(trace.path().pointAtPercent(1.0))
+    centre = node._summary_input.get_scene_center()
+    assert abs(end.x() - centre.x()) <= 1 and abs(end.y() - centre.y()) <= 1
+
+
+def test_undo_walks_the_steps_back(rig):
+    canvas, node = rig
+    full_h = node._total_height
+    for _ in range(3):
+        _click_minimize(canvas, node)
+    seen = []
+    for _ in range(3):
+        assert canvas.undo_manager.undo()
+        _settle(node)
+        _quiet(canvas)
+        seen.append(_step(node))
+    assert seen == ["minimized", "collapsed", "full"]
+    assert node.ports_collapsed is False
+    assert node._total_height == pytest.approx(full_h, abs=0.5)
+
+
+def test_a_hidden_port_stays_hidden_through_the_cycle(rig):
+    canvas, node = rig
+    node.add_input("extra", datatype="any")
+    extra = node.inputs[1]
+    node.set_port_visible(extra, False)
+    for _ in range(3):
+        _click_minimize(canvas, node)
+    assert node.inputs[0].isVisible() and not extra.isVisible()
+
+
+def test_a_port_added_while_collapsed_waits_to_show(rig):
+    canvas, node = rig
+    _click_minimize(canvas, node)
+    port = node.add_input("late", datatype="any")
+    assert not port.isVisible()
+    node.set_ports_collapsed(False)
+    _settle(node)
+    assert port.isVisible()
+
+
+def test_collapsed_ports_are_saved_and_restored(rig):
+    canvas, node = rig
+    _click_minimize(canvas, node)
+    state = node.get_state()
+    assert state["ports_collapsed"] is True
+    node.set_ports_collapsed(False)
+    _settle(node)
+    node.restore_state(state)
+    pump(20)
+    assert node.ports_collapsed and not node.is_minimized
+    assert not any(_ports_shown(node)) and all(_summaries_shown(node))
+
+
+def test_a_full_node_saves_no_collapse_key(rig):
+    _canvas, node = rig
+    assert "ports_collapsed" not in node.get_state()
+
+
+def test_a_group_collapses_and_keeps_it_in_its_spec(rig):
+    canvas, node = rig
+    src = next(n for n in canvas._node_manager.nodes if isinstance(n, _Source))
+    group = group_nodes(canvas, [src, node])
+    pump(50)
+    group.set_ports_collapsed(True)
+    _settle(group)
+    assert group.outputs[0].get_visual_target() is group._summary_output
+    # A member's port follows its alias to the group's summary port.
+    assert node.outputs[0].get_visual_target() is group._summary_output
+    spec = GroupSpec.from_dict(group.current_spec().to_dict())
+    assert spec.ports_collapsed
+    canvas.undo_manager.clear()

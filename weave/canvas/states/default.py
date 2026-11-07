@@ -121,9 +121,7 @@ class NodeButtonHandler:
             if not btn.isEmpty():
                 hit = btn.adjusted(-self._HIT_PAD_BTN, -self._HIT_PAD_BTN, self._HIT_PAD_BTN, self._HIT_PAD_BTN)
                 if hit.contains(local_pos):
-                    from weave.canvas.undo_commands import ToggleMinimizeCommand
-                    node.toggle_minimize()
-                    state._push_cmd(ToggleMinimizeCommand([(uid, node.is_minimized)]))
+                    self._step_minimize(node, uid, state)
                     return True
 
         if hasattr(header, "get_state_slider_rect"):
@@ -144,6 +142,31 @@ class NodeButtonHandler:
                     return True
 
         return False
+
+    @staticmethod
+    def _step_minimize(node, uid, state: "DefaultInteractionState") -> None:
+        """The minimize button's cycle: full node, ports collapsed into
+        the header, minimized, and back to the full node."""
+        from weave.canvas.undo_commands import CollapsePortsCommand, ToggleMinimizeCommand
+        if not node.is_minimized and not getattr(node, "ports_collapsed", True):
+            node.set_ports_collapsed(True)
+            state._push_cmd(CollapsePortsCommand([(uid, True)]))
+        elif not node.is_minimized:
+            node.toggle_minimize()
+            state._push_cmd(ToggleMinimizeCommand([(uid, True)]))
+        else:
+            mgr = getattr(state.canvas, "undo_manager", None)
+            if mgr is not None:
+                mgr.begin_macro("Expand node")
+            try:
+                if getattr(node, "ports_collapsed", False):
+                    node.set_ports_collapsed(False)
+                    state._push_cmd(CollapsePortsCommand([(uid, False)]))
+                node.toggle_minimize()
+                state._push_cmd(ToggleMinimizeCommand([(uid, False)]))
+            finally:
+                if mgr is not None:
+                    mgr.end_macro()
 
 
 class ResizeHandleHandler:

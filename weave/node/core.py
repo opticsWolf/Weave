@@ -118,6 +118,9 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
         self._user_height: Optional[float] = None
 
         self.is_minimized = False
+        # The ports folded into the header's summary ports, the body kept
+        # (set_ports_collapsed): the minimize button's middle step.
+        self.ports_collapsed = False
         self._is_hovered = False
 
         # Vertical resize policy — controls whether the node shrinks when
@@ -389,6 +392,7 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             "minimized": self.is_minimized,
             "node_state": persist_state.value,
             "vertical_size_policy": self._vertical_size_policy.value,
+            **({"ports_collapsed": True} if self.ports_collapsed else {}),
             # Only when a plugin set something, so a file without plugin
             # data saves the same bytes it always did.
             **({"plugin_data": {k: dict(v) for k, v in self._plugin_data.items()}}
@@ -497,7 +501,8 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             self._custom_body_outline = body_outline
             self._update_colors(self.isSelected())
 
-        # 4. Rebuild Ports
+        # 4. Rebuild Ports (collapsed first, so they come back hidden)
+        self.ports_collapsed = bool(state.get("ports_collapsed", False))
         self.clear_ports()
         for p_data in state.get("inputs", []):
             port = self.add_input(
@@ -549,10 +554,9 @@ class Node(UUIDMixin, NodeConfigMixin, NodePortsMixin, NodePulseAnimMixin, NodeG
             if hasattr(self, 'widget_host') and self.widget_host is not None:
                 self.widget_host.setVisible(False)
             self.handle.setVisible(False)
-            self._summary_input.setVisible(True)
-            self._summary_output.setVisible(True)
-            if hasattr(self.header, 'sync_minimize_button'):
-                self.header.sync_minimize_button(True)
+        else:
+            self._set_ports_visible(not self.ports_collapsed)
+        self._sync_minimize_button()
 
         # 7. Full visual refresh
         if hasattr(self, 'header'):

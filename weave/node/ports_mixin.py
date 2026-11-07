@@ -104,6 +104,9 @@ class NodePortsMixin:
 
         port = NodePort(self, name, datatype, is_output, desc)
         port_list.append(port)
+        if hasattr(self, '_apply_port_hidden'):
+            # Hidden behind the summary ports while the node shows none.
+            self._apply_port_hidden(port, port._hidden)
 
         log.debug(
             f"_add_port: created {'output' if is_output else 'input'} "

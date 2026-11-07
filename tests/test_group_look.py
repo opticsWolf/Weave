@@ -141,7 +141,8 @@ def test_minimize_still_answers_its_own_click(grouped):
     clicks = []
     group.group_button.on_click = lambda: clicks.append(1)
     _click(canvas, _center(group.header.buttons()[0]))
-    assert group.is_minimized and clicks == []
+    # The first step of the cycle: the ports collapse into the header.
+    assert group.ports_collapsed and not group.is_minimized and clicks == []
 
 
 def test_header_button_hit_test_prefers_the_nearest(grouped):

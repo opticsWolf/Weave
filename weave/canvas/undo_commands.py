@@ -436,6 +436,34 @@ class ToggleMinimizeCommand(UndoCommand):
             if node: node.toggle_minimize()
 
 
+class CollapsePortsCommand(UndoCommand):
+    """Collapse a node's ports into its header's summary ports, or
+    expand them: ``(uid, collapsed)`` pairs, the state after."""
+
+    affects_dataflow = False  # visual collapse only
+
+    def __init__(self, changes: List[Tuple[str, bool]]):
+        super().__init__()
+        self._changes = changes
+
+    @property
+    def description(self):
+        return "Collapse ports" if all(c for _, c in self._changes) else "Expand ports"
+
+    def undo(self, canvas):
+        for uid, collapsed in self._changes:
+            node = resolve_node_by_uuid(canvas, uid)
+            if node: node.set_ports_collapsed(not collapsed)
+
+    def redo(self, canvas):
+        for uid, collapsed in self._changes:
+            node = resolve_node_by_uuid(canvas, uid)
+            if node: node.set_ports_collapsed(collapsed)
+
+    def get_affected_node_uuids(self) -> Set[str]:
+        return {uid for uid, _ in self._changes}
+
+
 class NodePropertyCommand(UndoCommand):
     """Atomic adjustment of a visual/architectural property on a Node."""
 

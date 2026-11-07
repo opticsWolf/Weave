@@ -212,6 +212,8 @@ class GhostNode(BaseControlNode):
                 state["width"] = self._width
                 state["height"] = self._total_height
             state["minimized"] = bool(self.is_minimized)
+            if self.ports_collapsed or "ports_collapsed" in state:
+                state["ports_collapsed"] = bool(self.ports_collapsed)
         except Exception as exc:
             log.debug("Ghost geometry refresh skipped: %s", exc)
         return state

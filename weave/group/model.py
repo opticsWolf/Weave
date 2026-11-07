@@ -207,6 +207,8 @@ class GroupSpec:
     captions: bool = True
     header_color_index: Optional[int] = None
     minimized: bool = False
+    #: The group's ports collapsed into its header's summary ports.
+    ports_collapsed: bool = False
     #: The member whose icon the group's header shows; None for the
     #: group icon.
     icon: Optional[str] = None
@@ -277,6 +279,7 @@ class GroupSpec:
             "header_color_index": self.header_color_index,
             "minimized": self.minimized,
             "icon": self.icon,
+            **({"ports_collapsed": True} if self.ports_collapsed else {}),
         }
 
     @classmethod
@@ -303,6 +306,7 @@ class GroupSpec:
                 captions=bool(data.get("captions", True)),
                 header_color_index=data.get("header_color_index"),
                 minimized=bool(data.get("minimized", False)),
+                ports_collapsed=bool(data.get("ports_collapsed", False)),
                 icon=None if data.get("icon") is None else str(data["icon"]),
             )
         except (KeyError, TypeError, ValueError) as exc:

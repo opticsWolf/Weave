@@ -319,6 +319,7 @@ class GroupNode(Node):
         spec.title = self.header.full_title() or spec.title
         spec.layout = self.group_body.to_tree()
         spec.minimized = bool(self.is_minimized)
+        spec.ports_collapsed = bool(self.ports_collapsed)
         spec.header_color_index = self.get_header_color_index()
         return spec
 

@@ -230,6 +230,9 @@ def group_nodes(canvas, nodes: Sequence[Any],
     group.apply_resize(*spec.size)
     if spec.minimized and not group.is_minimized:
         group.toggle_minimize()
+    # After minimizing: a minimized group only shrinks the height it
+    # expands to.
+    group.set_ports_collapsed(spec.ports_collapsed)
     canvas.clearSelection()
     group.setSelected(True)
     return group

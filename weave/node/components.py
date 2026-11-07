@@ -339,16 +339,19 @@ class NodeHeader(ParentOwnedItem, QGraphicsItem):
                          slider_rect.width(), slider_rect.height())
         return QRectF()
 
-    def sync_minimize_button(self, is_minimized: bool) -> None:
+    def sync_minimize_button(self, is_minimized: bool,
+                             ports_collapsed: bool = False) -> None:
         """
         Synchronizes the MinimizeButton appearance with the node's minimized state.
         Called by Node when minimize state changes.
 
         Args:
             is_minimized (bool): Whether node is currently minimized
+            ports_collapsed (bool): Whether its ports are collapsed into
+                the header's summary ports
         """
         if hasattr(self, '_minimize_btn'):
-            self._minimize_btn.sync_to_minimized_state(is_minimized)
+            self._minimize_btn.sync_to_minimized_state(is_minimized, ports_collapsed)
 
     def get_minimize_btn_rect(self) -> QRectF:
         """

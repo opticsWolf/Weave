@@ -403,11 +403,13 @@ class NodePort(ParentOwnedItem, UUIDMixin, QGraphicsItem):
         Enables port forwarding (e.g., summary ports in minimized nodes).
 
         A grouped member's port forwards to its alias on the group, and on
-        from there: to the group's summary port when the group is minimized.
+        from there: to the group's summary port when the group is minimized
+        or its ports are collapsed.
         """
         if self._alias is not None:
             return self._alias.get_visual_target()
-        if hasattr(self.node, 'is_minimized') and self.node.is_minimized:
+        if (getattr(self.node, 'is_minimized', False)
+                or getattr(self.node, 'ports_collapsed', False)):
             if self.is_output:
                 return getattr(self.node, '_summary_output', self)
             return getattr(self.node, '_summary_input', self)

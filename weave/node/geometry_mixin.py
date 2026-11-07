@@ -192,15 +192,18 @@ class NodeGeometryMixin:
         Hidden ports (``isVisible() == False``) are excluded so that
         toggling port visibility correctly adjusts the node's height.
         """
-        visible = self._visible_ports(ports)
-        if not visible:
+        return self._port_rows_height(self._visible_ports(ports))
+
+    def _port_rows_height(self, ports: List[NodePort]) -> float:
+        """Height of a stack of *ports*, one row each, visible or not."""
+        if not ports:
             return 0.0
 
         margin = self._port_config['area_margin']
         port_dia = self._port_config['radius'] * 2
 
         total_h = margin
-        for p in visible:
+        for p in ports:
             label_h = p.get_label_height() if hasattr(p, 'get_label_height') else port_dia
             row_h = max(port_dia, label_h)
             total_h += row_h + margin
@@ -571,11 +574,17 @@ class NodeGeometryMixin:
     # Port Visibility
     # ------------------------------------------------------------------
 
+    def _ports_shown(self) -> bool:
+        """Whether the node shows its own ports: not minimized, and the
+        ports not collapsed into the header's summary ports."""
+        return not (getattr(self, 'is_minimized', False)
+                    or getattr(self, 'ports_collapsed', False))
+
     def _apply_port_hidden(self, port: NodePort, hidden: bool) -> None:
         """Record whether *port* is hidden on purpose and show it if it
-        should be seen now: not hidden, and the node not minimized."""
+        should be seen now: not hidden, and the node showing its ports."""
         port._hidden = hidden
-        shown = not hidden and not getattr(self, 'is_minimized', False)
+        shown = not hidden and self._ports_shown()
         port.setVisible(shown)
         if hasattr(port, '_label') and port._label:
             port._label.setVisible(shown)
@@ -587,7 +596,8 @@ class NodeGeometryMixin:
         can shrink (if the policy allows).  Their traces remain intact —
         use :meth:`remove_port` to disconnect them.  A hidden port stays
         hidden through minimize and expand; showing a port while the
-        node is minimized takes effect when it expands.
+        node is minimized (or its ports collapsed) takes effect when it
+        shows its ports again.
 
         Args:
             port:    The port to show or hide.
@@ -932,49 +942,101 @@ class NodeGeometryMixin:
             end_h = float(max(self._stored_height, min_h))
 
         self.is_minimized = target_minimized
-
-        if hasattr(self.header, 'sync_minimize_button'):
-            self.header.sync_minimize_button(target_minimized)
+        self._sync_minimize_button()
 
         # Pre-animation setup
         if not target_minimized:
-            self._set_ports_visible(True)
+            self._set_ports_visible(not self.ports_collapsed)
             self.body.setVisible(True)
             if hasattr(self, 'widget_host') and self.widget_host is not None:
                 self.widget_host.setVisible(True)
             self.handle.setVisible(True)
             if hasattr(self.header, '_recalculate_layout'):
                 self.header._recalculate_layout()
-        else:
+        elif not self.ports_collapsed:
+            # The ports fold away with the body; the summary ports
+            # take over once it is gone.
             self._summary_input.setVisible(False)
             self._summary_output.setVisible(False)
 
-        anim_duration = self._config['minimize_anim_duration']
+        self._animate_height(start_h, end_h)
 
+    def _animate_height(self, start_h: float, end_h: float) -> None:
+        """Run the minimize animation from *start_h* to *end_h*."""
         anim = getattr(self, '_anim', None)
         if anim is not None:
             anim.stop()
-            anim.setDuration(anim_duration)
-            anim.setStartValue(start_h)
-            anim.setEndValue(end_h)
+            anim.setDuration(self._config['minimize_anim_duration'])
+            anim.setStartValue(float(start_h))
+            anim.setEndValue(float(end_h))
             anim.start()
 
+    def _sync_minimize_button(self) -> None:
+        if hasattr(self.header, 'sync_minimize_button'):
+            self.header.sync_minimize_button(self.is_minimized, self.ports_collapsed)
+
+    # ------------------------------------------------------------------
+    # Collapsed Ports
+    # ------------------------------------------------------------------
+
+    def _port_area_extent(self) -> float:
+        """The height the port area adds to the body: its rows of ports
+        not hidden on purpose, and the padding beside them.  Counted
+        whether or not the ports are on show now."""
+        if not self._port_config['enable_area']:
+            return 0.0      # the ports share the body's height
+        rows = max(
+            self._port_rows_height([p for p in self.inputs if not p._hidden]),
+            self._port_rows_height([p for p in self.outputs if not p._hidden]),
+        )
+        return rows + self._port_config['area_padding'] if rows > 0 else 0.0
+
+    def set_ports_collapsed(self, collapsed: bool) -> None:
+        """Fold the ports into the summary ports at the ends of the
+        header, keeping the body and its widgets (or unfold them).
+
+        The middle step of the minimize button's cycle: full node, ports
+        collapsed, minimized, full node again.  Traces are drawn to the
+        summary ports while the ports are collapsed, as on a minimized
+        node.  The node gives up (or takes back) the port area's height,
+        animated; while it is minimized only the height it expands to
+        changes.
+        """
+        collapsed = bool(collapsed)
+        if collapsed == self.ports_collapsed:
+            return
+        extent = self._port_area_extent()
+        self.ports_collapsed = collapsed
+        self._sync_minimize_button()
+        delta = -extent if collapsed else extent
+        header_h = float(self.header.get_height())
+
+        if self.is_minimized:
+            self._stored_height = max(header_h, self._stored_height + delta)
+            return
+
+        # A height the user keeps (a FIT node's) loses or regains the
+        # port area with the node.
+        if getattr(self, '_user_height', None) is not None:
+            self._user_height = max(header_h, self._user_height + delta)
+
+        start_h = float(self._total_height)
+        self._set_ports_visible(not collapsed)
+        _, min_h = self._calculate_expanded_min_size()
+        self._animate_height(start_h, max(min_h, start_h + delta))
+
     def _set_ports_visible(self, visible: bool):
-        """Shows the ports when expanding and hides them when minimizing.
-        Ports hidden on purpose (:meth:`set_port_visible`) stay hidden."""
+        """Shows the ports, or hides them behind the summary ports (a
+        side's summary port shows only if that side has ports).  Ports
+        hidden on purpose (:meth:`set_port_visible`) stay hidden."""
         for p in self.inputs + self.outputs:
             p.setVisible(visible and not p._hidden)
 
-        if visible:
-            self._summary_input.setVisible(False)
-            self._summary_output.setVisible(False)
-        else:
-            self._summary_input.setVisible(True)
-            self._summary_output.setVisible(True)
-            if hasattr(self._summary_input, '_label') and self._summary_input._label:
-                self._summary_input._label.setVisible(False)
-            if hasattr(self._summary_output, '_label') and self._summary_output._label:
-                self._summary_output._label.setVisible(False)
+        for summary, ports in ((self._summary_input, self.inputs),
+                               (self._summary_output, self.outputs)):
+            summary.setVisible(not visible and bool(ports))
+            if hasattr(summary, '_label') and summary._label:
+                summary._label.setVisible(False)
 
     def _on_anim_value_changed(self, value: Any):
         """Handles animation frame updates."""
@@ -1012,11 +1074,6 @@ class NodeGeometryMixin:
             if hasattr(self, 'widget_host') and self.widget_host is not None:
                 self.widget_host.setVisible(False)
             self.handle.setVisible(False)
-
-            if self.inputs:
-                self._summary_input.setVisible(True)
-            if self.outputs:
-                self._summary_output.setVisible(True)
 
             self.layout_ports(QRectF(), QRectF(), self.header.get_height())
 
