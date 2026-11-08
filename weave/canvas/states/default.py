@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QGraphicsProxyWidget,
     QGraphicsSceneMouseEvent,
 )
-from PySide6.QtCore import Qt, QPointF
+from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QKeyEvent
 
 from weave.logger import get_logger
@@ -26,6 +26,7 @@ from weave.canvas.states.utils import (
 from weave.canvas.commands import CanvasCommandsMixin
 from weave.node.port_utils import ConnectionFactory, PortUtils
 from weave.node.port import NodePort
+from weave.node.subcomponents import ResizeHandle
 from weave.node.trace import DragTrace, NodeTrace
 from weave.canvas.undo_commands import get_node_uid
 from weave.canvas.states.shake_gesture import ShakeGestureRouter
@@ -203,19 +204,56 @@ class ResizeHandleHandler:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
 
-        node = ItemResolver.resolve_node_at(state.canvas, event.scenePos())
-        if node is None or not hasattr(node, "handle"):
-            return False
-
-        if getattr(node, "is_minimized", False):
-            return False
-
-        if not node.handle.contains_scene_pos(event.scenePos()):
+        pos = event.scenePos()
+        pad = self._hit_pad(state.canvas, event)
+        node = self._node_with_handle_at(state.canvas, pos, pad)
+        if node is None:
             return False
 
         state._begin_resize(node, event)
         event.accept()
         return True
+
+    # A grip narrower than this many screen pixels is widened to it.
+    MIN_SCREEN_PAD = 6.0
+
+    def _hit_pad(self, canvas, event: QGraphicsSceneMouseEvent) -> Optional[float]:
+        """The grip's hit half-width in scene units: the theme's hover
+        width, or wider when zoomed out so it never shrinks on screen."""
+        widget = event.widget()
+        view = widget.parentWidget() if widget is not None else None
+        if view not in canvas.views():
+            view = next(iter(canvas.views()), None)
+        if view is None:
+            return None
+        scale = view.transform().m11()
+        if scale <= 0:
+            return None
+        return self.MIN_SCREEN_PAD / scale
+
+    def _node_with_handle_at(self, canvas, pos: QPointF, pad: Optional[float]):
+        """The node whose resize grip is under *pos*, or None.
+
+        The grip reaches past the node's outline, where a press resolves
+        to no node at all, so grips are looked up near *pos* rather than
+        through the node under it.  A node lying over the grip wins.
+        """
+        front = ItemResolver.resolve_node_at(canvas, pos)
+        reach = 40.0 + (pad or 0.0)
+        area = QRectF(pos.x() - reach, pos.y() - reach, 2 * reach, 2 * reach)
+        for item in canvas.items(area, Qt.ItemSelectionMode.IntersectsItemBoundingRect,
+                                 Qt.SortOrder.DescendingOrder):
+            if not isinstance(item, ResizeHandle) or not item.isVisible():
+                continue
+            node = item._node
+            if front is not None and front is not node:
+                continue
+            if getattr(node, "is_minimized", False):
+                continue
+            theme_pad = node._config['resize_handle_hover_width']
+            if item.contains_scene_pos(pos, max(theme_pad, pad or 0.0)):
+                return node
+        return None
 
 
 class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
@@ -234,6 +272,9 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
         self._drag_started_pos: Optional[QPointF] = None
         self._last_mouse_pos: Optional[QPointF] = None
         self._drag_start_positions: dict = {}
+
+        # Whether the last press landed on an interactive widget.
+        self._press_on_widget = False
 
         self._resize_node: Optional[QGraphicsItem] = None
         self._resize_start_scene_pos: Optional[QPointF] = None
@@ -327,17 +368,28 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             effective = not effective
         return effective
 
+    def after_scene_press(self, event: QGraphicsSceneMouseEvent) -> None:
+        """Keep keyboard focus off a node's widgets after a press that
+        missed them.  The scene focuses the topmost focusable item under
+        a press, which is the node's proxy anywhere over its widget area,
+        a passive label included; the proxy then hands focus to its last
+        focused widget, and Delete (and every other shortcut) goes to the
+        widget instead of the canvas."""
+        if self._press_on_widget:
+            return
+        focus_item = self.canvas.focusItem()
+        if isinstance(focus_item, QGraphicsProxyWidget):
+            focus_item.clearFocus()
+
     def on_mouse_press(self, event: QGraphicsSceneMouseEvent) -> bool:
         # Pre-check: Is this click targeting an interactive widget region?
         is_widget_click = self._is_interactive_widget_click(event.scenePos())
-
-        for handler in self._press_handlers:
-            if handler.try_handle(event, self):
-                return True
+        self._press_on_widget = is_widget_click
 
         router = getattr(self.canvas, "interaction_router", None)
 
-        # Only clear router tracking & focus if clicking canvas/background/node body
+        # Only clear router tracking & focus if clicking canvas/background/node
+        # body, header buttons, ports or the resize handle included.
         if not is_widget_click:
             if router:
                 router.unlock_all()
@@ -345,6 +397,10 @@ class DefaultInteractionState(StylableStateMixin, CanvasInteractionState):
             focus_item = self.canvas.focusItem()
             if isinstance(focus_item, QGraphicsProxyWidget):
                 focus_item.clearFocus()
+
+        for handler in self._press_handlers:
+            if handler.try_handle(event, self):
+                return True
 
         self._shake_recognizer.reset()
         self._is_dragging = False

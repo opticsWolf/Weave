@@ -312,6 +312,7 @@ class Canvas(QGraphicsScene):
             super().mousePressEvent(event)
         finally:
             self._in_press_dispatch = False
+        self._current_state.after_scene_press(event)
 
     def _drop_stale_grab(self, event: QGraphicsSceneMouseEvent) -> None:
         """Release a mouse grab left over from an earlier gesture.

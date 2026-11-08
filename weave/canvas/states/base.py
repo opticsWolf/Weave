@@ -141,6 +141,10 @@ class CanvasInteractionState(ABC):
     def apply_grid_snapping(self, event: QGraphicsSceneMouseEvent) -> None:
         """Apply grid snapping after default mouse move behaviour."""
 
+    def after_scene_press(self, event: QGraphicsSceneMouseEvent) -> None:
+        """Called after the scene's default press handling (focus, item
+        grabs) for a press this state did not consume."""
+
     # ── Widget-editing API (for Canvas to query without peeking) ──────
 
     @property

@@ -614,10 +614,14 @@ class ResizeHandle(ParentOwnedItem, QGraphicsObject):
             self._active = active
             self.update()
 
-    def contains_scene_pos(self, scene_pos: QPointF) -> bool:
-        """Return *True* if *scene_pos* falls within the handle's hit shape."""
+    def contains_scene_pos(self, scene_pos: QPointF, pad: Optional[float] = None) -> bool:
+        """Return *True* if *scene_pos* falls within the handle's hit shape.
+
+        *pad* widens the band around the grip (scene units); the canvas
+        passes a larger one when zoomed out so the grip stays easy to hit.
+        """
         local = self.mapFromScene(scene_pos)
-        return self.shape().contains(local)
+        return self._hit_shape(pad).contains(local)
 
     # ------------------------------------------------------------------
     # Geometry
@@ -670,12 +674,24 @@ class ResizeHandle(ParentOwnedItem, QGraphicsObject):
 
     def shape(self) -> QPainterPath:
         """Return a path based on the arc for more accurate hit-testing."""
-        stroker = QPainterPathStroker()
+        return self._hit_shape()
+
+    def _hit_shape(self, pad: Optional[float] = None) -> QPainterPath:
+        """A band of half-width *pad* around the grip, plus the corner
+        between the grip and the node's corner, so a press just inside
+        the arc resizes instead of falling through to a node drag."""
         cfg = self._node._config
-        stroker.setWidth(cfg['resize_handle_hover_width'] * 2)
+        if pad is None:
+            pad = cfg['resize_handle_hover_width']
+        stroker = QPainterPathStroker()
+        stroker.setWidth(pad * 2)
         stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
         # createStroke works beautifully here because self._path is now continuous!
-        return stroker.createStroke(self._path)
+        path = stroker.createStroke(self._path)
+        shift = cfg['resize_handle_offset'] / math.sqrt(2)
+        corner = QPainterPath()
+        corner.addRect(QRectF(QPointF(shift, shift), QPointF(pad, pad)).normalized())
+        return path.united(corner)
 
     def _tint_source(self, source: str) -> Optional[QColor]:
         """The node's current colour named by *source*, selection

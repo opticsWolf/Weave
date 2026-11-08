@@ -458,9 +458,10 @@ def test_E1_drag_from_widget_area_still_snaps_to_grid():
     assert on_grid(node.pos()), \
         f"drag started on the widget area landed off-grid at {node.pos()}"
 
-    # the proxy does hold focus — the point is that snapping no longer cares
+    # a press the passive widget ignored leaves no focus on its proxy, so
+    # canvas keys such as Delete still reach the canvas
     router = canvas.interaction_router
-    assert router.is_widget_active(), "expected the proxy to hold scene focus"
+    assert not router.is_widget_active(), "the proxy kept focus after a missed press"
     assert not router.owns_mouse_gesture(), \
         "a passive widget must not own the gesture (the node took the drag)"
 
