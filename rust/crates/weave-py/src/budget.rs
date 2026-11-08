@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The thread budget for Python (`weave_core::budget`): one budget shared by
 //! the engine's pool, library and process kernels, Python's worker
 //! processes and Qt's thread pool.

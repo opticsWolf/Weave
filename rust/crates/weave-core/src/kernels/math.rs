@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Native versions of `weave/library/python_math.py`.
 //!
 //! Same class names, ports, controls and operation labels, so a graph

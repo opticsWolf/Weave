@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The group's header icon (its own, or a member's chosen in the dialog)
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The group's header icon (its own, or a member's chosen in the dialog)
 and the captions' look: the node header's unselected title style.
 """
 

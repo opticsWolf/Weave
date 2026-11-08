@@ -5,7 +5,7 @@ and execution of high-concurrency simulation workflows.
 
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 WidgetCore — central UI state manager for Weave nodes.
 Strict three-layer model:

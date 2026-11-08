@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The native library provider: a kernel crate built as a `cdylib` that
 //! exports `weave_node.h` (weave-node 1.1).
 //!

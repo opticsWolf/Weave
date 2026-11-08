@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The values a kernel reads and writes: the contract's `value` variant.
 
 use serde_json::Value as Json;

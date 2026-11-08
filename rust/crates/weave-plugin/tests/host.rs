@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The six load steps on sets written to a temporary directory, with a
 //! provider that records what it was asked to do.
 

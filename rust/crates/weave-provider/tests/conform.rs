@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The conformance lint (tier 2): each rule caught on a component built to
 //! break it, a clean kind kept clean, and the sandbox's file grant.
 

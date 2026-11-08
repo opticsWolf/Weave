@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 The control API in this process, called from another thread
 (``weave.control.OwnerThread``): an agent's tool runs on a worker, the

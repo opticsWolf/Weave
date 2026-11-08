@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Small fixes around groups: grouping enables its members, title edits
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Small fixes around groups: grouping enables its members, title edits
 keep their keys, and member widgets sit at the top of their pane."""
 
 from __future__ import annotations

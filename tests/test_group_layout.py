@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Layout inference for node groups (docs/NODE_GROUPS_PLAN.md §4.2).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Layout inference for node groups (docs/NODE_GROUPS_PLAN.md §4.2).
 
 The members' rectangles on the canvas become a splitter tree: columns
 side by side are a horizontal split, rows a vertical one, nested

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The `weave-lint` binary: files in, findings out, exit status.
 
 use std::process::Command;

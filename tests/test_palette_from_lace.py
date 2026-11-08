@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Node widgets take their surface colours from Lace (palette_bridge).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Node widgets take their surface colours from Lace (palette_bridge).
 
 Weave's built-in themes are Lace themes of the same name, and the widgets
 inside nodes are drawn by LaceStyle, so a node field must look like a

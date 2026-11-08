@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Plugin folders Weave remembers: a ToolBox that promotes node-dev kinds
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Plugin folders Weave remembers: a ToolBox that promotes node-dev kinds
 into a folder of its own has Weave load that folder at every start."""
 
 from __future__ import annotations

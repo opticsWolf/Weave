@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""A failure while *gathering* inputs is a failed evaluation.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A failure while *gathering* inputs is a failed evaluation.
 
 ``_gather_inputs`` runs before ``compute()`` and can raise for reasons
 that have nothing to do with the node's own code: an upstream

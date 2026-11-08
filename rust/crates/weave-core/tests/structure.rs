@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Dynamic shape hosted by the engine (R6, manifest P1): a node whose
 //! ports and parameters are a function of its structure keys, with the
 //! rules of `weave/spec/structure.py` (`StructureTracker`) and of the

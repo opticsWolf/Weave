@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Tests for the graph-level ToolSet derivation and the preset store.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Tests for the graph-level ToolSet derivation and the preset store.
 
 Qt-free: exercises the silk functions layer only — catalog extraction,
 recipe-based toolset rebuilding with per-toolset sandboxes derived from

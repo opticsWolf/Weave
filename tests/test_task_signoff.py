@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Configurable user sign-off gate (Qt-free).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Configurable user sign-off gate (Qt-free).
 
 The gate is a wrap_tool_execute middleware attached with a handle to the ToolBox
 (so it can read plan state). It stops a gated ``task_complete`` -- the model

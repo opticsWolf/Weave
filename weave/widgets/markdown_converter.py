@@ -1,4 +1,11 @@
-"""A fast, pragmatic Markdown -> HTML converter.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A fast, pragmatic Markdown -> HTML converter.
 
 Implements the common subset of CommonMark plus selected GitHub Flavored
 Markdown (GFM) extensions: tables, strikethrough, task lists, and

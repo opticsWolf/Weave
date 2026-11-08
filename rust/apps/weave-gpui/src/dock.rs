@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The window's dock (the kit's `DockArea`, as Qt hosts the canvas in
 //! Lace's): the canvas in the centre, and the node panels of
 //! `weave_view::panels` around it -- inspectors that follow the selection

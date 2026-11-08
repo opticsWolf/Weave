@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Task node, ToolBox plan wire and viewer precedence (real Qt, subprocess).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Task node, ToolBox plan wire and viewer precedence (real Qt, subprocess).
 
 Subprocess-isolated like the other node tests. The graph-level half of
 D23: a Task node names a plan, the ToolBox hands that name to the task

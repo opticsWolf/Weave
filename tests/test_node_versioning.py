@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Node version resolution — the compatibility ladder, with NO Qt.
 
 Covers the truth table of ``resolve_node`` (§3.2 of

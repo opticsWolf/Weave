@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The USER property must dispatch on the instance, not on the base class.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The USER property must dispatch on the instance, not on the base class.
 
 ``CompositeValueWidget`` declared its Qt property as ``fget=get_value,
 fset=set_value``, which captures *that class's* function objects when

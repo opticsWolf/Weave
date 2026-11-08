@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The semantic buttons resolve every icon they promise.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The semantic buttons resolve every icon they promise.
 
 ``SyncButton`` and ``SyncToolButton`` map a label to a Tabler stem and
 a tone.  Nothing checks that mapping at import time: a stem that does

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""SqliteTaskStore: the Qt-free store of record for the agent task tracker.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+SqliteTaskStore: the Qt-free store of record for the agent task tracker.
 
 Covers the plan lifecycle (start → add → update → complete → rescope →
 revise-goal), the conflict semantics that make one plan safe to share, the

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The canvas view runs edge to edge.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The canvas view runs edge to edge.
 
 QFrame's default StyledPanel kept a 1 px margin round the view.  Lace
 draws no frame round dock content ("the card is its frame"), so the

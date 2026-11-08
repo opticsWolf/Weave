@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-contracts: the revision table (manifest P2)
 //!
 //! Every boundary Weave keeps has one versioned contract (manifest rule 5):

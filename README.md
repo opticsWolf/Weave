@@ -141,4 +141,10 @@ pytest tests/
 
 ## License
 
-[GNU Lesser General Public License v3.0 (LGPL-3.0-only)](LICENSE)
+[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE); full
+text in [`LICENSES/AGPL-3.0-only.txt`](LICENSES/AGPL-3.0-only.txt).
+
+Code ported from other projects keeps its own licence alongside, listed in
+[`rust/THIRD_PARTY_NOTICES.md`](rust/THIRD_PARTY_NOTICES.md). The Silk
+plugin (`weave/plugins/silk/`, a separate repository included as a
+submodule) is also AGPL-3.0-only and carries [its own LICENSE](weave/plugins/silk/LICENSE).

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-component`: a build's manifest entry, written by the tool, is one
 //! the host loads (P4, "the build tool writes the manifest's contract
 //! entry").

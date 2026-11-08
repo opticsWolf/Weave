@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # veil-kernels: Veil's Solve as a native Weave kernel (manifest P2)
 //!
 //! Veil's Solve node runs the Navette S-matrix engine over a structure on

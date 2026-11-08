@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-core
 //!
 //! The Weave dataflow engine in Rust: the semantics of

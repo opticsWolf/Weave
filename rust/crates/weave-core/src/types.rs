@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Port types: which wires are allowed and how a value crosses one.
 //!
 //! The same rules as `weave.node.port_registry.PortRegistry.get_converter`,

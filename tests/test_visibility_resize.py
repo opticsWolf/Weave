@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""bind_visibility → node auto-resize regressions (Silk Role "Allow All" bug).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+bind_visibility → node auto-resize regressions (Silk Role "Allow All" bug).
 
 The Role no longer hides anything (Allow All now locks its tool tree),
 so the check runs on a fixture node with the layout the Role had then.

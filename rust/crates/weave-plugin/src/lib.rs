@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-plugin: the plugin host (manifest P2)
 //!
 //! A plugin set is a directory with a `weave-plugin.toml` at its root

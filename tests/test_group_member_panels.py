@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Dock panels and group members (docs/NODE_GROUPS_PLAN.md §7, the
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Dock panels and group members (docs/NODE_GROUPS_PLAN.md §7, the
 frozen dock).
 
 Mirroring a group must not show any widget as a window of its own: on

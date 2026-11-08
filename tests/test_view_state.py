@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The viewport travels with the graph.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The viewport travels with the graph.
 
 ``_serialize_view`` and ``_restore_view`` were placeholders returning
 ``{}`` and doing nothing, so every save, every autosave snapshot and

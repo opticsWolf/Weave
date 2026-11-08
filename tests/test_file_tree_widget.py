@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Live-widget behavior for the file-permission tree (multi-root + ceiling).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Live-widget behavior for the file-permission tree (multi-root + ceiling).
 
 Runs in a subprocess (like test_silk_nodes_spawn) because it builds real Qt
 widgets and spins the event loop for QFileSystemModel's async directory

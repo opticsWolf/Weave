@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 code_syntax_highlighter — Theme-aware QSyntaxHighlighter for code views.
 =======================================================================
 Provides a regex-driven ``QSyntaxHighlighter`` that pulls colours from

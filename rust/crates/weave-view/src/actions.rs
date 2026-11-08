@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The canvas's commands, by stable id: the one list that menus, a command
 //! palette and the keymap all read (gpui-node-graph's typed actions, the
 //! idea only). Each finished command is one control-API call, so one undo

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Ports hidden on purpose stay hidden through minimize and expand.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Ports hidden on purpose stay hidden through minimize and expand.
 
 Minimizing hides every port and expanding shows them again, but not a
 port hidden with ``set_port_visible(port, False)``: that one stays

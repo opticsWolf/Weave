@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-array: arrays with Arrow's layout, and the C Data Interface
 //!
 //! The array layer of the manifest's "Values across boundaries" (P2),

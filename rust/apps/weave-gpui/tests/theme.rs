@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The Rust node themes against Weave's Python ones: every value the
 //! painter reads, for all sixteen themes, as `weave.themes.basic_themes`
 //! builds it (`tests/data/basic_themes.json`, from `tools/gen_node_themes.py`).

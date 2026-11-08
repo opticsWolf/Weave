@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Shift+left click selects like Ctrl+left click (canvas/view.py).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Shift+left click selects like Ctrl+left click (canvas/view.py).
 
 It adds a node to the selection, or takes a selected one out; a plain
 click still selects only the node clicked.

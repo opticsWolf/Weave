@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The canvas on the Rust engine (R5c, ``WEAVE_RUST_CANVAS=1``).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The canvas on the Rust engine (R5c, ``WEAVE_RUST_CANVAS=1``).
 
 Linked nodes keep their results in the engine and run every compute --
 synchronous or on a ``ThreadedNode`` worker -- as an engine job, whose

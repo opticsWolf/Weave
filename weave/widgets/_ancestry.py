@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 Where a widget sits: the one ancestry question layout-adaptive widgets
 ask.  A widget inside a ``QScrollArea`` has its space set from outside

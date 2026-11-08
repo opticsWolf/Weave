@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Alias ports on a group (docs/NODE_GROUPS_PLAN.md phase 3).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Alias ports on a group (docs/NODE_GROUPS_PLAN.md phase 3).
 
 A group's ports stand in for its members' exposed ports.  Traces stay on
 the member ports and are drawn to the group's; wiring to a group port

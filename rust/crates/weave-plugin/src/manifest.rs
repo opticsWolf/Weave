@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-plugin.toml`, read (`weave-plugin 1.0`, and `1.1`, which
 //! adds `[plugin] publisher`: a set's full id is `publisher/id`, D1).
 //!

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Spawn smoke test for the Silk node suite (and its file-permission feeders).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Spawn smoke test for the Silk node suite (and its file-permission feeders).
 
 Instantiates every silk node through NODE_REGISTRY — exactly what the
 canvas does — and tears it down again. Catches construction-time errors

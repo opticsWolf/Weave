@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Approve once, and re-ask when the bytes change (§22 q10, q11).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Approve once, and re-ask when the bytes change (§22 q10, q11).
 
 D77's floor asks a human every time an agent asks to load code. This is
 the other side: what a *start* may do with an approval it already has.

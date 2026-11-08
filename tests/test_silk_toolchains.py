@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Tests for the toolchain tool layer (Qt-free).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Tests for the toolchain tool layer (Qt-free).
 
 Uses the running interpreter (``sys.executable``) as a real "python"
 toolchain, so probing and end-to-end ``run_python`` execution are tested

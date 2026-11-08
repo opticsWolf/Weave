@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""What a group takes from its live members: each caption's icon (as the
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+What a group takes from its live members: each caption's icon (as the
 member's header draws it), the spare height for a member that stretches,
 and the member's ports when it adds or removes some while grouped.
 """

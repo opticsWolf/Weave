@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The evaluation fence as self-releasing, attributed holds.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The evaluation fence as self-releasing, attributed holds.
 
 Every node evaluation used to raise and lower ``EvaluationContext`` by
 hand (``_increment_eval_fence`` / ``_decrement_eval_fence``) and mirror the

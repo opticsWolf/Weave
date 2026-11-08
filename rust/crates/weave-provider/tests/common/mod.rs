@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Building guests and writing plugin sets, for the provider tests.
 #![allow(dead_code)]
 

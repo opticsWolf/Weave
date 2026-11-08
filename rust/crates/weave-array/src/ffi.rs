@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The Arrow C Data Interface for [`Array`]: export without a copy, import
 //! without a copy (manifest P2).
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Embeds Weave's node header icons (`weave/resources/node_icons`, Tabler,
 //! MIT) as `NODE_ICONS`: (stem, SVG) pairs, by stem.
 

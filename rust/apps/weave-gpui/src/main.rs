@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
 //! [--plugins ROOT ... [--project DIR] [--grant-new]]`
 //!

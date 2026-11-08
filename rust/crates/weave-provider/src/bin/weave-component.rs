@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-component`: the manifest entry of a built component (P4, "the
 //! build tool writes the manifest's contract entry").
 //!

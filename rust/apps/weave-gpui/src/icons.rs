@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Node header icons, as Qt's `NodeIconProvider.for_header_pixmap` draws
 //! them: the kind's `meta.icon` stem from `weave/resources/node_icons`
 //! (embedded by `build.rs`), tinted like the title, its stroke as heavy as

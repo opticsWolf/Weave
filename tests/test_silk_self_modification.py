@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The agent extends Weave -- and the floor under that (§19, D75-D81).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The agent extends Weave -- and the floor under that (§19, D75-D81).
 
 The one sentence this whole file is about: **`import` is an execution
 boundary the sandbox does not cross.** Everything asserted here follows

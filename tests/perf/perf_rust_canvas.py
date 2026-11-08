@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Perf harness: per-node evaluation cost, Python path vs the Rust engine
 (``WEAVE_RUST_CANVAS``), docs/RUST_UNTANGLE_PLAN.md "Profiling pass".
 

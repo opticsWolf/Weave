@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-control: the control API (manifest P3)
 //!
 //! Every client of a running Weave -- an agent harness (Silk), a script, a

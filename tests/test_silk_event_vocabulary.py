@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""One typed event vocabulary on one port (spec D2/D3, Phase 1 item 2).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+One typed event vocabulary on one port (spec D2/D3, Phase 1 item 2).
 
 Three vocabularies used to exist -- typed dataclasses from the loop,
 untyped hook dicts on ``tool_events``, plan snapshots on ``plan_events``.

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Casting at the gather site -- step 3 of docs/PORT_CASTING_AUDIT.md.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Casting at the gather site -- step 3 of docs/PORT_CASTING_AUDIT.md.
 
 The cast table spent its whole life answering only *"may these two ports
 connect?"*: ``PortType.cast_value()`` had no callers, so a value crossed

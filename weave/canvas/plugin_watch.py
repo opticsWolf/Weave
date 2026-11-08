@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 A canvas's plugin watcher (P9): a ``QTimer`` that reloads the components
 whose artefact changed on disk (``weave.plugin.PluginWatcher``) and marks

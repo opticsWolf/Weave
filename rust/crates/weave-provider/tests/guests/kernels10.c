@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 opticsWolf
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+/*
  * A weave-node 1.0 component in C: what a component built before 1.1
  * looks like, to check that the host still binds it.
  *

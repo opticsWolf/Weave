@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Engine semantics, rule by rule against `weave/engine/dataflow.py`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};

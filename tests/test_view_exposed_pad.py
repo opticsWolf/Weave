@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""CanvasView grows the exposed region of each paint event, so items that
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+CanvasView grows the exposed region of each paint event, so items that
 clip their painting to it (text, proxy widgets) also paint the edge row a
 fractional device-pixel ratio rounds into the dirty region."""
 

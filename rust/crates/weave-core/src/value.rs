@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Values that flow along wires and sit in parameters.
 //!
 //! The Python engine passes arbitrary objects.  The Rust core needs to

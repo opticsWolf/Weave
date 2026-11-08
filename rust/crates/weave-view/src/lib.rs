@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Weave's front end without a toolkit (manifest P3, the GPUI groundwork).
 //!
 //! Everything a Weave window shows that is not pixels, so the Qt canvas

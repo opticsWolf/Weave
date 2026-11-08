@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The op schema (`weave-ops 1`): every document op as JSON.
 //!
 //! The one way a client says "change the graph". Each op is an object

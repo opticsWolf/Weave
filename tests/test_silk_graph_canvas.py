@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The canvas half of graph authoring (real Qt, subprocess) — D70, D72.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The canvas half of graph authoring (real Qt, subprocess) — D70, D72.
 
 The policy tests run against a fake resolver; this one runs against a
 real `Canvas`, because the claim that matters cannot be faked: every

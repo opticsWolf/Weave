@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""A group's look (docs/NODE_GROUPS_PLAN.md phase 4).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A group's look (docs/NODE_GROUPS_PLAN.md phase 4).
 
 The header gains a group button left of minimize, the frame a second
 stroke inside the outline, and the group shows its members' worst state

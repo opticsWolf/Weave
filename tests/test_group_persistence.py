@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Groups across saves, reloads and copies (docs/NODE_GROUPS_PLAN.md
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Groups across saves, reloads and copies (docs/NODE_GROUPS_PLAN.md
 phase 6).
 
 A saved group is its spec, in the file's ``"groups"`` list; the members

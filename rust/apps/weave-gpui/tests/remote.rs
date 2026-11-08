@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The P9 gate's GPUI half, against a Weave served by Python
 //! (`tests/test_gpui_gate.py` starts the server, then runs these with its
 //! address). Without `WEAVE_GPUI_REMOTE` they do nothing.

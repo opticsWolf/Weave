@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Silk nodes read String ports as text, never by truth-testing them.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Silk nodes read String ports as text, never by truth-testing them.
 
 A String port also takes pass-through wires (NdArray, DataFrame, List,
 Dict, ... -- ``_PASS_THROUGH`` in the port registry). ``value or default``

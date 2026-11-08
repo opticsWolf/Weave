@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Weave in GPUI: a painter over `weave-view`, built with GPUI Kit.
 //!
 //! [`WeaveWindow`] shows the graph a [`Client`] serves -- a native document

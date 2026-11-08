@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The C ABI of `weave_node.h` (weave-node 1.1), field for field.
 //!
 //! Both sides link this module: a library built with the SDK exports its

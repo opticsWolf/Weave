@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Step 1, resolve, and the static half of step 2, verify: which sets can
 //! load on this Weave, and in what order.
 

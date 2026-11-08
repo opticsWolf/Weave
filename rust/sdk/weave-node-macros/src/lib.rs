@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `#[derive(Node)]`: a node kind from one struct (weave-node SDK, P4).
 //!
 //! ```ignore

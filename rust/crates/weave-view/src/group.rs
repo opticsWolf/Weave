@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! A new group's spec (`GroupSpec.to_dict()`), from its members' boxes:
 //! Python's `weave.group.model.build_spec` and `weave.group.layout.
 //! infer_layout`, so a front end without Python groups as the canvas does.

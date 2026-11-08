@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Open panels are part of the document (docs/NODE_GROUPS_PLAN.md §9).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Open panels are part of the document (docs/NODE_GROUPS_PLAN.md §9).
 
 A save writes the open mirrors and inspectors, their pane layouts and
 the dock layout into the graph file's ``"panels"`` section; a load

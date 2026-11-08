@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""An undo step waits only for the evaluations its own edit set off (R5b).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+An undo step waits only for the evaluations its own edit set off (R5b).
 
 Before: every undo macro and every restore waited on the *whole* fence,
 so an unrelated long compute -- an LLM node mid-generation -- held every

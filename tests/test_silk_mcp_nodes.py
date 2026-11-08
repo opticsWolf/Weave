@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""MCP Server / Aggregator nodes and the ToolBox wire (real Qt, subprocess).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+MCP Server / Aggregator nodes and the ToolBox wire (real Qt, subprocess).
 
 Subprocess-isolated like the other node tests. What is checked here is the
 node-level half of D19-D22: that the node keeps one session across

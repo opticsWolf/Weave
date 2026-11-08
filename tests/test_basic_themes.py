@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Weave themes built from Lace's basic palettes (docs/LACE_BASIC_THEMES_PLAN.md)."""
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Weave themes built from Lace's basic palettes (docs/LACE_BASIC_THEMES_PLAN.md)."""
 
 import colorsys
 

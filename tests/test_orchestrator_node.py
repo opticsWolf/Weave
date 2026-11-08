@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Orchestrator / Agent-Spec nodes + Agent inbox-outbox (real Qt, subprocess).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Orchestrator / Agent-Spec nodes + Agent inbox-outbox (real Qt, subprocess).
 
 Subprocess-isolated (real Qt nodes) like test_signoff_node / test_plan_viewer.
 Covers: the Agent Spec node accumulates a worker chain; the Orchestrator node

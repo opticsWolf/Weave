@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Actions and `on_finished` hosted by the engine (C2): a node's
 //! main-thread hooks run without a GUI, against the `NodeUI` rules of
 //! `weave/spec/headless.py` (`_HeadlessUI`) and `weave/engine/dataflow.py`

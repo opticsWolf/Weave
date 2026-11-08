@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Arrays from Python (manifest P2): `weave_rs.Array`.
 //!
 //! * From NumPy without a copy: the array's memory, read through its

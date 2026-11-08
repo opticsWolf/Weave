@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""AgentMessage envelope — provenance, correlation threading, round-trip.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+AgentMessage envelope — provenance, correlation threading, round-trip.
 
 Qt-free, no model. Guards the "clean A2A" contract: a reply stays in the same
 correlation thread, to_dict/from_dict round-trips, and a loose hand-authored

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! A session that owns its engine and document: a Rust-only Weave (the
 //! `weave-control` binary, a GPUI host) serves the control API with no
 //! Python in the process. With the `plugins` feature it can host plugin

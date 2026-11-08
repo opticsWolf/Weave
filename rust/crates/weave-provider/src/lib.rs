@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-provider: kernels from outside Weave's build (manifest P4)
 //!
 //! Three providers start a plugin component and run its kinds' kernels:

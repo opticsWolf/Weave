@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Presses that used to land on the wrong target.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Presses that used to land on the wrong target.
 
 A press near a node's resize grip resizes it rather than dragging the
 node, even just inside the arc, just past the node's outline, or with

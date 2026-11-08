@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The node group model (docs/NODE_GROUPS_PLAN.md §3).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The node group model (docs/NODE_GROUPS_PLAN.md §3).
 
 GroupSpec is the whole truth about a group: built from the selected
 nodes, saved as a plain dict and read back, and refused with every

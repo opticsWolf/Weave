@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Weave paints with Lace's LaceStyle, its knobs following the dock theme."""
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Weave paints with Lace's LaceStyle, its knobs following the dock theme."""
 
 import pytest
 from lace.dock_style_manager import apply_dock_theme

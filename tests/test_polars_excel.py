@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Excel in and out of the polars suite.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Excel in and out of the polars suite.
 
 The helpers are Qt-free and pinned first: both writers save the same
 frame the same way (Excel-less dtypes as text), a failed write leaves

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave_rs.Document`, `weave_rs.Bindings`, `weave_rs.FenceToken`:
 //! the undo history, the editable graph and the mirror core for Python.
 //!

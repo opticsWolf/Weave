@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! C guests for the WASM tests: bindings from the contract's WIT
 //! (`wit-bindgen c`), compiled by zig (PyPI's `ziglang`) for wasm32-wasi,
 //! made a component with the WASI reactor adapter (`wit-component`).

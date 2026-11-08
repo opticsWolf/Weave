@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Grouping and ungrouping on the live canvas (docs/NODE_GROUPS_PLAN.md
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Grouping and ungrouping on the live canvas (docs/NODE_GROUPS_PLAN.md
 phase 2).
 
 A group hides its members and shows their own widget cores, moved into

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The control API as MCP tools: a thin adapter over the same method table.
 //!
 //! An MCP client (an agent harness) speaks MCP's JSON-RPC: `initialize`,

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The graph a front end shows, kept current from the control API.
 //!
 //! [`GraphModel::load`] reads `graph.describe`; after that the model

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The GPUI shell, headless (GPUI's test platform: real layout, real hit
 //! testing, simulated input), on a native document and over TCP.
 

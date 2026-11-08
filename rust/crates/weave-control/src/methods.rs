@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! What the control API answers: every method, with a summary and a JSON
 //! Schema of its parameters. `weave.methods` returns this table; the MCP
 //! adapter turns each entry into a tool.

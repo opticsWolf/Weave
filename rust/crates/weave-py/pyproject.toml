@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "weave-rs"
 description = "Rust core of the Weave dataflow engine (pyo3 bindings)"
 requires-python = ">=3.10"
-license = { text = "LGPL-3.0-only" }
+license = { text = "AGPL-3.0-only" }
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",

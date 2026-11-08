@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The dataflow engine: `weave/engine/dataflow.py` + `headless.py`.
 //!
 //! Semantics are those of `DataFlowCore`, rule for rule:

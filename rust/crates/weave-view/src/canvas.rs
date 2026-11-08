@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The canvas a shell shows: graph, layout, viewport, selection, and the
 //! pointer gestures that edit them -- all without a toolkit.
 //!

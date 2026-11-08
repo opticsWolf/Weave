@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Orchestrator delegation tools — list_workers + delegate.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Orchestrator delegation tools — list_workers + delegate.
 
 Driven through a real ToolBox (validation + dispatch), so the tests also prove
 the integration claims: delegate is observable via before/after_tool_execute and

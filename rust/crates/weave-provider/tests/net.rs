@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `net` grants, host by host (`weave_provider::net`): a WASM component
 //! looks a name up and connects, under each kind of grant.
 

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Knowledge Graph node and the ToolBox wire (real Qt, subprocess).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Knowledge Graph node and the ToolBox wire (real Qt, subprocess).
 
 Subprocess-isolated like the other node tests. No ``okf serve`` here --
 ``OkfGraph.open`` is replaced by a stand-in that keeps one pin -- so what is

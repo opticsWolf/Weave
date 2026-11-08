@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The dock chrome follows Weave's theme by name (LaceThemeBridge)."""
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The dock chrome follows Weave's theme by name (LaceThemeBridge)."""
 
 import pytest
 from lace.dock_style_manager import DockStyleManager, apply_dock_theme

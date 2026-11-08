@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The Silk ToolBox node: one selector, and what hangs off it.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The Silk ToolBox node: one selector, and what hangs off it.
 
 Sandbox roots come from the wire and nowhere else; the per-tool ticks
 decide everything else -- which groups are attached, whether the sandbox

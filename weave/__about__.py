@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 Project metadata for the opticsWolf Weave.
 """
@@ -19,7 +19,7 @@ __description__: Final[str] = (
 )
 __version__: Final[str] = "0.1.0"
 __author__: Final[str] = "opticsWolf"
-__license__: Final[str] = "LGPL-3.0-only"
+__license__: Final[str] = "AGPL-3.0-only"
 __copyright__: Final[str] = "Copyright (c) 2026 opticsWolf"
 
 def metadata_summary() -> dict[str, str]:

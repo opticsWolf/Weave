@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Plan Viewer node: renders the plan and emits it on json/text/html ports.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Plan Viewer node: renders the plan and emits it on json/text/html ports.
 
 Runs in a subprocess (like test_silk_nodes_spawn / test_file_tree_widget) because
 it builds a real Qt node; leaving that state in the shared in-process

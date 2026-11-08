@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only AND Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 //
 // The layering follows ferrum-flow 0.3.1's `LayeredDagLayout`
 // (src/plugins/layout/layered_dag.rs, https://github.com/tu6ge/ferrum-flow,

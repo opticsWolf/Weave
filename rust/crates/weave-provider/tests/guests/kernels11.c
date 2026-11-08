@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 opticsWolf
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+/*
  * A weave-node 1.1 component in C, for the WASM provider's tests.
  *
  *   CScale  y = x * k            (an array or a number; k a parameter)

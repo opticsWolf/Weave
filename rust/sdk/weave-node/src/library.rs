@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The native library binding: what [`crate::export!`] exports with the
 //! crate's `library` feature, as `weave_node.h` declares it.
 //!

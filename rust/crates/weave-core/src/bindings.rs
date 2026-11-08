@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Parameter bindings: the mirror system's semantics without widgets.
 //!
 //! Weave's panel mirrors (`weave/panel/mirror_*`) clone a node's Qt

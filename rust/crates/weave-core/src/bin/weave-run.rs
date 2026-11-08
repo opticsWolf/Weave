@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-run graph.json [--parallel] [--threads N]` -- run a graph file
 //! with no Python, then print every output of every node as JSON.
 //!

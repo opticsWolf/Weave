@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The WASM component binding: the `weave:node@1.1` world.
 //!
 //! [`crate::export!`] implements the world's exports on `wasm32` by

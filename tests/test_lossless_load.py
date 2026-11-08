@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Regression test for the silent-loss bug (HOT_RELOAD_PLAN §1.4).
 
 Before Phase 1, loading a graph that named a class this session does not

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""A framed scroll area in a node (a text edit) shows the node body through
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A framed scroll area in a node (a text edit) shows the node body through
 its rounded corners, not black, in every state.
 
 Lace rounds the frame by masking the viewport and painting its fill beneath,

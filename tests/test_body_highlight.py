@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""A selected node's body on near-white themes.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A selected node's body on near-white themes.
 
 ``hl_body_bg`` lightens a selected body.  The light themes' bodies sit
 near white (``light``: ``#f9f9fc``, HSL lightness 251), so the lift

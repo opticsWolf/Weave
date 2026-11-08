@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Node declarations: what a node *is*, as data (manifest P1, plan R7).
 //!
 //! A declaration is everything the core, the palette, the linter and an

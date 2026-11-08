@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The native Solve against optics with a closed form, its shapes and
 //! refusals, and a Veil graph run through the control API with no Python.
 

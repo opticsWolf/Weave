@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only AND Apache-2.0
+// SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0
 //
 // Ported from node-graph-core 0.1.0, src/subway.rs
 // (https://github.com/ignition-is-go/gpui-node-graph, Apache-2.0); see

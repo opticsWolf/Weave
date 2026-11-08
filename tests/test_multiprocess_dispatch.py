@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Multiprocessing nodes really dispatch to a subprocess.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Multiprocessing nodes really dispatch to a subprocess.
 
 The other multiprocess tests check the pickling contract and never start
 a process. They could not: ``MultiprocessingWorker`` handed a plain

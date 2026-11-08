@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave_rs.History`: the undo state machine of `weave_core::history`
 //! over Python command objects -- and, on an engine, over the
 //! document's native ops as well (R5d).

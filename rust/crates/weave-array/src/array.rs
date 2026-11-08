@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Arrays: N-dimensional, typed, C-contiguous, with Arrow's memory layout
 //! (manifest P2, "Values across boundaries").
 //!

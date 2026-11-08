@@ -3,7 +3,7 @@ name = "weave-gpui"
 description = "A GPUI front end for Weave: a canvas and node forms over the control API (weave-view), in process or over TCP."
 version = "0.1.0"
 edition = "2024"
-license = "LGPL-3.0-only"
+license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
 publish = false
 

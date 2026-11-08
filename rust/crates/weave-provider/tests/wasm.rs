@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The WASM provider (P4): components of both weave-node revisions, built
 //! from C here (zig compiles them; the Rust SDK's WASM target needs Rust's
 //! wasm32 standard library, which this environment cannot download), loaded

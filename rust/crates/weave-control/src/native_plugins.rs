@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! A plugin host for [`crate::native::NativeSession`]: the Rust-only
 //! Weave's `plugins.*` methods (`weave-control 1.1-draft`), over the
 //! plugin host (`weave_plugin::Host`) and the out-of-build providers

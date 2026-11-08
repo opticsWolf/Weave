@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The evaluation fence: how many evaluations are in flight.
 //!
 //! Python keeps this count in `EvaluationContext` and in a per-node

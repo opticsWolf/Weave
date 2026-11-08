@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Where a native solve's time goes: `cargo run --release --example stages`.
 use std::collections::HashMap;
 use std::time::Instant;

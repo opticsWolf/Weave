@@ -148,15 +148,15 @@ A native and WebAssembly editor, about 12,000 lines in one `lib.rs`, on `gpui-un
 
 ## 4. Licences, and how to reuse code
 
-| Project | Licence | Reuse in Weave (LGPL-3.0-only) |
+| Project | Licence | Reuse in Weave (AGPL-3.0-only) |
 |---|---|---|
-| gpui-kit, gpui-component, gpui-base, gpui-fast | Apache-2.0 | Dependencies. Apache-2.0 is compatible with (L)GPLv3. |
+| gpui-kit, gpui-component, gpui-base, gpui-fast | Apache-2.0 | Dependencies. Apache-2.0 is compatible with AGPLv3. |
 | gpui-flow | MIT (its edge maths ported from xyflow, MIT) | Code may be copied; keep both copyright notices. |
 | ferrum-flow | Apache-2.0 | Code may be copied; keep its licence and notice, and mark changes. |
 | gpui-node-graph, node-graph-core | Apache-2.0 | As above. |
 
 **Rules for P9.**
-- A file that carries ported code keeps an SPDX line for each licence (for example `LGPL-3.0-only AND Apache-2.0`) and a comment naming the source file and version.
+- A file that carries ported code keeps an SPDX line for each licence (for example `AGPL-3.0-only AND Apache-2.0`) and a comment naming the source file and version.
 - `rust/THIRD_PARTY_NOTICES.md` lists each source, its licence text and what was taken.
 - Ported code goes into `weave-view`, toolkit-free and tested, never into the shell. Nothing from these projects becomes a dependency.
 

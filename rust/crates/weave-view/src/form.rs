@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Node forms from control-schema rows: the non-Qt half of R7.
 //!
 //! A node's body (and its dock mirror) is built from its declaration's

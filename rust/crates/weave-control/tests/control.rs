@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The control API over a native session: methods, the op schema, undo,
 //! sessions, events, errors, MCP and the transports.
 

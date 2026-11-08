@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""What Silk needs from Weave, and what happens when it moves (G20, D82).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+What Silk needs from Weave, and what happens when it moves (G20, D82).
 
 Silk reaches into Weave internals that are stable by convention: the port
 registry's private dicts, the node registry, the undo command map, the

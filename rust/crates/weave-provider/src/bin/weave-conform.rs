@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-conform`: the conformance lint (weave-lint tier 2) on built
 //! plugin components.
 //!

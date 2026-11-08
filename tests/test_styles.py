@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""StyleManager single-key get() cache contract (P4.3 step 2).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+StyleManager single-key get() cache contract (P4.3 step 2).
 
 get() now reads the same converted dict get_all() caches (instead of
 re-running the recursive colour conversion per call). These lock the

@@ -1,4 +1,11 @@
-"""Entry point for `python -m weave_lint`.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Entry point for `python -m weave_lint`.
 
 Keeps the BrokenPipeError / KeyboardInterrupt handling that the original
 single-file script used at the bottom of `if __name__ == "__main__":`.

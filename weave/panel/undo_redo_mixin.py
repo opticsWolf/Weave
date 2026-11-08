@@ -1,5 +1,12 @@
 # weave/panel/mixins/undo_redo.py
-"""Mixin for intercepting Undo/Redo keyboard events."""
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Mixin for intercepting Undo/Redo keyboard events."""
 from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING

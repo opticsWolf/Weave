@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The Task Hub node (real Qt, subprocess).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The Task Hub node (real Qt, subprocess).
 
 Subprocess-isolated like the other node tests. What is checked here is the
 node half of D58: one wire (`ToolBox.root_paths`) brings the whole graph's

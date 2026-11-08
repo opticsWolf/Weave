@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LGPL-3.0-only AND MIT
+// SPDX-License-Identifier: AGPL-3.0-only AND MIT
 // (`bezier` follows xyflow's `getBezierPath` as gpui-flow 0.1.0 ports it,
 // both MIT; see rust/THIRD_PARTY_NOTICES.md.)
 

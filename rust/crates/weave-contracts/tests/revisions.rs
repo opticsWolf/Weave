@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The revision table holds: frozen revisions are what they were frozen
 //! as, the WIT parses, and references bind by the six rules.
 

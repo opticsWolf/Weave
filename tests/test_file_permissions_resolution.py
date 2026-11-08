@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Hierarchical file-permission resolution (pure logic; Qt-free import).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Hierarchical file-permission resolution (pure logic; Qt-free import).
 
 Covers the directory-rules-plus-overrides model used by the Select Files
 node: a folder grant covers its subtree (so new files inherit), and a

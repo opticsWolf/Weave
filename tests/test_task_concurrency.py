@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Multiple agents sharing one plan: no lost updates, deterministic conflicts.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Multiple agents sharing one plan: no lost updates, deterministic conflicts.
 
 The store makes ``apply`` a critical section (SQLite BEGIN IMMEDIATE + WAL +
 busy-retry); independent ops from different agents all land, and a genuine

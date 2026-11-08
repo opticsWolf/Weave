@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The Polars Table node, and who owns the conversion into it.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The Polars Table node, and who owns the conversion into it.
 
 The node arrived with a ``compute()`` that built the frame itself and
 answered a payload polars refused with ``None`` -- an empty table. That

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The minimap overlay, as Qt's `CanvasMinimap` draws it: a rounded frame
 //! in a corner with each node a block in its header colour, the lens (what
 //! the canvas shows), the pin, snap, reset and fit buttons along the top

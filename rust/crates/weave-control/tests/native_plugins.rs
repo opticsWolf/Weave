@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The Rust-only Weave's plugin host (`NativeSession::with_plugins`): the
 //! `plugins.*` methods of weave-control 1.1-draft over a native library,
 //! with no Python in the process.

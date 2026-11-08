@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Binding-policy resolution (Option C: contract-level default_policy).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Binding-policy resolution (Option C: contract-level default_policy).
 
 Covers weave.widgetcore.core._resolve_default_policy via register_widget:
 

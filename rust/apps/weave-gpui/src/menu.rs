@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The canvas's menus, as the Qt canvas has them: a right-click on the
 //! empty canvas (its commands, and a search over every kind), on a node or
 //! the selection (duplicate, delete, group, ...), on a port (disconnect it,

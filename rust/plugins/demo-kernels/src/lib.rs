@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Demonstration node kinds for the weave-node SDK (P4).
 //!
 //! * `DemoGain`: an array times a gain.

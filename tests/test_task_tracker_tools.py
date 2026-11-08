@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Agent-facing task tools driven through a real ToolBox (validation + dispatch).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Agent-facing task tools driven through a real ToolBox (validation + dispatch).
 
 Verifies the structural discipline: the four consequential tools reject a blank
 rationale at schema validation, plain progress needs none, task_update refuses

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The child-process provider: a kernel crate built as an executable that
 //! speaks `process.md` (weave-node 1.1) over a pipe.
 //!

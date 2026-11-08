@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Native kernels and the catalog that finds them.
 //!
 //! A catalog entry is a kind (`"weave.math.arithmetic"`), the class name

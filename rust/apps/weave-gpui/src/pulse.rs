@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The glow a node pulses with while it computes, as Qt's
 //! `NodePulseAnimMixin` draws it: a looping phase (1.2 s, InOutSine eased)
 //! shaped by a waveform, which widens and brightens the glow round the

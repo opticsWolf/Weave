@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The plugin host (manifest P2) from Python: `weave_rs.PluginHost`,
 //! `weave_rs.plugin_manifest`, `weave_rs.contract_table`.
 //!

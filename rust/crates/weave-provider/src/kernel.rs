@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! A plugin kind's kernel: the engine's [`Kernel`] over a [`Backend`].
 //!
 //! Every provider of this crate (WASM, native library, child process)

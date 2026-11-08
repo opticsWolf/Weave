@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-node: write a Weave node kind once, run it four ways
 //!
 //! The Rust guest SDK of the manifest's step P4. A node kind is a struct

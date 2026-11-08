@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Clients of the control API: how a front end reaches a Weave.
 //!
 //! A front end holds a [`Client`] and nothing else of the Weave it shows:

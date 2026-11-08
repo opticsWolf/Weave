@@ -4,7 +4,7 @@ Weave: A modular PySide6 framework for the visual synthesis
 and execution of high-concurrency simulation workflows.
 Copyright (c) 2026 opticsWolf
 
-SPDX-License-Identifier: LGPL-3.0-only
+SPDX-License-Identifier: AGPL-3.0-only
 
 ``python -m weave.plugin [ROOT ...]``: load the plugin sets under the
 roots (default: ``$WEAVE_PLUGIN_PATH``, the user plugin directory and
@@ -24,7 +24,7 @@ import sys
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m weave.plugin", description=__doc__.split("\n\n")[1])
+    parser = argparse.ArgumentParser(prog="python -m weave.plugin", description=__doc__.split("\n\n")[2])
     parser.add_argument("roots", nargs="*", help="directories holding plugin sets, or sets")
     parser.add_argument("--plan", action="store_true", help="resolve only; start nothing")
     parser.add_argument("--project", help="where .weave/grants.json is kept")

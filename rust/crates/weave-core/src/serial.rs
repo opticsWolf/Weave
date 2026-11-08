@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Graph files: `weave.engine.serializer`'s `weave-headless-1.0` format.
 //!
 //! The same JSON both ways, so a graph saved by the Python headless

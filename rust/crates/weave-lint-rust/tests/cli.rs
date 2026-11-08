@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `weave-lint-rust` on the SDK's demo crate: Weave's rules and Clippy's.
 
 use std::path::Path;

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Deferred undo callbacks outlive the scene that scheduled them.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Deferred undo callbacks outlive the scene that scheduled them.
 
 ``UndoManager`` schedules six callbacks with a bare
 ``QTimer.singleShot(0, self._method)``.  A bare single-shot is owned by

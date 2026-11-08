@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! What a node is to the engine: a declaration plus a kernel.
 //!
 //! * [`NodeSpec`] -- ports and parameters, the declarative half.  It is

@@ -3,7 +3,7 @@ name = "veil-kernels"
 description = "Veil's kernels compiled into Weave: the Solve node on the navette crate (Weave manifest P2)."
 version = "0.1.0"
 edition = "2021"
-license = "LGPL-3.0-only"
+license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
 # navette uses let-chains (Rust 1.88).
 rust-version = "1.88"

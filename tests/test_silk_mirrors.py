@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Panel-mirroring contracts for the silk/library composite widgets.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Panel-mirroring contracts for the silk/library composite widgets.
 
 Reproduces what NodePanel does — clone via the widget's MirrorContract,
 wire value + display properties — and asserts the mirror actually shows

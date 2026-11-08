@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The WASM provider: components of the `weave:node` world on wasmtime.
 //!
 //! The path for development and for unreviewed or LLM-written code:

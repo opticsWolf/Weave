@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Silk's graph-authoring whitelist: a tree in Browse Nodes' levels.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Silk's graph-authoring whitelist: a tree in Browse Nodes' levels.
 
 The ToolBox's "Allowed node classes" dialog lists node classes the way the
 canvas's Browse Nodes menu does -- category, its direct nodes, then its

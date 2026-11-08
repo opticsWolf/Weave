@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The minimap: the whole graph small in a corner of the canvas, after Qt's
 //! `CanvasMinimap` (`weave/canvas/minimap.py`).
 //!

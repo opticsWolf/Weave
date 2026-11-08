@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! `net` grants, checked host by host for WASM components.
 //!
 //! A set's `net` capability lists what it may reach. Each entry is one of:

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Shared test scaffolding.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Shared test scaffolding.
 
 The only thing here is a teardown barrier.  Weave's nodes are
 Python-owned ``QGraphicsObject``s parked in a scene, so a node can be

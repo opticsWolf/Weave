@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The Decision Inbox dock and the blocked-agent canvas state (real Qt).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The Decision Inbox dock and the blocked-agent canvas state (real Qt).
 
 Subprocess-isolated like the other node tests. What is checked here is the
 part D59 actually promises: the dock lists every waiting agent, clicking

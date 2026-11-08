@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The control API (`weave-control`, manifest P3) served from Python:
 //! `weave_rs.ControlServer(target, host=None)`.
 //!

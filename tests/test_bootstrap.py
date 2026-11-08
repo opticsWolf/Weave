@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The startup sequence a host gets in one call.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The startup sequence a host gets in one call.
 
 Phases 5 and 6 left their order written down in prose.  These tests are
 what makes it a sequence rather than a suggestion: each one pins a step

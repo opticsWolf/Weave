@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Hot reload, end to end (HOT_RELOAD_PLAN §3.5/§3.6, Phase 3 acceptance).
 
 The phase's acceptance criterion: *edit a node's compute() and its

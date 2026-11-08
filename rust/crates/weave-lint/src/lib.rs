@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-lint: tier 1, the declaration lint
 //!
 //! The first of the manifest's three lint tiers (`docs/RUST_UNTANGLE_PLAN.md`,

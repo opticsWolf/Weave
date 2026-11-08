@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Capabilities: what a set asks for, and what a project granted.
 //!
 //! A plugin set lists what its code needs beyond compute (manifest rule 4)

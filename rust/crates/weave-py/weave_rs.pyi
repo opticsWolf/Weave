@@ -1,4 +1,11 @@
 # Type stubs for the weave_rs extension module.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+"""
 from typing import Set, Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 __version__: str

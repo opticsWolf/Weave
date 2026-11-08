@@ -1,6 +1,6 @@
 # Third-party code in Weave's Rust crates
 
-Weave is LGPL-3.0-only. The code below was ported from projects under
+Weave is AGPL-3.0-only. The code below was ported from projects under
 permissive licences, which are compatible with it. Each ported file names
 its source in its header and carries an SPDX line for both licences.
 Nothing here is a dependency; the projects were read, and the parts named

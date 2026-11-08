@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The class-C guards -- step 4 of docs/PORT_CASTING_AUDIT.md.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The class-C guards -- step 4 of docs/PORT_CASTING_AUDIT.md.
 
 Class C is the group the audit called *"the transform is right but
 unsafe as written"*.  Most of those rows were error-contract problems

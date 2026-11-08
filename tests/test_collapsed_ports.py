@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The minimize button's three steps.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The minimize button's three steps.
 
 A click collapses the node's ports into the summary ports at the ends of
 its header, keeping the body and its widgets; the next click minimizes

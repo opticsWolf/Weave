@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The thread budget (manifest P4, "Execution and threading").
 //!
 //! Without one budget, the engine's pool, a kernel's own pool and Qt's

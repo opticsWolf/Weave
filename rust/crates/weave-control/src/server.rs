@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Transports: newline-delimited JSON over stdio or TCP, one message a
 //! line, served from a queue.
 //!

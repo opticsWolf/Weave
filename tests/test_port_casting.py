@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The cast table's shape, as the audit fixed it.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The cast table's shape, as the audit fixed it.
 
 ``docs/PORT_CASTING_AUDIT.md`` classified every registered cast rule
 into three groups.  These tests pin the one the audit *changed*: the

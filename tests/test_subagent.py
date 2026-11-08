@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""run_subagent — the Qt-free sub-agent runner.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+run_subagent — the Qt-free sub-agent runner.
 
 Drives run_subagent against a scripted fake GGUF handle (no real model): pure
 chat, a tool round through a real ToolBox, guard rails (bad handle / empty

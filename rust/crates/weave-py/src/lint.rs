@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Declarations and the declaration lint (manifest P1) from Python:
 //! `weave_rs.lint`, `weave_rs.declaration_signature`,
 //! `weave_rs.native_declarations`, `weave_rs.update_state_manifest`.

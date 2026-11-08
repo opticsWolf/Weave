@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Sessions: the document saved and loaded (C1, `docs/RUST_UNTANGLE_PLAN.md` R8).
 //!
 //! A session file is the document as the core holds it -- every node in

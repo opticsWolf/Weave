@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Canvas menus resolve icons the same way widget menus do.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Canvas menus resolve icons the same way widget menus do.
 
 ``weave.widgetcore.menus._icon`` has always fallen back to the shared
 ``widget_icons`` pool when the curated ``menu_icons`` set lacks a stem.

@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Native mouse interaction for embedded view-like widgets (pyqtgraph).
 
 See WIDGET_INTERACTION_PLAN.md. The suite is built on the shared

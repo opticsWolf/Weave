@@ -1,4 +1,10 @@
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 Color Palette Generator
 =======================
 PySide6 application for generating sorted color palettes with

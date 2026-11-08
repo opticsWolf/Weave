@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The native library and child-process providers (P4): demo-kernels,
 //! built by the SDK for each, loaded through the plugin host, computed in
 //! a document, failing safely, and reloaded with evaluations in flight.

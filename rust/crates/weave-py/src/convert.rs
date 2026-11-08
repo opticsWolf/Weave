@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Python objects <-> core values.
 //!
 //! Scalars (`None`, `bool`, `int` within `i64`, `float`, `str`) become

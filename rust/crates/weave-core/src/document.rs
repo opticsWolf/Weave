@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The editable graph: engine operations with inverses, node layout, and
 //! the undo history over them. `weave/canvas/undo_commands.py` without Qt.
 //!

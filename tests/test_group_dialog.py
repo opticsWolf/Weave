@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The group's configuration dialog (docs/NODE_GROUPS_PLAN.md phase 5).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The group's configuration dialog (docs/NODE_GROUPS_PLAN.md phase 5).
 
 Each edit goes through the dialog's own controls, is applied with
 ``cmd_edit_group`` and undone and redone as one step.

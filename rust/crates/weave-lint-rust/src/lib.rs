@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! # weave-lint-rust: tier 3 for Rust kernels
 //!
 //! Tier 1 checks a node's declaration and tier 2 runs its build; tier 3

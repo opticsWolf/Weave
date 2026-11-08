@@ -1,5 +1,11 @@
 # -*- coding: utf-8 -*-
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 The reload-on-save watcher (HOT_RELOAD_PLAN §3.8, Phase 4).
 
 The watcher's whole job is to turn "the author pressed Ctrl+S" into one

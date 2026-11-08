@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Dock panels pin to a left or right sidebar (docs/NODE_GROUPS_PLAN.md §9).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Dock panels pin to a left or right sidebar (docs/NODE_GROUPS_PLAN.md §9).
 
 Every dock panel can be pinned: Weave's inspectors and mirrors and the
 host's docks, the Log and the canvas.  A pin is part of the dock

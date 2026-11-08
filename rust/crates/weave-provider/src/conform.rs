@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The conformance lint: `weave-lint` tier 2 (manifest, "The linter in
 //! three tiers").
 //!

@@ -1,4 +1,11 @@
-"""Rust engine core vs the Python engine: rough timings.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Rust engine core vs the Python engine: rough timings.
 
     python rust/bench/bench.py        (from the repository root)
 

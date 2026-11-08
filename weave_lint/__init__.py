@@ -1,4 +1,10 @@
 """
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
 weave_lint — linters for Weave custom-node and custom-widget implementations.
 
 One shared infrastructure (``common`` data layer, ``engine``, ``cli``),

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The toolkit-free front end on a native document: what a GPUI shell
 //! does, without GPUI.
 

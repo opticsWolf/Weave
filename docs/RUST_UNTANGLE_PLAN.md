@@ -889,7 +889,7 @@ Manifest step P2, done after P3 (P3 needed only C2). A plugin set is a directory
 
 ### P2c (done): Veil's Solve as a native kernel on the navette crate
 
-- **`rust/plugins/veil-kernels`** (LGPL-3.0-only, `navette = "=0.7.27"` from crates.io, the pure engine crate without pyo3). `VeilSolve`, catalog kind `veil.solve`, makes the calls Veil's Python path makes through `navette-py`, on Weave values:
+- **`rust/plugins/veil-kernels`** (AGPL-3.0-only, `navette = "=0.7.27"` from crates.io, the pure engine crate without pyo3). `VeilSolve`, catalog kind `veil.solve`, makes the calls Veil's Python path makes through `navette-py`, on Weave values:
   1. the material shelf (ambient, substrate, each layer's material, later duplicates winning) is evaluated once on the grid, as `navette-py`'s provider snapshot does;
   2. the rows (half-spaces of zero thickness, the films with Veil's layer properties) become a `Structure`, refused on any validation issue (Veil's rule);
   3. it is expanded once and solved with `solve_arrays` for the family's request mask;

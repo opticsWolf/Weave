@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The window title: the file name and the modified marker (canvas/session.py).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The window title: the file name and the modified marker (canvas/session.py).
 
 Qt shows the marker from a ``[*]`` placeholder in the window title and
 warns on every ``setWindowModified`` when the title has none; a host

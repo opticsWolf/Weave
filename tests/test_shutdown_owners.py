@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""The owners of exclusive resources, on the shutdown registry.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+The owners of exclusive resources, on the shutdown registry.
 
 The registry existed in Phase 5 with a single participant, which meant
 its two real guarantees — ordering between owners, and release on the

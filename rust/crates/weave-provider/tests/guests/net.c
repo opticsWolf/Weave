@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 opticsWolf
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+/*
  * A weave-node 1.1 component that uses the network, for the `net` grant
  * tests. Built against a world that also imports WASI's sockets
  * (common::cguest::net_world).

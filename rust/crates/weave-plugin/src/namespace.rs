@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Registry namespaces: every node kind belongs to one plugin set.
 //!
 //! A kind's full name is `<set id>:<name>` (`veil:VeilSolveNode`,

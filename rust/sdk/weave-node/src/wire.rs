@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The child-process binding's frames and values (`process.md`,
 //! weave-node 1.1), for both ends: the SDK's [`crate::process::serve`] and
 //! Weave's process provider.

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Icons rasterise at 2x per axis and still lay out at their logical size.
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Icons rasterise at 2x per axis and still lay out at their logical size.
 
 At 1x every SVG icon blurred on a scaled screen (125 %) and on a zoomed
 canvas. The loader now renders ``ICON_OVERSAMPLE`` times the logical size

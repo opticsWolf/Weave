@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The control API and the op schema are the frozen revisions the table
 //! records: `weave-control 1.0` is `methods.json`, `weave-ops 1.0` is
 //! `kinds.json`. A change to either fails here, and is a new revision.

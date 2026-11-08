@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""A group in a dock (docs/NODE_GROUPS_PLAN.md phase 7).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+A group in a dock (docs/NODE_GROUPS_PLAN.md phase 7).
 
 A panel bound to a group shows the group's layout with a member panel
 in each pane, synced both ways like any node panel.  An edit rebuilds

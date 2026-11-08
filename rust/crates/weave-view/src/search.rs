@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Finding node kinds by name for the canvas's menus: the search a
 //! right-click on the canvas offers and the filter of the menu a dropped
 //! wire opens, as the Qt menus match (every term somewhere in the name,

@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Unit tests for the multiprocessing dispatch fast-path (P4.2).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Unit tests for the multiprocessing dispatch fast-path (P4.2).
 
 These exercise the serialization contract without spawning real
 subprocesses:

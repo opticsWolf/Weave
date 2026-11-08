@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""Session layouts (docs/NODE_GROUPS_PLAN.md §9).
+"""
+Weave: A modular PySide6 framework for the visual synthesis
+and execution of high-concurrency simulation workflows.
+Copyright (c) 2026 opticsWolf
+
+SPDX-License-Identifier: AGPL-3.0-only
+
+Session layouts (docs/NODE_GROUPS_PLAN.md §9).
 
 Up to nine named panel layouts live in the graph file.  Applying one
 closes every panel and reopens its own where they were; it is chrome,

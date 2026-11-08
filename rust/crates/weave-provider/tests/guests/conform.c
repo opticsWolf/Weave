@@ -1,4 +1,8 @@
 /*
+ * Copyright (c) 2026 opticsWolf
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+/*
  * A weave-node 1.1 component whose kinds each break one conformance rule
  * (lint tier 2), and one that keeps them all:
  *

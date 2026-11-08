@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Renaming a node in place, as Qt's `EditableTitle` does: a double-click
 //! on its title opens a field there with the title selected; Enter or a
 //! click elsewhere keeps the new one (one `node.rename`, one undo step),

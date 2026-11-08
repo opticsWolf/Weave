@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! The toolkit-free front end's pure parts (`weave-view`), for the
 //! parity tests that hold them to the Qt renderer and Python's groups.
 

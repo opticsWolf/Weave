@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! What every provider of this crate is to the host: a [`Backend`].
 
 use std::path::{Path, PathBuf};

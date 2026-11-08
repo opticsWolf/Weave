@@ -1,3 +1,6 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
 //! Theme files: a node theme from a JSON file, as Qt's
 //! `StyleManager.load_from_file` reads one. The file holds style
 //! categories (`CANVAS`, `NODE`, `PORT`, `TRACE`, `MINIMAP`), each a map of
