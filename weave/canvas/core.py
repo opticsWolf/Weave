@@ -441,12 +441,16 @@ class Canvas(QGraphicsScene):
     def _create_connection(self, start: NodePort, end: NodePort) -> Optional[NodeTrace]:
         result = ConnectionFactory.create(self, start, end, validate=True, trigger_compute=True)
         if result:
-            self.connection_created.emit(start, end)
-            src_node = getattr(start, 'node', None)
-            dst_node = getattr(end, 'node', None)
+            # The drag may start on either end, and an alias port stands in
+            # for its member: the trace holds the ports actually joined,
+            # output first, which is the order the undo record means.
+            source, target = result.source, result.target
+            self.connection_created.emit(source, target)
+            src_node = getattr(source, 'node', None)
+            dst_node = getattr(target, 'node', None)
             if src_node and dst_node:
-                conn_tuple = (get_node_uid(src_node), getattr(start, 'name', ''),
-                              get_node_uid(dst_node), getattr(end, 'name', ''))
+                conn_tuple = (get_node_uid(src_node), getattr(source, 'name', ''),
+                              get_node_uid(dst_node), getattr(target, 'name', ''))
                 self.undo_manager.push(AddConnectionCommand(conn_tuple))
         return result
 

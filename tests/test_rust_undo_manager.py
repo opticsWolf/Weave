@@ -494,6 +494,25 @@ def test_a_new_connection_is_a_connect_op_and_undo_removes_the_trace(engine_canv
     assert _until_true(lambda: sink.request_data("out") == 7 and canvas.eval_context.is_idle)
 
 
+def test_a_wire_dragged_from_its_input_records_output_first(engine_canvas):
+    canvas, um = engine_canvas, engine_canvas.undo_manager
+    src, sink = _pair(canvas)
+    eng = canvas.canvas_engine.engine
+    kid = sink._engine_state.id
+    # Dragged input -> output: the record used to keep that order, so the
+    # op named the output as an input, failed, and undo looked for the
+    # wire from the wrong end.
+    assert canvas._create_connection(sink.inputs[0], src.outputs[0])
+    assert _until_true(lambda: not um.in_macro and sink.request_data("out") == 7)
+    top = um._undo_stack[-1]
+    assert type(top).__name__ == "AddConnectionCommand" and top._native, \
+        "recorded as a connect op, not the fallback command"
+    assert um.undo()
+    assert eng.source_of(kid, "in") is None and _trace_source(sink.inputs[0]) is None
+    assert um.redo()
+    assert _trace_source(sink.inputs[0]) == (src, "out")
+
+
 def test_removed_connections_come_back_on_undo(engine_canvas):
     from weave.canvas.undo_commands import RemoveConnectionsCommand, get_node_uid
     from weave.node.port_utils import ConnectionFactory
