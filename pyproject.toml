@@ -30,7 +30,16 @@ weave = "weave.__main__:main"
 [project.optional-dependencies]
 # Imported lazily, only by the features named.
 plot = ["pyqtgraph"]          # the themed plot node and plot export
-polars = ["polars"]           # DataFrame ports
+# DataFrame ports, and Excel through polars: fastexcel is read_excel's
+# default (calamine) engine -- xlsx/xlsm/xls/xlsb/ods, Arrow-native, no
+# openpyxl. rustpy-xlsxwriter (Rust, MIT) is the default writer, about
+# ten times write_excel; xlsxwriter is write_excel's engine, the fallback.
+polars = [
+    "polars>=1.30",
+    "fastexcel>=0.21",
+    "rustpy-xlsxwriter>=0.9.1",
+    "xlsxwriter>=3.2",
+]
 image = ["pillow"]            # image ports
 subprocess = ["setproctitle"] # names worker processes
 

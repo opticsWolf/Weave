@@ -511,6 +511,18 @@
       "signature": "sha256:273858393bcc48fc39508dea9713c058335e5a97c0362010609ceb2e52f39478",
       "declaration_signature": "sha256:c5c9ac842bf1b5505dce866322184ca79acd7e9419e8fb0ee11655e8e0476917"
     },
+    "PolarsExcelReaderNode": {
+      "suite": "weave.plugins.polars.nodes.excel",
+      "file": "weave/plugins/polars/nodes/excel.py",
+      "state_api": 1,
+      "signature": "sha256:2a43f913b5d0b827e82b288020f8e76443a448a7b1236325e3ef33f38080411d"
+    },
+    "PolarsExcelWriterNode": {
+      "suite": "weave.plugins.polars.nodes.excel",
+      "file": "weave/plugins/polars/nodes/excel.py",
+      "state_api": 1,
+      "signature": "sha256:8d1aadfe3abd4799643e4697b8e02c5278702955e0c81d9cdf4818cd970cdd65"
+    },
     "PolarsTableViewNode": {
       "suite": "weave.plugins.polars.nodes.tableview",
       "file": "weave/plugins/polars/nodes/tableview.py",
@@ -545,6 +557,12 @@
       "signature": "sha256:90aa53833e126c86ada1bd3470b4ff5a5c980c8366ca0e8fdea116d77897bc28",
       "declaration_signature": "sha256:57eba27d621f92c01d55af9a9b5f462baf7e3e6a72d8a2e9b925167161e5b8aa"
     },
+    "RerankerLoaderNode": {
+      "suite": "weave.plugins.silk.nodes.reranker_loader",
+      "file": "weave/plugins/silk/nodes/reranker_loader.py",
+      "state_api": 1,
+      "signature": "sha256:f192889c6440daee0b127a38cd86e67544020fb81ef9cd5852a2ccbc35833e22"
+    },
     "ScientificConstantNode": {
       "suite": "weave.plugins.numpy.nodes.constant",
       "file": "weave/plugins/numpy/nodes/constant.py",
@@ -564,6 +582,18 @@
       "state_api": 5,
       "signature": "sha256:e60cd1791c815b3274af490cd55e12453e22636846fd4cc6b417822a08fb4250"
     },
+    "SilkConverterSettingsNode": {
+      "suite": "weave.plugins.silk.nodes.document_nodes",
+      "file": "weave/plugins/silk/nodes/document_nodes.py",
+      "state_api": 1,
+      "signature": "sha256:85e3d8faaf90f39966310a18de7fad6adfc46a13f0699ba0352120f421ac5112"
+    },
+    "SilkDocumentConverterNode": {
+      "suite": "weave.plugins.silk.nodes.document_nodes",
+      "file": "weave/plugins/silk/nodes/document_nodes.py",
+      "state_api": 1,
+      "signature": "sha256:e57a7354487376efb21031277512c9265711f93ee52ff8b225ee7bd397d13554"
+    },
     "SilkEndpointNode": {
       "suite": "weave.plugins.silk.nodes.endpoint",
       "file": "weave/plugins/silk/nodes/endpoint.py",
@@ -575,6 +605,12 @@
       "file": "weave/plugins/silk/nodes/ensemble.py",
       "state_api": 2,
       "signature": "sha256:2543ecae88803dd83d70ccb5fb494e038d3f549399daa93789109d48ddf45f58"
+    },
+    "SilkExcelConverterNode": {
+      "suite": "weave.plugins.silk.nodes.document_nodes",
+      "file": "weave/plugins/silk/nodes/document_nodes.py",
+      "state_api": 1,
+      "signature": "sha256:32f50a8f40a14ee3dd9bbb7f6a28f45112592c5e3a4db9492c44a1ea01bc67f3"
     },
     "SilkHFCacheNode": {
       "suite": "weave.plugins.silk.nodes.hf_cache_loader",
@@ -593,6 +629,12 @@
       "file": "weave/plugins/silk/nodes/hook_monitor.py",
       "state_api": 1,
       "signature": "sha256:193fb6283acf90ff6a9beb6433f8b7449d5dc59144d0ae4ec474977f9fa16013"
+    },
+    "SilkJatsConverterNode": {
+      "suite": "weave.plugins.silk.nodes.document_nodes",
+      "file": "weave/plugins/silk/nodes/document_nodes.py",
+      "state_api": 1,
+      "signature": "sha256:be254848f2f3ff8531a66814adee9f7192bb13cabfe72b43ce7684fdde59ae0d"
     },
     "SilkKnowledgeGraphNode": {
       "suite": "weave.plugins.silk.nodes.knowledge_graph",
@@ -633,8 +675,8 @@
     "SilkOnnxEmbedderNode": {
       "suite": "weave.plugins.silk.nodes.onnx_loader",
       "file": "weave/plugins/silk/nodes/onnx_loader.py",
-      "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "state_api": 2,
+      "signature": "sha256:b528824576f057395f23b5eb4aab293f49306b62dffa7bcdcdced9c1056ee932"
     },
     "SilkOnnxRerankerNode": {
       "suite": "weave.plugins.silk.nodes.onnx_loader",
