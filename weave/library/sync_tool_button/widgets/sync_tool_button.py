@@ -159,6 +159,10 @@ class SyncToolButton(LabelCollapse, QToolButton):
         "Action & Execution": {
             "Start":         ("player-play", GREEN),
             "Stop":          ("player-stop", RED),
+            "Force Stop":    ("player-stop", RED),
+            "Steer":         ("arrow-forward-up", BLUE),
+            "Interrupt":     ("bolt", AMBER),
+            "Queue":         ("clock", None),
             "Play":          ("player-play", None),
             "Pause":         ("player-pause", None),
             "Restart":       ("rotate-clockwise", None),

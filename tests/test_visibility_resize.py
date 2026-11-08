@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """bind_visibility → node auto-resize regressions (Silk Role "Allow All" bug).
 
+The Role no longer hides anything (Allow All now locks its tool tree),
+so the check runs on a fixture node with the layout the Role had then.
+
 Hiding widgets via ``bind_visibility`` must shrink a ``VerticalSizePolicy.FIT``
 node on **every** pathway, not just direct user clicks:
 
@@ -38,11 +41,60 @@ def _run_checks() -> None:
 
     app = QApplication.instance() or QApplication([])
 
-    import weave.plugins.silk  # noqa: F401 — registers SilkRoleNode
-    from weave.registry import NODE_REGISTRY
+    from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout
+
+    from weave.node import VerticalSizePolicy
+    from weave.node.base import ActiveNode
+    from weave.plugins.silk.widgets.hook_select import HookSelectWidget
+    from weave.plugins.silk.widgets.tool_tree import ToolTreeWidget
+    from weave.widgetcore import PortRole, WidgetCore
+
+    class AllowAllNode(ActiveNode):  # noqa: WV101 -- a test fixture, not a library node
+        """The layout the Silk Role had when the bug was found: one form,
+        an "Allow All" box hiding the tool tree and risk ceiling, the
+        hooks list below them."""
+
+        node_class = "Test"
+        node_subclass = "Test"
+        node_name = "Allow All Node"
+        vertical_size_policy = VerticalSizePolicy.FIT
+
+        def __init__(self, **kw):
+            super().__init__(title="Allow All Node", **kw)
+            form = QFormLayout()
+            self._widget_core = WidgetCore(layout=form)
+            self._widget_core.set_node(self)
+            self.chk_allow_all = QCheckBox()
+            form.addRow("Allow All Tools:", self.chk_allow_all)
+            self._widget_core.register_widget(
+                "allow_all", self.chk_allow_all, role=PortRole.INTERNAL,
+                datatype="bool", default=False, add_to_layout=False)
+            self._tool_tree = ToolTreeWidget(checkable=True)
+            form.addRow(self._tool_tree)
+            self._widget_core.register_widget(
+                "checked_tools", self._tool_tree, role=PortRole.INTERNAL,
+                datatype="list", default=[], add_to_layout=False)
+            combo = QComboBox()
+            combo.addItems(["", "low", "high"])
+            form.addRow("Max Risk:", combo)
+            self._widget_core.register_widget(
+                "max_risk", combo, role=PortRole.INTERNAL,
+                datatype="str", default="", add_to_layout=False)
+            self._hook_select = HookSelectWidget()
+            form.addRow("Hooks:", self._hook_select)
+            self._widget_core.register_widget(
+                "hooks_config", self._hook_select, role=PortRole.INTERNAL,
+                datatype="dict", default={}, add_to_layout=False)
+            self._widget_core.bind_visibility(
+                trigger_port="allow_all",
+                mapping={False: ["checked_tools", "max_risk"]})
+            self.set_content_widget(self._widget_core)
+
+        def compute(self, inputs):
+            return {}
 
     def fresh():
-        node = NODE_REGISTRY.instantiate("SilkRoleNode")
+        node = AllowAllNode()
         scene = QGraphicsScene()
         scene.addItem(node)
         app.processEvents()

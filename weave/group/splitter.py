@@ -43,14 +43,6 @@ class WeaveGroupSplitter(WeaveSplitter):
                          bounded_only=bounded_only)
         self.setChildrenCollapsible(False)
 
-    def preferred_sizes(self) -> list[int]:
-        """Pane sizes along the preferred orientation, restacked or not."""
-        if self.is_restacked():
-            saved = self._saved_sizes.get(self.preferred_orientation())
-            if saved and len(saved) == self.count():
-                return list(saved)
-        return self.sizes()
-
     def to_tree(self) -> SplitNode:
         """The splitter and its panes as a layout tree."""
         children = []

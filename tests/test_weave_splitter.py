@@ -488,7 +488,8 @@ def _stacked(width, height, *, bounded_only=False, in_scroll_area=False):
     """A shown vertical restacking splitter of two panes.
 
     Wanted stacked: 2 x 100 + 16 = 216 px tall; side by side the panes
-    need 2 x 60 + 16 = 136 px across.  Returns (top-level, splitter).
+    want 2 x 150 + 16 = 316 px across (and need 2 x 60 + 16 = 136).
+    Returns (top-level, splitter).
     """
     from PySide6.QtWidgets import QApplication, QScrollArea
 
@@ -560,6 +561,29 @@ def test_never_side_by_side_where_the_panes_do_not_fit(qapp_or_skip):
     area.resize(400, 150)
     qapp_or_skip.processEvents()
     assert splitter.orientation() == H
+
+
+def test_side_by_side_only_at_the_panes_preferred_widths(qapp_or_skip):
+    """Room for the panes' minimums (136) but not their hints (316) is
+    not enough: a node born short would turn every pane to its least."""
+    _top, splitter = _stacked(250, 150)
+    assert 136 < splitter.width() < 316
+    assert splitter.orientation() == V
+
+
+def test_narrowing_turns_a_side_by_side_restack_back(qapp_or_skip):
+    """Short, it went side by side when widened; narrowed again past the
+    hysteresis it stacks, though it is no taller."""
+    top, splitter = _stacked(400, 150)
+    assert splitter.orientation() == H
+
+    top.resize(316 - WeaveSplitter.RESTACK_HYSTERESIS + 10, 150)
+    qapp_or_skip.processEvents()
+    assert splitter.orientation() == H          # inside the hysteresis
+
+    top.resize(316 - WeaveSplitter.RESTACK_HYSTERESIS - 10, 150)
+    qapp_or_skip.processEvents()
+    assert splitter.orientation() == V
 
 
 def test_stacking_needs_no_room_across(qapp_or_skip):

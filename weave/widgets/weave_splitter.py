@@ -58,10 +58,21 @@ the viewport (at the preferred height, when the content's height
 depends on its width) and scroll, and the splitter would never see
 itself cramped.  It watches the viewport's resizes for the same reason.
 
-A restack never turns the panes side by side where their minimum widths
-do not fit across the splitter.  Width is the axis nothing should
-overflow: a pane scrolls down, not sideways, and a node grows taller by
-default.  Stacking is never refused -- it only asks for height.
+A restack never turns the panes side by side where their preferred
+widths (size hints) do not fit across the splitter.  Width is the axis
+nothing should overflow: a pane scrolls down, not sideways, and a node
+grows taller by default.  Stacking is never refused -- it only asks for
+height.
+
+The preferred widths, not the minimums: a node is born at its
+content's minimum height, so a stacked splitter in a node is "cramped"
+from the start, and a floor at the minimum widths would turn it side by
+side at a width where every pane is squeezed to its least.  With the
+hints, a short node turns side by side once it is dragged wide enough
+for the panes to stand there at ease -- reducing height and moving
+towards width.  It turns back once the splitter is
+``RESTACK_HYSTERESIS`` px narrower than that width again, or tall
+enough along its own orientation.
 
 Only where the space is bounded
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -159,6 +170,9 @@ class WeaveSplitter(QSplitter):
         # The automatic threshold as measured side by side, held while
         # restacked (see the module docstring).
         self._held_threshold: int | None = None
+        # The width the panes needed side by side when a stacked
+        # splitter turned that way, held for the way back.
+        self._held_across: int | None = None
         self.set_restack(restack)
 
     # ── restacking ───────────────────────────────────────────────────
@@ -168,6 +182,7 @@ class WeaveSplitter(QSplitter):
         that many px; ``False``: never (returning now if restacked)."""
         self._restack = restack
         self._held_threshold = None
+        self._held_across = None
         if not restack:
             if self.is_restacked():
                 self._flip(self._preferred)
@@ -182,6 +197,7 @@ class WeaveSplitter(QSplitter):
         """Restack only inside a scroll area (see the module docstring)."""
         self._bounded_only = bool(bounded_only)
         self._held_threshold = None
+        self._held_across = None
         self._check_restack()
 
     def is_bounded_only(self) -> bool:
@@ -195,10 +211,19 @@ class WeaveSplitter(QSplitter):
         """Whether cramping has turned the splitter from its own way."""
         return self.orientation() != self._preferred
 
+    def preferred_sizes(self) -> list[int]:
+        """Pane sizes along the preferred orientation, restacked or not."""
+        if self.is_restacked():
+            saved = self._saved_sizes.get(self._preferred)
+            if saved and len(saved) == self.count():
+                return list(saved)
+        return self.sizes()
+
     def setOrientation(self, orientation: Qt.Orientation) -> None:  # noqa: N802
         """Set the preferred orientation; restacking decides from there."""
         self._preferred = orientation
         self._held_threshold = None
+        self._held_across = None
         super().setOrientation(orientation)
         self._check_restack()
 
@@ -233,6 +258,7 @@ class WeaveSplitter(QSplitter):
             finally:
                 self._flipping = False
         self._held_threshold = None
+        self._held_across = None
         if self.is_restacked() != was_restacked:
             self.restacked.emit(self.is_restacked())
         self._check_restack()
@@ -277,6 +303,7 @@ class WeaveSplitter(QSplitter):
             # Its host grows to fit it: back to its own way, and stay.
             if self.is_restacked():
                 self._held_threshold = None
+                self._held_across = None
                 self._flip(self._preferred)
             return
         threshold = self.restack_threshold()
@@ -285,13 +312,19 @@ class WeaveSplitter(QSplitter):
         extent = self._shown_extent(area)
         if not self.is_restacked() and extent < threshold:
             other = self._other(self._preferred)
-            if not self._fits_across(other):
+            across = self._needed_across(other)
+            if across is not None and self.width() < across:
                 return
             self._held_threshold = threshold
+            self._held_across = across
             self._flip(other)
-        elif (self.is_restacked()
-              and extent >= threshold + self.RESTACK_HYSTERESIS):
+        elif self.is_restacked() and (
+                extent >= threshold + self.RESTACK_HYSTERESIS
+                or (self._held_across is not None
+                    and self.width() < self._held_across
+                    - self.RESTACK_HYSTERESIS)):
             self._held_threshold = None
+            self._held_across = None
             self._flip(self._preferred)
 
     def _shown_extent(self, area) -> int:
@@ -337,18 +370,19 @@ class WeaveSplitter(QSplitter):
             self._watch_viewport()
         return super().event(event)
 
-    def _fits_across(self, target: Qt.Orientation) -> bool:
-        """Whether turning to *target* keeps within the splitter's width.
+    def _needed_across(self, target: Qt.Orientation) -> int | None:
+        """The width the panes want side by side, turning to *target*.
 
-        Only side by side can overflow it; stacked only asks for height.
+        ``None`` for stacked: only side by side can overflow the width;
+        stacked only asks for height.
         """
         if target != Qt.Orientation.Horizontal:
-            return True
+            return None
         panes = [self.widget(i) for i in range(self.count())
                  if not self.widget(i).isHidden()]
-        floor = (sum(_least(w).width() for w in panes)
-                 + self.handleWidth() * (len(panes) - 1))
-        return self.width() >= floor
+        return (sum(max(w.sizeHint().width(), _least(w).width())
+                    for w in panes)
+                + self.handleWidth() * (len(panes) - 1))
 
     @staticmethod
     def _other(orientation: Qt.Orientation) -> Qt.Orientation:
