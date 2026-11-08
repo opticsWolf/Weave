@@ -65,6 +65,7 @@ from weave.logger import get_logger
 log = get_logger(__name__)
 
 __all__ = ["PluginHost", "PluginWatcher", "PythonProvider", "LoadReport", "default_roots", "first_party_roots",
+           "remembered_roots", "remember_root", "forget_root",
            "host_kinds",
            "grant_all", "grant_none", "reconcile_targets", "MANIFEST"]
 
@@ -85,7 +86,8 @@ def grant_none(_set: Dict[str, Any], _lines: List[str]) -> bool:
 
 def default_roots() -> List[Path]:
     """Where sets are looked for: ``$WEAVE_PLUGIN_PATH`` (``os.pathsep``
-    separated), the user plugin directory, and Weave's own ``weave/plugins``."""
+    separated), the user plugin directory, the folders Weave remembers
+    (:func:`remember_root`), and Weave's own ``weave/plugins``."""
     roots: List[Path] = []
     for part in os.environ.get("WEAVE_PLUGIN_PATH", "").split(os.pathsep):
         if part:
@@ -95,9 +97,68 @@ def default_roots() -> List[Path]:
         roots.append(user_plugin_dir())
     except Exception:  # noqa: BLE001 - discovery must not raise
         pass
+    for root in remembered_roots():
+        if root not in roots:
+            roots.append(root)
     import weave.plugins
     roots.extend(Path(p) for p in list(weave.plugins.__path__)[:1])
     return roots
+
+
+_REMEMBERED_KEY = "plugins/remembered_roots"
+
+
+def _stored_roots() -> List[str]:
+    try:
+        from weave.app_settings import app_settings
+        value = app_settings().value(_REMEMBERED_KEY, [])
+    except Exception:  # noqa: BLE001 - discovery must not raise
+        return []
+    if isinstance(value, str):  # QSettings hands back a one-item list as a str
+        value = [value]
+    return [str(v) for v in (value or ()) if v]
+
+
+def _store_roots(paths: List[str]) -> None:
+    from weave.app_settings import app_settings
+    settings = app_settings()
+    settings.setValue(_REMEMBERED_KEY, paths)
+    settings.sync()
+
+
+def remembered_roots() -> List[Path]:
+    """Plugin folders Weave was asked to remember (a ToolBox promoting its
+    node-dev kinds somewhere other than the user plugin directory). The
+    ones that still exist; a folder that went away is skipped, not
+    forgotten, so a drive that is not mounted today comes back tomorrow."""
+    return [Path(p) for p in _stored_roots() if Path(p).is_dir()]
+
+
+def remember_root(path: os.PathLike) -> bool:
+    """Load the sets under *path* with every session from now on. False
+    when it was already remembered or is the user plugin directory."""
+    resolved = str(Path(path).expanduser().resolve())
+    try:
+        from weave.engine.suite_loader import user_plugin_dir
+        if Path(resolved) == Path(user_plugin_dir()).expanduser().resolve():
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    stored = _stored_roots()
+    if resolved in stored:
+        return False
+    _store_roots(stored + [resolved])
+    return True
+
+
+def forget_root(path: os.PathLike) -> bool:
+    """Stop loading *path* at startup. False when it was not remembered."""
+    resolved = str(Path(path).expanduser().resolve())
+    stored = _stored_roots()
+    if resolved not in stored:
+        return False
+    _store_roots([p for p in stored if p != resolved])
+    return True
 
 
 def first_party_roots() -> List[Path]:

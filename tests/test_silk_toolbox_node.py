@@ -253,12 +253,47 @@ def test_the_graph_category_offers_its_settings(qapp):
     assert "graph" in node._tool_tree._configurable
 
     node._open_group_config("graph")
-    dialog = node._config_dialogs["graph"]
+    dialog = node._config_dialogs.get("graph")
     try:
         assert node._node_whitelist.parent() is not None
         assert dialog.windowTitle()
     finally:
         dialog.close()
+
+
+def test_the_node_dev_category_offers_its_promote_folder(qapp):
+    from weave.plugins.silk.functions.tool_groups import categories_of
+    node = SilkToolBoxNode()
+    category = sorted(categories_of("node_dev"))[0]
+    assert category in node._tool_tree._configurable
+    assert node._config_widget(category) is node._promote_root
+
+    node._open_group_config(category)
+    dialog = node._config_dialogs.get(category)
+    try:
+        assert node._promote_root.parent() is not None
+    finally:
+        dialog.close()
+
+
+def test_the_promote_folder_reaches_node_dev(qapp, tmp_path):
+    """Empty is Weave's user plugin folder; a chosen folder is closed
+    over in the recipe, so a derived ToolSet promotes there too."""
+    from weave.plugins.silk.functions.self_modify import user_plugin_root
+    from weave.plugins.silk.functions.tools.node_dev_tools import promote_root_of
+    node = SilkToolBoxNode()
+    selection = list(default_selection()) + sorted(tools_of("node_dev"))
+
+    out, _ = _build(node, tmp_path, enabled_tools=selection)
+    assert promote_root_of(out["toolbox"]) == user_plugin_root()
+
+    chosen = tmp_path / "my-plugins"
+    out, _ = _build(node, tmp_path, enabled_tools=selection,
+                    node_dev_promote_root=str(chosen))
+    assert "node_dev" in _sources(out["toolbox"])
+    assert promote_root_of(out["toolbox"]) == chosen
+    derived = build_toolset(out["toolbox"], selected_names=sorted(tools_of("node_dev")))
+    assert promote_root_of(derived) == chosen
 
 
 def test_an_empty_whitelist_keeps_the_graph_pack_out(qapp, tmp_path):
