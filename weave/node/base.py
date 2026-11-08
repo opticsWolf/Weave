@@ -185,9 +185,17 @@ class BaseControlNode(Node, NodeDataFlow):
     #                   migrate_state().
     #   node_supersedes old class names this class adopts, so a rename is
     #                   a migration rather than a disappearance.
+    #   node_renamed_ports  old port name -> the port that replaced it, so
+    #                   a saved wire into a renamed or merged port lands on
+    #                   its successor instead of being dropped.  Several
+    #                   old names may share one successor; the wires they
+    #                   carried then collapse into one.  The saved port
+    #                   list is the node's own business: migrate_state()
+    #                   must rewrite it, or the old port is rebuilt.
     node_version: ClassVar[int] = 1
     node_state_api: ClassVar[int] = 1
     node_supersedes: ClassVar[Tuple[str, ...]] = ()
+    node_renamed_ports: ClassVar[Dict[str, str]] = {}
 
     data_updated = Signal()
 

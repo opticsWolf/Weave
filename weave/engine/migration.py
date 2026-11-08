@@ -49,6 +49,7 @@ __all__ = [
     "Resolution",
     "LoadReport",
     "build_supersedes_index",
+    "rename_saved_ports",
     "resolve_node",
     "suggest_degraded_state",
 ]
@@ -255,6 +256,36 @@ def build_supersedes_index(registry: Any) -> Dict[str, type]:
                 continue
             index[old] = cls
     return index
+
+
+# ---------------------------------------------------------------------------
+# Renamed ports
+# ---------------------------------------------------------------------------
+
+def rename_saved_ports(
+    ports: Optional[Sequence[Any]],
+    renames: Mapping[str, str],
+) -> List[Any]:
+    """A saved port list with *renames* applied, for ``migrate_state``.
+
+    A restored node rebuilds its ports from the saved list, so a port the
+    class renamed or merged comes back under its old name unless the list
+    is rewritten.  Each renamed entry takes its successor's name; when
+    several old ports merge into one, the first keeps its place and the
+    rest are dropped.  The wires are the loader's half: it resolves them
+    through the class's ``node_renamed_ports``.
+    """
+    out: List[Any] = []
+    seen: set = set()
+    for port in ports or ():
+        if isinstance(port, Mapping):
+            name = renames.get(port.get("name"), port.get("name"))
+            if name in seen:
+                continue
+            seen.add(name)
+            port = {**port, "name": name}
+        out.append(port)
+    return out
 
 
 # ---------------------------------------------------------------------------

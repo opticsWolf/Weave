@@ -27,7 +27,7 @@ def _run_checks() -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     from lace import DockManager
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QApplication, QMainWindow, QPushButton
 
     app = QApplication.instance() or QApplication([])  # noqa: F841
 
@@ -60,6 +60,22 @@ def _run_checks() -> None:
     )
     assert dock.dock_area_widget() is not None, "placed, not orphaned"
     print("PASS the dock is placed in the host's dock manager")
+
+    # ── it cannot be closed, but it can go to a sidebar ──
+    from lace import DockWidgetArea, DockWidgetFeature
+    assert not dock.features() & DockWidgetFeature.closable, (
+        "an inbox that can be closed is one a waiting agent hides behind"
+    )
+    assert dock.features() & DockWidgetFeature.pinnable
+    side_window = QMainWindow()
+    side_docks = DockManager(side_window)
+    side_window.setCentralWidget(side_docks.root_container())
+    pinned = DecisionInboxDock.attach(side_window, manager=side_docks,
+                                      area=DockWidgetArea.right, pinned=True,
+                                      registry=DecisionRegistry())
+    assert pinned.is_in_sidebar(), "pinned=True puts it in the sidebar"
+    pinned.detach()
+    print("PASS the dock is not closable and pins to a sidebar")
 
     # ── and a host with no manager is told, not humoured ──
     try:
@@ -129,11 +145,30 @@ def _run_checks() -> None:
     assert [(a, r) for _, a, r in ANSWERS][0] == (False, SCOPE_ONCE)
     print("PASS the dock offers the node's answers, safe one first")
 
+    # ── the classifier's advice is shown, and a reason travels ──
+    from PySide6.QtWidgets import QLabel, QLineEdit
+    registry.register(
+        {"decision_id": "d5", "run_id": "run-d5", "prompt": "delete x?",
+         "detail": {"priority": 0.8, "suggestion": "deny", "why": "irreversible"}},
+        node=agent_b, agent="builder",
+    )
+    dock.refresh()
+    texts = [label.text() for row in dock._rows for label in row.findChildren(QLabel)]
+    assert any("Classifier suggests: deny" in t for t in texts), texts
+    agent_b._seam = _Seam()
+    agent_b._pending_decision = {"decision_id": "d5", "kind": "approval"}
+    row = dock._rows[[e.decision_id for e in registry.entries()].index("d5")]
+    row.findChild(QLineEdit).setText("fixtures are generated")
+    next(b for b in row.findChildren(QPushButton) if b.text() == "Deny").click()
+    assert answered[-1] == ("deny", "d5", "fixtures are generated"), answered
+    agent_b._seam = None
+    print("PASS the advice is shown and the reason reaches the seam")
+
     # ── a node that is gone leaves no live button ──
     class _Gone:
         """Something weakly referenceable that the test can drop."""
 
-        def _answer_decision(self, approved, remember):    # pragma: no cover
+        def _answer_decision(self, approved, remember, reason=None):  # pragma: no cover
             raise AssertionError("a deleted node must never be called")
 
     doomed = _Gone()

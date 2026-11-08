@@ -181,7 +181,7 @@ Things worth knowing before you rely on it:
 ## Versioning your nodes
 
 Once other people have saved graphs using your nodes, the class is a
-file format. Four class attributes describe it, and all of them default
+file format. Five class attributes describe it, and all of them default
 so no existing node needs touching:
 
 | Attribute | Meaning |
@@ -189,7 +189,16 @@ so no existing node needs touching:
 | `node_version` | Bump when the node's *behaviour* changes |
 | `node_state_api` | Bump when what `get_state()` writes changes shape |
 | `node_supersedes` | Old class names this class takes over |
+| `node_renamed_ports` | Old port name → the port that replaced it; saved wires land on the successor |
 | `migrate_state()` | Turns an older state dict into a current one |
+
+Renaming or merging a port takes two halves. A saved node rebuilds its
+ports from the port list in its state, so bump `node_state_api` and have
+`migrate_state()` rewrite that list with
+`weave.engine.migration.rename_saved_ports(state["inputs"], cls.node_renamed_ports)`
+(or `"outputs"`); the loader then resolves each saved wire through
+`node_renamed_ports`, and wires that merge onto the same pair of ports
+become one.
 
 `weave_lint node` enforces this against a committed manifest of the
 previous revision: **WV520** for a missing declaration, **WV521** when a

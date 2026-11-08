@@ -42,6 +42,7 @@ decision has to be made explicit.
 from __future__ import annotations
 
 import gc
+import os
 import shutil
 import sys
 import tempfile
@@ -61,13 +62,16 @@ def pytest_configure(config):
     run) left there, so tests that assume the boot theme passed or failed
     by machine. Set here, before any test module is imported, so even a
     singleton built at collection time reads the empty file.
+
+    Silk's decision log goes to the same folder, not the user's home.
     """
     global _SETTINGS_DIR
+    _SETTINGS_DIR = tempfile.mkdtemp(prefix="weave-test-settings-")
+    os.environ["SILK_DECISION_LOG"] = str(Path(_SETTINGS_DIR) / "decisions.jsonl")
     try:
         import weave.app_settings as store
     except Exception:                      # a run without Qt installed
         return
-    _SETTINGS_DIR = tempfile.mkdtemp(prefix="weave-test-settings-")
     store._ini_path = str(Path(_SETTINGS_DIR) / "weave.ini")
 
 

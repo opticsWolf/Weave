@@ -101,6 +101,24 @@ def _get_node_id(node) -> str:
     return new_uid
 
 
+def _named_port(node, side: str, name: str):
+    """The port called *name* on *side* (``'inputs'``/``'outputs'``).
+
+    A name the node no longer has is looked up in its class's
+    ``node_renamed_ports``, so a wire saved into a port that was renamed
+    or merged lands on the successor rather than being dropped.
+    """
+    ports = list(getattr(node, side, []) or [])
+    renamed = getattr(type(node), 'node_renamed_ports', None) or {}
+    for candidate in (name, renamed.get(name)):
+        if candidate:
+            found = next((p for p in ports
+                          if getattr(p, 'name', '') == candidate), None)
+            if found is not None:
+                return found
+    return None
+
+
 class GraphSerializer:
     """
     Comprehensive serializer for the entire Node Canvas application state.
@@ -781,18 +799,10 @@ class GraphSerializer:
                 # Name-based resolution (preferred — stable across
                 # dynamic port additions/removals).
                 if "source_port_name" in conn_data and "target_port_name" in conn_data:
-                    src_name = conn_data["source_port_name"]
-                    tgt_name = conn_data["target_port_name"]
-                    src_port = next(
-                        (p for p in getattr(src_node, 'outputs', [])
-                         if getattr(p, 'name', '') == src_name),
-                        None,
-                    )
-                    tgt_port = next(
-                        (p for p in getattr(tgt_node, 'inputs', [])
-                         if getattr(p, 'name', '') == tgt_name),
-                        None,
-                    )
+                    src_port = _named_port(
+                        src_node, 'outputs', conn_data["source_port_name"])
+                    tgt_port = _named_port(
+                        tgt_node, 'inputs', conn_data["target_port_name"])
                 else:
                     # Legacy index fallback for pre-name save files.
                     src_idx = conn_data.get("source_port_index", 0)
@@ -823,8 +833,12 @@ class GraphSerializer:
                         f"{missing} port no longer exists"
                     )
 
-                # Only create trace if both ports exist
-                if src_port and tgt_port:
+                # Only create trace if both ports exist -- and only once:
+                # wires saved into ports that have since merged
+                # (node_renamed_ports) arrive here as duplicates.
+                if src_port and tgt_port and not any(
+                        getattr(t, 'target', None) is tgt_port
+                        for t in getattr(src_port, 'connected_traces', ())):
                     from weave.node.port_utils import ConnectionFactory
                     # Skip validation + skip compute trigger: the
                     # batch-level restoring flag plus the

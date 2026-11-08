@@ -105,6 +105,11 @@ def main():
     log_dock.weave_home_area = DockWidgetArea.bottom
     manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
+    # Decision Inbox: every waiting agent, pinned to the right sidebar.
+    if "weave.plugins.silk" in sys.modules:
+        from weave.plugins.silk.widgets.decision_inbox import DecisionInboxDock
+        DecisionInboxDock.attach(win, area=DockWidgetArea.right, pinned=True)
+
     win.resize(1400, 900)
 
     from weave.bootstrap import wire_session

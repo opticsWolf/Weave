@@ -110,6 +110,14 @@ def main():
     log_dock.weave_home_area = DockWidgetArea.bottom
     manager.add_dock_widget(DockWidgetArea.bottom, log_dock)
 
+    # ── Decision Inbox — right sidebar, when Silk is loaded ──────────
+    # Every agent waiting on a human, in one place. Pinned, so it is a
+    # tab on the window's edge until opened; it cannot be closed. Added
+    # before wire_session so a saved layout can place it.
+    if "weave.plugins.silk" in sys.modules:
+        from weave.plugins.silk.widgets.decision_inbox import DecisionInboxDock
+        DecisionInboxDock.attach(win, area=DockWidgetArea.right, pinned=True)
+
     win.resize(1400, 900)
 
     # ── Session: autosave, close guard, recovery, dock layout ────────
