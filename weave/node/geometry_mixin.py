@@ -587,10 +587,12 @@ class NodeGeometryMixin:
         """Record whether *port* is hidden on purpose and show it if it
         should be seen now: not hidden, and the node showing its ports."""
         port._hidden = hidden
-        shown = not hidden and self._ports_shown()
-        port.setVisible(shown)
+        port.setVisible(not hidden and self._ports_shown())
+        # The label is the port's child and goes with it; hiding it for
+        # a collapsed or minimized node would keep it hidden once the
+        # ports show again (_set_ports_visible shows only the port).
         if hasattr(port, '_label') and port._label:
-            port._label.setVisible(shown)
+            port._label.setVisible(not hidden)
 
     def set_port_visible(self, port: NodePort, visible: bool) -> None:
         """Show or hide a single port and auto-resize the node.

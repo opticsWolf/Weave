@@ -148,6 +148,7 @@ def test_a_clone_expands_with_its_widgets(rig, collapsed, minimized):
     _settle(clone)
     assert clone.widget_host._proxy.isVisible()
     assert all(_ports_shown(clone)) and not any(_summaries_shown(clone))
+    assert all(p._label.isVisible() for p in clone.inputs + clone.outputs)
     assert clone._total_height >= clone._calculate_expanded_min_size()[1] - 0.5
 
 
@@ -220,7 +221,7 @@ def test_a_port_added_while_collapsed_waits_to_show(rig):
     assert not port.isVisible()
     node.set_ports_collapsed(False)
     _settle(node)
-    assert port.isVisible()
+    assert port.isVisible() and port._label.isVisible()
 
 
 def test_collapsed_ports_are_saved_and_restored(rig):
