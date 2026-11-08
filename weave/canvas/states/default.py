@@ -121,7 +121,10 @@ class NodeButtonHandler:
             if not btn.isEmpty():
                 hit = btn.adjusted(-self._HIT_PAD_BTN, -self._HIT_PAD_BTN, self._HIT_PAD_BTN, self._HIT_PAD_BTN)
                 if hit.contains(local_pos):
-                    self._step_minimize(node, uid, state)
+                    if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                        self._toggle_ports_collapsed(node, uid, state)
+                    else:
+                        self._step_minimize(node, uid, state)
                     return True
 
         if hasattr(header, "get_state_slider_rect"):
@@ -167,6 +170,32 @@ class NodeButtonHandler:
             finally:
                 if mgr is not None:
                     mgr.end_macro()
+
+    @staticmethod
+    def _toggle_ports_collapsed(node, uid, state: "DefaultInteractionState") -> None:
+        """Ctrl+click on the minimize button: between the full node and
+        its ports collapsed, never minimizing.  A minimized node expands
+        with its ports collapsed."""
+        from weave.canvas.undo_commands import CollapsePortsCommand, ToggleMinimizeCommand
+        if not hasattr(node, "set_ports_collapsed"):
+            return
+        if not node.is_minimized:
+            collapsed = not node.ports_collapsed
+            node.set_ports_collapsed(collapsed)
+            state._push_cmd(CollapsePortsCommand([(uid, collapsed)]))
+            return
+        mgr = getattr(state.canvas, "undo_manager", None)
+        if mgr is not None:
+            mgr.begin_macro("Expand node")
+        try:
+            if not node.ports_collapsed:
+                node.set_ports_collapsed(True)
+                state._push_cmd(CollapsePortsCommand([(uid, True)]))
+            node.toggle_minimize()
+            state._push_cmd(ToggleMinimizeCommand([(uid, False)]))
+        finally:
+            if mgr is not None:
+                mgr.end_macro()
 
 
 class ResizeHandleHandler:

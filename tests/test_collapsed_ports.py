@@ -14,7 +14,7 @@ import pytest
 pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
 from interaction_harness import make_canvas_and_view, press, pump, release  # noqa: E402
-from PySide6.QtCore import QAbstractAnimation, QDeadlineTimer  # noqa: E402
+from PySide6.QtCore import QAbstractAnimation, QDeadlineTimer, Qt  # noqa: E402
 from test_group_ops import _Double, _quiet, _Sink, _Source  # noqa: E402
 
 from weave.group.model import GroupSpec  # noqa: E402
@@ -50,12 +50,13 @@ def _settle(node) -> None:
     pump(10)
 
 
-def _click_minimize(canvas, node) -> None:
+def _click_minimize(canvas, node, ctrl: bool = False) -> None:
     btn = node.header.buttons()[0]
     pos = btn.mapToScene(btn.boundingRect().center())
-    press(canvas, pos)
+    mods = Qt.KeyboardModifier.ControlModifier if ctrl else Qt.KeyboardModifier.NoModifier
+    press(canvas, pos, modifiers=mods)
     pump(10)
-    release(canvas, pos, pos)
+    release(canvas, pos, pos, modifiers=mods)
     _settle(node)
     _quiet(canvas)
 
@@ -84,6 +85,34 @@ def test_the_button_cycles_full_collapsed_minimized_full(rig):
     assert steps == ["collapsed", "minimized", "full"]
     assert node._total_height == pytest.approx(full_h, abs=0.5)
     assert all(_ports_shown(node)) and not any(_summaries_shown(node))
+
+
+def test_ctrl_click_toggles_between_full_and_collapsed(rig):
+    canvas, node = rig
+    full_h = node._total_height
+    steps = []
+    for _ in range(3):
+        _click_minimize(canvas, node, ctrl=True)
+        steps.append(_step(node))
+    assert steps == ["collapsed", "full", "collapsed"]
+    assert canvas.undo_manager.undo()
+    _settle(node)
+    _quiet(canvas)
+    assert _step(node) == "full"
+    assert node._total_height == pytest.approx(full_h, abs=0.5)
+
+
+@pytest.mark.parametrize("collapsed", [False, True])
+def test_ctrl_click_expands_a_minimized_node_to_collapsed(rig, collapsed):
+    canvas, node = rig
+    node.set_ports_collapsed(collapsed)
+    _settle(node)
+    node.toggle_minimize()
+    _settle(node)
+    assert _step(node) == "minimized"
+    _click_minimize(canvas, node, ctrl=True)
+    assert _step(node) == "collapsed"
+    assert node.body.isVisible() and not any(_ports_shown(node))
 
 
 def test_collapsed_keeps_the_body_and_hides_the_ports(rig):
