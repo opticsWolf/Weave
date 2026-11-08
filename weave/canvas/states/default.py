@@ -122,7 +122,9 @@ class NodeButtonHandler:
             if not btn.isEmpty():
                 hit = btn.adjusted(-self._HIT_PAD_BTN, -self._HIT_PAD_BTN, self._HIT_PAD_BTN, self._HIT_PAD_BTN)
                 if hit.contains(local_pos):
-                    if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                    # Shift, not Ctrl: Ctrl+double-click clones the node.
+                    # (The view adds Ctrl to a Shift press for selection.)
+                    if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                         self._toggle_ports_collapsed(node, uid, state)
                     else:
                         self._step_minimize(node, uid, state)
@@ -174,7 +176,7 @@ class NodeButtonHandler:
 
     @staticmethod
     def _toggle_ports_collapsed(node, uid, state: "DefaultInteractionState") -> None:
-        """Ctrl+click on the minimize button: between the full node and
+        """Shift+click on the minimize button: between the full node and
         its ports collapsed, never minimizing.  A minimized node expands
         with its ports collapsed."""
         from weave.canvas.undo_commands import CollapsePortsCommand, ToggleMinimizeCommand

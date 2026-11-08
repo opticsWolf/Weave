@@ -50,10 +50,14 @@ def _settle(node) -> None:
     pump(10)
 
 
-def _click_minimize(canvas, node, ctrl: bool = False) -> None:
+# What the scene gets for a Shift press: the view adds Ctrl for selection.
+SHIFT = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
+CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+def _click_minimize(canvas, node, mods=Qt.KeyboardModifier.NoModifier) -> None:
     btn = node.header.buttons()[0]
     pos = btn.mapToScene(btn.boundingRect().center())
-    mods = Qt.KeyboardModifier.ControlModifier if ctrl else Qt.KeyboardModifier.NoModifier
     press(canvas, pos, modifiers=mods)
     pump(10)
     release(canvas, pos, pos, modifiers=mods)
@@ -87,12 +91,22 @@ def test_the_button_cycles_full_collapsed_minimized_full(rig):
     assert all(_ports_shown(node)) and not any(_summaries_shown(node))
 
 
-def test_ctrl_click_toggles_between_full_and_collapsed(rig):
+def test_ctrl_click_steps_like_a_plain_click(rig):
+    # Ctrl stays free for Ctrl+double-click, which clones the node.
+    canvas, node = rig
+    steps = []
+    for _ in range(3):
+        _click_minimize(canvas, node, CTRL)
+        steps.append(_step(node))
+    assert steps == ["collapsed", "minimized", "full"]
+
+
+def test_shift_click_toggles_between_full_and_collapsed(rig):
     canvas, node = rig
     full_h = node._total_height
     steps = []
     for _ in range(3):
-        _click_minimize(canvas, node, ctrl=True)
+        _click_minimize(canvas, node, SHIFT)
         steps.append(_step(node))
     assert steps == ["collapsed", "full", "collapsed"]
     assert canvas.undo_manager.undo()
@@ -103,16 +117,38 @@ def test_ctrl_click_toggles_between_full_and_collapsed(rig):
 
 
 @pytest.mark.parametrize("collapsed", [False, True])
-def test_ctrl_click_expands_a_minimized_node_to_collapsed(rig, collapsed):
+def test_shift_click_expands_a_minimized_node_to_collapsed(rig, collapsed):
     canvas, node = rig
     node.set_ports_collapsed(collapsed)
     _settle(node)
     node.toggle_minimize()
     _settle(node)
     assert _step(node) == "minimized"
-    _click_minimize(canvas, node, ctrl=True)
+    _click_minimize(canvas, node, SHIFT)
     assert _step(node) == "collapsed"
     assert node.body.isVisible() and not any(_ports_shown(node))
+
+
+@pytest.mark.parametrize("collapsed, minimized",
+                         [(True, False), (False, True), (True, True)])
+def test_a_clone_expands_with_its_widgets(rig, collapsed, minimized):
+    canvas, node = rig
+    node.set_ports_collapsed(collapsed)
+    _settle(node)
+    if minimized:
+        node.toggle_minimize()
+        _settle(node)
+    clone = canvas.clone_nodes([node])[0]
+    pump(200)
+    assert (clone.ports_collapsed, clone.is_minimized) == (collapsed, minimized)
+    if minimized:
+        clone.toggle_minimize()
+        _settle(clone)
+    clone.set_ports_collapsed(False)
+    _settle(clone)
+    assert clone.widget_host._proxy.isVisible()
+    assert all(_ports_shown(clone)) and not any(_summaries_shown(clone))
+    assert clone._total_height >= clone._calculate_expanded_min_size()[1] - 0.5
 
 
 def test_collapsed_keeps_the_body_and_hides_the_ports(rig):

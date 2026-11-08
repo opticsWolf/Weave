@@ -513,12 +513,15 @@ class NodeGeometryMixin:
                 return
 
             proxy = self.widget_host._proxy
-            if proxy:
+            # A hidden proxy has nothing to flush.  On a node spawned
+            # minimized it is hidden only through its parent, and
+            # setVisible(False) would hide it for good: expanding the
+            # node shows the parent but leaves the widgets hidden.
+            if proxy and proxy.isVisible():
                 # Toggle visibility on the PROXY, not the Node.
                 # This is ~4x faster and avoids repainting the entire node tree.
-                was_visible = proxy.isVisible()
                 proxy.setVisible(False)
-                proxy.setVisible(was_visible)
+                proxy.setVisible(True)
 
                 # Force scene invalidation only for the host area
                 self.scene().update(self.widget_host.sceneBoundingRect())
