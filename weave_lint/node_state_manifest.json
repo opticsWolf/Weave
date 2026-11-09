@@ -86,7 +86,7 @@
       "suite": "weave.plugins.silk.nodes.embedder_loader",
       "file": "weave/plugins/silk/nodes/embedder_loader.py",
       "state_api": 2,
-      "signature": "sha256:ca4501fcee3b54a81dc0e822caf7bb0ad76881078cd6b4d328dc66634098f93c"
+      "signature": "sha256:8609c31864657d20e3a9f1b8a6be5d28d694ce8af520e9ab28fce15b4ffe7db2"
     },
     "FileKeywordSearchNode": {
       "suite": "weave.library.file_keyword_search",
