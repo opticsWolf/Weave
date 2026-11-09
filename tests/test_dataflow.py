@@ -169,6 +169,61 @@ def test_dataflow_engine():
     print("OK: dataflow engine tests passed")
 
 
+def test_exec_wires_carry_no_dirtiness():
+    """An exec wire carries a pulse, not a value: dirtying its source
+    neither marks nor cancels nor blocks the node at the other end,
+    while a data wire from the same node still does."""
+    app = _make_app()
+
+    from weave.node.base import BaseControlNode
+    from weave.canvas.core import Canvas
+    from weave.engine.dataflow import is_exec_port
+    from weave.node.port_utils import ConnectionFactory
+
+    class Step(BaseControlNode):
+        def __init__(self):
+            super().__init__("Step")
+            self.add_input("run", datatype="exec")
+            self.add_input("in", datatype="any")
+            self.add_output("done", datatype="exec")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": 1}
+
+    canvas = Canvas()
+    a, b, c = Step(), Step(), Step()
+    for node, x in ((a, 0), (b, 200), (c, 400)):
+        canvas.add_node(node, (x, 0))
+
+    def port(ports, name):
+        return next(p for p in ports if p.name == name)
+
+    assert is_exec_port(port(a.outputs, "done"))
+    assert not is_exec_port(port(a.outputs, "out"))
+    ConnectionFactory.create(canvas, port(a.outputs, "done"), port(b.inputs, "run"),
+                             validate=False, trigger_compute=False)
+    ConnectionFactory.create(canvas, port(a.outputs, "out"), port(c.inputs, "in"),
+                             validate=False, trigger_compute=False)
+    _process_events(app)
+
+    cancels = []
+    b.cancel_compute = lambda: cancels.append(True)
+    for node in (a, b, c):
+        node._is_dirty = False
+    a.set_dirty("value_change")
+    assert not b._is_dirty and cancels == []
+    assert c._is_dirty, "the data wire still carries dirtiness"
+    a._is_computing = True
+    try:
+        assert b._barrier_blockers() == []
+        assert c._barrier_blockers() == [a]
+    finally:
+        a._is_computing = False
+    for node in (a, b, c):
+        node.cleanup()
+
+
 if __name__ == "__main__":
     try:
         test_dataflow_engine()

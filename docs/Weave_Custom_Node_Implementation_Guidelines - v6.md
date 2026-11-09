@@ -448,6 +448,14 @@ def on_pulse(self, port_name: str, sender: BaseControlNode, payload: Any = None)
     super().on_pulse(port_name, sender, payload)  # ManualNode auto-calls execute()
 ```
 
+Give pulse ports `datatype="exec"`. An exec wire carries the pulse and
+nothing else: dirtying its source never marks the node at the other end
+dirty, and that node never waits for its source at the readiness
+barrier. So a node wired from another's `done` into its `run` keeps
+running when the upstream finishes or is edited; only a pulse reaches
+it. A pulse port with a data type would carry the dirty mark, and a
+running `ThreadedNode` that turns dirty cancels its run.
+
 ---
 
 ## §10 — State, Eval Fence & Undo

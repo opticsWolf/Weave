@@ -73,7 +73,7 @@ def _dbg(msg: str) -> None:
 # The dataflow semantics live in the Qt-free engine core; the Qt layer
 # subclasses it.  CacheEntry and DisabledMarker are re-exported here so
 # existing `from weave.node.base import CacheEntry` imports keep working.
-from weave.engine.dataflow import CacheEntry, DataFlowCore, DisabledMarker  # noqa: F401
+from weave.engine.dataflow import CacheEntry, DataFlowCore, DisabledMarker, is_exec_port  # noqa: F401
 
 
 class NodeDataFlow(DataFlowCore):
@@ -543,10 +543,13 @@ class BaseControlNode(Node, NodeDataFlow):
 
         An upstream blocks if it is computing, queued for evaluation, or
         marked dirty (and will auto-evaluate).  Disabled upstreams never
-        compute, so they never block.
+        compute, so they never block.  Exec inputs carry pulses, not
+        values, so their sources never block either.
         """
         blockers: List[Any] = []
         for port in self.inputs:
+            if is_exec_port(port):
+                continue
             for trace in port.connected_traces:
                 src_port = trace.source
                 if src_port is None:

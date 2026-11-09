@@ -26,6 +26,9 @@ use crate::value::Value;
 pub type TypeId = i32;
 
 pub const GENERIC: TypeId = 0;
+/// Flow-control ports (`run`, `done`): a wire of this type carries a
+/// pulse, never dirtiness.
+pub const EXEC: TypeId = 70;
 
 /// A native converter: the value, or a message saying why not.
 pub type NativeCast = fn(&Value) -> Result<Value, String>;

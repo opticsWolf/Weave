@@ -245,7 +245,9 @@ class LabelCollapse:
         return super().event(event)
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
-        if obj is self._watched and event.type() in (
+        # getattr: the parent keeps sending its events while PySide tears
+        # our wrapper down, after the attributes are gone.
+        if obj is getattr(self, "_watched", None) and event.type() in (
                 QEvent.Type.Resize, QEvent.Type.LayoutRequest):
             self._schedule_row_check()
         return super().eventFilter(obj, event)

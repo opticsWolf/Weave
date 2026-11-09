@@ -722,6 +722,29 @@ fn the_dirty_walk_visits_in_pythons_order_and_expands_only_what_it_dirtied() {
 }
 
 #[test]
+fn dirtiness_never_crosses_an_exec_wire() {
+    // a.done -exec-> b.run, a.out -float-> c.in
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("Step").input("run", "exec").output("done", "exec").output("out", "float");
+    let step = || Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 0.0)));
+    let a = eng.add_node(&spec, step());
+    let b = eng.add_node(&spec, step());
+    let c = scale(&mut eng, 1.0, counter());
+    eng.connect(a, "done", b, "run", true).unwrap();
+    eng.connect(a, "out", c, "in", true).unwrap();
+    for n in [a, b, c] {
+        eng.set_dirty_flag(n, false).unwrap();
+    }
+    eng.set_host_driven(true);
+    assert_eq!(eng.walk_dirty(a).unwrap(), vec![(c, true)]);
+    assert!(!eng.is_dirty(b).unwrap());
+    eng.set_host_driven(false);
+    eng.set_dirty_flag(c, false).unwrap();
+    eng.set_dirty(a);
+    assert!(eng.is_dirty(c).unwrap() && !eng.is_dirty(b).unwrap());
+}
+
+#[test]
 fn an_opaque_node_is_never_planned() {
     let mut eng = Engine::new();
     let s = source(&mut eng, 1.0, counter());

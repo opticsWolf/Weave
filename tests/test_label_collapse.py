@@ -418,6 +418,21 @@ def test_the_gallery_switch_reaches_every_button_and_its_mirror(qapp):
         shiboken6.delete(node)
 
 
+def test_the_parent_filter_outlives_the_button_attributes(qapp, capfd):
+    """PySide empties a button's attributes while tearing it down, and
+    its parent keeps sending events through the filter meanwhile."""
+    row, buttons = _bar()
+    area = _pane(row, NARROW)
+    try:
+        capfd.readouterr()
+        buttons[0].__dict__.clear()
+        row.resize(row.width() + 10, row.height())
+        _settle()
+        assert "_watched" not in capfd.readouterr().err
+    finally:
+        area.deleteLater()
+
+
 # ── the label-to-icon maps ───────────────────────────────────────────
 
 @pytest.mark.parametrize("label", LABELS)

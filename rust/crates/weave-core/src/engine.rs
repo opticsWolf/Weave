@@ -44,7 +44,7 @@ use crate::node::{
     Ui, UiEffect,
 };
 use crate::topo;
-use crate::types::{Cast, Conversion, TypeId, TypeRegistry};
+use crate::types::{Cast, Conversion, TypeId, TypeRegistry, EXEC};
 use crate::value::{Value, ValueMap};
 
 /// The `(node, port)` at the other end of a wire.
@@ -772,6 +772,24 @@ impl Engine {
         let mut out = Vec::new();
         if let Ok(node) = self.node(id) {
             for port in &node.outputs {
+                for (dst, _) in &port.targets {
+                    if seen.insert(*dst) {
+                        out.push(*dst);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// As [`Engine::successors`], through data outputs only: an exec
+    /// wire carries a pulse, not a value, so dirtiness never crosses it
+    /// (`DataFlowCore._iter_downstream_nodes`).
+    fn dirty_successors(&self, id: NodeId) -> Vec<NodeId> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        if let Ok(node) = self.node(id) {
+            for port in node.outputs.iter().filter(|p| p.ty != EXEC) {
                 for (dst, _) in &port.targets {
                     if seen.insert(*dst) {
                         out.push(*dst);
@@ -1648,7 +1666,7 @@ impl Engine {
         let mut stack = vec![root];
         let mut seen = HashSet::from([root]);
         while let Some(node) = stack.pop() {
-            for downstream in self.successors(node) {
+            for downstream in self.dirty_successors(node) {
                 if !seen.insert(downstream) {
                     continue;
                 }
@@ -1791,7 +1809,7 @@ impl Engine {
         let mut stack = vec![id];
         let mut seen = HashSet::from([id]);
         while let Some(node) = stack.pop() {
-            for downstream in self.successors(node) {
+            for downstream in self.dirty_successors(node) {
                 if !seen.insert(downstream) {
                     continue;
                 }

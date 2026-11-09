@@ -36,7 +36,19 @@ from weave.logger import get_logger
 
 log = get_logger("DataFlowCore")
 
-__all__ = ["CacheEntry", "DisabledMarker", "DataFlowCore"]
+__all__ = ["CacheEntry", "DisabledMarker", "DataFlowCore", "EXEC_TYPE", "is_exec_port"]
+
+#: Datatype name of flow-control ports (``run``, ``done``, ``chat`` ...).
+EXEC_TYPE = "exec"
+
+
+def is_exec_port(port: Any) -> bool:
+    """Whether *port* is an exec (flow-control) port.
+
+    GUI ports name their type ``datatype``, headless ports ``data_type``.
+    """
+    kind = getattr(port, "datatype", None) or getattr(port, "data_type", None)
+    return kind == EXEC_TYPE
 
 
 @dataclass
@@ -255,8 +267,16 @@ class DataFlowCore:
         self._mark_downstream_dirty(reason)
 
     def _iter_downstream_nodes(self):
-        """Yield each distinct downstream node connected to our outputs."""
+        """Yield each downstream node wired to our data outputs.
+
+        Exec outputs are skipped: an exec wire carries a pulse, not a
+        value, so the target does not depend on us and our dirtiness must
+        not reach it — a finished run would otherwise cancel a running
+        node wired from its ``done`` into that node's ``run``.
+        """
         for port in self.outputs:
+            if is_exec_port(port):
+                continue
             for trace in port.connected_traces:
                 target = trace.target
                 if target is not None and target.node is not None:
