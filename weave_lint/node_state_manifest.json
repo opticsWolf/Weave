@@ -483,6 +483,18 @@
       "signature": "sha256:daa8fdeb883d8cad8121a88bbb4781a68964c08a6fa4c8240a644b3afbffc1df",
       "declaration_signature": "sha256:c81c5ec3bf0ba74567bbf5ae6d991e4ee4bc0918ac76e74aa6561a7b3290dc0f"
     },
+    "OnnxEmbedderLoaderNode": {
+      "suite": "weave.plugins.silk.nodes.onnx_model_loader",
+      "file": "weave/plugins/silk/nodes/onnx_model_loader.py",
+      "state_api": 1,
+      "signature": "sha256:ec871cf97586d26ea46db3a44a4fd868335efec39faf3194bd78d1973f75702b"
+    },
+    "OnnxRerankerLoaderNode": {
+      "suite": "weave.plugins.silk.nodes.onnx_model_loader",
+      "file": "weave/plugins/silk/nodes/onnx_model_loader.py",
+      "state_api": 1,
+      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
     "PanelReportNode": {
       "suite": "weave.library.example_simple_panel",
       "file": "weave/library/example_simple_panel.py",
@@ -675,13 +687,13 @@
     "SilkOnnxEmbedderNode": {
       "suite": "weave.plugins.silk.nodes.onnx_loader",
       "file": "weave/plugins/silk/nodes/onnx_loader.py",
-      "state_api": 2,
+      "state_api": 3,
       "signature": "sha256:b528824576f057395f23b5eb4aab293f49306b62dffa7bcdcdced9c1056ee932"
     },
     "SilkOnnxRerankerNode": {
       "suite": "weave.plugins.silk.nodes.onnx_loader",
       "file": "weave/plugins/silk/nodes/onnx_loader.py",
-      "state_api": 1,
+      "state_api": 2,
       "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     "SilkOpenCodeGoNode": {
