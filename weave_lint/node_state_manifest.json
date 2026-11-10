@@ -483,17 +483,11 @@
       "signature": "sha256:daa8fdeb883d8cad8121a88bbb4781a68964c08a6fa4c8240a644b3afbffc1df",
       "declaration_signature": "sha256:c81c5ec3bf0ba74567bbf5ae6d991e4ee4bc0918ac76e74aa6561a7b3290dc0f"
     },
-    "OnnxEmbedderLoaderNode": {
+    "OnnxLoaderNode": {
       "suite": "weave.plugins.silk.nodes.onnx_model_loader",
       "file": "weave/plugins/silk/nodes/onnx_model_loader.py",
       "state_api": 1,
-      "signature": "sha256:ec871cf97586d26ea46db3a44a4fd868335efec39faf3194bd78d1973f75702b"
-    },
-    "OnnxRerankerLoaderNode": {
-      "suite": "weave.plugins.silk.nodes.onnx_model_loader",
-      "file": "weave/plugins/silk/nodes/onnx_model_loader.py",
-      "state_api": 1,
-      "signature": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      "signature": "sha256:23e5f895ea35401188ce24fc351cdb2ccf905ed985b405af337fec837b52bda7"
     },
     "PanelReportNode": {
       "suite": "weave.library.example_simple_panel",
