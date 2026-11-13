@@ -1298,6 +1298,18 @@ def wv522(fm, r):
                f"node_supersedes = (\'{name}\',) to the replacement; this is "
                f"the only moment anyone will think of it")
 
+@rule("WV523", "deprecated node class is still registered", "§2", W, X, X)
+def wv523(fm, r):
+    for c in nodes(fm):
+        flag = c.classvars.get("node_deprecated")
+        if flag is None or not is_truthy_const(getattr(flag, "value", None)):
+            continue
+        r.emit(c.lineno, c.node.col_offset,
+               f"node class '{c.name}' is deprecated (node_deprecated = "
+               "True): the palette hides it and saved scenes still load "
+               "it; remove the class and the flag in the next release")
+
+
 # ═══════════════════════════ WV6xx — widgets/mirror ═══════════════════════
 
 

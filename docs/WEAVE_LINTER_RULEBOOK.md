@@ -411,6 +411,19 @@ python -m weave_lint widget path/to/widget.py
   think of `node_supersedes`
 - **Note:** A class that moved to another module does not trigger the rule
 
+#### WV523 — Deprecated node class is still registered
+- **Severity:** Warning (strict), Info (relaxed), Info (loose)
+- **Trigger:** A node class sets `node_deprecated = True`
+- **Fix:** Remove the class (and the flag) in the next release; until then it
+  is kept only so saved scenes keep loading
+- **Why:** `node_deprecated` hides the node from the add-node menus — the
+  category tree and the drag-to-connect search — while the registry keeps
+  resolving its name for saved graphs. A class left flagged release after
+  release becomes a permanently hidden node nobody can add and nobody removes;
+  the warning is the reminder
+- **Note:** Strict only, so a release that is mid-deprecation does not fail
+  relaxed CI on the node it is deliberately phasing out
+
 #### WV511 — Never call set_state(NodeState.COMPUTING)
 - **Severity:** Error (all modes)
 - **Trigger:** Any method calls `set_state(NodeState.COMPUTING)`

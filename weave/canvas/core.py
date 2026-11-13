@@ -245,6 +245,10 @@ class Canvas(QGraphicsScene):
             self.node_removed.emit(node)
 
     def spawn_node(self, node_cls: Type[QGraphicsItem], pos: QPointF) -> None:
+        if getattr(node_cls, "node_deprecated", False):
+            log.warning("Adding a deprecated node: %s is kept for saved "
+                        "scenes only", getattr(node_cls, "node_name", None)
+                        or node_cls.__name__)
         try:
             node = node_cls()
             self.add_node(node, (pos.x(), pos.y()))

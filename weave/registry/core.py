@@ -297,9 +297,15 @@ class NodeRegistry:
         from weave.engine.suite_loader import discover_suites
         return discover_suites()
 
-    def get_tree(self) -> Dict[str, Dict[Optional[str], List[NodeCls]]]:
+    def get_tree(self, *, include_deprecated: bool = False
+                 ) -> Dict[str, Dict[Optional[str], List[NodeCls]]]:
         """
         Returns the hierarchical structure for UI generation (Menus).
+
+        ``node_deprecated`` classes stay out unless asked for: they are
+        registered so saved scenes keep loading, not so new ones can be
+        built from the palette. Pass ``include_deprecated=True`` to see
+        everything (tests, tooling).
         """
         clean_tree: Dict[str, Dict[Optional[str], List[NodeCls]]] = {}
 
@@ -310,6 +316,11 @@ class NodeRegistry:
             clean_sub_dict: Dict[Optional[str], List[NodeCls]] = {}
 
             for subcategory, node_list in sub_dict.items():
+                if not node_list:
+                    continue
+                if not include_deprecated:
+                    node_list = [c for c in node_list
+                                 if not getattr(c, "node_deprecated", False)]
                 if node_list:
                     clean_sub_dict[subcategory] = node_list
 

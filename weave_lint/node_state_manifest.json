@@ -487,7 +487,7 @@
       "suite": "weave.plugins.silk.nodes.onnx_model_loader",
       "file": "weave/plugins/silk/nodes/onnx_model_loader.py",
       "state_api": 1,
-      "signature": "sha256:23e5f895ea35401188ce24fc351cdb2ccf905ed985b405af337fec837b52bda7"
+      "signature": "sha256:8eb696f093b6d8761c21fbc55f2e6bb816682b6da79b88dbbd150c8cdffd1867"
     },
     "PanelReportNode": {
       "suite": "weave.library.example_simple_panel",
@@ -645,8 +645,8 @@
     "SilkKnowledgeGraphNode": {
       "suite": "weave.plugins.silk.nodes.knowledge_graph",
       "file": "weave/plugins/silk/nodes/knowledge_graph.py",
-      "state_api": 6,
-      "signature": "sha256:14799c45334d896167b6df83836cda185545ddebf24151e8232dbcc013cb13e2"
+      "state_api": 7,
+      "signature": "sha256:64803cbe5236db007994dbb9521ddadcf44e7852948968605eb0f158c2f3897a"
     },
     "SilkMCPAggregatorNode": {
       "suite": "weave.plugins.silk.nodes.mcp_aggregator",

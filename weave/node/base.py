@@ -123,6 +123,9 @@ class BaseControlNode(Node, NodeDataFlow):
                            allowed dock areas, size constraints, and dock
                            feature flags for static dock panels created
                            from this node.  ``None`` means all defaults.
+        node_deprecated:   True when the node is kept only so saved scenes keep loading
+                           (it is hidden from the add-node palette and the linter warns).
+                           Remove the class in the release after.
         vertical_size_policy:
                            Controls whether the node shrinks vertically
                            when content is removed.
@@ -169,6 +172,9 @@ class BaseControlNode(Node, NodeDataFlow):
     node_icon_path: ClassVar[Optional[str]] = str(Path(__file__).parent.parent / "resources" / "node_icons")
     dock_properties: ClassVar[Optional[DockProperties]] = None
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
+    #: Kept only for saved scenes: the add-node palette skips it, the
+    #: linter warns (WV523), and the class goes away one release later.
+    node_deprecated: ClassVar[bool] = False
 
     # ── Version metadata (docs/HOT_RELOAD_PLAN.md §3.1) ─────────────
     # Defaults describe today's behaviour, so every existing node class

@@ -594,6 +594,8 @@ def _find_compatible_classes(
     results: List[Tuple[type, str, int]] = []
 
     for node_cls, ports in signatures.items():
+        if getattr(node_cls, "node_deprecated", False):
+            continue   # kept for saved scenes: not offered for new wires
         best_port: Optional[str] = None
         best_score = 0  # 0=none  1=wildcard  2=cast  3=exact
 
