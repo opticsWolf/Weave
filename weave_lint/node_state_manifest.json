@@ -591,7 +591,7 @@
     "SilkConverterSettingsNode": {
       "suite": "weave.plugins.silk.nodes.document_nodes",
       "file": "weave/plugins/silk/nodes/document_nodes.py",
-      "state_api": 1,
+      "state_api": 2,
       "signature": "sha256:85e3d8faaf90f39966310a18de7fad6adfc46a13f0699ba0352120f421ac5112"
     },
     "SilkDocumentConverterNode": {
