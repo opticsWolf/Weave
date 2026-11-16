@@ -46,13 +46,14 @@ subprocess = ["setproctitle"] # names worker processes
 # Silk's knowledge and document features (ONNX unification plan, S6).
 # Silk names the packages; their floors are Weave's to set. Each runs in
 # its own process (okf serve, embroider.serve, a bobine child), never in
-# Weave's. okfgraph 0.14.2: external text/rerank/image lanes on an
-# embroider host, converter device/precision, the new-graph warning.
-# embroider 0.15: `python -m embroider.serve` and describe(), which the
-# ONNX Loader drives directly. bobine 0.9.1: DEVICES/PRECISIONS and the
-# warm converter.
-knowledge-cpu = ["okfgraph[cpu]>=0.14.2", "embroider>=0.15"]
-knowledge-gpu = ["okfgraph[gpu]>=0.14.2", "embroider>=0.15"]
+# Weave's. okfgraph 0.15.0: external text/rerank/image lanes on an
+# embroider host, the int8 precision pin and the image fusion pin that
+# Silk's EmbeddingGemma 2 int8 rows need. embroider 0.15.1:
+# `python -m embroider.serve`, describe(), the EG2 int8 artifacts and the
+# fused vision identity (okfgraph 0.15.0's own floor). bobine 0.9.1:
+# DEVICES/PRECISIONS and the warm converter.
+knowledge-cpu = ["okfgraph[cpu]>=0.15.0", "embroider>=0.15.1"]
+knowledge-gpu = ["okfgraph[gpu]>=0.15.0", "embroider>=0.15.1"]
 documents = ["bobine>=0.9.1"]
 
 [tool.ruff]
