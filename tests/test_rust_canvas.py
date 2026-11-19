@@ -178,8 +178,8 @@ def test_the_flag_attaches_an_engine_and_links_eligible_nodes(canvas):
     assert canvas.canvas_engine.linked == 2
 
 
-def test_without_the_flag_nothing_changes(qapp, monkeypatch):
-    monkeypatch.delenv("WEAVE_RUST_CANVAS", raising=False)
+def test_with_the_flag_off_nothing_changes(qapp, monkeypatch):
+    monkeypatch.setenv("WEAVE_RUST_CANVAS", "0")
     from weave.canvas.core import Canvas
     Src, _D, _C = _classes()
     c = Canvas()
@@ -187,6 +187,31 @@ def test_without_the_flag_nothing_changes(qapp, monkeypatch):
     c.add_node(s, (0, 0))
     assert c.canvas_engine is None and s._engine_link is None
     assert isinstance(s._cached_values, dict)
+
+
+@pytest.mark.parametrize("flag", [None, "", "auto", "AUTO"])
+def test_unset_the_canvas_is_on_the_engine_when_weave_rs_is_built(qapp, monkeypatch, flag):
+    if flag is None:
+        monkeypatch.delenv("WEAVE_RUST_CANVAS", raising=False)
+    else:
+        monkeypatch.setenv("WEAVE_RUST_CANVAS", flag)
+    from weave.canvas.core import Canvas
+    Src, _D, _C = _classes()
+    c = Canvas()
+    s = Src()
+    c.add_node(s, (0, 0))
+    assert c.canvas_engine is not None and s._engine_link is not None
+
+
+def test_unset_without_weave_rs_the_canvas_stays_in_python_and_quiet(qapp, monkeypatch, caplog):
+    from weave.canvas import rust_canvas
+    monkeypatch.delenv("WEAVE_RUST_CANVAS", raising=False)
+    monkeypatch.setattr(rust_canvas, "available", lambda: False)
+    from weave.canvas.core import Canvas
+    with caplog.at_level("WARNING"):
+        c = Canvas()
+    assert c.canvas_engine is None
+    assert "WEAVE_RUST_CANVAS" not in caplog.text, "no warning when nobody asked"
 
 
 def test_a_multiprocess_node_dispatches_under_an_engine_job(canvas, monkeypatch):

@@ -1300,8 +1300,17 @@ class UndoManager:
 
 
 def rust_undo_requested() -> bool:
-    """``WEAVE_RUST_UNDO=1``: run the canvas history on ``weave_core``."""
-    return os.environ.get("WEAVE_RUST_UNDO", "0") == "1"
+    """Whether the canvas history runs on ``weave_core`` (docs/RUST_APP_PLAN.md M1).
+
+    ``WEAVE_RUST_UNDO=1`` asks for it (a warning and the Python manager
+    when ``weave_rs`` is not built), ``=0`` keeps the Python manager.
+    Unset (or ``auto``), the Rust history is used whenever it is built.
+    """
+    flag = os.environ.get("WEAVE_RUST_UNDO", "auto").strip().lower()
+    if flag in ("", "auto"):
+        from weave.canvas import rust_undo_manager
+        return rust_undo_manager.available()
+    return flag == "1"
 
 
 def create_undo_manager(canvas, get_registry_map: Callable[[], Dict[str, type]],

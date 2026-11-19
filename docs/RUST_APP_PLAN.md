@@ -116,6 +116,23 @@ This is the review's Phase 2. It keeps current users on the new engine while the
 - Ship the `weave_rs` wheel.
 - Re-profile. A regression blocks the flip.
 
+**Status (2026-11-19, in progress):**
+- Both flags are now three-way. Unset (or `auto`), the engine is used whenever `weave_rs` is built, and Python is used quietly when it isn't. `=1` asks for the engine and warns before falling back. `=0` keeps Python.
+- The wheel is deferred, by decision. `weave-rs` is not on PyPI, and CI builds it from `rust/crates/weave-py`. Until it ships, an install without a Rust toolchain stays on Python.
+- Re-profile, N=200, median µs per node:
+
+  | Engine | pull | edit cascade |
+  |---|---|---|
+  | Python | 27.9 | 57.3 |
+  | Rust | 34.6 | 57.9 |
+
+  The edit cascade is at parity. The pull is about 24% slower. That still needs a decision: accept it, or fix it before the flip counts as done.
+- Full suite with the new default (engine on): 1806 passed, 17 failed.
+  - 15 fail with the engine off too, so they are not from the flip. They come from Silk lint and declarations, `Resolve Absolute` path handling on Windows, and pixel/geometry tests.
+  - 1 was a pool-shutdown timing flake. It passes alone and in suite order.
+  - 1 was real, in `test_silk_graph_canvas`. The Rust history ends a restore one or two ticks later than the Python one did, and the test's `settle()` didn't wait for the restore. Also, a node the document had already removed from the engine was torn down through its stale link, which raised `KeyError`. The scene now drops that link first (`RustCanvas.release_if_gone`).
+- Found while checking wire interaction: dropping a wire on an occupied input replaced the old wire without recording it, so undo left the input empty. This happened with both undo managers. Fixed in `Canvas._create_connection`: the removal and the connect are now one "Replace Connection" macro.
+
 ### M2 — GPUI is the host (4–6 weeks)
 
 - **Rust-only by default.** `weave-gpui` opens a native document (`Local::native()`) with the Rust-only plugin host, which loads `native`, `wasm` and `process` sets.

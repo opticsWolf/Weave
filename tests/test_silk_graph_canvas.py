@@ -70,7 +70,11 @@ def _run_checks() -> None:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             app.processEvents()
-            if not manager._in_macro and not manager._deferred_pushes:
+            # A restore (an undo or redo settling) drops value echoes, so
+            # an edit made before it ends is not recorded; the Rust manager
+            # ends one a tick or two later than the Python one did.
+            if (not manager._in_macro and not manager._deferred_pushes
+                    and not manager._restoring):
                 return
             time.sleep(0.01)
         raise AssertionError("the canvas never closed its macro")

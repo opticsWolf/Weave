@@ -139,6 +139,11 @@ class NodeManager:
 
     def remove_node(self, node: QGraphicsItem) -> None:
         """Remove a node from the scene and clean up traces and threads."""
+        # Removed from the engine by the document already (an agent's or the
+        # control API's removal): drop the link before the teardown reads it.
+        canvas_engine = getattr(self._scene, 'canvas_engine', None)
+        if canvas_engine is not None:
+            canvas_engine.release_if_gone(node)
         if hasattr(node, 'inputs') and hasattr(node, 'outputs'):
             node.clear_ports()
 

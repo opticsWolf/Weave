@@ -57,8 +57,16 @@ def available() -> bool:
 
 
 def rust_canvas_requested() -> bool:
-    """``WEAVE_RUST_CANVAS=1``: canvas evaluations run as engine jobs."""
-    return os.environ.get("WEAVE_RUST_CANVAS", "0") == "1"
+    """Whether canvas evaluations run as engine jobs (docs/RUST_APP_PLAN.md M1).
+
+    ``WEAVE_RUST_CANVAS=1`` asks for the engine (a warning and the Python
+    path when ``weave_rs`` is not built), ``=0`` keeps the Python path.
+    Unset (or ``auto``), the engine is used whenever ``weave_rs`` is built.
+    """
+    flag = os.environ.get("WEAVE_RUST_CANVAS", "auto").strip().lower()
+    if flag in ("", "auto"):
+        return available()
+    return flag == "1"
 
 
 def gathers(node: Any) -> bool:
@@ -491,19 +499,30 @@ class CanvasEngine:
         except Exception as exc:  # noqa: BLE001 - a gather wires again
             log.warning("engine: wiring %s failed: %s", state.uid, exc)
 
+    def release_if_gone(self, node: Any) -> bool:
+        """Drop *node*'s link if the document removed its engine node
+        already (R5d-6): the view is all that is left to drop. The scene
+        calls this before it tears the node down, so the teardown (ports,
+        cleanup) reads the node's own flags, not an engine id that is gone.
+        """
+        state = getattr(node, "_engine_state", None)
+        if state is None or state.engine is not self.engine:
+            return False
+        if self.engine.find_uid(state.uid) == state.id:
+            return False
+        node._engine_state = None
+        node._engine_link = None
+        self._nodes.pop(state.uid, None)
+        self._by_eid.pop(state.id, None)
+        return True
+
     def detach(self, node: Any) -> bool:
         """Release *node*: its cache and flags come back into Python with it."""
         self._unbacked.discard(node)
         state = getattr(node, "_engine_state", None)
         if state is None or state.engine is not self.engine:
             return False
-        if self.engine.find_uid(state.uid) != state.id:
-            # The document removed the engine node already (R5d-6): the
-            # view is all that is left to drop.
-            node._engine_state = None
-            node._engine_link = None
-            self._nodes.pop(state.uid, None)
-            self._by_eid.pop(state.id, None)
+        if self.release_if_gone(node):
             return True
         if not state.foreign:
             node._df_cache = state.snapshot()

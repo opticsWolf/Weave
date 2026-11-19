@@ -67,6 +67,7 @@ pub mod icons;
 pub mod map;
 pub mod pulse;
 pub mod menu;
+pub mod rem_scaled;
 pub mod theme;
 pub mod theme_file;
 pub mod title;
@@ -1613,7 +1614,10 @@ impl WeaveWindow {
                         }
                     }
                     if any {
-                        el = el.child(form);
+                        // The kit's widgets size in rems: drawn under
+                        // `rem * zoom`, they scale with the node like Qt's
+                        // proxy widgets do with the view.
+                        el = el.child(rem_scaled::rem_scaled(z, form));
                     }
                 }
                 // The resize grip, `ResizeHandle`'s path from the body's

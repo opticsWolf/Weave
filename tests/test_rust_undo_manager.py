@@ -209,12 +209,18 @@ def test_the_flag_selects_the_manager(qapp, monkeypatch):
     from PySide6.QtWidgets import QGraphicsScene
     from weave.canvas.undo_manager import UndoManager, create_undo_manager
     scene = QGraphicsScene()
-    monkeypatch.delenv("WEAVE_RUST_UNDO", raising=False)
+    monkeypatch.setenv("WEAVE_RUST_UNDO", "0")
     assert type(create_undo_manager(scene, lambda: {})) is UndoManager
     monkeypatch.setenv("WEAVE_RUST_UNDO", "1")
     um = create_undo_manager(scene, lambda: {})
     assert isinstance(um, rust_undo_manager.RustUndoManager)
     assert isinstance(um, UndoManager), "callers that check the type keep working"
+    # Unset: the Rust history whenever it is built (RUST_APP_PLAN M1) ...
+    monkeypatch.delenv("WEAVE_RUST_UNDO", raising=False)
+    assert isinstance(create_undo_manager(scene, lambda: {}), rust_undo_manager.RustUndoManager)
+    # ... and quietly the Python one when it is not.
+    monkeypatch.setattr(rust_undo_manager, "available", lambda: False)
+    assert type(create_undo_manager(scene, lambda: {})) is UndoManager
 
 
 def test_an_open_explicit_macro_does_not_spin_the_timer(qapp):
@@ -518,6 +524,36 @@ def test_a_wire_dragged_from_its_input_records_output_first(engine_canvas):
     assert eng.source_of(kid, "in") is None and _trace_source(sink.inputs[0]) is None
     assert um.redo()
     assert _trace_source(sink.inputs[0]) == (src, "out")
+
+
+@pytest.mark.parametrize("on_engine", [False, True], ids=["python", "engine"])
+def test_a_wire_dropped_on_an_occupied_input_replaces_it_and_undo_brings_it_back(qapp, monkeypatch, on_engine):
+    """An input takes one wire: a new one replaces the old (``NodePort.add_trace``),
+    and one undo puts the old wire back, not an empty input."""
+    flag = "1" if on_engine else "0"
+    monkeypatch.setenv("WEAVE_RUST_UNDO", flag)
+    monkeypatch.setenv("WEAVE_RUST_CANVAS", flag)
+    from weave.canvas import rust_canvas
+    if on_engine and not rust_canvas.available():
+        pytest.skip("weave_rs is not built")
+    from weave.canvas.core import Canvas
+    canvas = Canvas()
+    um = canvas.undo_manager
+    a, sink = _pair(canvas)
+    b = type(a)()
+    canvas.add_node(b, (0, 150))
+    assert _until_true(lambda: canvas.eval_context.is_idle and not um.in_macro)
+    assert canvas._create_connection(a.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert canvas._create_connection(b.outputs[0], sink.inputs[0])
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert _trace_source(sink.inputs[0]) == (b, "out") and len(sink.inputs[0].connected_traces) == 1
+    assert um.undo()
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert _trace_source(sink.inputs[0]) == (a, "out"), "undo brings the replaced wire back"
+    assert um.redo()
+    assert _until_true(lambda: not um.in_macro and canvas.eval_context.is_idle)
+    assert _trace_source(sink.inputs[0]) == (b, "out") and len(sink.inputs[0].connected_traces) == 1
 
 
 def test_removed_connections_come_back_on_undo(engine_canvas):

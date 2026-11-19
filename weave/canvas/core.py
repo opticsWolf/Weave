@@ -72,8 +72,9 @@ class Canvas(QGraphicsScene):
         self.eval_context = EvaluationContext(self)
         self.eval_context.idle.connect(self.eval_fence_idle)
 
-        # WEAVE_RUST_CANVAS=1: evaluations run as weave_core jobs and node
-        # results live in the engine (docs/RUST_UNTANGLE_PLAN.md, R5c).
+        # On the engine (WEAVE_RUST_CANVAS unset with weave_rs built, or =1):
+        # evaluations run as weave_core jobs and node results live in the
+        # engine (docs/RUST_UNTANGLE_PLAN.md R5c, RUST_APP_PLAN.md M1).
         self.canvas_engine = None
         from weave.canvas.rust_canvas import available as _rust_canvas, rust_canvas_requested
         if rust_canvas_requested():
@@ -443,6 +444,38 @@ class Canvas(QGraphicsScene):
             item.setSelected(True)
 
     def _create_connection(self, start: NodePort, end: NodePort) -> Optional[NodeTrace]:
+        # An input takes one wire, and a new one replaces it
+        # (NodePort.add_trace). That removal is recorded first, in one macro
+        # with the connect, so one undo puts the old wire back.
+        displaced = self._displaced_connection(start, end)
+        if displaced is not None:
+            trace, conn = displaced
+            self.undo_manager.begin_macro("Replace Connection")
+            ConnectionFactory.remove(trace, trigger_compute=False)
+            from weave.canvas.undo_commands import RemoveConnectionsCommand
+            self.undo_manager.push(RemoveConnectionsCommand([conn]))
+        try:
+            return self._connect_and_record(start, end)
+        finally:
+            if displaced is not None:
+                self.undo_manager.end_macro()
+
+    @staticmethod
+    def _displaced_connection(start: NodePort, end: NodePort):
+        """The wire a connection from *start* to *end* would replace on its
+        input, as ``(trace, (src_uid, output, dst_uid, input))``, or None."""
+        if not PortUtils.are_compatible(start, end):
+            return None
+        _out, inp = PortUtils.order_ports(PortUtils.resolve_alias(start), PortUtils.resolve_alias(end))
+        for trace in list(getattr(inp, 'connected_traces', ())):
+            src = getattr(trace, 'source', None)
+            src_node, dst_node = getattr(src, 'node', None), getattr(inp, 'node', None)
+            if src_node is not None and dst_node is not None:
+                return trace, (get_node_uid(src_node), getattr(src, 'name', ''),
+                               get_node_uid(dst_node), getattr(inp, 'name', ''))
+        return None
+
+    def _connect_and_record(self, start: NodePort, end: NodePort) -> Optional[NodeTrace]:
         result = ConnectionFactory.create(self, start, end, validate=True, trigger_compute=True)
         if result:
             # The drag may start on either end, and an alias port stands in

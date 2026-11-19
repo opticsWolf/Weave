@@ -162,6 +162,39 @@ fn type_into(s: &mut Shell, selector: String, text: &str) {
     s.vcx.run_until_parked();
 }
 
+/// Zoom the canvas to *zoom* about its origin and let it repaint.
+fn set_zoom(s: &mut Shell, zoom: f64) {
+    s.view.update(&mut s.vcx, |w, _| w.canvas.viewport.zoom = zoom);
+    refresh(s);
+}
+
+fn size(s: &mut Shell, selector: String) -> (f32, f32) {
+    let b = s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
+    (f32::from(b.size.width), f32::from(b.size.height))
+}
+
+#[gpui_kit::test]
+fn a_nodes_form_widgets_scale_with_the_canvas_zoom(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let input = format!("node-field:{m}:B:input");
+    let mut at = Vec::new();
+    for z in [1.0, 2.0, 0.75] {
+        set_zoom(&mut s, z);
+        at.push((z, size(&mut s, format!("node:{m}")), size(&mut s, input.clone())));
+    }
+    let (_, node1, input1) = at[0];
+    for &(z, node, input) in &at[1..] {
+        let z = z as f32;
+        let near = |a: f32, b: f32| (a - b).abs() <= 1.5_f32.max(b * 0.04);
+        assert!(near(node.0, node1.0 * z) && near(node.1, node1.1 * z), "the node scales: {node:?} at {z} vs {node1:?}");
+        assert!(
+            near(input.0, input1.0 * z) && near(input.1, input1.1 * z),
+            "the input in the node scales with it: {input:?} at {z} vs {input1:?} at 1"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
