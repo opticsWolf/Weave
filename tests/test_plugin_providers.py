@@ -38,6 +38,8 @@ if not hasattr(weave_rs, "plugin_providers"):
 ROOT = Path(__file__).resolve().parent.parent
 RUST = ROOT / "rust"
 GUESTS = RUST / "target" / "p4-guests"
+# The demo-kernels cdylib under its platform name.
+DEMO_LIB = {"win32": "demo_kernels.dll", "darwin": "libdemo_kernels.dylib"}.get(sys.platform, "libdemo_kernels.so")
 KINDS = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]
 
 
@@ -54,13 +56,13 @@ def _cargo(*args: str) -> None:
 @pytest.fixture(scope="module")
 def library() -> Path:
     _cargo("--lib", "--features", "library")
-    return GUESTS / "debug" / "libdemo_kernels.so"
+    return GUESTS / "debug" / DEMO_LIB
 
 
 @pytest.fixture(scope="module")
 def process() -> Path:
     _cargo("--features", "process", "--bin", "demo-kernels-process")
-    return GUESTS / "debug" / "demo-kernels-process"
+    return GUESTS / "debug" / ("demo-kernels-process" + (".exe" if sys.platform == "win32" else ""))
 
 
 def _write_set(root: Path, set_id: str, provider: str, artefact: Path) -> Path:

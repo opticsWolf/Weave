@@ -250,10 +250,19 @@ fn py_pow(iv: f64, iw: f64) -> Result<Pow, String> {
         ix = -ix;
     }
     if ix.is_infinite() {
-        return Err("(34, 'Numerical result out of range')".into());
+        return Err(format!("(34, '{ERANGE_TEXT}')").into());
     }
     Ok(Pow::Real(ix))
 }
+
+/// `strerror(ERANGE)` as CPython's `OverflowError` spells it: the text comes
+/// from the platform's C library, so Python's status differs by platform.
+#[cfg(all(target_os = "linux", not(target_env = "musl")))]
+const ERANGE_TEXT: &str = "Numerical result out of range"; // glibc
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+const ERANGE_TEXT: &str = "Result not representable"; // musl
+#[cfg(not(target_os = "linux"))]
+const ERANGE_TEXT: &str = "Result too large"; // MSVC CRT, macOS/BSD libc
 
 /// CPython's `float_rem`.
 fn py_mod(vx: f64, wx: f64) -> f64 {

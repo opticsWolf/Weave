@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -31,6 +32,8 @@ if not hasattr(weave_rs, "PluginKernel"):
 ROOT = Path(__file__).resolve().parent.parent
 RUST = ROOT / "rust"
 GUESTS = RUST / "target" / "p4-guests"
+# The demo-kernels cdylib under its platform name.
+DEMO_LIB = {"win32": "demo_kernels.dll", "darwin": "libdemo_kernels.dylib"}.get(sys.platform, "libdemo_kernels.so")
 KINDS = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]
 
 
@@ -43,7 +46,7 @@ def library() -> Path:
                           "-p", "demo-kernels", "--lib", "--features", "library"], capture_output=True, text=True,
                          timeout=1800, env={**os.environ, "CARGO_TARGET_DIR": str(GUESTS)})
     assert out.returncode == 0, out.stderr[-3000:]
-    return GUESTS / "debug" / "libdemo_kernels.so"
+    return GUESTS / "debug" / DEMO_LIB
 
 
 def _write_set(root: Path, set_id: str, artefact: Path) -> Path:
@@ -153,7 +156,7 @@ def test_the_canvas_places_a_plugin_kind_and_the_watcher_reloads_it(loaded):
     watcher = watch_plugins(canvas, host, interval_ms=10)
     try:
         assert watcher.tick() == [], "nothing changed"
-        artefact = set_dir / "bin" / "libdemo_kernels.so"
+        artefact = set_dir / "bin" / DEMO_LIB
         new = set_dir / "bin" / "new.so"
         new.write_bytes(artefact.read_bytes() + b"\0weave-canvas-reload")
         os.replace(new, artefact)

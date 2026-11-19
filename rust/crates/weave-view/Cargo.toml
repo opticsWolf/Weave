@@ -13,6 +13,8 @@ default = ["local"]
 local = ["dep:weave-control"]
 # Local::with_plugins: plugin sets in the in-process session.
 plugins = ["local", "weave-control/plugins"]
+# ... and WASM components among them (wasmtime).
+plugins-wasm = ["plugins", "weave-control/plugins-wasm"]
 
 [dependencies]
 serde_json.workspace = true

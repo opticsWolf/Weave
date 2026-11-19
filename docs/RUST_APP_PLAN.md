@@ -99,6 +99,15 @@ They run roughly in order. M3–M6 can overlap once M2 stands.
 4. **Rebuild `weave_rs`.** `maturin develop` it into developenv, then run the canvas and undo suites with `WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1`.
 5. **Mark the review as superseded.** Its §6.2/§7.2 widget gap and §4 Python options are replaced by §1–§3 here.
 
+**Status (2026-11-19, Windows):**
+- Lace-gpui `v0.0.3` is tagged on `main` (`707d4ef`). `weave-gpui` pins it and `lace-widgets` (unused until M3).
+- New feature `plugins-wasm` in `weave-view` and `weave-gpui` passes through to `weave-control/plugins-wasm`.
+- `cargo build --release --features plugins-wasm` builds. The 34 shell and unit tests pass in a debug build; they need one, because `debug_selector` exists only with debug assertions.
+- `weave_rs` is rebuilt into developenv. With `WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1`, the rust, undo, canvas, control, document, panel-surface, GPUI-gate and plugin-provider tests pass. The WASM component test passes once the `wasm32-wasip2` target is installed (`rustup target add wasm32-wasip2`).
+- Two portability bugs found and fixed:
+  - the plugin tests used Linux artefact names (`libdemo_kernels.so`, `demo-kernels-process`);
+  - the arithmetic kernel hard-coded glibc's `strerror(ERANGE)` text, and now uses the platform's wording, as CPython does.
+
 ### M1 — The Rust engine under today's Python app (1–2 weeks)
 
 This is the review's Phase 2. It keeps current users on the new engine while the Rust app grows.

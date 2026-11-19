@@ -37,6 +37,8 @@ from weave.control import ControlClient, ControlError, LocalControl, headless_do
 ROOT = Path(__file__).resolve().parent.parent
 RUST = ROOT / "rust"
 GUESTS = RUST / "target" / "p4-guests"
+# The demo-kernels cdylib under its platform name.
+DEMO_LIB = {"win32": "demo_kernels.dll", "darwin": "libdemo_kernels.dylib"}.get(sys.platform, "libdemo_kernels.so")
 KINDS = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]
 
 
@@ -49,7 +51,7 @@ def library() -> Path:
                           "-p", "demo-kernels", "--lib", "--features", "library"], capture_output=True, text=True,
                          timeout=1800, env={**os.environ, "CARGO_TARGET_DIR": str(GUESTS)})
     assert out.returncode == 0, out.stderr[-3000:]
-    return GUESTS / "debug" / "libdemo_kernels.so"
+    return GUESTS / "debug" / DEMO_LIB
 
 
 @pytest.fixture(scope="module")
