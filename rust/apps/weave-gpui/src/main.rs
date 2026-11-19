@@ -151,6 +151,7 @@ fn main() {
         window.file.remember(&path);
         window.file.path = Some(path);
         window.file.sections = sections;
+        window.take_file_panels();
     }
     // `--theme` first, then the settings' theme, then dark; `--theme
     // FILE.json` loads a theme file.

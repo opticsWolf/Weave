@@ -82,26 +82,52 @@ impl Panel {
 pub struct Layout {
     pub name: String,
     pub panels: Vec<Panel>,
+    /// This app's dock arrangement ([`DOCK_KEY`]).
     pub dock: J,
+    /// The Qt app's Lace dock layout (`"layout"`), as the file brought it:
+    /// written back untouched until the layout is saved over here.
+    pub qt_dock: J,
 }
 
 impl Layout {
     fn to_json(&self) -> J {
-        let (dynamic, stat): (Vec<&Panel>, Vec<&Panel>) =
-            self.panels.iter().partition(|p| matches!(p.kind, PanelKind::Inspector { .. }));
-        let mut panels = json!({
-            "dynamic": dynamic.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
-            "static": stat.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
-        });
-        if !self.dock.is_null() {
-            panels["layout"] = self.dock.clone();
-        }
-        json!({"name": self.name, "panels": panels})
+        json!({"name": self.name, "panels": panel_state(&self.panels, &self.dock, &self.qt_dock)})
     }
 
     fn from_json(v: &J) -> Option<Layout> {
         let name = v["name"].as_str().map(str::trim).filter(|n| !n.is_empty())?.to_string();
-        let state = v["panels"].as_object()?;
+        let (panels, dock, qt_dock) = read_panel_state(&v["panels"])?;
+        Some(Layout { name, panels, dock, qt_dock })
+    }
+}
+
+/// The key of this app's dock arrangement in a panel state. The Qt app's
+/// Lace dock keeps its own under `"layout"`, a shape this one cannot read
+/// (nor it this one's); each app writes its own key and leaves the other's
+/// alone.
+pub const DOCK_KEY: &str = "gpui_layout";
+
+/// A panel state as the Qt file has it: `dynamic` (inspectors), `static`
+/// (mirrors), and the docks' arrangements.
+fn panel_state(panels: &[Panel], dock: &J, qt_dock: &J) -> J {
+    let (dynamic, stat): (Vec<&Panel>, Vec<&Panel>) = panels.iter().partition(|p| matches!(p.kind, PanelKind::Inspector { .. }));
+    let mut state = json!({
+        "dynamic": dynamic.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+        "static": stat.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+    });
+    if !dock.is_null() {
+        state[DOCK_KEY] = dock.clone();
+    }
+    if !qt_dock.is_null() {
+        state["layout"] = qt_dock.clone();
+    }
+    state
+}
+
+/// A panel state's panels, this app's arrangement and the Qt app's.
+fn read_panel_state(v: &J) -> Option<(Vec<Panel>, J, J)> {
+    {
+        let state = v.as_object()?;
         let mut panels = Vec::new();
         for e in state.get("dynamic").and_then(J::as_array).into_iter().flatten() {
             let title = e["title"].as_str().unwrap_or(INSPECTOR).to_string();
@@ -118,7 +144,8 @@ impl Layout {
                 hidden: e["hidden"].as_bool().unwrap_or(false),
             });
         }
-        Some(Layout { name, panels, dock: state.get("layout").cloned().unwrap_or(J::Null) })
+        let get = |k: &str| state.get(k).cloned().unwrap_or(J::Null);
+        Some((panels, get(DOCK_KEY), get("layout")))
     }
 }
 
@@ -277,7 +304,7 @@ impl Panels {
         if !self.can_add_layout() || self.layout_name_problem(name, None).is_some() {
             return false;
         }
-        self.layouts.push(Layout { name: name.to_string(), panels: self.panels.clone(), dock });
+        self.layouts.push(Layout { name: name.to_string(), panels: self.panels.clone(), dock, qt_dock: J::Null });
         self.active = Some(name.to_string());
         true
     }
@@ -288,6 +315,8 @@ impl Panels {
         let Some(l) = self.layouts.iter_mut().find(|l| l.name == name) else { return false };
         l.panels = panels;
         l.dock = dock;
+        // The Qt app's arrangement was of the old panels.
+        l.qt_dock = J::Null;
         self.active = Some(name.to_string());
         true
     }
@@ -352,6 +381,34 @@ impl Panels {
             }
         }
         self.active = v["active_layout"].as_str().filter(|n| self.layout(n).is_some()).map(String::from);
+    }
+
+    /// The graph file's `"panels"` section, the Qt app's shape: the panels
+    /// open now (the dock arranged as *dock*), the layouts and the active
+    /// one.
+    pub fn document_json(&self, dock: J) -> J {
+        let mut v = panel_state(&self.panels, &dock, &J::Null);
+        if let (Some(v), J::Object(layouts)) = (v.as_object_mut(), self.layouts_json()) {
+            v.extend(layouts);
+        }
+        v
+    }
+
+    /// Take a graph file's `"panels"` section (`null` for a file without
+    /// one), as the Qt app does: its layouts replace these, and the active
+    /// layout's panels, else the panels it saved, replace the open ones,
+    /// but those whose node *exists* says is gone. The dock arrangement to
+    /// lay them out by; `None` leaves the open panels as they are (a file
+    /// without panels).
+    pub fn read_document(&mut self, v: &J, exists: impl Fn(&str) -> bool) -> Option<J> {
+        self.read_layouts(v);
+        if let Some(name) = self.active.clone() {
+            return self.apply_layout(&name, exists).map(|l| l.dock);
+        }
+        let (panels, dock, _) = read_panel_state(v)?;
+        self.panels = panels;
+        self.retain_nodes(exists);
+        Some(dock)
     }
 }
 
@@ -477,6 +534,46 @@ mod tests {
             p.add_layout(&n, J::Null);
         }
         assert_eq!(p.layouts.len(), MAX_LAYOUTS);
+    }
+
+    #[test]
+    fn a_documents_panels_round_trip_and_keep_the_qt_apps_dock_layout() {
+        let mut p = Panels::with_inspector();
+        p.mirror("n1", "Float");
+        p.add_layout("Edit", json!({"gpui": 1}));
+        p.close_all();
+        p.active = None;
+        let doc = p.document_json(json!({"now": 1}));
+        assert_eq!(doc[DOCK_KEY], json!({"now": 1}));
+        assert_eq!(doc["static"], json!([]));
+        assert_eq!(doc["layouts"][0]["panels"]["static"][0]["node_uuid"], "n1");
+
+        // Without an active layout, the saved panels open.
+        let mut q = Panels::with_inspector();
+        q.mirror("n2", "Other");
+        assert_eq!(q.read_document(&doc, |_| true), Some(json!({"now": 1})));
+        assert!(q.panels.is_empty());
+        assert_eq!(q.layout_names(), ["Edit"]);
+
+        // With one, its panels; the gone node's mirror stays shut.
+        let mut doc = doc;
+        doc["active_layout"] = json!("Edit");
+        assert_eq!(q.read_document(&doc, |u| u != "n1"), Some(json!({"gpui": 1})));
+        assert_eq!(q.panels.len(), 1);
+
+        // A Qt file's Lace layout comes back as it went.
+        let qt = json!({"dynamic": [], "static": [], "layouts": [
+            {"name": "Qt", "panels": {"dynamic": [], "static": [], "layout": {"lace": true}}}]});
+        let mut r = Panels::default();
+        assert_eq!(r.read_document(&qt, |_| true), Some(J::Null));
+        assert_eq!(r.document_json(J::Null)["layouts"][0]["panels"]["layout"], json!({"lace": true}));
+        r.replace_layout("Qt", J::Null);
+        assert!(r.document_json(J::Null)["layouts"][0]["panels"].get("layout").is_none(), "saved over here, it is ours");
+
+        // A file without panels keeps the open ones, and drops the layouts.
+        assert_eq!(q.read_document(&J::Null, |_| true), None);
+        assert_eq!(q.panels.len(), 1);
+        assert!(q.layouts.is_empty());
     }
 
     #[test]

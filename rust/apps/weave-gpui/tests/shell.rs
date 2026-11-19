@@ -713,16 +713,17 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     s.vcx.run_until_parked();
     assert_eq!(keys(&mut s), [FIRST_INSPECTOR.to_string()]);
 
-    // Manage Layouts: a copy, kept; the settings file has both.
+    // Manage Layouts: a copy, kept; the session has unsaved changes, and
+    // the settings file no layouts (they live in the graph file).
     s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.manage_layouts(window, cx)));
     s.vcx.run_until_parked();
     click(&mut s, "layout-row:0:copy".into());
     click(&mut s, "layouts:ok".into());
     assert!(!s.view.read_with(&s.vcx, |w, _| w.managing_layouts()));
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), ["Layout 1", "Layout 1 copy"]);
-    let saved: J = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
-    assert_eq!(saved["layouts"]["layouts"].as_array().map(Vec::len), Some(2));
-    assert_eq!(saved["layouts"]["active_layout"], json!("Layout 1"));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.unsaved()));
+    let saved: J = std::fs::read_to_string(&settings).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(J::Null);
+    assert!(saved.get("layouts").is_none());
 
     // A node that goes takes its mirror with it.
     s.view.update(&mut s.vcx, |w, cx| {
@@ -866,5 +867,74 @@ fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &
     s.view.update(&mut s.vcx, |w, cx| w.save_to(&kept, cx)).unwrap();
     assert!(!dirty(&mut s));
     assert!(s.vcx.simulate_close(), "nothing unsaved: it closes");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx: &mut TestAppContext) {
+    use gpui_kit::component::dock::PanelId;
+    use weave_gpui::dock::FIRST_INSPECTOR;
+    use weave_view::panels::{mirror_key, DOCK_KEY};
+    let dir = scratch_dir("layouts");
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.sidebars().is_some() && w.dock_skin().is_some()), "Lace's dock and sidebars");
+
+    // Pinned to a sidebar, a panel leaves the dock but stays open.
+    let inspector = s.view.read_with(&s.vcx, |w, _| w.panel_entity(FIRST_INSPECTOR)).unwrap();
+    let id = PanelId::from(inspector.entity_id());
+    let sidebars = s.view.read_with(&s.vcx, |w, _| w.sidebars().cloned()).unwrap();
+    s.vcx.update(|window, cx| sidebars.update(cx, |sb, cx| sb.pin(id, None, window, cx)));
+    s.vcx.run_until_parked();
+    assert!(sidebars.read_with(&s.vcx, |sb, _| sb.is_pinned(id)));
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(FIRST_INSPECTOR).is_some()), "pinned is not closed");
+    // Closed while pinned, it leaves the sidebar too.
+    s.view.update(&mut s.vcx, |w, cx| w.close_panel(FIRST_INSPECTOR, cx));
+    s.vcx.run_until_parked();
+    assert!(!sidebars.read_with(&s.vcx, |sb, _| sb.is_pinned(id)));
+
+    // Layouts and the open panels are saved in the file, with the Qt
+    // app's own keys, and come back with it.
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.mirror_node(&m, cx);
+    });
+    s.vcx.run_until_parked();
+    let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).unwrap();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.unsaved()) && title(&mut s).contains('*'));
+    let path = dir.join("layouts.json");
+    s.view.update(&mut s.vcx, |w, cx| w.save_to(&path, cx)).unwrap();
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.unsaved()));
+    let file: J = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let panels = &file["panels"];
+    assert_eq!(panels["static"][0]["node_uuid"], json!(m));
+    assert!(panels[DOCK_KEY].is_object(), "the dock's arrangement");
+    assert_eq!(panels["layouts"][0]["name"], json!(name));
+    assert_eq!(panels["active_layout"], json!(name));
+
+    // A new session keeps the open panels but not the layouts.
+    s.view.update(&mut s.vcx, |w, cx| w.new_session(cx)).unwrap();
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.layouts.is_empty()));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)), "its node went");
+
+    // Opened again: the active layout's panels, the mirror among them.
+    s.view.update(&mut s.vcx, |w, cx| w.open_path(&path, cx)).unwrap();
+    s.vcx.run_until_parked();
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), [name.clone()]);
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
+    assert!(s.vcx.debug_bounds(leak(format!("{}/field:B", mirror_key(&m)))).is_some(), "in the dock");
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.unsaved()));
+
+    // A Qt file's Lace layout survives a save here.
+    let mut qt = file.clone();
+    qt["panels"]["layouts"][0]["panels"]["layout"] = json!({"lace": "qt"});
+    qt["panels"]["layouts"][0]["panels"].as_object_mut().unwrap().remove(DOCK_KEY);
+    let qt_path = dir.join("qt.json");
+    std::fs::write(&qt_path, serde_json::to_string(&qt).unwrap()).unwrap();
+    s.view.update(&mut s.vcx, |w, cx| w.open_path(&qt_path, cx)).unwrap();
+    s.vcx.run_until_parked();
+    s.view.update(&mut s.vcx, |w, cx| w.save_to(&qt_path, cx)).unwrap();
+    let back: J = serde_json::from_str(&std::fs::read_to_string(&qt_path).unwrap()).unwrap();
+    assert_eq!(back["panels"]["layouts"][0]["panels"]["layout"], json!({"lace": "qt"}));
     let _ = std::fs::remove_dir_all(&dir);
 }

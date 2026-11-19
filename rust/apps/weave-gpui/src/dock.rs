@@ -1,22 +1,27 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The window's dock (the kit's `DockArea`, as Qt hosts the canvas in
-//! Lace's): the canvas in the centre, and the node panels of
-//! `weave_view::panels` around it -- inspectors that follow the selection
-//! (or the node they are pinned to) and per-node mirrors -- which can be
-//! dragged into tabs and splits, hidden, shown and closed. A session layout
-//! keeps the panels and the dock's arrangement (`DockArea::dump`); applying
-//! one closes every panel and puts its own back where they were. Layouts
-//! are kept in the settings file, and Ctrl+1...9 (or Alt) apply them.
+//! The window's dock, Lace's as the Qt app hosts the canvas in it
+//! (`lace-gpui`'s geometry skin over the kit's `DockArea`, with Lace's
+//! auto-hide sidebars around it): the canvas in the centre, and the node
+//! panels of `weave_view::panels` around it -- inspectors that follow the
+//! selection (or the node they are pinned to) and per-node mirrors --
+//! which can be dragged into tabs and splits, pinned to a sidebar from
+//! their title bar, hidden, shown and closed. A session layout keeps the
+//! panels and the dock's arrangement (`DockArea::dump`); applying one
+//! closes every panel and puts its own back where they were. Layouts live
+//! in the graph file (`file.rs`), and Ctrl+1...9 (or Alt) apply them.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::dock::{
-    panel_handle, BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, DockSkin, Panel as DockPanel,
-    PanelControl, PanelEvent, PanelId, PanelInfo, PanelState,
+    panel_handle, BasePanel, BasePanelView, DockArea, DockAreaState, DockLayout, DockPlacement, Panel as DockPanel, PanelControl,
+    PanelEvent, PanelId, PanelInfo, PanelState,
 };
+use lace_gpui::geometry::{DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength};
+use lace_gpui::sidebar::Sidebars;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
@@ -214,8 +219,26 @@ impl InfoKey for PanelState {
 
 const DOCKS: [DockPlacement; 3] = [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom];
 
+/// Lace's dock look, from the theme the kit wears now: a 7px seam in the
+/// window colour between rounded, outlined panels, and a full-length
+/// splitter that shows on hover (Lace-gpui's flagship geometry).
+pub fn dock_style(cx: &App) -> DockGeometryStyle {
+    let theme = cx.theme();
+    DockGeometryStyle::new()
+        .gap(px(7.0))
+        .gap_outer(px(6.0))
+        .panel_radius(theme.radius_lg)
+        .outline(OutlineStyle::themed(px(1.0)))
+        .splitter(|s| {
+            s.thickness(px(3.0)).length(SplitterLength::Percent(1.0)).cap(SplitterCap::Rounded).colors(
+                SplitterColors::default().idle(theme.colors.background).hovered(theme.colors.primary).dragging(theme.colors.primary),
+            )
+        })
+}
+
 impl WeaveWindow {
-    /// The dock, made on the first frame: the canvas in the centre.
+    /// The dock, made on the first frame: the canvas in the centre, the
+    /// sidebars around it.
     fn ensure_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<DockArea> {
         if let Some(d) = &self.dock {
             return d.clone();
@@ -223,20 +246,43 @@ impl WeaveWindow {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         let (weave, this) = (cx.entity().downgrade(), cx.entity());
         let canvas = cx.new(|cx| CanvasPanel { weave, focus, _redraw: cx.observe(&this, |_, _, cx| cx.notify()) });
-        let (area, skin) = DockSkin::dock_area("weave", Some(1), window, cx);
+        let (area, skin) = GeometryDockSkin::dock_area("weave", Some(1), dock_style(cx), window, cx);
         skin.set_close_button_visible(true, cx);
         let handle = panel_handle(canvas.clone());
         area.update(cx, |a, cx| {
             let center = DockLayout::tabs().panel_view(handle, cx);
             a.set_center(center, window, cx);
         });
+        let sidebars = cx.new(|cx| Sidebars::new(area.clone(), &skin, cx));
         self.canvas_panel = Some(canvas);
         self.dock = Some(area.clone());
+        self.dock_skin = Some(skin);
+        self.sidebars = Some(sidebars);
         area
     }
 
+    /// Restyle the dock for the theme the kit wears now.
+    pub(crate) fn restyle_dock(&self, cx: &mut App) {
+        if let Some(skin) = &self.dock_skin {
+            skin.set_style(dock_style(cx), cx);
+        }
+    }
+
+    fn pinned(&self, id: PanelId, cx: &App) -> bool {
+        self.sidebars.as_ref().is_some_and(|s| s.read(cx).is_pinned(id))
+    }
+
+    /// In the dock, or pinned out of it to a sidebar.
     fn in_dock(&self, id: PanelId, cx: &App) -> bool {
-        self.dock.as_ref().is_some_and(|d| d.read(cx).panel(id).is_some())
+        self.dock.as_ref().is_some_and(|d| d.read(cx).panel(id).is_some()) || self.pinned(id, cx)
+    }
+
+    /// Put a pinned panel back in the dock (to take it out, or lay the dock
+    /// out anew).
+    fn unpin(&self, id: PanelId, window: &mut Window, cx: &mut App) {
+        if let Some(s) = self.sidebars.clone().filter(|s| s.read(cx).is_pinned(id)) {
+            s.update(cx, |s, cx| s.unpin(id, window, cx));
+        }
     }
 
     fn panel_view(&mut self, key: &str, cx: &mut Context<Self>) -> Entity<NodePanel> {
@@ -252,6 +298,10 @@ impl WeaveWindow {
             focus: cx.focus_handle(),
             _redraw: cx.observe(&this, |_, _, cx| cx.notify()),
         });
+        // Its title bar's pin button sends it to a sidebar.
+        if let Some(s) = &self.sidebars {
+            s.update(cx, |s, _| s.pinnable(&v, None));
+        }
         self.panel_views.insert(key.to_string(), v.clone());
         v
     }
@@ -262,16 +312,16 @@ impl WeaveWindow {
     pub(crate) fn sync_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let area = self.ensure_dock(window, cx);
         let nodes = &self.canvas.graph.nodes;
-        if self.panels.retain_nodes(|u| nodes.contains_key(u)) {
-            self.save_settings();
-        }
+        self.panels.retain_nodes(|u| nodes.contains_key(u));
         if let Some(dock) = self.pending_layout.take() {
             self.arrange_dock(&area, dock, window, cx);
         }
         let views: Vec<(String, Entity<NodePanel>)> = self.panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (key, view) in views {
             let shown = self.panels.get(&key).is_some_and(|p| !p.hidden);
-            if !shown && self.in_dock(PanelId::from(view.entity_id()), cx) {
+            let id = PanelId::from(view.entity_id());
+            if !shown && self.in_dock(id, cx) {
+                self.unpin(id, window, cx);
                 area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
             }
             if self.panels.get(&key).is_none() {
@@ -307,6 +357,11 @@ impl WeaveWindow {
     /// panels that are shown.
     fn arrange_dock(&mut self, area: &Entity<DockArea>, dock: J, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
+        // The layout places every panel; none stays in a sidebar.
+        let pinned: Vec<PanelId> = self.panel_views.values().map(|v| PanelId::from(v.entity_id())).collect();
+        for id in pinned {
+            self.unpin(id, window, cx);
+        }
         let mut views: HashMap<String, Arc<dyn BasePanelView>> = HashMap::new();
         if let Some(c) = &self.canvas_panel {
             views.insert(CANVAS_KEY.to_string(), panel_handle(c.clone()));
@@ -369,6 +424,17 @@ impl WeaveWindow {
         self.dock.as_ref()
     }
 
+    /// The dock's sidebars, which the window draws in its place (tests
+    /// read them).
+    pub fn sidebars(&self) -> Option<&Entity<Sidebars>> {
+        self.sidebars.as_ref()
+    }
+
+    /// The dock's Lace skin (tests read its style).
+    pub fn dock_skin(&self) -> Option<&Rc<GeometryDockSkin>> {
+        self.dock_skin.as_ref()
+    }
+
     /// Panel *key*'s view, while it has one (tests read it).
     pub fn panel_entity(&self, key: &str) -> Option<Entity<NodePanel>> {
         self.panel_views.get(key).cloned()
@@ -414,7 +480,7 @@ impl WeaveWindow {
         let name = self.panels.unused_layout_name("Layout");
         let dock = self.dock_state(cx);
         let added = self.panels.add_layout(&name, dock);
-        self.save_settings();
+        self.file.layouts_changed |= added;
         cx.notify();
         added.then_some(name)
     }
@@ -423,18 +489,18 @@ impl WeaveWindow {
     pub fn replace_layout(&mut self, cx: &mut Context<Self>) {
         let Some(name) = self.panels.active.clone() else { return };
         let dock = self.dock_state(cx);
-        self.panels.replace_layout(&name, dock);
-        self.save_settings();
+        self.file.layouts_changed |= self.panels.replace_layout(&name, dock);
         cx.notify();
     }
 
     /// Apply layout *name*: every panel closes, its own come back where
-    /// they were (on the next frame, which has the window).
+    /// they were (on the next frame, which has the window). Chrome, like
+    /// the viewport: the file is not changed by it (the next save records
+    /// it as the active layout).
     pub fn apply_layout(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         let nodes = &self.canvas.graph.nodes;
         let Some(layout) = self.panels.apply_layout(name, |u| nodes.contains_key(u)) else { return false };
         self.pending_layout = Some(layout.dock);
-        self.save_settings();
         cx.notify();
         true
     }
@@ -491,10 +557,11 @@ impl WeaveWindow {
             cx.notify();
             return false;
         }
+        let before = (self.panels.layouts.clone(), self.panels.active.clone());
         self.panels.edit_layouts(&d.entries);
+        self.file.layouts_changed |= before != (self.panels.layouts.clone(), self.panels.active.clone());
         self.layout_draft = None;
         self.layout_names.clear();
-        self.save_settings();
         cx.notify();
         true
     }

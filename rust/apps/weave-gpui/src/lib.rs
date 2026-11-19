@@ -359,6 +359,9 @@ pub struct WeaveWindow {
     pub panels: weave_view::panels::Panels,
     /// The dock: the canvas, and the panels' views by key.
     dock: Option<Entity<gpui_kit::component::dock::DockArea>>,
+    /// Lace's skin on it, and its sidebars (drawn in its place).
+    dock_skin: Option<std::rc::Rc<lace_gpui::geometry::GeometryDockSkin>>,
+    sidebars: Option<Entity<lace_gpui::sidebar::Sidebars>>,
     canvas_panel: Option<Entity<dock::CanvasPanel>>,
     panel_views: HashMap<String, Entity<dock::NodePanel>>,
     /// A layout's dock arrangement, applied on the next frame.
@@ -428,6 +431,8 @@ impl WeaveWindow {
             settings: None,
             panels: weave_view::panels::Panels::with_inspector(),
             dock: None,
+            dock_skin: None,
+            sidebars: None,
             canvas_panel: None,
             panel_views: HashMap::new(),
             pending_layout: None,
@@ -452,6 +457,7 @@ impl WeaveWindow {
         }
         self.canvas.set_metrics(metrics_for(&theme));
         self.theme = theme;
+        self.restyle_dock(cx);
         true
     }
 
@@ -2223,7 +2229,7 @@ impl WeaveWindow {
             .child(SharedString::from(format!(
                 "rev {}{}",
                 self.canvas.graph.revision,
-                if self.canvas.graph.dirty { " *" } else { "" }
+                if self.unsaved() { " *" } else { "" }
             )))
             .children(self.status.clone().map(|s| {
                 div().text_color(cx.theme().danger).debug_selector(sel("status".into())).child(SharedString::from(s))
@@ -2243,7 +2249,7 @@ impl Render for WeaveWindow {
         }
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
-        let dock = self.dock.clone();
+        let dock = self.sidebars.clone();
         let dialog = self.layouts_dialog(cx);
         let mut root = div()
             .size_full()

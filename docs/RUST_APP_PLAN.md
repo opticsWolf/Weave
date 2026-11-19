@@ -176,7 +176,15 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Tests: `tests/shell.rs::a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own`, `unsaved_changes_are_asked_about_before_new_and_before_the_window_closes`.
   - Not done: Qt's load report (ghosted or degraded nodes) and its "save a graph that did not fully load" warning. Dropped wires and groups only show in the status line.
   - Noticed: with File as the canvas menu's first entry, a panels test could no longer find the Panels menu's "Close All Panels" entry. Putting File last fixed it. The cause is not confirmed; the likeliest one is the menu's fixed room (`MENU_ROOM`) clipping a longer menu, so long menus may need a look.
-- Next: the Lace dock.
+- Done: the Lace dock.
+  - The dock is Lace-gpui's: `GeometryDockSkin` with the flagship geometry, restyled when the theme changes. It sits inside Lace's auto-hide `Sidebars`, and the window draws the sidebars. Every node panel can be pinned to a sidebar from its title bar. A pinned panel stays open; hiding or closing it unpins it first, and applying a layout unpins every panel.
+  - Layouts live in the graph file's `"panels"` section, in the Qt app's shape: `dynamic`, `static`, `layouts` and `active_layout`. Opening a file opens its active layout, else the panels it was saved with. A file without the section keeps the open panels and drops the layouts. The settings file no longer holds layouts, and older settings files' `layouts` are not read.
+  - The two apps' dock arrangements differ in shape, so each writes its own key: this app writes `gpui_layout`, and the Qt app's Lace `layout` inside each saved layout is written back untouched. When a layout is saved over here, its Qt `layout` is dropped, because it described the old panels. The top-level Qt `layout` (the open panels' arrangement) is not kept across a save here.
+  - Adding, replacing or editing layouts marks the session unsaved (the title's `*`, and the unsaved-changes question). In Qt these are undoable document steps; here they are not on the undo stack. Applying a layout is chrome and changes nothing in the file.
+  - Not kept: which panels are pinned to sidebars. `DockArea::dump` leaves them out, so a layout restores them into the dock.
+  - Tests: `tests/shell.rs::the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts`, plus `weave-view` `panels::tests::a_documents_panels_round_trip_and_keep_the_qt_apps_dock_layout`.
+  - Not checked by eye: the tests cover behaviour only, not how the dock looks in a running window.
+- Next: legacy `--connect`, then the parity items.
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 

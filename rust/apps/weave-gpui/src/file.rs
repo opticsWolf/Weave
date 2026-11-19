@@ -10,7 +10,10 @@
 //! A file is `session.save`'s text (`weave-document-1`). The top-level
 //! keys a file brings that Weave does not own (`session.load`'s
 //! `sections`, such as the Qt app's) are written back on save, so a file
-//! round-trips through this window unchanged.
+//! round-trips through this window unchanged -- but `"panels"`, which the
+//! window writes as the Qt app does: the open panels, the session layouts
+//! and the active one (`weave_view::panels::Panels::document_json`). A file
+//! opens its active layout, else the panels it was saved with.
 
 use std::path::{Path, PathBuf};
 
@@ -63,6 +66,10 @@ pub struct SessionFile {
     pub recent: Vec<PathBuf>,
     /// The person said to close without saving.
     pub(crate) closing: bool,
+    /// The layouts changed since the file was saved or opened (the Qt app
+    /// makes these undoable steps of the document; here they only mark it
+    /// unsaved).
+    pub(crate) layouts_changed: bool,
     /// The title the window shows now.
     pub(crate) title: String,
 }
@@ -116,7 +123,25 @@ impl WeaveWindow {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| UNTITLED.to_string());
-        format!("{name}{} — Weave", if self.canvas.graph.dirty { " *" } else { "" })
+        format!("{name}{} — Weave", if self.unsaved() { " *" } else { "" })
+    }
+
+    /// Whether the session has changes the file does not: the graph's, or
+    /// the layouts'.
+    pub fn unsaved(&self) -> bool {
+        self.canvas.graph.dirty || self.file.layouts_changed
+    }
+
+    /// Take the panels and layouts of the file's `"panels"` section (none
+    /// for a file without one: the open panels stay, the layouts go); the
+    /// dock is arranged on the next frame.
+    pub fn take_file_panels(&mut self) {
+        let nodes = &self.canvas.graph.nodes;
+        let section = self.file.sections.get("panels").cloned().unwrap_or(J::Null);
+        if let Some(dock) = self.panels.read_document(&section, |u| nodes.contains_key(u)) {
+            self.pending_layout = Some(dock);
+        }
+        self.file.layouts_changed = false;
     }
 
     /// Show [`WeaveWindow::title_text`] in *window*'s title bar, when it
@@ -170,6 +195,7 @@ impl WeaveWindow {
         self.file.sections = J::Null;
         self.status = None;
         self.switched(cx);
+        self.take_file_panels();
         Ok(())
     }
 
@@ -192,6 +218,7 @@ impl WeaveWindow {
                 self.file.path = None;
                 self.file.sections = J::Null;
                 self.switched(cx);
+                self.take_file_panels();
                 return Err(format!("{}: {e}", path.display()));
             }
         };
@@ -203,19 +230,23 @@ impl WeaveWindow {
             + loaded["dropped_groups"].as_array().map_or(0, Vec::len);
         self.status = (dropped > 0).then(|| format!("{}: {dropped} wire(s) or group(s) did not load", path.display()));
         self.switched(cx);
+        self.take_file_panels();
         Ok(())
     }
 
     /// Save the session to *path* (it becomes the file), and mark it clean.
     pub fn save_to(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<(), String> {
-        let saved = self
-            .canvas
-            .client
-            .call("session.save", json!({"sections": self.file.sections}))
-            .map_err(|e| e.to_string())?;
+        let mut sections = match &self.file.sections {
+            J::Object(_) => self.file.sections.clone(),
+            _ => json!({}),
+        };
+        sections["panels"] = self.panels.document_json(self.dock_state(cx));
+        let saved = self.canvas.client.call("session.save", json!({"sections": sections})).map_err(|e| e.to_string())?;
         let text = saved["text"].as_str().ok_or("session.save gave no text")?;
         write_whole(path, text)?;
         self.canvas.client.call("history.mark_clean", json!({})).map_err(|e| e.to_string())?;
+        self.file.sections = sections;
+        self.file.layouts_changed = false;
         self.file.path = Some(path.to_path_buf());
         self.file.remember(path);
         self.save_settings();
@@ -227,7 +258,7 @@ impl WeaveWindow {
     /// Run *then* now if nothing is unsaved; else ask Save, Don't Save or
     /// Cancel, and run it after a save or a Don't Save.
     pub fn ask_unsaved(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.canvas.graph.dirty {
+        if !self.unsaved() {
             then(self, window, cx);
             return;
         }
@@ -361,7 +392,7 @@ impl WeaveWindow {
     /// the person has answered); else ask, and close after a save or a
     /// Don't Save.
     pub fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.file.closing || !self.canvas.graph.dirty {
+        if self.file.closing || !self.unsaved() {
             return true;
         }
         self.ask_unsaved(
