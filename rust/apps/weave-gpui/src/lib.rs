@@ -63,6 +63,7 @@ use serde_json::{json, Value as J};
 pub use weave_view;
 
 pub mod dock;
+pub mod file;
 pub mod icons;
 pub mod map;
 pub mod pulse;
@@ -220,6 +221,7 @@ pub fn bind_keys(cx: &mut gpui_kit::App) {
     cx.bind_keys(bindings);
     menu::bind_menu_keys(cx);
     title::bind_title_keys(cx);
+    file::bind_file_keys(cx);
 }
 
 fn hsla(c: Rgba) -> Hsla {
@@ -365,6 +367,8 @@ pub struct WeaveWindow {
     layout_draft: Option<weave_view::panels::LayoutDraft>,
     layout_names: Vec<Entity<InputState>>,
     layout_problem: Option<String>,
+    /// The session file: where it is, Recent Files, the title shown.
+    pub file: file::SessionFile,
 }
 
 fn sel(s: String) -> impl FnOnce() -> String {
@@ -430,6 +434,7 @@ impl WeaveWindow {
             layout_draft: None,
             layout_names: Vec::new(),
             layout_problem: None,
+            file: file::SessionFile::default(),
         }
     }
 
@@ -2203,6 +2208,7 @@ impl WeaveWindow {
             .text_color(cx.theme().foreground)
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(self.file_tool(cx))
             .child(self.tool("undo", "Undo", |w, cx| w.undo(cx), cx))
             .child(self.tool("redo", "Redo", |w, cx| w.redo(cx), cx))
             .child(self.tool("evaluate", "Evaluate", |w, cx| w.evaluate(cx), cx))
@@ -2262,7 +2268,12 @@ impl Render for WeaveWindow {
             )*};
         }
         canvas_actions!(on);
-        root
+        // The file commands act wherever the keyboard is in the window.
+        self.show_title(window);
+        root.on_action(cx.listener(|this, _: &file::NewSession, window, cx| this.new_session_asking(window, cx)))
+            .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| this.open_asking(window, cx)))
+            .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| this.save_then(None, window, cx)))
+            .on_action(cx.listener(|this, _: &file::SaveSessionAs, window, cx| this.save_as_then(None, window, cx)))
     }
 }
 

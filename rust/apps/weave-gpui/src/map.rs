@@ -85,6 +85,7 @@ impl WeaveWindow {
             }
         }
         self.saved_theme = saved["theme"].as_str().map(String::from);
+        self.file.read_recent(&saved);
         // The active layout's panels open, as a Qt file opens its own.
         self.panels.read_layouts(&saved["layouts"]);
         if let Some(name) = self.panels.active.clone() {
@@ -110,6 +111,7 @@ impl WeaveWindow {
         saved["theme"] = json!(self.theme.name);
         saved["theme_files"] = json!(self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>());
         saved["layouts"] = self.panels.layouts_json();
+        saved["recent_files"] = self.file.recent_json();
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

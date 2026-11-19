@@ -735,3 +735,136 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     assert!(!s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("weave-gpui-file-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn dirty(s: &mut Shell) -> bool {
+    refresh(s);
+    s.view.read_with(&s.vcx, |w, _| w.canvas.graph.dirty)
+}
+
+fn title(s: &mut Shell) -> String {
+    s.view.read_with(&s.vcx, |w, _| w.title_text())
+}
+
+fn node_count(s: &mut Shell) -> usize {
+    s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.len())
+}
+
+#[gpui_kit::test]
+fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx: &mut TestAppContext) {
+    let dir = scratch_dir("cycle");
+    let mut s = open(cx, Box::new(Local::native()));
+    assert_eq!(title(&mut s), "Untitled — Weave");
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    assert!(dirty(&mut s));
+    assert_eq!(title(&mut s), "Untitled * — Weave", "an edit marks the title");
+
+    let first = dir.join("graph.json");
+    s.view.update(&mut s.vcx, |w, cx| w.save_to(&first, cx)).unwrap();
+    assert!(!dirty(&mut s), "a save is the clean mark");
+    assert_eq!(title(&mut s), "graph.json — Weave");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.recent.clone()), [first.clone()]);
+
+    // An undo back to the saved state is clean again.
+    call(&mut s, "param.set", json!({"uid": a, "name": "B", "value": 5.0}));
+    assert!(dirty(&mut s));
+    s.view.update(&mut s.vcx, |w, cx| w.undo(cx));
+    assert!(!dirty(&mut s), "undone back to the file");
+
+    s.view.update(&mut s.vcx, |w, cx| w.new_session(cx)).unwrap();
+    refresh(&mut s);
+    assert_eq!(node_count(&mut s), 0, "New empties the graph");
+    assert!(!dirty(&mut s) && title(&mut s) == "Untitled — Weave");
+    assert!(s.vcx.debug_bounds(leak(format!("node:{a}"))).is_none(), "and its nodes are not drawn");
+
+    s.view.update(&mut s.vcx, |w, cx| w.open_path(&first, cx)).unwrap();
+    refresh(&mut s);
+    assert_eq!(node_count(&mut s), 1);
+    assert_eq!(param(&mut s, &a, "B"), json!(2.0), "as saved");
+    assert!(!dirty(&mut s) && title(&mut s) == "graph.json — Weave");
+    assert!(s.vcx.debug_bounds(leak(format!("node:{a}"))).is_some(), "drawn");
+
+    // Keys of the file that Weave does not own go back on save.
+    let mut text: J = serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
+    text["qt_view"] = json!({"zoom": 1.5});
+    let foreign = dir.join("foreign.json");
+    std::fs::write(&foreign, text.to_string()).unwrap();
+    s.view.update(&mut s.vcx, |w, cx| w.open_path(&foreign, cx)).unwrap();
+    let copy = dir.join("copy.json");
+    s.view.update(&mut s.vcx, |w, cx| w.save_to(&copy, cx)).unwrap();
+    let saved: J = serde_json::from_str(&std::fs::read_to_string(&copy).unwrap()).unwrap();
+    assert_eq!(saved["qt_view"], json!({"zoom": 1.5}));
+    assert_eq!(saved["nodes"], text["nodes"], "the nodes round-trip unchanged");
+    assert_eq!(
+        s.view.read_with(&s.vcx, |w, _| w.file.recent.clone()),
+        [copy.clone(), foreign.clone(), first.clone()],
+        "newest first"
+    );
+    // The toolbar's File menu: the commands, Recent Files, and Open.
+    click(&mut s, "tool:file".into());
+    for entry in ["menu:file:new", "menu:file:save", "menu:file:save-as", "menu:recent:0", "menu:recent:2", "menu:file:open"] {
+        assert!(s.vcx.debug_bounds(leak(entry.to_string())).is_some(), "{entry} listed");
+    }
+    click(&mut s, "menu:recent:2".into());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.path.clone()), Some(first.clone()), "a recent file opens");
+    s.view.update(&mut s.vcx, |w, cx| w.open_path(&copy, cx)).unwrap();
+
+    // A file that is not a session leaves this one as it is.
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, "{\"x\": 1}").unwrap();
+    assert!(s.view.update(&mut s.vcx, |w, cx| w.open_path(&bad, cx)).is_err());
+    assert_eq!(node_count(&mut s), 1);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.path.clone()), Some(copy));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
+fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &mut TestAppContext) {
+    let dir = scratch_dir("ask");
+    let mut s = open(cx, Box::new(Local::native()));
+    let view = s.view.clone();
+    s.vcx.update(|window, cx| WeaveWindow::guard_close(&view, window, cx));
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    assert!(dirty(&mut s));
+
+    // New: Cancel keeps everything.
+    s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.new_session_asking(window, cx)));
+    s.vcx.run_until_parked();
+    assert!(s.vcx.has_pending_prompt(), "asked");
+    s.vcx.simulate_prompt_answer("Cancel");
+    s.vcx.run_until_parked();
+    assert_eq!(node_count(&mut s), 1);
+
+    // New: Save asks where (no file yet), saves, then starts anew.
+    s.vcx.update(|window, cx| s.view.update(cx, |w, cx| w.new_session_asking(window, cx)));
+    s.vcx.run_until_parked();
+    s.vcx.simulate_prompt_answer("Save");
+    s.vcx.run_until_parked();
+    let target = dir.join("kept");
+    let chosen = target.clone();
+    s.vcx.simulate_new_path_selection(move |_| Some(chosen));
+    s.vcx.run_until_parked();
+    let kept = dir.join("kept.json");
+    assert!(kept.is_file(), "saved, with the .json extension");
+    assert_eq!(node_count(&mut s), 0, "then started anew");
+
+    // Closing: Don't Save closes; a clean window closes without asking.
+    add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    assert!(dirty(&mut s));
+    assert!(!s.vcx.simulate_close(), "not yet: it asks");
+    s.vcx.run_until_parked();
+    assert!(s.vcx.has_pending_prompt());
+    s.vcx.simulate_prompt_answer("Cancel");
+    s.vcx.run_until_parked();
+    assert!(!s.vcx.has_pending_prompt());
+    s.view.update(&mut s.vcx, |w, cx| w.save_to(&kept, cx)).unwrap();
+    assert!(!dirty(&mut s));
+    assert!(s.vcx.simulate_close(), "nothing unsaved: it closes");
+    let _ = std::fs::remove_dir_all(&dir);
+}

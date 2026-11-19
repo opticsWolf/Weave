@@ -490,6 +490,22 @@ impl<C: Client> CanvasView<C> {
         Ok(uids)
     }
 
+    /// Read the whole graph again, as [`CanvasView::open`] does (another
+    /// session was opened, or a new one started): every node described,
+    /// the selection and any gesture dropped.
+    pub fn reread(&mut self) -> Result<(), ViewError> {
+        self.graph.load(&mut self.client)?;
+        let uids: Vec<String> = self.graph.ordered().map(|n| n.uid.clone()).collect();
+        for uid in uids {
+            self.graph.describe(&mut self.client, &uid)?;
+        }
+        self.selection.clear();
+        self.gesture = Gesture::Idle;
+        self.guides.clear();
+        self.relayout();
+        Ok(())
+    }
+
     /// Follow what changed on the server (another client, the user of a
     /// canvas, an evaluation); returns what was read back.
     pub fn sync(&mut self) -> Result<Stale, ViewError> {

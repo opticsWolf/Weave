@@ -116,14 +116,18 @@ fn main() {
             Err(e) => eprintln!("weave-gpui: plugins: {e}"),
         }
     }
+    let mut opened = None;
     if let Some(path) = session {
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             eprintln!("weave-gpui: cannot read {path}: {e}");
             std::process::exit(1)
         });
-        if let Err(e) = client.call("session.load", json!({"text": text})) {
-            eprintln!("weave-gpui: {path}: {e}");
-            std::process::exit(1);
+        match client.call("session.load", json!({"text": text})) {
+            Ok(loaded) => opened = Some((std::path::PathBuf::from(path), loaded["sections"].clone())),
+            Err(e) => {
+                eprintln!("weave-gpui: {path}: {e}");
+                std::process::exit(1);
+            }
         }
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
@@ -140,6 +144,13 @@ fn main() {
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
         window.use_settings(path);
+    }
+    // `--session FILE` is the window's file: Save writes it back.
+    if let Some((path, sections)) = opened {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        window.file.remember(&path);
+        window.file.path = Some(path);
+        window.file.sections = sections;
     }
     // `--theme` first, then the settings' theme, then dark; `--theme
     // FILE.json` loads a theme file.
@@ -170,11 +181,14 @@ fn main() {
         gpui_kit::open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
             cx,
-            move |_, cx| {
-                cx.new(move |cx| {
+            move |win, cx| {
+                let view = cx.new(move |cx| {
                     window.start_polling(Duration::from_millis(50), cx);
                     window
-                })
+                });
+                // Closing with unsaved changes asks first.
+                WeaveWindow::guard_close(&view, win, cx);
+                view
             },
         )
         .expect("a window");

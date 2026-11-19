@@ -412,6 +412,30 @@ pub trait Session {
         })?;
         Ok(out)
     }
+
+    /// Empty the graph for a new or another session (`session.clear`,
+    /// 1.1-draft): every group and node goes, and the history starts empty
+    /// and clean, as after a load. Returns how many nodes went.
+    fn clear(&mut self) -> Result<J, RpcError> {
+        let mut removed = 0;
+        self.graph(&mut |eng, doc| {
+            let groups: Vec<String> = doc.groups().map(|g| g.uid.clone()).collect();
+            for uid in groups {
+                doc.apply(eng, &Op::RemoveGroup { uid })?;
+            }
+            let uids: Vec<String> =
+                eng.node_ids().into_iter().filter_map(|id| eng.uid(id).ok().map(str::to_string)).collect();
+            for uid in &uids {
+                doc.apply(eng, &Op::RemoveNode { uid: uid.clone() })?;
+            }
+            removed = uids.len();
+            doc.history_mut().clear();
+            doc.history_mut().mark_clean();
+            Ok(())
+        })?;
+        self.settle()?;
+        Ok(json!({"removed": removed}))
+    }
 }
 
 fn no_plugins() -> RpcError {
@@ -1400,6 +1424,7 @@ impl Control {
                 let text = p.str("text")?;
                 s.load(&text)
             }
+            "session.clear" => s.clear(),
             "ops.normalize" => {
                 // The op schema round trip: `ops` as the server reads them
                 // (defaults filled in, a new node's uid chosen), nothing

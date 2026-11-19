@@ -1016,6 +1016,17 @@
         "required": [],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "session.clear",
+      "summary": "Empty the graph, for a new session or before `session.load` opens another: every group and node goes and the history starts empty and clean, as after a load (not an undo step). Returns how many nodes went.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
     }
   ]
 }

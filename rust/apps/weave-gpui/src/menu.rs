@@ -60,6 +60,8 @@ pub enum MenuTarget {
     Panels,
     /// The session layouts: apply, add, replace, manage.
     Layouts,
+    /// The session file: New, Save, Save As, Recent Files, Open.
+    File,
 }
 
 /// What a menu entry does.
@@ -116,6 +118,18 @@ pub enum MenuItem {
     ReplaceLayout,
     /// Rename, reorder, duplicate or remove layouts.
     ManageLayouts,
+    /// Open the File menu.
+    File,
+    /// A new, empty session.
+    NewSession,
+    /// Ask for a session file and open it.
+    OpenSession,
+    /// Save to the file (Save As without one).
+    SaveSession,
+    /// Ask where to save, and save there.
+    SaveSessionAs,
+    /// Open the Nth recent file.
+    OpenRecent(usize),
 }
 
 /// An open menu.
@@ -208,6 +222,7 @@ impl WeaveWindow {
                 out.push(("Themes".to_string(), "▸".to_string(), MenuItem::Themes, "menu:themes".into()));
                 out.push(("Panels".to_string(), "▸".to_string(), MenuItem::Panels, "menu:panels".into()));
                 out.push(("Layouts".to_string(), "▸".to_string(), MenuItem::Layouts, "menu:layouts".into()));
+                out.push(("File".to_string(), "▸".to_string(), MenuItem::File, "menu:file".into()));
                 out
             }
             MenuTarget::Panels => {
@@ -359,6 +374,23 @@ impl WeaveWindow {
             MenuTarget::Wire(_) => {
                 vec![("Delete Wire".to_string(), String::new(), MenuItem::DeleteWire, "menu:delete-wire".into())]
             }
+            MenuTarget::File => {
+                // The Qt canvas's File menu, in its order.
+                let keys = crate::file::KEYS;
+                let entry = |i: usize, item: MenuItem, id: &str| {
+                    (keys[i].0.to_string(), key_hint(keys[i].1), item, format!("menu:file:{id}"))
+                };
+                let mut out = vec![
+                    entry(0, MenuItem::NewSession, "new"),
+                    entry(2, MenuItem::SaveSession, "save"),
+                    entry(3, MenuItem::SaveSessionAs, "save-as"),
+                ];
+                out.extend(self.file.recent.iter().enumerate().map(|(i, p)| {
+                    (format!("{} {}", i + 1, p.display()), "recent".to_string(), MenuItem::OpenRecent(i), format!("menu:recent:{i}"))
+                }));
+                out.push(entry(1, MenuItem::OpenSession, "open"));
+                out
+            }
             MenuTarget::Drop { node, port, output } => c
                 .search_kinds_for(node, port, *output, &menu.query)
                 .into_iter()
@@ -458,6 +490,37 @@ impl WeaveWindow {
             }
             MenuItem::Layouts => {
                 self.open_menu(MenuTarget::Layouts, menu.at, window, cx);
+                return;
+            }
+            MenuItem::File => {
+                self.open_menu(MenuTarget::File, menu.at, window, cx);
+                return;
+            }
+            MenuItem::NewSession => {
+                self.close_menu(window, cx);
+                self.new_session_asking(window, cx);
+                return;
+            }
+            MenuItem::OpenSession => {
+                self.close_menu(window, cx);
+                self.open_asking(window, cx);
+                return;
+            }
+            MenuItem::SaveSession => {
+                self.close_menu(window, cx);
+                self.save_then(None, window, cx);
+                return;
+            }
+            MenuItem::SaveSessionAs => {
+                self.close_menu(window, cx);
+                self.save_as_then(None, window, cx);
+                return;
+            }
+            MenuItem::OpenRecent(i) => {
+                self.close_menu(window, cx);
+                if let Some(path) = self.file.recent.get(i).cloned() {
+                    self.open_path_asking(path, window, cx);
+                }
                 return;
             }
             MenuItem::AddInspector => {

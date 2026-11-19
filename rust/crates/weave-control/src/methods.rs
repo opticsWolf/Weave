@@ -402,6 +402,14 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             true,
             &[("uid", s(), false, "the node"), ("kind", s(), false, "a kind, for its form at defaults")],
         ),
+        m(
+            "session.clear",
+            "Empty the graph, for a new session or before `session.load` opens another: every group and node \
+           goes and the history starts empty and clean, as after a load (not an undo step). Returns how many \
+           nodes went.",
+            false,
+            &[],
+        ),
     ]
 }
 

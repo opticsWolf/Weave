@@ -167,7 +167,16 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Only `NodeDef` and `@node` nodes run this way. A set of Qt node classes (Silk today) defines none, so the worker says so and the set is refused. Those sets wait for M4's conversion.
   - Test: `weave-control/tests/native_plugins.rs::a_rust_only_weave_runs_a_python_sets_nodes_in_workers` (load, compute in a worker, edit a submodule, reload).
 - Unrelated, found while testing: `weave-provider`'s `a_native_kernel_that_ignores_cancellation_is_reported` fails (no WL211 for `DemoCounter`). It fails on the committed code too, so it is not from this work.
-- Next: the file lifecycle, then the Lace dock.
+- **File lifecycle:** done (`rust/apps/weave-gpui/src/file.rs`).
+  - The Qt canvas's File menu, in its order: New, Save, Save As…, Recent Files, Open…. It is reachable from a toolbar File button and as the last entry of the canvas menu. Keys: Ctrl+N, Ctrl+S, Ctrl+Shift+S, Ctrl+O, active anywhere in the window. Qt's Alt+1…9 for recent files are not bound, because GPUI uses them for layouts.
+  - New and Open empty the graph with a new control call, `session.clear` (weave-control 1.1-draft: groups and nodes go, the history starts empty and clean). A host without it (1.0) falls back to `node.remove` of every node. Open reads the file first, so a file that is not a session leaves the graph as it was.
+  - Save writes `session.save`'s text through a temporary file beside the target, then `history.mark_clean`. The top-level keys a file brings that Weave does not own (`session.load`'s `sections`) are written back, so a Qt file round-trips. Save As adds `.json` when no extension is given. `--session FILE` makes FILE the window's file.
+  - The dirty mark is the history's clean mark: the title reads `name * — Weave`, and an undo back to the saved state is clean again. New, Open, Open Recent and closing the window ask Save / Don't Save / Cancel; Save without a file asks where first.
+  - Recent Files (10, newest first) live in the settings file as `recent_files`.
+  - Tests: `tests/shell.rs::a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own`, `unsaved_changes_are_asked_about_before_new_and_before_the_window_closes`.
+  - Not done: Qt's load report (ghosted or degraded nodes) and its "save a graph that did not fully load" warning. Dropped wires and groups only show in the status line.
+  - Noticed: with File as the canvas menu's first entry, a panels test could no longer find the Panels menu's "Close All Panels" entry. Putting File last fixed it. The cause is not confirmed; the likeliest one is the menu's fixed room (`MENU_ROOM`) clipping a longer menu, so long menus may need a look.
+- Next: the Lace dock.
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 
