@@ -19,6 +19,12 @@ can build the definitions *MODULE* registers (``--bundled``: Weave's own
 suites) and the native kernels; ``--session`` loads a saved session first.
 No Qt is imported.
 
+``--canvas`` serves a Qt canvas instead, offscreen, over TCP (``--tcp``,
+default ``127.0.0.1:0``): the host for graphs whose nodes are still Qt node
+classes, which only a canvas can build. The GPUI window opens these with
+``--connect`` (or ``--legacy``, which starts this host itself); see
+:mod:`weave.control.canvas_host`.
+
 ``--drafts`` serves ``weave-control 1.1-draft`` too. With ``--plugins``,
 its ``plugins.*`` methods load the plugin sets under each ROOT (``--project``
 keeps the capability answers in DIR's ``.weave/grants.json``); a
@@ -31,11 +37,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-
-# No canvas here: definitions register as themselves, without Qt.
-os.environ.setdefault("WEAVE_HEADLESS", "1")
-
-from weave.control import headless_document, serve  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -56,7 +57,16 @@ def main(argv=None) -> int:
                    help="say yes to capabilities the project has not granted")
     s.add_argument("--watch", type=float, metavar="SECONDS", default=0.0,
                    help="with --plugins: reload components whose artefact changed, every SECONDS")
+    s.add_argument("--canvas", action="store_true",
+                   help="serve an offscreen Qt canvas over TCP, for graphs with Qt node classes")
     args = parser.parse_args(argv)
+    if args.canvas:
+        from weave.control.canvas_host import run
+        return run(args)
+
+    # No canvas here: definitions register as themselves, without Qt.
+    os.environ.setdefault("WEAVE_HEADLESS", "1")
+    from weave.control import headless_document, serve
 
     # Standard output is the transport: anything else goes to stderr.
     real_stdout = sys.stdout

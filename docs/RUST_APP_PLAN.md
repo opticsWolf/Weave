@@ -184,7 +184,19 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Not kept: which panels are pinned to sidebars. `DockArea::dump` leaves them out, so a layout restores them into the dock.
   - Tests: `tests/shell.rs::the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts`, plus `weave-view` `panels::tests::a_documents_panels_round_trip_and_keep_the_qt_apps_dock_layout`.
   - Not checked by eye: the tests cover behaviour only, not how the dock looks in a running window.
-- Next: legacy `--connect`, then the parity items.
+- Done: legacy graphs.
+  - `python -m weave.control serve --canvas` (`weave/control/canvas_host.py`) serves an offscreen Qt canvas over TCP (default `127.0.0.1:0`). This is the host for graphs whose nodes are Qt node classes.
+    - It always loads Weave's own suites. `--load MODULE` imports more, `--plugins ROOT` serves `plugins.*`, and `--session FILE` loads a file first.
+    - Loads go through the canvas's file commands, as File → Open does. It always serves the 1.1 draft.
+    - It prints `weave-control: listening on HOST:PORT` and stops once its last client has gone.
+  - `weave-gpui --connect ADDR` opens it, as before. `weave-gpui --legacy [--load MODULE ...]` starts a host of its own and connects to it (`src/legacy.rs`, `QtHost`).
+    - The interpreter is `--python`, else `$WEAVE_PYTHON`, else `python`. It needs PySide6 and `weave_rs`.
+    - `--plugins`, `--project` and `--grant-new` go to the host, and `--session` loads through it. The host stops with the window.
+  - The `serve` entry point now sets `WEAVE_HEADLESS` only for the headless server, not at import.
+  - A host must keep reading the canvas host's standard error: it writes Qt warnings there, and an unread pipe stops it once full.
+  - Tests: `tests/test_canvas_host.py` (a session of `PythonArithmeticNode` saved by one host, served by another with `--session`, then loaded again by the client); `weave-gpui` `tests/legacy.rs` (the window reads a Qt node class from a host of its own, and the host stops once the window has gone; it needs `$WEAVE_PYTHON` with PySide6 and `weave_rs`, else it is skipped) and `legacy::tests`.
+  - Not checked by eye: `--legacy` has not been run against a Silk graph in a real window. Silk's `bobine_server` fails to import here (`bobine_convert` is not installed), which also fails `tests/test_imports.py`; unrelated to this work.
+- Next: the parity items (the Configure Group dialog, ghost bodies, summary ports and tooltips on minimised nodes, per-widget menus).
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 

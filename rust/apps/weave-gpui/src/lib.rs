@@ -65,6 +65,7 @@ pub use weave_view;
 pub mod dock;
 pub mod file;
 pub mod icons;
+pub mod legacy;
 pub mod map;
 pub mod pulse;
 pub mod menu;
