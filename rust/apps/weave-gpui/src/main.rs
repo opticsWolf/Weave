@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
-//! [--plugins ROOT ... [--project DIR] [--grant-new]]`
+//! [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]`
+//!
+//! Python node sets run in workers on the app's own runtime when it has
+//! one (`runtime/python` and `runtime/site-packages` next to the
+//! executable), so no system Python is needed; `--python EXE` names
+//! another, and without either `$WEAVE_PYTHON` or the one on `PATH` runs
+//! them.
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
@@ -31,6 +37,34 @@ fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path:
     }))
 }
 
+/// The interpreter the plugin sets' Python workers run with, and where it
+/// came from: `--python EXE`, else the runtime the app carries next to its
+/// executable (`runtime/python`, `runtime/site-packages`), else
+/// `$WEAVE_PYTHON` or the one on `PATH`.
+#[cfg(feature = "plugins")]
+fn choose_python(explicit: Option<std::path::PathBuf>) -> String {
+    use weave_view::python::{bundled_python, python, set_python};
+    if let Some(exe) = explicit {
+        set_python(exe, None);
+        return format!("{} (--python)", python().0.display());
+    }
+    let app_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    if let Some((exe, path)) = app_dir.as_deref().and_then(bundled_python) {
+        set_python(exe, path);
+        return format!("{} (bundled)", python().0.display());
+    }
+    let from = if std::env::var_os("WEAVE_PYTHON").is_some() { "$WEAVE_PYTHON" } else { "PATH" };
+    format!("{} ({from})", python().0.display())
+}
+
+#[cfg(not(feature = "plugins"))]
+fn choose_python(explicit: Option<std::path::PathBuf>) -> String {
+    if explicit.is_some() {
+        eprintln!("weave-gpui: --python needs a build with the plugins feature; ignored");
+    }
+    String::new()
+}
+
 #[cfg(not(feature = "plugins"))]
 fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>, _: bool) -> Box<dyn Client> {
     eprintln!("weave-gpui: --plugins needs a build with the plugins feature (cargo run -p weave-gpui --features plugins)");
@@ -42,16 +76,18 @@ fn main() {
     let (mut connect, mut session) = (None, None);
     let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
+    let mut python_exe: Option<std::path::PathBuf> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
+            "--python" => python_exe = args.next().map(Into::into),
             "--session" => session = args.next(),
             "--theme" => theme = args.next(),
             "--plugins" => roots.extend(args.next().map(Into::into)),
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new]]");
+                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
@@ -70,6 +106,11 @@ fn main() {
         None => local_with_plugins(roots.clone(), project, grant_new),
     };
     if !roots.is_empty() {
+        // Before the sets load: a Python set's workers start with them.
+        let python = choose_python(python_exe);
+        if !python.is_empty() {
+            eprintln!("weave-gpui: Python workers run {python}");
+        }
         match client.call("plugins.load", json!({})) {
             Ok(r) => eprintln!("weave-gpui: plugins loaded {}, refused {}", r["loaded"], r["refused"]),
             Err(e) => eprintln!("weave-gpui: plugins: {e}"),

@@ -49,6 +49,8 @@ pub mod subway;
 pub use canvas::{Button, CanvasView, Gesture, Modifiers, Outcome};
 #[cfg(feature = "local")]
 pub use client::Local;
+#[cfg(feature = "plugins")]
+pub use weave_control::python;
 pub use client::{Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
 pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};

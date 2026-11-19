@@ -38,6 +38,13 @@ pub mod methods;
 pub mod native;
 #[cfg(feature = "plugins")]
 mod native_plugins;
+
+/// Which interpreter the plugin host's Python workers run with: the app's
+/// bundled runtime, one named on the command line, or `$WEAVE_PYTHON`.
+#[cfg(feature = "plugins")]
+pub mod python {
+    pub use weave_provider::process::{bundled_python, python, set_python};
+}
 pub mod ops;
 pub mod server;
 

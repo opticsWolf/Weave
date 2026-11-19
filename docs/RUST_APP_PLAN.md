@@ -132,7 +132,7 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - `pull_source` now batches the releases of its plan, so the waiters are told once per pull (`EvaluationContext.begin_release_batch` / `end_release_batch`). Nothing can run between those jobs on the GUI thread, so no waiter misses anything.
   - `pull_source` also returns at once for a source with nothing to pull. It used to set up the batch for every input of every node.
   - After (five alternating runs, N=200, medians): Python 28.0, Rust 31.5 µs per node. That is about 12% slower, down from about 24%. The edit cascade stays level.
-  - The rest is one gather-run-release round trip per node: about ten small calls across the Rust boundary (flags, port and wire sync, prepare, run, release). That is about 3 µs per node, which is noise next to any real `compute`. Closing it means running the pull loop inside Rust, which belongs with M2/M4, not a blocker for the flip.
+  - The rest is one gather-run-release round trip per node: about ten small calls across the Rust boundary (flags, port and wire sync, prepare, run, release). That is about 3 µs per node, which is noise next to any real `compute`. It doesn't block the flip. Closing it is item M4.4 below.
 - Full suite with the new default (engine on): 1806 passed, 17 failed.
   - 15 fail with the engine off too, so they are not from the flip. They come from Silk lint and declarations, `Resolve Absolute` path handling on Windows, and pixel/geometry tests.
   - 1 was a pool-shutdown timing flake. It passes alone and in suite order.
@@ -143,13 +143,31 @@ This is the review's Phase 2. It keeps current users on the new engine while the
 
 - **Rust-only by default.** `weave-gpui` opens a native document (`Local::native()`) with the Rust-only plugin host, which loads `native`, `wasm` and `process` sets.
 - **Bundled Python.** At start, the shell calls `set_python(<app>/runtime/python/python(.exe), <app>/runtime/site-packages)`. Every `.py` node set then runs in workers on the app's own runtime, with no system Python and no PATH.
-- **Python node sets load in the Rust-only host.** Today it refuses `provider = "python"` and accepts `.py` only as a `process` artefact. Allow a Python set's `NodeDef`/`@node` files to load as worker-backed process components automatically.
+- **Python node sets load in the Rust-only host.** It used to refuse `provider = "python"` and accept `.py` only as a `process` artefact. A Python set's `NodeDef`/`@node` files should load as worker-backed process components automatically.
 - **File lifecycle.** New/Open/Save/Save As/Recent on `session.save`/`session.load`, a dirty mark from the history's clean mark, and a prompt on close.
 - **The Lace dock** replaces the kit dock. Layouts live in the graph file, in the same format as the Qt app's Lace dock where possible.
 - **Legacy graphs.** `--connect` to a Qt-canvas host (offscreen) stays for graphs that still use V6 nodes, until M4 converts them.
 - **Smaller parity items:** the Configure Group dialog, ghost bodies, summary ports and tooltips on minimised nodes, and per-widget menus.
 
 *Done when:* a graph of Rust and Python nodes evaluates in parallel in `weave-gpui.exe` with no system Python, and saves, reopens and round-trips through the Qt app unchanged.
+
+**Status (2026-11-19, started):**
+- **Rust-only by default:** already the case. Without `--connect` or `--plugins`, `weave-gpui` opens `Local::native()`.
+- **Bundled Python:** wired up. With `--plugins`, the shell picks the interpreter for Python workers before the sets load, in this order:
+  1. `--python EXE`;
+  2. the runtime next to the executable (`runtime/python/python.exe` on Windows or `runtime/python/bin/python3` elsewhere, with `runtime/site-packages` on `PYTHONPATH`; `weave_provider::process::bundled_python`);
+  3. `$WEAVE_PYTHON`, or the one on `PATH`.
+
+  It logs which one it chose. On Windows the `PATH` fallback is now `python`, because `python3` there is usually the Microsoft Store stub.
+- **Not verified end to end yet:** no runtime folder has been laid out next to a built `weave-gpui.exe`. That needs the packaging step (M8), or a hand-made `runtime/` for a test.
+- **Python node sets in the Rust-only host:** done. A `provider = "python"` component now loads there instead of being refused:
+  - `weave_provider::Components::python_workers` (on in `weave-control`'s Rust-only host, off under the Python host, which keeps its own Python provider) runs it in `weave.sdk.worker` processes.
+  - Its `module` resolves under the set folder to `<module>/__init__.py` (a package) or `<module>.py`. For a package the worker imports it and walks every module (`weave.sdk.package_definitions`), as the Qt host does.
+  - A change to any `.py` file in the package marks the component changed, and a reload restarts its workers on the new source.
+  - Only `NodeDef` and `@node` nodes run this way. A set of Qt node classes (Silk today) defines none, so the worker says so and the set is refused. Those sets wait for M4's conversion.
+  - Test: `weave-control/tests/native_plugins.rs::a_rust_only_weave_runs_a_python_sets_nodes_in_workers` (load, compute in a worker, edit a submodule, reload).
+- Unrelated, found while testing: `weave-provider`'s `a_native_kernel_that_ignores_cancellation_is_reported` fails (no WL211 for `DemoCounter`). It fails on the committed code too, so it is not from this work.
+- Next: the file lifecycle, then the Lace dock.
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 
@@ -174,6 +192,10 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
 - **Convert by demand** to `NodeDef`/`@node` (`DECLARATIVE_NODES.md`, `probe` to start). Track a single count: declarative nodes out of 128 (13 today).
 - **Batches:** core library, then the NumPy/Polars plugins, then Veil, then Silk's nodes as their own track.
 - **A resident worker mode.** Today a worker builds a fresh instance per compute and restores its state. A node that loads a model or opens a file needs to keep a live object between computes. Add an opt-in `resident` execution mode to the worker protocol (`weave-node 1.2` draft) where the instance lives for the worker's lifetime.
+- **M4.4: an engine-driven pull for the Qt canvas (conditional).**
+  - **Where the gap is.** In GPUI the pull loop is Rust already: `weave-core` plans and runs it, and Python nodes are worker jobs inside it. On the Qt canvas, Python still drives the pull node by node (`DataFlowCore.request_data` → `EngineLink.begin_gathered` → job → release). That costs about 3 µs per node in Rust-boundary round trips (M1 status).
+  - **The fix.** Add `Engine.pull(target)`. It runs the plan, the gathers and the flag updates in Rust and calls back into Python once per node, only for nodes whose `compute` is Python. The Python side keeps the hooks that must still run: `on_evaluate_finished`, `set_dirty` for scheduling, and the UI signals. They run batched after each node's job, not around it.
+  - **Status: expected to be dropped, so ask before starting.** The goal is for GPUI to replace Qt completely (M9), and that retires this path, so the work would be thrown away. It stays listed only as a fallback if the Qt app has to remain the main host for much longer. When the plan reaches it, ask the owner how to proceed. Don't start it by default.
 - *Done when:* the bundled library and plugins run in workers with no PySide6 imported.
 
 ### M5 — C/C++ and TypeScript SDKs (3–4 weeks)

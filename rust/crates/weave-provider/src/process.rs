@@ -50,8 +50,41 @@ pub fn python() -> (PathBuf, Option<std::ffi::OsString>) {
     if let Some(p) = PYTHON.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return p;
     }
-    (std::env::var_os("WEAVE_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("python3")), None)
+    (std::env::var_os("WEAVE_PYTHON").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DEFAULT_PYTHON)), None)
 }
+
+/// The interpreter's name on `PATH` when nothing else names one. On
+/// Windows `python3` is usually the Store's installer stub, not Python.
+const DEFAULT_PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
+/// The Python runtime an installed app carries next to its executable
+/// (RUST_APP_PLAN M2, M8), as `(interpreter, PYTHONPATH)`, or `None` when
+/// *app_dir* has none:
+///
+/// ```text
+/// <app_dir>/runtime/python/python.exe        (Windows; python-build-standalone)
+/// <app_dir>/runtime/python/bin/python3       (elsewhere)
+/// <app_dir>/runtime/site-packages/           (Weave and the node sets' packages)
+/// ```
+///
+/// `site-packages` goes on `PYTHONPATH` when it is there, so the workers
+/// import the Weave the app ships, not one a system Python has.
+pub fn bundled_python(app_dir: &Path) -> Option<(PathBuf, Option<std::ffi::OsString>)> {
+    let runtime = app_dir.join("runtime");
+    let exe = if cfg!(windows) {
+        runtime.join("python").join("python.exe")
+    } else {
+        runtime.join("python").join("bin").join("python3")
+    };
+    if !exe.is_file() {
+        return None;
+    }
+    let site = runtime.join("site-packages");
+    Some((exe, site.is_dir().then(|| site.into_os_string())))
+}
+
+/// The revision `weave.sdk.worker` speaks (its `REVISION`).
+pub const WORKER_REVISION: &str = "weave-node 1.1";
 
 /// Whether *path* is a Python node file (served by `weave.sdk.worker`).
 pub fn is_python(path: &Path) -> bool {
@@ -349,5 +382,26 @@ mod tests {
         let (exe, path) = python();
         assert_eq!(exe, PathBuf::from("/opt/python/bin/python3"));
         assert_eq!(path.as_deref(), Some(std::ffi::OsStr::new("/a:/b")));
+    }
+
+    #[test]
+    fn an_app_dir_with_a_runtime_names_its_python_and_site_packages() {
+        let dir = std::env::temp_dir().join(format!("weave-bundled-python-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bundled_python(&dir), None, "no runtime, no bundled Python");
+
+        let exe = if cfg!(windows) {
+            dir.join("runtime").join("python").join("python.exe")
+        } else {
+            dir.join("runtime").join("python").join("bin").join("python3")
+        };
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(bundled_python(&dir), Some((exe.clone(), None)), "site-packages is optional");
+
+        let site = dir.join("runtime").join("site-packages");
+        std::fs::create_dir_all(&site).unwrap();
+        assert_eq!(bundled_python(&dir), Some((exe, Some(site.into_os_string()))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,8 +4,11 @@
 //! A plugin host for [`crate::native::NativeSession`]: the Rust-only
 //! Weave's `plugins.*` methods (`weave-control 1.1-draft`), over the
 //! plugin host (`weave_plugin::Host`) and the out-of-build providers
-//! (`weave_provider::Components`). A `python` component needs a Python
-//! Weave and is refused; a `native` component that names a compiled-in
+//! (`weave_provider::Components`). A `python` component runs in workers
+//! (`python -m weave.sdk.worker`, on the interpreter
+//! `weave_provider::process::set_python` names), which serve its
+//! `NodeDef` and `@node` nodes; a set of Qt node classes needs a Python
+//! Weave and is refused. A `native` component that names a compiled-in
 //! crate is refused too (only the core's kernels are compiled in here).
 
 use std::collections::BTreeMap;
@@ -36,7 +39,8 @@ pub(crate) struct Plugins {
 }
 
 fn providers() -> Vec<ProviderKind> {
-    let mut p = vec![ProviderKind::Native, ProviderKind::Process];
+    // `python` components run in workers (`weave.sdk.worker`).
+    let mut p = vec![ProviderKind::Native, ProviderKind::Process, ProviderKind::Python];
     if cfg!(feature = "plugins-wasm") {
         p.push(ProviderKind::Wasm);
     }
@@ -69,6 +73,7 @@ impl Plugins {
         host.claim_host_kinds(host_kinds).map_err(|t| format!("{t:?}"))?;
         let mut components = weave_provider::Components::new(registry);
         components.project = project;
+        components.python_workers = true;
         components.attach(engine);
         Ok(Plugins { host, components, roots, grant_new, refused: BTreeMap::new() })
     }

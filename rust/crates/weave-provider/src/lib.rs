@@ -10,6 +10,11 @@
 //! | `wasm` ([`wasm`]) | a `weave:node` component | sandboxed | no (one core per instance) | yes |
 //! | `native` with `path` ([`library`]) | a library exporting `weave_node.h` | none | yes, within its allowance | yes |
 //! | `process` ([`process`]) | an executable speaking `process.md` | crash-safe | yes, within its allowance | yes (a restart) |
+//! | `python` in a worker ([`Components::python_workers`]) | the set's `module`, served by `weave.sdk.worker` | crash-safe | no (the GIL) | yes (a restart) |
+//!
+//! A `python` component is the Python host's where there is one; a host
+//! without Python in its process (the Rust-only Weave) runs it in
+//! workers instead, which serve its `NodeDef` and `@node` nodes.
 //!
 //! Each is a [`Backend`]; every kind of a started component becomes a
 //! [`KindEntry`] in a [`Registry`], which builds nodes for documents
@@ -134,6 +139,81 @@ pub fn serves(component: &Component) -> bool {
     }
 }
 
+/// The file a `python` component's *module* (dotted, relative to *set_dir*)
+/// is: `<module>/__init__.py` for a package, else `<module>.py`.
+pub fn python_entry(set_dir: &Path, module: &str) -> Result<PathBuf, String> {
+    let rel: PathBuf = module.split('.').collect();
+    let package = set_dir.join(&rel).join("__init__.py");
+    if package.is_file() {
+        return Ok(package);
+    }
+    let file = set_dir.join(&rel).with_extension("py");
+    if file.is_file() {
+        return Ok(file);
+    }
+    Err(format!("no Python module {module:?} in {} (a package or a .py file)", set_dir.display()))
+}
+
+/// The file a component starts from: its `path`, or a `python`
+/// component's module.
+fn artefact_of(set_dir: &Path, component: &Component) -> Result<PathBuf, String> {
+    match (component.provider, component.module.as_deref()) {
+        (ProviderKind::Python, Some(module)) => python_entry(set_dir, module),
+        (ProviderKind::Python, None) => Err(format!("{} names no module", component.id)),
+        _ => component.path.as_deref().map(|p| set_dir.join(p)).ok_or_else(|| format!("{} has no artefact path", component.id)),
+    }
+}
+
+/// The source files a change to which is a change to *artefact*: a
+/// package's every `.py` file (its `__init__.py` names it), else the file.
+fn sources(artefact: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "__pycache__") {
+                    walk(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "py") {
+                out.push(p);
+            }
+        }
+    }
+    if artefact.file_name().is_some_and(|n| n == "__init__.py") {
+        let mut out = Vec::new();
+        if let Some(dir) = artefact.parent() {
+            walk(dir, &mut out);
+        }
+        out.sort();
+        out
+    } else {
+        vec![artefact.to_path_buf()]
+    }
+}
+
+/// The digest of *artefact*'s sources (one file's own digest).
+fn source_digest(artefact: &Path) -> Result<String, String> {
+    let files = sources(artefact);
+    if files.len() == 1 && files[0] == artefact {
+        return backend::file_digest(artefact);
+    }
+    let mut all = String::new();
+    for f in &files {
+        all.push_str(&f.to_string_lossy());
+        all.push('\0');
+        all.push_str(&backend::file_digest(f)?);
+        all.push('\n');
+    }
+    use sha2::Digest;
+    Ok(sha2::Sha256::digest(all.as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// When *artefact*'s sources last changed.
+fn source_modified(artefact: &Path) -> Option<SystemTime> {
+    sources(artefact).iter().filter_map(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()).max()
+}
+
 /// Where a component runs: its set's folder and capabilities, the project.
 #[derive(Clone, Debug, Default)]
 pub struct Place {
@@ -156,9 +236,12 @@ impl Place {
 /// Start *component*'s artefact in *place*, binding the revision its
 /// manifest entry names, with a thread allowance of *threads*.
 pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<dyn Backend>, String> {
-    let set_dir = &place.set_dir;
-    let rel = component.path.as_deref().ok_or_else(|| format!("{} has no artefact path", component.id))?;
-    let path = set_dir.join(rel);
+    let path = artefact_of(&place.set_dir, component)?;
+    if component.provider == ProviderKind::Python {
+        // The worker speaks weave-node 1.1's process binding whatever
+        // revision the set's in-process kernels are written against.
+        return Ok(Arc::new(process::ProcessBackend::open(&path, process::WORKER_REVISION, 1)?));
+    }
     let ContractRef { contract, major, minor, .. } = &component.contract;
     let rev = weave_contracts::revisions(contract)
         .find(|r| r.major == *major && r.minor == *minor)
@@ -187,7 +270,7 @@ pub fn open(place: &Place, component: &Component, threads: usize) -> Result<Arc<
         }
         #[cfg(not(feature = "wasm"))]
         ProviderKind::Wasm => return Err("this Weave is built without the WASM provider".into()),
-        ProviderKind::Python => unreachable!(),
+        ProviderKind::Python => unreachable!("opened above"),
     };
     Ok(backend)
 }
@@ -252,9 +335,9 @@ struct Running {
 
 impl Running {
     fn start(set: &Planned, component: &Component, threads: usize, project: Option<&Path>) -> Result<Running, String> {
-        let artefact = set.dir.join(component.path.as_deref().unwrap_or(""));
-        let digest = backend::file_digest(&artefact)?;
-        let modified = std::fs::metadata(&artefact).and_then(|m| m.modified()).ok();
+        let artefact = artefact_of(&set.dir, component)?;
+        let digest = source_digest(&artefact)?;
+        let modified = source_modified(&artefact);
         let place = Place {
             set_dir: set.dir.clone(),
             set_id: set.manifest.id.clone(),
@@ -297,6 +380,9 @@ pub struct Components {
     pub wait: Duration,
     /// The project (`$PROJECT` in a component's sandbox).
     pub project: Option<PathBuf>,
+    /// Whether `python` components run here, in workers (a host with no
+    /// Python provider of its own); else they are the Python host's.
+    pub python_workers: bool,
     /// Component id -> (set id, running build).
     running: HashMap<String, (String, Running)>,
     /// Started, not yet registered (load step 4 to 5).
@@ -322,6 +408,7 @@ impl Components {
             threads: weave_core::budget::total(),
             wait: Duration::from_secs(30),
             project: None,
+            python_workers: false,
             running: HashMap::new(),
             pending: HashMap::new(),
             staged: HashMap::new(),
@@ -390,11 +477,11 @@ impl Components {
     pub fn changed(&mut self) -> Vec<(String, String)> {
         let mut out = Vec::new();
         for (cid, (set, r)) in self.running.iter_mut() {
-            let modified = std::fs::metadata(&r.artefact).and_then(|m| m.modified()).ok();
+            let modified = source_modified(&r.artefact);
             if modified == r.modified {
                 continue;
             }
-            match backend::file_digest(&r.artefact) {
+            match source_digest(&r.artefact) {
                 Ok(d) if d != r.digest => out.push((set.clone(), cid.clone())),
                 Ok(_) => r.modified = modified,
                 Err(_) => {} // mid-write: look again next time
@@ -422,7 +509,7 @@ impl Components {
 
 impl Provider for Components {
     fn instantiate(&mut self, set: &Planned, component: &Component) -> Result<Started, String> {
-        if !serves(component) {
+        if !(serves(component) || self.python_workers && component.provider == ProviderKind::Python) {
             return Err(format!("{} is not a WASM, library or process component", component.id));
         }
         let r = Running::start(set, component, self.threads, self.project.as_deref())?;

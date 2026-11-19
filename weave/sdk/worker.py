@@ -178,8 +178,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     sys.stdout = sys.stderr
     inp = sys.stdin.buffer
     try:
-        from weave.sdk import definitions, load
-        defs = definitions(load(argv[0]))
+        from pathlib import Path
+        from weave.sdk import definitions, load, package_definitions
+        target = Path(argv[0])
+        # A package's __init__.py: a set's ``python`` component (its
+        # ``module``) served in a worker, every module of it.
+        defs = (package_definitions(target.parent) if target.name == "__init__.py"
+                else definitions(load(target)))
+        if not defs:
+            print(f"{target}: defines no NodeDef or @node nodes (Qt node classes need the "
+                  "Python host)", file=sys.stderr)
+            return 1
     except Exception:  # noqa: BLE001 - the host reads why from stderr
         traceback.print_exc()
         return 1

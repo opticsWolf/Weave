@@ -143,6 +143,100 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The interpreter Python workers run with, importing this checkout's
+/// Weave (`$WEAVE_PYTHON`, else the one on `PATH`), or `None` when it
+/// cannot import `weave.sdk`.
+fn worker_python() -> Option<()> {
+    static P: OnceLock<bool> = OnceLock::new();
+    let ok = *P.get_or_init(|| {
+        let repo = workspace().join("..").canonicalize().unwrap();
+        let (exe, _) = weave_control::python::python();
+        let probe = Command::new(&exe).args(["-c", "import weave.sdk"]).env("PYTHONPATH", &repo).output();
+        match probe {
+            Ok(o) if o.status.success() => {
+                weave_control::python::set_python(exe, Some(repo.into_os_string()));
+                true
+            }
+            other => {
+                eprintln!("no Python for workers ({}): {other:?}", exe.display());
+                false
+            }
+        }
+    });
+    ok.then_some(())
+}
+
+const PY_NODES: &str = r#""""Python set test nodes."""
+import os
+from weave.sdk import node, Float
+
+
+@node(outputs={"y": "float"}, category="Test", description="x times k")
+def PyGain(x: float, k: float = Float("k", "Factor", default=2.0)) -> float:
+    return (x or 0.0) * k
+
+
+@node(outputs={"pid": "int"}, category="Test", description="the process it runs in")
+def PyPid() -> int:
+    return os.getpid()
+"#;
+
+/// A set with a `python` component: package `<id>_nodes`, its nodes in a
+/// module of it (as a Python Weave's sets are laid out).
+fn write_python_set(root: &Path, id: &str, nodes: &str) -> PathBuf {
+    let dir = root.join(id);
+    let pkg = dir.join(format!("{id}_nodes"));
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(pkg.join("__init__.py"), "").unwrap();
+    std::fs::write(pkg.join("nodes.py"), nodes).unwrap();
+    std::fs::write(
+        dir.join("weave-plugin.toml"),
+        format!(
+            "[plugin]\nid = \"{id}\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n\
+             [[component]]\nid = \"{id}.nodes\"\nprovider = \"python\"\nmodule = \"{id}_nodes\"\n\
+             contract = \"weave-node 1.0\"\nnodes = [\"PyGain\", \"PyPid\"]\n"
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn a_rust_only_weave_runs_a_python_sets_nodes_in_workers() {
+    if worker_python().is_none() {
+        return;
+    }
+    let root = fresh("python");
+    let dir = write_python_set(&root, "pyset", PY_NODES);
+    write_python_set(&root, "empty", "X = 1\n");
+    let mut c = Control::new().with_drafts(true);
+    let mut s = NativeSession::with_plugins(vec![root.clone()], None, true, None).unwrap();
+    let report = ok(&mut c, &mut s, "plugins.load", json!({}));
+    assert_eq!(report["loaded"], json!(["local/pyset"]), "{report}");
+    assert_eq!(report["refused"], json!(["local/empty"]), "a package with no nodes: {report}");
+
+    let k = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "params": {"value": 2.0}}))["uid"]
+        .as_str().unwrap().to_string();
+    let g = ok(&mut c, &mut s, "node.add", json!({"kind": "PyGain", "params": {"k": 3.0}}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "wire.connect", json!({"src": k, "output": "out", "dst": g, "input": "x", "check_types": false}));
+    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "y"}))["value"], json!(6.0));
+    let p = ok(&mut c, &mut s, "node.add", json!({"kind": "PyPid"}))["uid"].as_str().unwrap().to_string();
+    let pid = ok(&mut c, &mut s, "node.request", json!({"uid": p, "port": "pid"}))["value"].as_u64().unwrap();
+    assert_ne!(pid, u64::from(std::process::id()), "in a worker, not here");
+
+    // An edit to a module of the package (not its __init__.py) is a change
+    // to the component; a reload restarts its workers on the new source.
+    std::fs::write(dir.join("pyset_nodes").join("nodes.py"), PY_NODES.replace("(x or 0.0) * k", "(x or 0.0) * k + 1.0")).unwrap();
+    let listed = ok(&mut c, &mut s, "plugins.list", json!({}));
+    let set = listed["sets"].as_array().unwrap().iter().find(|s| s["id"] == "local/pyset").unwrap();
+    assert_eq!(set["components"][0]["changed"], json!(true), "{set}");
+    let reports = ok(&mut c, &mut s, "plugins.reload", json!({}))["reports"].clone();
+    assert_eq!(reports[0]["outcome"].as_str(), Some("loaded"), "{reports}");
+    ok(&mut c, &mut s, "param.set", json!({"uid": g, "name": "k", "value": 3.0}));
+    assert_eq!(ok(&mut c, &mut s, "node.request", json!({"uid": g, "port": "y"}))["value"], json!(7.0));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn without_a_plugin_host_or_a_grant_nothing_loads() {
     let mut c = Control::new().with_drafts(true);

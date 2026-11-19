@@ -17,7 +17,9 @@ internals. The same file runs
   ``.py`` file: Weave starts ``python -m weave.sdk.worker`` on it, which
   speaks ``weave-node 1.1``'s child-process binding. A crash takes the
   worker down, not Weave, and a reload restarts it on the file as it is
-  now (Python cannot reload modules in place safely).
+  now (Python cannot reload modules in place safely). A host with no
+  Python of its own (the Rust-only Weave) serves a set's ``python``
+  component this way too, every module of its package.
 
 Two ways to write a node:
 
@@ -244,6 +246,31 @@ def definitions(module: Any) -> List[type]:
         if (isinstance(value, type) and issubclass(value, NodeDef) and value is not NodeDef
                 and value.__module__ == module.__name__ and value not in out):
             out.append(value)
+    return out
+
+
+def package_definitions(folder: Union[str, os.PathLike]) -> List[type]:
+    """The :class:`NodeDef` subclasses the modules of the package in
+    *folder* define, the package first, then its modules as
+    :func:`pkgutil.walk_packages` finds them (how a worker serves a set's
+    ``python`` component). The package's parent goes on ``sys.path``."""
+    import importlib
+    import pkgutil
+    folder = Path(folder).resolve()
+    parent = str(folder.parent)
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    package = importlib.import_module(folder.name)
+    modules = [package]
+
+    def failed(name: str) -> None:
+        raise ImportError(f"{name} did not import")
+
+    for info in pkgutil.walk_packages(package.__path__, folder.name + ".", onerror=failed):
+        modules.append(importlib.import_module(info.name))
+    out: List[type] = []
+    for module in modules:
+        out.extend(d for d in definitions(module) if d not in out)
     return out
 
 
