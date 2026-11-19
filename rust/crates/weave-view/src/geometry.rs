@@ -175,6 +175,9 @@ pub struct NodeBox {
     pub rect: Rect,
     pub header: Rect,
     pub ports: Vec<PortSpot>,
+    /// Minimized: its ports meet at the header's ends, drawn as one
+    /// summary port a side, which takes no wire (Qt's `is_summary_port`).
+    pub minimized: bool,
 }
 
 /// A wire: a cubic Bézier (from, two controls, to), or an orthogonal
@@ -421,7 +424,7 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
             at: spot(i, node.outputs.len(), true),
         });
     }
-    NodeBox { uid: node.uid.clone(), rect, header, ports }
+    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized }
 }
 
 impl Layout {
@@ -539,7 +542,9 @@ impl Layout {
     /// What the world point *p* is over, at *zoom* (slop is in screen pixels).
     pub fn hit(&self, p: Point, zoom: f64, m: &Metrics) -> Hit {
         let port_r2 = (m.port_radius.max(m.port_radius / zoom)).powi(2);
-        for b in self.boxes.iter().rev() {
+        // A minimized node's summary ports take no wire: a press there is
+        // on the node.
+        for b in self.boxes.iter().rev().filter(|b| !b.minimized) {
             if let Some(port) = b.ports.iter().find(|s| s.at.dist2(p) <= port_r2) {
                 return Hit::Port { node: port.node.clone(), name: port.name.clone(), output: port.output };
             }

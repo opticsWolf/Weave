@@ -79,6 +79,7 @@ pub mod title;
 pub mod theme_data;
 use weave_view::{
     actions,
+    field_menu::{self, FieldCommand},
     form::{Field, Widget},
     geometry::NodeBox,
     graph::NodeView,
@@ -286,6 +287,21 @@ struct Fold {
     last: Option<(NodeBox, NodeView)>,
 }
 
+/// The port type index a summary port is drawn in: Qt's visual-only
+/// `Dummy` (`port_registry.py`), not one a port can have.
+const SUMMARY_PORT_TYPE: usize = 1;
+
+/// What a summary port's tooltip says: the ports it stands for, one a
+/// line, wired ones marked.
+pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> String {
+    let head = if output { "Outputs" } else { "Inputs" };
+    let lines: Vec<String> = ports
+        .iter()
+        .map(|p| format!("{} {}", if p.connected { "●" } else { "○" }, port_label(&p.name, &p.datatype)))
+        .collect();
+    format!("{head}\n{}", lines.join("\n"))
+}
+
 fn port_label(name: &str, datatype: &str) -> String {
     if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
         name.to_string()
@@ -320,6 +336,8 @@ pub struct WeaveWindow {
     menu_scroll: gpui_kit::ScrollHandle,
     /// Where the right button went down (a click there opens a menu).
     right_down: Option<Point>,
+    /// The form row (node, field) the right button went down on.
+    right_field: Option<(String, String)>,
     pub renders: usize,
     /// The node theme the canvas is drawn in.
     pub theme: NodeTheme,
@@ -414,6 +432,7 @@ impl WeaveWindow {
             menu_focus: None,
             menu_scroll: gpui_kit::ScrollHandle::new(),
             right_down: None,
+            right_field: None,
             renders: 0,
             theme,
             center_on_open: false,
@@ -837,6 +856,23 @@ impl WeaveWindow {
     /// the canvas's own.
     pub fn context_menu(&mut self, p: Point, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.canvas.viewport.to_world(p);
+        // Pressed on a form row: that field's own menu.
+        if let Some((node, field)) = self.right_field.take() {
+            if self.menu_field(&node, &field).is_some() {
+                let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+                let text = self.inputs.get(&(node.clone(), field.clone(), "node".to_string())).map(|state| {
+                    let s = state.read(cx);
+                    let caps = s.context_menu_capabilities();
+                    menu::TextBox {
+                        editable: caps.is_editable(),
+                        copyable: caps.is_copyable(),
+                        has_text: !s.value().is_empty(),
+                    }
+                });
+                self.open_menu(MenuTarget::Field { node, field, can_paste, text }, at, window, cx);
+                return;
+            }
+        }
         let target = match self.canvas.hit(p) {
             weave_view::Hit::Port { node, name, output } => MenuTarget::Port { node, port: name, output },
             weave_view::Hit::Node { uid, .. } => {
@@ -877,6 +913,61 @@ impl WeaveWindow {
     pub fn focus_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         window.focus(&focus, cx);
+    }
+
+    /// Field *name* of node *uid* as its menu sees it (greyed out while a
+    /// wire feeds it, as the row is), and as the kind declares it (its
+    /// value the default).
+    pub fn menu_field(&self, uid: &str, name: &str) -> Option<(Field, Option<Field>)> {
+        let node = self.canvas.graph.nodes.get(uid)?;
+        let mut field = self.canvas.form(uid)?.get(name)?.clone();
+        let wired = node.inputs.iter().any(|p| p.connected && p.name == name)
+            && node.params.iter().any(|p| p.backs_input && p.name == name);
+        field.enabled &= !wired;
+        let default = self
+            .canvas
+            .kinds
+            .get(&node.kind)
+            .and_then(|decl| Form::from_declaration(decl).get(name).cloned());
+        Some((field, default))
+    }
+
+    /// Run a field menu entry on (*uid*, *name*): an edit (one `param.set`),
+    /// or the clipboard.
+    pub fn field_command(&mut self, uid: &str, name: &str, command: &FieldCommand, cx: &mut Context<Self>) {
+        let Some((field, default)) = self.menu_field(uid, name) else { return };
+        if *command == FieldCommand::CopyValue {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(field_menu::copy_text(&field)));
+            return;
+        }
+        let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
+        match field_menu::apply(&field, command, default.as_ref(), clipboard.as_deref()) {
+            Some(value) if value != field.value => self.edit_field(uid, &field, value, cx),
+            Some(_) => {}
+            None if *command == FieldCommand::PasteValue => {
+                self.status = Some(format!("{name}: the clipboard holds no value for it"));
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    /// Cut, Copy, Paste or Select All in the text box of (*uid*, *name*):
+    /// it takes the keyboard back and runs the kit's own action, so the
+    /// edit is the text box's (committed on Enter or on leaving it).
+    pub fn text_edit(&mut self, uid: &str, name: &str, edit: menu::TextEdit, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::input::{Copy, Cut, Paste, SelectAll};
+        let Some(state) = self.inputs.get(&(uid.to_string(), name.to_string(), "node".to_string())).cloned() else { return };
+        let focus = state.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        let action: Box<dyn gpui_kit::Action> = match edit {
+            menu::TextEdit::Cut => Box::new(Cut),
+            menu::TextEdit::Copy => Box::new(Copy),
+            menu::TextEdit::Paste => Box::new(Paste),
+            menu::TextEdit::SelectAll => Box::new(SelectAll),
+        };
+        focus.dispatch_action(action.as_ref(), window, cx);
+        cx.notify();
     }
 
     /// A form edit: the field's widget value, sent as its parameter value.
@@ -938,7 +1029,9 @@ impl WeaveWindow {
             }
             return state;
         }
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        // On the canvas the field's menu holds the text box's edits too, so
+        // the kit's own right-click menu would be a second one.
+        let state = cx.new(|cx| InputState::new(window, cx).default_value(text).context_menu(place != "node"));
         let (u, k) = (uid.to_string(), key.clone());
         let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, _window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -1376,6 +1469,51 @@ impl WeaveWindow {
         el.into_any_element()
     }
 
+    /// A minimized node's summary port on one side (Qt's `_summary_input`
+    /// / `_summary_output`): one disc where that side's ports meet, in the
+    /// summary port type's colour, whole once any of them is wired. It
+    /// takes no wire; hovering it lists the ports it stands for.
+    fn summary_port_element(&self, uid: &str, at: Point, output: bool, ports: &[weave_view::graph::PortView], r: &Rect, outline: Rgba) -> AnyElement {
+        let t = &self.theme;
+        let z = self.canvas.viewport.zoom as f32;
+        let node = self.canvas.graph.nodes.get(uid);
+        let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
+        let color = blend(t.traces[SUMMARY_PORT_TYPE % t.traces.len()], overlay);
+        let connected = ports.iter().any(|p| p.connected);
+        let s = self.canvas.viewport.to_screen(at);
+        let rad = (t.geometry.port_radius as f32 * z).max(3.0).round();
+        let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5).round();
+        let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        let d = rad * 2.0;
+        let side = if output { "out" } else { "in" };
+        let tip = SharedString::from(summary_tip(output, ports));
+        let disc = if connected {
+            div().absolute().top_0().left_0().size(px(d)).rounded_full().bg(hsla(color)).into_any_element()
+        } else {
+            // Free: the half inside the node, as a free port's.
+            div()
+                .absolute()
+                .top_0()
+                .left(px(if output { 0.0 } else { rad }))
+                .w(px(rad))
+                .h(px(d))
+                .overflow_hidden()
+                .child(div().absolute().top_0().size(px(d)).rounded_full().bg(hsla(color)).left(px(if output { 0.0 } else { -rad })))
+                .into_any_element()
+        };
+        div()
+            .id(SharedString::from(format!("summary:{uid}:{side}")))
+            .absolute()
+            .left(px(((s.x - r.x) as f32 - rad).round()))
+            .top(px(((s.y - r.y) as f32 - rad).round()))
+            .size(px(d))
+            .debug_selector(sel(format!("summary:{uid}:{side}")))
+            .child(disc)
+            .child(div().absolute().left(px(rad - inner_r)).top(px(rad - inner_r)).size(px(inner_r * 2.0)).rounded_full().bg(hsla(inner)))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .into_any_element()
+    }
+
     fn nodes(&mut self, visible: &[usize], window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let vp = self.canvas.viewport;
         let m = self.canvas.metrics;
@@ -1682,6 +1820,24 @@ impl WeaveWindow {
                     let mut any = false;
                     for f in &fields {
                         if let Some(row) = self.node_field(&uid, f, z, window, cx) {
+                            // A right-click on it opens the field's menu
+                            // (on release, as the canvas's menus open).
+                            let row = match f.name.clone() {
+                                Some(name) => {
+                                    let u = uid.clone();
+                                    div()
+                                        .w_full()
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(move |this, _: &MouseDownEvent, _w, _cx| {
+                                                this.right_field = Some((u.clone(), name.clone()));
+                                            }),
+                                        )
+                                        .child(row)
+                                        .into_any_element()
+                                }
+                                None => row,
+                            };
                             form = form.child(row);
                             any = true;
                             shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
@@ -1770,7 +1926,15 @@ impl WeaveWindow {
                             .cursor_nwse_resize(),
                     );
             }
-            for spot in &b.ports {
+            if node.minimized {
+                // One summary port a side that has ports, where they meet.
+                for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
+                    if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty()) {
+                        el = el.child(self.summary_port_element(&uid, spot.at, output, ports, &r, outline));
+                    }
+                }
+            }
+            for spot in b.ports.iter().filter(|_| !node.minimized) {
                 if (vp.to_screen(spot.at).y - r.y) as f32 > h + 0.5 {
                     continue;
                 }
@@ -2200,6 +2364,7 @@ impl WeaveWindow {
                     if this.right_down.take().is_some_and(|d| (d.x - p.x).hypot(d.y - p.y) < MENU_CLICK_SLOP) && !ctrl {
                         this.context_menu(p, window, cx);
                     }
+                    this.right_field = None;
                     cx.notify();
                 }),
             )

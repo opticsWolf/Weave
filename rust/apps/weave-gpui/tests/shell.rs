@@ -341,6 +341,42 @@ fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn a_minimized_node_shows_one_summary_port_a_side_which_takes_no_wire(cx: &mut TestAppContext) {
+    // a -> m, m minimized (before the window opens: no fold to wait for).
+    let mut c = Local::native();
+    let uid = |r: J| r["uid"].as_str().unwrap().to_string();
+    let a = uid(c.call("node.add", json!({"kind": "weave.math.arithmetic", "pos": [40.0, 40.0]})).unwrap());
+    let m = uid(c.call("node.add", json!({"kind": "weave.math.arithmetic", "pos": [300.0, 40.0]})).unwrap());
+    c.call("wire.connect", json!({"src": a, "output": "result", "dst": m, "input": "A", "check_types": false})).unwrap();
+    c.call("node.minimize", json!({"uid": m, "minimized": true})).unwrap();
+    let mut s = open(cx, Box::new(c));
+    refresh(&mut s);
+
+    // One summary port a side, on the header's ends; no port of its own.
+    let header = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
+    let (inp, out) = (format!("summary:{m}:in"), format!("summary:{m}:out"));
+    let si = s.vcx.debug_bounds(leak(inp.clone())).expect("an input summary port");
+    let so = s.vcx.debug_bounds(leak(out.clone())).expect("an output summary port");
+    assert!(si.center().x <= header.left() + gpui_kit::px(1.0) && so.center().x >= header.right() - gpui_kit::px(1.0));
+    assert!(s.vcx.debug_bounds(leak(format!("port:{m}:in:A"))).is_none(), "its ports are folded into it");
+    assert!(s.vcx.debug_bounds(leak(format!("port:{a}:out:result"))).is_some(), "an expanded node keeps its own");
+
+    // Dragging from it moves the node; it starts no wire.
+    let wires = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.wires.len());
+    let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].pos);
+    let from = so.center();
+    drag(&mut s, from, gpui_kit::point(from.x + gpui_kit::px(60.0), from.y + gpui_kit::px(80.0)));
+    assert_eq!(wires(&mut s), 1, "no wire started");
+    let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].pos);
+    assert_ne!(before, after, "the press was the node's");
+
+    // Its tooltip lists the ports it stands for, the wired ones marked.
+    let node = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].clone());
+    let tip = weave_gpui::summary_tip(false, &node.inputs);
+    assert!(tip.starts_with("Inputs\n") && tip.contains("● A") && tip.contains("○ B"), "{tip}");
+}
+
+#[gpui_kit::test]
 fn the_toolbar_switches_palette_and_geometry(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
@@ -386,6 +422,114 @@ fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
     s.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     s.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     s.vcx.run_until_parked();
+}
+
+/// A point on the caption end of form row *name* of node *uid*.
+fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
+    let r = s.vcx.debug_bounds(leak(format!("node-field:{uid}:{name}"))).unwrap_or_else(|| panic!("no row {name}"));
+    gpui_kit::point(r.left() + gpui_kit::px(4.0), r.center().y)
+}
+
+/// Pick the open menu's entry *selector* by the keyboard: Down until it is
+/// highlighted, then Enter.
+fn choose(s: &mut Shell, selector: &str) {
+    for _ in 0..64 {
+        let on = s.view.read_with(&s.vcx, |w, _| {
+            let menu = w.menu.as_ref()?;
+            w.menu_items(menu).into_iter().nth(menu.highlight).map(|e| e.3)
+        });
+        match on {
+            Some(on) if on == selector => {
+                s.vcx.simulate_keystrokes("enter");
+                s.vcx.run_until_parked();
+                return;
+            }
+            Some(_) => {
+                s.vcx.simulate_keystrokes("down");
+                s.vcx.run_until_parked();
+            }
+            None => panic!("no menu open for {selector}"),
+        }
+    }
+    panic!("no entry {selector}");
+}
+
+/// Whether the open menu's entry *selector* can run (`None`: no such entry).
+fn enabled(s: &mut Shell, selector: &str) -> Option<bool> {
+    s.view.read_with(&s.vcx, |w, _| {
+        let menu = w.menu.as_ref()?;
+        w.menu_items(menu).into_iter().find(|e| e.3 == selector).map(|e| e.2.is_enabled())
+    })
+}
+
+#[gpui_kit::test]
+fn a_form_field_has_its_own_menu_to_step_reset_copy_and_paste(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
+    let b = add(&mut s, "weave.math.arithmetic", [300.0, 40.0], json!({}));
+
+    // A spin box: steps, and goes back to its kind's default.
+    let at = field_row(&mut s, &a, "B");
+    right_click(&mut s, at);
+    assert!(s.vcx.debug_bounds("menu:field:step-up").is_some(), "the field's menu");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.duplicate").is_none(), "not the node's");
+    click(&mut s, "menu:field:step-up".into());
+    let up = param(&mut s, &a, "B").as_f64().unwrap();
+    assert!(up > 2.0, "stepped up: {up}");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_none()), "the menu closes");
+    right_click(&mut s, at);
+    click(&mut s, "menu:field:reset".into());
+    assert_eq!(param(&mut s, &a, "B"), json!(1.0), "the kind's default");
+
+    // Copy value on one node, Paste value on another.
+    call(&mut s, "param.set", json!({"uid": a, "name": "B", "value": 3.5}));
+    refresh(&mut s);
+    right_click(&mut s, at);
+    click(&mut s, "menu:field:copy".into());
+    let text = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(text.as_deref(), Some("3.5"));
+    let at_b = field_row(&mut s, &b, "B");
+    right_click(&mut s, at_b);
+    click(&mut s, "menu:field:paste".into());
+    assert_eq!(param(&mut s, &b, "B"), json!(3.5), "pasted");
+
+    // A text field (the native `op`): Copy and Paste, no steps.
+    call(&mut s, "param.set", json!({"uid": a, "name": "op", "value": "*"}));
+    refresh(&mut s);
+    let op = field_row(&mut s, &a, "op");
+    right_click(&mut s, op);
+    assert!(s.vcx.debug_bounds("menu:field:step-up").is_none());
+    click(&mut s, "menu:field:copy".into());
+    let op_b = field_row(&mut s, &b, "op");
+    right_click(&mut s, op_b);
+    click(&mut s, "menu:field:paste".into());
+    assert_eq!(param(&mut s, &b, "op"), json!("*"));
+
+    // Inside the text box: one menu, the field's, which starts with the
+    // text box's own edits; Cut and Copy are greyed out with nothing
+    // selected, and a greyed-out entry does nothing.
+    let in_text = center(&mut s, format!("node-field:{a}:op:input"));
+    right_click(&mut s, in_text);
+    assert_eq!(enabled(&mut s, "menu:field:cut"), Some(false), "nothing selected");
+    assert_eq!(enabled(&mut s, "menu:field:copy-text"), Some(false));
+    assert_eq!(enabled(&mut s, "menu:field:select-all"), Some(true));
+    assert_eq!(enabled(&mut s, "menu:field:copy"), Some(true), "then the field's entries");
+    click(&mut s, "menu:field:cut".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.menu.is_some()), "a greyed-out entry leaves the menu open");
+    click(&mut s, "menu:field:select-all".into());
+    s.vcx.update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("x".into())));
+    right_click(&mut s, in_text);
+    assert_eq!(enabled(&mut s, "menu:field:copy-text"), Some(true), "Select All selected the text");
+    click(&mut s, "menu:field:copy-text".into());
+    let text = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(text.as_deref(), Some("*"), "the text box's own Copy");
+
+    // A display: Copy value alone.
+    let status = field_row(&mut s, &a, "status");
+    right_click(&mut s, status);
+    assert!(s.vcx.debug_bounds("menu:field:copy").is_some());
+    assert!(s.vcx.debug_bounds("menu:field:paste").is_none(), "nothing to paste into");
 }
 
 #[gpui_kit::test]
@@ -768,8 +912,10 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).unwrap();
     assert_eq!(name, "Layout 1");
     right_click(&mut s, empty);
-    click(&mut s, "menu:panels".into());
-    click(&mut s, "menu:close-panels".into());
+    // With a panel docked under it the canvas is short, and Panels is
+    // below the menu's scrolled-off end: reached by the keyboard.
+    choose(&mut s, "menu:panels");
+    choose(&mut s, "menu:close-panels");
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.panels.is_empty()));
     assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
     s.vcx.simulate_keystrokes("ctrl-1");
@@ -780,8 +926,8 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
 
     // Hidden, a panel leaves the dock and is kept; shown, it is back.
     right_click(&mut s, empty);
-    click(&mut s, "menu:panels".into());
-    click(&mut s, format!("menu:panel:{mirror}"));
+    choose(&mut s, "menu:panels");
+    choose(&mut s, &format!("menu:panel:{mirror}"));
     assert!(s.vcx.debug_bounds(leak(field.clone())).is_none());
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(&mirror).unwrap().hidden));
     s.view.update(&mut s.vcx, |w, cx| {

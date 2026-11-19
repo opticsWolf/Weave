@@ -14,6 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window,
 };
+use weave_view::field_menu::{self, FieldCommand};
 use weave_view::grid::GridType;
 use weave_view::{actions, graph::WireView, Point, WireStyle};
 
@@ -62,6 +63,29 @@ pub enum MenuTarget {
     Layouts,
     /// The session file: New, Save, Save As, Recent Files, Open.
     File,
+    /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
+    /// held text when it opened; *text*: its text box, if it has one.
+    Field { node: String, field: String, can_paste: bool, text: Option<TextBox> },
+}
+
+/// What a field's text box allowed when its menu opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextBox {
+    /// Its text can change (Cut, Paste).
+    pub editable: bool,
+    /// Text is selected and may be copied (Cut, Copy).
+    pub copyable: bool,
+    /// It holds text (Select All).
+    pub has_text: bool,
+}
+
+/// A text box's own edits, sent to it as the kit's actions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextEdit {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 /// What a menu entry does.
@@ -132,6 +156,28 @@ pub enum MenuItem {
     SaveSessionAs,
     /// Open the Nth recent file.
     OpenRecent(usize),
+    /// A field menu entry, on the target field.
+    Field(FieldCommand),
+    /// An edit of the target field's text box.
+    Text(TextEdit),
+    /// An entry that cannot run now: shown greyed out, not chosen by a
+    /// click, Enter, or Up and Down.
+    Disabled(Box<MenuItem>),
+}
+
+impl MenuItem {
+    /// *self*, or greyed out unless *enabled*.
+    pub fn enabled_if(self, enabled: bool) -> MenuItem {
+        if enabled {
+            self
+        } else {
+            MenuItem::Disabled(Box::new(self))
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        !matches!(self, MenuItem::Disabled(_))
+    }
 }
 
 /// An open menu.
@@ -210,16 +256,14 @@ impl WeaveWindow {
         let c = &self.canvas;
         let command = |id: &'static str, count: usize| {
             let hint = actions::action(id).and_then(|a| a.keys.first()).map(|k| key_hint(k)).unwrap_or_default();
-            (actions::label_for(id, count), hint, MenuItem::Action(id), format!("menu:{id}"))
+            // Paste with nothing copied is greyed out, as in Qt.
+            let item = MenuItem::Action(id).enabled_if(id != actions::PASTE || c.copied.is_some());
+            (actions::label_for(id, count), hint, item, format!("menu:{id}"))
         };
         let label = |kind: &str| weave_view::kind_label(kind, c.kinds.get(kind));
         match &menu.target {
             MenuTarget::Canvas if menu.query.trim().is_empty() => {
-                let mut out: Vec<_> = CANVAS_COMMANDS
-                    .iter()
-                    .filter(|id| **id != actions::PASTE || c.copied.is_some())
-                    .map(|id| command(id, 0))
-                    .collect();
+                let mut out: Vec<_> = CANVAS_COMMANDS.iter().map(|id| command(id, 0)).collect();
                 out.push(("View".to_string(), "▸".to_string(), MenuItem::View, "menu:view".into()));
                 out.push(("Themes".to_string(), "▸".to_string(), MenuItem::Themes, "menu:themes".into()));
                 out.push(("Panels".to_string(), "▸".to_string(), MenuItem::Panels, "menu:panels".into()));
@@ -396,6 +440,43 @@ impl WeaveWindow {
                 out.push(entry(1, MenuItem::OpenSession, "open"));
                 out
             }
+            MenuTarget::Field { node, field, can_paste, text } => {
+                let Some((f, default)) = self.menu_field(node, field) else { return Vec::new() };
+                // Its text box's own edits first, as Qt's line edit and spin
+                // box menus have them (the kit's own menu is off on these).
+                let mut out: Vec<_> = text
+                    .map(|t| {
+                        [
+                            ("Cut", TextEdit::Cut, "cut", t.editable && t.copyable),
+                            ("Copy", TextEdit::Copy, "copy-text", t.copyable),
+                            ("Paste", TextEdit::Paste, "paste-text", t.editable && *can_paste),
+                            ("Select All", TextEdit::SelectAll, "select-all", t.has_text),
+                        ]
+                        .into_iter()
+                        .map(|(label, edit, slug, on)| {
+                            (label.to_string(), String::new(), MenuItem::Text(edit).enabled_if(on), format!("menu:field:{slug}"))
+                        })
+                        .collect()
+                    })
+                    .unwrap_or_default();
+                out.extend(field_menu::entries(&f, default.as_ref(), *can_paste).into_iter().map(|e| {
+                        let slug = match &e.command {
+                            FieldCommand::StepUp => "step-up".to_string(),
+                            FieldCommand::StepDown => "step-down".to_string(),
+                            FieldCommand::Choose(i) => format!("choose:{i}"),
+                            FieldCommand::Toggle => "toggle".to_string(),
+                            FieldCommand::Reset => "reset".to_string(),
+                            FieldCommand::CopyValue => "copy".to_string(),
+                            FieldCommand::PasteValue => "paste".to_string(),
+                        };
+                        let text = match e.checked {
+                            Some(on) => format!("{} {}", if on { "●" } else { "○" }, e.label),
+                            None => e.label,
+                        };
+                        (text, String::new(), MenuItem::Field(e.command).enabled_if(e.enabled), format!("menu:field:{slug}"))
+                    }));
+                out
+            }
             MenuTarget::Drop { node, port, output } => c
                 .search_kinds_for(node, port, *output, &menu.query)
                 .into_iter()
@@ -435,7 +516,9 @@ impl WeaveWindow {
             let focus = self.menu_focus.get_or_insert_with(|| cx.focus_handle()).clone();
             window.focus(&focus, cx);
         }
-        self.menu = Some(menu);
+        // Enter picks the first entry that can run.
+        let first = self.menu_items(&menu).iter().position(|(_, _, item, _)| item.is_enabled()).unwrap_or(0);
+        self.menu = Some(CanvasMenu { highlight: first, ..menu });
         cx.notify();
     }
 
@@ -451,12 +534,14 @@ impl WeaveWindow {
     /// Move the highlight by *by* entries, wrapping.
     pub fn menu_step(&mut self, by: isize, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.clone() else { return };
-        let n = self.menu_items(&menu).len();
-        if n == 0 {
-            return;
-        }
-        if let Some(m) = self.menu.as_mut() {
-            m.highlight = (m.highlight as isize + by).rem_euclid(n as isize) as usize;
+        let items = self.menu_items(&menu);
+        let n = items.len() as isize;
+        // The next entry that can run, past greyed-out ones.
+        let next = (1..=n)
+            .map(|k| (menu.highlight as isize + by * k).rem_euclid(n.max(1)) as usize)
+            .find(|&i| items[i].2.is_enabled());
+        if let (Some(i), Some(m)) = (next, self.menu.as_mut()) {
+            m.highlight = i;
         }
         cx.notify();
     }
@@ -466,6 +551,15 @@ impl WeaveWindow {
         let Some(menu) = self.menu.clone() else { return };
         let Some((_, _, item, _)) = self.menu_items(&menu).into_iter().nth(index) else { return };
         match item {
+            // Greyed out: nothing happens, and the menu stays open.
+            MenuItem::Disabled(_) => return,
+            MenuItem::Text(edit) => {
+                self.close_menu(window, cx);
+                if let MenuTarget::Field { node, field, .. } = &menu.target {
+                    self.text_edit(node, field, edit, window, cx);
+                }
+                return;
+            }
             MenuItem::AddFor => {
                 if let MenuTarget::Port { node, port, output } = menu.target {
                     self.open_menu(MenuTarget::Drop { node, port, output }, menu.at, window, cx);
@@ -570,6 +664,11 @@ impl WeaveWindow {
                 }
                 return;
             }
+            MenuItem::Field(command) => {
+                if let MenuTarget::Field { node, field, .. } = &menu.target {
+                    self.field_command(node, field, &command, cx);
+                }
+            }
             MenuItem::Theme(name) => self.choose_theme(&name, cx),
             MenuItem::Color(c) => {
                 let r = self.canvas.set_color(c);
@@ -656,7 +755,10 @@ impl WeaveWindow {
         }
         let highlight = menu.highlight.min(items.len().saturating_sub(1));
         for (i, (label, hint, item, selector)) in items.into_iter().enumerate() {
-            let on = i == highlight;
+            // Greyed out as the kit's popup menu draws a disabled entry: in
+            // the muted text colour, never highlighted.
+            let enabled = item.is_enabled();
+            let on = i == highlight && enabled;
             let swatch = match item {
                 MenuItem::Color(c) => Some(crate::hsla(self.theme.header(c))),
                 _ => None,
@@ -672,7 +774,8 @@ impl WeaveWindow {
                     .py(px(3.0))
                     .rounded_sm()
                     .when(on, |d| d.bg(accent).text_color(accent_fg))
-                    .hover(move |d| d.bg(accent).text_color(accent_fg))
+                    .when(enabled, |d| d.hover(move |d| d.bg(accent).text_color(accent_fg)))
+                    .when(!enabled, |d| d.text_color(muted))
                     .child(
                         div()
                             .flex()
