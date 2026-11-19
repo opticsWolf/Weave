@@ -1,0 +1,275 @@
+# Weave as a Rust app: the plan
+
+**Date:** 2026-11-19
+**Builds on:** [`RUST_CORE_AND_GPUI_REVIEW.md`](RUST_CORE_AND_GPUI_REVIEW.md) (reviewed `c48a93d`) and [`RUST_UNTANGLE_PLAN.md`](RUST_UNTANGLE_PLAN.md) (P4–P6).
+**New input:** Lace-gpui from `964b024` (Weave's pin, 2026-10-26) to `32a6856` (`main`, 2026-11-19), plus its `modern-look` branch.
+
+**Goals:**
+1. Weave deploys as one Rust application.
+2. Rust-native nodes and Python nodes run side by side in one graph, in parallel.
+3. Nodes can also be written in **C/C++** and **TypeScript**.
+4. Silk writes nodes and functions inside Weave, as **sandboxed WASM**.
+5. A graph can be **compiled to native code**.
+
+---
+
+## 1. The target
+
+```
+weave-gpui.exe — the host: window, document, history, engine, scheduler
+ │
+ ├─ compiled in      Rust kernels linked into the exe                → engine threads
+ ├─ library          cdylib over weave_node.h (Rust, C, C++)         → engine threads, not sandboxed
+ ├─ wasm             weave:node 1.1 components on wasmtime            → engine threads, sandboxed by grants
+ │                   (Rust, C/C++, TypeScript, pure Python)
+ ├─ process          any executable speaking weave-node 1.1 on a pipe → child processes, crash-isolated
+ └─ python worker    python -m weave.sdk.worker FILE                  → child processes, one GIL each
+                     run by the app's bundled Python runtime
+```
+
+- **Rust is the host.** Python is one provider among five, not the server. The shell never imports Python.
+- **One contract across every language:** the `weave-node 1.1` declaration and compute contract. It is published as WIT (`weave-contracts/contracts/weave-node/1.1/*.wit`) for WASM and as a C header (`weave_node.h`) for native libraries.
+  - Arrays cross without copies: through the Arrow C Data Interface in a library, and through shared memory to a process.
+  - The engine schedules every provider the same way, so one graph mixes them freely.
+- **Two kinds of output:**
+  - the **editor app**;
+  - **compiled graphs**: a standalone executable, library or node built from a graph (§3, M7).
+- **Embedded CPython stays out**, as in review §4.3. A bundled runtime gives the same deployment with crash isolation and safe reload.
+
+## 2. What already exists
+
+| Piece | Where | State |
+|---|---|---|
+| Rust engine, document, history, control API | `weave-core`, `weave-control` | Done (review §2) |
+| WIT contract `weave:node` 1.0 and 1.1 | `weave-contracts/contracts/weave-node/` | Frozen revisions |
+| C ABI `weave_node.h` (six functions, Arrow C Data) | `weave-contracts`, `weave-provider/src/library.rs` | Done; only the Rust SDK targets it today |
+| WASM provider (wasmtime 49, component model, WASI p2, compile cache) | `weave-provider/src/wasm.rs`, feature `wasm` | Done |
+| Process provider and Python workers (`set_python`, shared memory, crash isolation, reload) | `weave-provider/src/process.rs`, `weave/sdk/worker.py` | Done |
+| Rust guest SDK: one `#[derive(Node)]` builds as library, process or `wasm32-wasip2` | `rust/sdk/weave-node` | Done |
+| Python to WASM (componentize-py: pure Python, about 20 MB a component) | `weave.sdk.component` (P5d) | Done; no NumPy |
+| Rust-only plugin host (`process`, `native`, `wasm`) | `weave-control/src/native_plugins.rs` | Done |
+| Silk's node-dev loop: spec → reference → scaffold → lint tiers 1–3 → proof → scratch set (unreviewed) → benchmark → promote | `weave.sdk.rust`, Silk `functions/node_dev.py` (P6) | Done for **Rust** nodes |
+| Unreviewed badge, `plugins.load/reload/unload` | Qt and GPUI (after P6) | Done |
+| C/C++ SDK, TypeScript SDK | — | **Missing** |
+| Graph → native build | — | **Missing** |
+| The bundled Python runtime | — | **Missing** (`set_python` is the hook) |
+
+### Lace-gpui since Weave's pin
+
+- **The Lace dock:** `GeometryDockSkin`, `EdgeTabBar`, `Sidebars` and `FloatingPane` with the drop overlay. The Qt app's dock is Lace, so GPUI's `dock.rs` can now match it.
+- **`lace-widgets`:**
+  - LaceStyle controls;
+  - **`ItemView`**: tree, table and list over one `ItemModel`, with delegates;
+  - a group box and a dynamic slider.
+- **37 themes,** plus `modern-look` (not on `main` yet).
+- **gpui-component 0.8.1** (re-exported by gpui-kit) already has:
+  - a code editor with a tree-sitter highlighter;
+  - diff, markdown text, chart/plot, table, tree and virtual list.
+
+Together these cover most of the review's "custom widgets → `Widget::Opaque`" gap.
+
+---
+
+## 3. Languages: what runs where
+
+| Language | Library (native, fast, trusted) | WASM (sandboxed, hot) | Process | Compiles to native (M7) |
+|---|---|---|---|---|
+| **Rust** | `--features library` ✔ | `wasm32-wasip2` ✔ | ✔ | ✔ linked in directly |
+| **C / C++** | `weave_node.h` ✔ (needs SDK) | wasi-sdk clang + `wit-bindgen-c` (needs SDK) | ✔ | ✔ linked in (`cc`/CMake) |
+| **TypeScript** | — | ComponentizeJS / jco only (an embedded JS engine in the component; needs SDK) | Node/Deno worker (optional) | No: embedded as a WASM component (AOT-compiled) |
+| **Python** | — | componentize-py, pure Python only ✔ | worker ✔ (NumPy etc.) | No. Bundled with a runtime, or refused for a native target |
+
+Rules:
+
+- **Agent-written or unreviewed code** runs as **WASM**: sandboxed by the set's grants, hot-reloadable and tagged unreviewed.
+- **Promotion** after review may rebuild the same source as a **library** for speed. Rust and C/C++ sources support both targets.
+- **Python that needs compiled packages** runs in a worker on the bundled runtime.
+
+---
+
+## 4. Milestones
+
+They run roughly in order. M3–M6 can overlap once M2 stands.
+
+### M0 — Foundations (days)
+
+1. **Tag Lace-gpui.** Use `main` as it is (decided 2026-11-19; `modern-look` stays unmerged for now) and tag `v0.0.3` on main's HEAD.
+2. **Bump the pin.** Move Weave's `lace-gpui` pin to that tag and add `lace-widgets` at the same rev.
+3. **Build `weave-gpui` on Windows**, with `--features plugins` and with the `wasm` provider.
+4. **Rebuild `weave_rs`.** `maturin develop` it into developenv, then run the canvas and undo suites with `WEAVE_RUST_CANVAS=1 WEAVE_RUST_UNDO=1`.
+5. **Mark the review as superseded.** Its §6.2/§7.2 widget gap and §4 Python options are replaced by §1–§3 here.
+
+### M1 — The Rust engine under today's Python app (1–2 weeks)
+
+This is the review's Phase 2. It keeps current users on the new engine while the Rust app grows.
+
+- Make `WEAVE_RUST_CANVAS` and `WEAVE_RUST_UNDO` default on, with `=0` as a fallback for one release.
+- Ship the `weave_rs` wheel.
+- Re-profile. A regression blocks the flip.
+
+### M2 — GPUI is the host (4–6 weeks)
+
+- **Rust-only by default.** `weave-gpui` opens a native document (`Local::native()`) with the Rust-only plugin host, which loads `native`, `wasm` and `process` sets.
+- **Bundled Python.** At start, the shell calls `set_python(<app>/runtime/python/python(.exe), <app>/runtime/site-packages)`. Every `.py` node set then runs in workers on the app's own runtime, with no system Python and no PATH.
+- **Python node sets load in the Rust-only host.** Today it refuses `provider = "python"` and accepts `.py` only as a `process` artefact. Allow a Python set's `NodeDef`/`@node` files to load as worker-backed process components automatically.
+- **File lifecycle.** New/Open/Save/Save As/Recent on `session.save`/`session.load`, a dirty mark from the history's clean mark, and a prompt on close.
+- **The Lace dock** replaces the kit dock. Layouts live in the graph file, in the same format as the Qt app's Lace dock where possible.
+- **Legacy graphs.** `--connect` to a Qt-canvas host (offscreen) stays for graphs that still use V6 nodes, until M4 converts them.
+- **Smaller parity items:** the Configure Group dialog, ghost bodies, summary ports and tooltips on minimised nodes, and per-widget menus.
+
+*Done when:* a graph of Rust and Python nodes evaluates in parallel in `weave-gpui.exe` with no system Python, and saves, reopens and round-trips through the Qt app unchanged.
+
+### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
+
+Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-view/src/form.rs` + `weave-gpui` for GPUI.
+
+| Kind | GPUI | Unblocks |
+|---|---|---|
+| `table` | `lace_widgets::views::ItemView` (table), virtualised | NumPy/Polars table views |
+| `tree`, `list` | `ItemView` (tree, list) | file/folder trees, pickers |
+| `code` | gpui-component editor + highlighter | code input, script nodes, **M6's editor** |
+| `diff` | gpui-component `diff` | `CodeDiffNode` |
+| `markdown` | gpui-component `text` | markdown editor/viewer |
+| `plot` | gpui-component `plot`/`chart`, else a custom element | `PyQtPlotNode` |
+| `path` | field + native dialog | file/folder pickers |
+
+- **Order by use** in `weave_lint/node_state_manifest.json` (25 custom widget classes).
+- **Large values** travel over the bindings' stream fan-out by range, never whole in a form row.
+- *Done when:* no manifest widget renders as `Widget::Opaque`, and `weave lint` flags any new opaque control.
+
+### M4 — Python nodes run without Qt (ongoing, parallel)
+
+- **Convert by demand** to `NodeDef`/`@node` (`DECLARATIVE_NODES.md`, `probe` to start). Track a single count: declarative nodes out of 128 (13 today).
+- **Batches:** core library, then the NumPy/Polars plugins, then Veil, then Silk's nodes as their own track.
+- **A resident worker mode.** Today a worker builds a fresh instance per compute and restores its state. A node that loads a model or opens a file needs to keep a live object between computes. Add an opt-in `resident` execution mode to the worker protocol (`weave-node 1.2` draft) where the instance lives for the worker's lifetime.
+- *Done when:* the bundled library and plugins run in workers with no PySide6 imported.
+
+### M5 — C/C++ and TypeScript SDKs (3–4 weeks)
+
+Each SDK must reach parity with the Rust one: **scaffold, build, check (tiers 1–3), conform, and the same examples-as-conformance cases**.
+
+- **C/C++:**
+  - **`weave_node.hpp`**, a header-only layer over `weave_node.h`:
+    - declare ports and controls in one struct, with a compute callback;
+    - an Arrow C Data view for arrays;
+    - a macro that emits the six exported functions and the declarations.
+  - **One CMake template** builds both targets:
+    - a native library (MSVC/clang/gcc);
+    - a WASM component (wasi-sdk clang + `wit-bindgen-c` bindings + `wasm-tools component new`).
+  - **Tier 3 checks:** clang-tidy and sanitizer builds in place of Clippy.
+- **TypeScript:**
+  - **`@weave/node`**, a typed `defineNode({ inputs, outputs, controls, compute })` that emits the declaration from the types.
+  - **Built** with jco/ComponentizeJS into a `weave:node 1.1` component.
+  - **Spike first:** measure component size, cold start and compute overhead on two small nodes, as P5d did for componentize-py, and record the verdict.
+  - **Typed arrays** map to the contract's array type.
+  - **Scope:** TS is for logic and glue nodes (npm libraries without Node APIs). Heavy numeric work goes to Rust/C++, and review can suggest moving a slow TS node there. AssemblyScript is not planned; reconsider only if users ask for fast TS-syntax kernels.
+- **One build driver in Rust.** The scaffold/build/check logic lives in Python today (`weave.sdk.rust`). Move it into a Rust CLI, **`weave-dev`** (`scaffold`, `build`, `check`, `conform`, `write-set`), shared by every language. That way the Rust app can build nodes without Python, and `weave.sdk` becomes a thin wrapper over it.
+
+*Done when:* the same reference node, written in Rust, C++ and TS, passes the same conformance cases in all three, as a WASM component, and as a library where the language allows it.
+
+### M6 — Silk writes nodes and functions in Weave, as WASM (4–6 weeks)
+
+This extends P6 from "an agent writes a Rust node" to "an agent or a person writes any supported language in the app".
+
+- **WASM is the default target** for anything written in Weave. It loads into the project's `scratch` set, tagged unreviewed and sandboxed by grants. P6's gate is unchanged: nothing reaches the loaded scratch set before the person's yes, and the build must match the proven digest.
+- **Generalise P6:**
+  - `node_dev_*` takes a `language` (rust, c, cpp, ts, python);
+  - it calls `weave-dev` for scaffold, build and check;
+  - the Python reference stays the oracle for the proof.
+- **Functions, not only nodes.** A small `weave:fn` WIT world: named, typed pure functions that are not graph nodes. Uses:
+  - expression nodes and code nodes call them;
+  - Silk's tools call them;
+  - any one of them can be wrapped as a node automatically.
+  
+  They share the scratch → review → promote path.
+- **The editor in the app.** The M3 `code` kind plus an editor panel. Language servers (rust-analyzer, clangd, typescript-language-server) start on demand. Build errors show as findings at `file:line:col`, as `weave.sdk.rust.build` already reports for Rust.
+- **Toolpacks.** Compilers don't ship in the installer. On first use, the app fetches a pinned pack per language into a cache, the way `uv` fetches Python:
+  - a minimal Rust toolchain with the wasm target;
+  - wasi-sdk;
+  - jco with its JS engine;
+  - componentize-py.
+  
+  An offline bundle is available for air-gapped installs.
+- **Where Silk runs.** Silk's runtime (`functions/`) is GUI-free Python. In the Rust app it runs as a **long-lived Python service** on the bundled runtime, started by the shell. It drives the document over the control API/MCP it already uses. Its docks render in GPUI through M3's kinds later.
+
+*Done when:* in `weave-gpui.exe`, Silk takes a spec, writes a TypeScript or C++ node, proves it against a Python reference, and the person approves it. It then hot-loads as an unreviewed WASM node, can be promoted, and is rebuilt as a native library.
+
+### M7 — Compile a graph to native code (4–8 weeks, staged)
+
+`weave-dev build GRAPH --target exe|lib|node|wasm` generates a Rust crate from a saved graph and builds it.
+
+1. **Bundle (first).**
+   - The crate links `weave-core` and every kernel the graph uses:
+     - Rust crates directly;
+     - C/C++ via `cc`/CMake from their SDK source;
+     - WASM-only kernels (full TS, componentize-py) embedded as wasmtime AOT (`.cwasm`) with a minimal runtime.
+   - The graph is embedded. Its unconnected inputs and outputs become the artefact's interface:
+     - CLI flags and stdout/JSON for `exe`;
+     - a C API for `lib`;
+     - a WIT world for `wasm`.
+   - **Python nodes:**
+     - the `native` target refuses them and names them;
+     - `--with-python` bundles the runtime and runs them as workers.
+2. **Graph as a node.** `--target node` emits a `weave-node 1.1` component, so a compiled subgraph loads back into Weave as one node. Group → compile → reuse.
+3. **Fuse (later).**
+   - For static graphs (no dynamic shape, no actions), emit straight-line calls in topological order instead of the scheduler.
+   - Use LTO across kernels, keep the engine's parallel branches as `rayon` joins, and benchmark against the engine.
+
+*Done when:* a graph of Rust and C++ nodes builds to a standalone exe with no Weave install. It gives the same outputs as in the editor (the conformance cases run against both), and the same graph also loads back as a node.
+
+### M8 — One installer (2–3 weeks)
+
+- **The `weave-gpui` app folder:**
+  - `runtime/python` (python-build-standalone);
+  - `runtime/site-packages`, from a lockfile via `uv`;
+  - bundled plugin sets;
+  - `weave-dev`;
+  - no PySide6, once M4 is done.
+- **Packaging:** cargo-packager or cargo-dist builds MSI/NSIS, `.app`/dmg (every bundled `.so`/`.dylib` signed for notarization) and AppImage/deb.
+  - **Full** installer: with the Python runtime.
+  - **Slim** installer: Rust-only, with `uv` built in, which fetches the runtime the first time a Python set is used.
+- **Plugin sets** declare their Python dependencies. The app builds one environment per set from a shared `uv` cache, so sets can't break each other. Heavy runtimes (ONNX) only ever load inside their own worker.
+- *Done when:* a clean Windows machine with no Python installs one package and runs a mixed Rust/Python/WASM graph.
+
+### M9 — GPUI becomes the default (a decision)
+
+- **Switch** when M2's round trip, M3's no-opaque lint and M4's coverage hold for the bundled set.
+- **Qt app:** becomes `weave-qt` for one or two releases, then goes into maintenance.
+
+---
+
+## 5. Rules throughout
+
+- **One declaration model, one compute contract.** Every language and both renderers implement `weave-declaration-1` and `weave-node 1.x`. No GPUI-only kinds, no language-only features. A contract change is a new frozen revision in `weave-contracts`.
+- **Sandbox by default, native by review.** Unreviewed code (agent or person) runs as WASM. Libraries load only signed-off builds, as today.
+- **The control API is the seam** between the shell, Silk and any remote front end.
+- **Pin the GPUI stack.** Exact `gpui-kit` and `lace-gpui` revisions. A gpui-kit upgrade goes into Lace-gpui first.
+- **Weave owns the floors** for `weave_rs`, `lace-gpui`, toolpack versions and the bundled Python.
+- **ONNX and other heavy runtimes never load in the shell.**
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| gpui-kit churn | Exact pins; Lace-gpui upgrades first; the GPUI shell tests are the gate |
+| TS in WASM is heavy (an embedded JS engine per component) or slow | M5 spike first and record a verdict; keep TS to logic/glue; promote hot nodes to Rust/C++ |
+| C/C++ libraries are unsandboxed and can crash the app | Libraries only after review; unreviewed C/C++ runs as WASM; sanitizer builds in tier 3 |
+| Toolpacks are large (wasi-sdk, Rust) | Fetched on first use, cached and pinned; not in the installer |
+| Two renderers drift | The both-renderers rule; one fixture rendered by each in tests |
+| Compiled graphs diverge from the editor | Conformance cases run against both; one engine crate in both |
+| Silk's agent docks are large Qt apps | Silk's runtime runs as a service first; the docks move last |
+
+## 7. Decisions needed
+
+1. ~~**`modern-look`**~~ Decided: Weave follows Lace-gpui `main`; `modern-look` is not merged for now.
+2. ~~**TypeScript route**~~ Decided: ComponentizeJS only (full TS as WASM components). No AssemblyScript for now.
+3. **Native compile scope for Python nodes:** refuse them, or bundle the runtime (`--with-python`). The plan offers both behind a flag.
+4. ~~**Silk in the Rust app**~~ Decided: a Python service on the bundled runtime for now; a port of its runtime to Rust is expected soon. Keep Silk's seam to Weave on the control API/MCP only (no in-process Python hooks), so the port replaces the service without touching the shell.
+
+## 8. First steps
+
+1. Lace-gpui: tag `v0.0.3` on `main` as it is.
+2. Bump the pin, add `lace-widgets`, and build `weave-gpui` with plugins and WASM.
+3. Spike M2: the shell calls `set_python` on a local runtime and runs a mixed Rust + Python-worker graph.
+4. Spike M5: one reference node in C++ (library + WASM) and TS (ComponentizeJS), measured like P5d.
+5. Count custom-widget use in the manifest to set M3's order.
