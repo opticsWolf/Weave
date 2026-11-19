@@ -126,7 +126,13 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   | Python | 27.9 | 57.3 |
   | Rust | 34.6 | 57.9 |
 
-  The edit cascade is at parity. The pull is about 24% slower. That still needs a decision: accept it, or fix it before the flip counts as done.
+  The edit cascade is at parity. The pull was about 24% slower.
+- **The pull gap, worked on.**
+  - Every engine job holds a fence token. Releasing it emitted `released`, `idle` and the canvas's `eval_fence_idle`, which is three Qt signals per node; a synchronous Python evaluate emits none.
+  - `pull_source` now batches the releases of its plan, so the waiters are told once per pull (`EvaluationContext.begin_release_batch` / `end_release_batch`). Nothing can run between those jobs on the GUI thread, so no waiter misses anything.
+  - `pull_source` also returns at once for a source with nothing to pull. It used to set up the batch for every input of every node.
+  - After (five alternating runs, N=200, medians): Python 28.0, Rust 31.5 µs per node. That is about 12% slower, down from about 24%. The edit cascade stays level.
+  - The rest is one gather-run-release round trip per node: about ten small calls across the Rust boundary (flags, port and wire sync, prepare, run, release). That is about 3 µs per node, which is noise next to any real `compute`. Closing it means running the pull loop inside Rust, which belongs with M2/M4, not a blocker for the flip.
 - Full suite with the new default (engine on): 1806 passed, 17 failed.
   - 15 fail with the engine off too, so they are not from the flip. They come from Silk lint and declarations, `Resolve Absolute` path handling on Windows, and pixel/geometry tests.
   - 1 was a pool-shutdown timing flake. It passes alone and in suite order.

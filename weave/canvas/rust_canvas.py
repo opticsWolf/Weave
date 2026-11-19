@@ -186,6 +186,11 @@ class CanvasEngine:
 
     # -- types and casts (the port registry, as RustGraph syncs it) ---
 
+    @property
+    def fence(self) -> Any:
+        """The scene's evaluation context (its fence)."""
+        return self._ctx
+
     def before_gather(self) -> None:
         """Registry types and casts added since the last gather, and the
         casts switch (``WEAVE_PORT_CASTS`` / ``set_port_casts_enabled``)."""

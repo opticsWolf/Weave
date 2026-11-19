@@ -271,6 +271,36 @@ def test_a_synchronous_compute_runs_as_an_engine_job(canvas):
     assert canvas.canvas_engine.engine.fence_count() == 0
 
 
+def test_a_pulled_chain_tells_the_fence_waiters_once_not_once_per_node(canvas):
+    from weave.node.base import BaseControlNode
+
+    class Inc(BaseControlNode):
+        def __init__(self):
+            super().__init__("Inc")
+            self.add_input("in", datatype="any")
+            self.add_output("out", datatype="any")
+
+        def compute(self, inputs):
+            return {"out": (inputs.get("in") or 0) + 1}
+
+    chain = [Inc() for _ in range(6)]
+    _add(canvas, *chain)
+    _wire(canvas, *zip(chain, chain[1:]))
+    _events()
+    ctx = canvas.eval_context
+    released, idle = [], []
+    ctx.released.connect(lambda: released.append(ctx.count))
+    ctx.idle.connect(lambda: idle.append(1))
+    for n in chain:
+        n._is_dirty = True
+    assert chain[-1].request_data("out") == 6
+    # The five upstream jobs are told as one release, then the pulled
+    # node's own: each wakes the waiters with the fence at zero.
+    assert released == [0, 0], released
+    assert len(idle) == 2
+    assert ctx.is_idle and canvas.canvas_engine.engine.fence_count() == 0
+
+
 def test_a_threaded_compute_runs_as_an_engine_job_on_its_worker(canvas):
     from weave.engine.engine_link import JobHold
     gate = threading.Event()

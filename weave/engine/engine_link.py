@@ -630,19 +630,28 @@ class EngineLink(EngineNode):
         host = self.host
         engine = self.engine
         plan = engine.plan_pull(src_link.id)
+        if not plan:
+            return 0                     # the source is up to date
         # Only visited nodes the plan would reach can change it: plan once
         # without them (usually all that is needed), then again with those.
         seen = [eid for eid in plan if id(host.node_by_id(eid)) in visited]
         if seen:
             plan = engine.plan_pull(src_link.id, seen)
         ran = 0
-        for eid in plan:
-            target = host.node_by_id(eid)
-            if target is None or id(target) in visited or not engine.is_pullable(eid):
-                continue
-            visited.add(id(target))
-            target.evaluate(visited)
-            ran += 1
+        # One job after another on this thread: the fence's waiters hear
+        # about the releases once, when the plan is done.
+        fence = host.fence
+        fence.begin_release_batch()
+        try:
+            for eid in plan:
+                target = host.node_by_id(eid)
+                if target is None or id(target) in visited or not engine.is_pullable(eid):
+                    continue
+                visited.add(id(target))
+                target.evaluate(visited)
+                ran += 1
+        finally:
+            fence.end_release_batch()
         return ran
 
     # -- state written through (R5c-3) ------------------------------------

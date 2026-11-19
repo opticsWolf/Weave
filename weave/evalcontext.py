@@ -137,6 +137,9 @@ class EvaluationContext(QObject):
         # fence (WEAVE_RUST_CANVAS), and how to find the node of a token.
         self._engine: Any = None
         self._node_of: Callable[[str], Any] = lambda uid: None
+        # Engine releases inside a synchronous pull, told once at its end.
+        self._release_batch: int = 0
+        self._release_pending: bool = False
 
     # ── Fence ────────────────────────────────────────────────────────
 
@@ -167,7 +170,29 @@ class EvaluationContext(QObject):
 
     def engine_released(self) -> None:
         """An engine job was finished or abandoned: wake the waiters."""
+        if self._release_batch:
+            self._release_pending = True
+            return
         self._released()
+
+    def begin_release_batch(self) -> None:
+        """Hold back the engine releases until :meth:`end_release_batch`,
+        then tell the waiters once.
+
+        A synchronous pull runs one job after another on this thread: no
+        waiter can run between them, so N ``released`` / ``idle`` signals
+        tell it nothing one would not (the Python path takes no token for
+        a synchronous evaluate and emits none). Nests; only the outermost
+        end emits. Plain calls, not a context manager: this is on the
+        per-node path of every pull. Pair them with ``try`` / ``finally``.
+        """
+        self._release_batch += 1
+
+    def end_release_batch(self) -> None:
+        self._release_batch -= 1
+        if not self._release_batch and self._release_pending:
+            self._release_pending = False
+            self._released()
 
     def engine_tokens_of(self, owner: Any) -> int:
         """Engine job tokens held for *owner*."""
