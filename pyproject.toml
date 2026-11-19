@@ -55,6 +55,10 @@ subprocess = ["setproctitle"] # names worker processes
 knowledge-cpu = ["okfgraph[cpu]>=0.15.0", "embroider>=0.15.1"]
 knowledge-gpu = ["okfgraph[gpu]>=0.15.0", "embroider>=0.15.1"]
 documents = ["bobine>=0.9.1"]
+# Silk's bitemporal task ledger (spec D62-D66); in Weave's process, unlike
+# the three above. macrame 0.22: ledger.py's one-open-interval writes
+# (D-291, 0.19.2+) and the bitemporal traversal pair.
+ledger = ["macrame-db>=0.22"]
 
 [tool.ruff]
 target-version = "py312"
