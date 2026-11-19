@@ -1330,6 +1330,24 @@ impl Control {
                 s.edit("Ungroup", Kind::Ui, vec![Op::RemoveGroup { uid }])?;
                 Ok(json!({}))
             }
+            "group.update" => {
+                let uid = p.str("uid")?;
+                let title = p.opt_str("title")?;
+                let members = if p.get("members").is_some() { Some(uid_list_key(&p, "members")?) } else { None };
+                let mut old = None;
+                s.graph(&mut |_eng, doc| {
+                    old = doc.group(&uid).map(|g| g.spec.clone());
+                    Ok(())
+                })?;
+                let old = old.ok_or_else(|| RpcError::params(format!("group.update: no group {uid:?}")))?;
+                let spec = updated_group_spec(&old, title.as_deref(), members.as_deref())?;
+                if spec == old {
+                    return Ok(json!({"changed": false}));
+                }
+                let group = Group::from_spec(spec)?;
+                s.edit("Edit group", Kind::Ui, vec![Op::RemoveGroup { uid }, Op::AddGroup(Box::new(group))])?;
+                Ok(json!({"changed": true}))
+            }
             "node.press" => {
                 let (uid, action) = (p.str("uid")?, p.str("action")?);
                 let recorded = s.press(&uid, &action)?;
@@ -1441,6 +1459,75 @@ impl Control {
             }
             other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("no method {other:?}"))
                 .with_data(json!({"methods": self.method_names()}))),
+        }
+    }
+}
+
+/// A group's spec with a new *title* and/or only *members* (a subset of
+/// its own, in their order; at least two). What the spec says of a member
+/// that leaves goes with it: its exposed ports, its offset and its pane
+/// (a split left with one pane is that pane), as the Qt canvas's
+/// `restrict_spec` does.
+fn updated_group_spec(old: &J, title: Option<&str>, members: Option<&[String]>) -> Result<J, RpcError> {
+    let mut spec = old.clone();
+    if let Some(title) = title {
+        spec["title"] = json!(title);
+    }
+    let Some(keep) = members else { return Ok(spec) };
+    let own: Vec<&str> = old["members"].as_array().into_iter().flatten().filter_map(J::as_str).collect();
+    if let Some(stranger) = keep.iter().find(|m| !own.contains(&m.as_str())) {
+        return Err(RpcError::params(format!("group.update: {stranger:?} is not a member")));
+    }
+    let kept: Vec<&str> = own.into_iter().filter(|m| keep.iter().any(|k| k == m)).collect();
+    if kept.len() < 2 {
+        return Err(RpcError::params("group.update: a group keeps at least two members (group.remove dissolves it)"));
+    }
+    spec["members"] = json!(kept);
+    if let Some(ports) = spec.get_mut("ports").and_then(J::as_array_mut) {
+        ports.retain(|e| e["member"].as_str().is_none_or(|m| kept.contains(&m)));
+    }
+    if let Some(offsets) = spec.get_mut("offsets").and_then(J::as_object_mut) {
+        offsets.retain(|m, _| kept.contains(&m.as_str()));
+    }
+    if let Some(layout) = spec.get("layout").cloned() {
+        match prune_split(&layout, &kept) {
+            Some(l) => spec["layout"] = l,
+            None => {
+                spec.as_object_mut().map(|o| o.remove("layout"));
+            }
+        }
+    }
+    Ok(spec)
+}
+
+/// A split tree (`SplitNode.to_dict()`) without the panes of members not
+/// in *kept*; `None` when none is left.
+fn prune_split(node: &J, kept: &[&str]) -> Option<J> {
+    if let Some(member) = node.get("member").and_then(J::as_str) {
+        return kept.contains(&member).then(|| node.clone());
+    }
+    let children = node.get("children").and_then(J::as_array)?;
+    let sizes = node.get("sizes").and_then(J::as_array);
+    let mut left = Vec::new();
+    let mut left_sizes = Vec::new();
+    for (i, child) in children.iter().enumerate() {
+        if let Some(c) = prune_split(child, kept) {
+            left.push(c);
+            if let Some(s) = sizes.and_then(|s| s.get(i)) {
+                left_sizes.push(s.clone());
+            }
+        }
+    }
+    match left.len() {
+        0 => None,
+        1 => left.pop(),
+        _ => {
+            let mut out = node.clone();
+            out["children"] = J::Array(left);
+            if sizes.is_some() {
+                out["sizes"] = J::Array(left_sizes);
+            }
+            Some(out)
         }
     }
 }

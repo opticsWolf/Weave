@@ -57,6 +57,10 @@ impl Rect {
     }
 }
 
+/// How far a group's frame stands off its members when its spec has no
+/// place of its own.
+pub const GROUP_MARGIN: f64 = 12.0;
+
 /// Sizes a node is drawn with when the document holds no size for it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
@@ -477,9 +481,23 @@ impl Layout {
             .iter()
             .filter_map(|g| {
                 let uid = g["uuid"].as_str()?.to_string();
-                let (x, y) = (g["pos"][0].as_f64()?, g["pos"][1].as_f64()?);
-                let (w, h) = (g["size"][0].as_f64()?, g["size"][1].as_f64()?);
-                Some((uid, Rect::new(x, y, w, h)))
+                let placed = || {
+                    let (x, y) = (g["pos"][0].as_f64()?, g["pos"][1].as_f64()?);
+                    let (w, h) = (g["size"][0].as_f64()?, g["size"][1].as_f64()?);
+                    Some(Rect::new(x, y, w, h))
+                };
+                // A spec without a place (one a native host made): round
+                // its members as they are drawn.
+                let around = || {
+                    let members = g["members"].as_array()?;
+                    let r = boxes
+                        .iter()
+                        .filter(|b| members.iter().any(|m| m.as_str() == Some(b.uid.as_str())))
+                        .map(|b| b.rect)
+                        .reduce(|a, b| a.union(&b))?;
+                    Some(Rect::new(r.x - GROUP_MARGIN, r.y - GROUP_MARGIN, r.w + 2.0 * GROUP_MARGIN, r.h + 2.0 * GROUP_MARGIN))
+                };
+                Some((uid, placed().or_else(around)?))
             })
             .collect();
         Layout { boxes, wires, groups }

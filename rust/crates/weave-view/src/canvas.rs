@@ -189,6 +189,16 @@ fn new_uid() -> String {
     format!("{}-{}-4{}-{}-{}", &x[0..8], &x[8..12], &x[13..16], &x[16..20], &x[20..32])
 }
 
+/// Every kind the server can build, by name (`graph.kinds`).
+fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewError> {
+    Ok(client.call("graph.kinds", json!({}))?["kinds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| Some((d["kind"].as_str()?.to_string(), d.clone())))
+        .collect())
+}
+
 /// A canvas over a client.
 pub struct CanvasView<C: Client> {
     pub client: C,
@@ -227,12 +237,7 @@ impl<C: Client> CanvasView<C> {
     pub fn open(mut client: C) -> Result<Self, ViewError> {
         let mut graph = GraphModel::new();
         graph.load(&mut client)?;
-        let kinds = client.call("graph.kinds", json!({}))?["kinds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|d| Some((d["kind"].as_str()?.to_string(), d.clone())))
-            .collect();
+        let kinds = read_kinds(&mut client)?;
         let metrics = Metrics::default();
         let layout = Layout::of(&graph, &metrics);
         let mut view = CanvasView {
@@ -286,6 +291,10 @@ impl<C: Client> CanvasView<C> {
             .order
             .iter()
             .map(|uid| {
+                // A ghost has a row for its note instead of a form.
+                if self.is_ghost(uid) {
+                    return (uid.clone(), self.metrics.form_height([false]));
+                }
                 let rows = self.form(uid).map(|f| f.fields).unwrap_or_default();
                 let rows = rows.iter().filter(|f| f.visible).map(|f| matches!(f.widget, crate::form::Widget::Separator));
                 (uid.clone(), self.metrics.form_height(rows))
@@ -495,6 +504,8 @@ impl<C: Client> CanvasView<C> {
     /// the selection and any gesture dropped.
     pub fn reread(&mut self) -> Result<(), ViewError> {
         self.graph.load(&mut self.client)?;
+        // A session may come with other kinds bound (a plugin set loaded).
+        self.kinds = read_kinds(&mut self.client)?;
         let uids: Vec<String> = self.graph.ordered().map(|n| n.uid.clone()).collect();
         for uid in uids {
             self.graph.describe(&mut self.client, &uid)?;
@@ -531,6 +542,24 @@ impl<C: Client> CanvasView<C> {
             self.viewport.fit(bounds, screen, 40.0);
             self.generation += 1;
         }
+    }
+
+    /// Whether node *uid* is a ghost: its kind is not one the server can
+    /// build (a plugin set not loaded, a kind renamed), so it stands in for
+    /// that node, keeping its wires and saved values, and does not run
+    /// (Qt's `GhostNode`). A server that lists no kinds has no ghosts.
+    pub fn is_ghost(&self, uid: &str) -> bool {
+        !self.kinds.is_empty() && self.graph.nodes.get(uid).is_some_and(|n| !self.kinds.contains_key(&n.kind))
+    }
+
+    /// What a ghost says about itself (its body and tooltip), as Qt's does.
+    pub fn ghost_note(&self, uid: &str) -> Option<String> {
+        let node = self.graph.nodes.get(uid).filter(|_| self.is_ghost(uid))?;
+        Some(format!(
+            "Missing node class: {}\nIts data and connections are preserved; load the plugin set it came from and reopen \
+             the file to restore it.",
+            node.kind
+        ))
     }
 
     /// A node's form: its declaration's rows with its current values.
@@ -590,6 +619,39 @@ impl<C: Client> CanvasView<C> {
         let uid = self.client.call("group.create", json!({"uids": uids}))?["uid"].as_str().map(str::to_string);
         self.sync()?;
         Ok(uid)
+    }
+
+    /// The spec of the group node *uid* is in, if any.
+    pub fn group_of(&self, uid: &str) -> Option<&J> {
+        self.graph
+            .groups
+            .iter()
+            .find(|g| g["members"].as_array().is_some_and(|m| m.iter().any(|u| u.as_str() == Some(uid))))
+    }
+
+    /// Configure group *uid* (`group.update`, one undo step): a new
+    /// *title*, and only the *members* given (two or more). Whether
+    /// anything changed.
+    pub fn update_group(&mut self, uid: &str, title: Option<&str>, members: Option<&[String]>) -> Result<bool, ViewError> {
+        let mut params = json!({"uid": uid});
+        if let Some(t) = title {
+            params["title"] = json!(t);
+        }
+        if let Some(m) = members {
+            params["members"] = json!(m);
+        }
+        let changed = self.client.call("group.update", params)?["changed"].as_bool().unwrap_or(false);
+        if changed {
+            self.sync()?;
+        }
+        Ok(changed)
+    }
+
+    /// Dissolve group *uid* (its nodes stay).
+    pub fn remove_group(&mut self, uid: &str) -> Result<(), ViewError> {
+        self.client.call("group.remove", json!({"uid": uid}))?;
+        self.sync()?;
+        Ok(())
     }
 
     /// Remove the groups that hold a selected node (their nodes stay).

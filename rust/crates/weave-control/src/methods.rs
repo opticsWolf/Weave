@@ -410,6 +410,18 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             false,
             &[],
         ),
+        m(
+            "group.update",
+            "Configure a group: a new title, and/or only some of its members (two or more; the others return \
+           to the canvas, and what its spec says of them goes). One undo step; `changed` is false when \
+           nothing did.",
+            false,
+            &[
+                ("uid", s(), true, "the group"),
+                ("title", s(), false, "its new title"),
+                ("members", uids(), false, "the members it keeps"),
+            ],
+        ),
     ]
 }
 

@@ -281,6 +281,37 @@ fn a_scratch_sets_kind_is_marked_unreviewed_on_its_header(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_node_of_a_kind_not_loaded_is_drawn_as_a_ghost(cx: &mut TestAppContext) {
+    // A file whose node's class nothing here registers ...
+    let mut c = Local::native();
+    let m = c.call("node.add", json!({"kind": "weave.math.arithmetic", "pos": [40.0, 40.0]})).unwrap()["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let text = c.call("session.save", json!({})).unwrap()["text"].as_str().unwrap().to_string();
+    // (the file names the node by its class)
+    let ghostly = text.replace("\"PythonArithmeticNode\"", "\"weave.test.missing\"");
+    assert_ne!(ghostly, text);
+    let mut c = Local::native();
+    c.call("session.load", json!({"text": ghostly})).unwrap();
+    // ... opens with a ghost for that node.
+    let mut s = open(cx, Box::new(c));
+
+    // Its title is marked, its body says what it stands for, and it has no form.
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&m)));
+    let note = s.view.read_with(&s.vcx, |w, _| w.canvas.ghost_note(&m)).unwrap();
+    assert!(note.contains("weave.test.missing"), "{note}");
+    let node = s.vcx.debug_bounds(leak(format!("node:{m}"))).expect("drawn");
+    let body = s.vcx.debug_bounds(leak(format!("ghost:{m}"))).expect("its note, in the node");
+    assert!(body.top() > node.top() && body.bottom() <= node.bottom() + gpui_kit::px(1.0), "{body:?} in {node:?}");
+    assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_none(), "a ghost has no form");
+    // A known kind is not a ghost.
+    let k = add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&k)));
+    assert!(s.vcx.debug_bounds(leak(format!("ghost:{k}"))).is_none());
+}
+
+#[gpui_kit::test]
 fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({"B": 2.0}));
@@ -355,6 +386,60 @@ fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
     s.vcx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     s.vcx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    let c = add(&mut s, "weave.math.arithmetic", [320.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.select_all();
+        w.run_action(weave_view::actions::GROUP, cx);
+    });
+    refresh(&mut s);
+    let group = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned());
+    let g = group(&mut s).expect("grouped")["uuid"].as_str().unwrap().to_string();
+
+    // From a member's menu: rename it and give one member back.
+    let header = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, header);
+    click(&mut s, "menu:configure-group".into());
+    assert!(s.vcx.debug_bounds("group-dialog").is_some());
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.configuring_group().map(|d| d.members.len())), Some(3));
+    type_into(&mut s, "group:title".into(), "Pair");
+    click(&mut s, "group-member:2:toggle".into());
+    click(&mut s, "group:ok".into());
+    assert!(s.vcx.debug_bounds("group-dialog").is_none(), "OK closes it");
+    let now = group(&mut s).unwrap();
+    assert_eq!(now["uuid"], json!(g));
+    assert_eq!(now["title"], "Pair");
+    assert_eq!(now["members"], json!([a, b]), "{c} went back to the canvas");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.layout.groups.len()), 1);
+
+    // One undo step brings the group back as it was.
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]));
+
+    // Fewer than two members is refused (the dialog stays); Ungroup dissolves.
+    // (from the group's frame, just off a member's edge: the members' menu)
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let zoom = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) as f32;
+    let frame = gpui_kit::point(node.left() - gpui_kit::px(6.0 * zoom), node.top() + gpui_kit::px(20.0));
+    right_click(&mut s, frame);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 3, "the frame selects its members");
+    click(&mut s, "menu:configure-group".into());
+    click(&mut s, "group-member:0:toggle".into());
+    click(&mut s, "group-member:1:toggle".into());
+    click(&mut s, "group:ok".into());
+    assert!(s.vcx.debug_bounds("group-dialog").is_some(), "one member left: refused, still open");
+    assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]), "nothing sent");
+    click(&mut s, "group:ungroup".into());
+    assert!(s.vcx.debug_bounds("group-dialog").is_none());
+    assert!(group(&mut s).is_none(), "dissolved");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.len()), 3, "its members stay");
 }
 
 #[gpui_kit::test]

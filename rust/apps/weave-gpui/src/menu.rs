@@ -93,6 +93,8 @@ pub enum MenuItem {
     LoadTheme,
     /// Open the header colours.
     Colors,
+    /// Open the target node's group's Configure Group dialog.
+    ConfigureGroup,
     /// Give the selection this header colour (`None`: the theme's own).
     Color(Option<i64>),
     /// Open the panels.
@@ -343,6 +345,9 @@ impl WeaveWindow {
                 if grouped {
                     out.push(command(actions::UNGROUP, count));
                 }
+                if c.group_of(uid).is_some() {
+                    out.push(("Configure Group…".to_string(), String::new(), MenuItem::ConfigureGroup, "menu:configure-group".into()));
+                }
                 out.push(("Set Header Color".to_string(), "▸".to_string(), MenuItem::Colors, "menu:colors".into()));
                 // Qt's "Mirror in Panel": the node's own panel.
                 if c.selection.len() <= 1 {
@@ -553,6 +558,16 @@ impl WeaveWindow {
             MenuItem::ManageLayouts => {
                 self.close_menu(window, cx);
                 self.manage_layouts(window, cx);
+                return;
+            }
+            MenuItem::ConfigureGroup => {
+                self.close_menu(window, cx);
+                if let MenuTarget::Node(uid) = &menu.target {
+                    let group = self.canvas.group_of(uid).and_then(|g| g["uuid"].as_str()).map(str::to_string);
+                    if let Some(group) = group {
+                        self.configure_group(&group, window, cx);
+                    }
+                }
                 return;
             }
             MenuItem::Theme(name) => self.choose_theme(&name, cx),

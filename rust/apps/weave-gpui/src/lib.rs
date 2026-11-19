@@ -54,6 +54,7 @@ use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::Radio;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, BoxShadow,
     Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
@@ -64,6 +65,7 @@ pub use weave_view;
 
 pub mod dock;
 pub mod file;
+pub mod group_dialog;
 pub mod icons;
 pub mod legacy;
 pub mod map;
@@ -371,6 +373,8 @@ pub struct WeaveWindow {
     layout_draft: Option<weave_view::panels::LayoutDraft>,
     layout_names: Vec<Entity<InputState>>,
     layout_problem: Option<String>,
+    /// The Configure Group dialog, while it is open.
+    group_dialog: Option<group_dialog::GroupDialog>,
     /// The session file: where it is, Recent Files, the title shown.
     pub file: file::SessionFile,
 }
@@ -440,6 +444,7 @@ impl WeaveWindow {
             layout_draft: None,
             layout_names: Vec::new(),
             layout_problem: None,
+            group_dialog: None,
             file: file::SessionFile::default(),
         }
     }
@@ -841,6 +846,28 @@ impl WeaveWindow {
                 MenuTarget::Node(uid)
             }
             weave_view::Hit::Wire(w) => MenuTarget::Wire(w),
+            // A group's frame: its members' menu (Qt's group is one node,
+            // with a node's menu).
+            weave_view::Hit::Group(g) => {
+                let members: Vec<String> = self
+                    .canvas
+                    .graph
+                    .groups
+                    .iter()
+                    .find(|s| s["uuid"].as_str() == Some(g.as_str()))
+                    .and_then(|s| s["members"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str().map(str::to_string))
+                    .collect();
+                match members.first().cloned() {
+                    Some(first) => {
+                        self.canvas.selection = members.into_iter().collect();
+                        MenuTarget::Node(first)
+                    }
+                    None => MenuTarget::Canvas,
+                }
+            }
             _ => MenuTarget::Canvas,
         };
         self.open_menu(target, at, window, cx);
@@ -1365,6 +1392,12 @@ impl WeaveWindow {
             let mut b = self.canvas.layout.boxes[i].clone();
             let Some(mut node) = self.canvas.graph.nodes.get(&b.uid).cloned() else { continue };
             let uid = b.uid.clone();
+            // A ghost (its kind not loaded) is marked in its title, as Qt's
+            // `GhostNode` is, and says what it stands for in its body.
+            let ghost = self.canvas.ghost_note(&uid);
+            if ghost.is_some() {
+                node.title = format!("{}  \u{27e8}?\u{27e9}", node.title);
+            }
 
             // Minimizing eases the height (Qt's 50 ms OutQuad); while a node
             // folds away it is drawn as it was expanded, its labels fading.
@@ -1602,8 +1635,37 @@ impl WeaveWindow {
                     };
                     el = el.child(label);
                 }
+                // A ghost's note, where its form would be: it has no form,
+                // since nothing here knows its kind's rows.
+                if let Some(note) = ghost.clone().filter(|_| vp.zoom >= FORM_MIN_ZOOM && !folding) {
+                    let rows = node.inputs.len().max(node.outputs.len()) as f64;
+                    let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
+                    let tip = SharedString::from(note.clone());
+                    let first = note.lines().next().unwrap_or_default().to_string();
+                    el = el.child(
+                        div()
+                            .id(SharedString::from(format!("ghost:{uid}")))
+                            .absolute()
+                            .top(px(top))
+                            .left(px(FORM_INSET as f32 * z))
+                            .right(px(FORM_INSET as f32 * z))
+                            .h(px(m.field_row as f32 * z))
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .debug_selector(sel(format!("ghost:{uid}")))
+                            .text_size(px(LABEL_PX * z))
+                            .text_color(hsla(with_alpha(t.port_label, 160)))
+                            .opacity(fade)
+                            .italic()
+                            .child(SharedString::from(first))
+                            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)),
+                    );
+                }
                 // The form, in the body under the ports.
-                if vp.zoom >= FORM_MIN_ZOOM && !folding {
+                if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
                     let rows = node.inputs.len().max(node.outputs.len()) as f64;
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
@@ -2252,6 +2314,7 @@ impl Render for WeaveWindow {
         let toolbar = self.toolbar(cx);
         let dock = self.sidebars.clone();
         let dialog = self.layouts_dialog(cx);
+        let group_dialog = self.group_dialog_element(cx);
         let mut root = div()
             .size_full()
             .relative()
@@ -2261,7 +2324,8 @@ impl Render for WeaveWindow {
             .track_focus(&focus)
             .child(toolbar)
             .child(div().flex_1().w_full().min_h_0().children(dock))
-            .children(dialog);
+            .children(dialog)
+            .children(group_dialog);
         macro_rules! on {
             ($($t:ident => $id:ident,)*) => {$(
                 let f = focus.clone();

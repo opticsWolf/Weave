@@ -1027,6 +1027,35 @@
         "required": [],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "group.update",
+      "summary": "Configure a group: a new title, and/or only some of its members (two or more; the others return to the canvas, and what its spec says of them goes). One undo step; `changed` is false when nothing did.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the group"
+          },
+          "title": {
+            "type": "string",
+            "description": "its new title"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the members it keeps"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

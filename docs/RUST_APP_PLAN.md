@@ -196,7 +196,21 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - A host must keep reading the canvas host's standard error: it writes Qt warnings there, and an unread pipe stops it once full.
   - Tests: `tests/test_canvas_host.py` (a session of `PythonArithmeticNode` saved by one host, served by another with `--session`, then loaded again by the client); `weave-gpui` `tests/legacy.rs` (the window reads a Qt node class from a host of its own, and the host stops once the window has gone; it needs `$WEAVE_PYTHON` with PySide6 and `weave_rs`, else it is skipped) and `legacy::tests`.
   - Not checked by eye: `--legacy` has not been run against a Silk graph in a real window. Silk's `bobine_server` fails to import here (`bobine_convert` is not installed), which also fails `tests/test_imports.py`; unrelated to this work.
-- Next: the parity items (the Configure Group dialog, ghost bodies, summary ports and tooltips on minimised nodes, per-widget menus).
+- Done: ghost bodies. A node whose kind the server does not list (`graph.kinds`), such as one from a plugin set that is not loaded, is drawn as a ghost, as Qt's `GhostNode` is.
+  - Its title is marked `⟨?⟩`. Its body has no form; it holds one line, "Missing node class: …", with the full note in a tooltip. The layout keeps one form row for that line.
+  - `CanvasView::is_ghost` and `ghost_note` decide this. `reread` now reads the kinds again, since a load can bind others. A server that lists no kinds has no ghosts.
+  - Its wires and saved values are the document's (placeholders), as before; this is only how the window draws it.
+  - Test: `weave-gpui` `a_node_of_a_kind_not_loaded_is_drawn_as_a_ghost`.
+- Done: the Configure Group dialog (`group_dialog.rs`). "Configure Group…" is in a group member's context menu.
+  - It sets the group's title, gives members back to the canvas, and has Ungroup. OK sends what changed as one undo step. Fewer than two members left is refused, and the dialog stays open.
+  - A new control call, `group.update` (weave-control 1.1-draft), does this. It takes `uid`, an optional `title` and optional `members` to keep. It drops what the spec says of a member that leaves: its exposed ports, its offset and its pane, collapsing a split left with one pane, as Qt's `restrict_spec` does.
+  - Not ported: Qt's Ports and Layout tabs (port labels, visibility and order, rewiring between members, captions, splits). This window draws a group as a frame round its members, not as one node with alias ports and panes, and a native group's spec holds none of these.
+  - Group frames now show in native graphs too. A native host's spec has no `pos` or `size`, so no frame was drawn; now it is drawn round its members' boxes, `GROUP_MARGIN` (12) out. Right-clicking a frame selects its members and opens their node menu.
+  - Tests:
+    - `weave-control` `group_update_renames_and_drops_members_as_one_undo_step`.
+    - `weave-gpui` `configure_group_renames_it_gives_members_back_and_ungroups`.
+  - Unrelated, already failing: `weave-contracts` `a_frozen_revision_is_what_it_was_frozen_as`. The `weave-node 1.0` `.wit` files are checked out with CRLF (`core.autocrlf`), so their digest no longer matches.
+- Next: the remaining parity items (summary ports and tooltips on minimised nodes, per-widget menus).
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 

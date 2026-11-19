@@ -400,6 +400,43 @@ fn reconcile_binds_what_it_can_and_a_host_without_plugins_says_so() {
 }
 
 #[test]
+fn group_update_renames_and_drops_members_as_one_undo_step() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (a, m) = build(&mut c, &mut s);
+    let b = ok(&mut c, &mut s, "node.add", json!({"kind": "weave.core.constant", "pos": [0, 200]}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let g = ok(&mut c, &mut s, "group.create", json!({"uids": [a, m, b], "title": "Three"}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let group = |c: &mut Control, s: &mut NativeSession| {
+        ok(c, s, "graph.describe", json!({}))["groups"].as_array().unwrap().iter().find(|x| x["uuid"] == g).cloned()
+    };
+
+    let r = ok(&mut c, &mut s, "group.update", json!({"uid": g, "title": "Two", "members": [m, a]}));
+    assert_eq!(r["changed"], true);
+    let now = group(&mut c, &mut s).expect("still a group");
+    assert_eq!(now["title"], "Two");
+    assert_eq!(now["members"], json!([a, m]), "the kept members, in the group's order");
+    assert_eq!(ok(&mut c, &mut s, "history.state", json!({}))["undo_label"], "Edit group");
+    assert_eq!(ok(&mut c, &mut s, "group.update", json!({"uid": g, "title": "Two"}))["changed"], false);
+
+    ok(&mut c, &mut s, "history.undo", json!({}));
+    let back = group(&mut c, &mut s).unwrap();
+    assert_eq!((back["title"].clone(), back["members"].clone()), (json!("Three"), json!([a, m, b])));
+
+    for (params, why) in [
+        (json!({"uid": g, "members": [a]}), "one member left"),
+        (json!({"uid": g, "members": [a, "nobody"]}), "not a member"),
+        (json!({"uid": "nothing", "title": "x"}), "no group"),
+    ] {
+        assert!(call(&mut c, &mut s, "group.update", params).is_err_and(|e| e.code == RpcError::INVALID_PARAMS), "{why}");
+    }
+}
+
+#[test]
 fn node_timing_counts_the_kernels_computes_and_starts_over_on_reset() {
     let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
     let (_a, m) = build(&mut c, &mut s);
