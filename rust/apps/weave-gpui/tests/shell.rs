@@ -100,8 +100,8 @@ fn the_shell_draws_the_graph_and_its_inspector_edits_it(cx: &mut TestAppContext)
     click(&mut s, format!("header:{m}"));
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.contains(&m)), "a click selects");
     assert!(s.vcx.debug_bounds("field:B").is_some(), "the inspector shows the node's form");
-    click(&mut s, "field:B:+".into());
-    assert_eq!(param(&mut s, &m, "B"), json!(3.0), "a stepper click is a param.set");
+    step(&mut s, "field:B:input".into(), true);
+    assert_eq!(param(&mut s, &m, "B"), json!(3.0), "a spin box step is a param.set");
     click(&mut s, "tool:undo".into());
     assert_eq!(param(&mut s, &m, "B"), json!(2.0), "the toolbar undoes it");
     click(&mut s, "tool:redo".into());
@@ -176,6 +176,15 @@ fn type_into(s: &mut Shell, selector: String, text: &str) {
     s.vcx.run_until_parked();
 }
 
+/// A click on a spin box's up or down chevron, at the right edge of its
+/// bounds.
+fn step(s: &mut Shell, selector: String, up: bool) {
+    let b = s.vcx.debug_bounds(leak(selector.clone())).unwrap_or_else(|| panic!("nothing drawn as {selector}"));
+    let y = if up { b.top() + b.size.height / 4.0 } else { b.bottom() - b.size.height / 4.0 };
+    s.vcx.simulate_click(gpui_kit::point(b.right() - gpui_kit::px(6.0), y), Modifiers::none());
+    s.vcx.run_until_parked();
+}
+
 /// Zoom the canvas to *zoom* about its origin and let it repaint.
 fn set_zoom(s: &mut Shell, zoom: f64) {
     s.view.update(&mut s.vcx, |w, _| w.canvas.viewport.zoom = zoom);
@@ -220,10 +229,17 @@ fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
     // The native kernel declares its op as text: a kit text input.
     type_into(&mut s, "field:op:input".into(), "Add (A + B)");
     assert_eq!(param(&mut s, &m, "op"), json!("Add (A + B)"));
-    // Garbage is refused in the window, not sent.
+    // Garbage is refused in the window, not sent: the spin box goes back
+    // to its value, as a QSpinBox does.
     type_into(&mut s, "field:B:input".into(), "abc");
     assert_eq!(param(&mut s, &m, "B"), json!(4.5));
-    assert!(s.view.read_with(&s.vcx, |w, _| w.status.clone()).is_some_and(|e| e.contains("not a number")));
+    // Up / Down step it from the keyboard, the wheel's way.
+    click(&mut s, "field:B:input".into());
+    s.vcx.simulate_keystrokes("up");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &m, "B"), json!(5.5), "Up steps the focused spin box");
+    step(&mut s, "field:B:input".into(), false);
+    assert_eq!(param(&mut s, &m, "B"), json!(4.5), "the down chevron steps back");
 }
 
 #[gpui_kit::test]
@@ -1327,7 +1343,7 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
     let field = format!("{mirror}/field:B");
     assert!(s.vcx.debug_bounds(leak(field.clone())).is_some(), "the mirror shows its node's form");
-    click(&mut s, format!("{mirror}/field:B:+"));
+    step(&mut s, format!("{mirror}/field:B:input"), true);
     assert_eq!(param(&mut s, &m, "B"), json!(3.0), "and edits it");
 
     // A layout keeps both; closing every panel and Ctrl+1 brings them back.

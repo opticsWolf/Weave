@@ -50,11 +50,11 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction, Textarea,
+    Editor, EditorState, Input, InputEvent, InputState, Textarea,
     TextareaState,
 };
 use gpui_kit::component::text::TextView;
-use lace_widgets::controls::CheckState;
+use lace_widgets::controls::{CheckState, SpinBox};
 use lace_widgets::views::{ItemModel, ItemView, Mode, ModelEvent, NodeId, Value as ItemValue, ViewEvent};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath};
@@ -1234,20 +1234,15 @@ impl WeaveWindow {
         let state = cx.new(|cx| {
             InputState::new(window, cx).default_value(text).placeholder(placeholder).context_menu(place != "node")
         });
-        let (u, k) = (uid.to_string(), key.clone());
-        let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, _window, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let text = state.read(cx).value().to_string();
-                this.commit_input(&u, &k, &text, cx);
-            }
-        });
-        self.subscriptions.push(sub);
-        if place == "node" {
-            // The node's spin box steps by the field's own step.
-            let (u, f2) = (uid.to_string(), f.clone());
-            let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &NumberInputEvent, _window, cx| {
-                let NumberInputEvent::Step(action) = ev;
-                this.step_field(&u, &f2, *action, cx);
+        // A number's text is committed by its spin box (`spin_box`), which
+        // also steps it; every other text box commits here.
+        if !matches!(f.widget, Widget::Float { .. } | Widget::Int { .. }) {
+            let (u, k) = (uid.to_string(), key.clone());
+            let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, _window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    let text = state.read(cx).value().to_string();
+                    this.commit_input(&u, &k, &text, cx);
+                }
             });
             self.subscriptions.push(sub);
         }
@@ -2032,18 +2027,43 @@ impl WeaveWindow {
         self.item_views.get(&(uid.to_string(), name.to_string(), place.to_string())).map(|s| s.view.clone())
     }
 
-    /// A spin box's step: the field's value one step up or down.
-    fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
-        let Some(name) = &f.name else { return };
-        let Some(current) = self.canvas.form(uid).and_then(|form| form.get(name).cloned()) else { return };
-        let sign = if action == StepAction::Increment { 1.0 } else { -1.0 };
-        let v = current.value.as_f64().unwrap_or(0.0);
-        let value = match current.widget {
-            Widget::Int { step, .. } => json!((v + sign * step as f64) as i64),
-            Widget::Float { step, .. } => json!(v + sign * step),
-            _ => return,
+    /// A number field (*uid*, *f*) as lace's `QSpinBox`: typed into through
+    /// the field's own text box (`input_for`, which the field menu edits),
+    /// and stepped by its up/down buttons, the wheel and the arrow keys. It
+    /// keeps the field's range, step, decimals and suffix; an Int has no
+    /// decimals.
+    fn spin_box(&mut self, id: String, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (min, max, step, decimals, suffix, is_int) = match &f.widget {
+            Widget::Float { decimals, minimum, maximum, step, suffix } => {
+                (*minimum, *maximum, *step, *decimals as usize, suffix.clone(), false)
+            }
+            Widget::Int { minimum, maximum, step, suffix } => {
+                (*minimum as f64, *maximum as f64, *step as f64, 0, suffix.clone(), true)
+            }
+            _ => return div().into_any_element(),
         };
-        self.edit_field(uid, &current, value, cx);
+        if !cx.has_global::<lace_widgets::LaceStyle>() {
+            let chrome = &self.theme.chrome;
+            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
+        }
+        let state = self.input_for(uid, f, place, window, cx);
+        let handle = cx.entity().downgrade();
+        let (u, field) = (uid.to_string(), f.clone());
+        let spin = SpinBox::new(SharedString::from(id), f.value.as_f64().unwrap_or(0.0));
+        // In a node it fills a row sized in rems, so it zooms with the node.
+        let spin = if place == "node" { spin.fill() } else { spin };
+        spin
+            .input(&state)
+            .range(min, max)
+            .step(step)
+            .decimals(decimals)
+            .suffix(suffix)
+            .disabled(!f.enabled)
+            .on_change(move |v, _, cx| {
+                let value = if is_int { json!(v.round() as i64) } else { json!(v) };
+                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &field, value, cx));
+            })
+            .into_any_element()
     }
 
     /// The dropdown of choice field (*uid*, *f*), made the first time it is
@@ -2113,20 +2133,8 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         row = match &f.widget {
             Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() => {
-                let numeric_step = match &f.widget {
-                    Widget::Float { step, .. } => *step,
-                    Widget::Int { step, .. } => *step as f64,
-                    _ => 1.0,
-                };
-                let is_int = matches!(f.widget, Widget::Int { .. });
-                let v = f.value.as_f64().unwrap_or(0.0);
-                let state = self.input_for(uid, f, place, window, cx);
-                let (a, b) = (f.clone(), f.clone());
-                let (u1, u2) = (uid_s.clone(), uid_s.clone());
-                let num = move |x: f64| if is_int { json!(x as i64) } else { json!(x) };
-                row.child(self.stepper(format!("{prefix}field:{key}:-"), "-", move |w, cx| w.edit_field(&u1, &a, num(v - numeric_step), cx), cx))
-                    .child(div().w(px(90.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
-                    .child(self.stepper(format!("{prefix}field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
+                let spin = self.spin_box(format!("{prefix}field:{key}:spin"), uid, f, place, window, cx);
+                row.child(div().w(px(120.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(spin))
             }
             Widget::Text { multiline: true, .. } if f.name.is_some() => {
                 let area = self.text_area_box(format!("{prefix}field:{key}:input"), uid, f, place, px(110.0), window, cx);
@@ -2324,9 +2332,9 @@ impl WeaveWindow {
                 .child(div().h(px(1.0)).w_full().bg(hsla(mix_rgb(t.body_bg, t.body_text, 0.12, 255))))
                 .into_any_element(),
             Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
-                let state = self.input_for(uid, f, "node", window, cx);
+                let spin = self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx);
                 caption(row, f)
-                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(NumberInput::new(&state).small()))
+                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(spin))
                     .into_any_element()
             }
             Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
