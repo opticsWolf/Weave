@@ -51,14 +51,14 @@ from weave.spec.definition import (ComputeContext, Execution, NodeDef,
 from weave.spec.fields import (Action, Bool, Choice, Control, Display,
                                Dynamic, Float, Heading, Input, Int, LayoutItem,
                                Code, Markdown, Output, Path, Progress, Role, Separator,
-                               Text, ValueControl)
+                               Table, Text, Tree, ValueControl)
 from weave.spec.structure import Layout, Structure
 
 __all__ = [
     "NodeDef", "Execution", "SpecError", "ComputeContext", "NodeUI",
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text", "Path", "Markdown", "Code",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "Markdown", "Code", "Tree", "Table",
     "Display", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Structure", "Layout",

@@ -42,7 +42,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
 from weave.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
                                Float, Heading, Int, LayoutItem, Markdown, Path, Progress,
-                               Separator, Text, ValueControl)
+                               Separator, Table, Text, Tree, ValueControl)
 
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
            "probe", "declare_class", "state_signature", "lint", "registered_declarations",
@@ -53,11 +53,11 @@ FORMAT = "weave-declaration-1"
 Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
-VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code")
+VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table")
 
 _KINDS: Dict[str, type] = {
     "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
-    "markdown": Markdown, "code": Code,
+    "markdown": Markdown, "code": Code, "tree": Tree, "table": Table,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -121,17 +121,37 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["placeholder"] = c.placeholder
     elif isinstance(c, Code):
         out["language"] = c.language
+    elif isinstance(c, Tree):
+        out["options"] = _tree_options(c.options)
+        out["checkable"] = c.checkable
+    elif isinstance(c, Table):
+        out["columns"] = list(c.columns)
+        out["editable"] = c.editable
     elif isinstance(c, Display):
         out["muted"] = c.muted
         if c.format != "plain":
             out["format"] = c.format
         if c.format == "code":
             out["language"] = c.language
+        if c.format == "table":
+            out["columns"] = list(c.columns)
     elif isinstance(c, Action):
         out["on_click"] = c.on_click
         out["enabled"] = c.enabled
     if isinstance(c, ValueControl):
         out["debounce_ms"] = c.debounce_ms
+    return out
+
+
+def _tree_options(items: Any) -> List[Dict[str, Any]]:
+    """``Tree.options`` (``(label, value, children)``) as schema rows; a
+    leaf has no ``children`` key."""
+    out = []
+    for label, value, children in items:
+        row: Dict[str, Any] = {"label": label, "value": _json(value)}
+        if children:
+            row["children"] = _tree_options(children)
+        out.append(row)
     return out
 
 
@@ -171,11 +191,19 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["placeholder"] = schema.get("placeholder", "")
     if kind == "code":
         args["language"] = schema.get("language") or "python"
+    if kind == "tree":
+        args["options"] = tuple(schema.get("options") or ())
+        args["checkable"] = bool(schema.get("checkable", False))
+    if kind == "table":
+        args["columns"] = tuple(schema.get("columns") or ())
+        args["editable"] = schema.get("editable", True)
     if kind == "display":
         args["muted"] = schema.get("muted", True)
         args["format"] = schema.get("format", "plain")
         if args["format"] == "code":
             args["language"] = schema.get("language") or "python"
+        if args["format"] == "table":
+            args["columns"] = tuple(schema.get("columns") or ())
     if kind == "action":
         args["on_click"] = schema.get("on_click", "")
         args["enabled"] = schema.get("enabled", True)

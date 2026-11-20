@@ -41,14 +41,39 @@ from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
-from weave.library.code.widgets.code_widget import CodeWidget
 from weave.widgets.markdown_widget import MarkdownWidget
 from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
+from weave.widgets.table_value import TableValueWidget
+from weave.widgets.tree_choice import TreeChoiceWidget
 
 if TYPE_CHECKING:
+    from weave.library.code.widgets.code_widget import CodeWidget
     from weave.spec.structure import Layout, RowKey
+
+
+def _code_widget() -> type:
+    """``CodeWidget``, imported on first use: it lives in ``weave.library``,
+    whose node modules import this one, so importing it here at load time
+    is circular."""
+    from weave.library.code.widgets.code_widget import CodeWidget
+    return CodeWidget
+
+
+class _KindWidgets(Dict[str, type]):
+    """A dict whose ``None`` entries are filled on first lookup."""
+    _LAZY = {"code": _code_widget}
+
+    def __getitem__(self, kind: str) -> type:
+        klass = super().__getitem__(kind)
+        if klass is None:
+            klass = self._LAZY[kind]()
+            self[kind] = klass
+        return klass
+
+    def get(self, kind: str, default: Any = None) -> Any:  # type: ignore[override]
+        return self[kind] if kind in self else default
 
 Item = Union[Control, LayoutItem]
 
@@ -64,7 +89,8 @@ PROGRESS_STEPS = 1000
 
 #: Control kind → Qt widget class.  ``weave_lint`` mirrors this table to
 #: compute state signatures without importing Qt — keep them in step.
-WIDGET_FOR_KIND: Dict[str, type] = {
+#: ``code`` resolves on first lookup (see :func:`_code_widget`).
+WIDGET_FOR_KIND: Dict[str, type] = _KindWidgets({
     "float": QDoubleSpinBox,
     "int": QSpinBox,
     "bool": QCheckBox,
@@ -72,11 +98,13 @@ WIDGET_FOR_KIND: Dict[str, type] = {
     "text": QLineEdit,
     "path": PathPickerWidget,
     "markdown": MarkdownWidget,
-    "code": CodeWidget,
+    "code": None,  # type: ignore[dict-item]
+    "tree": TreeChoiceWidget,
+    "table": TableValueWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
-}
+})
 
 _ROLE = {
     Role.INTERNAL: PortRole.INTERNAL,
@@ -163,19 +191,36 @@ def _markdown(s: Schema) -> MarkdownWidget:
     return w
 
 
-def _code(s: Schema) -> CodeWidget:
-    w = CodeWidget(mode="editor", language=s.get("language") or "python")
+def _code(s: Schema) -> "CodeWidget":
+    w = _code_widget()(mode="editor", language=s.get("language") or "python")
     w.set_code(s.get("default") or "")
     return w
 
 
+def _tree(s: Schema) -> TreeChoiceWidget:
+    w = TreeChoiceWidget(options=s.get("options") or [], checkable=bool(s.get("checkable")))
+    w.set_value(s.get("default"))
+    return w
+
+
+def _table(s: Schema) -> TableValueWidget:
+    w = TableValueWidget(columns=s.get("columns") or [], editable=s.get("editable", True))
+    w.set_value(s.get("default") or [])
+    return w
+
+
 def _display(s: Schema) -> QWidget:
+    if s.get("format") == "table":
+        # Data to read: never greyed out.
+        w = TableValueWidget(columns=s.get("columns") or [], editable=False)
+        w.set_value(s.get("default") or [])
+        return w
     if s.get("format") in ("code", "diff"):
         # A source listing or a diff: read-only, selectable, never greyed.
         if s["format"] == "diff":
-            w = CodeWidget(mode="diff")
+            w = _code_widget()(mode="diff")
         else:
-            w = CodeWidget(mode="display", language=s.get("language") or "python")
+            w = _code_widget()(mode="display", language=s.get("language") or "python")
         w.set_value(str(s.get("default") or ""))
         return w
     if s.get("format") == "markdown":
@@ -210,7 +255,8 @@ def _action(s: Schema) -> SyncButton:
 
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
-    "path": _path, "markdown": _markdown, "code": _code, "display": _display, "progress": _progress,
+    "path": _path, "markdown": _markdown, "code": _code, "tree": _tree, "table": _table,
+    "display": _display, "progress": _progress,
     "action": _action,
 }
 
@@ -279,6 +325,9 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
         if new.get("language") != old.get("language"):
             widget.set_language(new.get("language") or "python")  # type: ignore[attr-defined]
         return True
+    if kind in ("tree", "table") or (kind == "display" and new.get("format") == "table"):
+        keys = ("options", "checkable", "columns", "editable")
+        return all(new.get(k) == old.get(k) for k in keys)   # else rebuild: items are built once
     if kind == "action":
         if new.get("label") != old.get("label"):
             widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]

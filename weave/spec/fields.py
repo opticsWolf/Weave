@@ -37,7 +37,7 @@ from typing import Any, ClassVar, Optional, Tuple, Union
 __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown", "Code",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown", "Code", "Tree", "Table",
     "Display", "DISPLAY_FORMATS", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Role",
@@ -290,9 +290,82 @@ class Code(ValueControl):
     kind: ClassVar[str] = "code"
 
 
-#: How a :class:`Display` shows its text
+#: A tree item as declared: ``"leaf"`` (shown and stored as itself),
+#: ``(label, value)``, ``(label, value, children)`` or a dict with
+#: ``label``, ``value`` and ``children``.
+TreeItemSpec = Union[str, Tuple[Any, ...], dict]
+
+
+def _tree_item(item: TreeItemSpec) -> Tuple[str, Any, tuple]:
+    """*item* as ``(label, value, children)``, children likewise."""
+    if isinstance(item, str):
+        return (item, item, ())
+    if isinstance(item, dict):
+        label = str(item["label"])
+        value = item.get("value", label)
+        children = item.get("children") or ()
+    else:
+        label = str(item[0])
+        value = item[1] if len(item) > 1 else label
+        children = item[2] if len(item) > 2 else ()
+    return (label, value, tuple(_tree_item(c) for c in children))
+
+
+@dataclass(frozen=True)
+class Tree(ValueControl):
+    """A pick out of a tree of items.
+
+    ``options`` are the top-level items; each is a string, a
+    ``(label, value)`` pair or ``(label, value, children)``. Without
+    ``checkable`` the value is the picked item's value (``None`` for
+    none); with it every item has a tick box and the value is the list
+    of ticked values (a parent ticks all its children).
+    """
+    _: KW_ONLY
+    options: Tuple[TreeItemSpec, ...] = ()
+    checkable: bool = False
+    default: Any = None
+
+    datatype: ClassVar[str] = "any"
+    kind: ClassVar[str] = "tree"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "options", tuple(_tree_item(o) for o in self.options))
+
+    def initial(self) -> Any:
+        if self.default is None and self.checkable:
+            return []
+        return list(self.default) if isinstance(self.default, tuple) else self.default
+
+
+@dataclass(frozen=True)
+class Table(ValueControl):
+    """Rows of values under named ``columns``: a list of rows, each a list
+    with one value per column (numbers, text, flags).
+
+    With ``editable`` (the default) every cell can be edited, keeping its
+    type; without, the table is for reading and picking only. For a
+    readout of data the node computes, use ``Display(format="table")``.
+    """
+    _: KW_ONLY
+    columns: Tuple[str, ...] = ()
+    default: Tuple[Tuple[Any, ...], ...] = ()
+    editable: bool = True
+
+    datatype: ClassVar[str] = "list"
+    kind: ClassVar[str] = "table"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "columns", tuple(str(c) for c in self.columns))
+        object.__setattr__(self, "default", tuple(tuple(r) for r in self.default))
+
+    def initial(self) -> Any:
+        return [list(r) for r in self.default]
+
+
+#: How a :class:`Display` shows its value
 #: (``weave_core::declaration::DISPLAY_FORMATS``).
-DISPLAY_FORMATS = ("plain", "markdown", "code", "diff")
+DISPLAY_FORMATS = ("plain", "markdown", "code", "diff", "table")
 
 
 @dataclass(frozen=True)
@@ -304,12 +377,16 @@ class Display(Control):
     ``format="markdown"`` renders the text as Markdown, ``format="code"``
     as a source listing in ``language``, and ``format="diff"`` as a
     unified diff with added and removed lines marked.
+    ``format="table"`` shows a table: the value is
+    ``{"columns": [...], "rows": [[...], ...]}``, or bare rows under the
+    declared ``columns``.
     """
     _: KW_ONLY
-    default: str = ""
+    default: Any = ""
     muted: bool = True
     format: str = "plain"
     language: str = "python"
+    columns: Tuple[str, ...] = ()
 
     persisted: ClassVar[bool] = False
     datatype: ClassVar[str] = "string"
@@ -319,6 +396,7 @@ class Display(Control):
         if self.format not in DISPLAY_FORMATS:
             raise ValueError(f"Display {self.name!r}: format must be one of "
                              f"{', '.join(DISPLAY_FORMATS)}, not {self.format!r}")
+        object.__setattr__(self, "columns", tuple(str(c) for c in self.columns))
 
 
 @dataclass(frozen=True)

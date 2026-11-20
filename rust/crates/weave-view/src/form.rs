@@ -64,6 +64,17 @@ pub enum Widget {
     Code {
         language: String,
     },
+    /// A pick out of a tree of items (the picked value), or with
+    /// `checkable` ticks (the ticked values, in tree order).
+    Tree {
+        items: Vec<TreeItem>,
+        checkable: bool,
+    },
+    /// Rows of values under `columns` (the value: the rows).
+    Table {
+        columns: Vec<String>,
+        editable: bool,
+    },
     /// A read-only readout, shown as its `format` says (only a plain one
     /// can be muted).
     Display {
@@ -98,6 +109,94 @@ pub enum DisplayFormat {
     Code { language: String },
     /// A unified diff, added and removed lines marked.
     Diff,
+    /// A read-only table: the value is `{"columns", "rows"}` or bare rows
+    /// under the declared `columns`.
+    Table { columns: Vec<String> },
+}
+
+/// One item of a [`Widget::Tree`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TreeItem {
+    pub label: String,
+    pub value: J,
+    pub children: Vec<TreeItem>,
+}
+
+impl TreeItem {
+    fn parse(row: &J) -> TreeItem {
+        let label = match &row["label"] {
+            J::String(s) => s.clone(),
+            J::Null => String::new(),
+            other => py_str(other),
+        };
+        let value = row.get("value").cloned().unwrap_or_else(|| J::String(label.clone()));
+        let children = row.get("children").and_then(J::as_array).map(|c| c.iter().map(TreeItem::parse).collect());
+        TreeItem { label, value, children: children.unwrap_or_default() }
+    }
+
+    /// As a schema row (a leaf has no `children`).
+    pub fn to_json(&self) -> J {
+        let mut o = json!({"label": self.label, "value": self.value});
+        if !self.children.is_empty() {
+            o["children"] = J::Array(self.children.iter().map(TreeItem::to_json).collect());
+        }
+        o
+    }
+
+    /// Every item, depth first in tree order.
+    pub fn walk<'a>(items: &'a [TreeItem], out: &mut Vec<&'a TreeItem>) {
+        for item in items {
+            out.push(item);
+            TreeItem::walk(&item.children, out);
+        }
+    }
+}
+
+/// Which of *items* are ticked when *ticked* values are: a listed leaf, and
+/// everything under a listed parent; a parent is ticked when all its
+/// children are (Qt's auto-tristate). Depth first, in tree order.
+pub fn tree_ticks(items: &[TreeItem], ticked: &[J]) -> Vec<bool> {
+    fn go(items: &[TreeItem], ticked: &[J], forced: bool, out: &mut Vec<bool>) -> bool {
+        let mut all = true;
+        for item in items {
+            let at = out.len();
+            out.push(false);
+            let forced = forced || ticked.contains(&item.value);
+            let on = if item.children.is_empty() { forced } else { go(&item.children, ticked, forced, out) };
+            out[at] = on;
+            all &= on;
+        }
+        all
+    }
+    let mut out = Vec::new();
+    go(items, ticked, false, &mut out);
+    out
+}
+
+/// `(columns, rows)` of a table value: bare rows under *columns*, or a
+/// `{"columns", "rows"}` object whose columns win; every row padded with
+/// nulls (and the columns with blanks) to the widest, as Qt's table is.
+pub fn table_parts(value: &J, columns: &[String]) -> (Vec<String>, Vec<Vec<J>>) {
+    let (mut cols, rows) = match value {
+        J::Object(o) => (
+            o.get("columns")
+                .and_then(J::as_array)
+                .map(|c| c.iter().map(|c| c.as_str().map_or_else(|| py_str(c), str::to_string)).collect())
+                .unwrap_or_else(|| columns.to_vec()),
+            o.get("rows").cloned().unwrap_or(J::Null),
+        ),
+        other => (columns.to_vec(), other.clone()),
+    };
+    let mut rows: Vec<Vec<J>> = match rows {
+        J::Array(rows) => rows.into_iter().map(|r| if let J::Array(r) = r { r } else { vec![r] }).collect(),
+        _ => Vec::new(),
+    };
+    let width = rows.iter().map(Vec::len).chain([cols.len()]).max().unwrap_or(0);
+    for r in &mut rows {
+        r.resize(width, J::Null);
+    }
+    cols.resize(width, String::new());
+    (cols, rows)
 }
 
 impl DisplayFormat {
@@ -108,6 +207,7 @@ impl DisplayFormat {
             DisplayFormat::Markdown => "markdown",
             DisplayFormat::Code { .. } => "code",
             DisplayFormat::Diff => "diff",
+            DisplayFormat::Table { .. } => "table",
         }
     }
 }
@@ -144,6 +244,8 @@ impl Field {
                 | Widget::Path { .. }
                 | Widget::Markdown
                 | Widget::Code { .. }
+                | Widget::Tree { .. }
+                | Widget::Table { .. }
         )
     }
 
@@ -152,7 +254,7 @@ impl Field {
     pub fn row_size(&self) -> RowSize {
         match &self.widget {
             Widget::Separator => RowSize::Separator,
-            Widget::Markdown | Widget::Code { .. } => RowSize::Tall,
+            Widget::Markdown | Widget::Code { .. } | Widget::Tree { .. } | Widget::Table { .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             _ => RowSize::Field,
         }
@@ -202,6 +304,25 @@ impl Field {
                     J::String(s) => s.clone(),
                     other => py_str(other),
                 })
+            }
+            Widget::Tree { items, checkable: true } => {
+                let ticked = value.as_array().cloned().unwrap_or_default();
+                let mut all = Vec::new();
+                TreeItem::walk(items, &mut all);
+                let ticks = tree_ticks(items, &ticked);
+                J::Array(all.iter().zip(ticks).filter(|(_, on)| *on).map(|(i, _)| i.value.clone()).collect())
+            }
+            Widget::Tree { items, checkable: false } => {
+                let mut all = Vec::new();
+                TreeItem::walk(items, &mut all);
+                if all.iter().any(|i| &i.value == value) { value.clone() } else { J::Null }
+            }
+            Widget::Table { columns, .. } => {
+                J::Array(table_parts(value, columns).1.into_iter().map(J::Array).collect())
+            }
+            Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
+                let (columns, rows) = table_parts(value, columns);
+                json!({"columns": columns, "rows": rows})
             }
             // Qt's Markdown and code views take `str(value or "")`.
             Widget::Display { format, .. } if *format != DisplayFormat::Plain && !truthy(value) => {
@@ -299,6 +420,14 @@ fn st(row: &J, key: &str) -> String {
     row.get(key).and_then(J::as_str).unwrap_or_default().to_string()
 }
 
+/// A row's list of strings under *key* (none: empty).
+fn strings(row: &J, key: &str) -> Vec<String> {
+    row.get(key)
+        .and_then(J::as_array)
+        .map(|v| v.iter().map(|s| s.as_str().map_or_else(|| py_str(s), str::to_string)).collect())
+        .unwrap_or_default()
+}
+
 /// A code row's language: `python` when it names none.
 fn language(row: &J) -> String {
     row.get("language").and_then(J::as_str).filter(|l| !l.is_empty()).unwrap_or("python").to_string()
@@ -360,11 +489,20 @@ pub fn field(row: &J) -> Field {
         },
         "markdown" => Widget::Markdown,
         "code" => Widget::Code { language: language(row) },
+        "tree" => Widget::Tree {
+            items: row.get("options").and_then(J::as_array).map(|o| o.iter().map(TreeItem::parse).collect()).unwrap_or_default(),
+            checkable: row.get("checkable").and_then(J::as_bool).unwrap_or(false),
+        },
+        "table" => Widget::Table {
+            columns: strings(row, "columns"),
+            editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
+        },
         "display" => {
             let format = match row.get("format").and_then(J::as_str) {
                 Some("markdown") => DisplayFormat::Markdown,
                 Some("code") => DisplayFormat::Code { language: language(row) },
                 Some("diff") => DisplayFormat::Diff,
+                Some("table") => DisplayFormat::Table { columns: strings(row, "columns") },
                 _ => DisplayFormat::Plain,
             };
             let plain = format == DisplayFormat::Plain;
@@ -568,6 +706,23 @@ impl Form {
                         Widget::Code { language } => {
                             o.insert("language".into(), json!(language));
                             o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Tree { items, checkable } => {
+                            o.insert("options".into(), J::Array(items.iter().map(TreeItem::to_json).collect()));
+                            o.insert("checkable".into(), json!(checkable));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Table { columns, editable } => {
+                            let (columns, _) = table_parts(&f.value, columns);
+                            o.insert("columns".into(), json!(columns));
+                            o.insert("editable".into(), json!(editable));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+                            o.insert("format".into(), json!("table"));
+                            o.insert("columns".into(), f.value["columns"].clone());
+                            o.insert("value".into(), f.value["rows"].clone());
+                            o.insert("enabled".into(), json!(f.enabled));
                         }
                         Widget::Display { format, .. } => {
                             if *format != DisplayFormat::Plain {

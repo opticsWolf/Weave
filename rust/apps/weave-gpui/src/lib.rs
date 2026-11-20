@@ -54,6 +54,8 @@ use gpui_kit::component::input::{
     TextareaState,
 };
 use gpui_kit::component::text::TextView;
+use lace_widgets::controls::CheckState;
+use lace_widgets::views::{ItemModel, ItemView, Mode, ModelEvent, NodeId, Value as ItemValue, ViewEvent};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath};
 use gpui_kit::component::progress::Progress;
@@ -84,7 +86,7 @@ pub mod theme_data;
 use weave_view::{
     actions,
     field_menu::{self, FieldCommand},
-    form::{DisplayFormat, Field, Widget},
+    form::{table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
@@ -362,6 +364,8 @@ pub struct WeaveWindow {
     code_editors: BTreeMap<(String, String, String), Entity<EditorState>>,
     /// The code editors edited since their text was last committed.
     code_dirty: std::collections::BTreeSet<(String, String, String)>,
+    /// The tree and table views, per (node, field, where).
+    item_views: BTreeMap<(String, String, String), ItemSlot>,
     /// The choice fields drawn in nodes, per (node, field).
     selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
@@ -420,6 +424,38 @@ fn mods(m: &gpui_kit::Modifiers) -> Modifiers {
 }
 
 /// A field's value as its text input shows it.
+/// A tree or table view of a field: what it was built from, and the
+/// tree items' values by row id.
+struct ItemSlot {
+    shown: J,
+    widget: Widget,
+    model: Entity<ItemModel>,
+    view: Entity<ItemView>,
+    values: Vec<J>,
+}
+
+/// A JSON cell as an item-view value (anything but a scalar as its text).
+fn item_value(v: &J) -> ItemValue {
+    match v {
+        J::Null => ItemValue::Empty,
+        J::Bool(b) => ItemValue::Bool(*b),
+        J::Number(n) => n.as_i64().map_or_else(|| ItemValue::Float(n.as_f64().unwrap_or(0.0)), ItemValue::Int),
+        J::String(s) => ItemValue::from(s.as_str()),
+        other => ItemValue::from(weave_view::form::py_str(other)),
+    }
+}
+
+/// An item-view value as a JSON cell.
+fn item_json(v: &ItemValue) -> J {
+    match v {
+        ItemValue::Empty => J::Null,
+        ItemValue::Bool(b) => json!(b),
+        ItemValue::Int(i) => json!(i),
+        ItemValue::Float(f) => json!(f),
+        ItemValue::Text(s) => json!(s.as_ref()),
+    }
+}
+
 fn input_text(f: &Field) -> String {
     match (&f.widget, &f.value) {
         (Widget::Float { decimals, .. }, v) => format!("{:.*}", *decimals as usize, v.as_f64().unwrap_or(0.0)),
@@ -455,6 +491,7 @@ impl WeaveWindow {
             markdown_edits: BTreeMap::new(),
             code_editors: BTreeMap::new(),
             code_dirty: Default::default(),
+            item_views: BTreeMap::new(),
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
@@ -493,6 +530,7 @@ impl WeaveWindow {
         let file = self.file_themes.iter().find(|t| t.name == name).cloned();
         let Some(theme) = file.or_else(|| NodeTheme::by_name(name)) else { return false };
         lace_gpui::skin::apply_spec(&theme.chrome, cx);
+        lace_widgets::install(lace_widgets::LaceStyle::new(&theme.chrome, &lace_gpui::engine::build(&theme.chrome)), cx);
         if self.font.is_none() {
             let installed = cx.text_system().all_font_names();
             self.font = NODE_FONTS.iter().find(|f| installed.iter().any(|n| n == *f)).map(|f| SharedString::from(*f));
@@ -1339,6 +1377,176 @@ impl WeaveWindow {
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
 
+    /// A tree or a table, in `lace_widgets`' item view: a `tree` field's
+    /// pick or ticks, a `table` field's cells (edited in place), a table
+    /// display's rows. `height` fixes the box.
+    #[allow(clippy::too_many_arguments)]
+    fn item_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = self.item_view_for(uid, f, place, window, cx);
+        div().w_full().h(height).debug_selector(sel(id)).child(view).into_any_element()
+    }
+
+    /// The item view of field (*uid*, *f*) at *place*: built from the
+    /// field's value, and built again when the value changes other than by
+    /// an edit in the view itself.
+    fn item_view_for(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ItemView> {
+        let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
+        if let Some(s) = self.item_views.get(&slot).filter(|s| s.shown == f.value && s.widget == f.widget) {
+            return s.view.clone();
+        }
+        if !cx.has_global::<lace_widgets::LaceStyle>() {
+            let chrome = &self.theme.chrome;
+            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
+        }
+        let live = f.name.is_some() && f.enabled;
+        let mut values = Vec::new();
+        let (model, mode, current) = match &f.widget {
+            Widget::Tree { items, checkable } => {
+                let mut m = ItemModel::new([""]);
+                fn add(m: &mut ItemModel, parent: Option<NodeId>, items: &[TreeItem], values: &mut Vec<J>) {
+                    for item in items {
+                        let id = m.add_row(parent, vec![ItemValue::from(item.label.as_str())]);
+                        m.set_editable(id, false);
+                        if values.len() <= id {
+                            values.resize(id + 1, J::Null);
+                        }
+                        values[id] = item.value.clone();
+                        add(m, Some(id), &item.children, values);
+                    }
+                }
+                add(&mut m, None, items, &mut values);
+                let mut current = None;
+                if *checkable {
+                    let ticked = f.value.as_array().cloned().unwrap_or_default();
+                    for (id, on) in tree_ticks(items, &ticked).into_iter().enumerate() {
+                        m.set_checkable(id, Some(if on { CheckState::Checked } else { CheckState::Unchecked }));
+                    }
+                    m.sync_tristate();
+                } else {
+                    current = values.iter().position(|v| v == &f.value && !v.is_null());
+                }
+                m.expand_all();
+                (m, Mode::Tree, current)
+            }
+            Widget::Table { columns, editable } => {
+                let (columns, rows) = table_parts(&f.value, columns);
+                let mut m = ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
+                for id in 0..rows.len() {
+                    m.set_editable(id, *editable && live);
+                }
+                (m, Mode::Table, None)
+            }
+            Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
+                let (columns, rows) = table_parts(&f.value, columns);
+                let mut m = ItemModel::table(columns, rows.iter().map(|r| r.iter().map(item_value).collect()));
+                for id in 0..rows.len() {
+                    m.set_editable(id, false);
+                }
+                (m, Mode::Table, None)
+            }
+            _ => (ItemModel::new([""]), Mode::List, None),
+        };
+        let header = mode == Mode::Table;
+        let model = cx.new(|_| model);
+        let view = cx.new(|cx| {
+            let v = ItemView::new(&model, mode, cx).header(header);
+            match current {
+                Some(id) => v.with_selected(&[id], cx),
+                None => v,
+            }
+        });
+        if live {
+            let s = slot.clone();
+            let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
+                let value = match ev {
+                    ModelEvent::Edited { .. } => {
+                        J::Array(model.read(cx).rows().iter().map(|r| J::Array(r.iter().map(item_json).collect())).collect())
+                    }
+                    ModelEvent::Checked { .. } => {
+                        let Some(slot) = this.item_views.get(&s) else { return };
+                        let m = model.read(cx);
+                        let mut order = Vec::new();
+                        fn walk(m: &ItemModel, parent: Option<NodeId>, out: &mut Vec<NodeId>) {
+                            for &id in m.children(parent) {
+                                out.push(id);
+                                walk(m, Some(id), out);
+                            }
+                        }
+                        walk(m, None, &mut order);
+                        J::Array(
+                            order
+                                .into_iter()
+                                .filter(|id| m.node(*id).and_then(|n| n.check) == Some(CheckState::Checked))
+                                .filter_map(|id| slot.values.get(id).cloned())
+                                .collect(),
+                        )
+                    }
+                    ModelEvent::Sorted { .. } => return,
+                };
+                this.commit_item_value(&s, value, cx);
+            });
+            self.subscriptions.push(sub);
+            if matches!(f.widget, Widget::Tree { checkable: false, .. }) {
+                let s = slot.clone();
+                let sub = cx.subscribe_in(&view, window, move |this, _view, ev: &ViewEvent, _window, cx| {
+                    let ViewEvent::CurrentChanged(Some(id)) = ev else { return };
+                    let Some(value) = this.item_views.get(&s).and_then(|slot| slot.values.get(*id).cloned()) else {
+                        return;
+                    };
+                    this.commit_item_value(&s, value, cx);
+                });
+                self.subscriptions.push(sub);
+            }
+        }
+        let shown = f.value.clone();
+        self.item_views.insert(slot, ItemSlot { shown, widget: f.widget.clone(), model, view: view.clone(), values });
+        view
+    }
+
+    /// Commit *value* from the item view in *slot*: the field's new value,
+    /// which the view already shows (so it is not built again).
+    fn commit_item_value(&mut self, slot: &(String, String, String), value: J, cx: &mut Context<Self>) {
+        let Some(f) =
+            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        else {
+            return;
+        };
+        let value = f.widget_value(&value);
+        if let Some(s) = self.item_views.get_mut(slot) {
+            s.shown = value.clone();
+        }
+        if value != f.value {
+            self.edit_field(&slot.0, &f, value, cx);
+        }
+        cx.notify();
+    }
+
+    /// The item model of tree or table field (*uid*, *name*) at *place*.
+    pub fn item_model(&self, uid: &str, name: &str, place: &str) -> Option<Entity<ItemModel>> {
+        self.item_views.get(&(uid.to_string(), name.to_string(), place.to_string())).map(|s| s.model.clone())
+    }
+
+    /// The item view of tree or table field (*uid*, *name*) at *place*.
+    pub fn item_view(&self, uid: &str, name: &str, place: &str) -> Option<Entity<ItemView>> {
+        self.item_views.get(&(uid.to_string(), name.to_string(), place.to_string())).map(|s| s.view.clone())
+    }
+
     /// A spin box's step: the field's value one step up or down.
     fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
         let Some(name) = &f.name else { return };
@@ -1451,6 +1659,10 @@ impl WeaveWindow {
             Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 let code = self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
                 row.items_start().child(div().flex_1().child(code))
+            }
+            Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+                let items = self.item_box(format!("{prefix}field:{key}:items"), uid, f, place, px(180.0), window, cx);
+                row.items_start().child(div().flex_1().child(items))
             }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
@@ -1565,6 +1777,7 @@ impl WeaveWindow {
         self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.markdown_edits.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.code_editors.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        self.item_views.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         body.into_any_element()
     }
 
@@ -1640,6 +1853,11 @@ impl WeaveWindow {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
                 caption(row.items_start(), f).child(div().flex_1().child(code)).into_any_element()
+            }
+            Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
+                caption(row.items_start(), f).child(div().flex_1().child(items)).into_any_element()
             }
             Widget::Choice { items } => {
                 let state = self.select_for(uid, f, items, window, cx);
@@ -2281,6 +2499,8 @@ impl WeaveWindow {
         self.markdown_edits
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.code_editors
+            .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.item_views
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;

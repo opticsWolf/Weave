@@ -54,7 +54,7 @@ pub const FORMAT: &str = "weave-declaration-1";
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
 /// map to a declared kind (it needs a widget kind of its own, R7 / P9).
-pub const CONTROL_KINDS: [&str; 15] = [
+pub const CONTROL_KINDS: [&str; 17] = [
     "float",
     "int",
     "bool",
@@ -63,6 +63,8 @@ pub const CONTROL_KINDS: [&str; 15] = [
     "path",
     "markdown",
     "code",
+    "tree",
+    "table",
     "display",
     "progress",
     "action",
@@ -73,15 +75,17 @@ pub const CONTROL_KINDS: [&str; 15] = [
 ];
 
 /// Kinds that hold a saved, user-edited value.
-pub const VALUE_KINDS: [&str; 8] = ["float", "int", "bool", "choice", "text", "path", "markdown", "code"];
+pub const VALUE_KINDS: [&str; 10] =
+    ["float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table"];
 
 /// What a `path` control picks: an existing file, an existing folder, or a
 /// file to write (which need not exist yet).
 pub const PATH_MODES: [&str; 3] = ["file", "folder", "save_file"];
 
-/// How a `display` shows its text: as it is, rendered as Markdown, as
-/// source code (in its `language`), or as a unified diff.
-pub const DISPLAY_FORMATS: [&str; 4] = ["plain", "markdown", "code", "diff"];
+/// How a `display` shows its value: text as it is, rendered as Markdown,
+/// as source code (in its `language`), as a unified diff, or a table
+/// (`{"columns": [...], "rows": [[...]]}`, or bare rows under its `columns`).
+pub const DISPLAY_FORMATS: [&str; 5] = ["plain", "markdown", "code", "diff", "table"];
 
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
@@ -211,6 +215,16 @@ pub struct ControlDecl {
     /// (`python`, `rust`, ...); none is `python`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// A `table`'s (or a table display's) column headers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Vec<String>>,
+    /// Whether a `table`'s cells can be edited; none is `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub editable: Option<bool>,
+    /// A `tree` whose items are ticked (its value: the ticked values)
+    /// rather than picked (its value: the one picked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_click: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,6 +248,9 @@ impl ControlDecl {
 pub struct OptionDecl {
     pub label: String,
     pub value: J,
+    /// A `tree` item's children.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<OptionDecl>,
 }
 
 /// Show a control only while `control` holds one of `values`.

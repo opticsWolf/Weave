@@ -249,6 +249,43 @@ fn code_rows_are_a_text_value_and_code_or_diff_readouts() {
 }
 
 #[test]
+fn tree_rows_pick_or_tick_and_table_rows_hold_padded_rows() {
+    let options = json!([{"label": "read", "value": "read"},
+                         {"label": "Write", "value": "write",
+                          "children": [{"label": "edit", "value": "edit"}, {"label": "Delete", "value": "rm"}]}]);
+    let rows = vec![
+        json!({"kind": "tree", "name": "pick", "options": options, "default": "rm"}),
+        json!({"kind": "tree", "name": "lost", "options": options, "default": "nowhere"}),
+        json!({"kind": "tree", "name": "ticks", "options": options, "checkable": true, "default": ["write"]}),
+        json!({"kind": "tree", "name": "leaves", "options": options, "checkable": true, "default": ["edit", "rm"]}),
+        json!({"kind": "table", "name": "bands", "columns": ["name", "lo"], "default": [["a", 1.5], ["b"]]}),
+        json!({"kind": "display", "name": "data", "role": "DISPLAY", "format": "table", "columns": ["x"],
+               "default": {"columns": ["a", "b"], "rows": [[1, 2, 3]]}}),
+        json!({"kind": "display", "name": "none", "role": "DISPLAY", "format": "table", "columns": ["x"]}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    assert_eq!(form.get("pick").unwrap().value, json!("rm"));
+    assert_eq!(form.get("lost").unwrap().value, json!(null), "not in the tree: nothing picked");
+    assert_eq!(form.get("ticks").unwrap().value, json!(["write", "edit", "rm"]), "a parent ticks its children");
+    assert_eq!(form.get("leaves").unwrap().value, json!(["write", "edit", "rm"]), "all children tick the parent");
+    let bands = form.get("bands").unwrap();
+    assert!(bands.is_value() && matches!(&bands.widget, Widget::Table { editable: true, .. }));
+    assert_eq!(bands.value, json!([["a", 1.5], ["b", null]]), "padded to the widest");
+    let data = form.get("data").unwrap();
+    assert!(data.enabled && !data.is_value());
+    assert_eq!(data.value, json!({"columns": ["a", "b", ""], "rows": [[1, 2, 3]]}), "its own columns win");
+    assert_eq!(form.get("none").unwrap().value, json!({"columns": ["x"], "rows": []}));
+    assert!(form.fields.iter().all(|f| f.row_size() == weave_view::geometry::RowSize::Tall));
+
+    assert_eq!(form.edit("ticks", json!(["read"])), Some(json!(["read"])));
+    let record = form.render_json();
+    assert_eq!((&record[2]["value"], &record[2]["checkable"]), (&json!(["read"]), &json!(true)));
+    assert_eq!(record[0]["options"], options, "the items as declared");
+    assert_eq!((&record[4]["columns"], &record[4]["editable"]), (&json!(["name", "lo"]), &json!(true)));
+    assert_eq!((&record[5]["columns"], &record[5]["value"]), (&json!(["a", "b", ""]), &json!([[1, 2, 3]])));
+}
+
+#[test]
 fn show_when_rules_hide_and_show_rows() {
     let rows = vec![
         json!({"kind": "choice", "name": "mode", "label": "Mode", "role": "INTERNAL", "default": "a",

@@ -356,6 +356,33 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-view` `code_rows_are_a_text_value_and_code_or_diff_readouts`;
     - `weave-gpui` `a_code_field_edits_in_an_editor_and_a_code_display_is_read_only`.
   - Not checked by eye in a running window, highlighting included.
+- **Done: the `tree` and `table` kinds, and table displays.** These are designed for new GPUI-first definitions. Hand-written nodes are not mapped: `ToolTreeWidget`, `PermissionFileTreeWidget`, `NumpyTableWidget`, `PolarsTableWidget` and `BandsTableWidget` stay opaque `widget` rows, as most bundled nodes move to definitions anyway.
+  - **`tree`** is a value control over `options`, rows of `{"label", "value", "children"}`.
+    - As a pick, the value is the current item's value. A value not in the tree reads as null.
+    - With `checkable`, the value is the list of ticked values in tree order. A ticked parent ticks its children, and a parent is ticked when all its children are (Qt's auto-tristate).
+  - **`table`** is a value control: rows of cells under `columns`, edited in place unless `editable` is false. An edited cell keeps its old cell's type. Rows are padded with nulls to the widest row, and the headers with blanks.
+  - **`display` with `format: "table"`** is a read-only table. Its value is bare rows under the declared `columns`, or `{"columns", "rows"}`, whose columns win.
+  - Contract:
+    - `CONTROL_KINDS` and `VALUE_KINDS` gain `tree` and `table`, and `DISPLAY_FORMATS` gains `table`.
+    - `ControlDecl` gains `columns`, `editable` and `checkable`, and `OptionDecl` gains `children`.
+    - The lint checks that a `table` default is a list of rows, and a checkable tree's default is a list.
+  - Python: `weave.spec.Tree` (options as `(label, value, children)` tuples) and `weave.spec.Table`; `Display(format="table", columns=...)`; the schema round trip; and the `weave_lint` mirror.
+  - Qt: `spec_render` builds the new `TreeChoiceWidget` (`QTreeWidget`) and `TableValueWidget` (`QTableWidget`).
+  - **Fixed: a circular import.** `spec_render`'s top-level `CodeWidget` import (fae8d75) made node modules fail to import with a partly initialised `spec_render`. The `code` entry of `WIDGET_FOR_KIND` is now imported on first use.
+  - GPUI:
+    - `weave-view` has `Widget::Tree { items, checkable }`, `Widget::Table { columns, editable }` and `DisplayFormat::Table`, plus `tree_ticks` and `table_parts`. All three are tall rows.
+    - `weave-gpui` draws all three in `lace_widgets`' `ItemView`. A pick commits on the current row, ticks on `ModelEvent::Checked`, and cells on `ModelEvent::Edited`.
+    - `ItemView` needs `lace_widgets`' global `LaceStyle`. `set_theme` installs it, and an item view installs it on first use if no theme has been set.
+  - Tests:
+    - `test_declarations.py::test_tree_and_table_controls_round_trip_and_render`;
+    - `test_view_parity.py::test_tree_and_table_rows_render_alike`;
+    - `weave-view` `tree_rows_pick_or_tick_and_table_rows_hold_padded_rows`;
+    - `weave-gpui` `tree_and_table_fields_pick_tick_and_edit_in_an_item_view`.
+  - **Not done yet:**
+    - `list`, and `plot`;
+    - large tables streamed by range: a table's rows still travel whole in its form row;
+    - adding, removing or sorting rows in a table field.
+  - Not checked by eye in a running window.
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 

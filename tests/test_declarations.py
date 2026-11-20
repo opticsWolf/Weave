@@ -200,6 +200,41 @@ def test_code_controls_round_trip_and_render_as_code_widgets(qapp):
     assert not update_widget(w, diff, listing), "a diff view and a listing are rebuilt"
 
 
+def test_tree_and_table_controls_round_trip_and_render(qapp):
+    from weave.spec.fields import Display, Role, Table, Tree
+    from weave.widgets.table_value import TableValueWidget
+    from weave.widgets.tree_choice import TreeChoiceWidget
+    from weave.widgetcore.adapter import generic_get, generic_set
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    tree = Tree("tools", "Tools", options=[("Files", "files", [("Write", "write"), ("Edit", "edit")]),
+                                           ("Shell", "sh")], checkable=True)
+    schema = D.control_schema(tree, Role.INTERNAL)
+    assert schema["kind"] == "tree" and schema["checkable"] is True
+    assert schema["options"][0]["children"][1] == {"label": "Edit", "value": "edit"}
+    assert "children" not in schema["options"][1]
+    assert {"tree", "table"} <= set(D.VALUE_KINDS)
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(schema))), Role.INTERNAL) == schema
+    w = create_row_widget(schema)
+    assert isinstance(w, TreeChoiceWidget) and generic_get(w, None) == []
+    generic_set(w, ["files"])
+    assert generic_get(w, None) == ["files", "write", "edit"], "a ticked parent ticks its children"
+    assert not update_widget(w, schema, {**schema, "checkable": False}), "a pick tree is rebuilt"
+
+    table = Table("grid", "Grid", columns=("a", "b"), default=((1, 2.5),))
+    schema = D.control_schema(table, Role.INTERNAL)
+    assert (schema["kind"], schema["columns"], schema["editable"]) == ("table", ["a", "b"], True)
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(schema))), Role.INTERNAL) == schema
+    w = create_row_widget(schema)
+    assert isinstance(w, TableValueWidget) and generic_get(w, None) == [[1, 2.5]]
+    assert w.columns() == ["a", "b"]
+
+    shown = D.control_schema(Display("result", format="table", columns=("x",), default=[[1]]), Role.DISPLAY)
+    assert (shown["format"], shown["columns"]) == ("table", ["x"])
+    assert D.control_schema(D.item_from_schema(shown), Role.DISPLAY) == shown
+    w = create_row_widget(shown)
+    assert isinstance(w, TableValueWidget) and not w.editable() and w.columns() == ["x"]
+
+
 def test_probed_code_and_diff_readouts_are_displays(qapp):
     from weave.library.code.nodes.code import CodeDiffNode, CodeDisplayNode, CodeInputNode
     shown = {c["name"]: c for c in D.probe(CodeDisplayNode)["controls"] if c.get("name")}

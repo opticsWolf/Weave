@@ -317,6 +317,79 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     assert!(s.vcx.debug_bounds("field:op:code").is_some(), "in the inspector");
 }
 
+/// Re-declare arithmetic's `op` row as *row* and lay the graph out again.
+fn redeclare_op(s: &mut Shell, m: &str, row: J, extra: Option<J>) {
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[m].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let rows = decl["controls"].as_array_mut().unwrap();
+        let op = rows.iter_mut().find(|c| c["name"] == "op").unwrap();
+        for (k, v) in row.as_object().unwrap() {
+            op[k] = v.clone();
+        }
+        rows.extend(extra);
+    });
+    add(s, "weave.math.arithmetic", [400.0, 400.0], json!({}));
+}
+
+#[gpui_kit::test]
+fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppContext) {
+    use lace_widgets::controls::CheckState;
+    use lace_widgets::views::{ModelEvent, Value};
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let tree = json!([{"label": "Math", "value": "math", "children": [
+        {"label": "Add", "value": "Add"}, {"label": "Multiply", "value": "Multiply"}]}]);
+    // A pick tree, with a read-only table beside it.
+    redeclare_op(
+        &mut s,
+        &m,
+        json!({"kind": "tree", "options": tree, "checkable": false}),
+        Some(json!({"kind": "display", "name": "grid", "role": "DISPLAY", "format": "table",
+                    "columns": ["a"], "default": [[1, "x"]]})),
+    );
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:items"))).is_some(), "the tree on the node");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(), "the table on the node");
+    let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
+    let (headers, rows) = s.vcx.update(|_, cx| (grid.read(cx).headers().to_vec(), grid.read(cx).rows()));
+    assert_eq!(headers, vec!["a", ""], "padded headers");
+    assert_eq!(rows, vec![vec![Value::Int(1), Value::from("x")]]);
+    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "op", "node")).expect("a tree view");
+    s.vcx.update(|_, cx| view.update(cx, |v, cx| v.select(2, cx)));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!("Multiply"), "the picked item's value");
+    // Ticks: a ticked parent ticks its children.
+    redeclare_op(&mut s, &m, json!({"kind": "tree", "options": tree, "checkable": true}), None);
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a tree model");
+    s.vcx.update(|_, cx| {
+        model.update(cx, |md, cx| {
+            for (node, state) in md.set_check(0, CheckState::Checked) {
+                cx.emit(ModelEvent::Checked { node, state });
+            }
+        })
+    });
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!(["math", "Add", "Multiply"]), "ticked in tree order");
+    // A table edited in place.
+    redeclare_op(&mut s, &m, json!({"kind": "table", "columns": ["x", "y"], "editable": true}), None);
+    s.view.update(&mut s.vcx, |w, cx| {
+        let f = w.canvas.form(&m).unwrap().fields.into_iter().find(|f| f.name.as_deref() == Some("op")).unwrap();
+        w.edit_field(&m, &f, json!([[1, 2.5]]), cx);
+    });
+    refresh(&mut s);
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a table model");
+    s.vcx.update(|_, cx| {
+        model.update(cx, |md, cx| {
+            md.set(0, 1, 4.0);
+            cx.emit(ModelEvent::Edited { node: 0, column: 1 });
+        })
+    });
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!([[1, 4.0]]), "the edited cell");
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:op:items").is_some(), "in the inspector");
+}
+
 #[gpui_kit::test]
 fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));

@@ -89,6 +89,16 @@ def _qt_record(row):
                    enabled=widget.isEnabled())
         if widget.mode() == "display":
             out["language"] = widget.language()
+    elif kind == "tree":
+        from weave.widgetcore.adapter import generic_get
+        out.update(options=widget.options(), checkable=widget.checkable(), value=generic_get(widget, None))
+    elif kind == "table":
+        from weave.widgetcore.adapter import generic_get
+        out.update(columns=widget.columns(), editable=widget.editable(), value=generic_get(widget, None))
+    elif kind == "display" and row.get("format") == "table":
+        from weave.widgetcore.adapter import generic_get
+        out.update(format="table", columns=widget.columns(), value=generic_get(widget, None),
+                   enabled=widget.isEnabled())
     elif kind == "display":
         out.update(value=widget.text(), enabled=widget.isEnabled())
     elif kind == "progress":
@@ -208,6 +218,33 @@ def test_code_rows_render_alike(qapp):
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
     if "class" in rust[0]:
         pytest.skip("this weave_rs predates the code kind (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_tree_and_table_rows_render_alike(qapp):
+    tree = [{"label": "Files", "value": "files", "children": [
+        {"label": "Write", "value": "write"}, {"label": "Edit", "value": "edit"}]},
+        {"label": "Shell", "value": "sh"}]
+    rows = [
+        {"kind": "tree", "name": "pick", "label": "Pick", "options": tree, "default": "edit"},
+        {"kind": "tree", "name": "lost", "label": None, "options": tree, "default": "gone"},
+        {"kind": "tree", "name": "ticks", "label": "Tools", "options": tree, "checkable": True,
+         "default": ["files"]},
+        {"kind": "tree", "name": "some", "label": None, "options": tree, "checkable": True,
+         "default": ["write", "sh"]},
+        {"kind": "table", "name": "grid", "label": "Grid", "columns": ["a", "b"],
+         "default": [[1, 2.5], ["x", True, None]]},
+        {"kind": "table", "name": "fixed", "label": None, "columns": [], "editable": False, "default": []},
+        {"kind": "display", "name": "result", "label": "Result", "role": "DISPLAY", "format": "table",
+         "columns": ["a"], "default": [[1, "x"]]},
+        {"kind": "display", "name": "own", "label": None, "role": "DISPLAY", "format": "table",
+         "muted": True, "default": {"columns": ["p", "q"], "rows": [[1, 2]]}},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0] or rust[0].get("kind") != "tree":
+        pytest.skip("this weave_rs predates the tree and table kinds (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

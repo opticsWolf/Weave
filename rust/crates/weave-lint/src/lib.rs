@@ -430,7 +430,11 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "float" | "progress" => default.is_number(),
         "int" => default.is_i64() || default.is_u64(),
         "bool" => default.is_boolean(),
-        "text" | "path" | "markdown" | "code" | "display" | "action" => default.is_string(),
+        "text" | "path" | "markdown" | "code" | "action" => default.is_string(),
+        "display" if c.format.as_deref() == Some("table") => default.is_object() || default.is_array(),
+        "display" => default.is_string(),
+        "table" => default.as_array().is_some_and(|rows| rows.iter().all(J::is_array)),
+        "tree" if c.checkable == Some(true) => default.is_array(),
         _ => true,
     };
     if !fits {
@@ -784,8 +788,8 @@ mod tests {
                     datatype: Some("string".into()),
                     default: Some(json!("x")),
                     options: Some(vec![
-                        OptionDecl { label: "X".into(), value: json!("x") },
-                        OptionDecl { label: "Y".into(), value: json!("y") },
+                        OptionDecl { label: "X".into(), value: json!("x"), ..Default::default() },
+                        OptionDecl { label: "Y".into(), value: json!("y"), ..Default::default() },
                     ]),
                     ..Default::default()
                 },
