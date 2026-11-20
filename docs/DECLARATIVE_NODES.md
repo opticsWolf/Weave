@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 13 nodes are converted (six static, seven dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 19 nodes are converted (twelve static, seven dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
@@ -91,7 +91,7 @@ Both are saved with the graph and arrive in `compute()`'s `inputs`.
 | `Int(name, label, default, minimum, maximum, step, suffix)` | `int` | `QSpinBox` | |
 | `Bool(name, label, default, text)` | `bool` | `QCheckBox` | |
 | `Choice(name, label, options, default)` | option value | `QComboBox` | options: `"text"` or `("label", value)` |
-| `Text(name, label, default, placeholder)` | `str` | `QLineEdit` | debounced 300 ms by default |
+| `Text(name, label, default, placeholder, multiline)` | `str` | `QLineEdit`; `QTextEdit` with `multiline=True` | debounced 300 ms by default; a multi-line box is a tall row |
 | `Display(name, label, default, muted=True)` | — | `QLabel` | read-only; write with `ctx.display` / `ui.display` |
 | `Progress(name, label)` | — | `QProgressBar` | read-only; values 0.0–1.0 |
 | `Action(name, label, on_click="method")` | — | `SyncButton` | calls `self.<method>(ui)` on the main thread |

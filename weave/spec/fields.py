@@ -213,7 +213,8 @@ class Choice(ValueControl):
 
 @dataclass(frozen=True)
 class Text(ValueControl):
-    """A single line of free text.
+    """Free text: one line, or with ``multiline`` a box of several lines
+    (Enter starts a new line; a ``QTextEdit`` in Qt).
 
     Debounced by default: a value that changes on every keystroke would
     otherwise schedule an evaluation per character.
@@ -222,6 +223,7 @@ class Text(ValueControl):
     default: str = ""
     placeholder: str = ""
     debounce_ms: int = 300
+    multiline: bool = False
 
     datatype: ClassVar[str] = "string"
     kind: ClassVar[str] = "text"

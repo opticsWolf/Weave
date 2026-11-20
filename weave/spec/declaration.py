@@ -116,6 +116,8 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["option_pairs"] = [not isinstance(o, str) for o in c.options]
     elif isinstance(c, Text):
         out["placeholder"] = c.placeholder
+        if c.multiline:
+            out["multiline"] = True
     elif isinstance(c, Path):
         out["mode"] = c.mode
         out["filters"] = list(c.filters)
@@ -189,6 +191,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
                                 for o, pair in zip(schema.get("options", []), pairs, strict=True))
     if kind == "text":
         args["placeholder"] = schema.get("placeholder", "")
+        args["multiline"] = bool(schema.get("multiline", False))
     if kind == "path":
         args["mode"] = schema.get("mode", "file")
         args["filters"] = tuple(schema.get("filters", ()))

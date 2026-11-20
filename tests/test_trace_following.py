@@ -37,13 +37,14 @@ def pump(ms=50):
 
 from weave.canvas.core import Canvas
 from weave.library.basic import FloatInputNode
+from weave.spec.registration import canvas_class
 from weave.library.generic_display import GenericDisplayNode
 from weave.node.port_utils import ConnectionFactory
 
 
 def _make_graph():
     canvas = Canvas()
-    a = FloatInputNode()
+    a = canvas_class(FloatInputNode)()
     b = GenericDisplayNode()
     c = GenericDisplayNode()
     canvas.add_node(a, (0, 0))

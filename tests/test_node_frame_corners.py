@@ -26,6 +26,7 @@ from PySide6.QtWidgets import QTextEdit  # noqa: E402
 from interaction_harness import make_canvas_and_view, pump  # noqa: E402
 from weave.engine.enums import NodeState  # noqa: E402
 from weave.library.basic import TextBoxInputNode  # noqa: E402
+from weave.spec.registration import canvas_class  # noqa: E402
 from weave.themes.styles import StyleManager  # noqa: E402
 
 
@@ -41,7 +42,7 @@ def scene():
     sm = StyleManager.instance()
     previous = sm.current_theme
     canvas, view = make_canvas_and_view(400, 320)
-    node = TextBoxInputNode()
+    node = canvas_class(TextBoxInputNode)()
     canvas.add_node(node, (0, 0))
     pump(100)
     view.centerOn(node)

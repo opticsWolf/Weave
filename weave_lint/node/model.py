@@ -519,6 +519,8 @@ def _enrich_spec(ci: ClassInfo) -> None:
         datatype, ctor = SPEC_CONTROLS[kind]
         name = _spec_name_arg(call, 0, "name")
         kw = keyword_map(call)
+        if kind == "Text" and is_truthy_const(kw.get("multiline")):
+            ctor = "QTextEdit"             # spec_render._text's text box
         if kind == "Action":
             role = None                    # the button contract decides
         elif kind not in SPEC_VALUE_CONTROLS:

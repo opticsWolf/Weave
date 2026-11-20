@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Un
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                                QFormLayout, QLabel, QLineEdit, QProgressBar,
-                               QSpinBox, QWidget)
+                               QSpinBox, QTextEdit, QWidget)
 
 from weave.spec.declaration import control_schema
 from weave.spec.fields import Control, LayoutItem, Role
@@ -171,7 +171,14 @@ def _choice(s: Schema) -> QComboBox:
     return w
 
 
-def _text(s: Schema) -> QLineEdit:
+def _text(s: Schema) -> Union[QLineEdit, QTextEdit]:
+    if s.get("multiline"):
+        box = QTextEdit()
+        box.setAcceptRichText(False)
+        box.setPlainText(s.get("default") or "")
+        if s.get("placeholder"):
+            box.setPlaceholderText(s["placeholder"])
+        return box
     w = QLineEdit()
     w.setText(s.get("default") or "")
     if s.get("placeholder"):
@@ -331,6 +338,8 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
             return False                                 # rebuild: keeps it simple
         return True
     if kind == "text":
+        if bool(new.get("multiline")) != bool(old.get("multiline")):
+            return False                                 # a line edit or a text box
         if new.get("placeholder") != old.get("placeholder"):
             widget.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True

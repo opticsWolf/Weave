@@ -32,8 +32,8 @@
       "suite": "weave.library.basic",
       "file": "weave/library/basic.py",
       "state_api": 1,
-      "signature": "sha256:0ee11945189bcd60e9e044e429cffb48055c560edd7eaa33a1b8d74e218f1029",
-      "declaration_signature": "sha256:327a62b58ae9e0c31766e3a56a147d3d93767a856f301fa21b4c62d3f6e63929"
+      "signature": "sha256:404dd0a5aa3b346ad49997c4183dc6fa5c28ca83a5182e34274ad0c0c577197d",
+      "declaration_signature": "sha256:0cfa353a4bed9ee8444aacda88274761800b7ba0b9a6b1c4bc818db3f628d9de"
     },
     "ChatDisplayNode": {
       "suite": "weave.plugins.silk.nodes.chat_display",
@@ -815,7 +815,7 @@
       "file": "weave/library/basic.py",
       "state_api": 1,
       "signature": "sha256:fb5f4b5e9cc7f3c94b4c9b326de4748c0abce826b502ccbac04bc37c033b77cd",
-      "declaration_signature": "sha256:8d76d0fafd7c03cfdf9e8cfb3234c918bd6f0cfbdecb99fe3a3de787768b90ad"
+      "declaration_signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
     },
     "TextFileLoaderNode": {
       "suite": "weave.library.text_files",
@@ -836,7 +836,7 @@
       "file": "weave/library/basic.py",
       "state_api": 1,
       "signature": "sha256:bcd0bb4c41dbc0ef2268eeacb24ccc7448b64ceadcd3386a3eee0582127d7cc6",
-      "declaration_signature": "sha256:974105ad4900e542e504cbc1039b31ddecd344bebd2394a38086d7cea2347e89"
+      "declaration_signature": "sha256:ecc3ed7c62e76c74e88cf81c1cacdb400e28656497e53ae117826da7c4ca0109"
     },
     "ToolchainNode": {
       "suite": "weave.plugins.silk.nodes.toolchain",

@@ -331,6 +331,32 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     assert!(s.vcx.debug_bounds("field:op:code").is_some(), "in the inspector");
 }
 
+#[gpui_kit::test]
+fn a_multiline_text_field_takes_several_lines_and_commits_on_leaving(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    redeclare_op(&mut s, &m, json!({"multiline": true, "placeholder": "one per line"}), None);
+    let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "a tall row");
+    let input = format!("node-field:{m}:op:input");
+    assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "the box on the node");
+    // Enter starts a new line rather than committing.
+    click(&mut s, input);
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("one");
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.simulate_input("two");
+    s.vcx.run_until_parked();
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let text = s.vcx.update(|window, cx| view_.read(cx).text_area_text(&m_, "op", "node", window, cx));
+    assert_eq!(text, Some(("one\ntwo".to_string(), true)), "two lines, with the keyboard");
+    click(&mut s, format!("header:{m}"));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!("one\ntwo"), "committed on leaving it");
+    assert!(s.vcx.debug_bounds("field:op:input").is_some(), "in the inspector");
+}
+
 /// Re-declare arithmetic's `op` row as *row* and lay the graph out again.
 fn redeclare_op(s: &mut Shell, m: &str, row: J, extra: Option<J>) {
     let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[m].kind.clone());

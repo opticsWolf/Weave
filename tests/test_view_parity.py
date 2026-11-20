@@ -73,6 +73,8 @@ def _qt_record(row):
     elif kind == "choice":
         out.update(items=[[widget.itemText(i), widget.itemData(i)] for i in range(widget.count())],
                    value=widget.currentIndex())
+    elif kind == "text" and row.get("multiline"):
+        out.update(placeholder=widget.placeholderText(), multiline=True, value=widget.toPlainText())
     elif kind == "text":
         out.update(placeholder=widget.placeholderText(), value=widget.text())
     elif kind == "path":

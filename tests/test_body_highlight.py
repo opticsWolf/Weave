@@ -54,8 +54,9 @@ def test_a_darkening_theme_is_left_alone(offset):
 
 def test_a_selected_near_white_body_does_not_clip_to_white(qapp):
     from weave.library.basic import IntInputNode
+    from weave.spec.registration import canvas_class
 
-    node = IntInputNode()
+    node = canvas_class(IntInputNode)()
     body = QColor("#fdfdfe")                            # lightness 253
     node.set_node_colors(body_bg=body)
 

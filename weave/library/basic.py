@@ -6,47 +6,28 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-basic_nodes.py
-------------------
-Primitive source and generator nodes.
-Aligned with V6 declarative UI contracts and threaded execution,
-optimized for minimal UI footprint by removing status feedback.
-"""
+basic.py
+--------
+Primitive source and generator nodes: a value typed into the node and
+sent out of its one output.
 
+Declarative nodes (``docs/DECLARATIVE_NODES.md``): this module imports
+no Qt.  The canvas renders the controls; the same definitions run
+headless via ``weave.spec.headless``.
+"""
 from __future__ import annotations
 
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QLineEdit,
-    QSpinBox,
-    QTextEdit,
-)
-
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.widgetcore.binding_policy import debounced
+from weave.spec import (Choice, ComputeContext, Execution, Float, Int,
+                        NodeDef, Output, Text)
 
-from weave.logger import get_logger
-
-log = get_logger("PrimitiveNodes")
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# IntInputNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class IntInputNode(ThreadedNode):
-    """Source node that emits an integer via an editable QSpinBox."""
-
-    value_changed = Signal(int)
+class IntInputNode(NodeDef):
+    """Source node that emits an integer typed into a spin box."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Output"
@@ -56,62 +37,19 @@ class IntInputNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "number-123"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(
-        self,
-        title: str = "Integer Value",
-        initial_value: int = 1,
-        minimum: int = -2_147_483_648,
-        maximum: int = 2_147_483_647,
-        step: int = 1,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("value", "int"),)
+    controls = (
+        Int("internal_value", "Value", default=1, minimum=-2_147_483_648, maximum=2_147_483_647),
+    )
 
-        self.add_output("value", datatype="int")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        spin = QSpinBox()
-        spin.setRange(int(minimum), int(maximum))
-        spin.setSingleStep(int(step))
-        spin.setValue(int(initial_value))
-        spin.setMinimumWidth(100)
-        form.addRow("Value:", spin)
-
-        # Changed to INTERNAL and a distinct key to prevent graph port collision
-        self._widget_core.register_widget(
-            "internal_value", spin,
-            role=PortRole.INTERNAL, datatype="int", default=int(initial_value),
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         return {"value": int(inputs.get("internal_value", 0))}
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("value")
-        if val is not None:
-            self.value_changed.emit(val)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# FloatInputNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class FloatInputNode(ThreadedNode):
-    """Source node that emits a float via an editable QDoubleSpinBox."""
-
-    value_changed = Signal(float)
+class FloatInputNode(NodeDef):
+    """Source node that emits a float typed into a spin box."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Output"
@@ -121,64 +59,19 @@ class FloatInputNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "decimal"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(
-        self,
-        title: str = "Float Value",
-        initial_value: float = 1.0,
-        minimum: float = -1e9,
-        maximum: float = 1e9,
-        step: float = 0.1,
-        decimals: int = 4,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("value", "float"),)
+    controls = (
+        Float("internal_value", "Value", default=1.0, minimum=-1e9, maximum=1e9, step=0.1, decimals=4),
+    )
 
-        self.add_output("value", datatype="float")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        spin = QDoubleSpinBox()
-        spin.setRange(float(minimum), float(maximum))
-        spin.setSingleStep(float(step))
-        spin.setDecimals(int(decimals))
-        spin.setValue(float(initial_value))
-        spin.setMinimumWidth(110)
-        form.addRow("Value:", spin)
-
-        # Changed to INTERNAL and a distinct key
-        self._widget_core.register_widget(
-            "internal_value", spin,
-            role=PortRole.INTERNAL, datatype="float", default=float(initial_value),
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         return {"value": float(inputs.get("internal_value", 0.0))}
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("value")
-        if val is not None:
-            self.value_changed.emit(val)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# StringInputNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class StringInputNode(ThreadedNode):
-    """Source node that emits a string via an editable single-line QLineEdit."""
-
-    text_changed = Signal(str)
+class StringInputNode(NodeDef):
+    """Source node that emits a string typed into a one-line field."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Output"
@@ -188,63 +81,19 @@ class StringInputNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "abc"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(
-        self,
-        title: str = "String Value",
-        initial_text: str = "",
-        placeholder: str = "Enter text…",
-        max_length: int = 0,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("text", "string"),)
+    controls = (
+        Text("internal_text", "Text", placeholder="Enter text…"),
+    )
 
-        self.add_output("text", datatype="string")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        line_edit = QLineEdit()
-        line_edit.setText(str(initial_text))
-        line_edit.setPlaceholderText(str(placeholder))
-        line_edit.setMinimumWidth(130)
-        if int(max_length) > 0:
-            line_edit.setMaxLength(int(max_length))
-        form.addRow("Text:", line_edit)
-
-        # Changed to INTERNAL and a distinct key
-        self._widget_core.register_widget(
-            "internal_text", line_edit,
-            role=PortRole.INTERNAL, datatype="string", default=str(initial_text),
-            policy=debounced(300),
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         return {"text": str(inputs.get("internal_text", ""))}
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("text")
-        if val is not None:
-            self.text_changed.emit(val)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TextBoxInputNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class TextBoxInputNode(ThreadedNode):
-    """Source node with an editable multi-line QTextEdit."""
-
-    text_changed = Signal(str)
+class TextBoxInputNode(NodeDef):
+    """Source node that emits the text typed into a box of several lines."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Output"
@@ -254,61 +103,19 @@ class TextBoxInputNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "article"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.GROW_ONLY
 
-    def __init__(
-        self,
-        title: str = "Text Box",
-        initial_text: str = "",
-        min_width: int = 180,
-        min_height: int = 90,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("text", "string"),)
+    controls = (
+        Text("internal_text", multiline=True),
+    )
 
-        self.add_output("text", datatype="string")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        editor = QTextEdit()
-        editor.setPlainText(str(initial_text))
-        editor.setMinimumSize(int(min_width), int(min_height))
-        editor.setAcceptRichText(False)
-        form.addRow(editor)
-
-        # Changed to INTERNAL and a distinct key
-        self._widget_core.register_widget(
-            "internal_text", editor,
-            role=PortRole.INTERNAL, datatype="string", default=str(initial_text),
-            policy=debounced(300),
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         return {"text": str(inputs.get("internal_text", ""))}
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("text")
-        if val is not None:
-            self.text_changed.emit(val)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# BoolInputNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class BoolInputNode(ThreadedNode):
-    """Source node that emits a boolean via a QComboBox (True/False)."""
-
-    value_changed = Signal(bool)
+class BoolInputNode(NodeDef):
+    """Source node that emits a boolean picked as True or False."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Output"
@@ -318,59 +125,24 @@ class BoolInputNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "number-10"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(
-        self,
-        title: str = "Boolean Value",
-        initial_value: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("value", "bool"),)
+    controls = (
+        Choice("internal_value", "State", options=[("True", True), ("False", False)], default=False),
+    )
 
-        self.add_output("value", datatype="bool")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        combo = QComboBox()
-        combo.addItem("True", userData=True)
-        combo.addItem("False", userData=False)
-        combo.setCurrentIndex(0 if initial_value else 1)
-        combo.setMinimumWidth(100)
-        form.addRow("State:", combo)
-
-        # Changed to INTERNAL and a distinct key
-        self._widget_core.register_widget(
-            "internal_value", combo,
-            role=PortRole.INTERNAL, datatype="bool", default=initial_value,
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         return {"value": bool(inputs.get("internal_value", False))}
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("value")
-        if val is not None:
-            self.value_changed.emit(val)
 
+def _parse_lines(raw: str) -> List[str]:
+    """The non-blank lines of *raw*, stripped."""
+    return [line.strip() for line in raw.splitlines() if line.strip()]
 
-# ══════════════════════════════════════════════════════════════════════════════
-# TextListNode
-# ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class TextListNode(ThreadedNode):
-    """Source node emitting list[str] built from a multi-line QTextEdit."""
-
-    list_changed = Signal(list)
+class TextListNode(NodeDef):
+    """Source node that emits a list of the lines typed into a text box."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Generator"
@@ -380,53 +152,11 @@ class TextListNode(ThreadedNode):
     node_icon:            ClassVar[Optional[str]]       = "list-letters"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.GROW_ONLY
 
-    def __init__(
-        self,
-        title: str = "Text List",
-        initial_text: str = "",
-        min_width: int = 160,
-        min_height: int = 90,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("list", "list"),)
+    controls = (
+        Text("raw_text", placeholder="One item per line…", multiline=True),
+    )
 
-        self.add_output("list", datatype="list")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        editor = QTextEdit()
-        editor.setPlainText(str(initial_text))
-        editor.setMinimumSize(int(min_width), int(min_height))
-        editor.setAcceptRichText(False)
-        editor.setPlaceholderText("One item per line…")
-        form.addRow(editor)
-
-        # This node was originally correct! Acting as the perfect reference.
-        self._widget_core.register_widget(
-            "raw_text", editor,
-            role=PortRole.INTERNAL, datatype="string", default=str(initial_text),
-            policy=debounced(300),
-            add_to_layout=False
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    @staticmethod
-    def _parse_lines(raw: str) -> List[str]:
-        return [line.strip() for line in raw.splitlines() if line.strip()]
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        raw_text = str(inputs.get("raw_text", ""))
-        return {"list": self._parse_lines(raw_text)}
-
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        val = self._get_cached_value("list")
-        if val is not None:
-            self.list_changed.emit(val)
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
+        return {"list": _parse_lines(str(inputs.get("raw_text", "")))}

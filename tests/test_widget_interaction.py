@@ -106,6 +106,7 @@ def test_A2_policy_resolution_ancestor_walk():
     from PySide6.QtWidgets import QLabel, QLineEdit, QWidget
 
     from weave.library.basic import FloatInputNode
+    from weave.spec.registration import canvas_class
 
     canvas, view = make_canvas_and_view()
     reg = canvas.interaction_router.registry
@@ -121,7 +122,7 @@ def test_A2_policy_resolution_ancestor_walk():
         "plot contract must claim LMB for panning"
 
     # 2. Spinbox's internal QLineEdit resolves to an LMB-native contract.
-    spin = FloatInputNode()
+    spin = canvas_class(FloatInputNode)()
     canvas.add_node(spin, (400, 0))
     pump(50)
     spin_root = spin._widget_core.get_proxy().widget()
@@ -591,8 +592,9 @@ def _combo_node():
     from PySide6.QtWidgets import QComboBox
 
     from weave.library.basic import BoolInputNode
+    from weave.spec.registration import canvas_class
 
-    node = BoolInputNode()
+    node = canvas_class(BoolInputNode)()
     node.combo = node._widget_core.findChild(QComboBox)
     return node
 

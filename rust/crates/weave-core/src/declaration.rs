@@ -200,6 +200,10 @@ pub struct ControlDecl {
     pub option_pairs: Option<Vec<bool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
+    /// A `text` control edited in a box of several lines (Enter starts a
+    /// new line) rather than one line; none is one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multiline: Option<bool>,
     /// A `path` control's mode ([`PATH_MODES`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,

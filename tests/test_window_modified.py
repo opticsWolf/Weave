@@ -141,11 +141,12 @@ def test_save_open_and_new_show_in_the_title(titled, tmp_path):
 def test_the_marker_shows_next_to_the_file_name(titled, qt_messages):
     from test_group_ops import _quiet
     from weave.library.basic import IntInputNode
+    from weave.spec.registration import canvas_class
 
     window, commands, _unbind = titled
     canvas = commands._canvas
     assert not window.isWindowModified()
-    node = IntInputNode()
+    node = canvas_class(IntInputNode)()
     canvas.add_node(node, (0, 0))
     commands._on_change_header_color_by_index([node], 1)      # an undo step
     _quiet(canvas)

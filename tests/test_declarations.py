@@ -134,6 +134,28 @@ def test_a_path_control_round_trips_and_renders_as_a_picker(qapp):
     assert not update_widget(w, schema, dict(schema, mode="folder")), "a new dialog rebuilds"
 
 
+def test_a_multiline_text_control_round_trips_and_renders_as_a_text_box(qapp):
+    from PySide6.QtWidgets import QLineEdit, QTextEdit
+    from weave.spec.fields import Role, Text
+    from weave.widgetcore.adapter import generic_get
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    item = Text("notes", default="a\nb", placeholder="one per line", multiline=True)
+    schema = D.control_schema(item, Role.INTERNAL)
+    assert (schema["kind"], schema["multiline"], schema["placeholder"]) == ("text", True, "one per line")
+    assert D.control_schema(D.item_from_schema(schema), Role.INTERNAL) == schema
+    one_line = D.control_schema(Text("t"), Role.INTERNAL)
+    assert "multiline" not in one_line, "a one-line field says nothing"
+
+    w = create_row_widget(schema)
+    assert isinstance(w, QTextEdit) and not w.acceptRichText()
+    assert (w.toPlainText(), w.placeholderText()) == ("a\nb", "one per line")
+    assert generic_get(w, None) == "a\nb"
+    assert isinstance(create_row_widget(one_line), QLineEdit)
+    assert update_widget(w, schema, dict(schema, placeholder="other"))
+    assert w.placeholderText() == "other"
+    assert not update_widget(w, schema, one_line), "a box becomes a line edit by a rebuild"
+
+
 def test_markdown_controls_round_trip_and_render_as_markdown_widgets(qapp):
     from weave.spec.fields import Display, Markdown, Role
     from weave.widgetcore.adapter import generic_get

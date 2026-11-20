@@ -175,6 +175,8 @@ impl WeaveWindow {
         self.inputs.clear();
         self.markdown_edits.clear();
         self.code_editors.clear();
+        self.text_areas.clear();
+        self.text_dirty.clear();
         self.code_dirty.clear();
         self.item_views.clear();
         self.selects.clear();

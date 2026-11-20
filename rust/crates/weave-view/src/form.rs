@@ -46,8 +46,11 @@ pub enum Widget {
     Choice {
         items: Vec<(String, Option<J>)>,
     },
+    /// A text field; `multiline` is a box of several lines (Enter starts a
+    /// new line) rather than one line.
     Text {
         placeholder: String,
+        multiline: bool,
     },
     /// A text field with a button that opens the system's file dialog:
     /// `mode` is `file`, `folder` or `save_file`; `filters` are Qt's
@@ -270,7 +273,8 @@ impl Field {
             | Widget::Code { .. }
             | Widget::Tree { .. }
             | Widget::Table { .. }
-            | Widget::List { .. } => RowSize::Tall,
+            | Widget::List { .. }
+            | Widget::Text { multiline: true, .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             _ => RowSize::Field,
         }
@@ -547,7 +551,10 @@ pub fn field(row: &J) -> Field {
                     .collect(),
             }
         }
-        "text" => Widget::Text { placeholder: st(row, "placeholder") },
+        "text" => Widget::Text {
+            placeholder: st(row, "placeholder"),
+            multiline: row.get("multiline").and_then(J::as_bool).unwrap_or(false),
+        },
         "path" => Widget::Path {
             mode: row.get("mode").and_then(J::as_str).unwrap_or("file").to_string(),
             filters: row
@@ -765,8 +772,11 @@ impl Form {
                             );
                             o.insert("value".into(), f.value.clone());
                         }
-                        Widget::Text { placeholder } => {
+                        Widget::Text { placeholder, multiline } => {
                             o.insert("placeholder".into(), json!(placeholder));
+                            if *multiline {
+                                o.insert("multiline".into(), json!(true));
+                            }
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Path { mode, filters, placeholder } => {

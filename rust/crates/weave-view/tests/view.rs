@@ -203,6 +203,27 @@ fn a_path_row_is_a_text_value_with_a_dialog() {
 }
 
 #[test]
+fn a_multiline_text_row_is_a_tall_box_and_a_one_line_row_is_not() {
+    use weave_view::geometry::RowSize;
+    let rows = vec![
+        json!({"kind": "text", "name": "notes", "role": "INTERNAL", "datatype": "string",
+               "default": "a\nb", "placeholder": "one per line", "multiline": true}),
+        json!({"kind": "text", "name": "t", "role": "INTERNAL", "datatype": "string", "default": ""}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let notes = form.get("notes").unwrap();
+    assert_eq!(notes.widget, Widget::Text { placeholder: "one per line".into(), multiline: true });
+    assert_eq!((notes.row_size(), &notes.value), (RowSize::Tall, &json!("a\nb")));
+    let t = form.get("t").unwrap();
+    assert_eq!(t.widget, Widget::Text { placeholder: String::new(), multiline: false });
+    assert_eq!(t.row_size(), RowSize::Field);
+    assert_eq!(form.edit("notes", json!("x\ny\nz")), Some(json!("x\ny\nz")));
+    let record = form.render_json();
+    assert_eq!((&record[0]["multiline"], &record[0]["value"]), (&json!(true), &json!("x\ny\nz")));
+    assert!(record[1].get("multiline").is_none(), "a one-line field says nothing");
+}
+
+#[test]
 fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     use weave_view::geometry::{Metrics, RowSize};
     let rows = vec![

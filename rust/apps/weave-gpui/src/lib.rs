@@ -393,6 +393,10 @@ pub struct WeaveWindow {
     markdown_edits: BTreeMap<(String, String, String), Entity<TextareaState>>,
     /// The code editors and listings, per (node, field, where).
     code_editors: BTreeMap<(String, String, String), Entity<EditorState>>,
+    /// The boxes of multi-line text fields, per (node, field, where).
+    text_areas: BTreeMap<(String, String, String), Entity<TextareaState>>,
+    /// The multi-line boxes edited since their text was last committed.
+    text_dirty: std::collections::BTreeSet<(String, String, String)>,
     /// The code editors edited since their text was last committed.
     code_dirty: std::collections::BTreeSet<(String, String, String)>,
     /// The tree and table views, per (node, field, where).
@@ -558,6 +562,8 @@ impl WeaveWindow {
             inputs: BTreeMap::new(),
             markdown_edits: BTreeMap::new(),
             code_editors: BTreeMap::new(),
+            text_areas: BTreeMap::new(),
+            text_dirty: Default::default(),
             code_dirty: Default::default(),
             item_views: BTreeMap::new(),
             selects: BTreeMap::new(),
@@ -1220,7 +1226,7 @@ impl WeaveWindow {
         // On the canvas the field's menu holds the text box's edits too, so
         // the kit's own right-click menu would be a second one.
         let placeholder = match &f.widget {
-            Widget::Text { placeholder } | Widget::Path { placeholder, .. } => placeholder.clone(),
+            Widget::Text { placeholder, .. } | Widget::Path { placeholder, .. } => placeholder.clone(),
             _ => String::new(),
         };
         let state = cx.new(|cx| {
@@ -1476,6 +1482,96 @@ impl WeaveWindow {
         }
         self.code_editors.insert(slot, state.clone());
         state
+    }
+
+    /// A multi-line text field, as Qt's `QTextEdit`: plain text in a box
+    /// of `height` where Enter starts a new line, committed when the box
+    /// loses the keyboard.
+    #[allow(clippy::too_many_arguments)]
+    fn text_area_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
+        let text = input_text(f);
+        let state = match self.text_areas.get(&slot).cloned() {
+            Some(state) => {
+                let held = self.text_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window);
+                if !held && state.read(cx).value().as_ref() != text {
+                    state.update(cx, |s, cx| s.set_value(text, window, cx));
+                }
+                state
+            }
+            None => {
+                let placeholder = match &f.widget {
+                    Widget::Text { placeholder, .. } => placeholder.clone(),
+                    _ => String::new(),
+                };
+                // No kit menu on a node: the field's menu is the one there.
+                let state = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .default_value(text)
+                        .placeholder(placeholder)
+                        .context_menu(place != "node")
+                });
+                let s = slot.clone();
+                let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &InputEvent, _window, cx| {
+                    match ev {
+                        InputEvent::Change => {
+                            this.text_dirty.insert(s.clone());
+                        }
+                        InputEvent::Blur => this.commit_text_area(&s, cx),
+                        _ => {}
+                    }
+                });
+                self.subscriptions.push(sub);
+                self.text_areas.insert(slot, state.clone());
+                state
+            }
+        };
+        div()
+            .w_full()
+            .h(height)
+            .debug_selector(sel(id))
+            .child(Textarea::new(&state).small().h(gpui_kit::relative(1.0)))
+            .into_any_element()
+    }
+
+    /// Commit the text of the multi-line box in *slot*, if it was edited.
+    fn commit_text_area(&mut self, slot: &(String, String, String), cx: &mut Context<Self>) {
+        if !self.text_dirty.remove(slot) {
+            return;
+        }
+        let Some(state) = self.text_areas.get(slot) else { return };
+        let text = state.read(cx).value().to_string();
+        self.commit_input(&slot.0, &slot.1, &text, cx);
+    }
+
+    /// Commit every multi-line box that no longer has the keyboard (a
+    /// blur event does the same, but not every focus change sends one).
+    fn commit_text_areas(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let left: Vec<_> = self
+            .text_dirty
+            .iter()
+            .filter(|slot| self.text_areas.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window)))
+            .cloned()
+            .collect();
+        for slot in left {
+            self.commit_text_area(&slot, cx);
+        }
+    }
+
+    /// The text of multi-line field (*uid*, *name*)'s box at *place*, and
+    /// whether the box has the keyboard.
+    pub fn text_area_text(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
+        let state = self.text_areas.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
+        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
 
     /// Commit the code editor in *slot*'s text, if it was edited.
@@ -1980,6 +2076,10 @@ impl WeaveWindow {
                     .child(div().w(px(90.0)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
                     .child(self.stepper(format!("{prefix}field:{key}:+"), "+", move |w, cx| w.edit_field(&u2, &b, num(v + numeric_step), cx), cx))
             }
+            Widget::Text { multiline: true, .. } if f.name.is_some() => {
+                let area = self.text_area_box(format!("{prefix}field:{key}:input"), uid, f, place, px(110.0), window, cx);
+                row.items_start().child(div().flex_1().child(area))
+            }
             Widget::Text { .. } if f.name.is_some() => {
                 let state = self.input_for(uid, f, place, window, cx);
                 row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
@@ -2122,6 +2222,7 @@ impl WeaveWindow {
         self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.markdown_edits.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.code_editors.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        self.text_areas.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.item_views.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         body.into_any_element()
     }
@@ -2175,6 +2276,11 @@ impl WeaveWindow {
                 caption(row, f)
                     .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(NumberInput::new(&state).small()))
                     .into_any_element()
+            }
+            Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let area = self.text_area_box(format!("{id}:input"), uid, f, "node", h, window, cx);
+                caption(row.items_start(), f).child(div().flex_1().child(area)).into_any_element()
             }
             Widget::Text { .. } if f.name.is_some() && f.enabled => {
                 let state = self.input_for(uid, f, "node", window, cx);
@@ -2898,6 +3004,8 @@ impl WeaveWindow {
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.code_editors
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.text_areas
+            .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.item_views
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.selects.retain(|key, _| shown_fields.contains(key));
@@ -3500,6 +3608,7 @@ impl Render for WeaveWindow {
         }
         self.close_markdown_edits(window, cx);
         self.commit_code_edits(window, cx);
+        self.commit_text_areas(window, cx);
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
         let dock = self.sidebars.clone();

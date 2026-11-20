@@ -1,12 +1,6 @@
 {
   "version": 1,
   "entries": [
-    "weave/library/basic.py\u0000WV303\u0000'BoolInputNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
-    "weave/library/basic.py\u0000WV303\u0000'FloatInputNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
-    "weave/library/basic.py\u0000WV303\u0000'IntInputNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
-    "weave/library/basic.py\u0000WV303\u0000'StringInputNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
-    "weave/library/basic.py\u0000WV303\u0000'TextBoxInputNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
-    "weave/library/basic.py\u0000WV303\u0000'TextListNode.compute()' never checks is_compute_cancelled() — add cooperative cancellation at chunk boundaries",
     "weave/library/code/widgets/code_widget.py\u0000WV602\u0000'CodeWidget' subclasses CompositeValueWidget but never connects an inner signal to self._notify_value_changed — the mirror will appear dead",
     "weave/library/file_keyword_search.py\u0000WV103\u0000'FileKeywordSearchNode' is missing ClassVar metadata: node_tags",
     "weave/library/file_keyword_search.py\u0000WV118\u0000'FileKeywordSearchNode': QLineEdit widget 'keyword' has no debounced(...) policy — rapid typing will storm the evaluator (§5.1)",
