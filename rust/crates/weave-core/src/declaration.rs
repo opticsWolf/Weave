@@ -54,7 +54,7 @@ pub const FORMAT: &str = "weave-declaration-1";
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
 /// map to a declared kind (it needs a widget kind of its own, R7 / P9).
-pub const CONTROL_KINDS: [&str; 17] = [
+pub const CONTROL_KINDS: [&str; 18] = [
     "float",
     "int",
     "bool",
@@ -65,6 +65,7 @@ pub const CONTROL_KINDS: [&str; 17] = [
     "code",
     "tree",
     "table",
+    "list",
     "display",
     "progress",
     "action",
@@ -75,8 +76,8 @@ pub const CONTROL_KINDS: [&str; 17] = [
 ];
 
 /// Kinds that hold a saved, user-edited value.
-pub const VALUE_KINDS: [&str; 10] =
-    ["float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table"];
+pub const VALUE_KINDS: [&str; 11] =
+    ["float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table", "list"];
 
 /// What a `path` control picks: an existing file, an existing folder, or a
 /// file to write (which need not exist yet).
@@ -218,7 +219,8 @@ pub struct ControlDecl {
     /// A `table`'s (or a table display's) column headers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<Vec<String>>,
-    /// Whether a `table`'s cells can be edited; none is `true`.
+    /// Whether a `table`'s cells (a `list`'s items) can be edited; none
+    /// is `true`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub editable: Option<bool>,
     /// A `tree` whose items are ticked (its value: the ticked values)

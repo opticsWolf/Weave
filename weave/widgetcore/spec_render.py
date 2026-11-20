@@ -46,6 +46,7 @@ from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
 from weave.widgets.table_value import TableValueWidget
+from weave.widgets.text_list import TextListWidget
 from weave.widgets.tree_choice import TreeChoiceWidget
 
 if TYPE_CHECKING:
@@ -101,6 +102,7 @@ WIDGET_FOR_KIND: Dict[str, type] = _KindWidgets({
     "code": None,  # type: ignore[dict-item]
     "tree": TreeChoiceWidget,
     "table": TableValueWidget,
+    "list": TextListWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
@@ -209,6 +211,12 @@ def _table(s: Schema) -> TableValueWidget:
     return w
 
 
+def _list(s: Schema) -> TextListWidget:
+    w = TextListWidget(placeholder=s.get("placeholder") or "", editable=s.get("editable", True))
+    w.set_value(s.get("default") or [])
+    return w
+
+
 def _display(s: Schema) -> QWidget:
     if s.get("format") == "table":
         # Data to read: never greyed out.
@@ -255,7 +263,7 @@ def _action(s: Schema) -> SyncButton:
 
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
-    "path": _path, "markdown": _markdown, "code": _code, "tree": _tree, "table": _table,
+    "path": _path, "markdown": _markdown, "code": _code, "tree": _tree, "table": _table, "list": _list,
     "display": _display, "progress": _progress,
     "action": _action,
 }
@@ -328,6 +336,10 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
     if kind in ("tree", "table") or (kind == "display" and new.get("format") == "table"):
         keys = ("options", "checkable", "columns", "editable")
         return all(new.get(k) == old.get(k) for k in keys)   # else rebuild: items are built once
+    if kind == "list":
+        if new.get("placeholder") != old.get("placeholder"):
+            widget.entry.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
+        return new.get("editable", True) == old.get("editable", True)
     if kind == "action":
         if new.get("label") != old.get("label"):
             widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]

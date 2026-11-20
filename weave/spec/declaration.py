@@ -42,7 +42,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
 from weave.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
                                Float, Heading, Int, LayoutItem, Markdown, Path, Progress,
-                               Separator, Table, Text, Tree, ValueControl)
+                               Separator, Table, Text, TextList, Tree, ValueControl)
 
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
            "probe", "declare_class", "state_signature", "lint", "registered_declarations",
@@ -53,11 +53,12 @@ FORMAT = "weave-declaration-1"
 Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
-VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table")
+VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table",
+               "list")
 
 _KINDS: Dict[str, type] = {
     "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
-    "markdown": Markdown, "code": Code, "tree": Tree, "table": Table,
+    "markdown": Markdown, "code": Code, "tree": Tree, "table": Table, "list": TextList,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -126,6 +127,9 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["checkable"] = c.checkable
     elif isinstance(c, Table):
         out["columns"] = list(c.columns)
+        out["editable"] = c.editable
+    elif isinstance(c, TextList):
+        out["placeholder"] = c.placeholder
         out["editable"] = c.editable
     elif isinstance(c, Display):
         out["muted"] = c.muted
@@ -196,6 +200,9 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["checkable"] = bool(schema.get("checkable", False))
     if kind == "table":
         args["columns"] = tuple(schema.get("columns") or ())
+        args["editable"] = schema.get("editable", True)
+    if kind == "list":
+        args["placeholder"] = schema.get("placeholder", "")
         args["editable"] = schema.get("editable", True)
     if kind == "display":
         args["muted"] = schema.get("muted", True)

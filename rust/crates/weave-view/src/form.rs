@@ -75,6 +75,13 @@ pub enum Widget {
         columns: Vec<String>,
         editable: bool,
     },
+    /// An ordered list of text items (the value: the strings), added from
+    /// a field showing `placeholder`, removed, moved and edited in place
+    /// when `editable`.
+    List {
+        placeholder: String,
+        editable: bool,
+    },
     /// A read-only readout, shown as its `format` says (only a plain one
     /// can be muted).
     Display {
@@ -246,6 +253,7 @@ impl Field {
                 | Widget::Code { .. }
                 | Widget::Tree { .. }
                 | Widget::Table { .. }
+                | Widget::List { .. }
         )
     }
 
@@ -254,7 +262,11 @@ impl Field {
     pub fn row_size(&self) -> RowSize {
         match &self.widget {
             Widget::Separator => RowSize::Separator,
-            Widget::Markdown | Widget::Code { .. } | Widget::Tree { .. } | Widget::Table { .. } => RowSize::Tall,
+            Widget::Markdown
+            | Widget::Code { .. }
+            | Widget::Tree { .. }
+            | Widget::Table { .. }
+            | Widget::List { .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             _ => RowSize::Field,
         }
@@ -320,6 +332,9 @@ impl Field {
             Widget::Table { columns, .. } => {
                 J::Array(table_parts(value, columns).1.into_iter().map(J::Array).collect())
             }
+            // Qt's list takes a list (anything else: none, or one item)
+            // and holds each item as `str(item)` ("" for none).
+            Widget::List { .. } => J::Array(list_items(value).into_iter().map(J::String).collect()),
             Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
                 let (columns, rows) = table_parts(value, columns);
                 json!({"columns": columns, "rows": rows})
@@ -420,6 +435,21 @@ fn st(row: &J, key: &str) -> String {
     row.get(key).and_then(J::as_str).unwrap_or_default().to_string()
 }
 
+/// A list value's items as Qt's list holds them: each `str(item)`, none
+/// as `""`; a value that is not a list is no items (null) or one.
+pub fn list_items(value: &J) -> Vec<String> {
+    let text = |v: &J| match v {
+        J::Null => String::new(),
+        J::String(s) => s.clone(),
+        other => py_str(other),
+    };
+    match value {
+        J::Array(items) => items.iter().map(text).collect(),
+        J::Null => Vec::new(),
+        other => vec![text(other)],
+    }
+}
+
 /// A row's list of strings under *key* (none: empty).
 fn strings(row: &J, key: &str) -> Vec<String> {
     row.get(key)
@@ -495,6 +525,10 @@ pub fn field(row: &J) -> Field {
         },
         "table" => Widget::Table {
             columns: strings(row, "columns"),
+            editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
+        },
+        "list" => Widget::List {
+            placeholder: st(row, "placeholder"),
             editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
         },
         "display" => {
@@ -715,6 +749,11 @@ impl Form {
                         Widget::Table { columns, editable } => {
                             let (columns, _) = table_parts(&f.value, columns);
                             o.insert("columns".into(), json!(columns));
+                            o.insert("editable".into(), json!(editable));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::List { placeholder, editable } => {
+                            o.insert("placeholder".into(), json!(placeholder));
                             o.insert("editable".into(), json!(editable));
                             o.insert("value".into(), f.value.clone());
                         }

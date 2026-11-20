@@ -77,11 +77,13 @@ SPEC_CONTROLS: dict[str, tuple[Optional[str], str]] = {
     "Code": ("string", "CodeWidget"),
     "Tree": ("any", "TreeChoiceWidget"),
     "Table": ("list", "TableValueWidget"),
+    "TextList": ("list", "TextListWidget"),
     "Display": ("string", "QLabel"),
     "Progress": ("float", "QProgressBar"),
     "Action": (None, "SyncButton"),
 }
-SPEC_VALUE_CONTROLS = {"Float", "Int", "Bool", "Choice", "Text", "Path", "Markdown", "Code", "Tree", "Table"}
+SPEC_VALUE_CONTROLS = {"Float", "Int", "Bool", "Choice", "Text", "Path", "Markdown", "Code", "Tree", "Table",
+                       "TextList"}
 #: Value controls debounced unless the declaration says otherwise.
 SPEC_DEFAULT_DEBOUNCE = {"Text": 300, "Path": 300, "Markdown": 300, "Code": 300}
 

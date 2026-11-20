@@ -286,6 +286,29 @@ fn tree_rows_pick_or_tick_and_table_rows_hold_padded_rows() {
 }
 
 #[test]
+fn list_rows_hold_their_items_as_text() {
+    let rows = vec![
+        json!({"kind": "list", "name": "dirs", "label": "Dirs", "placeholder": "a folder",
+               "default": ["src", "include"]}),
+        json!({"kind": "list", "name": "mixed", "editable": false, "default": [1, 2.5, true, null]}),
+        json!({"kind": "list", "name": "one", "default": "solo"}),
+        json!({"kind": "list", "name": "none"}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let dirs = form.get("dirs").unwrap();
+    assert!(dirs.is_value() && matches!(&dirs.widget, Widget::List { editable: true, .. }));
+    assert_eq!(dirs.value, json!(["src", "include"]));
+    assert_eq!(dirs.row_size(), weave_view::geometry::RowSize::Tall);
+    assert_eq!(form.get("mixed").unwrap().value, json!(["1", "2.5", "True", ""]), "as Python's str");
+    assert_eq!(form.get("one").unwrap().value, json!(["solo"]));
+    assert_eq!(form.get("none").unwrap().value, json!([]));
+    assert_eq!(form.edit("dirs", json!(["lib"])), Some(json!(["lib"])));
+    let record = form.render_json();
+    assert_eq!((&record[0]["placeholder"], &record[0]["editable"]), (&json!("a folder"), &json!(true)));
+    assert_eq!((&record[1]["editable"], &record[0]["value"]), (&json!(false), &json!(["lib"])));
+}
+
+#[test]
 fn show_when_rules_hide_and_show_rows() {
     let rows = vec![
         json!({"kind": "choice", "name": "mode", "label": "Mode", "role": "INTERNAL", "default": "a",

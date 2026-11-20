@@ -379,9 +379,25 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-view` `tree_rows_pick_or_tick_and_table_rows_hold_padded_rows`;
     - `weave-gpui` `tree_and_table_fields_pick_tick_and_edit_in_an_item_view`.
   - **Not done yet:**
-    - `list`, and `plot`;
+    - `plot`;
     - large tables streamed by range: a table's rows still travel whole in its form row;
     - adding, removing or sorting rows in a table field.
+  - Not checked by eye in a running window.
+- **Done: the `list` kind.** It is an ordered list of text items, such as include paths, tags or names. The value is the list of strings.
+  - Picking several of a fixed set is a checkable `tree` (with no children), so `list` covers what the others don't: items the user writes.
+  - Editable (the default): a field below the list adds an item on Enter or `+`, `−` removes the current item, `↑` and `↓` move it, and an item is edited in place. Not editable: read-only.
+  - A value that is not a list reads as no items (null) or one item. Each item is held as Python's `str(item)`, with none as `""`.
+  - Contract: `CONTROL_KINDS` and `VALUE_KINDS` gain `list`, which reuses `placeholder` and `editable`. The lint checks that a default is a list of strings.
+  - Python: `weave.spec.TextList` (not `List`, which would shadow `typing.List`), the schema round trip, and the `weave_lint` mirror.
+  - Qt: `spec_render` builds the new `TextListWidget` (`QListWidget`, a `QLineEdit` and four tool buttons).
+  - GPUI:
+    - `weave-view` has `Widget::List { placeholder, editable }` and `list_items`. A list row is tall.
+    - `weave-gpui` draws the items in an `ItemView` list, with a kit input and buttons below. The add field and the current row survive the view being rebuilt after each edit.
+  - Tests:
+    - `test_declarations.py::test_list_controls_round_trip_and_render_as_text_lists`;
+    - `test_view_parity.py::test_list_rows_render_alike`;
+    - `weave-view` `list_rows_hold_their_items_as_text`;
+    - `weave-gpui` `a_list_field_adds_moves_removes_and_edits_its_items`.
   - Not checked by eye in a running window.
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)

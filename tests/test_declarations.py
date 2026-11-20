@@ -235,6 +235,32 @@ def test_tree_and_table_controls_round_trip_and_render(qapp):
     assert isinstance(w, TableValueWidget) and not w.editable() and w.columns() == ["x"]
 
 
+def test_list_controls_round_trip_and_render_as_text_lists(qapp):
+    from weave.spec.fields import Role, TextList
+    from weave.widgets.text_list import TextListWidget
+    from weave.widgetcore.adapter import generic_get, generic_set
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    item = TextList("dirs", "Dirs", default=("src", "include"), placeholder="a folder")
+    schema = D.control_schema(item, Role.INTERNAL)
+    assert (schema["kind"], schema["datatype"], schema["default"]) == ("list", "list", ["src", "include"])
+    assert (schema["placeholder"], schema["editable"]) == ("a folder", True)
+    assert "list" in D.VALUE_KINDS
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(schema))), Role.INTERNAL) == schema
+    w = create_row_widget(schema)
+    assert isinstance(w, TextListWidget) and generic_get(w, None) == ["src", "include"]
+    w.entry.setText("lib")
+    w.add_entry()
+    w.list.setCurrentRow(2)
+    w.move_current(-1)
+    assert generic_get(w, None) == ["src", "lib", "include"]
+    w.remove_current()
+    assert generic_get(w, None) == ["src", "include"]
+    generic_set(w, ["x"])
+    assert generic_get(w, None) == ["x"]
+    assert update_widget(w, schema, {**schema, "placeholder": "a path"}) and w.placeholder() == "a path"
+    assert not update_widget(w, schema, {**schema, "editable": False}), "a read-only list is rebuilt"
+
+
 def test_probed_code_and_diff_readouts_are_displays(qapp):
     from weave.library.code.nodes.code import CodeDiffNode, CodeDisplayNode, CodeInputNode
     shown = {c["name"]: c for c in D.probe(CodeDisplayNode)["controls"] if c.get("name")}

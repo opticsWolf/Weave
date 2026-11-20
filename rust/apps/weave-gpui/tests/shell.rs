@@ -391,6 +391,42 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) {
+    use lace_widgets::views::ModelEvent;
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    redeclare_op(&mut s, &m, json!({"kind": "list", "placeholder": "an item", "editable": true}), None);
+    let op = param(&mut s, &m, "op");
+    let first = op.as_str().expect("arithmetic's op is text").to_string();
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:list:items"))).is_some(), "the items on the node");
+    // Type into the add field; Enter adds the item.
+    click(&mut s, format!("node-field:{m}:op:list:entry"));
+    s.vcx.simulate_input("second");
+    s.vcx.simulate_keystrokes("enter");
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!([first, "second"]), "added last");
+    // The added item is current: move it up, then remove it.
+    click(&mut s, format!("node-field:{m}:op:list:up"));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!(["second", first]), "moved up");
+    click(&mut s, format!("node-field:{m}:op:list:remove"));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!([first]), "removed");
+    // An item edited in place.
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "op", "node")).expect("a list model");
+    s.vcx.update(|_, cx| {
+        model.update(cx, |md, cx| {
+            md.set(0, 0, "edited");
+            cx.emit(ModelEvent::Edited { node: 0, column: 0 });
+        })
+    });
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!(["edited"]), "edited in place");
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:op:list:entry").is_some(), "in the inspector");
+}
+
+#[gpui_kit::test]
 fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));

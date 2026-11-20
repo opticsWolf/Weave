@@ -95,6 +95,9 @@ def _qt_record(row):
     elif kind == "table":
         from weave.widgetcore.adapter import generic_get
         out.update(columns=widget.columns(), editable=widget.editable(), value=generic_get(widget, None))
+    elif kind == "list":
+        from weave.widgetcore.adapter import generic_get
+        out.update(placeholder=widget.placeholder(), editable=widget.editable(), value=generic_get(widget, None))
     elif kind == "display" and row.get("format") == "table":
         from weave.widgetcore.adapter import generic_get
         out.update(format="table", columns=widget.columns(), value=generic_get(widget, None),
@@ -245,6 +248,21 @@ def test_tree_and_table_rows_render_alike(qapp):
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
     if "class" in rust[0] or rust[0].get("kind") != "tree":
         pytest.skip("this weave_rs predates the tree and table kinds (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_list_rows_render_alike(qapp):
+    rows = [
+        {"kind": "list", "name": "dirs", "label": "Dirs", "placeholder": "a folder", "default": ["src", "inc"]},
+        {"kind": "list", "name": "mixed", "label": None, "editable": False, "default": [1, 2.5, True, None]},
+        {"kind": "list", "name": "one", "label": None, "default": "solo"},
+        {"kind": "list", "name": "none", "label": None},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0] or rust[0].get("kind") != "list":
+        pytest.skip("this weave_rs predates the list kind (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

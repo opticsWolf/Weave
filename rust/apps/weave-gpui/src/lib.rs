@@ -86,7 +86,7 @@ pub mod theme_data;
 use weave_view::{
     actions,
     field_menu::{self, FieldCommand},
-    form::{table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
+    form::{list_items, table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
@@ -432,6 +432,25 @@ struct ItemSlot {
     model: Entity<ItemModel>,
     view: Entity<ItemView>,
     values: Vec<J>,
+    /// Edits go to the server (a named, enabled field).
+    live: bool,
+    /// A `list`'s add field, kept over rebuilds.
+    entry: Option<Entity<InputState>>,
+    /// The row to make current when the view is next built.
+    follow: Option<usize>,
+    /// Empty the add field on the next render (an item was added).
+    clear_entry: bool,
+}
+
+/// What a `list` field's buttons do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListOp {
+    /// Add the add field's text as the last item.
+    Add,
+    /// Remove the current item.
+    Remove,
+    /// Move the current item by this many rows.
+    Move(i64),
 }
 
 /// A JSON cell as an item-view value (anything but a scalar as its text).
@@ -1416,6 +1435,12 @@ impl WeaveWindow {
         }
         let live = f.name.is_some() && f.enabled;
         let mut values = Vec::new();
+        let old = self.item_views.remove(&slot);
+        let (entry, follow) = match &old {
+            Some(o) => (o.entry.clone(), o.follow.or_else(|| o.view.read(cx).current())),
+            None => (None, None),
+        };
+        let clear_entry = old.as_ref().is_some_and(|o| o.clear_entry);
         let (model, mode, current) = match &f.widget {
             Widget::Tree { items, checkable } => {
                 let mut m = ItemModel::new([""]);
@@ -1460,6 +1485,14 @@ impl WeaveWindow {
                 }
                 (m, Mode::Table, None)
             }
+            Widget::List { editable, .. } => {
+                let items = list_items(&f.value);
+                let mut m = ItemModel::list(items.iter().map(|s| ItemValue::from(s.as_str())));
+                for id in 0..items.len() {
+                    m.set_editable(id, *editable && live);
+                }
+                (m, Mode::List, follow.filter(|&i| i < items.len()))
+            }
             _ => (ItemModel::new([""]), Mode::List, None),
         };
         let header = mode == Mode::Table;
@@ -1473,8 +1506,12 @@ impl WeaveWindow {
         });
         if live {
             let s = slot.clone();
+            let is_list = matches!(f.widget, Widget::List { .. });
             let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
                 let value = match ev {
+                    ModelEvent::Edited { .. } if is_list => J::Array(
+                        model.read(cx).rows().iter().map(|r| r.first().map(item_json).unwrap_or(J::Null)).collect(),
+                    ),
                     ModelEvent::Edited { .. } => {
                         J::Array(model.read(cx).rows().iter().map(|r| J::Array(r.iter().map(item_json).collect())).collect())
                     }
@@ -1515,8 +1552,126 @@ impl WeaveWindow {
             }
         }
         let shown = f.value.clone();
-        self.item_views.insert(slot, ItemSlot { shown, widget: f.widget.clone(), model, view: view.clone(), values });
+        let slot_state = ItemSlot {
+            shown,
+            widget: f.widget.clone(),
+            model,
+            view: view.clone(),
+            values,
+            live,
+            entry,
+            follow: None,
+            clear_entry,
+        };
+        self.item_views.insert(slot, slot_state);
         view
+    }
+
+    /// A `list` field: its items in an item view (edited in place), and
+    /// when editable a field to add one plus buttons to remove the current
+    /// item and move it up or down. `height` fixes the box.
+    #[allow(clippy::too_many_arguments)]
+    fn list_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = self.item_view_for(uid, f, place, window, cx);
+        let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
+        let mut col = div().w_full().h(height).flex().flex_col().gap_1().debug_selector(sel(id.clone()));
+        col = col.child(div().flex_1().min_h_0().debug_selector(sel(format!("{id}:items"))).child(view));
+        let Some(entry) = self.list_entry_for(&slot, window, cx) else { return col.into_any_element() };
+        let button = |this: &Self, name: &str, label: &str, op: ListOp, cx: &mut Context<Self>| {
+            let s = slot.clone();
+            this.stepper(format!("{id}:{name}"), label, move |w, cx| w.list_edit(&s, op, cx), cx)
+        };
+        let row = div()
+            .flex()
+            .gap_1()
+            .items_center()
+            .child(div().flex_1().debug_selector(sel(format!("{id}:entry"))).child(Input::new(&entry).small()))
+            .child(button(self, "add", "+", ListOp::Add, cx))
+            .child(button(self, "remove", "\u{2212}", ListOp::Remove, cx))
+            .child(button(self, "up", "\u{2191}", ListOp::Move(-1), cx))
+            .child(button(self, "down", "\u{2193}", ListOp::Move(1), cx));
+        col.child(row).into_any_element()
+    }
+
+    /// The add field of the `list` view in *slot* (none: not editable),
+    /// kept across rebuilds of the view; Enter adds its text.
+    fn list_entry_for(
+        &mut self,
+        slot: &(String, String, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<InputState>> {
+        let s = self.item_views.get_mut(slot)?;
+        let Widget::List { placeholder, editable: true } = &s.widget else { return None };
+        if !s.live {
+            return None;
+        }
+        if let Some(entry) = s.entry.clone() {
+            if std::mem::take(&mut s.clear_entry) {
+                entry.update(cx, |e, cx| e.set_value("", window, cx));
+            }
+            return Some(entry);
+        }
+        let placeholder = placeholder.clone();
+        let entry = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let sl = slot.clone();
+        let sub = cx.subscribe_in(&entry, window, move |this, _e, ev: &InputEvent, _window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.list_edit(&sl, ListOp::Add, cx);
+            }
+        });
+        self.subscriptions.push(sub);
+        s.entry = Some(entry.clone());
+        Some(entry)
+    }
+
+    /// Add the entry's text to, remove the current item from, or move the
+    /// current item in the `list` field of *slot*.
+    pub fn list_edit(&mut self, slot: &(String, String, String), op: ListOp, cx: &mut Context<Self>) {
+        let Some(f) =
+            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        else {
+            return;
+        };
+        let Some(s) = self.item_views.get_mut(slot) else { return };
+        let mut items = list_items(&f.value);
+        let current = s.view.read(cx).current().filter(|&i| i < items.len());
+        match op {
+            ListOp::Add => {
+                let Some(entry) = &s.entry else { return };
+                let text = entry.read(cx).value().trim().to_string();
+                if text.is_empty() {
+                    return;
+                }
+                items.push(text);
+                s.follow = Some(items.len() - 1);
+                s.clear_entry = true;
+            }
+            ListOp::Remove => {
+                let Some(i) = current else { return };
+                items.remove(i);
+                s.follow = (!items.is_empty()).then(|| i.min(items.len() - 1));
+            }
+            ListOp::Move(step) => {
+                let Some(i) = current else { return };
+                let to = i as i64 + step;
+                if to < 0 || to >= items.len() as i64 {
+                    return;
+                }
+                items.swap(i, to as usize);
+                s.follow = Some(to as usize);
+            }
+        }
+        self.edit_field(&slot.0, &f, json!(items), cx);
     }
 
     /// Commit *value* from the item view in *slot*: the field's new value,
@@ -1659,6 +1814,10 @@ impl WeaveWindow {
             Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 let code = self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
                 row.items_start().child(div().flex_1().child(code))
+            }
+            Widget::List { .. } => {
+                let list = self.list_box(format!("{prefix}field:{key}:list"), uid, f, place, px(180.0), window, cx);
+                row.items_start().child(div().flex_1().child(list))
             }
             Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                 let items = self.item_box(format!("{prefix}field:{key}:items"), uid, f, place, px(180.0), window, cx);
@@ -1853,6 +2012,11 @@ impl WeaveWindow {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
                 caption(row.items_start(), f).child(div().flex_1().child(code)).into_any_element()
+            }
+            Widget::List { .. } => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
+                caption(row.items_start(), f).child(div().flex_1().child(list)).into_any_element()
             }
             Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);

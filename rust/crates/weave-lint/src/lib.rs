@@ -435,6 +435,7 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "display" => default.is_string(),
         "table" => default.as_array().is_some_and(|rows| rows.iter().all(J::is_array)),
         "tree" if c.checkable == Some(true) => default.is_array(),
+        "list" => default.as_array().is_some_and(|items| items.iter().all(J::is_string)),
         _ => true,
     };
     if !fits {

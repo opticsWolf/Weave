@@ -38,6 +38,7 @@ __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
     "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown", "Code", "Tree", "Table",
+    "TextList",
     "Display", "DISPLAY_FORMATS", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Role",
@@ -361,6 +362,30 @@ class Table(ValueControl):
 
     def initial(self) -> Any:
         return [list(r) for r in self.default]
+
+
+@dataclass(frozen=True)
+class TextList(ValueControl):
+    """An ordered list of text items (kind ``list``): include paths, tags,
+    names. The value is the list of strings.
+
+    With ``editable`` (the default) items are added from a field (showing
+    ``placeholder``), removed, moved up and down, and edited in place;
+    without, the list is for reading only.
+    """
+    _: KW_ONLY
+    default: Tuple[str, ...] = ()
+    placeholder: str = ""
+    editable: bool = True
+
+    datatype: ClassVar[str] = "list"
+    kind: ClassVar[str] = "list"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "default", tuple(str(s) for s in self.default))
+
+    def initial(self) -> Any:
+        return list(self.default)
 
 
 #: How a :class:`Display` shows its value
