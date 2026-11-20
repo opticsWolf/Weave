@@ -54,12 +54,13 @@ pub const FORMAT: &str = "weave-declaration-1";
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
 /// map to a declared kind (it needs a widget kind of its own, R7 / P9).
-pub const CONTROL_KINDS: [&str; 12] = [
+pub const CONTROL_KINDS: [&str; 13] = [
     "float",
     "int",
     "bool",
     "choice",
     "text",
+    "path",
     "display",
     "progress",
     "action",
@@ -70,7 +71,11 @@ pub const CONTROL_KINDS: [&str; 12] = [
 ];
 
 /// Kinds that hold a saved, user-edited value.
-pub const VALUE_KINDS: [&str; 5] = ["float", "int", "bool", "choice", "text"];
+pub const VALUE_KINDS: [&str; 6] = ["float", "int", "bool", "choice", "text", "path"];
+
+/// What a `path` control picks: an existing file, an existing folder, or a
+/// file to write (which need not exist yet).
+pub const PATH_MODES: [&str; 3] = ["file", "folder", "save_file"];
 
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
@@ -182,6 +187,13 @@ pub struct ControlDecl {
     pub option_pairs: Option<Vec<bool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
+    /// A `path` control's mode ([`PATH_MODES`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// A `path` control's file filters, as a dialog takes them
+    /// (`"Images (*.png *.jpg)"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filters: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debounce_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

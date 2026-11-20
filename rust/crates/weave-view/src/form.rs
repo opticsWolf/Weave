@@ -48,6 +48,14 @@ pub enum Widget {
     Text {
         placeholder: String,
     },
+    /// A text field with a button that opens the system's file dialog:
+    /// `mode` is `file`, `folder` or `save_file`; `filters` are Qt's
+    /// (`"Images (*.png *.jpg)"`).
+    Path {
+        mode: String,
+        filters: Vec<String>,
+        placeholder: String,
+    },
     Display {
         muted: bool,
     },
@@ -97,6 +105,7 @@ impl Field {
                 | Widget::Bool { .. }
                 | Widget::Choice { .. }
                 | Widget::Text { .. }
+                | Widget::Path { .. }
         )
     }
 
@@ -138,7 +147,7 @@ impl Field {
                 });
                 json!(index.map_or(if items.is_empty() { -1 } else { 0 }, |i| i as i64))
             }
-            Widget::Text { .. } => J::String(match value {
+            Widget::Text { .. } | Widget::Path { .. } => J::String(match value {
                 J::Null => String::new(),
                 J::String(s) => s.clone(),
                 other => py_str(other),
@@ -280,6 +289,15 @@ pub fn field(row: &J) -> Field {
             }
         }
         "text" => Widget::Text { placeholder: st(row, "placeholder") },
+        "path" => Widget::Path {
+            mode: row.get("mode").and_then(J::as_str).unwrap_or("file").to_string(),
+            filters: row
+                .get("filters")
+                .and_then(J::as_array)
+                .map(|f| f.iter().filter_map(J::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+            placeholder: st(row, "placeholder"),
+        },
         "display" => Widget::Display { muted: row.get("muted").and_then(J::as_bool).unwrap_or(true) },
         "progress" => Widget::Progress,
         "action" => Widget::Action { enabled: row.get("enabled").and_then(J::as_bool).unwrap_or(true) },
@@ -464,6 +482,12 @@ impl Form {
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Text { placeholder } => {
+                            o.insert("placeholder".into(), json!(placeholder));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Path { mode, filters, placeholder } => {
+                            o.insert("mode".into(), json!(mode));
+                            o.insert("filters".into(), json!(filters));
                             o.insert("placeholder".into(), json!(placeholder));
                             o.insert("value".into(), f.value.clone());
                         }

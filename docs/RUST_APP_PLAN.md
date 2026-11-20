@@ -272,6 +272,54 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
 - **Large values** travel over the bindings' stream fan-out by range, never whole in a form row.
 - *Done when:* no manifest widget renders as `Widget::Opaque`, and `weave lint` flags any new opaque control.
 
+#### Progress
+
+- **The order, counted.** For each of the manifest's 25 custom widget classes, the number of bundled node classes that use it:
+
+  | Widget | Nodes | Kind |
+  |---|---|---|
+  | `SeparatorLine` | 37 | `separator` (exists) |
+  | `SyncButton` | 23 | `action` (exists) |
+  | `PathHistoryPicker` | 16 | `path` |
+  | `PathPickerWidget` | 15 | `path` |
+  | `MarkdownWidget` | 13 | `markdown` |
+  | `SyncToolButton` | 9 | `action` variant |
+  | `PresetBarWidget` | 5 | |
+  | `CodeWidget` | 4 | `code` |
+  | `ToolTreeWidget` | 4 | `tree` |
+  | `ToolDetailWidget` | 3 | |
+  | `BandsTableWidget` | 2 | `table` |
+  | `HookSelectWidget` | 2 | |
+  | `NumpyTableWidget`, `PolarsTableWidget` | 1 each | `table` |
+  | `PermissionFileTreeWidget` | 1 | `tree` |
+  | `SectionHeader` | 1 | `heading` (exists) |
+  | `ToolchainListWidget`, `_SharedCombo` | 1 each | |
+
+  The other seven are used by no node. So `path` comes first, then `markdown`, then `code`, `tree` and `table`.
+- **Done: the `path` kind.** It is a value control: a text field plus a button that opens the system's file dialog. The value is the path as text.
+  - Options: `mode` is `file`, `folder` or `save_file`. `filters` use Qt's form (`"CSV (*.csv)"`). There is also a `placeholder`. Like `text`, it is debounced by 300 ms.
+  - Contract: `weave-core` `CONTROL_KINDS` and `VALUE_KINDS`, plus `PATH_MODES`. `ControlDecl` gained `mode` and `filters`. The lint has a new rule, WL128 (an unknown mode), and checks that the default is a string.
+  - Python: `weave.spec.Path`, the schema's `mode`, `filters` and `placeholder`, and the `weave_lint` mirror.
+  - Qt: `spec_render` builds a `PathPickerWidget`.
+  - GPUI:
+    - `weave-view` has `Widget::Path`; the field menu pastes into it as into text.
+    - `weave-gpui` draws the kit input and a "…" button, on the node and in panels. The button opens `prompt_for_paths` (a file or a folder) or `prompt_for_new_path` (`save_file`).
+    - GPUI's dialogs take no filters, so `filters` apply in Qt only.
+  - Text inputs now show their `placeholder` in GPUI too.
+  - Tests:
+    - `test_declarations.py::test_a_path_control_round_trips_and_renders_as_a_picker`;
+    - `weave-view` `a_path_row_is_a_text_value_with_a_dialog`;
+    - `weave-gpui` `a_path_field_is_a_text_input_with_a_browse_button`;
+    - `weave-lint` `the_control_schema_is_checked`.
+  - `test_view_parity.py::test_path_rows_render_alike` skips until `weave_rs` is rebuilt, because the installed build predates `path`.
+  - **Not done yet: the hand-written nodes.** The probe (`declaration.py` `_KIND_OF_WIDGET`) still reports their `PathPickerWidget` and `PathHistoryPicker` as opaque `widget` rows. Mapping them to `path` changes their recorded state signatures: up to 31 nodes (16 + 15 uses) in `node_state_manifest.json` (WL502). The Python and Rust signatures also have to agree on what counts as a value. So they get `path` when M4 converts them to definitions, with `weave_rs` rebuilt.
+  - `PathHistoryPicker`'s recent-paths list has no declared form yet; `path` covers its field and dialog.
+  - Not checked by eye in a running window.
+  - Already failing before this work, and unrelated:
+    - `test_weave_lint.py::test_the_real_tree_is_clean_of_the_layout_rules` (findings in the Silk submodule);
+    - `test_declarations.py::test_the_module_prints_the_bundled_declarations` (a cp1252 console);
+    - in this environment, `test_declarations.py` and `test_view_parity.py` crash Python at teardown when run as whole files. That happens at HEAD too; run single tests.
+
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 
 - **Convert by demand** to `NodeDef`/`@node` (`DECLARATIVE_NODES.md`, `probe` to start). Track a single count: declarative nodes out of 128 (13 today).

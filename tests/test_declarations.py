@@ -107,6 +107,33 @@ def test_the_schema_is_complete_and_json(definitions):
             assert again == schema, f"{name}: a row rebuilt from its schema differs"
 
 
+def test_a_path_control_round_trips_and_renders_as_a_picker(qapp):
+    from weave.spec.fields import Path, Role
+    from weave.widgetcore.adapter import generic_get
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    from weave.widgets.path_picker import PathPickerWidget
+    item = Path("source", "Source", default="a.csv", mode="save_file",
+                filters=["CSV (*.csv)", "All files (*)"], placeholder="where to write")
+    schema = D.control_schema(item, Role.INTERNAL)
+    assert (schema["kind"], schema["mode"], schema["filters"], schema["placeholder"],
+            schema["debounce_ms"]) == ("path", "save_file", ["CSV (*.csv)", "All files (*)"],
+                                       "where to write", 300)
+    assert json.loads(json.dumps(schema)) == schema
+    assert D.control_schema(D.item_from_schema(schema), Role.INTERNAL) == schema
+    assert "path" in D.VALUE_KINDS
+    with pytest.raises(ValueError):
+        Path("p", mode="anywhere")
+
+    w = create_row_widget(schema)
+    assert isinstance(w, PathPickerWidget)
+    assert (w._mode, w._filters, w.get_path(), w.line_edit.placeholderText()) == \
+        ("save_file", ["CSV (*.csv)", "All files (*)"], "a.csv", "where to write")
+    assert generic_get(w, None) == "a.csv"
+    assert update_widget(w, schema, dict(schema, placeholder="elsewhere"))
+    assert w.line_edit.placeholderText() == "elsewhere"
+    assert not update_widget(w, schema, dict(schema, mode="folder")), "a new dialog rebuilds"
+
+
 def test_the_rust_core_reads_the_declaration_as_python_wrote_it(definitions):
     for name, defn in definitions.items():
         decl = D.declare(defn)

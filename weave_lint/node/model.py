@@ -72,13 +72,14 @@ SPEC_CONTROLS: dict[str, tuple[Optional[str], str]] = {
     "Bool": ("bool", "QCheckBox"),
     "Choice": ("string", "QComboBox"),
     "Text": ("string", "QLineEdit"),
+    "Path": ("string", "PathPickerWidget"),
     "Display": ("string", "QLabel"),
     "Progress": ("float", "QProgressBar"),
     "Action": (None, "SyncButton"),
 }
-SPEC_VALUE_CONTROLS = {"Float", "Int", "Bool", "Choice", "Text"}
+SPEC_VALUE_CONTROLS = {"Float", "Int", "Bool", "Choice", "Text", "Path"}
 #: Value controls debounced unless the declaration says otherwise.
-SPEC_DEFAULT_DEBOUNCE = {"Text": 300}
+SPEC_DEFAULT_DEBOUNCE = {"Text": 300, "Path": 300}
 
 REQUIRED_CLASSVARS = [
     "node_class", "node_subclass", "node_name",

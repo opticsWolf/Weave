@@ -20,7 +20,7 @@ Three groups:
 * **Ports** — :class:`Input`, :class:`Output`.
 * **Controls** — named, user-facing state.  Value controls
   (:class:`Float`, :class:`Int`, :class:`Bool`, :class:`Choice`,
-  :class:`Text`) are persisted and reach ``compute()`` through its
+  :class:`Text`, :class:`Path`) are persisted and reach ``compute()`` through its
   ``inputs`` dict.  A value control whose name matches an
   :class:`Input` is that port's fallback while the port is unconnected
   (the ``BIDIRECTIONAL`` role); any other is node-local configuration
@@ -37,7 +37,7 @@ from typing import Any, ClassVar, Optional, Tuple, Union
 __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES",
     "Display", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Role",
@@ -224,6 +224,38 @@ class Text(ValueControl):
 
     datatype: ClassVar[str] = "string"
     kind: ClassVar[str] = "text"
+
+
+#: What a :class:`Path` picks (``weave_core::declaration::PATH_MODES``).
+PATH_MODES = ("file", "folder", "save_file")
+
+
+@dataclass(frozen=True)
+class Path(ValueControl):
+    """A file or folder path: a text field with a button that opens the
+    system's file dialog.
+
+    ``mode`` is what the dialog picks: ``"file"`` (an existing file),
+    ``"folder"`` (an existing folder) or ``"save_file"`` (a file to
+    write, which need not exist). ``filters`` narrow a file dialog, in
+    Qt's form: ``("Images (*.png *.jpg)", "All files (*)")``. The value
+    is the path as text (``""`` for none); the node checks it exists.
+    """
+    _: KW_ONLY
+    default: str = ""
+    mode: str = "file"
+    filters: Tuple[str, ...] = ()
+    placeholder: str = ""
+    debounce_ms: int = 300
+
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "path"
+
+    def __post_init__(self) -> None:
+        if self.mode not in PATH_MODES:
+            raise ValueError(f"Path {self.name!r}: mode must be one of {', '.join(PATH_MODES)}, "
+                             f"not {self.mode!r}")
+        object.__setattr__(self, "filters", tuple(self.filters))
 
 
 @dataclass(frozen=True)

@@ -41,6 +41,7 @@ from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
+from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
 
@@ -67,6 +68,7 @@ WIDGET_FOR_KIND: Dict[str, type] = {
     "bool": QCheckBox,
     "choice": QComboBox,
     "text": QLineEdit,
+    "path": PathPickerWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
@@ -143,6 +145,14 @@ def _text(s: Schema) -> QLineEdit:
     return w
 
 
+def _path(s: Schema) -> PathPickerWidget:
+    w = PathPickerWidget(mode=s.get("mode", "file"), filters=list(s.get("filters") or []))
+    w.set_path(s.get("default") or "")
+    if s.get("placeholder"):
+        w.line_edit.setPlaceholderText(s["placeholder"])
+    return w
+
+
 def _display(s: Schema) -> QLabel:
     w = QLabel(str(s.get("default", "")))
     w.setWordWrap(True)
@@ -170,7 +180,7 @@ def _action(s: Schema) -> SyncButton:
 
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
-    "display": _display, "progress": _progress, "action": _action,
+    "path": _path, "display": _display, "progress": _progress, "action": _action,
 }
 
 
@@ -225,6 +235,12 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
     if kind == "text":
         if new.get("placeholder") != old.get("placeholder"):
             widget.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
+        return True
+    if kind == "path":
+        if (new.get("mode"), new.get("filters")) != (old.get("mode"), old.get("filters")):
+            return False                                 # the dialog is fixed at build
+        if new.get("placeholder") != old.get("placeholder"):
+            widget.line_edit.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True
     if kind == "action":
         if new.get("label") != old.get("label"):

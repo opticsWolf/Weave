@@ -75,6 +75,9 @@ def _qt_record(row):
                    value=widget.currentIndex())
     elif kind == "text":
         out.update(placeholder=widget.placeholderText(), value=widget.text())
+    elif kind == "path":
+        out.update(mode=widget._mode, filters=list(widget._filters),
+                   placeholder=widget.line_edit.placeholderText(), value=widget.get_path())
     elif kind == "display":
         out.update(value=widget.text(), enabled=widget.isEnabled())
     elif kind == "progress":
@@ -144,6 +147,21 @@ def test_edge_rows_render_alike(qapp):
         {"kind": "separator"},
     ]
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_path_rows_render_alike(qapp):
+    rows = [
+        {"kind": "path", "name": "src", "label": "Source", "default": "a.csv", "mode": "save_file",
+         "filters": ["CSV (*.csv)", "All files (*)"], "placeholder": "where"},
+        {"kind": "path", "name": "dir", "label": "Folder", "mode": "folder", "default": None},
+        {"kind": "path", "name": "f", "label": None},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0]:
+        pytest.skip("this weave_rs predates the path kind (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

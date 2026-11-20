@@ -213,6 +213,26 @@ fn the_kit_form_takes_typed_numbers_and_text(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_path_field_is_a_text_input_with_a_browse_button(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    // No bundled kind declares a path yet: make arithmetic's text row one.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("path");
+        row["mode"] = json!("save_file");
+    });
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:browse"))).is_some(), "on the node");
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:op:browse").is_some(), "and in the inspector");
+    type_into(&mut s, "field:op:input".into(), "Add (A + B)");
+    assert_eq!(param(&mut s, &m, "op"), json!("Add (A + B)"), "typed: the path as text");
+}
+
+#[gpui_kit::test]
 fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));

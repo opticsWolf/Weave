@@ -1031,7 +1031,13 @@ impl WeaveWindow {
         }
         // On the canvas the field's menu holds the text box's edits too, so
         // the kit's own right-click menu would be a second one.
-        let state = cx.new(|cx| InputState::new(window, cx).default_value(text).context_menu(place != "node"));
+        let placeholder = match &f.widget {
+            Widget::Text { placeholder } | Widget::Path { placeholder, .. } => placeholder.clone(),
+            _ => String::new(),
+        };
+        let state = cx.new(|cx| {
+            InputState::new(window, cx).default_value(text).placeholder(placeholder).context_menu(place != "node")
+        });
         let (u, k) = (uid.to_string(), key.clone());
         let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, _window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -1051,6 +1057,60 @@ impl WeaveWindow {
         }
         self.inputs.insert((uid.to_string(), key, place.to_string()), state.clone());
         state
+    }
+
+    /// A path field's browse button: the system's file dialog (an existing
+    /// file or folder, or a file to save), and the chosen path as the value.
+    /// GPUI's dialogs take no filters, so a path's `filters` apply in Qt only.
+    fn browse_path(&mut self, uid: &str, f: &Field, window: &mut Window, cx: &mut Context<Self>) {
+        let Widget::Path { mode, .. } = &f.widget else { return };
+        let current = std::path::PathBuf::from(input_text(f));
+        let chosen: gpui_kit::Task<Option<std::path::PathBuf>> = if mode == "save_file" {
+            let dir = current
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            let suggested = current.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+            cx.background_spawn(async move { rx.await.ok().and_then(Result::ok).flatten() })
+        } else {
+            let folder = mode == "folder";
+            let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                files: !folder,
+                directories: folder,
+                multiple: false,
+                prompt: Some(if folder { "Select Folder" } else { "Select File" }.into()),
+            });
+            cx.background_spawn(async move {
+                rx.await.ok().and_then(Result::ok).flatten().and_then(|p| p.into_iter().next())
+            })
+        };
+        let (u, fc) = (uid.to_string(), f.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = chosen.await else { return };
+            let text = path.to_string_lossy().into_owned();
+            let _ = this.update(cx, |w, cx| w.edit_field(&u, &fc, json!(text), cx));
+        })
+        .detach();
+    }
+
+    /// A path field's "…" button, which opens [`Self::browse_path`].
+    fn browse_button(&self, id: String, uid: &str, f: &Field, cx: &mut Context<Self>) -> AnyElement {
+        let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
+        let tip = match &f.widget {
+            Widget::Path { mode, .. } if mode == "folder" => "Select Folder...",
+            Widget::Path { mode, .. } if mode == "save_file" => "Save File As...",
+            _ => "Select File...",
+        };
+        div().debug_selector(sel(id.clone()))
+            .child(
+                Button::new(SharedString::from(id)).xsmall().outline().label("…").tooltip(tip).on_click(move |_, window, cx| {
+                    let _ = handle.update(cx, |w, cx| w.browse_path(&u, &fc, window, cx));
+                }),
+            )
+            .into_any_element()
     }
 
     /// A spin box's step: the field's value one step up or down.
@@ -1153,6 +1213,11 @@ impl WeaveWindow {
                 let state = self.input_for(uid, f, place, window, cx);
                 row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
             }
+            Widget::Path { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, place, window, cx);
+                row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
+                    .child(self.browse_button(format!("{prefix}field:{key}:browse"), uid, f, cx))
+            }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
                 let fc = f.clone();
@@ -1202,7 +1267,7 @@ impl WeaveWindow {
                 row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("{prefix}field:{key}:progress"))).value(pct)))
                     .child(SharedString::from(format!("{pct:.0}%")))
             }
-            Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
+            Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
                 row.child(SharedString::from(input_text(f)))
             }
             Widget::Heading { text } => row.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
@@ -1323,6 +1388,13 @@ impl WeaveWindow {
                     .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
                     .into_any_element()
             }
+            Widget::Path { .. } if f.name.is_some() && f.enabled => {
+                let state = self.input_for(uid, f, "node", window, cx);
+                caption(row, f)
+                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
+                    .child(self.browse_button(format!("{id}:browse"), uid, f, cx))
+                    .into_any_element()
+            }
             Widget::Choice { items } => {
                 let state = self.select_for(uid, f, items, window, cx);
                 caption(row, f)
@@ -1369,7 +1441,7 @@ impl WeaveWindow {
                 row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
             }
             // Read-only values (a disabled spin box, a display): muted text.
-            Widget::Text { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
+            Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
                 let text = match &f.caption {
                     Some(c) if !c.is_empty() => format!("{} {}", if c.ends_with(':') { c.clone() } else { format!("{c}:") }, input_text(f)),
                     _ => input_text(f),

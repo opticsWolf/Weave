@@ -159,6 +159,31 @@ fn a_form_comes_from_the_declaration_with_the_nodes_values() {
 }
 
 #[test]
+fn a_path_row_is_a_text_value_with_a_dialog() {
+    let rows = vec![json!({"kind": "path", "name": "src", "label": "Source", "role": "INTERNAL",
+                           "datatype": "string", "default": "a.csv", "mode": "save_file",
+                           "filters": ["CSV (*.csv)"], "placeholder": "where", "debounce_ms": 300})];
+    let mut form = Form::from_rows(&rows);
+    let f = form.get("src").unwrap();
+    assert_eq!(
+        f.widget,
+        Widget::Path { mode: "save_file".into(), filters: vec!["CSV (*.csv)".into()], placeholder: "where".into() }
+    );
+    assert!(f.is_value() && f.debounce_ms == 300);
+    assert_eq!((f.caption.as_deref(), &f.value), (Some("Source:"), &json!("a.csv")));
+    assert_eq!(form.edit("src", json!("C:/data/b.csv")), Some(json!("C:/data/b.csv")));
+    let record = form.render_json();
+    assert_eq!(
+        (&record[0]["mode"], &record[0]["filters"], &record[0]["placeholder"], &record[0]["value"]),
+        (&json!("save_file"), &json!(["CSV (*.csv)"]), &json!("where"), &json!("C:/data/b.csv"))
+    );
+    // No mode: an existing file.
+    let bare = Form::from_rows(&[json!({"kind": "path", "name": "p"})]);
+    assert!(matches!(&bare.get("p").unwrap().widget, Widget::Path { mode, .. } if mode == "file"));
+    assert_eq!(bare.get("p").unwrap().value, json!(""));
+}
+
+#[test]
 fn show_when_rules_hide_and_show_rows() {
     let rows = vec![
         json!({"kind": "choice", "name": "mode", "label": "Mode", "role": "INTERNAL", "default": "a",

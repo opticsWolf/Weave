@@ -41,7 +41,7 @@ import json
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
 from weave.spec.fields import (Action, Bool, Choice, Control, Display, Dynamic,
-                               Float, Heading, Int, LayoutItem, Progress,
+                               Float, Heading, Int, LayoutItem, Path, Progress,
                                Separator, Text, ValueControl)
 
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
@@ -53,10 +53,10 @@ FORMAT = "weave-declaration-1"
 Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
-VALUE_KINDS = ("float", "int", "bool", "choice", "text")
+VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path")
 
 _KINDS: Dict[str, type] = {
-    "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text,
+    "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -114,6 +114,10 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["option_pairs"] = [not isinstance(o, str) for o in c.options]
     elif isinstance(c, Text):
         out["placeholder"] = c.placeholder
+    elif isinstance(c, Path):
+        out["mode"] = c.mode
+        out["filters"] = list(c.filters)
+        out["placeholder"] = c.placeholder
     elif isinstance(c, Display):
         out["muted"] = c.muted
     elif isinstance(c, Action):
@@ -153,6 +157,10 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["options"] = tuple((o["label"], o["value"]) if pair else o["value"]
                                 for o, pair in zip(schema.get("options", []), pairs, strict=True))
     if kind == "text":
+        args["placeholder"] = schema.get("placeholder", "")
+    if kind == "path":
+        args["mode"] = schema.get("mode", "file")
+        args["filters"] = tuple(schema.get("filters", ()))
         args["placeholder"] = schema.get("placeholder", "")
     if kind == "display":
         args["muted"] = schema.get("muted", True)
