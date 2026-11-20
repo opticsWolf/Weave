@@ -291,3 +291,81 @@ fn surfaces_press_through_the_engine_and_follow_its_flags() {
     // Now enabled, the stop button presses.
     assert!(b.press(&mut doc, &mut eng, view, "stop", now).is_err(), "its handler raises");
 }
+
+/// A node that counts its runs: the far end of an exec wire.
+struct Probe(Arc<Mutex<usize>>);
+
+impl Kernel for Probe {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        *self.0.lock().unwrap() += 1;
+        Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::Float(1.0))])))
+    }
+}
+
+/// A saver whose Save button pulses `on_saved` (`ui.pulse`).
+struct Pulser;
+struct PulserHooks;
+
+impl Kernel for Pulser {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Map(ValueMap::new()))
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(PulserHooks))
+    }
+}
+
+impl Hooks for PulserHooks {
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        match name {
+            "save" => ui.pulse("on_saved", Value::Bool(true)),
+            "nowhere" => ui.pulse("no_such_port", Value::default()),
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_pulse_runs_a_manual_node_downstream_and_dirties_any_other() {
+    let mut eng = Engine::new();
+    let saver = eng.add_node(
+        &NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true).action("nowhere", "N", true),
+        Box::new(Pulser),
+    );
+    let probe = |manual: bool| {
+        NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(manual)
+    };
+    let (manual_runs, auto_runs) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+    let manual = eng.add_node(&probe(true), Box::new(Probe(manual_runs.clone())));
+    let auto = eng.add_node(&probe(false), Box::new(Probe(auto_runs.clone())));
+    eng.connect(saver, "on_saved", manual, "go", true).unwrap();
+    eng.connect(saver, "on_saved", auto, "go", true).unwrap();
+    eng.set_dirty_flag(auto, false).unwrap();
+
+    eng.press(saver, "save").unwrap();
+    assert_eq!(*manual_runs.lock().unwrap(), 1, "a manual node runs on a pulse");
+    assert_eq!(*auto_runs.lock().unwrap(), 0, "any other node is only marked dirty");
+    assert!(eng.is_dirty(auto).unwrap());
+
+    eng.press(saver, "nowhere").unwrap();
+    assert_eq!(*manual_runs.lock().unwrap(), 1, "a port the node lacks pulses nothing");
+}
+
+#[test]
+fn a_host_driven_engine_hands_a_pulsed_manual_node_to_its_host() {
+    let mut eng = Engine::new();
+    eng.set_host_driven(true);
+    eng.record_events(true);
+    let saver = eng.add_node(&NodeSpec::new("Saver").output("on_saved", "exec").action("save", "Save", true), Box::new(Pulser));
+    let runs = Arc::new(Mutex::new(0));
+    let manual = eng.add_node(
+        &NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(true),
+        Box::new(Probe(runs.clone())),
+    );
+    eng.connect(saver, "on_saved", manual, "go", true).unwrap();
+    eng.take_events();
+    eng.press(saver, "save").unwrap();
+    assert_eq!(*runs.lock().unwrap(), 0);
+    assert!(eng.take_events().contains(&Event::Execute(manual)));
+}

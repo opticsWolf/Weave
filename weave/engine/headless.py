@@ -162,6 +162,28 @@ class HeadlessNode(DataFlowCore):
                 return port
         raise KeyError(f"{self!r} has no output port {name!r}")
 
+    # ── Pulses (exec wires) ──────────────────────────────────────────
+
+    def pulse(self, port_name: str, payload: Any = None) -> None:
+        """Fire output *port_name*'s pulse at each node wired to it, as
+        ``BaseControlNode.pulse`` does (synchronously: there is no event
+        loop).  A port the node does not have pulses nothing."""
+        port = next((p for p in self.outputs if p.name == port_name), None)
+        if port is None:
+            return
+        for trace in list(port.connected_traces):
+            target = trace.target
+            if target is not None and target.node is not None:
+                target.node.on_pulse(target.name, self, payload)
+
+    def on_pulse(self, port_name: str, sender: Any, payload: Any = None) -> None:
+        """An upstream pulse reached input *port_name*.  The canvas
+        defaults: a manual node runs, any other node is marked dirty."""
+        if self._manual_mode:
+            self.trigger()
+        else:
+            self.set_dirty(f"pulse:{port_name}")
+
     # ── Source-node convenience ──────────────────────────────────────
 
     def set_output(self, name: str, value: Any) -> None:

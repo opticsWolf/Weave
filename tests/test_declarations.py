@@ -295,6 +295,24 @@ def test_list_controls_round_trip_and_render_as_text_lists(qapp):
     assert generic_get(w, None) == ["x"]
     assert update_widget(w, schema, {**schema, "placeholder": "a path"}) and w.placeholder() == "a path"
     assert not update_widget(w, schema, {**schema, "editable": False}), "a read-only list is rebuilt"
+    assert "mode" not in schema, "typed only"
+
+
+def test_a_list_with_a_mode_adds_each_picked_path_once(qapp):
+    from weave.spec.fields import Role, TextList
+    from weave.widgetcore.adapter import generic_get
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    with pytest.raises(ValueError, match="mode"):
+        TextList("dirs", mode="save_file")
+    schema = D.control_schema(TextList("dirs", "Dirs", mode="folder"), Role.INTERNAL)
+    assert schema["mode"] == "folder"
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(schema))), Role.INTERNAL) == schema
+    w = create_row_widget(schema)
+    assert w.mode() == "folder" and [b.text() for b in w._buttons][-1] == "…"
+    for picked in ("D:\\data\\a", "D:/data/b", "D:/data/a"):   # what the dialog hands back
+        w.add_path(picked)
+    assert generic_get(w, None) == ["D:/data/a", "D:/data/b"], "each once, with forward slashes"
+    assert not update_widget(w, schema, {**schema, "mode": ""}), "the browse button is built once"
 
 
 def test_probed_code_and_diff_readouts_are_displays(qapp):

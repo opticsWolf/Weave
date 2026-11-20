@@ -386,6 +386,10 @@ pub enum UiEffect {
     Label(String, String),
     /// `ui.set_busy(busy)`: the activity indicator.
     Busy(bool),
+    /// `ui.pulse(port, payload)`: fire output `port`'s pulse at the nodes
+    /// wired to it (`BaseControlNode.pulse`). The payload is kept for the
+    /// host; the engine's kernels have no `on_pulse` to read it.
+    Pulse(String, Value),
 }
 
 /// The `NodeUI` a hook gets: what the node shows when the hook starts,
@@ -436,6 +440,9 @@ impl Ui {
     }
     pub fn set_busy(&mut self, busy: bool) {
         self.effects.push(UiEffect::Busy(busy));
+    }
+    pub fn pulse(&mut self, port: &str, payload: Value) {
+        self.effects.push(UiEffect::Pulse(port.into(), payload));
     }
     pub fn effects(&self) -> &[UiEffect] {
         &self.effects

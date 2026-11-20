@@ -12,15 +12,15 @@
       "suite": "weave.library.advanced_text_files",
       "file": "weave/library/advanced_text_files.py",
       "state_api": 1,
-      "signature": "sha256:b99a98a2d2e1dfdb0f011c0f80a0f6138995984d6824840e327e544ead13ad82",
-      "declaration_signature": "sha256:357fed6e820c446f001dc60e214f85a422b7b6bf6ab612510473af6b2a8ff09b"
+      "signature": "sha256:585e98d7c014a63e1c1a4f00497e0101bd85ca5f3dde9a083ddfbf12d2f9a3f5",
+      "declaration_signature": "sha256:a5442526d2f7f4147ff2f1deaed9c982d15b0addabafb79b70723a59d9ee38b5"
     },
     "AdvancedTextSaverNode": {
       "suite": "weave.library.advanced_text_files",
       "file": "weave/library/advanced_text_files.py",
       "state_api": 1,
-      "signature": "sha256:94727436481d45cda30722088c9df5f1f96f16444131e7987e3a170c2015c5ea",
-      "declaration_signature": "sha256:65cc70ee29c42785b0a1ee378ad6288e761606e867846b1e14582f1bf3cc5fa3"
+      "signature": "sha256:5eb11873550b0dd306667d433d27e90de890deca720f35f5a2fd87efd8ee091c",
+      "declaration_signature": "sha256:143e4a766c848c5640b3bcc10a69eea81194a5f629092f3b5484e1917ac2eb57"
     },
     "AgentInferenceSettingsNode": {
       "suite": "weave.plugins.silk.nodes.inference_settings",
@@ -148,8 +148,8 @@
       "suite": "weave.library.folder_list",
       "file": "weave/library/folder_list.py",
       "state_api": 1,
-      "signature": "sha256:0557c2d962be3f1bd69b01e76f4ccf2ae811239d940daa5905de7a7cb4bc6baf",
-      "declaration_signature": "sha256:913533b81fae03d1dab05b8598b452cd00cb216b20668186b0aba800fe173211"
+      "signature": "sha256:b8a630c30b2be801be34207bced829c39e3b776fee8aa035bdb05ac4ac4a662a",
+      "declaration_signature": "sha256:86d3c45605b8bfe2151b222b11854e9bfe532e0dd3af67c11012b7c23c3273ca"
     },
     "FolderPathInputNode": {
       "suite": "weave.library.paths",

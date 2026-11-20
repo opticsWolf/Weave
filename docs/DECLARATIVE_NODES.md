@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 31 nodes are converted (24 static, seven dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 34 nodes are converted (27 static, seven dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
@@ -92,6 +92,7 @@ Both are saved with the graph and arrive in `compute()`'s `inputs`.
 | `Bool(name, label, default, text)` | `bool` | `QCheckBox` | |
 | `Choice(name, label, options, default)` | option value | `QComboBox` | options: `"text"` or `("label", value)` |
 | `Text(name, label, default, placeholder, multiline)` | `str` | `QLineEdit`; `QTextEdit` with `multiline=True` | debounced 300 ms by default; a multi-line box is a tall row |
+| `TextList(name, label, default, placeholder, editable, mode)` | `list[str]` | `TextListWidget` | items added, removed, moved, edited; `mode="folder"` / `"file"` adds a browse button (each path once) |
 | `Display(name, label, default, muted=True)` | — | `QLabel` | read-only; write with `ctx.display` / `ui.display` |
 | `Progress(name, label)` | — | `QProgressBar` | read-only; values 0.0–1.0 |
 | `Action(name, label, on_click="method")` | — | `SyncButton` | calls `self.<method>(ui)` on the main thread |
@@ -121,6 +122,7 @@ Action handlers and `on_finished(self, ui)` receive `ui`:
 - `set_label(action, text)`
 - `set_busy(flag)`
 - `cached(port)`
+- `pulse(port, payload=None)`: fire an `exec` output. Each node wired to it gets the default `on_pulse`: a manual node runs, any other node is marked dirty. `AdvancedTextSaverNode` pulses `on_saved` from `on_finished` after a write.
 
 Never call these from `compute()`.
 

@@ -15,14 +15,17 @@ The Qt renderer of the declared ``list`` control kind
 Editable (the default): the field below the list adds an item (Enter or
 ``+``), ``−`` removes the current item, the arrows move it, and a
 double-click edits it in place. Not editable: the list is read-only.
+With a ``mode`` of ``"folder"`` or ``"file"``, ``…`` adds the path picked
+in that dialog, unless it is listed already.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, List, Optional
 
 from PySide6.QtCore import QObject, Qt
-from PySide6.QtWidgets import (QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from weave.panel.mirror_contracts import MirrorContract
 from weave.widgets.composite_value import CompositeValueWidget
@@ -34,9 +37,10 @@ class TextListWidget(CompositeValueWidget):
     """A ``QListWidget`` whose value is its items' text, in order."""
 
     def __init__(self, parent: Optional[QWidget] = None, placeholder: str = "",
-                 editable: bool = True) -> None:
+                 editable: bool = True, mode: str = "") -> None:
         super().__init__(parent)
         self._editable = bool(editable)
+        self._mode = mode or ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -57,6 +61,13 @@ class TextListWidget(CompositeValueWidget):
                 b.setText(text)
                 b.setToolTip(tip)
                 b.clicked.connect(slot)
+                row.addWidget(b)
+                self._buttons.append(b)
+            if self._mode:
+                b = QToolButton()
+                b.setText("…")
+                b.setToolTip("Select Folder..." if self._mode == "folder" else "Select File...")
+                b.clicked.connect(self.browse)
                 row.addWidget(b)
                 self._buttons.append(b)
             layout.addLayout(row)
@@ -80,6 +91,26 @@ class TextListWidget(CompositeValueWidget):
             return
         self.list.addItem(self._item(text))
         self.entry.clear()
+        self._notify_value_changed()
+
+    def browse(self) -> None:
+        """Pick a folder or file (the ``mode``) and add its path."""
+        # Parent None: inside a QGraphicsProxyWidget a widget parent would
+        # spawn a ghost window (as in PathPickerWidget).
+        if self._mode == "folder":
+            picked = QFileDialog.getExistingDirectory(None, "Select Folder", "")
+        else:
+            picked, _ = QFileDialog.getOpenFileName(None, "Select File", "")
+        if picked:
+            self.add_path(picked)
+
+    def add_path(self, path: str) -> None:
+        """Append *path* (with forward slashes) unless it is listed already."""
+        text = Path(path).as_posix() if path.strip() else ""
+        if not text or not self._editable or text in self._read():
+            return
+        self.list.addItem(self._item(text))
+        self.list.setCurrentRow(self.list.count() - 1)
         self._notify_value_changed()
 
     def remove_current(self) -> None:
@@ -119,8 +150,12 @@ class TextListWidget(CompositeValueWidget):
     def editable(self) -> bool:
         return self._editable
 
+    def mode(self) -> str:
+        return self._mode
+
     __mirror__ = MirrorContract(
-        clone=lambda src, _b: TextListWidget(placeholder=src.placeholder(), editable=src.editable()),
+        clone=lambda src, _b: TextListWidget(placeholder=src.placeholder(), editable=src.editable(),
+                                             mode=src.mode()),
         default_datatype="list",
         suppress_on_write=True,
     )

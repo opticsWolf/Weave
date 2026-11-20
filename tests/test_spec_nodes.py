@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 
 import numpy as np
 import pytest
@@ -51,7 +52,7 @@ PILOT_MODULES = (
     "weave.library.basic_converter",
     "weave.library.list_generators",
     "weave.library.paths",
-    "weave.library.text_files",
+    "weave.library.text_files", "weave.library.advanced_text_files", "weave.library.folder_list",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -613,3 +614,133 @@ def test_text_files_load_and_save_only_on_the_button(tmp_path):
     save.click("btn_save")
     assert target.read_text(encoding="utf-8") == "saved text"
     assert save.displays["status"] == "Saved 10 chars."
+
+
+def test_advanced_text_loader_reads_an_upstream_path_and_reloads(tmp_path):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.advanced_text_files import AdvancedTextLoaderNode
+    from weave.spec.headless import instantiate
+
+    source = tmp_path / "in.txt"
+    source.write_text("one", encoding="utf-8")
+    upstream = HeadlessNode(outputs=["path"])
+    upstream.set_output("path", str(source))
+    load = instantiate(AdvancedTextLoaderNode)
+    connect(upstream.output("path"), load.input("filepath"))
+    assert load.request_data("text") == "one"
+    assert load.request_data("filepath_out") == source
+    source.write_text("two!", encoding="utf-8")   # no edge says so...
+    load.click("btn_reload")                      # ...so Reload reads it again
+    assert load.request_data("text") == "two!"
+    assert load.displays["status"] == "Loaded 4 chars."
+
+
+def test_advanced_text_saver_saves_on_the_button_and_its_pulse_reloads_a_loader(tmp_path):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.advanced_text_files import (AdvancedTextLoaderNode,
+                                                   AdvancedTextSaverNode)
+    from weave.spec.headless import instantiate
+
+    target = tmp_path / "out.txt"
+    target.write_text("old", encoding="utf-8")
+    text = HeadlessNode(outputs=["out"])
+    text.set_output("out", "new text")
+    save = instantiate(AdvancedTextSaverNode)
+    connect(text.output("out"), save.input("text"))
+    save.set_param("filepath", str(target))
+    save.set_param("auto_save", False)
+    load = instantiate(AdvancedTextLoaderNode)
+    load.set_param("filepath", str(target))
+    connect(save.output("on_saved"), load.input("reload"))
+    assert load.request_data("text") == "old"
+
+    # Auto-save off: a run writes nothing and pulses nothing.
+    assert save.request_data("saved_path") is None
+    assert save.displays["status"] == "Pending manual save..."
+    assert target.read_text(encoding="utf-8") == "old"
+    assert not load._is_dirty
+
+    save.click("btn_save")
+    assert target.read_text(encoding="utf-8") == "new text"
+    assert save.displays["status"] == "Saved 8 chars."
+    assert load._is_dirty, "on_saved pulsed the loader"
+    assert load.request_data("text") == "new text"
+
+    save.click("btn_save")                       # nothing changed: no write, no pulse
+    assert save.displays["status"] == "Up to date."
+    load.request_data("text")
+    assert not load._is_dirty
+
+
+def test_advanced_text_saver_auto_saves_after_its_delay(tmp_path):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.advanced_text_files import AdvancedTextSaverNode
+    from weave.spec.headless import instantiate
+
+    target = tmp_path / "auto.txt"
+    text = HeadlessNode(outputs=["out"])
+    text.set_output("out", "typed")
+    save = instantiate(AdvancedTextSaverNode)
+    connect(text.output("out"), save.input("text"))
+    save.set_param("filepath", str(target))
+    save.set_param("delay_sec", 0.5)
+    started = time.monotonic()
+    assert save.request_data("saved_path") == target
+    assert time.monotonic() - started >= 0.45, "waited out the delay"
+    assert target.read_text(encoding="utf-8") == "typed"
+
+
+@pytest.mark.parametrize("kind,inputs,outputs", [
+    ("AdvancedTextLoaderNode", [("filepath", "filepath"), ("reload", "exec")],
+     [("text", "string"), ("filepath_out", "filepath")]),
+    ("AdvancedTextSaverNode", [("text", "string"), ("filepath", "filepath")],
+     [("saved_path", "filepath"), ("on_saved", "exec")]),
+])
+def test_advanced_text_files_restore_a_graph_saved_by_the_hand_written_nodes(kind, inputs, outputs):
+    _app()
+    from weave.library import advanced_text_files
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(getattr(advanced_text_files, kind))
+    node, again = cls(), cls()
+    try:
+        assert [(p.name, p.datatype) for p in node.inputs] == inputs
+        assert [(p.name, p.datatype) for p in node.outputs] == outputs
+        state = node.get_state()
+        # The hand-written node also wrote the path under its own key.
+        state["widget_data"]["filepath"] = "C:/data/notes.txt"
+        state["path_content"] = "C:/data/notes.txt"
+        again.restore_state(state)
+        assert again._widget_core.get_port_value("filepath") == "C:/data/notes.txt"
+        assert again._widget_core.bindings()["filepath"].role.name == "BIDIRECTIONAL"
+    finally:
+        node.cleanup()
+        again.cleanup()
+
+
+def test_folder_list_outputs_its_folders_as_a_dirpath_list():
+    from weave.library.folder_list import FolderListNode
+    from weave.spec.headless import instantiate
+    node = instantiate(FolderListNode)
+    assert node.request_data("folders") == []
+    node.set_param("folder_paths", ["D:/a", "  ", " D:/b "])
+    assert node.request_data("folders") == ["D:/a", "D:/b"], "blank entries dropped, trimmed"
+
+
+def test_folder_list_restores_a_graph_saved_by_the_hand_written_node():
+    _app()
+    from weave.library.folder_list import FolderListNode
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(FolderListNode)
+    node, again = cls(), cls()
+    try:
+        assert [(p.name, p.datatype) for p in node.outputs] == [("folders", "dirpath_list")]
+        b = node._widget_core.bindings()["folder_paths"]
+        assert (b.role.name, type(b.widget).__name__, b.widget.mode()) == ("INTERNAL", "TextListWidget", "folder")
+        state = node.get_state()
+        assert state["widget_data"]["folder_paths"] == []
+        state["widget_data"]["folder_paths"] = ["D:/data/a", "D:/data/b"]   # the old node's shape
+        again.restore_state(state)
+        assert again._widget_core.get_port_value("folder_paths") == ["D:/data/a", "D:/data/b"]
+    finally:
+        node.cleanup()
+        again.cleanup()

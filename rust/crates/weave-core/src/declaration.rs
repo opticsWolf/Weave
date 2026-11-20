@@ -83,6 +83,10 @@ pub const VALUE_KINDS: [&str; 11] =
 /// file to write (which need not exist yet).
 pub const PATH_MODES: [&str; 3] = ["file", "folder", "save_file"];
 
+/// How a `list` control adds items besides typing them: through the
+/// dialog for an existing file or folder (its `mode`; none: typed only).
+pub const LIST_MODES: [&str; 2] = ["file", "folder"];
+
 /// How a `display` shows its value: text as it is, rendered as Markdown,
 /// as source code (in its `language`), as a unified diff, a table
 /// (`{"columns": [...], "rows": [[...]]}`, or bare rows under its `columns`),
@@ -204,7 +208,8 @@ pub struct ControlDecl {
     /// new line) rather than one line; none is one line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub multiline: Option<bool>,
-    /// A `path` control's mode ([`PATH_MODES`]).
+    /// A `path` control's mode ([`PATH_MODES`]), or the dialog a `list`
+    /// adds items through ([`LIST_MODES`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     /// A `path` control's file filters, as a dialog takes them

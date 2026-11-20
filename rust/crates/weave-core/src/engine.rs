@@ -1299,6 +1299,7 @@ impl Engine {
     /// * `set` is an edit of the control (`set_param`: dirties);
     /// * `set_enabled` / `set_label` change the control (`Event::Ui`);
     /// * `set_busy` sets the activity indicator (`Event::Activity`);
+    /// * `pulse` wakes the nodes wired to that output (see [`Engine::pulse`]);
     /// * `execute` runs the node now, or, on a host-driven engine, asks its
     ///   host to (`Event::Execute`). Asked while the node computes (from
     ///   `on_finished`) it only marks the node dirty, as in Python, where
@@ -1341,18 +1342,49 @@ impl Engine {
                         self.emit(Event::Activity(id));
                     }
                 }
-                UiEffect::Execute => {
-                    if self.n(id).computing {
-                        self.set_dirty(id);
-                    } else if self.host_driven {
-                        self.emit(Event::Execute(id));
-                    } else {
-                        self.trigger(id)?;
-                    }
-                }
+                UiEffect::Execute => self.wake(id)?,
+                UiEffect::Pulse(port, _payload) => self.pulse(id, &port)?,
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// Fire output `port`'s pulse (`BaseControlNode.pulse`): each node
+    /// wired to it gets the default `on_pulse` -- a manual node runs, as
+    /// for `ui.execute()`; any other node is marked dirty. A port the node
+    /// does not have pulses nothing.
+    pub fn pulse(&mut self, id: NodeId, port: &str) -> Result<(), EngineError> {
+        let targets: Vec<NodeId> = match self.node(id)?.outputs.iter().find(|p| p.name == port) {
+            Some(p) => p.targets.iter().map(|(dst, _)| *dst).collect(),
+            None => return Ok(()),
+        };
+        let mut seen = HashSet::new();
+        for dst in targets {
+            if !seen.insert(dst) || !self.contains(dst) {
+                continue;
+            }
+            if self.n(dst).manual {
+                self.wake(dst)?;
+            } else {
+                self.set_dirty(dst);
+            }
+        }
+        Ok(())
+    }
+
+    /// Run the node now (`ui.execute()`, a pulse at a manual node). A node
+    /// that is computing is only marked dirty, as in Python, where the
+    /// evaluation guard turns the nested run away; a host-driven engine
+    /// asks its host to run it (`Event::Execute`).
+    fn wake(&mut self, id: NodeId) -> Result<(), EngineError> {
+        if self.n(id).computing {
+            self.set_dirty(id);
+        } else if self.host_driven {
+            self.emit(Event::Execute(id));
+        } else {
+            self.trigger(id)?;
+        }
+        Ok(())
     }
 
     // ── dynamic shape (R6) ──────────────────────────────────────────

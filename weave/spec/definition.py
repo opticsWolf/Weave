@@ -146,6 +146,10 @@ class NodeUI(Protocol):
     def cached(self, port: str) -> Any:
         """The last computed value of output *port*."""
 
+    def pulse(self, port: str, payload: Any = None) -> None:
+        """Fire output *port*'s pulse (an ``exec`` wire) at the nodes wired
+        to it: a manual node runs, any other node is marked dirty."""
+
 
 # ───────────────────────────── the definition ─────────────────────────────
 

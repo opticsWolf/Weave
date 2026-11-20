@@ -239,6 +239,11 @@ impl PyUi {
     fn set_busy(&self, busy: bool) {
         self.ui.lock().unwrap().set_busy(busy);
     }
+    #[pyo3(signature = (port, payload=None))]
+    fn pulse(&self, port: &str, payload: Option<Bound<'_, PyAny>>) {
+        let payload = payload.map(|p| to_value(&p)).unwrap_or_default();
+        self.ui.lock().unwrap().pulse(port, payload);
+    }
     fn cached(&self, py: Python<'_>, port: &str) -> PyResult<Py<PyAny>> {
         let value = self.ui.lock().unwrap().cached(port);
         to_py(py, &value)

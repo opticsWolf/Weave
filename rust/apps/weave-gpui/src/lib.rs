@@ -488,6 +488,8 @@ pub enum ListOp {
     Remove,
     /// Move the current item by this many rows.
     Move(i64),
+    /// Pick a file or folder (the list's `browse`) and add its path.
+    Browse,
 }
 
 /// A JSON cell as an item-view value (anything but a scalar as its text).
@@ -1877,6 +1879,10 @@ impl WeaveWindow {
             .child(button(self, "remove", "\u{2212}", ListOp::Remove, cx))
             .child(button(self, "up", "\u{2191}", ListOp::Move(-1), cx))
             .child(button(self, "down", "\u{2193}", ListOp::Move(1), cx));
+        let row = match &f.widget {
+            Widget::List { browse, .. } if !browse.is_empty() => row.child(button(self, "browse", "\u{2026}", ListOp::Browse, cx)),
+            _ => row,
+        };
         col.child(row).into_any_element()
     }
 
@@ -1889,7 +1895,7 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> Option<Entity<InputState>> {
         let s = self.item_views.get_mut(slot)?;
-        let Widget::List { placeholder, editable: true } = &s.widget else { return None };
+        let Widget::List { placeholder, editable: true, .. } = &s.widget else { return None };
         if !s.live {
             return None;
         }
@@ -1915,6 +1921,10 @@ impl WeaveWindow {
     /// Add the entry's text to, remove the current item from, or move the
     /// current item in the `list` field of *slot*.
     pub fn list_edit(&mut self, slot: &(String, String, String), op: ListOp, cx: &mut Context<Self>) {
+        if op == ListOp::Browse {
+            self.browse_list(slot, cx);
+            return;
+        }
         let Some(f) =
             self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
         else {
@@ -1948,6 +1958,48 @@ impl WeaveWindow {
                 items.swap(i, to as usize);
                 s.follow = Some(to as usize);
             }
+            ListOp::Browse => return,
+        }
+        self.edit_field(&slot.0, &f, json!(items), cx);
+    }
+
+    /// A `list`'s browse button: the system's dialog for a file or a folder
+    /// (the list's `browse`), then [`Self::list_add_path`] with the choice.
+    fn browse_list(&mut self, slot: &(String, String, String), cx: &mut Context<Self>) {
+        let Some(Widget::List { browse, .. }) = self.item_views.get(slot).map(|s| s.widget.clone()) else { return };
+        let folder = browse == "folder";
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: !folder,
+            directories: folder,
+            multiple: false,
+            prompt: Some(if folder { "Select Folder" } else { "Select File" }.into()),
+        });
+        let sl = slot.clone();
+        cx.spawn(async move |this, cx| {
+            let chosen = rx.await.ok().and_then(Result::ok).flatten().and_then(|p| p.into_iter().next());
+            let Some(path) = chosen else { return };
+            let text = path.to_string_lossy().replace('\\', "/");
+            let _ = this.update(cx, |w, cx| w.list_add_path(&sl, &text, cx));
+        })
+        .detach();
+    }
+
+    /// Add *path* as the last item of the `list` field of *slot*, unless it
+    /// is there already (a browsed folder list keeps each folder once).
+    pub fn list_add_path(&mut self, slot: &(String, String, String), path: &str, cx: &mut Context<Self>) {
+        let Some(f) =
+            self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
+        else {
+            return;
+        };
+        let mut items = list_items(&f.value);
+        let path = path.trim();
+        if path.is_empty() || items.iter().any(|i| i == path) {
+            return;
+        }
+        items.push(path.to_string());
+        if let Some(s) = self.item_views.get_mut(slot) {
+            s.follow = Some(items.len() - 1);
         }
         self.edit_field(&slot.0, &f, json!(items), cx);
     }

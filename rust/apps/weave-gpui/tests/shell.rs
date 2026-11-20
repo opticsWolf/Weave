@@ -484,6 +484,23 @@ fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) 
     assert_eq!(param(&mut s, &m, "op"), json!(["edited"]), "edited in place");
     click(&mut s, format!("header:{m}"));
     assert!(s.vcx.debug_bounds("field:op:list:entry").is_some(), "in the inspector");
+    assert!(s.vcx.debug_bounds("field:op:list:browse").is_none(), "typed only: no browse button");
+}
+
+#[gpui_kit::test]
+fn a_folder_list_adds_each_picked_folder_once(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    redeclare_op(&mut s, &m, json!({"kind": "list", "mode": "folder", "editable": true}), None);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:list:browse"))).is_some(), "a browse button");
+    let first = param(&mut s, &m, "op").as_str().expect("arithmetic's op is text").to_string();
+    // What the folder dialog hands back goes through list_add_path.
+    let slot = (m.clone(), "op".to_string(), "node".to_string());
+    for picked in ["D:/data/a", "D:/data/b", "D:/data/a"] {
+        s.view.update(&mut s.vcx, |w, cx| w.list_add_path(&slot, picked, cx));
+        refresh(&mut s);
+    }
+    assert_eq!(param(&mut s, &m, "op"), json!([first, "D:/data/a", "D:/data/b"]), "each folder once, in order");
 }
 
 #[gpui_kit::test]

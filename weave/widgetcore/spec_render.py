@@ -219,7 +219,8 @@ def _table(s: Schema) -> TableValueWidget:
 
 
 def _list(s: Schema) -> TextListWidget:
-    w = TextListWidget(placeholder=s.get("placeholder") or "", editable=s.get("editable", True))
+    w = TextListWidget(placeholder=s.get("placeholder") or "", editable=s.get("editable", True),
+                       mode=s.get("mode") or "")
     w.set_value(s.get("default") or [])
     return w
 
@@ -361,7 +362,8 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
     if kind == "list":
         if new.get("placeholder") != old.get("placeholder"):
             widget.entry.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
-        return new.get("editable", True) == old.get("editable", True)
+        return (new.get("editable", True), new.get("mode") or "") == \
+            (old.get("editable", True), old.get("mode") or "")       # buttons are built once
     if kind == "action":
         if new.get("label") != old.get("label"):
             widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]

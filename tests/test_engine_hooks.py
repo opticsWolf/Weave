@@ -262,6 +262,31 @@ def test_on_finished_runs_after_a_success_and_a_raising_one_fails_the_evaluation
     assert _logic(rust).finished == _logic(python).finished == [1.0]
 
 
+def test_a_pulse_from_on_finished_reloads_a_loader_in_the_engine(tmp_path):
+    """``ui.pulse`` through the Rust engine: the saver's ``on_saved`` wakes
+    the loader on its ``reload`` input, as on the Python host."""
+    from weave.library.advanced_text_files import (AdvancedTextLoaderNode,
+                                                   AdvancedTextSaverNode)
+    target = tmp_path / "out.txt"
+    target.write_text("old", encoding="utf-8")
+    graph = RustGraph()
+    text = graph.add_source([("out", "string")], values={"out": "new text"})
+    save, load = graph.add(AdvancedTextSaverNode), graph.add(AdvancedTextLoaderNode)
+    graph.connect(text, "out", save, "text")
+    graph.connect(save, "on_saved", load, "reload")
+    save.set_param("filepath", str(target))
+    save.set_param("auto_save", False)
+    load.set_param("filepath", str(target))
+    assert load.request("text") == "old"
+    assert not load.is_dirty
+
+    save.click("btn_save")
+    assert target.read_text(encoding="utf-8") == "new text"
+    assert save.displays["status"] == "Saved 8 chars."
+    assert load.is_dirty, "on_saved pulsed the loader"
+    assert load.request("text") == "new text"
+
+
 def test_execute_from_on_finished_only_marks_the_node_dirty():
     python, rust = _Python(_Counter), _rust_counter()
     for host in (python, rust):

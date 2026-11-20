@@ -37,7 +37,7 @@ from typing import Any, ClassVar, Optional, Tuple, Union
 __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown", "Code", "Tree", "Table",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "LIST_MODES", "Markdown", "Code", "Tree", "Table",
     "TextList",
     "Display", "DISPLAY_FORMATS", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
@@ -232,6 +232,10 @@ class Text(ValueControl):
 #: What a :class:`Path` picks (``weave_core::declaration::PATH_MODES``).
 PATH_MODES = ("file", "folder", "save_file")
 
+#: The dialog a :class:`TextList` also adds items through
+#: (``weave_core::declaration::LIST_MODES``; ``""``: typed only).
+LIST_MODES = ("file", "folder")
+
 
 @dataclass(frozen=True)
 class Path(ValueControl):
@@ -374,16 +378,23 @@ class TextList(ValueControl):
     With ``editable`` (the default) items are added from a field (showing
     ``placeholder``), removed, moved up and down, and edited in place;
     without, the list is for reading only.
+
+    ``mode`` ``"folder"`` or ``"file"`` adds a browse button: the path
+    picked in that dialog is added, unless it is listed already.
     """
     _: KW_ONLY
     default: Tuple[str, ...] = ()
     placeholder: str = ""
     editable: bool = True
+    mode: str = ""
 
     datatype: ClassVar[str] = "list"
     kind: ClassVar[str] = "list"
 
     def __post_init__(self) -> None:
+        if self.mode and self.mode not in LIST_MODES:
+            raise ValueError(f"TextList {self.name!r}: mode must be one of {', '.join(LIST_MODES)} "
+                             f"or empty, not {self.mode!r}")
         object.__setattr__(self, "default", tuple(str(s) for s in self.default))
 
     def initial(self) -> Any:

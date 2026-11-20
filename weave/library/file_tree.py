@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
 from weave.node.port_registry import coerce_path_list
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
-from weave.node.port_registry import PortRegistry
 from weave.registry import register_node
 from weave.widgetcore import WidgetCore, PortRole
 from weave.widgetcore.binding_policy import debounced
@@ -56,51 +55,9 @@ from weave.widgetcore import menus as widget_menus
 # ==========================================
 # 0. Port types
 # ==========================================
-# Guarded: the silk plugin registers identical types; whichever loads
-# first wins and both remain compatible.
-if "file_permissions" not in PortRegistry._by_name:
-    PortRegistry.register(
-        name="file_permissions",
-        python_type=dict,
-        color_index=214,
-        type_id=None,
-        default=lambda: None,
-        validator=lambda v: v is None or (
-            isinstance(v, dict) and "root" in v and "entries" in v
-        ),
-        formatter=lambda v: (
-            f"<Permissions: {len(v.get('entries') or ())} paths>"
-            if isinstance(v, dict) else "<no permissions>"
-        ),
-        casts_to={},
-    )
-
-if "dirpath_list" not in PortRegistry._by_name:
-    PortRegistry.register(
-        name="dirpath_list",
-        python_type=list,
-        color_index=150,
-        type_id=None,
-        default=lambda: [],
-        validator=lambda v: v is None or (
-            isinstance(v, (list, tuple)) and all(isinstance(p, str) for p in v)
-        ),
-        formatter=lambda v: (
-            f"<{len(v)} folder(s)>" if isinstance(v, (list, tuple)) else "<no folders>"
-        ),
-        casts_to={},
-    )
-
-# A single dirpath connects to any dirpath_list input (wrapped in a
-# one-element list) — one input port serves both shapes.
-_dirpath = PortRegistry._by_name.get("dirpath")
-_dirpath_list = PortRegistry._by_name.get("dirpath_list")
-if _dirpath is not None and _dirpath_list is not None:
-    _cast_key = (_dirpath.type_id, _dirpath_list.type_id)
-    if _cast_key not in PortRegistry._cast_registry:
-        PortRegistry._cast_registry[_cast_key] = (
-            lambda p: [str(p)] if p else []
-        )
+# Registered in weave.library.file_ports (Qt-free, shared with the
+# Folder List node); imported here for the side effect.
+import weave.library.file_ports  # noqa: E402,F401
 
 
 #: Access modes in ascending order; absent from a mode map = blocked.

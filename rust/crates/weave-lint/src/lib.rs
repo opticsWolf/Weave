@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as J};
 use weave_core::declaration::{
-    ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS, EXECUTIONS, FORMAT, PATH_MODES,
+    ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL125", Severity::Error, "a control's role contradicts the ports"),
     ("WL126", Severity::Warning, "a default whose type does not fit the control kind"),
     ("WL127", Severity::Info, "a control kind no front end but Qt can render yet"),
-    ("WL128", Severity::Error, "a path control with an unknown mode"),
+    ("WL128", Severity::Error, "a path or list control with an unknown mode"),
     ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL140", Severity::Error, "the dynamic structure contradicts itself"),
@@ -313,6 +313,9 @@ fn controls(cx: &mut Ctx<'_>) {
         default_type(cx, i, c);
         if c.kind == "path" && !PATH_MODES.contains(&c.mode.as_deref().unwrap_or("file")) {
             cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {:?}", c.mode.as_deref().unwrap_or("")));
+        }
+        if c.kind == "list" && c.mode.as_deref().is_some_and(|m| !LIST_MODES.contains(&m)) {
+            cx.add("WL128", Severity::Error, &loc, format!("unknown list mode {:?}", c.mode.as_deref().unwrap_or("")));
             cx.fix(format!("one of {}", PATH_MODES.join(", ")));
         }
         if c.kind == "display" && !DISPLAY_FORMATS.contains(&c.format.as_deref().unwrap_or("plain")) {
@@ -860,6 +863,24 @@ mod tests {
         let got = rules(&lint(&d, &Options::default()));
         for rule in ["WL121", "WL122", "WL123", "WL114", "WL111", "WL124", "WL120", "WL128", "WL126", "WL129"] {
             assert!(got.iter().any(|r| r == rule), "{rule} in {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_list_adds_through_a_file_or_folder_dialog_only() {
+        for (mode, flagged) in [(None, false), (Some("folder"), false), (Some("file"), false), (Some("save_file"), true)] {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: "list".into(),
+                name: Some("roots".into()),
+                role: Some("INTERNAL".into()),
+                mode: mode.map(Into::into),
+                default: Some(json!([])),
+                ..Default::default()
+            });
+            d.state.signature = d.signature();
+            let got = rules(&lint(&d, &Options::default()));
+            assert_eq!(got.iter().any(|r| r == "WL128"), flagged, "{mode:?}: {got:?}");
         }
     }
 

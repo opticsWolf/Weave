@@ -80,10 +80,12 @@ pub enum Widget {
     },
     /// An ordered list of text items (the value: the strings), added from
     /// a field showing `placeholder`, removed, moved and edited in place
-    /// when `editable`.
+    /// when `editable`. A `browse` of `file` or `folder` also adds the
+    /// path picked in that dialog (empty: typed only).
     List {
         placeholder: String,
         editable: bool,
+        browse: String,
     },
     /// A read-only readout, shown as its `format` says (only a plain one
     /// can be muted).
@@ -577,6 +579,7 @@ pub fn field(row: &J) -> Field {
         "list" => Widget::List {
             placeholder: st(row, "placeholder"),
             editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
+            browse: st(row, "mode"),
         },
         "display" => {
             let format = match row.get("format").and_then(J::as_str) {
@@ -803,9 +806,12 @@ impl Form {
                             o.insert("editable".into(), json!(editable));
                             o.insert("value".into(), f.value.clone());
                         }
-                        Widget::List { placeholder, editable } => {
+                        Widget::List { placeholder, editable, browse } => {
                             o.insert("placeholder".into(), json!(placeholder));
                             o.insert("editable".into(), json!(editable));
+                            if !browse.is_empty() {
+                                o.insert("mode".into(), json!(browse));
+                            }
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Display { format: DisplayFormat::Plot, .. } => {

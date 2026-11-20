@@ -130,6 +130,9 @@ class _QtNodeUI:
     def cached(self, port: str) -> Any:
         return self._node._get_cached_value(port)
 
+    def pulse(self, port: str, payload: Any = None) -> None:
+        self._node.pulse(port, payload)
+
 
 class _SpecHostMixin:
     """Behaviour shared by every generated canvas class.

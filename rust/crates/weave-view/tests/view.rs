@@ -377,6 +377,16 @@ fn list_rows_hold_their_items_as_text() {
     let record = form.render_json();
     assert_eq!((&record[0]["placeholder"], &record[0]["editable"]), (&json!("a folder"), &json!(true)));
     assert_eq!((&record[1]["editable"], &record[0]["value"]), (&json!(false), &json!(["lib"])));
+    assert!(record[0].get("mode").is_none(), "typed only");
+}
+
+#[test]
+fn a_list_with_a_mode_adds_through_that_dialog() {
+    let rows = vec![json!({"kind": "list", "name": "roots", "mode": "folder", "default": []})];
+    let form = Form::from_rows(&rows);
+    let roots = form.get("roots").unwrap();
+    assert!(matches!(&roots.widget, Widget::List { browse, .. } if browse == "folder"));
+    assert_eq!(form.render_json()[0]["mode"], json!("folder"));
 }
 
 #[test]

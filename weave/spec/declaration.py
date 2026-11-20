@@ -133,6 +133,8 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
     elif isinstance(c, TextList):
         out["placeholder"] = c.placeholder
         out["editable"] = c.editable
+        if c.mode:
+            out["mode"] = c.mode
     elif isinstance(c, Display):
         out["muted"] = c.muted
         if c.format != "plain":
@@ -207,6 +209,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
     if kind == "list":
         args["placeholder"] = schema.get("placeholder", "")
         args["editable"] = schema.get("editable", True)
+        args["mode"] = schema.get("mode") or ""
     if kind == "display":
         args["muted"] = schema.get("muted", True)
         args["format"] = schema.get("format", "plain")

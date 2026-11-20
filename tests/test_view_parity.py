@@ -100,6 +100,8 @@ def _qt_record(row):
     elif kind == "list":
         from weave.widgetcore.adapter import generic_get
         out.update(placeholder=widget.placeholder(), editable=widget.editable(), value=generic_get(widget, None))
+        if widget.mode():
+            out["mode"] = widget.mode()
     elif kind == "display" and row.get("format") == "plot":
         # What the plot draws: each curve's (x, y) points.
         series = [[[float(v) for v in a] for a in c.getData()] if c.getData()[0] is not None else [[], []]
