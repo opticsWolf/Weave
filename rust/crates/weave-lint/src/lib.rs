@@ -25,7 +25,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as J};
-use weave_core::declaration::{ControlDecl, Declaration, CONTROL_KINDS, EXECUTIONS, FORMAT, PATH_MODES};
+use weave_core::declaration::{
+    ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS, EXECUTIONS, FORMAT, PATH_MODES,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -86,6 +88,7 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL126", Severity::Warning, "a default whose type does not fit the control kind"),
     ("WL127", Severity::Info, "a control kind no front end but Qt can render yet"),
     ("WL128", Severity::Error, "a path control with an unknown mode"),
+    ("WL129", Severity::Error, "a display with an unknown format"),
     ("WL130", Severity::Warning, "an unknown or non-lowercase port type"),
     ("WL140", Severity::Error, "the dynamic structure contradicts itself"),
     ("WL150", Severity::Warning, "missing metadata"),
@@ -312,6 +315,11 @@ fn controls(cx: &mut Ctx<'_>) {
             cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {:?}", c.mode.as_deref().unwrap_or("")));
             cx.fix(format!("one of {}", PATH_MODES.join(", ")));
         }
+        if c.kind == "display" && !DISPLAY_FORMATS.contains(&c.format.as_deref().unwrap_or("plain")) {
+            let format = c.format.as_deref().unwrap_or("");
+            cx.add("WL129", Severity::Error, &loc, format!("unknown display format {format:?}"));
+            cx.fix(format!("one of {}", DISPLAY_FORMATS.join(", ")));
+        }
         if c.kind == "action"
             && cx.decl.source == "definition"
             && c.on_click.as_deref().unwrap_or("").is_empty()
@@ -422,7 +430,7 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "float" | "progress" => default.is_number(),
         "int" => default.is_i64() || default.is_u64(),
         "bool" => default.is_boolean(),
-        "text" | "path" | "display" | "action" => default.is_string(),
+        "text" | "path" | "markdown" | "display" | "action" => default.is_string(),
         _ => true,
     };
     if !fits {
@@ -834,9 +842,16 @@ mod tests {
             default: Some(json!(3)),
             ..Default::default()
         });
+        d.controls.push(ControlDecl {
+            kind: "display".into(),
+            name: Some("notes".into()),
+            role: Some("DISPLAY".into()),
+            format: Some("html".into()),
+            ..Default::default()
+        });
         d.state.signature = d.signature();
         let got = rules(&lint(&d, &Options::default()));
-        for rule in ["WL121", "WL122", "WL123", "WL114", "WL111", "WL124", "WL120", "WL128", "WL126"] {
+        for rule in ["WL121", "WL122", "WL123", "WL114", "WL111", "WL124", "WL120", "WL128", "WL126", "WL129"] {
             assert!(got.iter().any(|r| r == rule), "{rule} in {got:?}");
         }
     }

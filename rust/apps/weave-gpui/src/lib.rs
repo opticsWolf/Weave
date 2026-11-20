@@ -49,7 +49,10 @@ use lyon::tessellation::{LineCap, LineJoin};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction};
+use gpui_kit::component::input::{
+    Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction, Textarea, TextareaState,
+};
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath};
 use gpui_kit::component::progress::Progress;
@@ -81,7 +84,7 @@ use weave_view::{
     actions,
     field_menu::{self, FieldCommand},
     form::{Field, Widget},
-    geometry::NodeBox,
+    geometry::{NodeBox, RowSize},
     graph::NodeView,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
@@ -102,10 +105,12 @@ pub const DEFAULT_THEME: &str = "dark";
 /// A node's header as the Qt canvas lays it out: the title row (icon,
 /// title, state slider, minimize button), at least the theme's height.
 pub const HEADER: f64 = 32.0;
-/// A node's form in its body: a field row, a separator row, the gap above
+/// A node's form in its body: a field row, a separator row, a Markdown
+/// box's row (Qt's `MarkdownWidget` is at least 150 high), the gap above
 /// the first field and the room below the last.
 pub const FIELD_ROW: f64 = 34.0;
 pub const SEPARATOR_ROW: f64 = 8.0;
+pub const TALL_ROW: f64 = 156.0;
 pub const FORM_TOP: f64 = 14.0;
 pub const FORM_BOTTOM: f64 = 10.0;
 /// Below this zoom a node's form is not drawn (its widgets keep their size).
@@ -155,6 +160,7 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
         wire_slop: 5.0,
         field_row: FIELD_ROW,
         separator_row: SEPARATOR_ROW,
+        tall_row: TALL_ROW,
         form_gap: FORM_TOP + FORM_BOTTOM,
         spread_ports: false,
     }
@@ -348,6 +354,9 @@ pub struct WeaveWindow {
     open_size: Option<(f64, f64)>,
     /// The text inputs, per (node, field, where: `node` or a panel's key).
     inputs: BTreeMap<(String, String, String), Entity<InputState>>,
+    /// The Markdown fields being edited, per (node, field, where): their
+    /// source in a text area. The others show rendered.
+    markdown_edits: BTreeMap<(String, String, String), Entity<TextareaState>>,
     /// The choice fields drawn in nodes, per (node, field).
     selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
@@ -438,6 +447,7 @@ impl WeaveWindow {
             center_on_open: false,
             open_size: None,
             inputs: BTreeMap::new(),
+            markdown_edits: BTreeMap::new(),
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
@@ -1113,6 +1123,111 @@ impl WeaveWindow {
             .into_any_element()
     }
 
+    /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
+    /// editable field its source in a text area once clicked, committed
+    /// and rendered again when the area loses the keyboard. A Markdown
+    /// display renders only, with its text selectable. `height` fixes the
+    /// box (on a node); without, it grows with the text (in a panel).
+    fn markdown_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Option<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let editable = matches!(f.widget, Widget::Markdown) && f.name.is_some() && f.enabled;
+        let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
+        let frame = div().w_full().debug_selector(sel(id.clone()));
+        let frame = match height {
+            Some(h) => frame.h(h),
+            None => frame.min_h(px(80.0)),
+        };
+        if let Some(state) = self.markdown_edits.get(&slot).filter(|_| editable) {
+            let area = Textarea::new(state).small().h(gpui_kit::relative(1.0));
+            return frame.child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area)).into_any_element();
+        }
+        let text = input_text(f);
+        let shown = if text.trim().is_empty() && editable {
+            div()
+                .italic()
+                .text_color(cx.theme().muted_foreground)
+                .child("Click to edit Markdown...")
+                .into_any_element()
+        } else {
+            TextView::markdown(SharedString::from(format!("{id}:text")), text).selectable(!editable).into_any_element()
+        };
+        let view = div()
+            .id(SharedString::from(format!("{id}:view")))
+            .size_full()
+            .overflow_y_scroll()
+            .debug_selector(sel(format!("{id}:view")))
+            .child(shown);
+        let view = if editable {
+            let (u, fc, p) = (uid.to_string(), f.clone(), place.to_string());
+            view.cursor_text().on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| this.edit_markdown(&u, &fc, &p, window, cx)),
+            )
+        } else {
+            view
+        };
+        frame.child(view).into_any_element()
+    }
+
+    /// Start editing Markdown field (*uid*, *f*) at *place*: its source in a
+    /// text area with the keyboard; leaving the area commits it.
+    pub fn edit_markdown(&mut self, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = f.name.clone() else { return };
+        let slot = (uid.to_string(), name.clone(), place.to_string());
+        let text = input_text(f);
+        // No kit menu: opening it would take the keyboard, which closes
+        // the source (see `close_markdown_edits`).
+        let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text).context_menu(false));
+        let s = slot.clone();
+        let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &InputEvent, _window, cx| {
+            if matches!(ev, InputEvent::Blur) {
+                this.close_markdown_edit(&s, cx);
+            }
+        });
+        self.subscriptions.push(sub);
+        let focus = state.read(cx).focus_handle(cx);
+        self.markdown_edits.insert(slot, state);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Commit the Markdown source in *slot* and show it rendered again.
+    fn close_markdown_edit(&mut self, slot: &(String, String, String), cx: &mut Context<Self>) {
+        let Some(state) = self.markdown_edits.remove(slot) else { return };
+        let text = state.read(cx).value().to_string();
+        self.commit_input(&slot.0, &slot.1, &text, cx);
+        cx.notify();
+    }
+
+    /// Close every Markdown source that no longer has the keyboard. The
+    /// kit's blur event does the same, but not every focus change sends
+    /// one (a click on the canvas in a headless window does not).
+    fn close_markdown_edits(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let left: Vec<_> = self
+            .markdown_edits
+            .iter()
+            .filter(|(_, s)| !s.read(cx).focus_handle(cx).is_focused(window))
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        for slot in left {
+            self.close_markdown_edit(&slot, cx);
+        }
+    }
+
+    /// The source of Markdown field (*uid*, *name*) at *place* while it is
+    /// being edited, and whether its text area has the keyboard.
+    pub fn markdown_source(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
+        let state = self.markdown_edits.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
+        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
+    }
+
     /// A spin box's step: the field's value one step up or down.
     fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
         let Some(name) = &f.name else { return };
@@ -1217,6 +1332,10 @@ impl WeaveWindow {
                 let state = self.input_for(uid, f, place, window, cx);
                 row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
                     .child(self.browse_button(format!("{prefix}field:{key}:browse"), uid, f, cx))
+            }
+            Widget::Markdown | Widget::Display { markdown: true, .. } => {
+                let md = self.markdown_box(format!("{prefix}field:{key}:markdown"), uid, f, place, None, cx);
+                row.items_start().child(div().flex_1().child(md))
             }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
@@ -1329,6 +1448,7 @@ impl WeaveWindow {
         }
         // Inputs of nodes no longer shown here are dropped.
         self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        self.markdown_edits.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         body.into_any_element()
     }
 
@@ -1349,7 +1469,7 @@ impl WeaveWindow {
         let t = self.theme.clone();
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
         let id = format!("node-field:{uid}:{key}");
-        let row_h = px((FIELD_ROW as f32) * z);
+        let row_h = px((if f.row_size() == RowSize::Tall { TALL_ROW } else { FIELD_ROW } as f32) * z);
         let row = div()
             .flex()
             .items_center()
@@ -1394,6 +1514,11 @@ impl WeaveWindow {
                     .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
                     .child(self.browse_button(format!("{id}:browse"), uid, f, cx))
                     .into_any_element()
+            }
+            Widget::Markdown | Widget::Display { markdown: true, .. } => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
+                caption(row.items_start(), f).child(div().flex_1().child(md)).into_any_element()
             }
             Widget::Choice { items } => {
                 let state = self.select_for(uid, f, items, window, cx);
@@ -2032,6 +2157,8 @@ impl WeaveWindow {
         // Widgets of fields no longer drawn in a node are dropped, and the
         // animations of nodes that are gone.
         self.inputs.retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.markdown_edits
+            .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;
         self.slides.retain(|u, _| nodes.contains_key(u));
@@ -2547,6 +2674,7 @@ impl Render for WeaveWindow {
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
+        self.close_markdown_edits(window, cx);
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
         let dock = self.sidebars.clone();

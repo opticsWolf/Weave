@@ -54,13 +54,14 @@ pub const FORMAT: &str = "weave-declaration-1";
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
 /// map to a declared kind (it needs a widget kind of its own, R7 / P9).
-pub const CONTROL_KINDS: [&str; 13] = [
+pub const CONTROL_KINDS: [&str; 14] = [
     "float",
     "int",
     "bool",
     "choice",
     "text",
     "path",
+    "markdown",
     "display",
     "progress",
     "action",
@@ -71,11 +72,14 @@ pub const CONTROL_KINDS: [&str; 13] = [
 ];
 
 /// Kinds that hold a saved, user-edited value.
-pub const VALUE_KINDS: [&str; 6] = ["float", "int", "bool", "choice", "text", "path"];
+pub const VALUE_KINDS: [&str; 7] = ["float", "int", "bool", "choice", "text", "path", "markdown"];
 
 /// What a `path` control picks: an existing file, an existing folder, or a
 /// file to write (which need not exist yet).
 pub const PATH_MODES: [&str; 3] = ["file", "folder", "save_file"];
+
+/// How a `display` shows its text: as it is, or rendered as Markdown.
+pub const DISPLAY_FORMATS: [&str; 2] = ["plain", "markdown"];
 
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
@@ -198,6 +202,9 @@ pub struct ControlDecl {
     pub debounce_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
+    /// A `display`'s format ([`DISPLAY_FORMATS`]); none is `plain`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_click: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -17,7 +17,7 @@ use serde_json::{json, Value as J};
 
 use crate::client::{Client, ViewError};
 use crate::form::Form;
-use crate::geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
+use crate::geometry::{Hit, Layout, Metrics, Point, Rect, RowSize, Viewport, Visible, WireStyle};
 use crate::graph::{GraphModel, NodeView, Stale, WireView};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,10 +293,10 @@ impl<C: Client> CanvasView<C> {
             .map(|uid| {
                 // A ghost has a row for its note instead of a form.
                 if self.is_ghost(uid) {
-                    return (uid.clone(), self.metrics.form_height([false]));
+                    return (uid.clone(), self.metrics.form_height([RowSize::Field]));
                 }
                 let rows = self.form(uid).map(|f| f.fields).unwrap_or_default();
-                let rows = rows.iter().filter(|f| f.visible).map(|f| matches!(f.widget, crate::form::Widget::Separator));
+                let rows = rows.iter().filter(|f| f.visible).map(|f| f.row_size());
                 (uid.clone(), self.metrics.form_height(rows))
             })
             .collect();

@@ -184,6 +184,39 @@ fn a_path_row_is_a_text_value_with_a_dialog() {
 }
 
 #[test]
+fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
+    use weave_view::geometry::{Metrics, RowSize};
+    let rows = vec![
+        json!({"kind": "markdown", "name": "notes", "label": "Notes", "role": "INTERNAL",
+               "datatype": "string", "default": "# Title", "debounce_ms": 300}),
+        json!({"kind": "display", "name": "report", "role": "DISPLAY", "format": "markdown",
+               "muted": true, "default": null}),
+        json!({"kind": "display", "name": "status", "role": "DISPLAY", "default": "ok"}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let notes = form.get("notes").unwrap();
+    assert_eq!(notes.widget, Widget::Markdown);
+    assert!(notes.is_value() && notes.debounce_ms == 300);
+    assert_eq!((notes.caption.as_deref(), &notes.value), (Some("Notes:"), &json!("# Title")));
+    // A Markdown readout is never greyed out; a plain one still is.
+    let report = form.get("report").unwrap();
+    assert_eq!(report.widget, Widget::Display { muted: false, markdown: true });
+    assert!(report.enabled && !report.is_value());
+    assert_eq!(report.value, json!(""), "no text: empty, as Qt's str(value or \"\")");
+    assert!(!form.get("status").unwrap().enabled);
+    let sizes: Vec<RowSize> = form.fields.iter().map(|f| f.row_size()).collect();
+    assert_eq!(sizes, [RowSize::Tall, RowSize::Tall, RowSize::Field]);
+    let m = Metrics { field_row: 34.0, separator_row: 8.0, tall_row: 156.0, form_gap: 24.0, ..Default::default() };
+    assert_eq!(m.form_height(sizes), 156.0 * 2.0 + 34.0 + 24.0);
+
+    assert_eq!(form.edit("notes", json!("*new*")), Some(json!("*new*")));
+    let record = form.render_json();
+    assert_eq!(record[0]["value"], json!("*new*"));
+    assert_eq!((&record[1]["format"], &record[1]["enabled"]), (&json!("markdown"), &json!(true)));
+    assert!(record[2].get("format").is_none(), "a plain display has no format");
+}
+
+#[test]
 fn show_when_rules_hide_and_show_rows() {
     let rows = vec![
         json!({"kind": "choice", "name": "mode", "label": "Mode", "role": "INTERNAL", "default": "a",

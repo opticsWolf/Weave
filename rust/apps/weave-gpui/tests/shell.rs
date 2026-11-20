@@ -233,6 +233,45 @@ fn a_path_field_is_a_text_input_with_a_browse_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    // No bundled kind declares Markdown yet: make arithmetic's text row one.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("markdown");
+    });
+    // Another node lays the graph out again, with the new row.
+    add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
+    let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    assert_eq!(after - before, weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "a tall row on the node");
+    let view = format!("node-field:{m}:op:markdown:view");
+    assert!(s.vcx.debug_bounds(leak(view.clone())).is_some(), "rendered on the node");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_none());
+    // A click opens the source; leaving it commits the text.
+    click(&mut s, view);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:source"))).is_some(), "the source to edit");
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("Multiply (A * B)");
+    s.vcx.run_until_parked();
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let source = s.vcx.update(|window, cx| view_.read(cx).markdown_source(&m_, "op", "node", window, cx));
+    assert_eq!(source, Some(("Multiply (A * B)".to_string(), true)), "typed, with the keyboard");
+    click(&mut s, format!("header:{m}"));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "committed on leaving it");
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let source = s.vcx.update(|window, cx| view_.read(cx).markdown_source(&m_, "op", "node", window, cx));
+    assert_eq!(source, None, "the source is closed");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:markdown:view"))).is_some(), "rendered again");
+    // In the inspector, too.
+    assert!(s.vcx.debug_bounds("field:op:markdown:view").is_some(), "in the inspector");
+}
+
+#[gpui_kit::test]
 fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));

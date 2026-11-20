@@ -72,10 +72,11 @@ pub struct Metrics {
     /// How near (in screen pixels) a point must be to hit a wire.
     pub wire_slop: f64,
     /// Below the ports, room for a node's form drawn in its body: a field
-    /// row, a separator row, and the gap above the first field (all 0: the
-    /// form is drawn elsewhere, as an inspector).
+    /// row, a separator row, a tall row (a Markdown box), and the gap above
+    /// the first field (all 0: the form is drawn elsewhere, as an inspector).
     pub field_row: f64,
     pub separator_row: f64,
+    pub tall_row: f64,
     pub form_gap: f64,
     /// A sized node spreads its ports over its body; without, they keep
     /// their rows under the header, as for an unsized node (the form
@@ -94,6 +95,7 @@ impl Default for Metrics {
             wire_slop: 5.0,
             field_row: 0.0,
             separator_row: 0.0,
+            tall_row: 0.0,
             form_gap: 0.0,
             spread_ports: true,
         }
@@ -372,14 +374,32 @@ pub struct Layout {
     pub groups: Vec<(String, Rect)>,
 }
 
+/// How tall a form row is drawn in a node's body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowSize {
+    Field,
+    Separator,
+    /// A Markdown editor or view: [`Metrics::tall_row`].
+    Tall,
+}
+
 impl Metrics {
-    /// The height a form of *rows* (separator or not, per row) takes in a
-    /// node's body: nothing without a field row.
-    pub fn form_height(&self, rows: impl IntoIterator<Item = bool>) -> f64 {
+    /// The height of one row of *size*.
+    pub fn row_height(&self, size: RowSize) -> f64 {
+        match size {
+            RowSize::Field => self.field_row,
+            RowSize::Separator => self.separator_row,
+            RowSize::Tall => self.tall_row.max(self.field_row),
+        }
+    }
+
+    /// The height a form of *rows* takes in a node's body: nothing without
+    /// a field row.
+    pub fn form_height(&self, rows: impl IntoIterator<Item = RowSize>) -> f64 {
         if self.field_row <= 0.0 {
             return 0.0;
         }
-        let h: f64 = rows.into_iter().map(|sep| if sep { self.separator_row } else { self.field_row }).sum();
+        let h: f64 = rows.into_iter().map(|r| self.row_height(r)).sum();
         if h > 0.0 { h + self.form_gap } else { 0.0 }
     }
 }

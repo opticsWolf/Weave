@@ -78,6 +78,10 @@ def _qt_record(row):
     elif kind == "path":
         out.update(mode=widget._mode, filters=list(widget._filters),
                    placeholder=widget.line_edit.placeholderText(), value=widget.get_path())
+    elif kind == "markdown":
+        out.update(value=widget.get_source())
+    elif kind == "display" and row.get("format") == "markdown":
+        out.update(format="markdown", value=widget.get_source(), enabled=widget.isEnabled())
     elif kind == "display":
         out.update(value=widget.text(), enabled=widget.isEnabled())
     elif kind == "progress":
@@ -162,6 +166,23 @@ def test_path_rows_render_alike(qapp):
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
     if "class" in rust[0]:
         pytest.skip("this weave_rs predates the path kind (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_markdown_rows_render_alike(qapp):
+    rows = [
+        {"kind": "markdown", "name": "notes", "label": "Notes", "default": "# Title\n\n*text*"},
+        {"kind": "markdown", "name": "blank", "label": None, "default": None},
+        {"kind": "display", "name": "report", "label": "Report", "role": "DISPLAY",
+         "format": "markdown", "default": "**done**"},
+        {"kind": "display", "name": "empty", "label": None, "role": "DISPLAY",
+         "format": "markdown", "muted": True},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0]:
+        pytest.skip("this weave_rs predates the markdown kind (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

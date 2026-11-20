@@ -311,14 +311,34 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-view` `a_path_row_is_a_text_value_with_a_dialog`;
     - `weave-gpui` `a_path_field_is_a_text_input_with_a_browse_button`;
     - `weave-lint` `the_control_schema_is_checked`.
-  - `test_view_parity.py::test_path_rows_render_alike` skips until `weave_rs` is rebuilt, because the installed build predates `path`.
+  - `test_view_parity.py::test_path_rows_render_alike` skips on a `weave_rs` built before `path`. It passes on one rebuilt from this tree (`.venv-dev`).
   - **Not done yet: the hand-written nodes.** The probe (`declaration.py` `_KIND_OF_WIDGET`) still reports their `PathPickerWidget` and `PathHistoryPicker` as opaque `widget` rows. Mapping them to `path` changes their recorded state signatures: up to 31 nodes (16 + 15 uses) in `node_state_manifest.json` (WL502). The Python and Rust signatures also have to agree on what counts as a value. So they get `path` when M4 converts them to definitions, with `weave_rs` rebuilt.
   - `PathHistoryPicker`'s recent-paths list has no declared form yet; `path` covers its field and dialog.
   - Not checked by eye in a running window.
   - Already failing before this work, and unrelated:
     - `test_weave_lint.py::test_the_real_tree_is_clean_of_the_layout_rules` (findings in the Silk submodule);
-    - `test_declarations.py::test_the_module_prints_the_bundled_declarations` (a cp1252 console);
-    - in this environment, `test_declarations.py` and `test_view_parity.py` crash Python at teardown when run as whole files. That happens at HEAD too; run single tests.
+    - `test_declarations.py::test_the_module_prints_the_bundled_declarations` (a cp1252 console; fixed since in 5ac0af2);
+    - in this environment, `test_declarations.py` and `test_view_parity.py` crashed Python at teardown when run as whole files. 5ac0af2 fixed that; both now run whole.
+- **Done: the `markdown` kind, and Markdown displays.** Qt's `MarkdownWidget` has two modes, and each maps to a declared form:
+  - **`markdown`** is a value control: the rendered text, which a click turns into its source to edit; leaving it renders again. The value is the Markdown text, debounced by 300 ms like `text`.
+  - **`display` with `format: "markdown"`** is a read-only readout, rendered. It is never greyed out, so `muted` does not apply. `format` is written only when it is not `plain`, so existing displays' schemas are unchanged.
+  - Contract: `weave-core` `CONTROL_KINDS` and `VALUE_KINDS` gain `markdown`, plus `DISPLAY_FORMATS`. `ControlDecl` gained `format`. The lint has a new rule, WL129 (an unknown display format), and checks that a `markdown` default is a string.
+  - Python: `weave.spec.Markdown`, `Display(format=...)`, the schema round trip, and the `weave_lint` mirror.
+  - Qt: `spec_render` builds a `MarkdownWidget` in editor or display mode. `MarkdownWidget.get_source()` gives a display's text as written, before it became HTML.
+  - GPUI:
+    - `weave-view` has `Widget::Markdown` and `Widget::Display { markdown }`.
+    - Form rows have a size (`RowSize`: field, separator, tall). A Markdown row is tall on a node (`Metrics::tall_row`, 156 in `weave-gpui`, as Qt's widget is at least 150 high).
+    - `weave-gpui` renders with the kit's `TextView::markdown`. A click on an editable field opens a `Textarea` with the source. The source is committed when it loses the keyboard: on the kit's blur event, and on the next render, because a headless window sends no blur.
+  - **The probe declares Markdown readouts now.** A hand-written node's `MarkdownWidget` in a `DISPLAY` role is probed as a Markdown display. Displays are not saved, so no state signature changes. That covers 5 nodes: `MarkdownDisplayNode`, plus Silk's chat display, hook monitor, plan viewer and task hub.
+  - **Not done yet: hand-written Markdown editors.** 4 nodes keep an opaque `widget` row for the same reason as the path pickers (WL502), until M4 converts them: `MarkdownInputNode`, `MarkdownEditInputNode`, and Silk's role and worker nodes.
+  - Qt also accepts HTML in a display (text starting with `<`). GPUI renders the text as Markdown only.
+  - Tests:
+    - `test_declarations.py`: `test_markdown_controls_round_trip_and_render_as_markdown_widgets` and `test_a_probed_markdown_readout_is_a_markdown_display`;
+    - `test_view_parity.py::test_markdown_rows_render_alike`;
+    - `weave-view` `markdown_rows_are_a_text_value_and_a_rendered_readout`;
+    - `weave-gpui` `a_markdown_field_renders_and_edits_its_source_on_a_click`;
+    - the `weave-lint` schema test checks WL129.
+  - Not checked by eye in a running window.
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 

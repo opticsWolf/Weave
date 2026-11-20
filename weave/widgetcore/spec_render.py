@@ -41,6 +41,7 @@ from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
+from weave.widgets.markdown_widget import MarkdownWidget
 from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
@@ -69,6 +70,7 @@ WIDGET_FOR_KIND: Dict[str, type] = {
     "choice": QComboBox,
     "text": QLineEdit,
     "path": PathPickerWidget,
+    "markdown": MarkdownWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
@@ -153,7 +155,19 @@ def _path(s: Schema) -> PathPickerWidget:
     return w
 
 
-def _display(s: Schema) -> QLabel:
+def _markdown(s: Schema) -> MarkdownWidget:
+    w = MarkdownWidget(mode="editor")
+    w.set_markdown(s.get("default") or "")
+    return w
+
+
+def _display(s: Schema) -> QWidget:
+    if s.get("format") == "markdown":
+        # Rendered text to read and select: never greyed out, so `muted`
+        # does not apply.
+        w = MarkdownWidget(mode="display")
+        w.set_value(str(s.get("default") or ""))
+        return w
     w = QLabel(str(s.get("default", "")))
     w.setWordWrap(True)
     w.setMinimumWidth(160)
@@ -180,7 +194,8 @@ def _action(s: Schema) -> SyncButton:
 
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
-    "path": _path, "display": _display, "progress": _progress, "action": _action,
+    "path": _path, "markdown": _markdown, "display": _display, "progress": _progress,
+    "action": _action,
 }
 
 
@@ -242,6 +257,8 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
         if new.get("placeholder") != old.get("placeholder"):
             widget.line_edit.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True
+    if kind == "display" and new.get("format", "plain") != old.get("format", "plain"):
+        return False                                     # a label or a Markdown view
     if kind == "action":
         if new.get("label") != old.get("label"):
             widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]

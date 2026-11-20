@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value as J};
 
+use crate::geometry::RowSize;
 use crate::graph::ParamView;
 
 /// What the Qt renderer counts a progress bar in (``PROGRESS_STEPS``).
@@ -56,8 +57,12 @@ pub enum Widget {
         filters: Vec<String>,
         placeholder: String,
     },
+    /// Markdown text: shown rendered, edited as its source.
+    Markdown,
+    /// A read-only readout; `markdown` renders it (and is never muted).
     Display {
         muted: bool,
+        markdown: bool,
     },
     Progress,
     Action {
@@ -106,7 +111,18 @@ impl Field {
                 | Widget::Choice { .. }
                 | Widget::Text { .. }
                 | Widget::Path { .. }
+                | Widget::Markdown
         )
+    }
+
+    /// How tall the row is drawn on a node: a Markdown editor or view is
+    /// a tall box, as Qt's `MarkdownWidget` is.
+    pub fn row_size(&self) -> RowSize {
+        match self.widget {
+            Widget::Separator => RowSize::Separator,
+            Widget::Markdown | Widget::Display { markdown: true, .. } => RowSize::Tall,
+            _ => RowSize::Field,
+        }
     }
 
     /// The definition-level value this widget value stands for (what a
@@ -147,11 +163,13 @@ impl Field {
                 });
                 json!(index.map_or(if items.is_empty() { -1 } else { 0 }, |i| i as i64))
             }
-            Widget::Text { .. } | Widget::Path { .. } => J::String(match value {
+            Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown => J::String(match value {
                 J::Null => String::new(),
                 J::String(s) => s.clone(),
                 other => py_str(other),
             }),
+            // Qt's Markdown view takes `str(value or "")`.
+            Widget::Display { markdown: true, .. } if !truthy(value) => J::String(String::new()),
             Widget::Display { .. } => J::String(py_str(value)),
             Widget::Progress => {
                 let f = value.as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -298,7 +316,11 @@ pub fn field(row: &J) -> Field {
                 .unwrap_or_default(),
             placeholder: st(row, "placeholder"),
         },
-        "display" => Widget::Display { muted: row.get("muted").and_then(J::as_bool).unwrap_or(true) },
+        "markdown" => Widget::Markdown,
+        "display" => {
+            let markdown = row.get("format").and_then(J::as_str) == Some("markdown");
+            Widget::Display { muted: !markdown && row.get("muted").and_then(J::as_bool).unwrap_or(true), markdown }
+        }
         "progress" => Widget::Progress,
         "action" => Widget::Action { enabled: row.get("enabled").and_then(J::as_bool).unwrap_or(true) },
         "heading" => Widget::Heading { text: st(row, "text") },
@@ -344,7 +366,7 @@ pub fn field(row: &J) -> Field {
     if let Widget::Action { enabled } = f.widget {
         f.enabled = enabled;
     }
-    if let Widget::Display { muted: true } = f.widget {
+    if let Widget::Display { muted: true, .. } = f.widget {
         f.enabled = false;
     }
     f
@@ -378,7 +400,7 @@ impl Form {
         for p in params {
             if let Some(f) = self.fields.iter_mut().find(|f| f.name.as_deref() == Some(p.name.as_str())) {
                 f.value = f.widget_value(&p.value);
-                if !matches!(f.widget, Widget::Display { muted: true }) {
+                if !matches!(f.widget, Widget::Display { muted: true, .. }) {
                     f.enabled = p.enabled;
                 }
             }
@@ -491,7 +513,13 @@ impl Form {
                             o.insert("placeholder".into(), json!(placeholder));
                             o.insert("value".into(), f.value.clone());
                         }
-                        Widget::Display { .. } => {
+                        Widget::Markdown => {
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Display { markdown, .. } => {
+                            if *markdown {
+                                o.insert("format".into(), json!("markdown"));
+                            }
                             o.insert("value".into(), f.value.clone());
                             o.insert("enabled".into(), json!(f.enabled));
                         }

@@ -41,7 +41,7 @@ import json
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
 from weave.spec.fields import (Action, Bool, Choice, Control, Display, Dynamic,
-                               Float, Heading, Int, LayoutItem, Path, Progress,
+                               Float, Heading, Int, LayoutItem, Markdown, Path, Progress,
                                Separator, Text, ValueControl)
 
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
@@ -53,10 +53,11 @@ FORMAT = "weave-declaration-1"
 Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
-VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path")
+VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown")
 
 _KINDS: Dict[str, type] = {
     "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
+    "markdown": Markdown,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -120,6 +121,8 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["placeholder"] = c.placeholder
     elif isinstance(c, Display):
         out["muted"] = c.muted
+        if c.format != "plain":
+            out["format"] = c.format
     elif isinstance(c, Action):
         out["on_click"] = c.on_click
         out["enabled"] = c.enabled
@@ -164,6 +167,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["placeholder"] = schema.get("placeholder", "")
     if kind == "display":
         args["muted"] = schema.get("muted", True)
+        args["format"] = schema.get("format", "plain")
     if kind == "action":
         args["on_click"] = schema.get("on_click", "")
         args["enabled"] = schema.get("enabled", True)
@@ -268,7 +272,7 @@ _KIND_OF_WIDGET = {
     "QDoubleSpinBox": "float", "QSpinBox": "int", "QCheckBox": "bool",
     "QComboBox": "choice", "QLineEdit": "text", "QLabel": "display",
     "QProgressBar": "progress", "SyncButton": "action", "QPushButton": "action",
-    "QToolButton": "action",
+    "QToolButton": "action", "MarkdownWidget": "markdown",
 }
 
 
@@ -285,6 +289,14 @@ def _probed_control(name: str, binding: Any, inputs: Sequence[str]) -> Dict[str,
     kind = _widget_kind(widget)
     role = getattr(binding.role, "name", str(binding.role))
     persisted = bool(getattr(binding.policy, "persist", True)) and role not in ("DISPLAY", "OUTPUT")
+    if kind == "markdown":
+        # A readout is a Markdown display. An editor stays a widget for now:
+        # as `markdown` its saved state's signature would change (WL502),
+        # so it gets the kind when M4 converts the node to a definition.
+        kind = "display" if role in ("DISPLAY", "OUTPUT") else "widget"
+        markdown = True
+    else:
+        markdown = False
     if kind in VALUE_KINDS and not persisted:
         kind = "widget"         # a value widget used as a readout: no declared kind fits
     if kind == "display" and role not in ("DISPLAY", "OUTPUT"):
@@ -334,6 +346,10 @@ def _probed_control(name: str, binding: Any, inputs: Sequence[str]) -> Dict[str,
         elif kind == "action":
             out.pop("default", None)
             out["enabled"] = bool(widget.isEnabled())
+        elif kind == "display" and markdown:
+            out["format"] = "markdown"
+            if not isinstance(out["default"], str):
+                out["default"] = widget.get_markdown()
         elif kind == "display":
             out["default"] = widget.text() if not isinstance(out["default"], str) else out["default"]
     except (AttributeError, RuntimeError, TypeError):

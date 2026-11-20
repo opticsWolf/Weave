@@ -20,7 +20,7 @@ Three groups:
 * **Ports** — :class:`Input`, :class:`Output`.
 * **Controls** — named, user-facing state.  Value controls
   (:class:`Float`, :class:`Int`, :class:`Bool`, :class:`Choice`,
-  :class:`Text`, :class:`Path`) are persisted and reach ``compute()`` through its
+  :class:`Text`, :class:`Path`, :class:`Markdown`) are persisted and reach ``compute()`` through its
   ``inputs`` dict.  A value control whose name matches an
   :class:`Input` is that port's fallback while the port is unconnected
   (the ``BIDIRECTIONAL`` role); any other is node-local configuration
@@ -37,8 +37,8 @@ from typing import Any, ClassVar, Optional, Tuple, Union
 __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES",
-    "Display", "Progress", "Action",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown",
+    "Display", "DISPLAY_FORMATS", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Role",
 ]
@@ -259,19 +259,47 @@ class Path(ValueControl):
 
 
 @dataclass(frozen=True)
+class Markdown(ValueControl):
+    """Markdown text, edited raw and shown rendered.
+
+    The box shows the rendered text; clicking into it edits the Markdown
+    source, and leaving it renders again. The value is the Markdown text.
+    For a read-only Markdown readout, use ``Display(format="markdown")``.
+    """
+    _: KW_ONLY
+    default: str = ""
+    debounce_ms: int = 300
+
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "markdown"
+
+
+#: How a :class:`Display` shows its text
+#: (``weave_core::declaration::DISPLAY_FORMATS``).
+DISPLAY_FORMATS = ("plain", "markdown")
+
+
+@dataclass(frozen=True)
 class Display(Control):
     """A read-only text readout, written with ``ctx.display()``.
 
     Never persisted and never an input: it is recomputed on every run.
     ``muted`` renders it de-emphasised (the usual status-line look).
+    ``format="markdown"`` renders the text as Markdown.
     """
     _: KW_ONLY
     default: str = ""
     muted: bool = True
+    format: str = "plain"
 
     persisted: ClassVar[bool] = False
     datatype: ClassVar[str] = "string"
     kind: ClassVar[str] = "display"
+
+    def __post_init__(self) -> None:
+        if self.format not in DISPLAY_FORMATS:
+            raise ValueError(f"Display {self.name!r}: format must be one of "
+                             f"{', '.join(DISPLAY_FORMATS)}, not {self.format!r}")
 
 
 @dataclass(frozen=True)

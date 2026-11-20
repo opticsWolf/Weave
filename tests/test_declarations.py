@@ -134,6 +134,44 @@ def test_a_path_control_round_trips_and_renders_as_a_picker(qapp):
     assert not update_widget(w, schema, dict(schema, mode="folder")), "a new dialog rebuilds"
 
 
+def test_markdown_controls_round_trip_and_render_as_markdown_widgets(qapp):
+    from weave.spec.fields import Display, Markdown, Role
+    from weave.widgetcore.adapter import generic_get
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    from weave.widgets.markdown_widget import MarkdownWidget
+    item = Markdown("notes", "Notes", default="# Title")
+    schema = D.control_schema(item, Role.INTERNAL)
+    assert (schema["kind"], schema["default"], schema["debounce_ms"]) == ("markdown", "# Title", 300)
+    assert "markdown" in D.VALUE_KINDS
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(schema))), Role.INTERNAL) == schema
+    w = create_row_widget(schema)
+    assert isinstance(w, MarkdownWidget) and w._mode == "editor"
+    assert generic_get(w, None) == "# Title"
+
+    report = Display("report", "Report", format="markdown", default="**done**")
+    schema = D.control_schema(report, Role.DISPLAY)
+    assert schema["format"] == "markdown"
+    assert D.control_schema(D.item_from_schema(schema), Role.DISPLAY) == schema
+    w = create_row_widget(schema)
+    assert isinstance(w, MarkdownWidget) and w._mode == "display" and w.isEnabled()
+    assert w.get_source() == "**done**"
+    plain = D.control_schema(Display("status"), Role.DISPLAY)
+    assert "format" not in plain, "a plain display's schema is as before"
+    assert not update_widget(w, schema, plain), "a label instead of a Markdown view rebuilds"
+    with pytest.raises(ValueError):
+        Display("d", format="html")
+
+
+def test_a_probed_markdown_readout_is_a_markdown_display(qapp):
+    from weave.library.markdown import MarkdownDisplayNode, MarkdownInputNode
+    shown = {c["name"]: c for c in D.probe(MarkdownDisplayNode)["controls"] if c.get("name")}
+    assert (shown["rendered_html"]["kind"], shown["rendered_html"]["format"]) == ("display", "markdown")
+    # An editor keeps its saved state's signature until M4 declares it.
+    edited = {c["name"]: c for c in D.probe(MarkdownInputNode)["controls"] if c.get("name")}
+    assert (edited["internal_markdown"]["kind"], edited["internal_markdown"]["widget_class"]) == \
+        ("widget", "MarkdownWidget")
+
+
 def test_the_rust_core_reads_the_declaration_as_python_wrote_it(definitions):
     for name, defn in definitions.items():
         decl = D.declare(defn)

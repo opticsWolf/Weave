@@ -116,7 +116,9 @@ pub fn apply(field: &Field, command: &FieldCommand, default: Option<&Field>, cli
         (FieldCommand::Toggle, Widget::Bool { .. }) => json!(v.as_bool() != Some(true)),
         (FieldCommand::Reset, _) => default?.value.clone(),
         // A text field takes the text as it is.
-        (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. }) => J::String(clipboard?.to_string()),
+        (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown) => {
+            J::String(clipboard?.to_string())
+        }
         (FieldCommand::PasteValue, _) => {
             let value = decode(clipboard?);
             // A choice takes an option's text as well as its value.

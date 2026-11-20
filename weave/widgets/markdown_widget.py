@@ -64,6 +64,8 @@ class MarkdownWidget(CompositeValueWidget):
 
         self._is_rendered: bool = False
         self._last_markdown: str = ""
+        # Display mode: the text last written, before it became HTML.
+        self._source: str = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -109,6 +111,7 @@ class MarkdownWidget(CompositeValueWidget):
         # Display mode: HTML strings bypass the converter; Markdown
         # strings are converted then displayed.
         if self._mode == 'display':
+            self._source = text
             if text.strip().startswith("<"):
                 self._render_html(text)
             else:
@@ -232,6 +235,11 @@ class MarkdownWidget(CompositeValueWidget):
     def get_html(self) -> str:
         """Return the full HTML document string currently on screen."""
         return self._text_edit.toHtml()
+
+    def get_source(self) -> str:
+        """The text as written: Markdown (editor), or what a display was
+        last given (Markdown or HTML) before it was rendered."""
+        return self._source if self._mode == 'display' else self._read()
 
     # ── Mirror contract: preserve constructor args on clone ────────
 
