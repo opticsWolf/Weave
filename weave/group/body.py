@@ -28,6 +28,7 @@ from weave.group.model import SplitNode
 from weave.group.splitter import WeaveGroupSplitter, build_splitters
 from weave.logger import get_logger
 from weave.node.icons import get_node_icon_provider
+from weave.widgets.layout_items import release_item
 
 log = get_logger("GroupBody")
 
@@ -209,8 +210,10 @@ class MemberPane(QWidget):
         layout = self.layout()
         for i in reversed(range(layout.count())):
             item = layout.itemAt(i)
-            if item.spacerItem() is not None:
-                layout.takeAt(i)
+            is_spacer = item.spacerItem() is not None
+            release_item(item)
+            if is_spacer:
+                layout.takeAt(i)   # Python owns the taken spacer and frees it
 
 
 def _expands_vertically(widget: QWidget) -> bool:

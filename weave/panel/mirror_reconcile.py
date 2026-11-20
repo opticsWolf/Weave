@@ -51,6 +51,8 @@ from PySide6.QtWidgets import (QBoxLayout, QFormLayout, QFrame, QGridLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLayout, QLayoutItem,
                                QSpacerItem, QSplitter, QVBoxLayout, QWidget)
 
+from weave.widgets.layout_items import item_widget, release_item
+
 if TYPE_CHECKING:
     from weave.widgetcore.port_models import WidgetBinding
 
@@ -66,6 +68,14 @@ def _valid(obj: Any) -> bool:
         return obj is not None and shiboken6.isValid(obj)
     except Exception:
         return False
+
+
+def _spacer_shape(spacer: QSpacerItem) -> Tuple[Any, Any]:
+    """A layout spacer's size hint and policy, its wrapper released
+    (``weave.widgets.layout_items``): the layout still owns the spacer."""
+    shape = (spacer.sizeHint(), spacer.sizePolicy())
+    release_item(spacer)
+    return shape
 
 
 def _explicitly_visible(widget: QWidget) -> bool:
@@ -220,15 +230,19 @@ class MirrorReconciler:
             span = src.itemAt(row, QFormLayout.ItemRole.SpanningRole)
             if span is not None:
                 w = self._mirror_item(span)
+                release_item(span)
                 if w is not None:
                     desired.append((None, w))
                 continue
             field = src.itemAt(row, QFormLayout.ItemRole.FieldRole)
-            w = self._mirror_item(field)
-            if w is None:
-                continue
             label = src.itemAt(row, QFormLayout.ItemRole.LabelRole)
-            desired.append((self._mirror_caption(label, field), w))
+            try:
+                w = self._mirror_item(field)
+                if w is not None:
+                    desired.append((self._mirror_caption(label, field), w))
+            finally:
+                release_item(field)
+                release_item(label)
         if root:
             desired += [(self._caption_for_port(pn), w) for pn, w in self._orphans()]
 
@@ -255,29 +269,37 @@ class MirrorReconciler:
             span = dst.itemAt(row, QFormLayout.ItemRole.SpanningRole)
             if span is not None:
                 out.append((None, span.widget()))
+                release_item(span)
                 continue
             field = dst.itemAt(row, QFormLayout.ItemRole.FieldRole)
             label = dst.itemAt(row, QFormLayout.ItemRole.LabelRole)
             out.append((label.widget() if label is not None else None,
                         field.widget() if field is not None else None))
+            release_item(field)
+            release_item(label)
         return out
 
     # ── box ─────────────────────────────────────────────────────────
 
     def _sync_box(self, src: QLayout, dst: QLayout, root: bool) -> None:
-        desired: List[Tuple[str, Any, int, Any]] = []      # kind, widget|spacer, stretch, align
+        # kind, widget | spacer (hint, policy), stretch, align.  A spacer is
+        # kept as its numbers: its item wrapper is released below.
+        desired: List[Tuple[str, Any, int, Any]] = []
         for i in range(src.count()):
             item = src.itemAt(i)
             if item is None:
                 continue
-            stretch = src.stretch(i) if isinstance(src, QBoxLayout) else 0
-            spacer = item.spacerItem()
-            if spacer is not None:
-                desired.append(("spacer", spacer, stretch, None))
-                continue
-            w = self._mirror_item(item)
-            if w is not None:
-                desired.append(("widget", w, stretch, item.alignment()))
+            try:
+                stretch = src.stretch(i) if isinstance(src, QBoxLayout) else 0
+                spacer = item.spacerItem()
+                if spacer is not None:
+                    desired.append(("spacer", _spacer_shape(spacer), stretch, None))
+                    continue
+                w = self._mirror_item(item)
+                if w is not None:
+                    desired.append(("widget", w, stretch, item.alignment()))
+            finally:
+                release_item(item)
         if root:
             desired += [("widget", w, 0, None) for _pn, w in self._orphans()]
 
@@ -292,7 +314,7 @@ class MirrorReconciler:
         box = dst if isinstance(dst, QBoxLayout) else None
         for kind, w, stretch, align in desired:
             if kind == "spacer":
-                hint, policy = w.sizeHint(), w.sizePolicy()
+                hint, policy = w
                 clone = QSpacerItem(hint.width(), hint.height(),
                                     policy.horizontalPolicy(), policy.verticalPolicy())
                 if box is not None:
@@ -314,7 +336,7 @@ class MirrorReconciler:
     def _entry_signature(kind: str, w: Any, stretch: int) -> Tuple[Any, ...]:
         if kind == "widget":
             return ("widget", id(w), stretch)
-        hint = w.sizeHint()
+        hint = w[0]
         return ("spacer", hint.width(), hint.height(), stretch)
 
     def _box_signature(self, dst: QLayout) -> List[Tuple[Any, ...]]:
@@ -322,10 +344,12 @@ class MirrorReconciler:
         for i in range(dst.count()):
             item = dst.itemAt(i)
             stretch = dst.stretch(i) if isinstance(dst, QBoxLayout) else 0
-            if item.spacerItem() is not None:
-                out.append(self._entry_signature("spacer", item.spacerItem(), stretch))
+            spacer = item.spacerItem()
+            if spacer is not None:
+                out.append(self._entry_signature("spacer", _spacer_shape(spacer), stretch))
             else:
                 out.append(self._entry_signature("widget", item.widget(), stretch))
+            release_item(item)
         return out
 
     # ── grid ────────────────────────────────────────────────────────
@@ -336,7 +360,9 @@ class MirrorReconciler:
         for i in range(src.count()):
             pos = src.getItemPosition(i)
             last_row = max(last_row, pos[0] + pos[2] - 1)
-            w = self._mirror_item(src.itemAt(i))
+            item = src.itemAt(i)
+            w = self._mirror_item(item)
+            release_item(item)
             if w is not None:
                 desired.append((w, pos))
         if root:
@@ -345,7 +371,7 @@ class MirrorReconciler:
                 desired.append((w, (last_row, 0, 1, max(1, src.columnCount()))))
 
         self.used.update(id(w) for w, _pos in desired)
-        current = [(id(dst.itemAt(i).widget()), tuple(dst.getItemPosition(i)))
+        current = [(id(item_widget(dst, i)), tuple(dst.getItemPosition(i)))
                    for i in range(dst.count())]
         if current == [(id(w), tuple(pos)) for w, pos in desired]:
             return

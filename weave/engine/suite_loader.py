@@ -375,13 +375,20 @@ def _construct_once(registry: NodeRegistry) -> Tuple[Dict[str, str],
 
 
 def _release(probe: Optional[object]) -> None:
-    """Tear a dry-run probe down the way the canvas would.
+    """Tear a dry-run probe down: ``cleanup()``, then delete it now.
 
-    cleanup() only.  A node is a QGraphicsObject that nothing owns
-    here, so PySide6 frees it when the last Python reference goes;
-    calling deleteLater() as well schedules a second delete of an
-    object Python still owns, which corrupts the heap and surfaces as a
-    crash in an unrelated garbage collection much later.
+    The node is a QGraphicsObject that nothing owns here, so Python
+    owns it; but a node always sits in reference cycles (signals bound
+    to its own methods, widgets pointing back at it), so its last
+    reference only goes in a later garbage collection.  That collection
+    clears the wrappers of the whole tree in no particular order, then
+    lets Qt delete the C++ tree under them -- a splitter in a node body
+    died in a pure virtual call that way.
+
+    ``shiboken6.delete`` destroys it at once, while every wrapper is
+    still whole, and invalidates the wrapper so nothing deletes it
+    again.  (Not ``deleteLater()``: that schedules a second delete of an
+    object Python still owns.)
     """
     if probe is None:
         return
@@ -391,6 +398,17 @@ def _release(probe: Optional[object]) -> None:
             handler()
         except Exception:  # noqa: BLE001 — a probe, not a live node
             log.debug("Dry-run probe cleanup() failed", exc_info=True)
+    delete_now(probe)
+
+
+def delete_now(obj: object) -> None:
+    """Destroy a PySide object's C++ side now (see :func:`_release`)."""
+    try:
+        import shiboken6
+        if shiboken6.isValid(obj):
+            shiboken6.delete(obj)
+    except Exception:  # noqa: BLE001 — not a PySide object, or gone already
+        log.debug("Deleting a probe failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------

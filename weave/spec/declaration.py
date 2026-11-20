@@ -375,6 +375,9 @@ def probe(cls: type) -> Dict[str, Any]:
             node.cleanup()
         except Exception:  # noqa: BLE001 - a probe never fails on cleanup
             pass
+        # Deleted now, not by a later garbage collection (suite_loader._release).
+        from weave.engine.suite_loader import delete_now
+        delete_now(node)
 
 
 def declare_class(cls: type) -> Dict[str, Any]:
@@ -487,6 +490,11 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--lint", action="store_true", help="print findings instead of declarations")
     parser.add_argument("--manifest", metavar="FILE", help="with --lint: check against a state manifest")
     args = parser.parse_args(argv)
+    # JSON is UTF-8; a Windows pipe defaults to the ANSI code page, which
+    # cannot print every label (a "√" in a node's options, say).
+    import sys
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     load_bundled()
     classes = registered_classes()
     probing = args.probe or bool(args.suite)

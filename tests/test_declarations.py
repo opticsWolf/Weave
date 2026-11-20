@@ -280,8 +280,8 @@ def test_the_module_prints_the_bundled_declarations(qapp):
     import sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out = subprocess.run([sys.executable, "-m", "weave.spec.declaration"], cwd=root,
-                         capture_output=True, text=True, timeout=300,
-                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+                         capture_output=True, encoding="utf-8", errors="replace",
+                         timeout=300, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
     assert out.returncode == 0, out.stderr[-2000:]
     decls = json.loads(out.stdout)
     assert {d["kind"] for d in decls} >= {"MultiIntOutputNode", "PythonArithmeticNode"}

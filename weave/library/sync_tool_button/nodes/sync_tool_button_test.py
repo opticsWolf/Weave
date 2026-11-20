@@ -59,6 +59,11 @@ class SyncToolButtonGalleryNode(ManualNode):
 
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
+    # 2: four more buttons (Force Stop, Steer, Interrupt, Queue).  Saves
+    # from 1 still restore as they are -- the new buttons keep their
+    # defaults -- so node_state_api stays 1.
+    node_version: ClassVar[int] = 2
+
     def __init__(self, title: str = "ToolButton Gallery", **kwargs: Any) -> None:
         super().__init__(title=title, **kwargs)
 

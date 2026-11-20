@@ -521,13 +521,15 @@
       "suite": "weave.plugins.polars.nodes.excel",
       "file": "weave/plugins/polars/nodes/excel.py",
       "state_api": 1,
-      "signature": "sha256:2a43f913b5d0b827e82b288020f8e76443a448a7b1236325e3ef33f38080411d"
+      "signature": "sha256:2a43f913b5d0b827e82b288020f8e76443a448a7b1236325e3ef33f38080411d",
+      "declaration_signature": "sha256:2403b33e3c6d1b4dfe443efb9dc80b001f4293ddf8775da5b508029cd2e45027"
     },
     "PolarsExcelWriterNode": {
       "suite": "weave.plugins.polars.nodes.excel",
       "file": "weave/plugins/polars/nodes/excel.py",
       "state_api": 1,
-      "signature": "sha256:8d1aadfe3abd4799643e4697b8e02c5278702955e0c81d9cdf4818cd970cdd65"
+      "signature": "sha256:8d1aadfe3abd4799643e4697b8e02c5278702955e0c81d9cdf4818cd970cdd65",
+      "declaration_signature": "sha256:9111a6d060a4a502f18605f8d75a85fe2f1a4880ecf6314056e7df1cddb0a581"
     },
     "PolarsTableViewNode": {
       "suite": "weave.plugins.polars.nodes.tableview",
@@ -806,7 +808,7 @@
       "file": "weave/library/sync_tool_button/nodes/sync_tool_button_test.py",
       "state_api": 1,
       "signature": "sha256:c72a134b32d504e367e2269e0cedd14d0b86e0c1382d2828d95373190adbb084",
-      "declaration_signature": "sha256:6edeba169136ea4c74c695f243fb3e2bf6b31b0b0b6b3fc9edb131be1950b63c"
+      "declaration_signature": "sha256:ba23f11664d317df3ae56959c00cfbcc91d7c0bc94fd4140882980ee0dffe6cc"
     },
     "TextBoxInputNode": {
       "suite": "weave.library.basic",

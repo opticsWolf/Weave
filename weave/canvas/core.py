@@ -236,6 +236,17 @@ class Canvas(QGraphicsScene):
         self.node_added.emit(node)
 
     def remove_node(self, node: QGraphicsItem) -> None:
+        """Take *node* off the canvas for good and delete it.
+
+        A removed node is never put back: undo and hot reload build a new
+        one from a snapshot.  So once ``node_removed`` has told the
+        listeners, its C++ side is deleted now.  Left alone, the node's
+        reference cycles keep it until a later garbage collection, which
+        tears its widget tree down in no particular order -- a splitter in
+        a node body died in a pure virtual call that way
+        (``suite_loader._release``).  Code still holding the node after
+        this gets a ``RuntimeError``, not a crash.
+        """
         try:
             nm = getattr(self, '_node_manager', None)
             if nm:
@@ -244,6 +255,9 @@ class Canvas(QGraphicsScene):
                 self.removeItem(node)
         finally:
             self.node_removed.emit(node)
+        if node.scene() is None:
+            from weave.engine.suite_loader import delete_now
+            delete_now(node)
 
     def spawn_node(self, node_cls: Type[QGraphicsItem], pos: QPointF) -> None:
         if getattr(node_cls, "node_deprecated", False):

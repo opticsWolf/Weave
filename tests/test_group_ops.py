@@ -22,6 +22,7 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
+import shiboken6  # noqa: E402
 from interaction_harness import make_canvas_and_view, pump  # noqa: E402
 from PySide6.QtCore import QDeadlineTimer, QPointF  # noqa: E402
 from PySide6.QtWidgets import QFormLayout, QLineEdit, QSpinBox  # noqa: E402
@@ -272,7 +273,9 @@ def test_ungroup_restores_everything(rig):
     pump(50)
 
     assert spec.uuid == group.unique_id and groups_on(canvas) == []
-    assert group.scene() is None
+    # Removed from the canvas and deleted (Canvas.remove_node); the
+    # members and their widgets live on.
+    assert not shiboken6.isValid(group)
     assert src.isVisible() and dbl.isVisible()
     assert src._group is None and dbl._group is None
     assert src.pos() == src_pos and dbl.pos() == dbl_pos

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QWidget
 from weave.group.model import GroupSpec, GroupSpecError, PortRef, Wire, build_spec
 from weave.group.node import GroupNode, is_group_node
 from weave.logger import get_logger
+from weave.widgets.layout_items import item_widget
 
 log = get_logger("GroupOps")
 
@@ -145,7 +146,7 @@ def _take_content(member: Any) -> List[QWidget]:
     layout = _host_layout(member)
     widgets = []
     for i in range(layout.count()):
-        widget = layout.itemAt(i).widget()
+        widget = item_widget(layout, i)
         if widget is not None:
             widgets.append(widget)
     for widget in widgets:

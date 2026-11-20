@@ -68,6 +68,8 @@ from PySide6.QtWidgets import (
     QAbstractButton, QBoxLayout, QLayout, QSizePolicy, QToolTip, QWidget,
 )
 
+from weave.widgets.layout_items import item_layout, item_widget, layout_items
+
 __all__ = ["LabelCollapse", "labelled_minimum_size", "labelled_widths"]
 
 #: Depth of :func:`labelled_minimum_size` measurements in progress; while
@@ -269,7 +271,7 @@ def _holding_layout(layout: QLayout, widget: QWidget) -> Optional[QLayout]:
     if layout.indexOf(widget) >= 0:
         return layout
     for i in range(layout.count()):
-        sub = layout.itemAt(i).layout()
+        sub = item_layout(layout, i)
         if sub is not None:
             found = _holding_layout(sub, widget)
             if found is not None:
@@ -285,8 +287,7 @@ def _row_labelled_width(row: QBoxLayout) -> int:
     its icon-only minimum.
     """
     width = row.minimumSize().width()
-    for i in range(row.count()):
-        item = row.itemAt(i)
+    for item in layout_items(row):
         button = item.widget()
         if (isinstance(button, LabelCollapse) and not item.isEmpty()
                 and button._may_collapse()):
@@ -298,7 +299,7 @@ def _row_labelled_width(row: QBoxLayout) -> int:
 def _row_members(row: QBoxLayout) -> List[LabelCollapse]:
     members = []
     for i in range(row.count()):
-        widget = row.itemAt(i).widget()
+        widget = item_widget(row, i)
         if isinstance(widget, LabelCollapse):
             members.append(widget)
     return members
@@ -312,7 +313,7 @@ def _collapsing_buttons(root: QWidget) -> List[LabelCollapse]:
 def _invalidate_tree(layout: QLayout) -> None:
     layout.invalidate()
     for i in range(layout.count()):
-        sub = layout.itemAt(i).layout()
+        sub = item_layout(layout, i)
         if sub is not None:
             _invalidate_tree(sub)
 

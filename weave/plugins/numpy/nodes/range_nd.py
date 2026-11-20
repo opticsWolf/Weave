@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
 )
 from weave.widgets.separator_line import SeparatorLine
+from weave.widgets.layout_items import release_item
 from weave.node.base import VerticalSizePolicy
 from weave.node.threaded import ThreadedNode
 from weave.registry import register_node
@@ -260,7 +261,9 @@ class NumpyRangeNDNode(ThreadedNode):
         idx = -1
         for i in range(form.rowCount()):
             item = form.itemAt(i, QFormLayout.ItemRole.SpanningRole)
-            if item and item.widget() == self._footer_sep:
+            is_footer = item is not None and item.widget() == self._footer_sep
+            release_item(item)
+            if is_footer:
                 idx = i
                 break
 
