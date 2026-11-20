@@ -286,6 +286,37 @@ fn tree_rows_pick_or_tick_and_table_rows_hold_padded_rows() {
 }
 
 #[test]
+fn plot_rows_draw_each_series_against_x_or_its_index() {
+    use weave_view::form::plot_series;
+    let rows = vec![
+        json!({"kind": "display", "name": "curves", "role": "DISPLAY", "format": "plot",
+               "default": {"x": [0, 1, 2], "ys": [[1, 4, 9], [2, 3], []]}}),
+        json!({"kind": "display", "name": "bare", "role": "DISPLAY", "format": "plot", "default": [5, 6.5]}),
+        json!({"kind": "display", "name": "none", "role": "DISPLAY", "format": "plot"}),
+    ];
+    let form = Form::from_rows(&rows);
+    let curves = form.get("curves").unwrap();
+    assert!(curves.enabled && !curves.is_value());
+    assert_eq!(curves.row_size(), weave_view::geometry::RowSize::Tall);
+    assert_eq!(
+        plot_series(&curves.value),
+        vec![
+            (vec![0.0, 1.0, 2.0], vec![1.0, 4.0, 9.0]),
+            (vec![0.0, 1.0], vec![2.0, 3.0]),
+            (vec![], vec![]),
+        ],
+        "a shorter series against its index"
+    );
+    assert_eq!(plot_series(&form.get("bare").unwrap().value), vec![(vec![0.0, 1.0], vec![5.0, 6.5])]);
+    assert_eq!(form.get("none").unwrap().value, json!(null));
+    assert!(plot_series(&json!({"x": [1]})).is_empty(), "no `ys`: nothing to draw");
+    let record = form.render_json();
+    assert_eq!(record[0]["format"], json!("plot"));
+    assert_eq!(record[1]["series"], json!([[[0.0, 1.0], [5.0, 6.5]]]));
+    assert_eq!(record[2]["series"], json!([]));
+}
+
+#[test]
 fn list_rows_hold_their_items_as_text() {
     let rows = vec![
         json!({"kind": "list", "name": "dirs", "label": "Dirs", "placeholder": "a folder",

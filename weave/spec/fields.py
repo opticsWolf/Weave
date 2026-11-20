@@ -390,7 +390,7 @@ class TextList(ValueControl):
 
 #: How a :class:`Display` shows its value
 #: (``weave_core::declaration::DISPLAY_FORMATS``).
-DISPLAY_FORMATS = ("plain", "markdown", "code", "diff", "table")
+DISPLAY_FORMATS = ("plain", "markdown", "code", "diff", "table", "plot")
 
 
 @dataclass(frozen=True)
@@ -404,7 +404,10 @@ class Display(Control):
     unified diff with added and removed lines marked.
     ``format="table"`` shows a table: the value is
     ``{"columns": [...], "rows": [[...], ...]}``, or bare rows under the
-    declared ``columns``.
+    declared ``columns``. ``format="plot"`` draws line series: the value
+    is ``{"x": [...] or None, "ys": [[...], ...]}`` (each series against
+    ``x`` when it is as long, else against its index), or one series as a
+    bare list of numbers.
     """
     _: KW_ONLY
     default: Any = ""

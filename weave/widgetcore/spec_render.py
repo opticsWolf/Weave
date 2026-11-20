@@ -217,7 +217,20 @@ def _list(s: Schema) -> TextListWidget:
     return w
 
 
+def _plot_widget() -> type:
+    """``ThemeAwarePlotWidget``, imported on first use: it brings in
+    pyqtgraph, and lives in ``weave.library`` (see :func:`_code_widget`)."""
+    from weave.library.pyqt_theme_plot import ThemeAwarePlotWidget
+    return ThemeAwarePlotWidget
+
+
 def _display(s: Schema) -> QWidget:
+    if s.get("format") == "plot":
+        # Line series to read: `{"x", "ys"}` or one bare series.
+        w = _plot_widget()()
+        w.setMinimumSize(200, 150)
+        w.set_value(s.get("default"))
+        return w
     if s.get("format") == "table":
         # Data to read: never greyed out.
         w = TableValueWidget(columns=s.get("columns") or [], editable=False)

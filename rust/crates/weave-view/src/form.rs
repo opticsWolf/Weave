@@ -119,6 +119,9 @@ pub enum DisplayFormat {
     /// A read-only table: the value is `{"columns", "rows"}` or bare rows
     /// under the declared `columns`.
     Table { columns: Vec<String> },
+    /// Line series, as Qt's `ThemeAwarePlotWidget` draws them: the value
+    /// is `{"x", "ys"}` or one series as a bare list (see [`plot_series`]).
+    Plot,
 }
 
 /// One item of a [`Widget::Tree`].
@@ -215,6 +218,7 @@ impl DisplayFormat {
             DisplayFormat::Code { .. } => "code",
             DisplayFormat::Diff => "diff",
             DisplayFormat::Table { .. } => "table",
+            DisplayFormat::Plot => "plot",
         }
     }
 }
@@ -339,6 +343,10 @@ impl Field {
                 let (columns, rows) = table_parts(value, columns);
                 json!({"columns": columns, "rows": rows})
             }
+            // The data as given (none: no series); `plot_series` reads it.
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                if value.is_object() || value.is_array() { value.clone() } else { J::Null }
+            }
             // Qt's Markdown and code views take `str(value or "")`.
             Widget::Display { format, .. } if *format != DisplayFormat::Plain && !truthy(value) => {
                 J::String(String::new())
@@ -433,6 +441,38 @@ pub fn py_str(v: &J) -> String {
 
 fn st(row: &J, key: &str) -> String {
     row.get(key).and_then(J::as_str).unwrap_or_default().to_string()
+}
+
+/// The `(x, y)` points of each line a plot display draws, as Qt's
+/// `ThemeAwarePlotWidget` does: `{"x", "ys"}` draws each series against
+/// `x` when it is as long, else against its index (an empty series draws
+/// nothing); a bare list of numbers is one series against its index;
+/// anything else (none included) is no series. A non-number is NaN.
+pub fn plot_series(value: &J) -> Vec<(Vec<f64>, Vec<f64>)> {
+    let numbers = |v: &J| -> Vec<f64> {
+        v.as_array().map(|a| a.iter().map(|n| n.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default()
+    };
+    let index = |n: usize| (0..n).map(|i| i as f64).collect::<Vec<f64>>();
+    match value {
+        J::Object(o) if o.contains_key("ys") => {
+            let x = o.get("x").filter(|x| x.is_array()).map(numbers);
+            let ys = o.get("ys").and_then(J::as_array).cloned().unwrap_or_default();
+            ys.iter()
+                .map(|y| {
+                    let y = numbers(y);
+                    match &x {
+                        Some(x) if x.len() == y.len() => (x.clone(), y),
+                        _ => (index(y.len()), y),
+                    }
+                })
+                .collect()
+        }
+        J::Array(a) if !a.is_empty() && a.iter().all(J::is_number) => {
+            let y = numbers(value);
+            vec![(index(y.len()), y)]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// A list value's items as Qt's list holds them: each `str(item)`, none
@@ -537,6 +577,7 @@ pub fn field(row: &J) -> Field {
                 Some("code") => DisplayFormat::Code { language: language(row) },
                 Some("diff") => DisplayFormat::Diff,
                 Some("table") => DisplayFormat::Table { columns: strings(row, "columns") },
+                Some("plot") => DisplayFormat::Plot,
                 _ => DisplayFormat::Plain,
             };
             let plain = format == DisplayFormat::Plain;
@@ -756,6 +797,13 @@ impl Form {
                             o.insert("placeholder".into(), json!(placeholder));
                             o.insert("editable".into(), json!(editable));
                             o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Display { format: DisplayFormat::Plot, .. } => {
+                            o.insert("format".into(), json!("plot"));
+                            let series: Vec<J> =
+                                plot_series(&f.value).into_iter().map(|(x, y)| json!([x, y])).collect();
+                            o.insert("series".into(), J::Array(series));
+                            o.insert("enabled".into(), json!(f.enabled));
                         }
                         Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                             o.insert("format".into(), json!("table"));

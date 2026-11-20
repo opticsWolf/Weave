@@ -98,6 +98,11 @@ def _qt_record(row):
     elif kind == "list":
         from weave.widgetcore.adapter import generic_get
         out.update(placeholder=widget.placeholder(), editable=widget.editable(), value=generic_get(widget, None))
+    elif kind == "display" and row.get("format") == "plot":
+        # What the plot draws: each curve's (x, y) points.
+        series = [[[float(v) for v in a] for a in c.getData()] if c.getData()[0] is not None else [[], []]
+                  for c in widget.getPlotItem().listDataItems()]
+        out.update(format="plot", series=series, enabled=widget.isEnabled())
     elif kind == "display" and row.get("format") == "table":
         from weave.widgetcore.adapter import generic_get
         out.update(format="table", columns=widget.columns(), value=generic_get(widget, None),
@@ -248,6 +253,24 @@ def test_tree_and_table_rows_render_alike(qapp):
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
     if "class" in rust[0] or rust[0].get("kind") != "tree":
         pytest.skip("this weave_rs predates the tree and table kinds (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_plot_rows_render_alike(qapp):
+    rows = [
+        {"kind": "display", "name": "curves", "label": "Curves", "role": "DISPLAY", "format": "plot",
+         "default": {"x": [0, 1, 2], "ys": [[1, 4, 9], [2, 3]]}},
+        {"kind": "display", "name": "indexed", "label": None, "role": "DISPLAY", "format": "plot",
+         "default": {"x": None, "ys": [[0.5, -1.5, 2.0]]}},
+        {"kind": "display", "name": "bare", "label": None, "role": "DISPLAY", "format": "plot", "muted": True,
+         "default": [5, 6.5]},
+        {"kind": "display", "name": "none", "label": None, "role": "DISPLAY", "format": "plot"},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0] or "series" not in rust[0]:
+        pytest.skip("this weave_rs predates the plot format (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

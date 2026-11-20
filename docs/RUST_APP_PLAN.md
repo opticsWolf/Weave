@@ -379,7 +379,6 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-view` `tree_rows_pick_or_tick_and_table_rows_hold_padded_rows`;
     - `weave-gpui` `tree_and_table_fields_pick_tick_and_edit_in_an_item_view`.
   - **Not done yet:**
-    - `plot`;
     - large tables streamed by range: a table's rows still travel whole in its form row;
     - adding, removing or sorting rows in a table field.
   - Not checked by eye in a running window.
@@ -399,6 +398,22 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-view` `list_rows_hold_their_items_as_text`;
     - `weave-gpui` `a_list_field_adds_moves_removes_and_edits_its_items`.
   - Not checked by eye in a running window.
+- **Done: plots, as `display` with `format: "plot"`.** A plot is a readout the node computes, never a value the user edits, so it is a display format rather than a value kind (as a read-only table is).
+  - The value is `PyQtPlotNode`'s: `{"x": [...] or null, "ys": [[...], ...]}`, or one series as a bare list of numbers. Each series is drawn against `x` when it is as long, else against its index; an empty series draws nothing; anything else (none included) is no series. A non-number is NaN, and breaks the line.
+  - Contract: `DISPLAY_FORMATS` gains `plot`. The lint takes an object, a list or none as a plot's (and a table's) default.
+  - Python: `Display(format="plot")`.
+  - Qt: `spec_render` builds `ThemeAwarePlotWidget` (pyqtgraph, theme-aware), imported on first use as `CodeWidget` is.
+  - GPUI:
+    - `weave-view` has `DisplayFormat::Plot` and `plot_series`, which follows Qt's rules. `render_json` writes the `(x, y)` points of each line as `series`.
+    - `weave-gpui` draws the lines itself on a `canvas`: all points scaled to fill the box, series coloured by the kit theme's `chart_1`–`chart_5`, and the y range and x range in the corners. The kit's `LineChart` has a categorical x axis and one series, so it doesn't fit.
+  - Tests:
+    - `test_declarations.py::test_plot_displays_round_trip_and_render_as_plots`;
+    - `test_view_parity.py::test_plot_rows_render_alike`, which compares the points Qt's curves hold with `series`;
+    - `weave-view` `plot_rows_draw_each_series_against_x_or_its_index`;
+    - `weave-gpui` `a_plot_display_draws_its_series_in_a_tall_box`.
+  - **Not done yet:** zoom and pan (Qt has both), axis ticks, a legend, and series streamed by range.
+  - Not checked by eye in a running window.
+- **Where M3 stands.** Every kind in the table above now has a declared form in both renderers. The done-when check (no manifest widget renders as `Widget::Opaque`) is not met, on purpose: the hand-written nodes keep their opaque rows until they move to definitions (M4), since most bundled nodes are moving to GPUI anyway.
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 

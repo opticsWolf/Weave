@@ -84,9 +84,11 @@ pub const VALUE_KINDS: [&str; 11] =
 pub const PATH_MODES: [&str; 3] = ["file", "folder", "save_file"];
 
 /// How a `display` shows its value: text as it is, rendered as Markdown,
-/// as source code (in its `language`), as a unified diff, or a table
-/// (`{"columns": [...], "rows": [[...]]}`, or bare rows under its `columns`).
-pub const DISPLAY_FORMATS: [&str; 5] = ["plain", "markdown", "code", "diff", "table"];
+/// as source code (in its `language`), as a unified diff, a table
+/// (`{"columns": [...], "rows": [[...]]}`, or bare rows under its `columns`),
+/// or a line plot (`{"x": [...] | null, "ys": [[...], ...]}`, or one series
+/// as a bare list of numbers).
+pub const DISPLAY_FORMATS: [&str; 6] = ["plain", "markdown", "code", "diff", "table", "plot"];
 
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];

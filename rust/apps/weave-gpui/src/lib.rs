@@ -86,7 +86,7 @@ pub mod theme_data;
 use weave_view::{
     actions,
     field_menu::{self, FieldCommand},
-    form::{list_items, table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
+    form::{list_items, plot_series, table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
@@ -473,6 +473,21 @@ fn item_json(v: &ItemValue) -> J {
         ItemValue::Float(f) => json!(f),
         ItemValue::Text(s) => json!(s.as_ref()),
     }
+}
+
+/// The smallest and largest x and y over every finite point of *series*
+/// (none: nothing to draw).
+fn plot_extent(series: &[(Vec<f64>, Vec<f64>)]) -> Option<(f64, f64, f64, f64)> {
+    let mut points = series.iter().flat_map(|(xs, ys)| xs.iter().zip(ys)).filter(|(x, y)| x.is_finite() && y.is_finite());
+    let (&x, &y) = points.next()?;
+    Some(points.fold((x, x, y, y), |(a, b, c, d), (&x, &y)| (a.min(x), b.max(x), c.min(y), d.max(y))))
+}
+
+/// A plot label: a number in at most four significant decimals.
+fn short_num(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_string() }
 }
 
 fn input_text(f: &Field) -> String {
@@ -1396,6 +1411,74 @@ impl WeaveWindow {
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
 
+    /// A plot display: each series a line, as Qt's plot widget draws them
+    /// ([`plot_series`]), scaled so all points fill the box, coloured by
+    /// the theme's chart colours, with the x and y ranges in the corners.
+    fn plot_box(&self, id: String, f: &Field, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let series = plot_series(&f.value);
+        let t = cx.theme();
+        let colors = [t.chart_1, t.chart_2, t.chart_3, t.chart_4, t.chart_5];
+        let (frame, muted) = (t.border, t.muted_foreground);
+        let ext = plot_extent(&series);
+        let shown = series.clone();
+        let painter = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let Some((x0, x1, y0, y1)) = ext else { return };
+                let pad = 6.0_f32;
+                let (w, h) = (f32::from(bounds.size.width) - 2.0 * pad, f32::from(bounds.size.height) - 2.0 * pad);
+                let at = |x: f64, y: f64| {
+                    let fx = if x1 > x0 { ((x - x0) / (x1 - x0)) as f32 } else { 0.5 };
+                    let fy = if y1 > y0 { ((y - y0) / (y1 - y0)) as f32 } else { 0.5 };
+                    point(bounds.origin.x + px(pad + fx * w), bounds.origin.y + px(pad + (1.0 - fy) * h))
+                };
+                for (i, (xs, ys)) in shown.iter().enumerate() {
+                    let mut b = round_stroke(1.5);
+                    let (mut started, mut drawn) = (false, false);
+                    for (&x, &y) in xs.iter().zip(ys) {
+                        if !(x.is_finite() && y.is_finite()) {
+                            started = false;
+                            continue;
+                        }
+                        if started {
+                            b.line_to(at(x, y));
+                            drawn = true;
+                        } else {
+                            b.move_to(at(x, y));
+                            started = true;
+                        }
+                    }
+                    if drawn {
+                        if let Ok(path) = b.build() {
+                            window.paint_path(path, colors[i % colors.len()]);
+                        }
+                    }
+                }
+            },
+        )
+        .size_full();
+        let label = |s: String| div().absolute().text_xs().text_color(muted).child(SharedString::from(s));
+        let mut plot = div()
+            .relative()
+            .w_full()
+            .h(height)
+            .border_1()
+            .border_color(frame)
+            .rounded_sm()
+            .debug_selector(sel(id))
+            .child(painter);
+        match ext {
+            Some((x0, x1, y0, y1)) => {
+                plot = plot
+                    .child(label(short_num(y1)).top_0().left_1())
+                    .child(label(short_num(y0)).bottom_0().left_1())
+                    .child(label(format!("{} \u{2026} {}", short_num(x0), short_num(x1))).bottom_0().right_1());
+            }
+            None => plot = plot.child(label("(no data)".into()).top_0().left_1()),
+        }
+        plot.into_any_element()
+    }
+
     /// A tree or a table, in `lace_widgets`' item view: a `tree` field's
     /// pick or ticks, a `table` field's cells (edited in place), a table
     /// display's rows. `height` fixes the box.
@@ -1815,6 +1898,10 @@ impl WeaveWindow {
                 let code = self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
                 row.items_start().child(div().flex_1().child(code))
             }
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                let plot = self.plot_box(format!("{prefix}field:{key}:plot"), f, px(180.0), cx);
+                row.items_start().child(div().flex_1().child(plot))
+            }
             Widget::List { .. } => {
                 let list = self.list_box(format!("{prefix}field:{key}:list"), uid, f, place, px(180.0), window, cx);
                 row.items_start().child(div().flex_1().child(list))
@@ -2012,6 +2099,11 @@ impl WeaveWindow {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
                 caption(row.items_start(), f).child(div().flex_1().child(code)).into_any_element()
+            }
+            Widget::Display { format: DisplayFormat::Plot, .. } => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let plot = self.plot_box(format!("{id}:plot"), f, h, cx);
+                caption(row.items_start(), f).child(div().flex_1().child(plot)).into_any_element()
             }
             Widget::List { .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);

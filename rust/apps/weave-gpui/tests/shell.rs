@@ -391,6 +391,26 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_plot_display_draws_its_series_in_a_tall_box(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    redeclare_op(
+        &mut s,
+        &m,
+        json!({}),
+        Some(json!({"kind": "display", "name": "curve", "role": "DISPLAY", "format": "plot",
+                    "default": {"x": [0, 1, 2], "ys": [[1, 4, 9], [2, 3]]}})),
+    );
+    let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    assert_eq!(after - before, weave_gpui::TALL_ROW, "a tall row on the node");
+    let plot = s.vcx.debug_bounds(leak(format!("node-field:{m}:curve:plot"))).expect("the plot on the node");
+    assert!(f32::from(plot.size.height) > 50.0, "a box to draw in");
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:curve:plot").is_some(), "in the inspector");
+}
+
+#[gpui_kit::test]
 fn a_list_field_adds_moves_removes_and_edits_its_items(cx: &mut TestAppContext) {
     use lace_widgets::views::ModelEvent;
     let mut s = open(cx, Box::new(Local::native()));

@@ -431,7 +431,9 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "int" => default.is_i64() || default.is_u64(),
         "bool" => default.is_boolean(),
         "text" | "path" | "markdown" | "code" | "action" => default.is_string(),
-        "display" if c.format.as_deref() == Some("table") => default.is_object() || default.is_array(),
+        "display" if matches!(c.format.as_deref(), Some("table" | "plot")) => {
+            default.is_object() || default.is_array() || default.is_null()
+        }
         "display" => default.is_string(),
         "table" => default.as_array().is_some_and(|rows| rows.iter().all(J::is_array)),
         "tree" if c.checkable == Some(true) => default.is_array(),

@@ -235,6 +235,20 @@ def test_tree_and_table_controls_round_trip_and_render(qapp):
     assert isinstance(w, TableValueWidget) and not w.editable() and w.columns() == ["x"]
 
 
+def test_plot_displays_round_trip_and_render_as_plots(qapp):
+    from weave.spec.fields import DISPLAY_FORMATS, Display, Role
+    from weave.widgetcore.spec_render import create_row_widget
+    assert "plot" in DISPLAY_FORMATS
+    shown = D.control_schema(Display("curve", format="plot", default={"x": [0, 1], "ys": [[2, 3]]}),
+                             Role.DISPLAY)
+    assert shown["format"] == "plot" and shown["default"] == {"x": [0, 1], "ys": [[2, 3]]}
+    assert D.control_schema(D.item_from_schema(json.loads(json.dumps(shown))), Role.DISPLAY) == shown
+    w = create_row_widget(shown)
+    assert type(w).__name__ == "ThemeAwarePlotWidget" and w.isEnabled()
+    curves = w.getPlotItem().listDataItems()
+    assert [[list(map(float, a)) for a in c.getData()] for c in curves] == [[[0.0, 1.0], [2.0, 3.0]]]
+
+
 def test_list_controls_round_trip_and_render_as_text_lists(qapp):
     from weave.spec.fields import Role, TextList
     from weave.widgets.text_list import TextListWidget
