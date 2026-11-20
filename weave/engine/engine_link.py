@@ -478,6 +478,23 @@ class EngineNode:
 
 
 
+class GhostView(EngineNode):
+    """A ghost's place in the engine when the document built its node
+    itself (a native kind, or a plugin component's): the ghost only shows
+    it. The engine node keeps its kernel, ports, parameters, title and
+    state, so the session saves it back as it was loaded; the ghost's own
+    shape (its marked title, its DISABLED state, its port types) stays in
+    the view. Opaque, as a ghost computes nothing."""
+
+    __slots__ = ()
+
+    def adopt_state(self, node: Any) -> None:
+        """The engine node's flags are its own."""
+
+    def sync_ports(self, node: Any) -> None:
+        """The engine node has its own ports (the wires use their names)."""
+
+
 class EngineLink(EngineNode):
     """A canvas node's place in an engine: its id, kernel and cache view."""
 

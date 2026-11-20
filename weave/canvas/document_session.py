@@ -152,6 +152,8 @@ def save(serializer: Any, canvas: Any, view: Any = None) -> str:
         history.set_meta_quiet(state.uid, (pos.x(), pos.y()), size,
                                bool(getattr(node, "is_minimized", False)))
         history.set_color_quiet(state.uid, _live_color(node))
+        if getattr(node, "is_ghost", False):
+            continue    # a ghost's title is marked; the engine keeps the saved one
         try:
             engine.set_title(state.id, node._get_title_text())
         except Exception:  # noqa: BLE001 - a title is cosmetic

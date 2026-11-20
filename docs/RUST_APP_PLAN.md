@@ -228,6 +228,31 @@ This is the review's Phase 2. It keeps current users on the new engine while the
   - Explained, from the File menu note above: in the panels test a panel docked under the canvas makes the canvas short, so the canvas menu scrolls. An entry past its visible end is laid out but cannot be clicked. The greyed Paste pushed Panels one row further, so that test now picks the entry with the keyboard. In the app the menu scrolls, but it does not scroll a keyboard-highlighted entry into view; that is a small gap.
   - Not checked by eye in a running window.
 - With that, M2's smaller parity items are all done. What remains for M2 is its *done when*: a mixed Rust/Python graph evaluated in a built `weave-gpui.exe` with a bundled runtime, then round-tripped through the Qt app. That needs a hand-made `runtime/` folder, or M8's packaging.
+- **Done: M2's *done when*, checked end to end** (`rust/apps/weave-gpui/tools/smoke_bundled.py`, PASSED on Windows).
+  - The script lays out an app folder by hand, as M8's installer will:
+    - the built `weave-gpui.exe` (`--features plugins`);
+    - `runtime/python`, a copy of the standalone CPython the dev interpreter was made from, with no third-party packages;
+    - `runtime/site-packages/weave`, without its plugins.
+  - It writes a plugin set of two `@node` functions (`SmokeGain`, `SmokePid`). Through the `weave-control` binary it then authors two chains, `weave.core.constant` → `SmokeGain` → native arithmetic, plus `SmokePid`.
+  - `weave-gpui.exe --evaluate OUT` (new) loads a session, evaluates it in parallel, prints the report and every node's computed outputs, and saves to OUT. It exits 1 if a node failed or stayed dirty.
+  - The script runs it with no Python reachable: none on `PATH`, no `WEAVE_PYTHON`, `PYTHONPATH` or `PYTHONHOME`. It checks that the app chose its bundled runtime and that the chains computed 16 and 30.
+  - It then opens the result in the Qt canvas host (`serve --canvas`) and saves it from there, and evaluates that file in `weave-gpui.exe` again. After each step, the nodes (class, title, place, values) and the wires must be unchanged.
+  - Bugs found and fixed on the way:
+    - **A control-API load waited on a dialog.** `session.load` on a Qt canvas went through File → Open's load summary, a modal box. Offscreen nobody can close it, so `serve --canvas --session` with a missing class never listened. In the Qt app it would also stop an API client until a person answered. API loads are now quiet (`load_file(quiet=True)`): no summary box, and no Recent Files entry for the temporary file. The caller gets the placeholders in the reply.
+    - **`serve --canvas --plugins` loaded its sets after the session.** The session's plugin nodes came up as ghosts. The host now calls `plugins.load` first.
+    - **A native node the Qt canvas has no class for lost its values.** `weave.core.constant` is one example. The canvas's document builds it natively (the native catalog comes before the canvas's factory), and the canvas shows it as a ghost. The ghost then bound to the engine node as a normal node would: it swapped the kernel and pushed in its ports, its empty params, its DISABLED state and its "⟨?⟩" title. The session saved those. A ghost over a node the document built itself is now a `GhostView`: the node is made opaque, and keeps its kernel, ports, params, title and state. Ghosts over placeholders were already safe, because the document saves a placeholder's loaded entry.
+    - **weave-gpui could not open a Python plugin node the Qt app had saved.** The Qt record (`state_api`, and `get_state()` as an object) reached the plugin kernel as if it were plugin state, and computing failed with "saved state (api 0) is not readable". `PluginKernel` now reads a Qt canvas record as no plugin state; the values are in the document part.
+  - Tests:
+    - `test_document_session.py::test_a_native_node_with_no_canvas_class_is_written_back_unchanged`;
+    - `test_canvas_host.py::test_a_session_with_a_missing_class_loads_without_a_dialog`;
+    - `weave-provider` `kernel::tests::a_qt_canvas_record_is_no_plugin_state_and_its_own_record_is`.
+
+    Each of the first two fails with its fix taken out.
+  - Not covered:
+    - The fix in the native catalog's order is Python-side only. A `weave_rs` built with a canvas-aware factory could make such nodes placeholders instead.
+    - The Qt app shows those native nodes as ghosts that do not compute. A real Qt view for native kinds belongs to M4.
+    - Only checked on Windows, with the debug build.
+    - Unrelated and already failing before this work: `weave-provider` `conform::a_native_kernel_that_ignores_cancellation_is_reported` (line 84, the `DemoCounter` WL211 check).
 
 ### M3 — Custom widgets as declared control kinds (4–6 weeks, incremental)
 

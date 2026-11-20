@@ -39,7 +39,7 @@ import threading
 import weakref
 from typing import Any, Dict, List, Optional, Tuple
 
-from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode, PendingKernel
+from weave.engine.engine_link import CanvasKernel, EngineLink, EngineNode, GhostView, PendingKernel
 from weave.logger import get_logger
 
 try:  # the compiled extension (rust/crates/weave-py)
@@ -411,7 +411,10 @@ class CanvasEngine:
         makes this canvas keep the Python dirty walk (:attr:`walks`)."""
         if getattr(node, "_engine_state", None) is not None:
             return False
-        if eligible(node):
+        built = self._built_for_ghost(node)
+        if built is not None:
+            state = GhostView(self.engine, built, node.get_uuid_string(), host=self)
+        elif eligible(node):
             state = self._link(node)
         elif foreign_eligible(node):
             state = self._foreign(node)
@@ -428,6 +431,21 @@ class CanvasEngine:
         self._by_eid[state.id] = ref
         self._wire_around(node)
         return True
+
+    def _built_for_ghost(self, node: Any) -> Optional[int]:
+        """The engine node the document built itself for the ghost *node*
+        (a native kind or a plugin component's, which the canvas has no
+        class for), made opaque; ``None`` when *node* is no ghost, or its
+        node is a placeholder (opaque already: it saves its loaded entry)
+        or none is waiting."""
+        if not getattr(node, "is_ghost", False):
+            return None
+        uid = node.get_uuid_string()
+        waiting = self.engine.find_uid(uid) if uid else None
+        if waiting is None or waiting in self._by_eid or self.engine.is_opaque(waiting):
+            return None
+        self.engine.set_opaque(waiting, True)
+        return waiting
 
     def _add_engine_node(self, node: Any, kernel: CanvasKernel) -> Tuple[int, str]:
         """The node's place in the engine: the one the document made for its

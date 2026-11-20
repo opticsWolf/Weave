@@ -216,7 +216,7 @@ class CanvasHost(PluginHooks):
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(text)
-            self.file_ops.load_file(path)
+            self.file_ops.load_file(path, quiet=True)
         finally:
             try:
                 os.unlink(path)

@@ -164,6 +164,15 @@ impl PluginKernel {
                 self.stale = None;
                 return Ok(());
             }
+            // The Qt canvas's record of the node (its `state_api`, and its
+            // `get_state()` as an object), as a session the Qt app saved
+            // holds: no plugin state, as the parameters and layout are in
+            // the document part.
+            Value::Map(m) if !m.contains_key("api") && m.contains_key("state_api") => {
+                self.state = None;
+                self.stale = None;
+                return Ok(());
+            }
             Value::Map(m) => {
                 let api = m.get("api").and_then(Value::as_f64).map(|a| a as u32);
                 let text = match m.get("state") {
@@ -301,6 +310,54 @@ mod tests {
 
     fn f(x: f64) -> Value {
         Value::Float(x)
+    }
+
+    struct NoBackend;
+    impl Backend for NoBackend {
+        fn describe(&self) -> String {
+            "none".into()
+        }
+        fn revision(&self) -> &str {
+            "weave-node 1.1"
+        }
+        fn declarations(&self) -> &[weave_core::declaration::Declaration] {
+            &[]
+        }
+        fn compute(
+            &self,
+            _: &str,
+            _: Vec<(String, Sdk)>,
+            _: serde_json::Map<String, Json>,
+            _: Option<String>,
+            _: &mut dyn weave_node::Host,
+        ) -> Result<Vec<(String, Sdk)>, String> {
+            Err("no backend".into())
+        }
+        fn migrate(&self, _: &str, _: u32, _: &str) -> Result<String, String> {
+            Err("no migration".into())
+        }
+        fn threads(&self) -> usize {
+            1
+        }
+    }
+
+    fn kernel() -> PluginKernel {
+        PluginKernel::new(Arc::new(NoBackend), "Gain", vec![("x".into(), "float".into())], 1)
+    }
+
+    #[test]
+    fn a_qt_canvas_record_is_no_plugin_state_and_its_own_record_is() {
+        let record = Value::from_json(&serde_json::json!({
+            "class": "Gain", "version": 1, "state_api": 1,
+            "state": {"title": "Gain", "widget_data": {"k": 3.0}},
+        }));
+        let mut k = kernel();
+        k.set_state(&record);
+        assert!(k.stale.is_none() && k.state.is_none(), "a session the Qt app saved opens");
+        k.set_state(&state_value(1, Some(&"s".to_string())));
+        assert_eq!(k.state_text(), Some("s"));
+        k.set_state(&Value::from_json(&serde_json::json!({"state": "s"})));
+        assert!(k.stale.is_some(), "a record without its api is still refused");
     }
 
     #[test]

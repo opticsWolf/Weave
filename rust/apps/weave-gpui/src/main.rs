@@ -30,6 +30,12 @@
 //! `dark`), or a theme file (`--theme FILE.json`); the toolbar switches
 //! palette and geometry live, and the canvas menu's Themes entry picks a
 //! theme or loads a file. Without `--theme`, the last one chosen.
+//!
+//! `--evaluate OUT` opens no window: it evaluates the session (in
+//! parallel, in the same host, plugin sets and Python workers the window
+//! would use), writes it to OUT as Save would, prints `graph.evaluate`'s
+//! report, and exits 0 when no node failed or was left dirty. A packaged
+//! app is checked with it (`tools/smoke_bundled.py`).
 
 use std::time::Duration;
 
@@ -80,9 +86,55 @@ fn local_with_plugins(_: Vec<std::path::PathBuf>, _: Option<std::path::PathBuf>,
     std::process::exit(2)
 }
 
+/// `--evaluate OUT`: evaluate, write the session to *out* (with the file's
+/// own *sections*, as Save does), and say how it went (the exit code).
+/// Prints the evaluation's report, then each node's computed outputs
+/// (`{uid: {output: value}}`), a line of JSON each.
+fn evaluate_to(client: &mut dyn Client, out: &str, sections: serde_json::Value) -> i32 {
+    let report = match client.call("graph.evaluate", json!({"parallel": true})) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("weave-gpui: evaluate: {e}");
+            return 1;
+        }
+    };
+    println!("{report}");
+    let mut values = serde_json::Map::new();
+    if let Ok(graph) = client.call("graph.describe", json!({})) {
+        for node in graph["nodes"].as_array().into_iter().flatten() {
+            let uid = node["uid"].as_str().unwrap_or_default();
+            let mut ports = serde_json::Map::new();
+            for port in node["outputs"].as_array().into_iter().flatten() {
+                let name = port["name"].as_str().unwrap_or_default();
+                if let Ok(cached) = client.call("node.cached", json!({"uid": uid, "port": name})) {
+                    ports.insert(name.to_string(), cached["value"].clone());
+                }
+            }
+            values.insert(uid.to_string(), ports.into());
+        }
+    }
+    println!("{}", serde_json::Value::Object(values));
+    let params = if sections.is_object() { json!({"sections": sections}) } else { json!({}) };
+    let text = match client.call("session.save", params) {
+        Ok(saved) => saved["text"].as_str().unwrap_or_default().to_string(),
+        Err(e) => {
+            eprintln!("weave-gpui: save: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = std::fs::write(out, text) {
+        eprintln!("weave-gpui: cannot write {out}: {e}");
+        return 1;
+    }
+    let failed = report["errors"].as_array().is_some_and(|e| !e.is_empty())
+        || report["dirty"].as_array().is_some_and(|d| !d.is_empty());
+    i32::from(failed)
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let (mut connect, mut session) = (None, None);
+    let mut evaluate: Option<String> = None;
     let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     let mut python_exe: Option<std::path::PathBuf> = None;
@@ -94,12 +146,13 @@ fn main() {
             "--load" => load.extend(args.next()),
             "--python" => python_exe = args.next().map(Into::into),
             "--session" => session = args.next(),
+            "--evaluate" => evaluate = args.next(),
             "--theme" => theme = args.next(),
             "--plugins" => roots.extend(args.next().map(Into::into)),
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT | --legacy [--load MODULE ...]] [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
+                println!("weave-gpui [--connect HOST:PORT | --legacy [--load MODULE ...]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
@@ -170,6 +223,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+    if let Some(out) = evaluate {
+        let sections = opened.map(|(_, s)| s).unwrap_or_default();
+        let code = evaluate_to(client.as_mut(), &out, sections);
+        // The Qt canvas host stops as the window would close.
+        drop(qt_host);
+        std::process::exit(code);
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
     if let Some(t) = theme.as_deref().filter(|t| weave_gpui::theme::NodeTheme::by_name(t).is_none()) {

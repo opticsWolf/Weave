@@ -237,6 +237,32 @@ def test_a_missing_class_is_a_placeholder_written_back_unchanged(engine_flags):
     assert _serializer(loaded).serialize(loaded) == text, "written back unchanged"
 
 
+def test_a_native_node_with_no_canvas_class_is_written_back_unchanged(engine_flags):
+    """A native kind (``weave.core.constant``) the canvas has no class for:
+    the document builds it, the canvas shows it as a ghost, and the ghost
+    leaves the node alone -- its value, title, state and ports save back
+    as they were loaded, not as the ghost shows them."""
+    from weave.engine.rust_document import RustDocument
+    from weave.library.python_math import PythonArithmeticNode
+    doc = RustDocument()
+    const = doc.add("weave.core.constant", pos=(0, 0))
+    doc.set_param(const, "value", 2.0)
+    arith = doc.add(PythonArithmeticNode, pos=(300, 0))
+    doc.connect(const, "out", arith, "A")
+    doc.settle()
+    text = doc.save()
+    canvas, report = _reload(text)
+    assert [n["placeholder"] for n in report.document["nodes"]] == [False, False], "the document built it"
+    assert report.counts.get("missing") == 1, "the canvas shows it as a ghost"
+    saved = json.loads(_serializer(canvas).serialize(canvas))
+
+    def part(data, uid):
+        entry = next(n for n in data["nodes"] if n["id"] == uid)["document"]
+        return {k: entry[k] for k in ("class", "title", "state", "inputs", "outputs", "params")}
+    assert part(saved, const) == part(json.loads(text), const)
+    assert saved["connections"] == json.loads(text)["connections"]
+
+
 def test_a_canvas_without_the_engine_opens_a_document_session(engine_flags, monkeypatch):
     canvas = _canvas()
     _session(canvas, grouped=True)

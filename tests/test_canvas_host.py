@@ -76,3 +76,45 @@ def test_a_canvas_host_serves_a_session_of_qt_node_classes_and_stops_after_its_c
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_a_session_with_a_missing_class_loads_without_a_dialog(tmp_path):
+    """The load summary a person gets on File → Open is no part of an API
+    load: offscreen, nobody could close it, and the host never listened."""
+    proc, addr = _start("--bundled")
+    try:
+        host, port = addr.rsplit(":", 1)
+        with ControlClient.connect(host, int(port)) as c:
+            c.call("node.add", kind="PythonArithmeticNode", pos=[10, 20])
+            data = json.loads(c.call("session.save")["text"])
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)
+    data["nodes"][0]["class"] = data["nodes"][0]["document"]["class"] = "NoSuchPluginNode"
+    session = tmp_path / "missing.json"
+    session.write_text(json.dumps(data), encoding="utf-8")
+
+    proc = subprocess.Popen([sys.executable, "-m", "weave.control", "serve", "--canvas", "--bundled",
+                             "--session", str(session)],
+                            cwd=ROOT, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    heard: list = []
+
+    def listen() -> None:
+        for line in proc.stderr:
+            if line.startswith(LISTENING) and not heard:
+                heard.append(line[len(LISTENING):].strip())
+    threading.Thread(target=listen, daemon=True).start()
+    try:
+        for _ in range(1200):
+            if heard or proc.poll() is not None:
+                break
+            threading.Event().wait(0.1)
+        assert heard, "the host did not listen: the load waited on a dialog"
+        addr = heard[0]
+        host, port = addr.rsplit(":", 1)
+        with ControlClient.connect(host, int(port)) as c:
+            loaded = c.call("session.load", text=json.dumps(data))
+            assert [n["placeholder"] for n in loaded["nodes"]] == [True]
+    finally:
+        proc.kill()
+        proc.wait(timeout=30)

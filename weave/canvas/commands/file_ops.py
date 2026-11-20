@@ -202,16 +202,21 @@ class FileCommandsMixin(CommandsBase):
         """Public API: load via file dialog."""
         self.cmd_open()
 
-    def load_file(self, filepath: str) -> None:
+    def load_file(self, filepath: str, *, quiet: bool = False) -> None:
         """Public API: load from a specific path.
 
         Clears the canvas and closes the open panels first, as File →
         Open does: the file replaces the document, and a node or panel
         (pinned ones included) left over would outlive the document it
         belonged to.
+
+        *quiet* is for a load no person asked for (the control API's
+        ``session.load``): no summary dialog, which would wait on a
+        person who may not be there, and no Recent Files entry. The
+        caller reads :attr:`_load_report` instead.
         """
         self._clear_canvas_silent()
-        self._do_load(filepath)
+        self._do_load(filepath, quiet=quiet)
 
     def save_file(self, filepath: str) -> None:
         """Public API: save to a specific path."""
@@ -243,7 +248,7 @@ class FileCommandsMixin(CommandsBase):
         else:
             log.error(f"Save failed: {filepath}")
 
-    def _do_load(self, filepath: str) -> None:
+    def _do_load(self, filepath: str, *, quiet: bool = False) -> None:
         serializer = self._get_serializer()
         if serializer is None:
             log.warning("Cannot load: serializer unavailable.")
@@ -259,13 +264,15 @@ class FileCommandsMixin(CommandsBase):
 
         if success:
             self.current_filepath = filepath
-            self._add_to_file_history(filepath)
+            if not quiet:
+                self._add_to_file_history(filepath)
             self._undo_manager.clear()
             self._undo_manager.wire_existing_nodes()
             self._undo_manager.snapshot_widget_baselines()
             self._undo_manager.mark_clean()
             log.info(f"Graph loaded from: {filepath}")
-            self._show_load_summary()
+            if not quiet:
+                self._show_load_summary()
         else:
             log.error(f"Load failed: {filepath}")
 

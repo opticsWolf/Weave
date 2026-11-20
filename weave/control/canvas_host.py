@@ -79,6 +79,13 @@ def run(args: Any) -> int:
         options["plugin_roots"] = args.plugins
     # The draft too: the GPUI window uses its methods where a host has them.
     control = serve_canvas(canvas, drafts=True, **options)
+    if args.plugins is not None:
+        # The sets first: the session's nodes may be of their kinds.
+        report = control.call("plugins.load")
+        for line in report.get("sets", ()):
+            if line.get("outcome") not in ("loaded", "unchanged"):
+                print(f"weave-control: plugin set {line.get('id')}: {line.get('outcome')} "
+                      f"{line.get('reason', '')}".rstrip(), file=sys.stderr)
     if args.session:
         with open(args.session, encoding="utf-8") as f:
             text = f.read()
