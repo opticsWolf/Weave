@@ -53,6 +53,7 @@ PILOT_MODULES = (
     "weave.library.list_generators",
     "weave.library.paths",
     "weave.library.text_files", "weave.library.advanced_text_files", "weave.library.folder_list",
+    "weave.library.long_task", "weave.library.markdown",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -741,6 +742,114 @@ def test_folder_list_restores_a_graph_saved_by_the_hand_written_node():
         state["widget_data"]["folder_paths"] = ["D:/data/a", "D:/data/b"]   # the old node's shape
         again.restore_state(state)
         assert again._widget_core.get_port_value("folder_paths") == ["D:/data/a", "D:/data/b"]
+    finally:
+        node.cleanup()
+        again.cleanup()
+
+
+def test_long_task_passes_its_input_through_and_can_fail_at_the_end():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.long_task import LongRunningTaskNode
+    from weave.spec.headless import instantiate
+
+    upstream = HeadlessNode(outputs=["out"])
+    upstream.set_output("out", {"payload": 7})
+    task = instantiate(LongRunningTaskNode)
+    connect(upstream.output("out"), task.input("in"))
+    task.set_param("duration_s", 0.1)
+    assert task.request_data("out") == {"payload": 7}
+    assert task.request_data("elapsed") >= 0.1
+    assert task.displays["status_text"] == "Done ✓"
+    assert task.displays["progress"] == 1.0
+
+    task.set_param("fail_at_end", True)
+    task.request_data("out")
+    error, _tb = task.last_error
+    assert isinstance(error, RuntimeError) and "intentional failure" in str(error)
+    assert task.displays["status_text"] == "Failed ⚠"
+
+
+def test_long_task_restores_a_graph_saved_by_the_hand_written_node():
+    _app()
+    from weave.library.long_task import LongRunningTaskNode
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(LongRunningTaskNode)
+    node, again = cls(), cls()
+    try:
+        roles = {name: (b.role.name, type(b.widget).__name__)
+                 for name, b in node._widget_core.bindings().items()}
+        assert roles == {
+            "duration_s": ("INTERNAL", "QDoubleSpinBox"),
+            "respect_cancel": ("INTERNAL", "QCheckBox"),
+            "fail_at_end": ("INTERNAL", "QCheckBox"),
+            "status_text": ("DISPLAY", "QLabel"),
+            "progress": ("DISPLAY", "QProgressBar"),
+        }
+        state = node.get_state()
+        # The old node's shape: the same three persisted keys.
+        state["widget_data"].update(duration_s=12.5, respect_cancel=False, fail_at_end=True)
+        again.restore_state(state)
+        core = again._widget_core
+        assert (core.get_port_value("duration_s"), core.get_port_value("respect_cancel"),
+                core.get_port_value("fail_at_end")) == (12.5, False, True)
+    finally:
+        node.cleanup()
+        again.cleanup()
+
+
+def test_markdown_display_and_input_render_and_pass_text_on():
+    from weave.engine.headless import connect
+    from weave.library.markdown import MarkdownDisplayNode, MarkdownInputNode
+    from weave.spec.headless import instantiate
+
+    source = instantiate(MarkdownInputNode)
+    show = instantiate(MarkdownDisplayNode)
+    connect(source.output("markdown"), show.input("markdown"))
+    assert "Waiting for Markdown data" in show.request_data("html")
+    source.set_param("internal_markdown", "# Title\n\nSome **bold** text.")
+    assert source.request_data("markdown") == "# Title\n\nSome **bold** text."
+    html = show.request_data("html")
+    assert "<h1" in html and "<strong>bold</strong>" in html
+    assert show.displays["rendered_html"] == "# Title\n\nSome **bold** text."
+
+
+def test_markdown_edit_takes_a_new_upstream_text_then_local_edits():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.markdown import MarkdownEditInputNode
+    from weave.spec.headless import instantiate
+
+    upstream = HeadlessNode(outputs=["out"])
+    upstream.set_output("out", "from upstream")
+    edit = instantiate(MarkdownEditInputNode)
+    connect(upstream.output("out"), edit.input("markdown_in"))
+    assert edit.request_data("markdown_out") == "from upstream"
+    assert edit.param("internal_markdown") == "from upstream", "written into the editor"
+    edit.set_param("internal_markdown", "edited locally")
+    assert edit.request_data("markdown_out") == "edited locally", "same upstream: the edit wins"
+    upstream.set_output("out", "newer upstream")
+    edit.set_dirty("upstream")
+    assert edit.request_data("markdown_out") == "newer upstream"
+    assert edit.param("internal_markdown") == "newer upstream"
+
+
+@pytest.mark.parametrize("kind", ["MarkdownInputNode", "MarkdownEditInputNode"])
+def test_markdown_editors_restore_a_graph_saved_by_the_hand_written_nodes(kind):
+    _app()
+    from weave.library import markdown
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(getattr(markdown, kind))
+    node, again = cls(), cls()
+    try:
+        b = node._widget_core.bindings()["internal_markdown"]
+        assert (b.role.name, type(b.widget).__name__) == ("INTERNAL", "MarkdownWidget")
+        state = node.get_state()
+        # The old nodes' shape: the text in widget_data, plus a copy (and,
+        # for the edit node, the last upstream text) the new nodes ignore.
+        state["widget_data"]["internal_markdown"] = "# Saved\n\ntext"
+        state["markdown_content"] = "# Saved\n\ntext"
+        state["last_input_val"] = None
+        again.restore_state(state)
+        assert again._widget_core.get_port_value("internal_markdown") == "# Saved\n\ntext"
     finally:
         node.cleanup()
         again.cleanup()

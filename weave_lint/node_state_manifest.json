@@ -216,15 +216,15 @@
       "suite": "weave.library.markdown",
       "file": "weave/library/markdown.py",
       "state_api": 1,
-      "signature": "sha256:68ebff7c3b72e49d679c15913b80f410cb39934623b951844b4611f8a58b4f3f",
-      "declaration_signature": "sha256:19d75747e6067aa044d341050f55c9c6cf2dc5979c3e813fc63e8c131b3e9f89"
+      "signature": "sha256:604ea371841ce967c5df528a66bc48f576657a7f1d088f6234de8857d08e974a",
+      "declaration_signature": "sha256:404f94fd9c4514ecb3ebae1b002774d8cbc8ca8f3c4d3f32398e00eca5c4832d"
     },
     "MarkdownInputNode": {
       "suite": "weave.library.markdown",
       "file": "weave/library/markdown.py",
       "state_api": 1,
-      "signature": "sha256:8f68719142648e641a23aa1b3bf8f37f3386e0ed3dda645e79f2ff3bd0172316",
-      "declaration_signature": "sha256:33ad286d19400c93a888d203269a9c0a2e2b64ec2112957bab5ee0fc837ad9c4"
+      "signature": "sha256:c7aa4e924802c9782d2e9892268be0ab82bfaed5b4db24982f6659fe6feb4c2e",
+      "declaration_signature": "sha256:ac6271f3b858b460d39b06cfe1ae8e74b2a62a7b1b8b63ee7779efaa30f3393c"
     },
     "MathConstantNode": {
       "suite": "weave.plugins.numpy.nodes.constant",

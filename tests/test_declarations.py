@@ -184,14 +184,13 @@ def test_markdown_controls_round_trip_and_render_as_markdown_widgets(qapp):
         Display("d", format="html")
 
 
-def test_a_probed_markdown_readout_is_a_markdown_display(qapp):
+def test_the_markdown_nodes_declare_a_markdown_display_and_editor(qapp):
     from weave.library.markdown import MarkdownDisplayNode, MarkdownInputNode
-    shown = {c["name"]: c for c in D.probe(MarkdownDisplayNode)["controls"] if c.get("name")}
+    shown = {c["name"]: c for c in D.declare_class(MarkdownDisplayNode)["controls"] if c.get("name")}
     assert (shown["rendered_html"]["kind"], shown["rendered_html"]["format"]) == ("display", "markdown")
-    # An editor keeps its saved state's signature until M4 declares it.
-    edited = {c["name"]: c for c in D.probe(MarkdownInputNode)["controls"] if c.get("name")}
-    assert (edited["internal_markdown"]["kind"], edited["internal_markdown"]["widget_class"]) == \
-        ("widget", "MarkdownWidget")
+    edited = {c["name"]: c for c in D.declare_class(MarkdownInputNode)["controls"] if c.get("name")}
+    assert (edited["internal_markdown"]["kind"], edited["internal_markdown"]["role"]) == \
+        ("markdown", "INTERNAL")
 
 
 def test_code_controls_round_trip_and_render_as_code_widgets(qapp):
