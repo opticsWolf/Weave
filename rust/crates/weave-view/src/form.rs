@@ -59,10 +59,16 @@ pub enum Widget {
     },
     /// Markdown text: shown rendered, edited as its source.
     Markdown,
-    /// A read-only readout; `markdown` renders it (and is never muted).
+    /// Source code in an editor, highlighted as `language` where the front
+    /// end can.
+    Code {
+        language: String,
+    },
+    /// A read-only readout, shown as its `format` says (only a plain one
+    /// can be muted).
     Display {
         muted: bool,
-        markdown: bool,
+        format: DisplayFormat,
     },
     Progress,
     Action {
@@ -79,6 +85,31 @@ pub enum Widget {
     Opaque {
         class: String,
     },
+}
+
+/// How a [`Widget::Display`] shows its text (`DISPLAY_FORMATS`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DisplayFormat {
+    /// As it is: a label.
+    Plain,
+    /// Rendered as Markdown.
+    Markdown,
+    /// A source listing in `language`.
+    Code { language: String },
+    /// A unified diff, added and removed lines marked.
+    Diff,
+}
+
+impl DisplayFormat {
+    /// The format's name in a control-schema row.
+    pub fn name(&self) -> &'static str {
+        match self {
+            DisplayFormat::Plain => "plain",
+            DisplayFormat::Markdown => "markdown",
+            DisplayFormat::Code { .. } => "code",
+            DisplayFormat::Diff => "diff",
+        }
+    }
 }
 
 /// One row of a form.
@@ -112,15 +143,17 @@ impl Field {
                 | Widget::Text { .. }
                 | Widget::Path { .. }
                 | Widget::Markdown
+                | Widget::Code { .. }
         )
     }
 
-    /// How tall the row is drawn on a node: a Markdown editor or view is
-    /// a tall box, as Qt's `MarkdownWidget` is.
+    /// How tall the row is drawn on a node: a Markdown or code editor or
+    /// view is a tall box, as Qt's `MarkdownWidget` and `CodeWidget` are.
     pub fn row_size(&self) -> RowSize {
-        match self.widget {
+        match &self.widget {
             Widget::Separator => RowSize::Separator,
-            Widget::Markdown | Widget::Display { markdown: true, .. } => RowSize::Tall,
+            Widget::Markdown | Widget::Code { .. } => RowSize::Tall,
+            Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             _ => RowSize::Field,
         }
     }
@@ -163,13 +196,17 @@ impl Field {
                 });
                 json!(index.map_or(if items.is_empty() { -1 } else { 0 }, |i| i as i64))
             }
-            Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown => J::String(match value {
-                J::Null => String::new(),
-                J::String(s) => s.clone(),
-                other => py_str(other),
-            }),
-            // Qt's Markdown view takes `str(value or "")`.
-            Widget::Display { markdown: true, .. } if !truthy(value) => J::String(String::new()),
+            Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown | Widget::Code { .. } => {
+                J::String(match value {
+                    J::Null => String::new(),
+                    J::String(s) => s.clone(),
+                    other => py_str(other),
+                })
+            }
+            // Qt's Markdown and code views take `str(value or "")`.
+            Widget::Display { format, .. } if *format != DisplayFormat::Plain && !truthy(value) => {
+                J::String(String::new())
+            }
             Widget::Display { .. } => J::String(py_str(value)),
             Widget::Progress => {
                 let f = value.as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -262,6 +299,11 @@ fn st(row: &J, key: &str) -> String {
     row.get(key).and_then(J::as_str).unwrap_or_default().to_string()
 }
 
+/// A code row's language: `python` when it names none.
+fn language(row: &J) -> String {
+    row.get("language").and_then(J::as_str).filter(|l| !l.is_empty()).unwrap_or("python").to_string()
+}
+
 fn num(row: &J, key: &str, default: f64) -> f64 {
     row.get(key).and_then(J::as_f64).unwrap_or(default)
 }
@@ -317,9 +359,16 @@ pub fn field(row: &J) -> Field {
             placeholder: st(row, "placeholder"),
         },
         "markdown" => Widget::Markdown,
+        "code" => Widget::Code { language: language(row) },
         "display" => {
-            let markdown = row.get("format").and_then(J::as_str) == Some("markdown");
-            Widget::Display { muted: !markdown && row.get("muted").and_then(J::as_bool).unwrap_or(true), markdown }
+            let format = match row.get("format").and_then(J::as_str) {
+                Some("markdown") => DisplayFormat::Markdown,
+                Some("code") => DisplayFormat::Code { language: language(row) },
+                Some("diff") => DisplayFormat::Diff,
+                _ => DisplayFormat::Plain,
+            };
+            let plain = format == DisplayFormat::Plain;
+            Widget::Display { muted: plain && row.get("muted").and_then(J::as_bool).unwrap_or(true), format }
         }
         "progress" => Widget::Progress,
         "action" => Widget::Action { enabled: row.get("enabled").and_then(J::as_bool).unwrap_or(true) },
@@ -516,9 +565,16 @@ impl Form {
                         Widget::Markdown => {
                             o.insert("value".into(), f.value.clone());
                         }
-                        Widget::Display { markdown, .. } => {
-                            if *markdown {
-                                o.insert("format".into(), json!("markdown"));
+                        Widget::Code { language } => {
+                            o.insert("language".into(), json!(language));
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::Display { format, .. } => {
+                            if *format != DisplayFormat::Plain {
+                                o.insert("format".into(), json!(format.name()));
+                            }
+                            if let DisplayFormat::Code { language } = format {
+                                o.insert("language".into(), json!(language));
                             }
                             o.insert("value".into(), f.value.clone());
                             o.insert("enabled".into(), json!(f.enabled));

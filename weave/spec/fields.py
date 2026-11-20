@@ -37,7 +37,7 @@ from typing import Any, ClassVar, Optional, Tuple, Union
 __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
-    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown",
+    "Float", "Int", "Bool", "Choice", "Text", "Path", "PATH_MODES", "Markdown", "Code",
     "Display", "DISPLAY_FORMATS", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Role",
@@ -274,9 +274,25 @@ class Markdown(ValueControl):
     kind: ClassVar[str] = "markdown"
 
 
+@dataclass(frozen=True)
+class Code(ValueControl):
+    """Source code in an editor: a monospaced box with line numbers and,
+    where the front end can, syntax highlighting for ``language``
+    (``"python"``, ``"rust"``, ``"json"``, ...). The value is the text.
+    For a read-only listing, use ``Display(format="code")``.
+    """
+    _: KW_ONLY
+    default: str = ""
+    language: str = "python"
+    debounce_ms: int = 300
+
+    datatype: ClassVar[str] = "string"
+    kind: ClassVar[str] = "code"
+
+
 #: How a :class:`Display` shows its text
 #: (``weave_core::declaration::DISPLAY_FORMATS``).
-DISPLAY_FORMATS = ("plain", "markdown")
+DISPLAY_FORMATS = ("plain", "markdown", "code", "diff")
 
 
 @dataclass(frozen=True)
@@ -285,12 +301,15 @@ class Display(Control):
 
     Never persisted and never an input: it is recomputed on every run.
     ``muted`` renders it de-emphasised (the usual status-line look).
-    ``format="markdown"`` renders the text as Markdown.
+    ``format="markdown"`` renders the text as Markdown, ``format="code"``
+    as a source listing in ``language``, and ``format="diff"`` as a
+    unified diff with added and removed lines marked.
     """
     _: KW_ONLY
     default: str = ""
     muted: bool = True
     format: str = "plain"
+    language: str = "python"
 
     persisted: ClassVar[bool] = False
     datatype: ClassVar[str] = "string"

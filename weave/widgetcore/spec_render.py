@@ -41,6 +41,7 @@ from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
+from weave.library.code.widgets.code_widget import CodeWidget
 from weave.widgets.markdown_widget import MarkdownWidget
 from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
@@ -71,6 +72,7 @@ WIDGET_FOR_KIND: Dict[str, type] = {
     "text": QLineEdit,
     "path": PathPickerWidget,
     "markdown": MarkdownWidget,
+    "code": CodeWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
@@ -161,7 +163,21 @@ def _markdown(s: Schema) -> MarkdownWidget:
     return w
 
 
+def _code(s: Schema) -> CodeWidget:
+    w = CodeWidget(mode="editor", language=s.get("language") or "python")
+    w.set_code(s.get("default") or "")
+    return w
+
+
 def _display(s: Schema) -> QWidget:
+    if s.get("format") in ("code", "diff"):
+        # A source listing or a diff: read-only, selectable, never greyed.
+        if s["format"] == "diff":
+            w = CodeWidget(mode="diff")
+        else:
+            w = CodeWidget(mode="display", language=s.get("language") or "python")
+        w.set_value(str(s.get("default") or ""))
+        return w
     if s.get("format") == "markdown":
         # Rendered text to read and select: never greyed out, so `muted`
         # does not apply.
@@ -194,7 +210,7 @@ def _action(s: Schema) -> SyncButton:
 
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
-    "path": _path, "markdown": _markdown, "display": _display, "progress": _progress,
+    "path": _path, "markdown": _markdown, "code": _code, "display": _display, "progress": _progress,
     "action": _action,
 }
 
@@ -258,7 +274,11 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
             widget.line_edit.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True
     if kind == "display" and new.get("format", "plain") != old.get("format", "plain"):
-        return False                                     # a label or a Markdown view
+        return False                                     # a label, a Markdown or code view
+    if kind == "code" or (kind == "display" and new.get("format") == "code"):
+        if new.get("language") != old.get("language"):
+            widget.set_language(new.get("language") or "python")  # type: ignore[attr-defined]
+        return True
     if kind == "action":
         if new.get("label") != old.get("label"):
             widget.set_label(new.get("label") or new["name"])  # type: ignore[attr-defined]

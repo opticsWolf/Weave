@@ -430,7 +430,7 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "float" | "progress" => default.is_number(),
         "int" => default.is_i64() || default.is_u64(),
         "bool" => default.is_boolean(),
-        "text" | "path" | "markdown" | "display" | "action" => default.is_string(),
+        "text" | "path" | "markdown" | "code" | "display" | "action" => default.is_string(),
         _ => true,
     };
     if !fits {

@@ -174,6 +174,8 @@ impl WeaveWindow {
         // What was drawn for the old session's nodes.
         self.inputs.clear();
         self.markdown_edits.clear();
+        self.code_editors.clear();
+        self.code_dirty.clear();
         self.selects.clear();
         self.slides.clear();
         self.folds.clear();

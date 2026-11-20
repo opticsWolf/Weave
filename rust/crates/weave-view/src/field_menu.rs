@@ -116,7 +116,7 @@ pub fn apply(field: &Field, command: &FieldCommand, default: Option<&Field>, cli
         (FieldCommand::Toggle, Widget::Bool { .. }) => json!(v.as_bool() != Some(true)),
         (FieldCommand::Reset, _) => default?.value.clone(),
         // A text field takes the text as it is.
-        (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown) => {
+        (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown | Widget::Code { .. }) => {
             J::String(clipboard?.to_string())
         }
         (FieldCommand::PasteValue, _) => {

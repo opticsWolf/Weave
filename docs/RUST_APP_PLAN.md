@@ -339,6 +339,23 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
     - `weave-gpui` `a_markdown_field_renders_and_edits_its_source_on_a_click`;
     - the `weave-lint` schema test checks WL129.
   - Not checked by eye in a running window.
+- **Done: the `code` kind, and code and diff displays.** Qt's `CodeWidget` has three modes (editor, display, diff), and each maps to a declared form:
+  - **`code`** is a value control: source in an editor, highlighted in its `language` (none is `python`). The value is the text, debounced by 300 ms.
+  - **`display` with `format: "code"`** is a read-only listing in its `language`. **`format: "diff"`** is a read-only unified diff. Neither is greyed out. A diff names no language.
+  - Contract: `CONTROL_KINDS` and `VALUE_KINDS` gain `code`, `DISPLAY_FORMATS` gains `code` and `diff`, and `ControlDecl` gains `language`. WL129 covers the new formats. The lint checks that a `code` default is a string. A language is not checked: one the front end does not know shows unhighlighted.
+  - Python: `weave.spec.Code`, `Display(format=..., language=...)`, the schema round trip, and the `weave_lint` mirror.
+  - Qt: `spec_render` builds a `CodeWidget` in editor, display or diff mode. `update_widget` follows a language change in place.
+  - GPUI:
+    - `weave-view` has `Widget::Code { language }`. `Widget::Display` now holds a `DisplayFormat` (plain, Markdown, code with a language, diff) instead of a `markdown` flag. Code rows are tall.
+    - `weave-gpui` draws all three in the kit's code `Editor`: line numbers, read-only for displays, and a diff highlighted as `diff`. Highlighting needs the kit's `syntect` feature, now on in `weave-gpui` (pure Rust, `regex-fancy`). A field's edits are committed when the editor loses the keyboard: on the blur event, and on the next render for an edited editor that has lost it.
+  - **The probe declares code readouts now.** `CodeDisplayNode` probes as a code display and `CodeDiffNode` as a diff display.
+  - **Not done yet: hand-written code editors.** `CodeInputNode` and `CodeEditInputNode` keep an opaque `widget` row (WL502) until M4. The probed language is the widget's at build time. The nodes change it at run time from a `language` input; the declared row doesn't follow that yet.
+  - Tests:
+    - `test_declarations.py`: `test_code_controls_round_trip_and_render_as_code_widgets` and `test_probed_code_and_diff_readouts_are_displays`;
+    - `test_view_parity.py::test_code_rows_render_alike`; the bundled-row parity covers both probed displays;
+    - `weave-view` `code_rows_are_a_text_value_and_code_or_diff_readouts`;
+    - `weave-gpui` `a_code_field_edits_in_an_editor_and_a_code_display_is_read_only`.
+  - Not checked by eye in a running window, highlighting included.
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 

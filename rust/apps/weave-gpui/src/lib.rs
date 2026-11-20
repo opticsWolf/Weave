@@ -50,7 +50,8 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
-    Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction, Textarea, TextareaState,
+    Editor, EditorState, Input, InputEvent, InputState, NumberInput, NumberInputEvent, StepAction, Textarea,
+    TextareaState,
 };
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -83,7 +84,7 @@ pub mod theme_data;
 use weave_view::{
     actions,
     field_menu::{self, FieldCommand},
-    form::{Field, Widget},
+    form::{DisplayFormat, Field, Widget},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
@@ -357,6 +358,10 @@ pub struct WeaveWindow {
     /// The Markdown fields being edited, per (node, field, where): their
     /// source in a text area. The others show rendered.
     markdown_edits: BTreeMap<(String, String, String), Entity<TextareaState>>,
+    /// The code editors and listings, per (node, field, where).
+    code_editors: BTreeMap<(String, String, String), Entity<EditorState>>,
+    /// The code editors edited since their text was last committed.
+    code_dirty: std::collections::BTreeSet<(String, String, String)>,
     /// The choice fields drawn in nodes, per (node, field).
     selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
@@ -448,6 +453,8 @@ impl WeaveWindow {
             open_size: None,
             inputs: BTreeMap::new(),
             markdown_edits: BTreeMap::new(),
+            code_editors: BTreeMap::new(),
+            code_dirty: Default::default(),
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
@@ -1228,6 +1235,110 @@ impl WeaveWindow {
         Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
     }
 
+    /// Source code, as Qt's `CodeWidget` shows it: a `code` field in an
+    /// editor with line numbers, highlighted in its language, committed
+    /// when the editor loses the keyboard; a code or diff display in the
+    /// same editor, read-only. `height` fixes the box.
+    #[allow(clippy::too_many_arguments)]
+    fn code_box(
+        &mut self,
+        id: String,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let editable = matches!(f.widget, Widget::Code { .. }) && f.name.is_some() && f.enabled;
+        let state = self.code_editor_for(uid, f, place, editable, window, cx);
+        div()
+            .w_full()
+            .h(height)
+            .debug_selector(sel(id))
+            .child(Editor::new(&state).small().readonly(!editable).h(gpui_kit::relative(1.0)))
+            .into_any_element()
+    }
+
+    /// The editor of code field (*uid*, *f*) at *place*, made on first use
+    /// and kept in step with the field's value while it holds no edits.
+    fn code_editor_for(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        place: &str,
+        editable: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
+        let text = input_text(f);
+        let language = match &f.widget {
+            Widget::Code { language } | Widget::Display { format: DisplayFormat::Code { language }, .. } => language.as_str(),
+            Widget::Display { format: DisplayFormat::Diff, .. } => "diff",
+            _ => "",
+        };
+        if let Some(state) = self.code_editors.get(&slot).cloned() {
+            let held = editable && (self.code_dirty.contains(&slot) || state.read(cx).focus_handle(cx).is_focused(window));
+            if !held && state.read(cx).value().as_ref() != text {
+                state.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+            if state.read(cx).language_name().as_ref() != language {
+                state.update(cx, |s, cx| s.set_highlighter(language.to_string(), cx));
+            }
+            return state;
+        }
+        // No kit menu on a node: the field's menu is the one there.
+        let state = cx.new(|cx| {
+            EditorState::new(window, cx).language(language.to_string()).default_value(text).context_menu(place != "node")
+        });
+        if editable {
+            let s = slot.clone();
+            let sub = cx.subscribe_in(&state, window, move |this, _state, ev: &InputEvent, _window, cx| match ev {
+                InputEvent::Change => {
+                    this.code_dirty.insert(s.clone());
+                }
+                InputEvent::Blur => this.commit_code(&s, cx),
+                _ => {}
+            });
+            self.subscriptions.push(sub);
+        }
+        self.code_editors.insert(slot, state.clone());
+        state
+    }
+
+    /// Commit the code editor in *slot*'s text, if it was edited.
+    fn commit_code(&mut self, slot: &(String, String, String), cx: &mut Context<Self>) {
+        if !self.code_dirty.remove(slot) {
+            return;
+        }
+        let Some(state) = self.code_editors.get(slot) else { return };
+        let text = state.read(cx).value().to_string();
+        self.commit_input(&slot.0, &slot.1, &text, cx);
+        cx.notify();
+    }
+
+    /// Commit every edited code editor that no longer has the keyboard (a
+    /// blur event does the same, but not every focus change sends one).
+    fn commit_code_edits(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let left: Vec<_> = self
+            .code_dirty
+            .iter()
+            .filter(|slot| self.code_editors.get(*slot).is_none_or(|s| !s.read(cx).focus_handle(cx).is_focused(window)))
+            .cloned()
+            .collect();
+        for slot in left {
+            self.commit_code(&slot, cx);
+        }
+    }
+
+    /// The text of code field (*uid*, *name*)'s editor at *place*, and
+    /// whether the editor has the keyboard.
+    pub fn code_text(&self, uid: &str, name: &str, place: &str, window: &Window, cx: &gpui_kit::App) -> Option<(String, bool)> {
+        let state = self.code_editors.get(&(uid.to_string(), name.to_string(), place.to_string()))?.read(cx);
+        Some((state.value().to_string(), state.focus_handle(cx).is_focused(window)))
+    }
+
     /// A spin box's step: the field's value one step up or down.
     fn step_field(&mut self, uid: &str, f: &Field, action: StepAction, cx: &mut Context<Self>) {
         let Some(name) = &f.name else { return };
@@ -1333,9 +1444,13 @@ impl WeaveWindow {
                 row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
                     .child(self.browse_button(format!("{prefix}field:{key}:browse"), uid, f, cx))
             }
-            Widget::Markdown | Widget::Display { markdown: true, .. } => {
+            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
                 let md = self.markdown_box(format!("{prefix}field:{key}:markdown"), uid, f, place, None, cx);
                 row.items_start().child(div().flex_1().child(md))
+            }
+            Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
+                let code = self.code_box(format!("{prefix}field:{key}:code"), uid, f, place, px(150.0), window, cx);
+                row.items_start().child(div().flex_1().child(code))
             }
             Widget::Bool { text } => {
                 let on = f.value.as_bool().unwrap_or(false);
@@ -1449,6 +1564,7 @@ impl WeaveWindow {
         // Inputs of nodes no longer shown here are dropped.
         self.inputs.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         self.markdown_edits.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
+        self.code_editors.retain(|(u, _, place), _| place != key || shown.as_ref() == Some(u));
         body.into_any_element()
     }
 
@@ -1515,10 +1631,15 @@ impl WeaveWindow {
                     .child(self.browse_button(format!("{id}:browse"), uid, f, cx))
                     .into_any_element()
             }
-            Widget::Markdown | Widget::Display { markdown: true, .. } => {
+            Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
                 caption(row.items_start(), f).child(div().flex_1().child(md)).into_any_element()
+            }
+            Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
+                let h = px(((TALL_ROW - 6.0) as f32) * z);
+                let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
+                caption(row.items_start(), f).child(div().flex_1().child(code)).into_any_element()
             }
             Widget::Choice { items } => {
                 let state = self.select_for(uid, f, items, window, cx);
@@ -2159,6 +2280,8 @@ impl WeaveWindow {
         self.inputs.retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.markdown_edits
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
+        self.code_editors
+            .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;
         self.slides.retain(|u, _| nodes.contains_key(u));
@@ -2675,6 +2798,7 @@ impl Render for WeaveWindow {
             window.focus(&focus, cx);
         }
         self.close_markdown_edits(window, cx);
+        self.commit_code_edits(window, cx);
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
         let dock = self.sidebars.clone();

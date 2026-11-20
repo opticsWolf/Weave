@@ -40,7 +40,7 @@ import hashlib
 import json
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
-from weave.spec.fields import (Action, Bool, Choice, Control, Display, Dynamic,
+from weave.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
                                Float, Heading, Int, LayoutItem, Markdown, Path, Progress,
                                Separator, Text, ValueControl)
 
@@ -53,11 +53,11 @@ FORMAT = "weave-declaration-1"
 Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
-VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown")
+VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code")
 
 _KINDS: Dict[str, type] = {
     "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
-    "markdown": Markdown,
+    "markdown": Markdown, "code": Code,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -119,10 +119,14 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["mode"] = c.mode
         out["filters"] = list(c.filters)
         out["placeholder"] = c.placeholder
+    elif isinstance(c, Code):
+        out["language"] = c.language
     elif isinstance(c, Display):
         out["muted"] = c.muted
         if c.format != "plain":
             out["format"] = c.format
+        if c.format == "code":
+            out["language"] = c.language
     elif isinstance(c, Action):
         out["on_click"] = c.on_click
         out["enabled"] = c.enabled
@@ -165,9 +169,13 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["mode"] = schema.get("mode", "file")
         args["filters"] = tuple(schema.get("filters", ()))
         args["placeholder"] = schema.get("placeholder", "")
+    if kind == "code":
+        args["language"] = schema.get("language") or "python"
     if kind == "display":
         args["muted"] = schema.get("muted", True)
         args["format"] = schema.get("format", "plain")
+        if args["format"] == "code":
+            args["language"] = schema.get("language") or "python"
     if kind == "action":
         args["on_click"] = schema.get("on_click", "")
         args["enabled"] = schema.get("enabled", True)
@@ -272,7 +280,7 @@ _KIND_OF_WIDGET = {
     "QDoubleSpinBox": "float", "QSpinBox": "int", "QCheckBox": "bool",
     "QComboBox": "choice", "QLineEdit": "text", "QLabel": "display",
     "QProgressBar": "progress", "SyncButton": "action", "QPushButton": "action",
-    "QToolButton": "action", "MarkdownWidget": "markdown",
+    "QToolButton": "action", "MarkdownWidget": "markdown", "CodeWidget": "code",
 }
 
 
@@ -289,14 +297,16 @@ def _probed_control(name: str, binding: Any, inputs: Sequence[str]) -> Dict[str,
     kind = _widget_kind(widget)
     role = getattr(binding.role, "name", str(binding.role))
     persisted = bool(getattr(binding.policy, "persist", True)) and role not in ("DISPLAY", "OUTPUT")
-    if kind == "markdown":
-        # A readout is a Markdown display. An editor stays a widget for now:
-        # as `markdown` its saved state's signature would change (WL502),
-        # so it gets the kind when M4 converts the node to a definition.
+    fmt = "plain"
+    if kind in ("markdown", "code"):
+        # A readout is a Markdown, code or diff display. An editor stays a
+        # widget for now: as `markdown`/`code` its saved state's signature
+        # would change (WL502), so it gets the kind when M4 converts the
+        # node to a definition.
+        fmt = kind
+        if kind == "code" and getattr(widget, "mode", lambda: "")() == "diff":
+            fmt = "diff"
         kind = "display" if role in ("DISPLAY", "OUTPUT") else "widget"
-        markdown = True
-    else:
-        markdown = False
     if kind in VALUE_KINDS and not persisted:
         kind = "widget"         # a value widget used as a readout: no declared kind fits
     if kind == "display" and role not in ("DISPLAY", "OUTPUT"):
@@ -346,10 +356,16 @@ def _probed_control(name: str, binding: Any, inputs: Sequence[str]) -> Dict[str,
         elif kind == "action":
             out.pop("default", None)
             out["enabled"] = bool(widget.isEnabled())
-        elif kind == "display" and markdown:
+        elif kind == "display" and fmt == "markdown":
             out["format"] = "markdown"
             if not isinstance(out["default"], str):
                 out["default"] = widget.get_markdown()
+        elif kind == "display" and fmt in ("code", "diff"):
+            out["format"] = fmt
+            if fmt == "code":
+                out["language"] = str(widget.language())
+            if not isinstance(out["default"], str):
+                out["default"] = widget.get_code() if fmt == "code" else widget.get_diff_text()
         elif kind == "display":
             out["default"] = widget.text() if not isinstance(out["default"], str) else out["default"]
     except (AttributeError, RuntimeError, TypeError):

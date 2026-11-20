@@ -20,7 +20,8 @@ plugins = ["weave-view/plugins"]
 plugins-wasm = ["plugins", "weave-view/plugins-wasm"]
 
 [dependencies]
-gpui-kit = "0.8.0"
+# `syntect`: syntax highlighting in the code editors (the `code` kind).
+gpui-kit = { version = "0.8.0", features = ["syntect"] }
 # Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
 # built on, and the skin that paints the kit widgets to match.
 lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.3", features = ["gpui-kit"] }

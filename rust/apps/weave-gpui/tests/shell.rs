@@ -272,6 +272,52 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let before = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    // No bundled definition declares code yet: make arithmetic's text row
+    // a `code` field and add a diff readout.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let rows = decl["controls"].as_array_mut().unwrap();
+        let row = rows.iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("code");
+        row["language"] = json!("rust");
+        rows.push(json!({"kind": "display", "name": "changes", "role": "DISPLAY", "format": "diff",
+                         "default": "-a\n+b"}));
+    });
+    add(&mut s, "weave.math.arithmetic", [400.0, 40.0], json!({}));
+    let after = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].form_height);
+    assert_eq!(after - before, 2.0 * weave_gpui::TALL_ROW - weave_gpui::FIELD_ROW, "two tall rows");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:code"))).is_some(), "the editor on the node");
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:changes:code"))).is_some(), "the diff on the node");
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let diff = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "changes", "node", window, cx));
+    assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "the diff's text");
+    // Type into the editor; leaving it commits the text.
+    click(&mut s, format!("node-field:{m}:op:code"));
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("fn main() {}");
+    s.vcx.run_until_parked();
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let text = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "op", "node", window, cx));
+    assert_eq!(text, Some(("fn main() {}".to_string(), true)), "typed, with the keyboard");
+    click(&mut s, format!("header:{m}"));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &m, "op"), json!("fn main() {}"), "committed on leaving it");
+    // The read-only diff takes no typing.
+    click(&mut s, format!("node-field:{m}:changes:code"));
+    s.vcx.simulate_input("x");
+    s.vcx.run_until_parked();
+    let (view_, m_) = (s.view.clone(), m.clone());
+    let diff = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "changes", "node", window, cx));
+    assert_eq!(diff.map(|d| d.0), Some("-a\n+b".to_string()), "read-only");
+    assert!(s.vcx.debug_bounds("field:op:code").is_some(), "in the inspector");
+}
+
+#[gpui_kit::test]
 fn a_wire_let_go_over_nothing_opens_the_catalog_and_places_a_connected_node(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));

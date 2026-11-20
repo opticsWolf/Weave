@@ -82,6 +82,13 @@ def _qt_record(row):
         out.update(value=widget.get_source())
     elif kind == "display" and row.get("format") == "markdown":
         out.update(format="markdown", value=widget.get_source(), enabled=widget.isEnabled())
+    elif kind == "code":
+        out.update(language=widget.language(), value=widget.get_code())
+    elif kind == "display" and row.get("format") in ("code", "diff"):
+        out.update(format=widget.mode().replace("display", "code"), value=widget.get_code(),
+                   enabled=widget.isEnabled())
+        if widget.mode() == "display":
+            out["language"] = widget.language()
     elif kind == "display":
         out.update(value=widget.text(), enabled=widget.isEnabled())
     elif kind == "progress":
@@ -183,6 +190,24 @@ def test_markdown_rows_render_alike(qapp):
     rust = json.loads(weave_rs.view_form(json.dumps(rows)))
     if "class" in rust[0]:
         pytest.skip("this weave_rs predates the markdown kind (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+
+
+def test_code_rows_render_alike(qapp):
+    rows = [
+        {"kind": "code", "name": "src", "label": "Source", "default": "x = 1", "language": "rust"},
+        {"kind": "code", "name": "blank", "label": None, "default": None},
+        {"kind": "display", "name": "listing", "label": "Listing", "role": "DISPLAY",
+         "format": "code", "language": "json", "default": "{}"},
+        {"kind": "display", "name": "changes", "label": None, "role": "DISPLAY",
+         "format": "diff", "muted": True, "default": "-a\n+b"},
+        {"kind": "display", "name": "empty", "label": None, "role": "DISPLAY", "format": "code"},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0]:
+        pytest.skip("this weave_rs predates the code kind (rebuild it to compare)")
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)

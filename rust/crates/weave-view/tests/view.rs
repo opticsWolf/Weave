@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value as J};
 use weave_view::{
-    form::Widget, Button, CanvasView, Client, Form, Hit, LineClient, Local, Modifiers, Outcome, Point, Rect,
+    form::{DisplayFormat, Widget}, Button, CanvasView, Client, Form, Hit, LineClient, Local, Modifiers, Outcome, Point, Rect,
     Viewport,
 };
 
@@ -200,7 +200,7 @@ fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     assert_eq!((notes.caption.as_deref(), &notes.value), (Some("Notes:"), &json!("# Title")));
     // A Markdown readout is never greyed out; a plain one still is.
     let report = form.get("report").unwrap();
-    assert_eq!(report.widget, Widget::Display { muted: false, markdown: true });
+    assert_eq!(report.widget, Widget::Display { muted: false, format: DisplayFormat::Markdown });
     assert!(report.enabled && !report.is_value());
     assert_eq!(report.value, json!(""), "no text: empty, as Qt's str(value or \"\")");
     assert!(!form.get("status").unwrap().enabled);
@@ -214,6 +214,38 @@ fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     assert_eq!(record[0]["value"], json!("*new*"));
     assert_eq!((&record[1]["format"], &record[1]["enabled"]), (&json!("markdown"), &json!(true)));
     assert!(record[2].get("format").is_none(), "a plain display has no format");
+}
+
+#[test]
+fn code_rows_are_a_text_value_and_code_or_diff_readouts() {
+    use weave_view::geometry::RowSize;
+    let rows = vec![
+        json!({"kind": "code", "name": "src", "label": "Source", "role": "INTERNAL",
+               "datatype": "string", "default": "x = 1", "language": "rust", "debounce_ms": 300}),
+        json!({"kind": "code", "name": "bare", "default": null}),
+        json!({"kind": "display", "name": "listing", "role": "DISPLAY", "format": "code",
+               "language": "json", "muted": true, "default": "{}"}),
+        json!({"kind": "display", "name": "changes", "role": "DISPLAY", "format": "diff", "default": null}),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let src = form.get("src").unwrap();
+    assert_eq!(src.widget, Widget::Code { language: "rust".into() });
+    assert!(src.is_value() && src.debounce_ms == 300);
+    let bare = form.get("bare").unwrap();
+    assert_eq!((&bare.widget, &bare.value), (&Widget::Code { language: "python".into() }, &json!("")));
+    let listing = form.get("listing").unwrap();
+    assert_eq!(listing.widget, Widget::Display { muted: false, format: DisplayFormat::Code { language: "json".into() } });
+    assert!(listing.enabled, "a listing is never greyed out");
+    let changes = form.get("changes").unwrap();
+    assert_eq!((&changes.widget, &changes.value), (&Widget::Display { muted: false, format: DisplayFormat::Diff }, &json!("")));
+    assert!(form.fields.iter().all(|f| f.row_size() == RowSize::Tall));
+
+    assert_eq!(form.edit("src", json!("fn main() {}")), Some(json!("fn main() {}")));
+    let record = form.render_json();
+    assert_eq!((&record[0]["language"], &record[0]["value"]), (&json!("rust"), &json!("fn main() {}")));
+    assert_eq!((&record[2]["format"], &record[2]["language"]), (&json!("code"), &json!("json")));
+    assert_eq!(&record[3]["format"], &json!("diff"));
+    assert!(record[3].get("language").is_none(), "a diff names no language");
 }
 
 #[test]
