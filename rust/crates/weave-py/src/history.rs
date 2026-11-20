@@ -178,7 +178,7 @@ impl DocOp {
     #[pyo3(signature = (uid, pos, size=None, minimized=false))]
     fn set_meta(uid: String, pos: (f64, f64), size: Option<(f64, f64)>, minimized: bool) -> Self {
         // The colour is not layout: the document keeps the node's.
-        DocOp { op: Op::SetMeta { uid, meta: NodeMeta { pos, size, minimized, color: None } } }
+        DocOp { op: Op::SetMeta { uid, meta: NodeMeta { pos, size, minimized, color: None, ..Default::default() } } }
     }
 
     /// The node's header colour: a palette position, or `None` for the
@@ -242,7 +242,7 @@ impl DocOp {
                 params: Vec::new(),
                 kernel_state,
                 state: node_state,
-                meta: NodeMeta { pos, size, minimized, color },
+                meta: NodeMeta { pos, size, minimized, color, ..Default::default() },
                 facts: Value::None,
             })),
         })
@@ -548,7 +548,7 @@ impl History {
         let Store::Document { doc, .. } = &mut *store else {
             return Err(PyRuntimeError::new_err("layout needs a history on an engine"));
         };
-        doc.set_meta_quiet(uid, NodeMeta { pos, size, minimized, color: None });
+        doc.set_meta_quiet(uid, NodeMeta { pos, size, minimized, color: None, ..Default::default() });
         Ok(())
     }
 

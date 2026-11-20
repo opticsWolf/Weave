@@ -63,8 +63,8 @@ use gpui_kit::component::radio::Radio;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, BoxShadow,
-    Bounds, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
-    Pixels, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
+    Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
+    Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
 };
 use serde_json::{json, Value as J};
 pub use weave_view;
@@ -118,6 +118,8 @@ pub const FORM_TOP: f64 = 14.0;
 pub const FORM_BOTTOM: f64 = 10.0;
 /// Below this zoom a node's form is not drawn (its widgets keep their size).
 pub const FORM_MIN_ZOOM: f64 = 0.55;
+/// Smooth-scroll pixels that make one zoom notch.
+pub const WHEEL_NOTCH_PX: f32 = 40.0;
 /// A port label's room from its port, and the side inset of the form.
 const LABEL_INSET: f64 = 15.0;
 const FORM_INSET: f64 = 14.0;
@@ -125,7 +127,7 @@ const FORM_INSET: f64 = 14.0;
 /// on Linux, then the usual sans faces; the first one installed is used.
 const NODE_FONTS: [&str; 5] = ["Segoe UI", "Inter", "Noto Sans", "Cantarell", "DejaVu Sans"];
 /// Qt's node fonts at 96 dpi: the title 10 pt, port labels 9 pt.
-const TITLE_PX: f32 = 10.0 * 96.0 / 72.0;
+pub(crate) const TITLE_PX: f32 = 10.0 * 96.0 / 72.0;
 const LABEL_PX: f32 = 9.0 * 96.0 / 72.0;
 /// `StateSlider`: knob height, padding round it, width over height, the
 /// edge's pen; and the minimize button's diameter.
@@ -134,6 +136,15 @@ const SLIDER_PADDING: f32 = 2.0;
 const SLIDER_WIDTH_RATIO: f32 = 1.9;
 const SLIDER_EDGE: f32 = 1.5;
 const MINIMIZE_SIZE: f32 = 12.0;
+/// Qt's `header_right_padding`: the minimize button's room from the
+/// node's right edge (and its output ports).
+const HEADER_RIGHT_PADDING: f32 = 15.0;
+/// Qt's `header_slider_minimize_spacing` and `header_title_slider_spacing`
+/// (both `header_item_spacing`).
+const HEADER_ITEM_SPACING: f32 = 10.0;
+/// Qt's `PORT_LABEL_GAP`: the room kept between an input's label and an
+/// output's on one row.
+const PORT_LABEL_GAP: f32 = 40.0;
 /// Qt's animation lengths: the state slider's and minimizing.
 const SLIDER_SECS: f64 = 0.075;
 const MINIMIZE_SECS: f64 = 0.05;
@@ -166,6 +177,12 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
         tall_row: TALL_ROW,
         form_gap: FORM_TOP + FORM_BOTTOM,
         spread_ports: false,
+        grip: weave_view::Grip {
+            radius: theme.geometry.resize_handle_radius,
+            offset: theme.geometry.resize_handle_offset,
+            extend: theme.geometry.resize_handle_extend,
+            pad: theme.geometry.resize_handle_hover_width,
+        },
     }
 }
 
@@ -291,6 +308,7 @@ impl Tween {
 /// with what it looked like expanded, drawn while it folds away.
 struct Fold {
     minimized: bool,
+    collapsed: bool,
     height: Tween,
     expanded: Option<(NodeBox, NodeView)>,
     last: Option<(NodeBox, NodeView)>,
@@ -309,6 +327,17 @@ pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> Strin
         .map(|p| format!("{} {}", if p.connected { "●" } else { "○" }, port_label(&p.name, &p.datatype)))
         .collect();
     format!("{head}\n{}", lines.join("\n"))
+}
+
+/// How a port looks while a wire is drawn (Qt's `set_connection_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PortWire {
+    /// No wire drawn, the wire's own port, or one it can reach.
+    Plain,
+    /// The port the wire would end on now.
+    Snapped,
+    /// One it cannot end on.
+    Unreachable,
 }
 
 fn port_label(name: &str, datatype: &str) -> String {
@@ -332,6 +361,8 @@ pub struct WeaveWindow {
     pub canvas: CanvasView<Box<dyn Client>>,
     /// Where the canvas area was laid out (window pixels), for pointer input.
     pub area: Rc<Cell<Bounds<Pixels>>>,
+    /// Smooth (trackpad) scrolling not yet a whole zoom notch, pixels.
+    wheel_rest: f32,
     /// The last refusal or failure, shown in the toolbar.
     pub status: Option<String>,
     /// The last gesture's outcome (tests read it).
@@ -371,6 +402,8 @@ pub struct WeaveWindow {
     subscriptions: Vec<Subscription>,
     /// The node under the pointer (its hover glow).
     hovered: Option<String>,
+    /// The node whose resize grip is under the pointer.
+    grip_hovered: Option<String>,
     /// The canvas's focus: its key bindings act while it holds it.
     focus: Option<gpui_kit::FocusHandle>,
     /// The node font (`NODE_FONTS`), once a theme is applied.
@@ -508,6 +541,7 @@ impl WeaveWindow {
         WeaveWindow {
             canvas,
             area: Rc::new(Cell::new(Bounds::default())),
+            wheel_rest: 0.0,
             status: None,
             last_outcome: None,
             menu: None,
@@ -529,6 +563,7 @@ impl WeaveWindow {
             selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
+            grip_hovered: None,
             focus: None,
             font: None,
             slides: HashMap::new(),
@@ -638,10 +673,64 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// A node's minimize button.
-    pub fn toggle_minimized(&mut self, uid: &str, cx: &mut Context<Self>) {
+    /// How wide *text* is drawn at *size* (in the canvas font).
+    fn text_width(&self, text: &str, size: Pixels, bold: bool, window: &Window) -> f32 {
+        let mut style = window.text_style();
+        if let Some(f) = &self.font {
+            style.font_family = f.clone();
+        }
+        if bold {
+            style.font_weight = FontWeight::BOLD;
+        }
+        let run = style.to_run(text.len());
+        f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None).width)
+    }
+
+    /// The width each side's port labels may take on a node *w* wide (Qt's
+    /// `_fit_port_labels`): none (`None`) when both sides fit beside the
+    /// middle gap; else each its share of the room by its widest label,
+    /// never under its shortest elision.
+    fn label_rooms(&self, node: &NodeView, w: f32, z: f32, window: &Window) -> (Option<f32>, Option<f32>) {
+        let size = px(LABEL_PX * z);
+        let inset = LABEL_INSET as f32 * z;
+        let widest = |ports: &[weave_view::graph::PortView]| {
+            ports
+                .iter()
+                .map(|p| self.text_width(&port_label(&p.name, &p.datatype), size, p.connected, window) + inset)
+                .fold(0.0f32, f32::max)
+        };
+        let (in_full, out_full) = (widest(&node.inputs), widest(&node.outputs));
+        let room = (w - PORT_LABEL_GAP * z).max(0.0);
+        if in_full + out_full <= room || in_full + out_full <= 0.0 {
+            return (None, None);
+        }
+        // The shortest elision: a letter or two and the ellipsis.
+        let floor = |full: f32| full.min(inset + 2.0 * LABEL_PX * z);
+        let (in_floor, out_floor) = (floor(in_full), floor(out_full));
+        let mut in_room = in_floor.max(room * in_full / (in_full + out_full));
+        let mut out_room = room - in_room;
+        if out_room < out_floor {
+            out_room = out_floor;
+            in_room = in_floor.max(room - out_floor);
+        }
+        ((in_room - inset).max(0.0).into(), (out_room - inset).max(0.0).into())
+    }
+
+    /// A node's minimize button, Qt's two steps (`_step_minimize`): a full
+    /// node folds its ports into the summary ports, one with its ports
+    /// folded minimizes, a minimized one comes back in full. With Shift
+    /// (`_toggle_ports_collapsed`) only the ports fold or unfold; a
+    /// minimized node comes back with its ports folded.
+    pub fn toggle_minimized(&mut self, uid: &str, shift: bool, cx: &mut Context<Self>) {
         let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
-        let r = self.canvas.client.call("node.minimize", json!({"uid": uid, "minimized": !node.minimized}));
+        let (method, params) = match (node.minimized, node.ports_collapsed, shift) {
+            (true, _, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": false, "minimized": false})),
+            (true, _, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true, "minimized": false})),
+            (false, collapsed, true) => ("node.collapse_ports", json!({"uid": uid, "collapsed": !collapsed})),
+            (false, false, false) => ("node.collapse_ports", json!({"uid": uid, "collapsed": true})),
+            (false, true, false) => ("node.minimize", json!({"uid": uid, "minimized": true})),
+        };
+        let r = self.canvas.client.call(method, params);
         self.report(r);
         let r = self.canvas.sync();
         self.report(r);
@@ -657,6 +746,13 @@ impl WeaveWindow {
     fn local(&self, p: gpui_kit::Point<Pixels>) -> Point {
         let o = self.area.get().origin;
         Point::new(f64::from(f32::from(p.x - o.x)), f64::from(f32::from(p.y - o.y)))
+    }
+
+    /// Whether node *uid*'s resize grip is lit: under the pointer, or
+    /// being dragged.
+    pub fn grip_lit(&self, uid: &str) -> bool {
+        self.grip_hovered.as_deref() == Some(uid)
+            || matches!(&self.canvas.gesture, weave_view::canvas::Gesture::Resize { uid: u, .. } if u == uid)
     }
 
     /// The canvas area point a world point is drawn at, in window pixels.
@@ -773,7 +869,10 @@ impl WeaveWindow {
         };
         let b = self.canvas.layout.node(&uid)?;
         let head = self.canvas.viewport.rect_to_screen(b.header);
-        let controls = (10.0 + MINIMIZE_SIZE as f64 + 8.0 + SLIDER_HEIGHT as f64 * SLIDER_WIDTH_RATIO as f64 + 8.0)
+        let controls = (HEADER_RIGHT_PADDING
+            + MINIMIZE_SIZE
+            + 2.0 * HEADER_ITEM_SPACING
+            + SLIDER_HEIGHT * SLIDER_WIDTH_RATIO) as f64
             * self.canvas.viewport.zoom;
         (head.contains(p) && p.x < head.x + head.w - controls).then_some(uid)
     }
@@ -2179,7 +2278,7 @@ impl WeaveWindow {
     /// A port as the Qt canvas paints it: a half circle on the node's edge
     /// while it is free, a full one (or split with the feeding type's
     /// colour) once wired, and an inner dot from the node's outline.
-    fn port_element(&self, spot: &weave_view::geometry::PortSpot, r: &Rect, outline: Rgba, wiring: bool, reachable: bool) -> AnyElement {
+    fn port_element(&self, spot: &weave_view::geometry::PortSpot, r: &Rect, outline: Rgba, wire: PortWire) -> AnyElement {
         let t = &self.theme;
         let vp = self.canvas.viewport;
         let z = vp.zoom as f32;
@@ -2190,7 +2289,15 @@ impl WeaveWindow {
         });
         let datatype = port.map(|p| p.datatype.as_str()).unwrap_or("any");
         let overlay = node.map_or([0; 4], |n| state_visual(&n.state, n.error.is_some()).0);
-        let own = blend(t.port_color(datatype), overlay);
+        // Qt's `set_connection_state`: the port a wire would end on is
+        // brighter (`compatible_brightness`, `compatible_saturation`), one
+        // it cannot reach darker and faded (`incompatible_*`).
+        let lit = |c: Rgba| match wire {
+            PortWire::Plain => c,
+            PortWire::Snapped => highlight(c, 40, 30),
+            PortWire::Unreachable => highlight(c, -60, -60),
+        };
+        let own = lit(blend(t.port_color(datatype), overlay));
         let connected = port.is_some_and(|p| p.connected);
         // An input fed by another type shows both colours.
         let feeding = if connected && !spot.output {
@@ -2208,15 +2315,20 @@ impl WeaveWindow {
         let s = vp.to_screen(spot.at);
         let rad = (t.geometry.port_radius as f32 * z).max(3.0);
         let inner_r = (t.geometry.port_inner_radius as f32 * z).max(1.5);
-        let inner = if connected { highlight(highlight(outline, 50, 0), 50, 0) } else { highlight(outline, 50, 0) };
+        let base = highlight(outline, 50, 0);
+        let inner = match wire {
+            PortWire::Snapped => highlight(base, 66, 20),
+            PortWire::Unreachable => highlight(base, -60, -60),
+            PortWire::Plain if connected => highlight(base, 50, 0),
+            PortWire::Plain => base,
+        };
         // Free: the half inside the node (an output's left, an input's
         // right); wired: the whole disc, split when fed by another type.
         let halves: Vec<(Option<bool>, Rgba)> = match (connected, feeding) {
             (false, _) => vec![(Some(!spot.output), own)],
-            (true, Some(other)) => vec![(Some(true), own), (Some(false), blend(t.port_color(&other), overlay))],
+            (true, Some(other)) => vec![(Some(true), own), (Some(false), lit(blend(t.port_color(&other), overlay)))],
             (true, None) => vec![(None, own)],
         };
-        let ring = (wiring && reachable).then_some(t.sel_border);
         // Discs are GPUI quads (an antialiased SDF, unlike a tessellated
         // path); GPUI rounds a quad's bounds out to whole pixels, so the
         // port is placed on whole pixels and its sizes kept whole.
@@ -2229,7 +2341,7 @@ impl WeaveWindow {
             .left(px(((s.x - r.x) as f32 - rad).round()))
             .top(px(((s.y - r.y) as f32 - rad).round()))
             .size(px(d))
-            .opacity(if wiring && !reachable { 0.33 } else { 1.0 })
+            .opacity(if wire == PortWire::Unreachable { 0.67 } else { 1.0 })
             .debug_selector(sel(format!("port:{}:{}:{}", spot.node, if spot.output { "out" } else { "in" }, spot.name)));
         for (half, color) in halves {
             el = el.child(match half {
@@ -2255,9 +2367,6 @@ impl WeaveWindow {
                 .rounded_full()
                 .bg(hsla(inner)),
         );
-        if let Some(c) = ring {
-            el = el.child(div().absolute().size_full().rounded_full().border_2().border_color(hsla(c)));
-        }
         el.into_any_element()
     }
 
@@ -2314,6 +2423,13 @@ impl WeaveWindow {
         let g = t.geometry;
         let targets = self.canvas.wire_targets();
         let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
+        let (source, snapped) = match &self.canvas.gesture {
+            weave_view::Gesture::Wire { node, port, output, to, .. } => (
+                Some((node.clone(), port.clone(), *output)),
+                self.canvas.snap_target(vp.to_screen(*to)).map(|(n, p, o, _)| (n, p, o)),
+            ),
+            _ => (None, None),
+        };
         let now = Instant::now();
         let mut animating = false;
         let mut out = Vec::new();
@@ -2333,6 +2449,7 @@ impl WeaveWindow {
             // folds away it is drawn as it was expanded, its labels fading.
             let fold = self.folds.entry(uid.clone()).or_insert_with(|| Fold {
                 minimized: node.minimized,
+                collapsed: node.ports_collapsed,
                 height: Tween::still(b.rect.h),
                 expanded: None,
                 last: None,
@@ -2342,9 +2459,15 @@ impl WeaveWindow {
                 fold.expanded = if node.minimized { fold.last.clone() } else { None };
                 let from = fold.height.value(now);
                 fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
+            } else if fold.collapsed != node.ports_collapsed {
+                // The ports fold away (or back): the body eases to its
+                // new height, drawn as it is now.
+                let from = fold.height.value(now);
+                fold.height = Tween { from, to: b.rect.h, start: now, secs: MINIMIZE_SECS };
             } else if !fold.height.running(now) {
                 fold.height = Tween::still(b.rect.h);
             }
+            fold.collapsed = node.ports_collapsed;
             if !node.minimized {
                 fold.last = Some((b.clone(), node.clone()));
             }
@@ -2532,8 +2655,11 @@ impl WeaveWindow {
                         .px(px(o))
                         .child(div().w_full().h(px((g.header_bottom_line_width as f32 / 2.0 * z).max(1.0))).bg(hsla(line))),
                 );
-                // Port labels: "name (Type)", bold and lighter once wired.
-                for spot in &b.ports {
+                // Port labels: "name (Type)", bold and lighter once wired,
+                // eliding to their side's share of the width (Qt's
+                // `_fit_port_labels`). None while the ports are folded.
+                let (in_room, out_room) = self.label_rooms(&node, w, z, window);
+                for spot in b.ports.iter().filter(|_| !node.ports_collapsed) {
                     let side = if spot.output { &node.outputs } else { &node.inputs };
                     let Some(p) = side.iter().find(|p| p.name == spot.name) else { continue };
                     let s = vp.to_screen(spot.at);
@@ -2546,6 +2672,14 @@ impl WeaveWindow {
                         t.port_label
                     };
                     let row = (m.port_row as f32) * z;
+                    let room = if spot.output { out_room } else { in_room };
+                    let text = div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(room.is_some(), |d| d.w_full())
+                        .when(spot.output, |d| d.text_right())
+                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
                     let mut label = div()
                         .absolute()
                         .top(px((s.y - r.y) as f32 - row / 2.0))
@@ -2556,8 +2690,15 @@ impl WeaveWindow {
                         .text_color(hsla(color))
                         .opacity(fade)
                         .whitespace_nowrap()
+                        .when_some(room, |d, room| d.w(px(room)))
                         .when(p.connected, |d| d.font_weight(FontWeight::BOLD))
-                        .child(SharedString::from(port_label(&p.name, &p.datatype)));
+                        .debug_selector(sel(format!(
+                            "label:{}:{}:{}",
+                            spot.node,
+                            if spot.output { "out" } else { "in" },
+                            spot.name
+                        )))
+                        .child(text);
                     label = if spot.output {
                         label.right(px(LABEL_INSET as f32 * z)).justify_end()
                     } else {
@@ -2568,7 +2709,7 @@ impl WeaveWindow {
                 // A ghost's note, where its form would be: it has no form,
                 // since nothing here knows its kind's rows.
                 if let Some(note) = ghost.clone().filter(|_| vp.zoom >= FORM_MIN_ZOOM && !folding) {
-                    let rows = node.inputs.len().max(node.outputs.len()) as f64;
+                    let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let tip = SharedString::from(note.clone());
                     let first = note.lines().next().unwrap_or_default().to_string();
@@ -2596,7 +2737,7 @@ impl WeaveWindow {
                 }
                 // The form, in the body under the ports.
                 if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
-                    let rows = node.inputs.len().max(node.outputs.len()) as f64;
+                    let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
                     let mut form = div()
@@ -2607,8 +2748,23 @@ impl WeaveWindow {
                         .flex()
                         .flex_col()
                         .debug_selector(sel(format!("form:{uid}")))
-                        // Its clicks are the widgets', not the canvas's.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                        // Its clicks are the widgets', not the canvas's;
+                        // they select the node first (Qt's
+                        // `_ensure_node_selected`: Ctrl or Shift adds it).
+                        .on_mouse_down(MouseButton::Left, {
+                            let u = uid.clone();
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                if !this.canvas.selection.contains(&u) {
+                                    if !(ev.modifiers.shift || ev.modifiers.control || ev.modifiers.platform) {
+                                        this.canvas.selection.clear();
+                                    }
+                                    this.canvas.selection.insert(u.clone());
+                                    this.canvas.generation += 1;
+                                    cx.notify();
+                                }
+                            })
+                        });
                     let mut any = false;
                     for f in &fields {
                         if let Some(row) = self.node_field(&uid, f, z, window, cx) {
@@ -2646,79 +2802,53 @@ impl WeaveWindow {
                 // corner: an arc of the corner's own radius about the
                 // corner's centre (the offset runs along the diagonal), so
                 // it lies on the outline, with straight legs `extend` long
-                // and round caps. Drawn as antialiased quads: a ring clipped
-                // to its quarter, two bars, two dots; its centre is kept
-                // where the ring's bounds fall on whole pixels.
+                // and round caps. One stroked path, so arc and legs meet
+                // exactly (separate quads each snap to pixels apart).
                 let rr = g.resize_handle_radius as f32 * z;
                 let ext = g.resize_handle_extend as f32 * z;
-                let sw = (g.resize_handle_width as f32 * z).max(1.0);
-                let outer = rr + sw / 2.0;
-                let shift = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
-                let (cx0, cy0) = ((w + shift - outer).round() + outer, (h + shift - outer).round() + outer);
-                let grip = hsla(mix_rgb(t.grip, outline, 0.25, 255));
-                let lit = hsla(mix_rgb(t.grip_hover, outline, 0.25, 255));
-                let gname = SharedString::from(format!("grip:{uid}"));
-                let dot = |x: f32, y: f32| {
-                    div()
-                        .absolute()
-                        .left(px(x - sw / 2.0))
-                        .top(px(y - sw / 2.0))
-                        .size(px(sw))
-                        .rounded_full()
-                        .bg(grip)
-                        .group_hover(gname.clone(), move |s| s.bg(lit))
-                };
-                let bar = |x: f32, y: f32, bw: f32, bh: f32| {
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .w(px(bw))
-                        .h(px(bh))
-                        .bg(grip)
-                        .group_hover(gname.clone(), move |s| s.bg(lit))
-                };
-                // Where a press takes the grip (`weave_view::canvas::GRIP_PX`).
-                let reach = weave_view::canvas::GRIP_PX as f32;
+                // Lit, in its hover colour and width, while the pointer is
+                // on it or it is being dragged (Qt's `_hovered or _active`).
+                let lit = self.grip_lit(&uid);
+                let width = if lit { g.resize_handle_hover_width } else { g.resize_handle_width };
+                let sw = (width as f32 * z).max(1.0);
+                let c = (g.resize_handle_offset / std::f64::consts::SQRT_2) as f32 * z;
+                let grip = hsla(mix_rgb(if lit { t.grip_hover } else { t.grip }, outline, 0.25, 255));
+                // Where the grip is (tests press there): the arc's middle.
+                let mid = rr * std::f32::consts::FRAC_1_SQRT_2;
+                let (mx, my) = (w + c + mid, h + c + mid);
                 el = el
                     .child(
-                        div()
-                            .absolute()
-                            .left(px(cx0))
-                            .top(px(cy0))
-                            .size(px(outer.ceil() + 1.0))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(-outer))
-                                    .top(px(-outer))
-                                    .size(px(2.0 * outer))
-                                    .rounded_full()
-                                    .border(px(sw))
-                                    .border_color(grip)
-                                    .group_hover(gname.clone(), move |s| s.border_color(lit)),
-                            ),
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let o = bounds.origin;
+                                let at = |x: f32, y: f32| point(o.x + px(w + c + x), o.y + px(h + c + y));
+                                let mut b = round_stroke(sw);
+                                b.move_to(at(rr, -ext));
+                                b.line_to(at(rr, 0.0));
+                                b.arc_to(point(px(rr), px(rr)), px(0.0), false, true, at(0.0, rr));
+                                b.line_to(at(-ext, rr));
+                                if let Ok(path) = b.build() {
+                                    window.paint_path(path, grip);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .w(px(w))
+                        .h(px(h)),
                     )
-                    .when(ext > 0.0, |el| {
-                        el.child(bar(cx0 + rr - sw / 2.0, cy0 - ext, sw, ext))
-                            .child(bar(cx0 - ext, cy0 + rr - sw / 2.0, ext, sw))
-                    })
-                    .child(dot(cx0 + rr, cy0 - ext))
-                    .child(dot(cx0 - ext, cy0 + rr))
                     .child(
                         div()
-                            .id(gname.clone())
                             .debug_selector(sel(format!("grip:{uid}")))
-                            .group(gname.clone())
                             .absolute()
-                            .left(px(w - reach))
-                            .top(px(h - reach))
-                            .size(px(reach))
-                            .cursor_nwse_resize(),
+                            .left(px(mx - 1.0))
+                            .top(px(my - 1.0))
+                            .size(px(2.0)),
                     );
             }
-            if node.minimized {
+            if b.summary {
                 // One summary port a side that has ports, where they meet.
                 for (output, ports) in [(false, &node.inputs), (true, &node.outputs)] {
                     if let Some(spot) = b.ports.iter().find(|s| s.output == output).filter(|_| !ports.is_empty()) {
@@ -2726,12 +2856,24 @@ impl WeaveWindow {
                     }
                 }
             }
-            for spot in b.ports.iter().filter(|_| !node.minimized) {
+            for spot in b.ports.iter().filter(|_| !b.summary) {
                 if (vp.to_screen(spot.at).y - r.y) as f32 > h + 0.5 {
                     continue;
                 }
-                let reachable = targets.contains(&(spot.node.clone(), spot.name.clone(), spot.output));
-                el = el.child(self.port_element(spot, &r, outline, wiring, reachable));
+                // While a wire is drawn (Qt's `_set_global_port_dimming`
+                // and snap feedback): the port it would end on lights up,
+                // the ports it cannot reach dim, its own port stays.
+                let key = (spot.node.clone(), spot.name.clone(), spot.output);
+                let wire_state = if !wiring || source.as_ref() == Some(&key) {
+                    PortWire::Plain
+                } else if snapped.as_ref() == Some(&key) {
+                    PortWire::Snapped
+                } else if targets.contains(&key) {
+                    PortWire::Plain
+                } else {
+                    PortWire::Unreachable
+                };
+                el = el.child(self.port_element(spot, &r, outline, wire_state));
             }
             if let Some(e) = &node.error {
                 el = el.child(
@@ -2802,8 +2944,8 @@ impl WeaveWindow {
         let inset = ((track_h - knob) / 2.0).round();
         let knob_x = (inset + (track_w - 2.0 * inset - knob) * v / 2.0).round();
         let mini = (MINIMIZE_SIZE * z).round();
-        let mini_x = (w - 10.0 * z - mini).round();
-        let slider_x = (mini_x - 8.0 * z - track_w).round();
+        let mini_x = (w - HEADER_RIGHT_PADDING * z - mini).round();
+        let slider_x = (mini_x - HEADER_ITEM_SPACING * z - track_w).round();
         let knob_color = if v <= 1.0 {
             mix_rgb(STATES[0].1, STATES[1].1, v as f64, 255)
         } else {
@@ -2849,7 +2991,7 @@ impl WeaveWindow {
             .bg(hsla(t.minimize_normal))
             .hover(|s| s.bg(hsla(t.minimize_hover)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |w, _, _, cx| w.toggle_minimized(&u2, cx)));
+            .on_click(cx.listener(move |w, ev: &ClickEvent, _, cx| w.toggle_minimized(&u2, ev.modifiers().shift, cx)));
         // Half a border out, as the body (Qt's outline is centred on the edge).
         let o = f32::from(bw) / 2.0;
         let mut head = div()
@@ -2873,16 +3015,18 @@ impl WeaveWindow {
             .items_center()
             .gap(px(8.0 * z))
             .pl(px(10.0 * z))
-            .pr(px(w - slider_x + 8.0 * z))
+            .pr(px(w - slider_x + HEADER_ITEM_SPACING * z))
             .text_size(px(TITLE_PX * z))
             .text_color(hsla(title))
             .debug_selector(sel(format!("header:{uid}")))
             .children(self.header_icon(node, title, selected, z))
-            .child(self.title_field(&uid, cx).unwrap_or_else(|| {
+            .child(self.title_field(&uid, hsla(title), selected, z, cx).unwrap_or_else(|| {
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
+                    .text_ellipsis()
                     .debug_selector(sel(format!("title:{uid}")))
                     .font_weight(if selected { FontWeight::BOLD } else { FontWeight::NORMAL })
                     .child(SharedString::from(node.title.clone()))
@@ -2973,19 +3117,11 @@ impl WeaveWindow {
             });
             strokes.push(Stroke { line, color, width, offset: (0.0, 0.0) });
         }
-        if let Some(p) = self.canvas.pending_wire() {
-            let c = weave_view::geometry::WireCurve {
-                wire: weave_view::graph::WireView {
-                    src: String::new(),
-                    output: String::new(),
-                    dst: String::new(),
-                    input: String::new(),
-                },
-                points: p,
-                route: Vec::new(),
-                dangling: false,
-            };
-            strokes.push(Stroke { line: c.polyline(32), color: th.drag_color, width: g.drag_width as f32 * z, offset: (0.0, 0.0) });
+        // The wire being drawn: Qt's `DragTrace`, a dashed pen (`drag_style`)
+        // in the wire style.
+        let mut dashed: Vec<Stroke> = Vec::new();
+        if let Some(line) = self.canvas.pending_wire() {
+            dashed.push(Stroke { line, color: th.drag_color, width: g.drag_width as f32 * z, offset: (0.0, 0.0) });
         }
         if let Some(b) = self.canvas.band() {
             let corners = vec![
@@ -3018,13 +3154,27 @@ impl WeaveWindow {
         }
         let (grid_lines, grid_ys) = if grid_type.dots() { (Vec::new(), Vec::new()) } else { (xs, ys) };
         let (grid_color, group_color) = (hsla(th.grid_color), hsla(with_alpha(th.sel_border, 170)));
+        // Qt's pens scale with the zoom and antialias, so a pen thinner than
+        // a pixel draws fainter, not thinner: a quad that small would snap
+        // to whole pixels unevenly (the grid shimmers). Each mark keeps a
+        // floor size, its color faded by the share of it the pen covers.
         let dot_w = move |major: bool| {
             let w = if major { weave_view::grid::DOT_MAJOR_WIDTH } else { weave_view::grid::DOT_WIDTH };
-            (w as f32 * z).max(1.0)
+            let (d, floor) = (w as f32 * z, 1.5f32);
+            let mut c = grid_color;
+            if d < floor {
+                c.a *= (d / floor) * (d / floor);
+            }
+            (d.max(floor), c)
         };
         let line_w = move |major: bool| {
             let w = if major { weave_view::grid::LINE_MAJOR_WIDTH } else { weave_view::grid::LINE_WIDTH };
-            (w as f32 * z).max(0.5)
+            let d = w as f32 * z;
+            let mut c = grid_color;
+            if d < 1.0 {
+                c.a *= d;
+            }
+            (d.max(1.0), c)
         };
         let painter = canvas(
             move |bounds, _window, _cx| {
@@ -3038,21 +3188,23 @@ impl WeaveWindow {
                     point(o.x + px(s.x as f32), o.y + px(s.y as f32))
                 };
                 for (p, major) in &dots {
-                    let (c, dot) = (at(*p), dot_w(*major));
+                    let (c, (dot, color)) = (at(*p), dot_w(*major));
                     window.paint_quad(
-                        fill(Bounds::new(point(c.x - px(dot / 2.0), c.y - px(dot / 2.0)), size(px(dot), px(dot))), grid_color)
+                        fill(Bounds::new(point(c.x - px(dot / 2.0), c.y - px(dot / 2.0)), size(px(dot), px(dot))), color)
                             .corner_radii(px(dot / 2.0)),
                     );
                 }
                 let (top, bottom) = (o.y, o.y + bounds.size.height);
                 let (left, right) = (o.x, o.x + bounds.size.width);
+                // Lines start on whole pixels, so equal pens look equal.
+                let edge = |c: Pixels, w: f32| px((f32::from(c) - w / 2.0).round());
                 for &(x, major) in &grid_lines {
-                    let (c, w) = (at(Point::new(x, 0.0)).x, line_w(major));
-                    window.paint_quad(fill(Bounds::new(point(c - px(w / 2.0), top), size(px(w), bottom - top)), grid_color));
+                    let (c, (w, color)) = (at(Point::new(x, 0.0)).x, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(edge(c, w), top), size(px(w), bottom - top)), color));
                 }
                 for &(y, major) in &grid_ys {
-                    let (c, w) = (at(Point::new(0.0, y)).y, line_w(major));
-                    window.paint_quad(fill(Bounds::new(point(left, c - px(w / 2.0)), size(right - left, px(w))), grid_color));
+                    let (c, (w, color)) = (at(Point::new(0.0, y)).y, line_w(major));
+                    window.paint_quad(fill(Bounds::new(point(left, edge(c, w)), size(right - left, px(w))), color));
                 }
                 for r in &groups {
                     let mut b = PathBuilder::stroke(px(1.5));
@@ -3064,6 +3216,21 @@ impl WeaveWindow {
                     b.close();
                     if let Ok(path) = b.build() {
                         window.paint_path(path, group_color);
+                    }
+                }
+                for s in dashed {
+                    // Qt's DashLine: 4 widths on, 2 off.
+                    let wd = s.width.max(0.5);
+                    let mut b = round_stroke(wd).dash_array(&[px(4.0 * wd), px(2.0 * wd)]);
+                    for (i, p) in s.line.iter().enumerate() {
+                        if i == 0 {
+                            b.move_to(at(*p));
+                        } else {
+                            b.line_to(at(*p));
+                        }
+                    }
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, hsla(s.color));
                     }
                 }
                 for s in strokes {
@@ -3096,6 +3263,16 @@ impl WeaveWindow {
             .h_full()
             .overflow_hidden()
             .bg(hsla(th.canvas_bg))
+            .when(
+                self.grip_hovered.is_some() || matches!(self.canvas.gesture, weave_view::Gesture::Resize { .. }),
+                |s| s.cursor_nwse_resize(),
+            )
+            // Off the canvas, no grip is under the pointer.
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !*over && this.grip_hovered.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .child(painter)
             .children(nodes)
             .children(minimap)
@@ -3112,8 +3289,30 @@ impl WeaveWindow {
                         this.menu_input = None;
                         this.menu_subscription = None;
                     }
-                    // A double-click on a title renames the node there.
                     if ev.click_count >= 2 {
+                        let ctrl = ev.modifiers.control || ev.modifiers.platform;
+                        match this.canvas.hit(p) {
+                            // A double-click on a port takes its wires off
+                            // (Qt's `_clear_port_connections`).
+                            weave_view::Hit::Port { node, name, output } => {
+                                this.canvas.cancel();
+                                let r = this.canvas.disconnect_port(&node, &name, output);
+                                this.report(r);
+                                cx.notify();
+                                return;
+                            }
+                            // Ctrl + double-click clones the node (Qt's
+                            // `_execute_clone`).
+                            weave_view::Hit::Node { uid, .. } if ctrl => {
+                                this.canvas.cancel();
+                                let r = this.canvas.clone_node(&uid);
+                                this.report(r);
+                                cx.notify();
+                                return;
+                            }
+                            _ => {}
+                        }
+                        // A double-click on a title renames the node there.
                         if let Some(uid) = this.title_at(p) {
                             this.canvas.cancel();
                             // After the press: the window's own focus
@@ -3174,16 +3373,30 @@ impl WeaveWindow {
                     cx.notify();
                 }),
             )
+            .on_modifiers_changed(cx.listener(|this, ev: &gpui_kit::ModifiersChangedEvent, _w, cx| {
+                this.canvas.modifiers = mods(&ev.modifiers);
+                cx.notify();
+            }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
+                this.canvas.modifiers = mods(&ev.modifiers);
                 let p = this.local(ev.position);
                 let (was, due) = (this.minimap.minimized(), this.minimap.due());
                 if this.minimap_move(p) {
+                    this.grip_hovered = None;
                     cx.notify();
                 } else if !matches!(this.canvas.gesture, weave_view::Gesture::Idle) {
                     this.canvas.pointer_move(p);
                     cx.notify();
-                } else if this.minimap.minimized() != was || this.minimap.due() != due {
-                    cx.notify();
+                } else {
+                    // The grip under the pointer, by the canvas's own hit
+                    // test, so it lights up wherever a press would take it.
+                    let grip = this.canvas.grip_at(p);
+                    if grip != this.grip_hovered {
+                        this.grip_hovered = grip;
+                        cx.notify();
+                    } else if this.minimap.minimized() != was || this.minimap.due() != due {
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_up(
@@ -3216,11 +3429,23 @@ impl WeaveWindow {
                 }),
             )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _w, cx| {
-                let d = ev.delta.pixel_delta(px(16.0));
-                let steps = -f64::from(f32::from(d.y)) / 16.0;
-                let p = this.local(ev.position);
-                this.canvas.scroll(p, steps);
-                cx.notify();
+                // Qt zooms one step a wheel event, in when the wheel turns
+                // up (a positive delta); smooth scrolling adds up to steps.
+                let notches = match ev.delta {
+                    ScrollDelta::Lines(l) if l.y != 0.0 => l.y.signum() as i32,
+                    ScrollDelta::Lines(_) => 0,
+                    ScrollDelta::Pixels(p) => {
+                        this.wheel_rest += f32::from(p.y);
+                        let n = (this.wheel_rest / WHEEL_NOTCH_PX).trunc();
+                        this.wheel_rest -= n * WHEEL_NOTCH_PX;
+                        n as i32
+                    }
+                };
+                if notches != 0 {
+                    let p = this.local(ev.position);
+                    this.canvas.scroll(p, notches);
+                    cx.notify();
+                }
             }));
 
         surface.into_any_element()

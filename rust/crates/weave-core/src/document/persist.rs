@@ -176,12 +176,17 @@ fn pair(v: &J) -> Option<(f64, f64)> {
 }
 
 fn meta_json(meta: &NodeMeta) -> J {
-    json!({
+    let mut out = json!({
         "pos": [meta.pos.0, meta.pos.1],
         "size": meta.size.map(|(w, h)| json!([w, h])).unwrap_or(J::Null),
         "minimized": meta.minimized,
         "color": meta.color.map(J::from).unwrap_or(J::Null),
-    })
+    });
+    // Only when set, as Qt keeps it: files without it read the same.
+    if meta.ports_collapsed {
+        out["ports_collapsed"] = J::Bool(true);
+    }
+    out
 }
 
 fn meta_of(doc: &J) -> NodeMeta {
@@ -190,6 +195,7 @@ fn meta_of(doc: &J) -> NodeMeta {
         pos: m.get("pos").and_then(pair).unwrap_or_default(),
         size: m.get("size").and_then(pair),
         minimized: m.get("minimized").and_then(J::as_bool).unwrap_or(false),
+        ports_collapsed: m.get("ports_collapsed").and_then(J::as_bool).unwrap_or(false),
         color: m.get("color").and_then(J::as_i64),
     }
 }
@@ -635,6 +641,21 @@ mod tests {
         assert_eq!(d2.meta(&m).size, Some((180.0, 90.0)));
         assert_eq!(eng2.request(id, "result").unwrap(), Value::Float(42.0), "it evaluates as saved");
         assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "a loaded session starts clean");
+    }
+
+    #[test]
+    fn collapsed_ports_save_only_when_set_and_load_back() {
+        let (mut eng, mut d) = doc();
+        let (a, m) = build(&mut eng, &mut d);
+        d.set_ports_collapsed(&mut eng, &m, true, 0).unwrap();
+        let session = d.save(&eng, J::Null).unwrap();
+        let meta = |i: usize| session["nodes"][i]["document"]["meta"].clone();
+        assert_eq!(meta(1)["ports_collapsed"], json!(true));
+        assert!(meta(0).get("ports_collapsed").is_none(), "absent when not set, as Qt keeps it");
+        let (mut eng2, mut d2) = doc();
+        d2.load(&mut eng2, &serde_json::from_str(&to_text(&session)).unwrap()).unwrap();
+        assert!(d2.meta(&m).ports_collapsed && !d2.meta(&a).ports_collapsed);
+        assert!(!d2.meta(&m).minimized);
     }
 
     #[test]

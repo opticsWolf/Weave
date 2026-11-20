@@ -152,9 +152,12 @@ pub const SNAP_PX: f64 = 6.0;
 /// How close (screen pixels) a wire being drawn must come to a port it can
 /// reach to snap to it (Qt's `connection_snap_radius`).
 pub const WIRE_SNAP_PX: f64 = 20.0;
-/// How near (screen pixels) a node's bottom right corner a press must be
-/// to take its resize grip.
-pub const GRIP_PX: f64 = 14.0;
+/// A resize grip is never narrower to hit than this many screen pixels
+/// either side of its path (Qt's `MIN_SCREEN_PAD`).
+pub const GRIP_MIN_SCREEN_PAD: f64 = 6.0;
+/// How far (world) past its node's corner a grip may reach, to look for
+/// one near a press (Qt's `_node_with_handle_at` reach).
+const GRIP_REACH: f64 = 40.0;
 /// A node is never resized narrower than this (Qt's `min_width`).
 pub const MIN_NODE_WIDTH: f64 = 100.0;
 /// How far a duplicate lands from what it copies (world units: a grid step).
@@ -168,10 +171,11 @@ pub struct Copied {
     pub wires: Vec<(usize, String, usize, String)>,
 }
 
-/// The layout while the pointer moves: in wire *style*, unless that is the
-/// router's (too slow for every move), then in curves.
+/// The layout while the pointer moves: in wire *style*, the router's
+/// included (a few milliseconds for a hundred wires), so routed wires
+/// follow a dragged node as Qt's do.
 fn quick_layout(graph: &GraphModel, metrics: &Metrics, style: WireStyle) -> Layout {
-    Layout::styled(graph, metrics, if style.cheap() { style } else { WireStyle::Curve })
+    Layout::styled(graph, metrics, style)
 }
 
 fn new_uid() -> String {
@@ -230,6 +234,9 @@ pub struct CanvasView<C: Client> {
     pub connects: Option<BTreeMap<String, BTreeSet<String>>>,
     /// The last copy.
     pub copied: Option<Copied>,
+    /// The modifier keys held (a shell keeps it current): Shift while
+    /// dragging inverts grid snapping, as in Qt.
+    pub modifiers: Modifiers,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -253,6 +260,7 @@ impl<C: Client> CanvasView<C> {
             generation: 0,
             wire_style: WireStyle::Curve,
             grid_snap: false,
+            modifiers: Modifiers::default(),
             grid_type: crate::grid::GridType::default(),
             grid: crate::grid::SPACING,
             snap: true,
@@ -796,6 +804,7 @@ impl<C: Client> CanvasView<C> {
     }
 
     pub fn pointer_down(&mut self, screen: Point, button: Button, mods: Modifiers) {
+        self.modifiers = mods;
         let world = self.viewport.to_world(screen);
         let grip = if button == Button::Left { self.grip_at(screen) } else { None };
         if let Some(uid) = grip {
@@ -886,9 +895,26 @@ impl<C: Client> CanvasView<C> {
                     }
                 }
                 *moved |= dx != 0.0 || dy != 0.0;
+                // On the grid as it moves (Qt's `apply_grid_snapping`;
+                // Shift inverts it), each node on its own, but not along
+                // an axis a guide holds it to.
+                let on_grid = self.grid_snap != self.modifiers.shift && self.grid > 0.0;
+                let (held_x, held_y) =
+                    (self.guides.iter().any(|g| g.vertical), self.guides.iter().any(|g| !g.vertical));
+                let grid = self.grid;
                 for (uid, (x, y)) in from.iter() {
                     if let Some(n) = self.graph.nodes.get_mut(uid) {
-                        n.pos = (x + dx, y + dy);
+                        let (mut nx, mut ny) = (x + dx, y + dy);
+                        if on_grid {
+                            let (sx, sy) = crate::grid::snap((nx, ny), grid);
+                            if !held_x {
+                                nx = sx;
+                            }
+                            if !held_y {
+                                ny = sy;
+                            }
+                        }
+                        n.pos = (nx, ny);
                     }
                 }
                 // Curves while dragging: routing every move would lag.
@@ -922,15 +948,29 @@ impl<C: Client> CanvasView<C> {
         self.generation += 1;
     }
 
-    /// The node whose resize grip (its bottom right corner) is under
-    /// *screen*: not a minimized one.
+    /// The node whose resize grip is under *screen*: along its whole path
+    /// (`Metrics::grip`), not a minimized one, and not one another node
+    /// lies over there (Qt's `ResizeHandleHandler`). The grip can reach
+    /// past its node's outline.
     pub fn grip_at(&self, screen: Point) -> Option<String> {
         let p = self.viewport.to_world(screen);
-        let reach = GRIP_PX / self.viewport.zoom;
-        let b = self.layout.boxes.iter().rev().find(|b| b.rect.contains(p))?;
-        let (dx, dy) = (b.rect.x + b.rect.w - p.x, b.rect.y + b.rect.h - p.y);
-        let node = self.graph.nodes.get(&b.uid)?;
-        (!node.minimized && dx <= reach && dy <= reach).then(|| b.uid.clone())
+        let grip = self.metrics.grip;
+        let pad = grip.pad.max(GRIP_MIN_SCREEN_PAD / self.viewport.zoom);
+        let front = self.layout.boxes.iter().rev().find(|b| b.rect.contains(p)).map(|b| b.uid.as_str());
+        let reach = GRIP_REACH + pad;
+        self.layout
+            .boxes
+            .iter()
+            .rev()
+            .filter(|b| front.is_none_or(|f| f == b.uid))
+            .filter(|b| !self.graph.nodes.get(&b.uid).is_some_and(|n| n.minimized))
+            .find(|b| {
+                let (cx, cy) = (b.rect.x + b.rect.w, b.rect.y + b.rect.h);
+                (p.x - cx).abs() <= reach
+                    && (p.y - cy).abs() <= reach
+                    && grip.contains(Point::new(p.x - cx, p.y - cy), pad)
+            })
+            .map(|b| b.uid.clone())
     }
 
     /// The least size node *uid* resizes to: [`MIN_NODE_WIDTH`], and the
@@ -972,14 +1012,8 @@ impl<C: Client> CanvasView<C> {
         // Whether a picked-up wire was removed (the outcome may not say so).
         let mut changed = false;
         let result = match gesture {
+            // Where the drag left them: on the grid already when it snaps.
             Gesture::Drag { from, moved: true, .. } => {
-                if self.grid_snap {
-                    for uid in from.keys() {
-                        if let Some(n) = self.graph.nodes.get_mut(uid) {
-                            n.pos = crate::grid::snap(n.pos, self.grid);
-                        }
-                    }
-                }
                 let moves: serde_json::Map<String, J> = from
                     .keys()
                     .filter_map(|u| {
@@ -1090,10 +1124,24 @@ impl<C: Client> CanvasView<C> {
         }
     }
 
-    /// Zoom by wheel *steps* around a screen point.
-    pub fn scroll(&mut self, at: Point, steps: f64) {
-        self.viewport.zoom_at(at, 1.1f64.powf(steps));
-        self.generation += 1;
+    /// Zoom by wheel *notches* around a screen point, as Qt's `wheelEvent`:
+    /// each notch up zooms in by [`Viewport::ZOOM_STEP`], each down out;
+    /// a notch that would leave [`Viewport::MIN_ZOOM`]..=[`Viewport::MAX_ZOOM`]
+    /// is dropped, so the zoom stays on the steps.
+    pub fn scroll(&mut self, at: Point, notches: i32) {
+        let factor = if notches > 0 { Viewport::ZOOM_STEP } else { 1.0 / Viewport::ZOOM_STEP };
+        let mut moved = false;
+        for _ in 0..notches.unsigned_abs() {
+            let next = self.viewport.zoom * factor;
+            if !(Viewport::MIN_ZOOM..=Viewport::MAX_ZOOM).contains(&next) {
+                break;
+            }
+            self.viewport.zoom_at(at, factor);
+            moved = true;
+        }
+        if moved {
+            self.generation += 1;
+        }
     }
 
     /// The wire being drawn, if any: from its port to the pointer (world).
@@ -1135,12 +1183,46 @@ impl<C: Client> CanvasView<C> {
         }
     }
 
-    pub fn pending_wire(&self) -> Option<[Point; 4]> {
+    ///
+    /// Drawn in the wire style, as Qt's `DragTrace` takes the connection
+    /// type: a polyline from the output end to the input end (the pointer
+    /// stands in for the end not yet on a port), routed around the nodes
+    /// in the router's style.
+    pub fn pending_wire(&self) -> Option<Vec<Point>> {
         let Gesture::Wire { node, port, output, to, .. } = &self.gesture else {
             return None;
         };
-        let from = self.layout.node(node)?.ports.iter().find(|p| &p.name == port && p.output == *output)?.at;
-        Some(if *output { crate::geometry::curve(from, *to) } else { crate::geometry::curve(*to, from) })
+        let at = self.layout.node(node)?.ports.iter().find(|p| &p.name == port && p.output == *output)?.at;
+        let (from, end) = if *output { (at, *to) } else { (*to, at) };
+        Some(match self.wire_style {
+            WireStyle::Straight => crate::geometry::straight(from, end),
+            WireStyle::Angular => crate::geometry::angular(from, end),
+            WireStyle::Orthogonal => {
+                let rects: Vec<Rect> = self.layout.boxes.iter().map(|b| b.rect).collect();
+                let own = self.layout.boxes.iter().position(|b| &b.uid == node);
+                let ends = if *output { (own, None) } else { (None, own) };
+                crate::geometry::route_orthogonal(&rects, &[(from, end, ends.0, ends.1)])
+                    .pop()
+                    .filter(|r| r.len() >= 2)
+                    .unwrap_or_else(|| crate::geometry::straight(from, end))
+            }
+            WireStyle::Curve => crate::geometry::WireCurve {
+                wire: WireView { src: String::new(), output: String::new(), dst: String::new(), input: String::new() },
+                points: crate::geometry::curve(from, end),
+                route: Vec::new(),
+                dangling: false,
+            }
+            .polyline(32),
+        })
+    }
+
+    /// Clone node *uid* beside itself (Qt's Ctrl+double-click): the whole
+    /// selection when it is part of it, else that node alone.
+    pub fn clone_node(&mut self, uid: &str) -> Result<Vec<String>, ViewError> {
+        if !self.selection.contains(uid) {
+            self.selection = BTreeSet::from([uid.to_string()]);
+        }
+        self.duplicate()
     }
 
     /// The rubber band, if any (world).

@@ -45,6 +45,9 @@ pub struct NodeView {
     pub pos: (f64, f64),
     pub size: Option<(f64, f64)>,
     pub minimized: bool,
+    /// Its ports folded into one summary port a side at the header's ends
+    /// (the minimize button's middle step); its body and form stay.
+    pub ports_collapsed: bool,
     pub color: Option<i64>,
     pub inputs: Vec<PortView>,
     pub outputs: Vec<PortView>,
@@ -134,6 +137,7 @@ impl NodeView {
             pos: pair(&j["pos"]).unwrap_or_default(),
             size: pair(&j["size"]),
             minimized: j["minimized"].as_bool().unwrap_or(false),
+            ports_collapsed: j["ports_collapsed"].as_bool().unwrap_or(false),
             color: j["color"].as_i64(),
             inputs: ports(&j["inputs"]),
             outputs: ports(&j["outputs"]),

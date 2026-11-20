@@ -143,6 +143,25 @@ fn the_viewport_zooms_about_the_pointer_and_fits() {
 }
 
 #[test]
+fn the_wheel_zooms_in_qt_steps_within_qt_limits() {
+    let mut v = view();
+    let at = Point::new(300.0, 200.0);
+    let under = v.viewport.to_world(at);
+    v.scroll(at, 1);
+    assert!((v.viewport.zoom - 1.15).abs() < 1e-12, "a notch up zooms in by 1.15");
+    let back = v.viewport.to_screen(under);
+    assert!((back.x - at.x).abs() < 1e-9 && (back.y - at.y).abs() < 1e-9, "about the pointer");
+    v.scroll(at, -1);
+    assert!((v.viewport.zoom - 1.0).abs() < 1e-12);
+    // Up to the last step under 3.0, and no clamp past it: 1.15^7 ~ 2.66.
+    v.scroll(at, 50);
+    assert!((v.viewport.zoom - 1.15f64.powi(7)).abs() < 1e-9, "{}", v.viewport.zoom);
+    v.scroll(at, -100);
+    assert!((v.viewport.zoom - 1.15f64.powi(-11)).abs() < 1e-9, "{}", v.viewport.zoom);
+    assert!(v.viewport.zoom >= Viewport::MIN_ZOOM);
+}
+
+#[test]
 fn a_form_comes_from_the_declaration_with_the_nodes_values() {
     let mut v = view();
     let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({"B": 2.5, "op": "Multiply (A * B)"}));
@@ -654,7 +673,7 @@ fn a_wired_input_picks_its_wire_up_and_a_wire_snaps_to_a_near_port() {
     let near = Point::new(spot(&v, &m, "A").x + 12.0, spot(&v, &m, "A").y);
     v.pointer_move(near);
     assert_eq!(v.snap_target(near).map(|t| t.1), Some("A".to_string()));
-    assert_eq!(v.pending_wire().unwrap()[3], v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at);
+    assert_eq!(*v.pending_wire().unwrap().last().unwrap(), v.layout.node(&m).unwrap().ports.iter().find(|p| p.name == "A").unwrap().at);
     assert!(matches!(v.pointer_up(near), Outcome::Connected { ref input, .. } if input == "A"));
     assert!(v.graph.wire_into(&m, "A").is_some());
 
@@ -807,6 +826,17 @@ fn a_node_resizes_by_its_grip_in_one_step_and_not_below_its_content() {
     let grip = v.viewport.to_screen(Point::new(r.x + r.w - 3.0, r.y + r.h - 3.0));
     assert_eq!(v.grip_at(grip), Some(a.clone()));
     assert_eq!(v.grip_at(v.viewport.to_screen(Point::new(r.x + 10.0, r.y + r.h - 3.0))), None, "only the corner");
+    // The whole grip takes a press, legs too (a theme with long legs, as
+    // the sharp basic one), and a little past the outline.
+    let mut m = v.metrics;
+    m.grip = weave_view::Grip { radius: 4.0, offset: -4.0 * std::f64::consts::SQRT_2, extend: 30.0, pad: 2.5 };
+    v.set_metrics(m);
+    let at = |v: &CanvasView<Local>, dx: f64, dy: f64| v.grip_at(v.viewport.to_screen(Point::new(r.x + r.w + dx, r.y + r.h + dy)));
+    assert_eq!(at(&v, 0.0, -30.0), Some(a.clone()), "up the right leg");
+    assert_eq!(at(&v, -30.0, 0.0), Some(a.clone()), "along the bottom leg");
+    assert_eq!(at(&v, 2.0, -20.0), Some(a.clone()), "just past the outline");
+    assert_eq!(at(&v, 0.0, -45.0), None, "past the leg's end");
+    assert_eq!(at(&v, -20.0, -20.0), None, "inside, off the grip");
     let none = Modifiers::default();
     v.pointer_down(grip, Button::Left, none);
     assert!(matches!(v.gesture, weave_view::Gesture::Resize { .. }));
@@ -869,4 +899,70 @@ fn the_selection_takes_a_header_colour_in_one_step() {
     assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (Some(3), Some(3)));
     assert!(v.undo().unwrap());
     assert_eq!((v.graph.nodes[&a].color, v.graph.nodes[&b].color), (None, None), "one undo step");
+}
+
+
+#[test]
+fn collapsed_ports_meet_at_the_header_and_give_up_their_rows() {
+    let mut v = view();
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let full = v.layout.node(&a).unwrap().clone();
+    v.client.call("node.collapse_ports", json!({"uid": a, "collapsed": true})).unwrap();
+    v.sync().unwrap();
+    assert!(v.graph.nodes[&a].ports_collapsed && !v.graph.nodes[&a].minimized);
+    let b = v.layout.node(&a).unwrap().clone();
+    assert!(b.summary && !b.minimized);
+    let rows = 2.0 * v.metrics.port_row;
+    assert!((full.rect.h - b.rect.h - rows).abs() < 1e-9, "{} -> {}", full.rect.h, b.rect.h);
+    let mid = b.header.y + b.header.h / 2.0;
+    assert!(b.ports.iter().all(|p| p.at.y == mid), "every port at the header's middle");
+    // A summary port takes no wire: a press there is on the node.
+    let spot = v.viewport.to_screen(b.ports.iter().find(|p| p.output).unwrap().at);
+    assert!(matches!(v.hit(spot), Hit::Node { .. }), "{:?}", v.hit(spot));
+    // One step back; minimizing and expanding with it is one step too.
+    assert_eq!(v.client.call("history.state", json!({})).unwrap()["undo_label"], json!("Collapse ports"));
+    v.client.call("node.collapse_ports", json!({"uid": a, "collapsed": false, "minimized": false})).unwrap();
+    v.sync().unwrap();
+    assert_eq!(v.layout.node(&a).unwrap().rect.h, full.rect.h);
+}
+
+#[test]
+fn the_wire_being_drawn_takes_the_wire_style_and_routes_follow_a_drag() {
+    use weave_view::WireStyle;
+    let mut v = view();
+    v.snap = false;
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let b = add(&mut v, "weave.math.arithmetic", (400.0, 0.0), json!({}));
+    let out = v.layout.node(&a).unwrap().ports.iter().find(|p| p.output).unwrap().at;
+    let press = |v: &mut CanvasView<Local>| {
+        v.pointer_down(v.viewport.to_screen(out), Button::Left, Modifiers::default());
+        v.pointer_move(v.viewport.to_screen(Point::new(out.x + 150.0, out.y + 120.0)));
+    };
+    for (style, corners) in [(WireStyle::Straight, 4), (WireStyle::Angular, 6)] {
+        v.set_wire_style(style);
+        press(&mut v);
+        let line = v.pending_wire().unwrap();
+        assert_eq!(line.len(), corners, "{style:?}: {line:?}");
+        assert_eq!(line[0], out);
+        v.cancel();
+    }
+    v.set_wire_style(WireStyle::Curve);
+    press(&mut v);
+    assert_eq!(v.pending_wire().unwrap().len(), 33, "a curve, in segments");
+    v.cancel();
+    v.set_wire_style(WireStyle::Orthogonal);
+    press(&mut v);
+    let line = v.pending_wire().unwrap();
+    assert!(line.windows(2).all(|s| s[0].x == s[1].x || s[0].y == s[1].y), "axis-aligned: {line:?}");
+    v.cancel();
+
+    // A routed wire stays routed while its node is dragged.
+    v.client.call("wire.connect", json!({"src": a, "output": "result", "dst": b, "input": "A"})).unwrap();
+    v.sync().unwrap();
+    let hb = v.layout.node(&b).unwrap().header;
+    let grab = at(&v, hb.x + 10.0, hb.y + 5.0);
+    v.pointer_down(grab, Button::Left, Modifiers::default());
+    v.pointer_move(Point::new(grab.x + 10.0, grab.y + 140.0));
+    assert!(!v.layout.wires[0].route.is_empty(), "routed mid-drag");
+    v.pointer_up(Point::new(grab.x + 10.0, grab.y + 140.0));
 }

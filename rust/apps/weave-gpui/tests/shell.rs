@@ -52,6 +52,20 @@ fn click(s: &mut Shell, selector: String) {
     s.vcx.run_until_parked();
 }
 
+/// A double-click at *at*: a click, then a press and release that count two.
+fn double_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>, modifiers: Modifiers) {
+    s.vcx.simulate_click(at, modifiers);
+    s.vcx.simulate_event(gpui_kit::MouseDownEvent {
+        position: at,
+        modifiers,
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    s.vcx.simulate_event(gpui_kit::MouseUpEvent { position: at, modifiers, button: MouseButton::Left, click_count: 2 });
+    s.vcx.run_until_parked();
+}
+
 fn drag(s: &mut Shell, from: gpui_kit::Point<gpui_kit::Pixels>, to: gpui_kit::Point<gpui_kit::Pixels>) {
     s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let mid = gpui_kit::point((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
@@ -569,9 +583,122 @@ fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) 
     click(&mut s, format!("state:{m}"));
     assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["state"], json!("PASSTHROUGH"));
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.is_empty()), "the slider is not a header click");
+    // Qt's two steps: the ports fold into the summary ports, the body and
+    // its form stay; then the node minimizes; then it comes back in full.
+    let full = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.node(&m).unwrap().rect.h);
+    let folded = |s: &mut Shell| {
+        let d = call(s, "node.describe", json!({"uid": m}));
+        (d["ports_collapsed"].as_bool().unwrap_or(false), d["minimized"].as_bool().unwrap())
+    };
     click(&mut s, format!("minimize:{m}"));
-    assert_eq!(call(&mut s, "node.describe", json!({"uid": m}))["minimized"], json!(true));
+    assert_eq!(folded(&mut s), (true, false), "first the ports fold");
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    refresh(&mut s);
+    let h = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.node(&m).unwrap().rect.h);
+    let m2 = s.view.read_with(&s.vcx, |w, _| w.canvas.metrics);
+    assert!((full - h - 2.0 * m2.port_row).abs() < 0.5, "the port rows go: {full} -> {h}");
+    assert!(s.vcx.debug_bounds(leak(format!("port:{m}:in:A"))).is_none(), "no port of its own");
+    assert!(s.vcx.debug_bounds(leak(format!("summary:{m}:in"))).is_some(), "a summary port instead");
+    assert!(s.vcx.debug_bounds(leak(format!("summary:{m}:out"))).is_some());
+    assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_some(), "the form stays");
+    click(&mut s, format!("minimize:{m}"));
+    assert_eq!(folded(&mut s), (true, true), "then it minimizes");
     assert!(s.vcx.debug_bounds(leak(format!("form:{m}"))).is_none(), "a minimized node shows no form");
+    click(&mut s, format!("minimize:{m}"));
+    assert_eq!(folded(&mut s), (false, false), "and comes back in full");
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("port:{m}:in:A"))).is_some());
+
+    // Shift: the ports alone fold and unfold.
+    let at = center(&mut s, format!("minimize:{m}"));
+    s.vcx.simulate_click(at, Modifiers::shift());
+    s.vcx.run_until_parked();
+    assert_eq!(folded(&mut s), (true, false));
+    s.vcx.simulate_click(at, Modifiers::shift());
+    s.vcx.run_until_parked();
+    assert_eq!(folded(&mut s), (false, false));
+    // The button keeps Qt's room from the edge (and its output ports).
+    let (button, node) = (center(&mut s, format!("minimize:{m}")), s.vcx.debug_bounds(leak(format!("node:{m}"))).unwrap());
+    assert!(node.right() - button.x >= gpui_kit::px(20.0), "{:?} vs {:?}", node.right(), button.x);
+}
+
+#[gpui_kit::test]
+fn a_port_double_click_disconnects_and_ctrl_double_click_clones(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({}));
+    let c = add(&mut s, "weave.math.arithmetic", [360.0, 260.0], json!({}));
+    call(&mut s, "wire.connect", json!({"src": a, "output": "result", "dst": b, "input": "A"}));
+    call(&mut s, "wire.connect", json!({"src": a, "output": "result", "dst": c, "input": "B"}));
+    refresh(&mut s);
+    let wires = |s: &mut Shell| call(s, "graph.describe", json!({}))["wires"].as_array().unwrap().len();
+    // An input's double-click takes its one wire off.
+    let at = center(&mut s, format!("port:{b}:in:A"));
+    double_click(&mut s, at, Modifiers::none());
+    assert_eq!(wires(&mut s), 1, "the input's wire went");
+    // An output's, every wire it feeds.
+    let at = center(&mut s, format!("port:{a}:out:result"));
+    double_click(&mut s, at, Modifiers::none());
+    assert_eq!(wires(&mut s), 0);
+
+    // Ctrl + double-click on a node's body clones it beside itself.
+    let node = s.vcx.debug_bounds(leak(format!("node:{b}"))).unwrap();
+    let at = gpui_kit::point(node.center().x, node.bottom() - gpui_kit::px(6.0));
+    double_click(&mut s, at, Modifiers::control());
+    let nodes = call(&mut s, "graph.describe", json!({}))["nodes"].as_array().unwrap().len();
+    assert_eq!(nodes, 4, "one clone");
+}
+
+#[gpui_kit::test]
+fn ctrl_or_shift_clicks_add_nodes_to_the_selection(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({}));
+    let c = add(&mut s, "weave.math.arithmetic", [40.0, 300.0], json!({}));
+    let selected = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.selection.clone());
+    click(&mut s, format!("header:{a}"));
+    let at = center(&mut s, format!("header:{b}"));
+    s.vcx.simulate_click(at, Modifiers::control());
+    s.vcx.run_until_parked();
+    let at = center(&mut s, format!("header:{c}"));
+    s.vcx.simulate_click(at, Modifiers::shift());
+    s.vcx.run_until_parked();
+    assert_eq!(selected(&mut s).len(), 3, "{:?}", selected(&mut s));
+    // Again: out of it.
+    s.vcx.simulate_click(at, Modifiers::shift());
+    s.vcx.run_until_parked();
+    assert!(!selected(&mut s).contains(&c));
+    // A press on a node's form selects it too, Ctrl adding it.
+    let form = s.vcx.debug_bounds(leak(format!("form:{c}"))).expect("a form");
+    s.vcx.simulate_mouse_down(gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)), MouseButton::Left, Modifiers::control());
+    s.vcx.simulate_mouse_up(gpui_kit::point(form.right() - gpui_kit::px(2.0), form.top() + gpui_kit::px(2.0)), MouseButton::Left, Modifiers::control());
+    s.vcx.run_until_parked();
+    assert_eq!(selected(&mut s).len(), 3);
+}
+
+#[gpui_kit::test]
+fn a_drag_snaps_to_the_grid_as_it_moves_and_shift_lets_it_go(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| w.canvas.snap = false);
+    let from = center(&mut s, format!("header:{a}"));
+    s.vcx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let to = gpui_kit::point(from.x + gpui_kit::px(33.0), from.y + gpui_kit::px(7.0));
+    s.vcx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    let pos = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].pos);
+    let z = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom);
+    let grid = s.view.read_with(&s.vcx, |w, _| w.canvas.grid);
+    assert_eq!((pos.0 % grid, pos.1 % grid), (0.0, 0.0), "on the grid mid-drag: {pos:?} (zoom {z})");
+    // Shift held: it follows the pointer.
+    let to2 = gpui_kit::point(from.x + gpui_kit::px(47.0), from.y + gpui_kit::px(13.0));
+    s.vcx.simulate_mouse_move(to2, MouseButton::Left, Modifiers::shift());
+    let off = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].pos);
+    assert!((off.0 - 40.0 - 47.0 / z).abs() < 0.01, "{off:?}");
+    s.vcx.simulate_mouse_up(to2, MouseButton::Left, Modifiers::shift());
+    s.vcx.run_until_parked();
+    let graph = call(&mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"][0]["pos"][0].as_f64().unwrap(), off.0, "kept where it was let go");
 }
 
 #[gpui_kit::test]
@@ -968,6 +1095,24 @@ fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     cx.update(weave_gpui::bind_keys);
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let before = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let grip = center(&mut s, format!("grip:{a}"));
+    // The grip lights up under the pointer and while it is dragged (Qt's
+    // `ResizeHandle` hover and active states), and goes dark after.
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)));
+    s.vcx.simulate_mouse_move(grip, None, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)), "lit on hover");
+    s.vcx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+    let mid = gpui_kit::point(grip.x + gpui_kit::px(30.0), grip.y + gpui_kit::px(15.0));
+    s.vcx.simulate_mouse_move(mid, MouseButton::Left, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)), "lit while dragged");
+    s.vcx.simulate_mouse_up(mid, MouseButton::Left, Modifiers::none());
+    s.vcx.simulate_mouse_move(gpui_kit::point(gpui_kit::px(5.0), gpui_kit::px(400.0)), None, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.grip_lit(&a)), "dark once left");
+    call(&mut s, "history.undo", json!({}));
+    refresh(&mut s);
     let grip = center(&mut s, format!("grip:{a}"));
     drag(&mut s, grip, gpui_kit::point(grip.x + gpui_kit::px(60.0), grip.y + gpui_kit::px(30.0)));
     let outcome = s.view.read_with(&s.vcx, |w, _| w.last_outcome.clone());

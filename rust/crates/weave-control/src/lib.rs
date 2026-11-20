@@ -564,6 +564,7 @@ fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError>
         "pos": pair_json(meta.pos),
         "size": meta.size.map(pair_json),
         "minimized": meta.minimized,
+        "ports_collapsed": meta.ports_collapsed,
         "color": meta.color,
         "inputs": inputs,
         "outputs": outputs,
@@ -1289,6 +1290,34 @@ impl Control {
                     Ok(())
                 })?;
                 let label = if method == "node.resize" { "Resize node" } else { "Toggle minimize" };
+                s.edit(label, Kind::Ui, vec![Op::SetMeta { uid, meta: meta.expect("read") }])?;
+                Ok(json!({}))
+            }
+            "node.collapse_ports" => {
+                let uid = p.str("uid")?;
+                let collapsed = p
+                    .get("collapsed")
+                    .and_then(J::as_bool)
+                    .ok_or_else(|| RpcError::params("node.collapse_ports: \"collapsed\" is missing"))?;
+                let minimized = p.get("minimized").and_then(J::as_bool);
+                let mut meta = None;
+                s.graph(&mut |eng, doc| {
+                    doc.resolve(eng, &uid)?;
+                    let mut m = doc.meta(&uid);
+                    m.ports_collapsed = collapsed;
+                    if let Some(min) = minimized {
+                        m.minimized = min;
+                    }
+                    meta = Some(m);
+                    Ok(())
+                })?;
+                // Qt's `CollapsePortsCommand`, or its "Expand node" macro.
+                let label = match (minimized, collapsed) {
+                    (Some(false), _) => "Expand node",
+                    (Some(true), _) => "Toggle minimize",
+                    (None, true) => "Collapse ports",
+                    (None, false) => "Expand ports",
+                };
                 s.edit(label, Kind::Ui, vec![Op::SetMeta { uid, meta: meta.expect("read") }])?;
                 Ok(json!({}))
             }

@@ -40,6 +40,10 @@ pub struct NodeMeta {
     pub pos: (f64, f64),
     pub size: Option<(f64, f64)>,
     pub minimized: bool,
+    /// Its ports folded into one summary port a side at the header's ends,
+    /// its body and form kept (Qt's `ports_collapsed`: the middle step of
+    /// the minimize button's cycle).
+    pub ports_collapsed: bool,
     /// The header colour, as a position in the theme's palette (`None`:
     /// the theme's default). Set by [`Op::SetColor`] only: a layout op
     /// keeps the colour the node has (R5d-7).
@@ -757,6 +761,19 @@ impl Document {
         self.edit(eng, "Toggle minimize", Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
     }
 
+    /// Fold `uid`'s ports into its summary ports (or unfold them).
+    pub fn set_ports_collapsed(
+        &mut self,
+        eng: &mut Engine,
+        uid: &str,
+        collapsed: bool,
+        now: u64,
+    ) -> Result<Pushed, DocError> {
+        let meta = NodeMeta { ports_collapsed: collapsed, ..self.meta(uid) };
+        let label = if collapsed { "Collapse ports" } else { "Expand ports" };
+        self.edit(eng, label, Kind::Ui, vec![Op::SetMeta { uid: uid.into(), meta }], now)
+    }
+
     /// Press the action `name` of `uid` (C2): its handler runs on the
     /// engine and what it asks is applied in order. The control edits it
     /// makes (`ui.set`) are recorded as one step named after the button
@@ -1297,7 +1314,7 @@ mod tests {
         let aid = t.id(&a);
         assert_eq!(t.eng.title(aid).unwrap(), "Constant");
         assert_eq!(t.eng.state(aid).unwrap(), NodeState::Normal);
-        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, color: None });
+        assert_eq!(t.doc.meta(&a), NodeMeta { pos: (0.0, 0.0), size: None, minimized: false, ports_collapsed: false, color: None });
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub use client::Local;
 pub use weave_control::python;
 pub use client::{Client, LineClient, ViewError};
 pub use form::{Field, Form, Widget};
-pub use geometry::{Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
+pub use geometry::{Grip, Hit, Layout, Metrics, Point, Rect, Viewport, Visible, WireStyle};
 pub use graph::{GraphModel, NodeView, Stale};
 
 /// The tag a scratch set's kinds carry (`weave_plugin::UNREVIEWED`).

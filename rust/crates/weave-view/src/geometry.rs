@@ -82,6 +82,54 @@ pub struct Metrics {
     /// their rows under the header, as for an unsized node (the form
     /// below them).
     pub spread_ports: bool,
+    /// The resize grip, Qt's `ResizeHandle` path from the node's bottom
+    /// right corner: a quarter arc of `grip_radius` about a centre
+    /// `grip_offset` along the diagonal, with legs `grip_extend` long; a
+    /// press within `grip_pad` of it takes it.
+    pub grip: Grip,
+}
+
+/// A resize grip's shape (Qt's `resize_handle_*`), world units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grip {
+    pub radius: f64,
+    pub offset: f64,
+    pub extend: f64,
+    pub pad: f64,
+}
+
+impl Default for Grip {
+    /// Qt's core theme.
+    fn default() -> Self {
+        Grip { radius: 10.0, offset: -14.0, extend: 0.0, pad: 4.0 }
+    }
+}
+
+impl Grip {
+    /// The arc's centre, from the node's bottom right corner.
+    pub fn centre(&self) -> f64 {
+        self.offset / std::f64::consts::SQRT_2
+    }
+
+    /// Whether *p* (from the node's bottom right corner) is within *pad*
+    /// of the grip, or in the corner between it and the node's corner
+    /// (Qt's `ResizeHandle._hit_shape`).
+    pub fn contains(&self, p: Point, pad: f64) -> bool {
+        let (c, r, e) = (self.centre(), self.radius, self.extend);
+        let seg = |a: Point, b: Point| {
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len = dx * dx + dy * dy;
+            let t = if len > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len).clamp(0.0, 1.0) } else { 0.0 };
+            ((p.x - a.x - t * dx).powi(2) + (p.y - a.y - t * dy).powi(2)).sqrt()
+        };
+        let (vx, vy) = (p.x - c, p.y - c);
+        let arc = if vx >= 0.0 && vy >= 0.0 { ((vx * vx + vy * vy).sqrt() - r).abs() } else { f64::INFINITY };
+        let legs = seg(Point::new(c + r, c - e), Point::new(c + r, c))
+            .min(seg(Point::new(c, c + r), Point::new(c - e, c + r)));
+        let (lo, hi) = (c.min(pad), c.max(pad));
+        let corner = (lo..=hi).contains(&p.x) && (lo..=hi).contains(&p.y);
+        arc.min(legs) <= pad || corner
+    }
 }
 
 impl Default for Metrics {
@@ -98,6 +146,7 @@ impl Default for Metrics {
             tall_row: 0.0,
             form_gap: 0.0,
             spread_ports: true,
+            grip: Grip::default(),
         }
     }
 }
@@ -116,8 +165,10 @@ impl Default for Viewport {
 }
 
 impl Viewport {
-    pub const MIN_ZOOM: f64 = 0.1;
-    pub const MAX_ZOOM: f64 = 4.0;
+    /// Qt's `zoom_min`, `zoom_max` and `zoom_factor` (`core_theme.py`).
+    pub const MIN_ZOOM: f64 = 0.2;
+    pub const MAX_ZOOM: f64 = 3.0;
+    pub const ZOOM_STEP: f64 = 1.15;
 
     pub fn to_screen(&self, p: Point) -> Point {
         Point::new(p.x * self.zoom + self.pan.x, p.y * self.zoom + self.pan.y)
@@ -180,6 +231,9 @@ pub struct NodeBox {
     /// Minimized: its ports meet at the header's ends, drawn as one
     /// summary port a side, which takes no wire (Qt's `is_summary_port`).
     pub minimized: bool,
+    /// Its ports meet at the header's ends (minimized, or its ports
+    /// collapsed): drawn as the summary ports, which take no wire.
+    pub summary: bool,
 }
 
 /// A wire: a cubic Bézier (from, two controls, to), or an orthogonal
@@ -407,15 +461,21 @@ impl Metrics {
 /// The box a node is drawn in.
 pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
     let rows = node.inputs.len().max(node.outputs.len()) as f64;
+    let summary = node.minimized || node.ports_collapsed;
+    // Collapsed ports give up their rows (Qt's `_port_area_extent`).
+    let port_area = if node.ports_collapsed { 0.0 } else { rows * m.port_row };
     let (w, h) = match (node.size, node.minimized) {
         (_, true) => (node.size.map_or(m.node_width, |s| s.0), m.header),
-        (Some((w, h)), false) => (w, h.max(m.header)),
-        (None, false) => (m.node_width, m.header + rows * m.port_row + 2.0 * m.body_padding + node.form_height),
+        (Some((w, h)), false) => {
+            let folded = if node.ports_collapsed { rows * m.port_row } else { 0.0 };
+            (w, (h - folded).max(m.header + 2.0 * m.body_padding + node.form_height).max(m.header))
+        }
+        (None, false) => (m.node_width, m.header + port_area + 2.0 * m.body_padding + node.form_height),
     };
     let rect = Rect::new(node.pos.0, node.pos.1, w, h);
     let header = Rect::new(rect.x, rect.y, w, m.header);
     let spot = |i: usize, n: usize, output: bool| {
-        let y = if node.minimized {
+        let y = if summary {
             // Minimized: every port of a side meets at the header's middle.
             rect.y + m.header / 2.0
         } else if node.size.is_some() && n > 0 && m.spread_ports {
@@ -444,7 +504,7 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
             at: spot(i, node.outputs.len(), true),
         });
     }
-    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized }
+    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized, summary }
 }
 
 impl Layout {
@@ -562,9 +622,9 @@ impl Layout {
     /// What the world point *p* is over, at *zoom* (slop is in screen pixels).
     pub fn hit(&self, p: Point, zoom: f64, m: &Metrics) -> Hit {
         let port_r2 = (m.port_radius.max(m.port_radius / zoom)).powi(2);
-        // A minimized node's summary ports take no wire: a press there is
-        // on the node.
-        for b in self.boxes.iter().rev().filter(|b| !b.minimized) {
+        // Summary ports (a minimized node's, or one with its ports
+        // collapsed) take no wire: a press there is on the node.
+        for b in self.boxes.iter().rev().filter(|b| !b.summary) {
             if let Some(port) = b.ports.iter().find(|s| s.at.dist2(p) <= port_r2) {
                 return Hit::Port { node: port.node.clone(), name: port.name.clone(), output: port.output };
             }

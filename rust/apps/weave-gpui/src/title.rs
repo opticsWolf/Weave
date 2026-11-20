@@ -7,11 +7,10 @@
 //! Esc drops it.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
-use gpui_kit::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Subscription, Window};
 use serde_json::json;
 
-use crate::{sel, WeaveWindow};
+use crate::{sel, WeaveWindow, TITLE_PX};
 
 /// The key context of the title field.
 pub const TITLE_CONTEXT: &str = "WeaveTitle";
@@ -70,18 +69,47 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// The field in place of node *uid*'s title, if it is being renamed.
-    pub(crate) fn title_field(&self, uid: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The field in place of node *uid*'s title, if it is being renamed:
+    /// the title's own text (*color*, bold when *bold*, at zoom *z*) on the
+    /// header, no box of its own, only a faint dashed outline.
+    pub(crate) fn title_field(
+        &self,
+        uid: &str,
+        color: Hsla,
+        bold: bool,
+        z: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let edit = self.title_edit.as_ref().filter(|e| e.uid == uid)?;
+        let size = TITLE_PX * z;
+        let line = (size * 1.4).round();
         Some(
             div()
                 .flex_1()
                 .min_w_0()
+                .h(px(line + 2.0))
+                .flex()
+                .items_center()
+                .border_1()
+                .border_dashed()
+                .border_color(color.opacity(0.45))
+                .rounded(px(3.0 * z))
+                .bg(color.opacity(0.06))
                 .key_context(TITLE_CONTEXT)
                 .debug_selector(sel(format!("title-edit:{uid}")))
                 .on_action(cx.listener(|this, _: &TitleCancel, window, cx| this.cancel_title(window, cx)))
                 .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(Input::new(&edit.input).xsmall())
+                .child(
+                    Input::new(&edit.input)
+                        .appearance(false)
+                        .h(px(line))
+                        .line_height(px(line))
+                        .px(px(2.0 * z))
+                        .py(px(0.0))
+                        .text_size(px(size))
+                        .text_color(color)
+                        .font_weight(if bold { FontWeight::BOLD } else { FontWeight::NORMAL }),
+                )
                 .into_any_element(),
         )
     }

@@ -403,6 +403,19 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[("uid", s(), false, "the node"), ("kind", s(), false, "a kind, for its form at defaults")],
         ),
         m(
+            "node.collapse_ports",
+            "Fold a node's ports into one summary port a side at its header's ends, keeping its body and \
+           form (or unfold them): the middle step of a minimize button's cycle (full, ports collapsed, \
+           minimized). With `minimized`, the node is also minimized or restored in the same undo step. \
+           `node.describe` and `graph.describe` say `ports_collapsed`.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("collapsed", b(), true, "its ports folded or not"),
+                ("minimized", b(), false, "minimize or restore it too"),
+            ],
+        ),
+        m(
             "session.clear",
             "Empty the graph, for a new session or before `session.load` opens another: every group and node \
            goes and the history starts empty and clean, as after a load (not an undo step). Returns how many \
