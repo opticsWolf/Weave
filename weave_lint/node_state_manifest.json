@@ -821,15 +821,15 @@
       "suite": "weave.library.text_files",
       "file": "weave/library/text_files.py",
       "state_api": 1,
-      "signature": "sha256:ae1aaecdb8369614640ff529a6320d31b57c983f15a90ef89c12c3febf500644",
-      "declaration_signature": "sha256:1a280d270312b8bbb3f06f1202c6a47c38ca1c06159adc1fb6035594e16622ca"
+      "signature": "sha256:e6d12a0c21607d0d9779e05ebdfc9d74b89a1679416d7944f26dcffedf1ca3a9",
+      "declaration_signature": "sha256:277613c21687a52253a29534fac8134cf3f527969ea48441bf6e7d30ee949509"
     },
     "TextFileSaveNode": {
       "suite": "weave.library.text_files",
       "file": "weave/library/text_files.py",
       "state_api": 1,
-      "signature": "sha256:23481b5a7bf56b4c1c360923b887c36a4ace622086b947ac0d50409b782fa277",
-      "declaration_signature": "sha256:bdea72bd208f771373ac1df5aa4a74b663fab4736422595202a17cb893c4ae3d"
+      "signature": "sha256:0c8cb464c8f764e1c7ef265de9ba63e0d83a2ba253912871184528df233b0f47",
+      "declaration_signature": "sha256:c6c40cfc3ac40dc901378210f15fcb33fcd20286a2e5c9713ccc41e99747668c"
     },
     "TextListNode": {
       "suite": "weave.library.basic",

@@ -46,6 +46,12 @@ PILOT_MODULES = (
     "weave.library.countdown_timer",
     "weave.plugins.numpy.nodes.arithmetic",
     "weave.plugins.numpy.nodes.range",
+    # Converted in M4 (no baseline entries: imported for the Qt-free check).
+    "weave.library.basic",
+    "weave.library.basic_converter",
+    "weave.library.list_generators",
+    "weave.library.paths",
+    "weave.library.text_files",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -577,3 +583,33 @@ def test_linter_reads_declarations_and_skips_host_boilerplate():
         "label": ("INTERNAL", "debounced", "QLineEdit"),
         "status": ("DISPLAY", None, "QLabel"),
     }
+
+
+def test_text_files_load_and_save_only_on_the_button(tmp_path):
+    """The text file nodes headless: a load reports what it read, and a
+    save writes nothing until Save is pressed, then the incoming text."""
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.text_files import TextFileLoaderNode, TextFileSaveNode
+    from weave.spec.headless import instantiate
+
+    source = tmp_path / "in.txt"
+    source.write_text("héllo", encoding="utf-8")
+    load = instantiate(TextFileLoaderNode)
+    load.set_param("internal_path", str(source))
+    assert load.request_data("text") == "héllo"
+    assert load.displays["status"] == "Loaded 5 chars."
+    load.set_param("internal_path", str(tmp_path / "missing.txt"))
+    assert load.request_data("text") == ""
+    assert load.displays["status"] == "File not found."
+
+    target = tmp_path / "sub" / "out.txt"
+    text = HeadlessNode(outputs=["out"])
+    text.set_output("out", "saved text")
+    save = instantiate(TextFileSaveNode)
+    connect(text.output("out"), save.input("text"))
+    save.set_param("filepath", str(target))
+    save.execute()                      # a run not started by the button
+    assert not target.exists() and save.request_data("saved_path") is None
+    save.click("btn_save")
+    assert target.read_text(encoding="utf-8") == "saved text"
+    assert save.displays["status"] == "Saved 10 chars."
