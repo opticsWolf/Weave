@@ -106,8 +106,8 @@
       "suite": "weave.library.paths",
       "file": "weave/library/paths.py",
       "state_api": 1,
-      "signature": "sha256:cf4bfa006a76fde7da35b02901a6a7c3f169b5a7cfe7b615c81b7750a3e8a960",
-      "declaration_signature": "sha256:f8acc3ad3f345e3d7de589d761e005b2ed1975cc5d44a5d0feddf7a21c2ab2ab"
+      "signature": "sha256:b0f7fcdbad35e469277884a3e10be7312cc192a58ac9d4ff8920eeaee16a8fa1",
+      "declaration_signature": "sha256:e37ee9d4d521b977de731870a914e370d6436ebb17b6e548a9fc2ca73b94ccd4"
     },
     "FilePermissionNode": {
       "suite": "weave.library.file_permission.nodes.file_permission",
@@ -134,7 +134,7 @@
       "suite": "weave.library.list_generators",
       "file": "weave/library/list_generators.py",
       "state_api": 1,
-      "signature": "sha256:8dab0168fe83c6720d50afddf428d87250174e9d57d447c1ffefbdade3dd3432",
+      "signature": "sha256:166b19cacb6a40df9f5a5730372b506ea3e76907a5e3a6ff6fcd4ff12d3dd6d8",
       "declaration_signature": "sha256:1285bf17909521a44762d47503292b043ec1c7b7d29ebebe33192aa482cc8001"
     },
     "FloatToIntConverterNode": {
@@ -155,8 +155,8 @@
       "suite": "weave.library.paths",
       "file": "weave/library/paths.py",
       "state_api": 1,
-      "signature": "sha256:fac76c7a3b7a527894a96f970f9bbfa660d03c14d0c8dcc110f0a5ef92e2461b",
-      "declaration_signature": "sha256:603fb68dbde55eadba1ac1ec0aded68089aa3dc87c6ef1ae63834911afdfe4f6"
+      "signature": "sha256:973c318d92e1dff44a94f78894fad571dab21db0a2b7337cd7c3bd7b837bb70f",
+      "declaration_signature": "sha256:2df2bc7d3a1366ff084241eda27572fa4261714413b2fba818d1659d51cd68a2"
     },
     "GGUFLNode": {
       "suite": "weave.plugins.silk.nodes.gguf_loader",
@@ -182,7 +182,7 @@
       "suite": "weave.library.list_generators",
       "file": "weave/library/list_generators.py",
       "state_api": 1,
-      "signature": "sha256:b8ed6711826450a10e4731fd10782734d39d826e423bb4aca40d53513396c0eb",
+      "signature": "sha256:c3950d61e70d5c0bf90dc89646d39b4feb01b2b719cd0393602fcc8ffe5bfd52",
       "declaration_signature": "sha256:a66628fe2a2f6239db96b977f22208f66708693756fba71cdca9025907f9466e"
     },
     "JevLoaderNode": {

@@ -6,24 +6,23 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-python_float_to_int_node.py
----------------------------
+basic_converter.py
+------------------
 Converts a float input to an integer using a user-selected method.
-Adheres to Weave Framework Custom Node V5 Rules.
+
+Declarative nodes (``docs/DECLARATIVE_NODES.md``): this module imports
+no Qt.  The canvas renders the controls; the same definitions run
+headless via ``weave.spec.headless``.
 """
 from __future__ import annotations
 
 import math
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Signal, Slot
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
-
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.widgets.separator_line import SeparatorLine
+from weave.spec import (Choice, ComputeContext, Display, Execution, Input,
+                        NodeDef, Output, Separator)
 
 # ── Conversion Methods ────────────────────────────────────────────────────────
 
@@ -35,17 +34,9 @@ _CONVERSION_METHODS = [
 ]
 
 
-# ── Node Definition ───────────────────────────────────────────────────────────
-
 @register_node
-class FloatToIntConverterNode(ThreadedNode):
-    """
-    Converts a float to an integer using a specified method.
-    Threaded execution per V5 §1.
-    """
-
-    result_changed = Signal(object)
-    status_updated = Signal(str)
+class FloatToIntConverterNode(NodeDef):
+    """Converts a float to an integer using a specified method (threaded)."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Convert"
@@ -55,78 +46,23 @@ class FloatToIntConverterNode(ThreadedNode):
     node_icon:            ClassVar[str]                 = "number-123"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Float to Int", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (Input("val", "float"),)
+    outputs = (Output("result", "int"),)
+    controls = (
+        Choice("method", "Method", options=[label for label, _ in _CONVERSION_METHODS]),
+        Separator(),
+        Display("status", default="Waiting for input"),
+    )
 
-        # 1. Graph ports
-        self.add_input("val", datatype="float")
-        self.add_output("result", datatype="int")
-
-        # 2. Layout + WidgetCore
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Widgets & Registration
-        # INTERNAL: Conversion method selector
-        self._combo_method = QComboBox()
-        for label, _ in _CONVERSION_METHODS:
-            self._combo_method.addItem(label)
-        form.addRow("Method:", self._combo_method)
-        self._widget_core.register_widget(
-            "method", self._combo_method,
-            role=PortRole.INTERNAL, datatype="string", default=_CONVERSION_METHODS[0][0],
-            add_to_layout=False,
-        )
-
-        form.addRow(SeparatorLine())
-
-        # DISPLAY: Status label (cosmetic, transient)
-        self._label_status = QLabel("Waiting for input")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        self._label_status.setMinimumWidth(160)
-        form.addRow(self._label_status)
-
-        self._widget_core.register_widget(
-            "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="string", default="Waiting for input",
-            add_to_layout=False,
-        )
-
-        # 4. Mount & Patch
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-        if hasattr(self._widget_core, 'refresh_widget_palettes'):
-            self._widget_core.refresh_widget_palettes()
-
-        # 5. Cross-thread UI wiring
-        self.status_updated.connect(self._on_status_updated)
-        self.on_ui_change()  # Initial structural sync
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        """V5 §7: Cosmetic UI update via push_display. Bypasses eval fence & syncs dock mirrors."""
-        if hasattr(self, '_widget_core'):
-            try:
-                self._widget_core.push_display("status", text)
-            except RuntimeError:
-                pass
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Strict I/O contract evaluation per V5 §6. Thread-safe, no Qt access."""
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         _EMPTY = 0
-
-        if self.is_compute_cancelled():
+        if ctx.is_cancelled():
             return {"result": _EMPTY}
-
         try:
             val = inputs.get("val")
             if val is None:
-                self.status_updated.emit("Waiting for input")
+                ctx.display("status", "Waiting for input")
                 return {"result": _EMPTY}
 
             method_name = inputs.get("method", _CONVERSION_METHODS[0][0])
@@ -134,45 +70,15 @@ class FloatToIntConverterNode(ThreadedNode):
             if not func:
                 raise ValueError(f"Unknown method: {method_name}")
 
-            # Safe float conversion
-            val_f = float(val)
-
-            # Execute conversion
-            res = func(val_f)
-
-            if self.is_compute_cancelled():
+            res = func(float(val))
+            if ctx.is_cancelled():
                 return {"result": _EMPTY}
-
-            # Validate finite result before casting to int
             if not math.isfinite(res):
                 raise ValueError("Result is not finite (inf/nan)")
 
             res_int = int(res)
-            self.status_updated.emit(f"Converted: {res_int}")
+            ctx.display("status", f"Converted: {res_int}")
             return {"result": res_int}
-
         except Exception as exc:
-            self.status_updated.emit(f"Error: {exc}")
+            ctx.display("status", f"Error: {exc}")
             return {"result": _EMPTY}
-
-    def on_ui_change(self) -> None:
-        """V5 §4: Structural sync & policy resolution."""
-        if hasattr(self._widget_core, 'resume_content_notify'):
-            self._widget_core.resume_content_notify(True)
-        super().on_ui_change()
-
-    def on_evaluate_finished(self) -> None:
-        """V5 §8: Main-thread completion hook. super() MUST be called first."""
-        super().on_evaluate_finished()
-        result = self._get_cached_value("result")
-        if result is not None:
-            self.result_changed.emit(result)
-
-    def cleanup(self) -> None:
-        """V5 §15: Teardown hooks. super().cleanup() MUST be last."""
-        self.cancel_compute()
-        try:
-            self.status_updated.disconnect(self._on_status_updated)
-        except (RuntimeError, TypeError):
-            pass
-        super().cleanup()

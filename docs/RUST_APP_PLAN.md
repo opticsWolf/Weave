@@ -417,9 +417,11 @@ Each new kind lands in **both** renderers: `spec_render.py` for Qt, and `weave-v
 
 ### M4 — Python nodes run without Qt (ongoing, parallel)
 
-- **Convert by demand** to `NodeDef`/`@node` (`DECLARATIVE_NODES.md`, `probe` to start). Track a single count: declarative nodes out of 128 (19 today).
+- **Convert by demand** to `NodeDef`/`@node` (`DECLARATIVE_NODES.md`, `probe` to start). Track a single count: declarative nodes out of 128 (29 today).
 - **Batches:** core library, then the NumPy/Polars plugins, then Veil, then Silk's nodes as their own track.
-  - Core library, first batch: `basic.py`'s six source nodes are done. Their text boxes needed a new option, `Text(multiline=True)`: a `QTextEdit` in Qt, a Textarea in GPUI, a tall row in both. The Bool node's `Choice` of `True`/`False` pairs saves the same value as the old combo, so the manifest entries were recorded again rather than bumped. Next: `basic_converter`, `list_generators`, `paths`.
+  - Core library, first batch: `basic.py`'s six source nodes are done. Their text boxes needed a new option, `Text(multiline=True)`: a `QTextEdit` in Qt, a Textarea in GPUI, a tall row in both. The Bool node's `Choice` of `True`/`False` pairs saves the same value as the old combo, so the manifest entries were recorded again rather than bumped.
+  - Then `basic_converter` (1), `list_generators` (2) and `paths` (7). The range lists' spin boxes now back their inputs (`BIDIRECTIONAL` rather than `INPUT`). The file and folder path sources get a declared `path` row and drop their hand-written `path_content` key, a copy of the widget value already saved in `widget_data`, so old graphs load unchanged. Each of these state changes keeps the saved values, so the entries were recorded again.
+  - Next in the core library: `text_files`, `advanced_text_files`, `folder_list`, `file_tree`, `markdown`, `generic_display`, `long_task` and the plot and example nodes.
 - **A resident worker mode.** Today a worker builds a fresh instance per compute and restores its state. A node that loads a model or opens a file needs to keep a live object between computes. Add an opt-in `resident` execution mode to the worker protocol (`weave-node 1.2` draft) where the instance lives for the worker's lifetime.
 - **M4.4: an engine-driven pull for the Qt canvas (conditional).**
   - **Where the gap is.** In GPUI the pull loop is Rust already: `weave-core` plans and runs it, and Python nodes are worker jobs inside it. On the Qt canvas, Python still drives the pull node by node (`DataFlowCore.request_data` → `EngineLink.begin_gathered` → job → release). That costs about 3 µs per node in Rust-boundary round trips (M1 status).
