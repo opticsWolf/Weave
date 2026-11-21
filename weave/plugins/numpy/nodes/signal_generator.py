@@ -6,185 +6,69 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-numpy_signal_generator_nodes.py
--------------------------------
-Updated to Weave V6 Contract: Declarative visibility, 3-tier write pathway,
-and action-proxy routing.
-1-D and 2-D signal generator nodes. Emits a ``numpy.ndarray`` representing a
-discrete-time signal constructed purely from NumPy (no SciPy dependency).
+signal_generator.py
+-------------------
+1-D and 2-D signal generator nodes. Each emits a ``numpy.ndarray`` holding a
+discrete-time signal built from NumPy alone (no SciPy).
 
-Provided nodes
---------------
 ``NumpySignalGeneratorNode``
-    Source node that generates a 1-D ``ndarray`` of *n_samples* values.
-    A *Signal* combo (with category headers) selects the waveform type.
-    All numeric parameters have both a bidirectional spinbox and an
-    auto-disable input port so upstream nodes can drive individual
-    parameters while the spinbox reflects and falls back to the current
-    value.
+    Generates a 1-D ``ndarray`` of *n_samples* values.
 
 ``NumpySignalGenerator2DNode``
-    Source node that generates a 2-D ``ndarray`` of shape (*n_signals*, *n_samples*).
-    It broadcasts the base signal across multiple rows, applying a cumulative
-    phase offset defined by *phase_shift_row* to each subsequent signal row.
-    Useful for simulating phased arrays, multi-channel interferometry, or
-    spatial wave propagation.
+    Generates a 2-D ``ndarray`` of shape (*n_signals*, *n_samples*): the base
+    signal repeated per row, each row shifted by *phase_shift_row* more.
 
-    Signal categories & types
-    ~~~~~~~~~~~~~~~~~~~~~~~~~
-    Periodic
-        Sine, Cosine, Square (duty-cycle), Sawtooth Rising,
-        Sawtooth Falling, Triangle, Pulse / PWM (duty-cycle)
+Every numeric parameter is an input with a control of its name as its
+fallback.  Rows show only for the signals that use them (``show_when``).
 
-    Transient
-        Step (Heaviside), Ramp, Exponential Rise, Exponential Decay,
-        Gaussian Envelope, Sinc
+Outputs: ``signal`` (1-D or 2-D) and ``time``, the time axis
+``linspace(0, (n_samples-1)/sample_rate, n_samples)``.
 
-    Chirp / Sweep
-        Chirp Linear (linear instantaneous frequency),
-        Chirp Exponential (geometric frequency sweep)
-
-    Noise
-        White Noise Uniform, White Noise Normal (Gaussian),
-        Pink Noise (~1/f via FFT colouring)
-
-    Parameters (all have matching input ports + spinboxes)
-    -------------------------------------------------------
-    n_signals       int     (2D Only) Number of signal rows   [1, 1024]
-    n_samples       int     Number of output samples (cols)   [2, 1 000 000]
-    phase_shift_row float   (2D Only) Phase shift per row     [-2π, 2π]
-    sample_rate     float   Samples per second (Hz)           (0, 1e9]
-    frequency       float   Signal frequency (Hz)             (0, 1e9]
-    amplitude       float   Peak amplitude                    [-1e9, 1e9]
-    offset          float   DC bias added after generation    [-1e9, 1e9]
-    phase           float   Base phase shift (radians)        [-2π, 2π]
-    duty_cycle      float   Duty cycle 0–1 (Square / Pulse)   [0.001, 0.999]
-    width           float   Shape width 0–1 (Gaussian, Sinc,  [1e-6, 1.0]
-                            Exp time constant fraction)
-    f_end           float   Chirp end frequency (Hz)          (0, 1e9]
-
-    Visibility
-    ~~~~~~~~~~
-    Parameter rows are shown or hidden based on the selected signal so
-    that only relevant controls are displayed. In the 2D node, `phase_shift_row`
-    is additionally visible for signals where relative phase is applicable.
-
-    ============== ==============================================================
-    Signal group   Visible parameter rows
-    ============== ==============================================================
-    All signals    n_samples, sample_rate, amplitude, offset (and n_signals 2D)
-    Periodic       + frequency, phase
-    Square / Pulse + frequency, phase, duty_cycle
-    Sinc           + frequency, phase, width
-    Step           + phase  (used as step-location fraction)
-    Transient      + width  (time-constant / std-dev)
-    Chirp          + frequency, phase, f_end
-    Noise          (no extra rows)
-    ============== ==============================================================
-    *Note: 2D Node additionally shows `phase_shift_row` for Periodic, Sinc, Step, and Chirp.*
-
-    Output
-    ------
-    signal : ndarray  shape (n_samples,) for 1D, or (n_signals, n_samples) for 2D. dtype float64
-    time   : ndarray  shape (n_samples,)  dtype float64
-        The time-axis array ``numpy.linspace(0, (n_samples-1)/sample_rate,
-        n_samples)`` so downstream nodes can plot or process without
-        recomputing the axis.
-
-    Error handling
-    ~~~~~~~~~~~~~~
-    All exceptions in ``compute`` are caught, logged at WARNING, and
-    reflected in the status label; empty ``float64`` arrays are emitted
-    on failure.
-
-Serialisation
--------------
-All widget state (signal type, dtype, every parameter spinbox) is
-handled by WidgetCore's built-in ``get_state()`` / ``set_state()``
-because those widgets are registered with ``role="bidirectional"`` or
-``role="internal"``.
-
-Weave V6 handles declarative visibility automatically upon state restoration
-via ``bind_visibility()``, ensuring that parameter rows hidden for the
-restored signal type are correctly concealed without requiring manual override
-methods during ``restore_state``.
+Declarative nodes (``docs/DECLARATIVE_NODES.md``): no Qt imports.
 """
 
 from __future__ import annotations
 
-import numpy as np
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Signal, Slot, Qt
-from PySide6.QtWidgets import (
-    QComboBox,
-    QDoubleSpinBox,
-    QFormLayout,
-    QLabel,
-    QSpinBox,
-)
+import numpy as np
 
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.logger import get_logger
-from weave.widgets.separator_line import SeparatorLine
+from weave.spec import (Choice, ComputeContext, Display, Execution, Float, Input, Int,
+                        NodeDef, Output, Separator)
 
-log = get_logger("NumpySignalGenerators")
+# ── Signals ────────────────────────────────────────────────────────────────
 
-# ── Shared Constants & Helpers ────────────────────────────────────────────────
-
-_SIG_CATEGORIES: Tuple[Tuple[str, str], ...] = (
-    ("Periodic",      "periodic"),
-    ("Transient",     "transient"),
-    ("Chirp / Sweep", "chirp"),
-    ("Noise",         "noise"),
+_SIGNALS: Tuple[Tuple[str, str], ...] = (
+    # Periodic
+    ("Sine",                  "sine"),
+    ("Cosine",                "cosine"),
+    ("Square",                "square"),
+    ("Sawtooth (rising)",     "sawtooth_rise"),
+    ("Sawtooth (falling)",    "sawtooth_fall"),
+    ("Triangle",              "triangle"),
+    ("Pulse / PWM",           "pulse"),
+    # Transient
+    ("Step (Heaviside)",      "step"),
+    ("Ramp (linear)",         "ramp"),
+    ("Exponential Rise",      "exp_rise"),
+    ("Exponential Decay",     "exp_decay"),
+    ("Gaussian Envelope",     "gaussian"),
+    ("Sinc",                  "sinc"),
+    # Chirp / sweep
+    ("Chirp (linear)",        "chirp_linear"),
+    ("Chirp (exponential)",   "chirp_exp"),
+    # Noise
+    ("White (uniform)",       "noise_uniform"),
+    ("White (normal)",        "noise_normal"),
+    ("Pink (~1/f)",           "noise_pink"),
 )
+_SIG_DEFAULT = "sine"
+_DTYPES = ["float64", "float32", "complex128"]
 
-_SIGS_BY_CAT: Dict[str, Tuple[Tuple[str, str], ...]] = {
-    "periodic": (
-        ("Sine",                  "sine"),
-        ("Cosine",                "cosine"),
-        ("Square",                "square"),
-        ("Sawtooth (rising)",     "sawtooth_rise"),
-        ("Sawtooth (falling)",    "sawtooth_fall"),
-        ("Triangle",              "triangle"),
-        ("Pulse / PWM",           "pulse"),
-    ),
-    "transient": (
-        ("Step (Heaviside)",      "step"),
-        ("Ramp (linear)",         "ramp"),
-        ("Exponential Rise",      "exp_rise"),
-        ("Exponential Decay",     "exp_decay"),
-        ("Gaussian Envelope",     "gaussian"),
-        ("Sinc",                  "sinc"),
-    ),
-    "chirp": (
-        ("Chirp (linear)",        "chirp_linear"),
-        ("Chirp (exponential)",   "chirp_exp"),
-    ),
-    "noise": (
-        ("White (uniform)",       "noise_uniform"),
-        ("White (normal)",        "noise_normal"),
-        ("Pink (~1/f)",           "noise_pink"),
-    ),
-}
-
-def _build_flat_sigs() -> Tuple[Tuple[str, Optional[str]], ...]:
-    flat: List[Tuple[str, Optional[str]]] = []
-    for cat_label, cat_key in _SIG_CATEGORIES:
-        flat.append((f"── {cat_label} ──", None))
-        for sig_label, sig_key in _SIGS_BY_CAT[cat_key]:
-            flat.append((sig_label, sig_key))
-    return tuple(flat)
-
-_SIG_FLAT = _build_flat_sigs()
-_SIG_DEFAULT_VALUE = "sine"
-_DTYPE_OPTIONS = (("float64", "float64"), ("float32", "float32"), ("complex128", "complex128"))
-
-# 1D Visibility Mapping
-_V6_VIS_MAP_1D: Dict[str, List[str]] = {
+# The signals that use each parameter row.
+_USES: Dict[str, List[str]] = {
     "sine":          ["frequency", "phase"],
     "cosine":        ["frequency", "phase"],
     "square":        ["frequency", "phase", "duty_cycle"],
@@ -204,196 +88,191 @@ _V6_VIS_MAP_1D: Dict[str, List[str]] = {
     "noise_normal":  [],
     "noise_pink":    [],
 }
+# The 2-D node's row shift applies wherever a phase does.
+_NO_ROW_SHIFT = {"ramp", "exp_rise", "exp_decay", "noise_uniform", "noise_normal", "noise_pink"}
 
-# 2D Visibility Mapping (Includes phase_shift_row)
-_V6_VIS_MAP_2D: Dict[str, List[str]] = {k: v + ["phase_shift_row"] if k not in ["ramp", "noise_uniform", "noise_normal", "noise_pink", "exp_rise", "exp_decay"] else v for k, v in _V6_VIS_MAP_1D.items()}
-_V6_VIS_MAP_2D["step"] = ["phase", "phase_shift_row"]
 
-# ── Shared Utility Functions ──────────────────────────────────────────────────
+def _shown_for(param: str) -> Tuple[str, Tuple[str, ...]]:
+    """``show_when`` for *param*: the signals whose rows include it."""
+    if param == "phase_shift_row":
+        return ("signal_type", tuple(k for _l, k in _SIGNALS if k not in _NO_ROW_SHIFT))
+    return ("signal_type", tuple(k for _l, k in _SIGNALS if param in _USES[k]))
 
-def _make_float_spin(val, lo, hi, dec=4) -> QDoubleSpinBox:
-    s = QDoubleSpinBox(); s.setRange(lo, hi); s.setValue(val); s.setDecimals(dec)
-    s.setMinimumWidth(100); return s
 
-def _make_int_spin(val, lo, hi) -> QSpinBox:
-    s = QSpinBox(); s.setRange(lo, hi); s.setValue(val); s.setMinimumWidth(100)
-    return s
+def _pink_noise(shape: Tuple[int, ...]) -> np.ndarray:
+    """Unit-variance ~1/f noise along the last axis (white noise coloured by FFT)."""
+    n = shape[-1]
+    spectrum = np.fft.rfft(np.random.normal(0.0, 1.0, shape), axis=-1)
+    f = np.fft.rfftfreq(n)
+    scale = np.zeros_like(f)
+    scale[1:] = 1.0 / np.sqrt(f[1:])            # power ~ 1/f; no DC
+    pink = np.fft.irfft(spectrum * scale, n=n, axis=-1)
+    std = pink.std(axis=-1, keepdims=True)
+    return pink / np.where(std == 0, 1.0, std)
 
-def _populate_combo(combo: QComboBox, default_val: str = _SIG_DEFAULT_VALUE) -> None:
-    for label, sig_key in _SIG_FLAT:
-        combo.addItem(label, userData=sig_key)
-        if sig_key is None:
-            item = combo.model().item(combo.count() - 1)
-            item.setFlags(Qt.ItemFlag.NoItemFlags)
 
-    # Explicitly force the current index to the first real signal
-    # so it doesn't default to the disabled index 0 header.
-    idx = combo.findData(default_val)
-    if idx >= 0:
-        combo.setCurrentIndex(idx)
+def _shape(sig_type: str, t: np.ndarray, phases: Any, shape: Tuple[int, ...],
+           freq: float, duty: float, width: float, f_end: float) -> np.ndarray:
+    """The unit waveform (before amplitude and offset) at times *t*.
+
+    *t* runs over ``0..T``; *phases* (radians) broadcast against it, one per
+    row in the 2-D node.  ``width`` is a fraction of ``T``: the time constant
+    of the exponentials and the size of the Gaussian / Sinc envelopes, which
+    are centred in the window and carry a ``freq`` cosine.
+    """
+    T = float(t[-1]) if t.size > 1 and t[-1] > 0 else 1.0
+    tau = max(width, 1e-12) * T
+    phi = (freq * t + phases / (2.0 * np.pi)) % 1.0  # cycle position, 0..1
+
+    # Periodic
+    if sig_type == "sine":
+        return np.sin(2.0 * np.pi * freq * t + phases)
+    if sig_type == "cosine":
+        return np.cos(2.0 * np.pi * freq * t + phases)
+    if sig_type == "square":
+        return np.where(phi < duty, 1.0, -1.0)
+    if sig_type == "sawtooth_rise":
+        return 2.0 * phi - 1.0
+    if sig_type == "sawtooth_fall":
+        return 1.0 - 2.0 * phi
+    if sig_type == "triangle":
+        return 2.0 * np.abs(2.0 * phi - 1.0) - 1.0
+    if sig_type == "pulse":                       # unipolar PWM: 1 for the duty, else 0
+        return np.where(phi < duty, 1.0, 0.0)
+
+    # Transient
+    if sig_type == "step":                        # phase sets the step at a fraction of T
+        at = (np.asarray(phases) / (2.0 * np.pi)) % 1.0 * T
+        return np.where(t >= at, 1.0, 0.0)
+    if sig_type == "ramp":
+        return t / T
+    if sig_type == "exp_rise":
+        return 1.0 - np.exp(-t / tau)
+    if sig_type == "exp_decay":
+        return np.exp(-t / tau)
+    if sig_type in ("gaussian", "sinc"):
+        centred = t - T / 2.0
+        if sig_type == "gaussian":
+            envelope = np.exp(-0.5 * (centred / tau) ** 2)
+        else:
+            envelope = np.sinc(centred / tau)
+        return envelope * np.cos(2.0 * np.pi * freq * centred + phases)
+
+    # Chirp: the frequency sweeps from freq at t = 0 to f_end at t = T
+    if sig_type == "chirp_linear":
+        return np.sin(2.0 * np.pi * (freq * t + (f_end - freq) * t ** 2 / (2.0 * T)) + phases)
+    if sig_type == "chirp_exp":
+        k = f_end / freq
+        if np.isclose(k, 1.0):
+            cycles = freq * t
+        else:
+            cycles = freq * T / np.log(k) * (k ** (t / T) - 1.0)
+        return np.sin(2.0 * np.pi * cycles + phases)
+
+    # Noise
+    if sig_type == "noise_uniform":
+        return np.random.uniform(-1.0, 1.0, shape)
+    if sig_type == "noise_normal":
+        return np.random.normal(0.0, 1.0, shape)
+    if sig_type == "noise_pink":
+        return _pink_noise(shape)
+
+    raise ValueError(f"unknown signal {sig_type!r}")
+
+
+def _waveform(sig_type: str, t: np.ndarray, phases: Any, shape: Tuple[int, ...],
+              inputs: Dict[str, Any]) -> np.ndarray:
+    """amplitude × the waveform + offset, broadcast to *shape*."""
+    unit = _shape(sig_type, t, phases, shape,
+                  freq=float(inputs.get("frequency", 1.0)),
+                  duty=float(inputs.get("duty_cycle", 0.5)),
+                  width=float(inputs.get("width", 0.1)),
+                  f_end=float(inputs.get("f_end", 100.0)))
+    sig = float(inputs.get("amplitude", 1.0)) * unit + float(inputs.get("offset", 0.0))
+    return np.broadcast_to(sig, shape)
+
+
+def _shape_str(arr: np.ndarray) -> str:
+    return "×".join(str(d) for d in arr.shape) or "scalar"
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # NumpySignalGeneratorNode (1D)
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class NumpySignalGeneratorNode(ThreadedNode):
-    """
-    1-D discrete-time signal generator (V6).
-    """
-    signal_changed = Signal(object)
-    status_updated = Signal(str)
+class NumpySignalGeneratorNode(NodeDef):
+    """1-D discrete-time signal generator."""
 
     node_class:       ClassVar[str]           = "NumPy"
     node_subclass:    ClassVar[str]           = "Generator"
     node_name:        ClassVar[Optional[str]] = "Signal Generator 1D"
+    node_title:       ClassVar[str]           = "Signal Generator"
     node_description: ClassVar[Optional[str]] = "Generates a sampled 1-D waveform (sine, square, saw, noise)"
     node_icon:        ClassVar[Optional[str]] = "wave-sine"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Signal Generator", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (
+        Input("n_samples", "int"),
+        Input("sample_rate", "float"), Input("frequency", "float"),
+        Input("amplitude", "float"), Input("offset", "float"), Input("phase", "float"),
+        Input("duty_cycle", "float"), Input("width", "float"), Input("f_end", "float"),
+    )
+    outputs = (Output("time", "ndarray"), Output("signal", "ndarray"))
+    controls = (
+        Choice("signal_type", "Signal", options=_SIGNALS, default=_SIG_DEFAULT),
+        Choice("dtype", "Dtype", options=_DTYPES, default="float64"),
+        Separator(),
+        Int("n_samples", "N Samples", default=1000, minimum=2, maximum=1_000_000),
+        Float("sample_rate", "Sample Rate", default=1000.0, minimum=1e-3, maximum=1e9, decimals=4),
+        Float("amplitude", "Amplitude", default=1.0, minimum=-1e9, maximum=1e9, decimals=4),
+        Float("offset", "Offset", default=0.0, minimum=-1e9, maximum=1e9, decimals=4),
+        Float("frequency", "Freq (Hz)", default=1.0, minimum=1e-9, maximum=1e9, decimals=4,
+              show_when=_shown_for("frequency")),
+        Float("phase", "Phase (rad)", default=0.0, minimum=-2 * np.pi, maximum=2 * np.pi,
+              decimals=5, show_when=_shown_for("phase")),
+        Float("duty_cycle", "Duty Cycle", default=0.5, minimum=0.001, maximum=0.999, decimals=4,
+              show_when=_shown_for("duty_cycle")),
+        Float("width", "Width (0-1)", default=0.1, minimum=1e-6, maximum=1.0, decimals=6,
+              show_when=_shown_for("width")),
+        Float("f_end", "End Freq", default=100.0, minimum=1e-9, maximum=1e9, decimals=4,
+              show_when=_shown_for("f_end")),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
-        # 1. Ports
-        self.add_input("n_samples", datatype="int")
-        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase",
-                  "duty_cycle", "width", "f_end"]:
-            self.add_input(p, datatype="float")
-
-        self.add_output("time", datatype="ndarray")
-        self.add_output("signal", datatype="ndarray")
-
-        # 2. Layout & WidgetCore
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Widget Registration
-        self._combo_sig = QComboBox()
-        _populate_combo(self._combo_sig)
-        form.addRow("Signal:", self._combo_sig)
-        self._widget_core.register_widget(
-            "signal_type", self._combo_sig, role=PortRole.INTERNAL,
-            datatype="str", default=_SIG_DEFAULT_VALUE, add_to_layout=False
-        )
-
-        self._combo_dtype = QComboBox()
-        for label, val in _DTYPE_OPTIONS: self._combo_dtype.addItem(label, userData=val)
-        form.addRow("Dtype:", self._combo_dtype)
-        self._widget_core.register_widget(
-            "dtype", self._combo_dtype, role=PortRole.INTERNAL, default="float64", add_to_layout=False
-        )
-
-        form.addRow(SeparatorLine())
-
-        # Bidirectional Parameters
-        params = [
-            ("n_samples",   "N Samples:",   _make_int_spin(1000, 2, 1_000_000)),
-            ("sample_rate", "Sample Rate:", _make_float_spin(1000.0, 1e-3, 1e9)),
-            ("amplitude",   "Amplitude:",   _make_float_spin(1.0, -1e9, 1e9)),
-            ("offset",      "Offset:",      _make_float_spin(0.0, -1e9, 1e9)),
-            ("frequency",   "Freq (Hz):",   _make_float_spin(1.0, 1e-9, 1e9)),
-            ("phase",       "Phase (rad):", _make_float_spin(0.0, -2*np.pi, 2*np.pi, 5)),
-            ("duty_cycle",  "Duty Cycle:",  _make_float_spin(0.5, 0.001, 0.999)),
-            ("width",       "Width (0-1):", _make_float_spin(0.1, 1e-6, 1.0, 6)),
-            ("f_end",       "End Freq:",    _make_float_spin(100.0, 1e-9, 1e9)),
-        ]
-
-        for port, label, widget in params:
-            form.addRow(label, widget)
-            self._widget_core.register_widget(
-                port, widget, role=PortRole.BIDIRECTIONAL, add_to_layout=False
-            )
-
-        # Status
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        form.addRow(self._label_status)
-        self._widget_core.register_widget(
-            "status", self._label_status, role=PortRole.DISPLAY, default="Idle", add_to_layout=False
-        )
-
-        # 4. Declarative Visibility
-        self._widget_core.bind_visibility(trigger_port="signal_type", mapping=_V6_VIS_MAP_1D)
-        self.status_updated.connect(self._on_status_updated)
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        self._widget_core.push_display("status", text)
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        if self.is_compute_cancelled(): return {}
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
+        empty = {"signal": np.empty(0), "time": np.empty(0)}
+        if ctx.is_cancelled():
+            return empty
 
         try:
-            sig_type = inputs.get("signal_type", "sine")
+            sig_type = str(inputs.get("signal_type", _SIG_DEFAULT))
             n = int(inputs.get("n_samples", 1000))
             sr = float(inputs.get("sample_rate", 1000.0))
-            amp = float(inputs.get("amplitude", 1.0))
-            off = float(inputs.get("offset", 0.0))
-            freq = float(inputs.get("frequency", 1.0))
-            ph = float(inputs.get("phase", 0.0))
-            duty = float(inputs.get("duty_cycle", 0.5))
-            width = float(inputs.get("width", 0.1))
-            f_end = float(inputs.get("f_end", 100.0))
-            dtype = inputs.get("dtype", "float64")
-
             t = np.linspace(0.0, (n - 1) / sr, n)
-            sig = self._generate(sig_type, t, n, sr, amp, off, freq, ph, duty, width, f_end)
-            sig = sig.astype(dtype, copy=False)
+            sig = _waveform(sig_type, t, float(inputs.get("phase", 0.0)), (n,), inputs)
+            sig = sig.astype(str(inputs.get("dtype", "float64")))
 
-            if self.is_compute_cancelled(): return {}
+            if ctx.is_cancelled():
+                return empty
 
-            self.status_updated.emit(f"Generated: {sig_type}\nShape: {sig.shape}")
+            ctx.display("status", f"Generated: {sig_type}\nShape: ({_shape_str(sig)})")
             return {"signal": sig, "time": t}
 
-        except Exception as e:
-            log.warning(f"Compute error: {e}")
-            return {"signal": np.empty(0), "time": np.empty(0)}
+        except Exception as exc:
+            ctx.display("status", f"Error: {exc}")
+            return empty
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        sig = self._get_cached_value("signal")
-        if sig is not None and sig.size > 0:
-            self.signal_changed.emit(sig)
-
-    @staticmethod
-    def _generate(sig_type, t, n, sr, amp, off, freq, ph, duty, width, f_end):
-        if sig_type == "sine": return amp * np.sin(2.0 * np.pi * freq * t + ph) + off
-        if sig_type == "cosine": return amp * np.cos(2.0 * np.pi * freq * t + ph) + off
-
-        phi = (freq * t + ph / (2.0 * np.pi)) % 1.0
-        if sig_type == "square": return amp * np.where(phi < duty, 1.0, -1.0) + off
-        if sig_type == "sawtooth_rise": return amp * (2.0 * phi - 1.0) + off
-        if sig_type == "triangle": return amp * (2.0 * np.abs(2.0 * phi - 1.0) - 1.0) + off
-        if sig_type == "noise_uniform": return amp * np.random.uniform(-1.0, 1.0, n) + off
-        if sig_type == "noise_normal": return amp * np.random.normal(0.0, 1.0, n) + off
-
-        return np.zeros_like(t) + off
-
-    def cleanup(self) -> None:
-        self.cancel_compute()
-        super().cleanup()
 
 # ══════════════════════════════════════════════════════════════════════════════
 # NumpySignalGenerator2DNode (2D)
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class NumpySignalGenerator2DNode(ThreadedNode):
-    """
-    2-D discrete-time signal generator.
-    Generates an (N_Signals x N_Samples) array where each row has a relative phase shift.
-    """
-    signal_changed = Signal(object)
-    status_updated = Signal(str)
+class NumpySignalGenerator2DNode(NodeDef):
+    """2-D signal generator: (n_signals × n_samples), each row phase-shifted."""
 
     node_class:       ClassVar[str]           = "NumPy"
     node_subclass:    ClassVar[str]           = "Generator"
@@ -402,158 +281,63 @@ class NumpySignalGenerator2DNode(ThreadedNode):
     node_icon:        ClassVar[Optional[str]] = "wave-sine"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Signal Generator 2D", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (
+        Input("n_signals", "int"), Input("n_samples", "int"), Input("phase_shift_row", "float"),
+        Input("sample_rate", "float"), Input("frequency", "float"),
+        Input("amplitude", "float"), Input("offset", "float"), Input("phase", "float"),
+        Input("duty_cycle", "float"), Input("width", "float"), Input("f_end", "float"),
+    )
+    outputs = (Output("time", "ndarray"), Output("signal", "ndarray"))
+    controls = (
+        Choice("signal_type", "Signal", options=_SIGNALS, default=_SIG_DEFAULT),
+        Choice("dtype", "Dtype", options=_DTYPES, default="float64"),
+        Separator(),
+        Int("n_signals", "N Signals (Rows)", default=8, minimum=1, maximum=1024),
+        Float("phase_shift_row", "Phase Shift/Row (rad)", default=0.0,
+              minimum=-2 * np.pi, maximum=2 * np.pi, decimals=4,
+              show_when=_shown_for("phase_shift_row")),
+        Int("n_samples", "N Samples (Cols)", default=1000, minimum=2, maximum=1_000_000),
+        Float("sample_rate", "Sample Rate", default=1000.0, minimum=1e-3, maximum=1e9, decimals=4),
+        Float("amplitude", "Amplitude", default=1.0, minimum=-1e9, maximum=1e9, decimals=4),
+        Float("offset", "Offset", default=0.0, minimum=-1e9, maximum=1e9, decimals=4),
+        Float("frequency", "Freq (Hz)", default=1.0, minimum=1e-9, maximum=1e9, decimals=4,
+              show_when=_shown_for("frequency")),
+        Float("phase", "Base Phase (rad)", default=0.0, minimum=-2 * np.pi, maximum=2 * np.pi,
+              decimals=5, show_when=_shown_for("phase")),
+        Float("duty_cycle", "Duty Cycle", default=0.5, minimum=0.001, maximum=0.999, decimals=4,
+              show_when=_shown_for("duty_cycle")),
+        Float("width", "Width (0-1)", default=0.1, minimum=1e-6, maximum=1.0, decimals=6,
+              show_when=_shown_for("width")),
+        Float("f_end", "End Freq", default=100.0, minimum=1e-9, maximum=1e9, decimals=4,
+              show_when=_shown_for("f_end")),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
-        # 1. Ports
-        self.add_input("n_signals", datatype="int")
-        self.add_input("n_samples", datatype="int")
-        self.add_input("phase_shift_row", datatype="float")
-        for p in ["sample_rate", "frequency", "amplitude", "offset", "phase",
-                  "duty_cycle", "width", "f_end"]:
-            self.add_input(p, datatype="float")
-
-        self.add_output("time", datatype="ndarray")
-        self.add_output("signal", datatype="ndarray")
-
-        # 2. Layout & WidgetCore
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Widgets
-        self._combo_sig = QComboBox()
-        _populate_combo(self._combo_sig)
-        form.addRow("Signal:", self._combo_sig)
-        self._widget_core.register_widget(
-            "signal_type", self._combo_sig, role=PortRole.INTERNAL,
-            datatype="str", default=_SIG_DEFAULT_VALUE, add_to_layout=False
-        )
-
-        self._combo_dtype = QComboBox()
-        for label, val in _DTYPE_OPTIONS: self._combo_dtype.addItem(label, userData=val)
-        form.addRow("Dtype:", self._combo_dtype)
-        self._widget_core.register_widget(
-            "dtype", self._combo_dtype, role=PortRole.INTERNAL, default="float64", add_to_layout=False
-        )
-
-        form.addRow(SeparatorLine())
-
-        # 2D Specific Parameters
-        self._spin_signals = QSpinBox(); self._spin_signals.setRange(1, 1024); self._spin_signals.setValue(8)
-        form.addRow("N Signals (Rows):", self._spin_signals)
-        self._widget_core.register_widget("n_signals", self._spin_signals, role=PortRole.BIDIRECTIONAL, default=8, add_to_layout=False)
-
-        self._spin_shift = QDoubleSpinBox(); self._spin_shift.setRange(-2*np.pi, 2*np.pi); self._spin_shift.setDecimals(4); self._spin_shift.setValue(0.0)
-        form.addRow("Phase Shift/Row (rad):", self._spin_shift)
-        self._widget_core.register_widget("phase_shift_row", self._spin_shift, role=PortRole.BIDIRECTIONAL, default=0.0, add_to_layout=False)
-
-        # Standard Bidirectional Parameters (Mirrored from 1D)
-        params = [
-            ("n_samples",   "N Samples (Cols):", _make_int_spin(1000, 2, 1_000_000)),
-            ("sample_rate", "Sample Rate:",      _make_float_spin(1000.0, 1e-3, 1e9)),
-            ("amplitude",   "Amplitude:",        _make_float_spin(1.0, -1e9, 1e9)),
-            ("offset",      "Offset:",           _make_float_spin(0.0, -1e9, 1e9)),
-            ("frequency",   "Freq (Hz):",        _make_float_spin(1.0, 1e-9, 1e9)),
-            ("phase",       "Base Phase (rad):", _make_float_spin(0.0, -2*np.pi, 2*np.pi, 5)),
-            ("duty_cycle",  "Duty Cycle:",       _make_float_spin(0.5, 0.001, 0.999)),
-            ("width",       "Width (0-1):",      _make_float_spin(0.1, 1e-6, 1.0, 6)),
-            ("f_end",       "End Freq:",         _make_float_spin(100.0, 1e-9, 1e9)),
-        ]
-
-        for port, label, widget in params:
-            form.addRow(label, widget)
-            self._widget_core.register_widget(
-                port, widget, role=PortRole.BIDIRECTIONAL, add_to_layout=False
-            )
-
-        # Status Label
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        form.addRow(self._label_status)
-        self._widget_core.register_widget(
-            "status", self._label_status, role=PortRole.DISPLAY, default="Idle", add_to_layout=False
-        )
-
-        # 4. Declarative Visibility
-        self._widget_core.bind_visibility(trigger_port="signal_type", mapping=_V6_VIS_MAP_2D)
-        self.status_updated.connect(self._on_status_updated)
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        self._widget_core.push_display("status", text)
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        if self.is_compute_cancelled(): return {}
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
+        empty = {"signal": np.empty((0, 0)), "time": np.empty(0)}
+        if ctx.is_cancelled():
+            return empty
 
         try:
+            sig_type = str(inputs.get("signal_type", _SIG_DEFAULT))
             n_rows = int(inputs.get("n_signals", 8))
             n_cols = int(inputs.get("n_samples", 1000))
-            shift = float(inputs.get("phase_shift_row", 0.0))
-            base_phase = float(inputs.get("phase", 0.0))
-            sig_type = inputs.get("signal_type", "sine")
             sr = float(inputs.get("sample_rate", 1000.0))
-            amp = float(inputs.get("amplitude", 1.0))
-            off = float(inputs.get("offset", 0.0))
-            freq = float(inputs.get("frequency", 1.0))
-            duty = float(inputs.get("duty_cycle", 0.5))
-            dtype = inputs.get("dtype", "float64")
-
             t = np.linspace(0.0, (n_cols - 1) / sr, n_cols)
+            # rows (n_rows, 1) against t (n_cols,) broadcast to (n_rows, n_cols)
+            phases = (float(inputs.get("phase", 0.0))
+                      + np.arange(n_rows).reshape(-1, 1) * float(inputs.get("phase_shift_row", 0.0)))
+            sig = _waveform(sig_type, t, phases, (n_rows, n_cols), inputs)
+            sig = sig.astype(str(inputs.get("dtype", "float64")))
 
-            sig_2d = self._generate_2d(sig_type, t, n_rows, n_cols, amp, off, freq, base_phase, shift, duty)
-            sig_2d = sig_2d.astype(dtype, copy=False)
+            if ctx.is_cancelled():
+                return empty
 
-            if self.is_compute_cancelled(): return {}
+            ctx.display("status", f"2D Signal Generated\nShape: ({_shape_str(sig)})")
+            return {"signal": sig, "time": t}
 
-            self.status_updated.emit(f"2D Signal Generated\nShape: {sig_2d.shape}")
-            return {"signal": sig_2d, "time": t}
-
-        except Exception as e:
-            log.warning(f"Compute error: {e}")
-            return {"signal": np.empty((0,0)), "time": np.empty(0)}
-
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        sig = self._get_cached_value("signal")
-        if sig is not None and sig.size > 0:
-            self.signal_changed.emit(sig)
-
-    @staticmethod
-    def _generate_2d(sig_type, t, n_rows, n_cols, amp, off, freq, base_phase, shift, duty):
-        # row_indices shape (n_rows, 1), t shape (n_cols,) -> Broadcasts to (n_rows, n_cols)
-        row_idx = np.arange(n_rows).reshape(-1, 1)
-        phases = base_phase + (row_idx * shift)
-
-        if sig_type == "sine":
-            return amp * np.sin(2.0 * np.pi * freq * t + phases) + off
-        if sig_type == "cosine":
-            return amp * np.cos(2.0 * np.pi * freq * t + phases) + off
-
-        phi = (freq * t + phases / (2.0 * np.pi)) % 1.0
-        if sig_type == "square":
-            return amp * np.where(phi < duty, 1.0, -1.0) + off
-        if sig_type == "sawtooth_rise":
-            return amp * (2.0 * phi - 1.0) + off
-        if sig_type == "triangle":
-            return amp * (2.0 * np.abs(2.0 * phi - 1.0) - 1.0) + off
-
-        # Noise generation across 2D array
-        if sig_type == "noise_uniform":
-            return amp * np.random.uniform(-1.0, 1.0, (n_rows, n_cols)) + off
-        if sig_type == "noise_normal":
-            return amp * np.random.normal(0.0, 1.0, (n_rows, n_cols)) + off
-
-        return np.zeros((n_rows, n_cols)) + off
-
-    def cleanup(self) -> None:
-        self.cancel_compute()
-        super().cleanup()
+        except Exception as exc:
+            ctx.display("status", f"Error: {exc}")
+            return empty

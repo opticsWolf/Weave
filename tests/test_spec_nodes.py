@@ -64,6 +64,7 @@ PILOT_MODULES = (
     "weave.plugins.numpy.nodes.histogram", "weave.plugins.numpy.nodes.correlation",
     "weave.plugins.numpy.nodes.rolling", "weave.plugins.numpy.axis_facts",
     "weave.plugins.numpy.nodes.outlier", "weave.plugins.numpy.nodes.hypothesis",
+    "weave.plugins.numpy.nodes.signal_generator", "weave.plugins.numpy.nodes.range_nd",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -1572,3 +1573,188 @@ def test_anova_keeps_its_group_port_migration():
     state = {"inputs": [{"name": "Group A"}, {"name": "Group D"}]}
     migrated = meta["migrate_state"](state, 1)
     assert [p["name"] for p in migrated["inputs"]] == ["A", "D"]
+
+
+def test_signal_generator_emits_the_chosen_waveform():
+    from weave.plugins.numpy.nodes.signal_generator import NumpySignalGeneratorNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpySignalGeneratorNode)
+    signal, time = node.request_data("signal"), node.request_data("time")
+    assert signal.shape == time.shape == (1000,)
+    np.testing.assert_allclose(signal, np.sin(2 * np.pi * time))
+    assert node.displays["status"] == "Generated: sine\nShape: (1000)"
+    node.set_param("signal_type", "square")
+    node.set_param("n_samples", 4)
+    node.set_param("sample_rate", 4.0)
+    node.set_param("duty_cycle", 0.25)
+    np.testing.assert_allclose(node.request_data("signal"), [1, -1, -1, -1])
+    # An input drives its parameter over the control.
+    _feed(node, "amplitude", 2.0)
+    np.testing.assert_allclose(node.request_data("signal"), [2, -2, -2, -2])
+
+
+def test_signal_generator_shows_only_the_rows_a_signal_uses():
+    from weave.plugins.numpy.nodes.signal_generator import NumpySignalGeneratorNode
+
+    by_name = {c.name: c for c in NumpySignalGeneratorNode.controls if getattr(c, "name", None)}
+    assert "ramp" not in by_name["frequency"].show_values()
+    assert set(by_name["duty_cycle"].show_values()) == {"square", "pulse"}
+    assert set(by_name["f_end"].show_values()) == {"chirp_linear", "chirp_exp"}
+    assert by_name["amplitude"].show_values() == ()
+    labels = [label for label, _ in by_name["signal_type"].pairs()]
+    assert not any(label.startswith("──") for label in labels)  # no headers
+
+
+def test_signal_generator_2d_shifts_each_row():
+    from weave.plugins.numpy.nodes.signal_generator import NumpySignalGenerator2DNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpySignalGenerator2DNode)
+    node.set_param("n_signals", 3)
+    node.set_param("n_samples", 5)
+    node.set_param("phase_shift_row", np.pi / 2)
+    signal, time = node.request_data("signal"), node.request_data("time")
+    assert signal.shape == (3, 5)
+    np.testing.assert_allclose(signal[1], np.sin(2 * np.pi * time + np.pi / 2))
+    node.set_param("signal_type", "ramp")  # no phase: every row alike
+    node.set_param("offset", 1.5)
+    np.testing.assert_allclose(node.request_data("signal"),
+                               np.tile([1.5, 1.75, 2.0, 2.25, 2.5], (3, 1)))
+    assert node.displays["status"] == "2D Signal Generated\nShape: (3×5)"
+    node.set_param("signal_type", "noise_pink")
+    assert node.request_data("signal").std(axis=1) == pytest.approx([1.0] * 3)
+
+
+def _signal_keys():
+    from weave.plugins.numpy.nodes.signal_generator import _SIGNALS
+    return [key for _label, key in _SIGNALS]
+
+
+@pytest.mark.parametrize("sig_type", _signal_keys())
+def test_signal_generator_generates_every_listed_signal(sig_type):
+    from weave.plugins.numpy.nodes.signal_generator import NumpySignalGeneratorNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpySignalGeneratorNode)
+    node.set_param("signal_type", sig_type)
+    node.set_param("n_samples", 256)
+    node.set_param("phase", 1.0)       # the step sits at 1/2π of the window
+    node.set_param("frequency", 10.0)  # a few cycles in the 0.255 s window
+    signal = node.request_data("signal")
+    assert signal.shape == (256,)
+    assert np.isfinite(signal).all()
+    assert signal.std() > 0.05, "not just the offset"
+    assert node.displays["status"] == f"Generated: {sig_type}\nShape: (256)"
+
+
+def _unit(sig_type, n=5, sr=4.0, **params):
+    """The 1-D signal for *params*, with n samples over (n-1)/sr seconds."""
+    from weave.plugins.numpy.nodes.signal_generator import NumpySignalGeneratorNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpySignalGeneratorNode)
+    for name, value in dict(signal_type=sig_type, n_samples=n, sample_rate=sr,
+                            **params).items():
+        node.set_param(name, value)
+    return node.request_data("time"), node.request_data("signal")
+
+
+def test_signal_generator_periodic_and_transient_values():
+    # t = 0, .25, .5, .75, 1 s; one cycle per second.
+    _t, fall = _unit("sawtooth_fall")
+    np.testing.assert_allclose(fall, [1, 0.5, 0, -0.5, 1])
+    _t, pulse = _unit("pulse", duty_cycle=0.25)
+    np.testing.assert_allclose(pulse, [1, 0, 0, 0, 1])
+    _t, step = _unit("step", phase=np.pi)              # at half the window
+    np.testing.assert_allclose(step, [0, 0, 1, 1, 1])
+    _t, ramp = _unit("ramp", amplitude=2.0)
+    np.testing.assert_allclose(ramp, [0, 0.5, 1, 1.5, 2])
+    _t, decay = _unit("exp_decay", width=0.25)         # tau = 0.25 s
+    np.testing.assert_allclose(decay, np.exp(-np.arange(5)))
+    _t, rise = _unit("exp_rise", width=0.25)
+    np.testing.assert_allclose(rise, 1 - np.exp(-np.arange(5)))
+
+
+def test_signal_generator_envelopes_peak_in_the_middle():
+    for sig_type in ("gaussian", "sinc"):
+        _t, sig = _unit(sig_type, n=101, sr=100.0, frequency=1e-9)
+        assert sig[50] == pytest.approx(1.0)
+        assert abs(sig[0]) < 0.1 and abs(sig[-1]) < 0.1
+
+
+def test_signal_generator_chirps_sweep_from_start_to_end_frequency():
+    from weave.plugins.numpy.nodes.signal_generator import _shape
+
+    t = np.linspace(0.0, 1.0, 100_001)
+    expected = {"chirp_linear": lambda s: 10.0 + 30.0 * s,
+                "chirp_exp": lambda s: 10.0 * 4.0 ** s}
+    for sig_type, f_at in expected.items():
+        sig = _shape(sig_type, t, 0.0, t.shape, freq=10.0, duty=0.5, width=0.1, f_end=40.0)
+        assert sig[0] == pytest.approx(0.0, abs=1e-9)
+        # Zero crossings are half a period apart: the local frequency
+        # between two of them matches the sweep at their midpoint.
+        crossings = t[1:][np.diff(np.signbit(sig))]
+        for a, b in ((crossings[0], crossings[1]), (crossings[-2], crossings[-1])):
+            assert 1.0 / (2 * (b - a)) == pytest.approx(f_at((a + b) / 2), rel=0.01)
+        assert f_at(crossings[-1]) == pytest.approx(40.0, rel=0.05)
+
+
+def test_signal_generator_pink_noise_falls_off_with_frequency():
+    from weave.plugins.numpy.nodes.signal_generator import _pink_noise
+
+    np.random.seed(0)
+    noise = _pink_noise((64, 4096))
+    power = (np.abs(np.fft.rfft(noise, axis=-1)) ** 2).mean(axis=0)
+    f = np.fft.rfftfreq(4096)
+    slope = np.polyfit(np.log(f[10:]), np.log(power[10:]), 1)[0]
+    assert slope == pytest.approx(-1.0, abs=0.15)
+    assert noise.std(axis=-1) == pytest.approx(np.ones(64))
+
+
+def test_range_nd_grows_ranges_per_dimension_and_combines_them():
+    from weave.plugins.numpy.nodes.range_nd import NumpyRangeNDNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyRangeNDNode)
+    assert node.facts == {"dims": 1}
+    assert node.request_data("array").shape == (10,)  # shape fill: zeros
+    node.set_param("dims", 2)
+    assert node.facts == {"dims": 2}
+    assert node.layout.control("Num 1").show_values() == ("linspace",)
+    node.set_param("Stop 0", 3.0)
+    node.set_param("Stop 1", 2.0)
+    node.set_param("result_mode", "outer")
+    np.testing.assert_array_equal(node.request_data("array"),
+                                  np.multiply.outer([0, 1, 2], [0, 1]))
+    node.set_param("gen_mode", "linspace")
+    node.set_param("Num 0", 3)
+    node.set_param("Num 1", 4)
+    node.set_param("result_mode", "meshgrid_stack")
+    assert node.request_data("array").shape == (2, 3, 4)
+    assert node.displays["status"] == "Shape: (2×3×4)\nDtype: float64"
+    node.set_param("result_mode", "shape_fill")
+    node.set_param("fill_type", "full")
+    node.set_param("fill_value", 7.0)
+    np.testing.assert_array_equal(node.request_data("array"), np.full((3, 4), 7.0))
+
+
+def test_range_nd_restores_a_graph_saved_by_the_hand_written_node():
+    _app()
+    from weave.plugins.numpy.nodes.range_nd import NumpyRangeNDNode
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(NumpyRangeNDNode)
+    node, again = cls(), cls()
+    try:
+        state = node.get_state()
+        state.pop("structure", None)
+        state["range_nd_meta"] = {"num_dims": 2, "params": {}}
+        state["widget_data"].update({"dims": 2, "Stop 1": 4.0, "Num 1": 6})
+        again.restore_state(state)
+        assert again.facts == {"dims": 2}
+        assert [p.name for p in again.inputs][:5] == ["dims", "Start 0", "Stop 0", "Step 0", "Num 0"]
+        assert again._widget_core.get_port_value("Stop 1") == 4.0
+        assert again._widget_core.get_port_value("Num 1") == 6
+    finally:
+        node.cleanup()
+        again.cleanup()

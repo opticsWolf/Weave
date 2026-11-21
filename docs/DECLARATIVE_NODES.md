@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 69 nodes are converted (47 static, 22 dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 72 nodes are converted (49 static, 23 dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
