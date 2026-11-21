@@ -224,6 +224,16 @@ class NodeDef:
     def on_finished(self, ui: NodeUI) -> None:
         """Main-thread hook after a successful run.  Optional."""
 
+    def on_stream(self, port: str, value: Any, ui: NodeUI) -> None:
+        """Main-thread hook: an upstream node streamed a preview *value*
+        (``ctx.stream``) into input *port*.  Optional.
+
+        Previews are never truth: show them with ``ui.display``; the real
+        value comes through :meth:`compute` when the upstream run ends.
+        Left alone, the host writes the preview into the control of the
+        port's name, if there is one.
+        """
+
     def cleanup(self) -> None:
         """Release resources when the node is deleted.  Optional."""
 

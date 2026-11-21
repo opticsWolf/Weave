@@ -53,7 +53,17 @@ PILOT_MODULES = (
     "weave.library.list_generators",
     "weave.library.paths",
     "weave.library.text_files", "weave.library.advanced_text_files", "weave.library.folder_list",
-    "weave.library.long_task", "weave.library.markdown",
+    "weave.library.long_task", "weave.library.markdown", "weave.library.generic_display",
+    "weave.library.pyqt_theme_plot", "weave.library.code.nodes.code",
+    "weave.library.file_keyword_search",
+    "weave.plugins.numpy.nodes.unary_math", "weave.plugins.numpy.nodes.reduction",
+    "weave.plugins.numpy.nodes.logic", "weave.plugins.numpy.nodes.array_ops",
+    "weave.plugins.numpy.nodes.linalg", "weave.plugins.numpy.nodes.list_to_array",
+    "weave.plugins.numpy.nodes.complex_combiner", "weave.plugins.numpy.nodes.constant",
+    "weave.plugins.numpy.nodes.array", "weave.plugins.numpy.nodes.statistics",
+    "weave.plugins.numpy.nodes.histogram", "weave.plugins.numpy.nodes.correlation",
+    "weave.plugins.numpy.nodes.rolling", "weave.plugins.numpy.axis_facts",
+    "weave.plugins.numpy.nodes.outlier", "weave.plugins.numpy.nodes.hypothesis",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -832,6 +842,83 @@ def test_markdown_edit_takes_a_new_upstream_text_then_local_edits():
     assert edit.param("internal_markdown") == "newer upstream"
 
 
+def test_generic_display_shows_a_value_and_a_streamed_preview():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.generic_display import GenericDisplayNode
+    from weave.spec.headless import instantiate
+
+    upstream = HeadlessNode(outputs=["out"])
+    upstream.set_output("out", {"a": 1, "b": 2.5})
+    show = instantiate(GenericDisplayNode)
+    connect(upstream.output("out"), show.input("data"))
+    show.evaluate()
+    assert show.displays["display"].startswith("dict  {2 keys}")
+    assert "'b'  →  2.50000" in show.displays["display"]
+    # A preview from upstream shows at once, without a run.
+    show.on_upstream_stream("data", [1, 2, 3])
+    assert show.displays["display"].startswith("list  [3 items, int]")
+
+
+def test_generic_display_streams_into_a_read_only_listing_on_the_canvas():
+    _app()
+    from weave.library.generic_display import GenericDisplayNode
+    from weave.spec.registration import canvas_class
+    node = canvas_class(GenericDisplayNode)()
+    try:
+        b = node._widget_core.bindings()["display"]
+        assert (b.role.name, type(b.widget).__name__) == ("DISPLAY", "CodeWidget")
+        node.on_upstream_stream("data", 42)
+        _pump()
+        assert node._widget_core.get_port_value("display") == "42"
+        assert "display" not in node.get_state()["widget_data"], "a readout is never saved"
+    finally:
+        node.cleanup()
+
+
+def test_the_plot_node_turns_arrays_into_series():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.pyqt_theme_plot import PyQtPlotNode, plot_value
+    from weave.spec.headless import instantiate
+
+    assert plot_value(None, None) == {"x": None, "ys": []}
+    assert plot_value(None, 3) == {"x": None, "ys": [[3.0]]}
+    assert plot_value([[0, 1], [2, 3]], [1, 2]) == {"x": [0.0, 1.0, 2.0, 3.0], "ys": [[1.0, 2.0]]}
+    assert plot_value("abc", np.ones((2, 2))) == {"x": None, "ys": [[1.0, 1.0], [1.0, 1.0]]}
+    assert plot_value(None, np.zeros((2, 1, 2)))["ys"] == [[0.0] * 4]
+
+    xs, ys = HeadlessNode(outputs=["out"]), HeadlessNode(outputs=["out"])
+    xs.set_output("out", np.arange(3.0))
+    ys.set_output("out", np.arange(6.0).reshape(2, 3))
+    plot = instantiate(PyQtPlotNode)
+    connect(xs.output("out"), plot.input("X"))
+    connect(ys.output("out"), plot.input("Y"))
+    plot.evaluate()
+    shown = plot.displays["plot_data"]
+    assert shown == {"x": [0.0, 1.0, 2.0], "ys": [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]}
+    assert json.loads(json.dumps(shown)) == shown, "plain JSON, for the Rust engine and GPUI"
+
+
+def test_the_plot_display_raises_the_widget_menu_and_tints_its_zoom_box():
+    pytest.importorskip("pyqtgraph")
+    _app()
+    from weave.library.pyqt_theme_plot import PyQtPlotNode
+    from weave.spec.registration import canvas_class
+    from weave.widgets.theme_plot import node_header_colour
+    node = canvas_class(PyQtPlotNode)()
+    try:
+        b = node._widget_core.bindings()["plot_data"]
+        assert (b.role.name, type(b.widget).__name__) == ("DISPLAY", "ThemeAwarePlotWidget")
+        assert b.widget.receivers("2context_menu_requested(PyObject)") == 1, \
+            "the renderer connects the plot's own menu request"
+        provider = b.widget.getPlotItem().getViewBox().box_color_provider
+        assert provider is not None and provider().name() == node_header_colour(node).name()
+        node._apply_display("plot_data", {"x": None, "ys": [[1.0, 2.0]]})
+        assert len(b.widget._curves) == 1
+        assert "plot_data" not in node.get_state()["widget_data"]
+    finally:
+        node.cleanup()
+
+
 @pytest.mark.parametrize("kind", ["MarkdownInputNode", "MarkdownEditInputNode"])
 def test_markdown_editors_restore_a_graph_saved_by_the_hand_written_nodes(kind):
     _app()
@@ -853,3 +940,635 @@ def test_markdown_editors_restore_a_graph_saved_by_the_hand_written_nodes(kind):
     finally:
         node.cleanup()
         again.cleanup()
+
+
+def test_code_nodes_follow_their_language_input():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.code.nodes.code import CodeDisplayNode, CodeInputNode
+    from weave.spec.headless import instantiate
+
+    source = instantiate(CodeInputNode)
+    assert source.facts == {"language": "python"}, "unconnected: Python"
+    source.set_param("internal_code", "fn main() {}")
+    assert source.request_data("code") == "fn main() {}"
+    assert source.request_data("language") == "python"
+
+    lang = HeadlessNode(outputs=["out"])
+    lang.set_output("out", "main.rs")              # a file name names its language
+    connect(lang.output("out"), source.input("language"))
+    assert source.request_data("language") == "rust"
+    assert source.facts == {"language": "rust"}
+    assert source.layout.control("internal_code").language == "rust"
+    assert source.param("internal_code") == "fn main() {}", "a new language keeps the text"
+
+    show = instantiate(CodeDisplayNode)
+    connect(source.output("code"), show.input("code"))
+    connect(source.output("language"), show.input("language"))
+    assert show.request_data("code") == "fn main() {}"
+    assert show.displays["rendered_code"] == "fn main() {}"
+    assert show.facts == {"language": "rust"}
+    assert show.layout.control("rendered_code").language == "rust"
+
+
+def test_code_edit_takes_a_new_upstream_text_then_local_edits():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.code.nodes.code import CodeEditInputNode
+    from weave.spec.headless import instantiate
+
+    upstream = HeadlessNode(outputs=["out"])
+    upstream.set_output("out", "x = 1")
+    assert CodeEditInputNode.default_title() == "Code Edit (Input)"
+    edit = instantiate(CodeEditInputNode)
+    connect(upstream.output("out"), edit.input("code_in"))
+    assert edit.request_data("code_out") == "x = 1"
+    assert edit.param("internal_code") == "x = 1", "written into the editor"
+    edit.set_param("internal_code", "x = 2")
+    assert edit.request_data("code_out") == "x = 2", "same upstream: the edit wins"
+    upstream.set_output("out", "x = 3")
+    edit.set_dirty("upstream")
+    assert edit.request_data("code_out") == "x = 3"
+    assert edit.param("internal_code") == "x = 3"
+
+
+def test_code_diff_shows_and_outputs_a_unified_diff():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.code.nodes.code import CodeDiffNode
+    from weave.spec.headless import instantiate
+
+    old, new = HeadlessNode(outputs=["out"]), HeadlessNode(outputs=["out"])
+    old.set_output("out", "a\nb\n")
+    new.set_output("out", "a\nc\n")
+    diff = instantiate(CodeDiffNode)
+    connect(old.output("out"), diff.input("old"))
+    connect(new.output("out"), diff.input("new"))
+    text = diff.request_data("diff")
+    assert text.splitlines() == ["--- before", "+++ after", "@@ -1,2 +1,2 @@", " a", "-b", "+c"]
+    assert diff.displays["rendered_diff"] == text
+    control = diff.layout.control("rendered_diff")
+    assert (control.format, control.language) == ("diff", "python")
+
+
+def test_code_editor_changes_language_in_place_on_the_canvas():
+    _app()
+    from weave.library.code.nodes.code import CodeInputNode
+    from weave.spec.registration import canvas_class
+    node = canvas_class(CodeInputNode)()
+    try:
+        b = node._widget_core.bindings()["internal_code"]
+        assert (b.role.name, type(b.widget).__name__) == ("INTERNAL", "CodeWidget")
+        assert b.widget.language() == "python"
+        node._widget_core.apply_port_value("internal_code", "let x = 1;")
+        node._structure.record_gather({"language": "rs"})
+        node._reshape()
+        after = node._widget_core.bindings()["internal_code"]
+        assert after.widget is b.widget and after.widget.language() == "rust"
+        assert node._widget_core.get_port_value("internal_code") == "let x = 1;"
+        assert node.get_state()["structure"] == {"facts": {"language": "rust"}}
+    finally:
+        node.cleanup()
+
+
+@pytest.mark.parametrize("kind, saved", [
+    ("CodeInputNode", {"code_content": "let x = 1;"}),
+    ("CodeEditInputNode", {"code_content": "let x = 1;", "last_input_val": "y"}),
+    ("CodeDiffNode", {"fromfile": "before", "tofile": "after", "context_lines": 3}),
+])
+def test_code_nodes_restore_a_graph_saved_by_the_hand_written_nodes(kind, saved):
+    _app()
+    from weave.library.code.nodes import code
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(getattr(code, kind))
+    node, again = cls(), cls()
+    try:
+        state = node.get_state()
+        # The old nodes' shape: no saved structure, the language at the top
+        # level, plus keys the new nodes ignore.
+        state.pop("structure", None)
+        state.update(saved, language="rust")
+        if kind != "CodeDiffNode":
+            state["widget_data"]["internal_code"] = "let x = 1;"
+        again.restore_state(state)
+        assert again.facts == {"language": "rust"}
+        name = "rendered_diff" if kind == "CodeDiffNode" else "internal_code"
+        assert again._widget_core.bindings()[name].widget.language() == "rust"
+        if kind != "CodeDiffNode":
+            assert again._widget_core.get_port_value("internal_code") == "let x = 1;"
+    finally:
+        node.cleanup()
+        again.cleanup()
+
+
+def test_keyword_search_finds_passages_on_the_button(tmp_path):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.library.file_keyword_search import FileKeywordSearchNode, extract_context
+    from weave.spec.headless import instantiate
+
+    code = tmp_path / "a.py"
+    code.write_text("one\ntwo\nthree = Needle\nfour\nfive\nsix\n", encoding="utf-8")
+    prose = tmp_path / "b.txt"
+    prose.write_text("A. B. " + "Long sentence here. " * 10 + "The needle hides. C.", encoding="utf-8")
+    (tmp_path / "c.bin").write_bytes(b"needle\x00\x01")
+    (tmp_path / "d.txt").write_text("nothing to see", encoding="utf-8")
+
+    files = HeadlessNode(outputs=["out"])
+    files.set_output("out", [str(p) for p in sorted(tmp_path.iterdir())] + [str(tmp_path / "gone")])
+    search = instantiate(FileKeywordSearchNode)
+    assert FileKeywordSearchNode.default_title() == "Keyword Search"
+    connect(files.output("out"), search.input("files"))
+    assert search.displays.get("status", "Ready") == "Ready"
+    search.set_param("keyword", "NEEDLE")
+    search.click("search_btn")
+    found = search.request_data("results")
+    assert sorted(found) == [str(code), str(prose)], "binary and missing files are skipped"
+    assert found[str(code)] == ["one\ntwo\nthree = Needle\nfour\nfive"]
+    assert found[str(prose)][0].endswith("The needle hides. C.")
+    assert (search.displays["status"], search.displays["progress"]) == ("Search complete.", 1.0)
+
+    search.set_param("keyword", "  ")
+    search.click("search_btn")
+    assert search.request_data("results") == {}
+    assert search.displays["status"] == "No files or keyword provided."
+    # A passage longer than the limit is cut at a word.
+    assert extract_context("x " * 50 + "needle", "needle", 20) == ["x x x x x x x x x x [...]"]
+
+
+@pytest.mark.parametrize("module, cls, params, a, b, expected", [
+    ("unary_math", "NumpyUnaryMathNode", {"op": "Square"}, [1.0, -2.0], None, [1.0, 4.0]),
+    ("unary_math", "NumpyUnaryMathNode", {"op": "Sqrt", "dtype": "int64"}, [4.0, 9.0], None, [2, 3]),
+    ("reduction", "NumpyReductionNode", {"op": "Max"}, [[1, 5], [3, 2]], None, [[5]]),
+    ("array_ops", "NumpyArrayOpsNode", {"op": "Cumsum"}, [1, 2, 3], None, [1, 3, 6]),
+    ("logic", "NumpyLogicNode", {"op": "Greater (A > B)"}, [0.5, 1.5], None, [False, True]),
+    ("logic", "NumpyLogicNode", {"op": "Less (A < B)"}, [1, 3], [2, 2], [True, False]),
+    ("linalg", "NumpyLinalgNode", {"op": "Dot Product"}, [1, 2], [3, 4], 11),
+])
+def test_numpy_math_nodes_compute_and_report_the_shape(module, cls, params, a, b, expected):
+    import importlib
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.spec.headless import instantiate
+
+    defn = getattr(importlib.import_module(f"weave.plugins.numpy.nodes.{module}"), cls)
+    node = instantiate(defn)
+    assert node.request_data("result").size == 0
+    assert node.displays["status"].startswith("Waiting for")
+    for port, value in (("A", a), ("B", b)):
+        if value is not None:
+            src = HeadlessNode(outputs=["out"])
+            src.set_output("out", np.asarray(value))
+            connect(src.output("out"), node.input(port))
+    for name, value in params.items():
+        node.set_param(name, value)
+    result = node.request_data("result")
+    np.testing.assert_array_equal(result, np.asarray(expected))
+    if "dtype" in params:
+        assert result.dtype == np.dtype(params["dtype"])
+    assert node.displays["status"].startswith("Shape: (")
+
+
+def test_numpy_math_nodes_report_an_error_and_output_nothing():
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.plugins.numpy.nodes.linalg import NumpyLinalgNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyLinalgNode)
+    for port, value in (("A", [1, 2, 3]), ("B", [1, 2])):
+        src = HeadlessNode(outputs=["out"])
+        src.set_output("out", np.asarray(value))
+        connect(src.output("out"), node.input(port))
+    assert node.request_data("result").size == 0
+    assert node.displays["status"].startswith("Error: ")
+
+
+def _feed(node, port, value):
+    from weave.engine.headless import HeadlessNode, connect
+
+    src = HeadlessNode(outputs=["out"])
+    src.set_output("out", value)
+    connect(src.output("out"), node.input(port))
+
+
+def test_list_to_array_trims_a_ragged_nested_list():
+    from weave.plugins.numpy.nodes.list_to_array import ListToArrayNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(ListToArrayNode)
+    assert node.request_data("array").size == 0
+    assert node.displays["status"] == "Waiting for input"
+    # The hand-written node raised on any nested list; the shortest row wins.
+    _feed(node, "list", [[1, 2, 3], [4, 5]])
+    np.testing.assert_array_equal(node.request_data("array"), [[1, 2], [4, 5]])
+    assert node.displays["status"] == "Shape: (2, 2)\nDtype: int64"
+    node.set_param("dtype", "float32")
+    assert node.request_data("array").dtype == np.float32
+
+
+@pytest.mark.parametrize("mode, expected", [
+    ("truncate", [1 + 5j, 2 + 6j]),
+    ("continue", [1 + 5j, 2 + 6j, 3 + 6j]),
+    ("fill", [1 + 5j, 2 + 6j, 3 + 0j]),
+])
+def test_complex_combiner_aligns_lengths_by_its_mismatch_mode(mode, expected):
+    from weave.plugins.numpy.nodes.complex_combiner import NumpyComplexCombinerNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyComplexCombinerNode)
+    _feed(node, "real", np.array([1.0, 2.0, 3.0]))
+    _feed(node, "imag", np.array([5.0, 6.0]))
+    node.set_param("mismatch_mode", mode)
+    result = node.request_data("array")
+    np.testing.assert_array_equal(result, expected)
+    assert result.dtype == np.complex128
+    assert node.displays["status"] == f"Shape: ({len(expected)})\nDtype: complex128"
+
+
+def test_complex_combiner_uses_its_fallback_for_an_unconnected_part():
+    from weave.plugins.numpy.nodes.complex_combiner import NumpyComplexCombinerNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyComplexCombinerNode)
+    node.set_param("imag", 2.5)
+    _feed(node, "real", np.array([1.0]))
+    np.testing.assert_array_equal(node.request_data("array"), [1 + 2.5j])
+
+
+@pytest.mark.parametrize("cls, key, value", [
+    ("MathConstantNode", "tau", 2 * np.pi),
+    ("ScientificConstantNode", "c", 2.99792458e8),
+])
+def test_constant_nodes_emit_the_chosen_constant(cls, key, value):
+    from weave.plugins.numpy.nodes import constant
+    from weave.spec.headless import instantiate
+
+    defn = getattr(constant, cls)
+    labels = [label for label, _ in defn.controls[0].pairs()]
+    assert not any(label.startswith("──") for label in labels)  # no headers
+    node = instantiate(defn)
+    first = defn.controls[0].pairs()[0][1]
+    assert node.request_data("value") == constant._MATH_VALUES.get(first, constant._SCI_VALUES.get(first))
+    node.set_param("constant", key)
+    assert node.request_data("value") == value
+    assert node.displays["status"].startswith(f"{value:.15g}\n")
+
+
+def test_numpy_array_grows_a_size_per_dimension_and_fills_it():
+    from weave.plugins.numpy.nodes.array import NumpyArrayNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyArrayNode)
+    assert node.facts == {"dims": 1}
+    assert node.request_data("array").shape == (3,)
+    node.set_param("dims", 3)
+    assert node.facts == {"dims": 3}
+    assert node.layout.control("dim_2") is not None
+    node.set_param("dim_0", 2)
+    node.set_param("fill_type", "eye")
+    arr = node.request_data("array")
+    assert arr.shape == (2, 3, 3)
+    np.testing.assert_array_equal(arr[:, :, 0], np.eye(2, 3))
+    assert node.displays["status"] == "Shape: (2×3×3)\nDtype: float64"
+    # A connected dims input drives the shape, and a size input its dimension.
+    _feed(node, "dims", 2)
+    _feed(node, "dim_1", 4)
+    assert node.request_data("array").shape == (2, 4)
+    assert node.facts == {"dims": 2}
+
+
+def test_numpy_array_fill_value_shows_only_for_full():
+    from weave.plugins.numpy.nodes.array import NumpyArrayNode
+
+    fill = next(c for c in NumpyArrayNode.controls if getattr(c, "name", None) == "fill_value")
+    assert fill.show_values() == ("full",)
+
+
+def test_numpy_array_restores_a_graph_saved_by_the_hand_written_node():
+    _app()
+    from weave.plugins.numpy.nodes.array import NumpyArrayNode
+    from weave.spec.registration import canvas_class
+    cls = canvas_class(NumpyArrayNode)
+    node, again = cls(), cls()
+    try:
+        state = node.get_state()
+        state.pop("structure", None)
+        state["numpy_array_node"] = {"num_dims": 2, "dim_sizes": {"0": 4, "1": 5}}
+        state["widget_data"].update(dims=2, dim_0=4, dim_1=5)
+        again.restore_state(state)
+        assert again.facts == {"dims": 2}
+        assert [p.name for p in again.inputs] == ["dims", "dim_0", "dim_1"]
+        assert again._widget_core.get_port_value("dim_1") == 5
+    finally:
+        node.cleanup()
+        again.cleanup()
+
+
+@pytest.mark.parametrize("params, a, expected", [
+    ({"op": "Mean"}, [1.0, np.nan, 3.0], 2.0),
+    ({"op": "Mean", "ignore_nan": False}, [1.0, 2.0, 3.0], 2.0),
+    ({"op": "Standard Deviation", "ignore_nan": False}, [1.0, 3.0], 1.0),
+    ({"op": "Percentile", "percentile": 25.0}, [0.0, 4.0], 1.0),
+])
+def test_basic_statistics_computes_over_the_flat_array(params, a, expected):
+    from weave.plugins.numpy.nodes.statistics import NumpyBasicStatisticsNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyBasicStatisticsNode)
+    assert node.request_data("result").size == 0
+    assert node.displays["status"] == "Waiting for input A"
+    _feed(node, "A", np.asarray(a))
+    for name, value in params.items():
+        node.set_param(name, value)
+    assert node.request_data("result") == pytest.approx(expected)
+    assert node.displays["status"].endswith(f"value: {expected}")
+
+
+def test_advanced_statistics_ranges_its_axis_to_the_input():
+    from weave.plugins.numpy.nodes.statistics import NumpyAdvancedStatisticsNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyAdvancedStatisticsNode)
+    assert node.facts == {"ndim": 1}
+    assert node.layout.control("axis").maximum == 0
+    _feed(node, "A", np.arange(24.0).reshape(2, 3, 4))
+    node.request_data("result")
+    assert node.facts == {"ndim": 3}
+    assert node.layout.control("axis").maximum == 2
+    assert node.request_data("result") == pytest.approx(11.5)  # axis -1: flat
+    node.set_param("axis", 2)
+    node.set_param("op", "Sum")
+    node.set_param("keepdims", "True")
+    result = node.request_data("result")
+    assert result.shape == (2, 3, 1)
+    assert node.displays["status"].startswith("shape: (2×3×1)")
+
+
+def test_advanced_statistics_keeps_a_saved_axis_from_the_hand_written_node():
+    from weave.plugins.numpy.nodes.statistics import NumpyAdvancedStatisticsNode
+
+    logic = NumpyAdvancedStatisticsNode()
+    assert logic.legacy_facts({"widget_data": {"axis": 2}}) == {"ndim": 3}
+    assert logic.legacy_facts({"widget_data": {"axis": -1}}) == {"ndim": 1}
+    assert logic.legacy_facts({}) is None
+
+
+def test_histogram_bins_by_rule_count_and_range():
+    from weave.plugins.numpy.nodes.histogram import NumpyHistogramNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyHistogramNode)
+    assert node.request_data("counts").size == 0
+    assert node.displays["status"] == "Waiting for A"
+    data = np.array([0.0, 1.0, 1.0, 2.0, np.nan, 3.0])
+    _feed(node, "A", data)
+    counts, edges = np.histogram(data[~np.isnan(data)], bins="auto")
+    np.testing.assert_array_equal(node.request_data("counts"), counts)
+    node.set_param("bin_rule", "fd (Freedman-Diaconis)")  # only the rule's first word
+    assert node.request_data("counts").sum() == 5
+    node.set_param("bin_mode", "Fixed Count")
+    node.set_param("bin_count", 2)
+    np.testing.assert_array_equal(node.request_data("counts"), [3, 2])
+    node.set_param("use_range", "Custom Range")
+    node.set_param("range_min", 1.0)
+    node.set_param("range_max", 2.0)
+    np.testing.assert_array_equal(node.request_data("counts"), [2, 1])
+    np.testing.assert_array_equal(node.request_data("bin_edges"), [1.0, 1.5, 2.0])
+    assert node.displays["status"] == "Bins: 2"
+
+
+def test_histogram_shows_its_settings_per_mode():
+    from weave.plugins.numpy.nodes.histogram import NumpyHistogramNode
+
+    by_name = {c.name: c for c in NumpyHistogramNode.controls if getattr(c, "name", None)}
+    assert by_name["bin_rule"].show_values() == ("Auto Rule",)
+    assert by_name["bin_count"].show_values() == ("Fixed Count",)
+    assert by_name["range_min"].show_values() == ("Custom Range",)
+
+
+def test_unique_counts_flat_or_along_its_axis():
+    from weave.plugins.numpy.nodes.histogram import NumpyUniqueNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyUniqueNode)
+    axis = node.layout.control("axis")
+    assert (axis.minimum, axis.maximum) == (0, 0)
+    assert axis.show_values() == ("Specific Axis",)
+    rows = np.array([[1, 2], [1, 2], [3, 4]])
+    _feed(node, "A", rows)
+    np.testing.assert_array_equal(node.request_data("values"), [1, 2, 3, 4])
+    np.testing.assert_array_equal(node.request_data("counts"), [2, 2, 1, 1])
+    assert node.facts == {"ndim": 2}
+    assert node.layout.control("axis").maximum == 1
+    node.set_param("axis_mode", "Specific Axis")
+    np.testing.assert_array_equal(node.request_data("values"), [[1, 2], [3, 4]])
+    np.testing.assert_array_equal(node.request_data("counts"), [2, 1])
+    np.testing.assert_array_equal(node.request_data("inverse_indices").ravel(), [0, 0, 1])
+    assert node.displays["status"] == "Unique entries: 2"
+
+
+def test_correlation_pairs_flat_inputs_and_needs_b():
+    pytest.importorskip("scipy")
+    from weave.plugins.numpy.nodes.correlation import NumpyCorrelationNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyCorrelationNode)
+    _feed(node, "A", np.array([1.0, 2.0, 3.0, 4.0]))
+    assert node.request_data("statistic").size == 0
+    assert node.displays["status"] == "Pairwise requires A & B"
+    _feed(node, "B", np.array([2.0, 4.0, 6.0, 8.0]))
+    assert node.request_data("statistic") == pytest.approx(1.0)
+    assert node.displays["status"] == "Shape: (scalar)\nTest Complete"
+    node.set_param("op", "Pearson Matrix (2D)")
+    np.testing.assert_allclose(node.request_data("statistic"), np.ones((2, 2)))
+    assert np.isnan(node.request_data("p_value")).all()
+
+
+def test_covariance_follows_rowvar_and_normalization():
+    from weave.plugins.numpy.nodes.correlation import NumpyCovarianceNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyCovarianceNode)
+    data = np.array([[0.0, 2.0], [1.0, 1.0], [2.0, 0.0]])
+    _feed(node, "A", data)
+    np.testing.assert_allclose(node.request_data("covariance"), np.cov(data))
+    node.set_param("rowvar", "False (Columns are variables)")
+    node.set_param("bias", "Population (N)")
+    np.testing.assert_allclose(node.request_data("covariance"),
+                               np.cov(data, rowvar=False, bias=True))
+    assert node.displays["status"] == "Shape: (2×2)"
+
+
+def test_cross_correlation_reports_its_lags():
+    pytest.importorskip("scipy")
+    from weave.plugins.numpy.nodes.correlation import NumpyCrossCorrelationNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyCrossCorrelationNode)
+    assert node.request_data("correlation").size == 0
+    assert node.displays["status"] == "Waiting for A and B"
+    _feed(node, "A", np.array([0.0, 1.0, 0.0]))
+    _feed(node, "B", np.array([1.0, 0.0]))
+    np.testing.assert_allclose(node.request_data("correlation"), [0.0, 0.0, 1.0, 0.0])
+    np.testing.assert_array_equal(node.request_data("lags"), [-1, 0, 1, 2])
+    node.set_param("mode", "valid")
+    np.testing.assert_array_equal(node.request_data("lags"), [0, 1])
+
+
+@pytest.mark.parametrize("padding, expected", [
+    ("Valid (Shrinks Array)", [1.5, 2.5, 3.5]),
+    ("Same (Pads with NaNs)", [np.nan, 1.5, 2.5, 3.5]),
+])
+def test_moving_average_pads_by_its_mode(padding, expected):
+    from weave.plugins.numpy.nodes.rolling import NumpyMovingAverageNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyMovingAverageNode)
+    assert node.request_data("result").size == 0
+    assert node.displays["status"] == "Waiting for input A"
+    _feed(node, "A", np.array([1.0, 2.0, 3.0, 4.0]))
+    node.set_param("window", 2)
+    node.set_param("padding", padding)
+    np.testing.assert_allclose(node.request_data("result"), expected)
+
+
+def test_moving_average_clamps_its_window_to_the_axis():
+    from weave.plugins.numpy.nodes.rolling import NumpyMovingAverageNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyMovingAverageNode)
+    _feed(node, "A", np.array([1.0, 2.0, 3.0]))
+    node.set_param("window", 50)
+    np.testing.assert_allclose(node.request_data("result"), [2.0])
+
+
+def test_rolling_aggregation_rolls_along_its_axis():
+    from weave.plugins.numpy.nodes.rolling import NumpyRollingAggregationNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyRollingAggregationNode)
+    data = np.arange(6.0).reshape(2, 3)
+    _feed(node, "A", data)
+    node.set_param("window", 2)
+    np.testing.assert_allclose(node.request_data("result"), [1, 3, 5, 7, 9])  # flat
+    assert node.facts == {"ndim": 2}
+    node.set_param("axis", 1)
+    node.set_param("op", "Max")
+    np.testing.assert_allclose(node.request_data("result"), [[1, 2], [4, 5]])
+    assert node.displays["status"] == "Output: (2×2)\nMetric: Max"
+
+
+def test_zscore_filter_masks_clips_or_removes_outliers():
+    from weave.plugins.numpy.nodes.outlier import NumpyZScoreFilterNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyZScoreFilterNode)
+    assert node.request_data("filtered").size == 0
+    assert node.displays["status"] == "Waiting for A"
+    data = np.array([1.0] * 9 + [10.0])
+    _feed(node, "A", data)
+    node.set_param("threshold", 2.0)
+    filtered = node.request_data("filtered")
+    assert np.isnan(filtered[-1]) and not np.isnan(filtered[:-1]).any()
+    np.testing.assert_array_equal(node.request_data("outlier_mask"), data > 5)
+    assert node.displays["status"] == "Shape: (10)\nOutliers: 1"
+    node.set_param("action", "Remove (Flattens Array)")
+    assert node.request_data("filtered").shape == (9,)
+    node.set_param("action", "Clip (Limit to Bounds)")
+    bound = data.mean() + 2.0 * data.std()
+    assert node.request_data("filtered")[-1] == pytest.approx(bound)
+
+
+def test_iqr_filter_clips_to_the_fences_along_its_axis():
+    from weave.plugins.numpy.nodes.outlier import NumpyIQRFilterNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyIQRFilterNode)
+    _feed(node, "A", np.array([[1.0, 2.0, 3.0, 4.0, 100.0], [10.0, 20.0, 30.0, 40.0, 50.0]]))
+    node.set_param("action", "Clip (Limit to Bounds)")
+    # Flat: q25 = 3.25, q75 = 37.5, so the upper fence is 37.5 + 1.5 * 34.25.
+    assert node.request_data("filtered")[0, -1] == pytest.approx(88.875)
+    node.set_param("axis", 1)  # per row: the first row's fence is 4 + 1.5 * 2
+    np.testing.assert_allclose(node.request_data("filtered"),
+                               [[1, 2, 3, 4, 7], [10, 20, 30, 40, 50]])
+    assert node.displays["status"] == "Shape: (2×5)\nOutliers: 1"
+
+
+def test_nan_handler_imputes_by_its_strategy():
+    from weave.plugins.numpy.nodes.outlier import NumpyNaNHandlerNode
+    from weave.spec.headless import instantiate
+
+    fill = next(c for c in NumpyNaNHandlerNode.controls if getattr(c, "name", None) == "fill_value")
+    assert fill.show_values() == ("Fixed Scalar",)
+    node = instantiate(NumpyNaNHandlerNode)
+    assert node.layout.control("axis").label == "Compute Axis (-1 = flat)"
+    _feed(node, "A", np.array([[1.0, np.nan], [3.0, 5.0]]))
+    np.testing.assert_allclose(node.request_data("cleaned"), [[1, 3], [3, 5]])  # flat mean
+    node.set_param("axis", 0)
+    np.testing.assert_allclose(node.request_data("cleaned"), [[1, 5], [3, 5]])
+    assert node.displays["status"] == "Shape: (2×2)\nHandled: 1"
+    node.set_param("strategy", "Fixed Scalar")
+    node.set_param("fill_value", -1.0)
+    np.testing.assert_allclose(node.request_data("cleaned"), [[1, -1], [3, 5]])
+    node.set_param("strategy", "Drop (Flattens Array)")
+    np.testing.assert_allclose(node.request_data("cleaned"), [1, 3, 5])
+
+
+def test_ttest_runs_one_and_two_sample_tests():
+    pytest.importorskip("scipy")
+    from weave.plugins.numpy.nodes.hypothesis import NumpyTTestNode
+    from weave.spec.headless import instantiate
+
+    by_name = {c.name: c for c in NumpyTTestNode.controls if getattr(c, "name", None)}
+    assert by_name["popmean"].show_values() == ("1-Sample T-Test",)
+    assert by_name["equal_var"].show_values() == ("Independent 2-Sample T-Test",)
+    node = instantiate(NumpyTTestNode)
+    _feed(node, "A", np.array([1.0, 2.0, 3.0]))
+    assert node.request_data("statistic").size == 0
+    assert node.displays["status"] == "Waiting for B"
+    _feed(node, "B", np.array([1.0, 2.0, 3.0]))
+    assert node.request_data("statistic") == pytest.approx(0.0)
+    assert node.request_data("p_value") == pytest.approx(1.0)
+    assert node.displays["status"] == "Shape: (scalar)\nTest Complete"
+    node.set_param("op", "1-Sample T-Test")
+    node.set_param("popmean", 2.0)
+    assert node.request_data("statistic") == pytest.approx(0.0)
+
+
+def test_normality_test_shows_its_axis_only_for_dagostino():
+    pytest.importorskip("scipy")
+    from weave.plugins.numpy.nodes.hypothesis import NumpyNormalityTestNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyNormalityTestNode)
+    assert node.layout.control("axis").show_values() == ("D'Agostino's K-squared",)
+    _feed(node, "A", np.array([1.0, 2.0]))
+    assert node.request_data("p_value").size == 0
+    assert node.displays["status"] == "Shapiro requires >=3 elements"
+    node.set_param("op", "D'Agostino's K-squared")
+    node.request_data("p_value")
+    assert node.displays["status"] == "D'Agostino requires >=8 obs (Found 2)"
+    _feed(node, "A", np.linspace(-1.0, 1.0, 20))
+    assert 0.0 <= node.request_data("p_value") <= 1.0
+    assert node.displays["status"].startswith("P-Value: ")
+
+
+def test_anova_compares_its_connected_groups():
+    stats = pytest.importorskip("scipy.stats")
+    from weave.plugins.numpy.nodes.hypothesis import NumpyANOVANode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(NumpyANOVANode)
+    _feed(node, "A", np.array([1.0, 2.0, 3.0]))
+    assert node.request_data("statistic").size == 0
+    assert node.displays["status"] == "Need >=2 groups (Found 1)"
+    _feed(node, "C", np.array([4.0, 5.0, 7.0]))
+    expected = stats.f_oneway([1.0, 2.0, 3.0], [4.0, 5.0, 7.0])
+    assert node.request_data("statistic") == pytest.approx(expected.statistic)
+    assert node.request_data("p_value") == pytest.approx(expected.pvalue)
+    assert node.displays["status"] == "Analyzed 2 groups"
+
+
+def test_anova_keeps_its_group_port_migration():
+    from weave.plugins.numpy.nodes.hypothesis import NumpyANOVANode
+
+    meta = NumpyANOVANode.metadata()
+    assert (meta["node_version"], meta["node_state_api"]) == (2, 2)
+    state = {"inputs": [{"name": "Group A"}, {"name": "Group D"}]}
+    migrated = meta["migrate_state"](state, 1)
+    assert [p["name"] for p in migrated["inputs"]] == ["A", "D"]

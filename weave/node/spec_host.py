@@ -231,6 +231,15 @@ class _SpecHostMixin:
             self._structure.gathered.pop(port.name, None)
             self._reshape()
 
+    def on_upstream_stream(self, port_name: str, value: Any) -> None:
+        if type(self.logic).on_stream is NodeDef.on_stream:
+            super().on_upstream_stream(port_name, value)
+            return
+        try:
+            self.logic.on_stream(port_name, value, self.ui)
+        except Exception:
+            log.debug("%s: on_stream(%r) failed", type(self).__name__, port_name, exc_info=True)
+
     def _after_gather(self, gathered: Dict[str, Any]) -> None:
         super()._after_gather(gathered)
         self._structure.record_gather(gathered)

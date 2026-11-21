@@ -14,7 +14,8 @@ Contains:
 * :class:`CodeViewer`  — ``QPlainTextEdit`` subclass with syntax
   highlighting, line-number gutter (single or dual-column for diffs),
   current-line highlighting, and live theme re-skinning.
-* :func:`make_unified_diff` — helper that wraps ``difflib.unified_diff``.
+* :func:`make_unified_diff` — helper that wraps ``difflib.unified_diff``
+  (defined in the Qt-free :mod:`weave.library.code.unified_diff`).
 * :class:`CodeWidget` — :class:`CompositeValueWidget` wrapper around
   :class:`CodeViewer` exposing ``editor``, ``display``, and ``diff``
   modes for the panel mirror engine.
@@ -50,6 +51,7 @@ from weave.library.code.widgets.code_syntax.languages import (
 from weave.library.code.widgets.code_syntax.highlighter import (
     CodeSyntaxHighlighter,
 )
+from weave.library.code.unified_diff import make_unified_diff  # re-exported (Qt-free)
 from weave.widgets.composite_value import CompositeValueWidget
 from weave.logger import get_logger
 from weave.panel.mirror_contracts import MirrorContract
@@ -62,37 +64,6 @@ __all__ = [
     "LineNumberArea",
     "make_unified_diff",
 ]
-
-
-# ══════════════════════════════════════════════════════════════════════
-# Free function: make_unified_diff
-# ══════════════════════════════════════════════════════════════════════
-
-def make_unified_diff(
-    old: str,
-    new: str,
-    *,
-    fromfile: str = "a",
-    tofile:   str = "b",
-    n:        int = 3,
-    fromfiledate: str = "",
-    tofiledate:   str = "",
-) -> str:
-    """Return a unified-diff string suitable for :meth:`CodeViewer.set_diff_text`.
-
-    Wraps :func:`difflib.unified_diff`. Newlines are normalised so each
-    diff line is a single block in the viewer (i.e. the source ``\\n``
-    terminators are stripped before joining).
-    """
-    old_lines = old.splitlines()
-    new_lines = new.splitlines()
-    diff_iter = difflib.unified_diff(
-        old_lines, new_lines,
-        fromfile=fromfile, tofile=tofile,
-        fromfiledate=fromfiledate, tofiledate=tofiledate,
-        n=n, lineterm="",
-    )
-    return "\n".join(diff_iter)
 
 
 # ══════════════════════════════════════════════════════════════════════

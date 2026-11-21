@@ -42,7 +42,8 @@
    "mode": "Resolve Absolute",
    "result": {
     "path_out": {
-     "path": "/b"
+     "path": "/b",
+     "resolve": true
     }
    }
   },

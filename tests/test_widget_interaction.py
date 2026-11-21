@@ -35,7 +35,7 @@ from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 
 from interaction_harness import (  # noqa: E402
     add_plot_node, app, drag, grabber, is_movable, make_canvas_and_view,
-    plot_viewbox, pump, view_mouse, viewrange, widget_center_scenepos,
+    plot_viewbox, plot_widget, pump, view_mouse, viewrange, widget_center_scenepos,
 )
 
 try:
@@ -114,9 +114,9 @@ def test_A2_policy_resolution_ancestor_walk():
     # 1. Plot viewport leaf resolves to the PlotWidget ancestor (LMB pan).
     plot = add_plot_node(canvas, (0, 0))
     proxy_root = plot._widget_core.get_proxy().widget()
-    viewport = plot._plot_widget.viewport()
+    viewport = plot_widget(plot).viewport()
     pol, owner = reg.resolve_policy_at(viewport, proxy_root)
-    assert pol is not None and owner is plot._plot_widget, \
+    assert pol is not None and owner is plot_widget(plot), \
         f"plot viewport did not resolve to the PlotWidget (got {owner!r})"
     assert Qt.MouseButton.LeftButton in pol.native_buttons, \
         "plot contract must claim LMB for panning"
@@ -280,7 +280,8 @@ def test_ctrl_lmb_box_zoom_coexists_with_pan():
     pen_name = vb.rbScaleBox.pen().color().name()
     assert pen_name not in ("#ffff64", "#ffff00"), \
         f"zoom box still using pyqtgraph's default yellow ({pen_name})"
-    assert pen_name == node._zoom_box_color().name(), \
+    from weave.widgets.theme_plot import node_header_colour
+    assert pen_name == node_header_colour(node).name(), \
         "zoom box colour should match the node's theme-resolved header colour"
 
 
@@ -321,12 +322,11 @@ def test_C11_rmb_click_shows_menu_drag_zooms():
     # The node's real handler opens a modal menu (blocks headless); observe the
     # request signal instead.
     try:
-        node._plot_widget.context_menu_requested.disconnect(
-            node._show_widget_context_menu)
+        plot_widget(node).context_menu_requested.disconnect()
     except (RuntimeError, TypeError):
         pass
     reqs = []
-    node._plot_widget.context_menu_requested.connect(lambda gp: reqs.append(gp))
+    plot_widget(node).context_menu_requested.connect(lambda gp: reqs.append(gp))
 
     center = widget_center_scenepos(node)
 
@@ -356,7 +356,7 @@ def test_C11_rmb_click_shows_menu_drag_zooms():
     # 4. the menu the widget would raise is a real weave widget menu.
     from weave.widgetcore.menus import build_for
     binding = node._widget_core.get_binding("plot_data")
-    built = build_for(node._plot_widget, binding, canvas)
+    built = build_for(plot_widget(node), binding, canvas)
     assert built is not None, "the plot's own weave widget menu built empty"
 
 
@@ -779,7 +779,7 @@ def test_F4_plot_menu_opens_at_the_physical_cursor():
 
     canvas, _view = make_canvas_and_view()
     node = add_plot_node(canvas, (0.0, 0.0))
-    plot = node._plot_widget
+    plot = plot_widget(node)
 
     # The node's own slot would exec() a modal menu; record the position
     # instead — the position is what this test is about.

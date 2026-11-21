@@ -237,7 +237,7 @@ def test_custom_categories_have_every_theme():
 def test_every_registered_category_covers_every_theme():
     # The registrations that ship with Weave, imported so they register.
     import weave.library.code.widgets.code_syntax.styles  # noqa: F401
-    import weave.library.pyqt_theme_plot  # noqa: F401
+    import weave.widgets.theme_plot  # noqa: F401
     import weave.widgets.example_custom_widget  # noqa: F401
     from weave.themes.style_registry import _theme_overrides_for, get_registered
 
@@ -250,7 +250,7 @@ def test_every_registered_category_covers_every_theme():
 
 @all_themes
 def test_plot_series_stand_off_the_ground(name, neo):
-    from weave.library.pyqt_theme_plot import (
+    from weave.widgets.theme_plot import (
         _PLOTSTYLE_THEME_OVERRIDES, SERIES_CONTRAST, SERIES_COUNT)
 
     style = _PLOTSTYLE_THEME_OVERRIDES[theme_name(name, neo)]

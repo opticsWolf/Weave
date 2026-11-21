@@ -6,11 +6,12 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-numpy_correlation_nodes.py
---------------------------
+correlation.py
+--------------
 Correlation & Covariance nodes for NumPy arrays.
 Leverages `scipy.stats` and `scipy.signal` for rigorous statistical testing.
-Adheres to Weave Framework Custom Node V6 Rules.
+
+Declarative nodes (``docs/DECLARATIVE_NODES.md``): no Qt imports.
 """
 
 from __future__ import annotations
@@ -25,14 +26,14 @@ try:
 except ImportError:
     HAS_SCIPY = False
 
-from PySide6.QtCore import Signal, Slot
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel
-
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.widgets.separator_line import SeparatorLine
+from weave.spec import (Choice, ComputeContext, Display, Execution, Input, NodeDef,
+                        Output, Separator)
+
+
+def _shape_str(arr: np.ndarray) -> str:
+    return "×".join(str(d) for d in arr.shape) or "scalar"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -47,15 +48,10 @@ _CORR_OPS = [
     "Spearman Matrix (2D)",
 ]
 
-@register_node
-class NumpyCorrelationNode(ThreadedNode):
-    """
-    Computes correlation coefficients and p-values using Scipy.
-    Threaded execution per V6 §1.
-    """
 
-    result_changed = Signal(object)
-    status_updated = Signal(str)
+@register_node
+class NumpyCorrelationNode(NodeDef):
+    """Computes correlation coefficients and p-values using Scipy."""
 
     node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
@@ -65,82 +61,30 @@ class NumpyCorrelationNode(ThreadedNode):
     node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Correlation", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    # B is optional for the matrix methods.
+    inputs = (Input("A", "ndarray"), Input("B", "ndarray"))
+    outputs = (Output("statistic", "ndarray"), Output("p_value", "ndarray"))
+    controls = (
+        Choice("op", "Method", options=_CORR_OPS, default=_CORR_OPS[0]),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
-        # 1. Add ports per V6 §2
-        self.add_input("A", datatype="ndarray")
-        self.add_input("B", datatype="ndarray")
-        self.inputs[-1]._auto_disable = True # B remains optional for matrices
-
-        self.add_output("statistic", datatype="ndarray")
-        self.add_output("p_value", datatype="ndarray")
-
-        # 2. Layout + WidgetCore per V6 §3
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Widgets & Registration per V6 §3 & §5
-        self._combo_op = QComboBox()
-        self._combo_op.addItems(_CORR_OPS)
-        form.addRow("Method:", self._combo_op)
-        self._widget_core.register_widget(
-            "op", self._combo_op,
-            role=PortRole.INTERNAL, datatype="string", default=_CORR_OPS[0],
-            add_to_layout=False,
-        )
-
-        # Footer Section
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        self._label_status.setMinimumWidth(160)
-        form.addRow(self._label_status)
-
-        self._widget_core.register_widget(
-            "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="str", default="Idle",
-            add_to_layout=False,
-        )
-
-        # 4. Mount per V6 §3
-        self.set_content_widget(self._widget_core)
-
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-        # Cross-thread wiring for V6 status updates
-        self.status_updated.connect(self._on_status_updated)
-
-        if not HAS_SCIPY:
-            self.status_updated.emit("Error: scipy missing")
-
-        self.on_ui_change()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        """V6 §7: Cosmetic UI update via push_display bypass."""
-        try:
-            self._widget_core.push_display("status", text)
-        except RuntimeError:
-            pass
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Strict I/O contract evaluation per V6 §6."""
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         _EMPTY = np.array([], dtype=np.float64)
-
-        if self.is_compute_cancelled() or not HAS_SCIPY:
-            return {"statistic": _EMPTY, "p_value": _EMPTY}
+        empty = {"statistic": _EMPTY, "p_value": _EMPTY}
+        if ctx.is_cancelled():
+            return empty
+        if not HAS_SCIPY:
+            ctx.display("status", "Error: scipy missing")
+            return empty
 
         try:
             A_raw = inputs.get("A")
             if A_raw is None:
-                self.status_updated.emit("Waiting for A")
-                return {"statistic": _EMPTY, "p_value": _EMPTY}
+                ctx.display("status", "Waiting for A")
+                return empty
 
             A = np.asarray(A_raw)
             B_raw = inputs.get("B")
@@ -151,23 +95,21 @@ class NumpyCorrelationNode(ThreadedNode):
 
             if "Pairwise" in op:
                 if B is None:
-                    self.status_updated.emit("Pairwise requires A & B")
-                    return {"statistic": _EMPTY, "p_value": _EMPTY}
+                    ctx.display("status", "Pairwise requires A & B")
+                    return empty
 
                 A_flat, B_flat = A.ravel(), B.ravel()
                 if A_flat.size != B_flat.size:
-                    self.status_updated.emit(f"Mismatch: {A_flat.size} vs {B_flat.size}")
-                    return {"statistic": _EMPTY, "p_value": _EMPTY}
+                    ctx.display("status", f"Mismatch: {A_flat.size} vs {B_flat.size}")
+                    return empty
 
                 if "Pearson" in op:
                     res = stats.pearsonr(A_flat, B_flat)
-                    stat, pval = np.array(res.statistic), np.array(res.pvalue)
                 elif "Spearman" in op:
                     res = stats.spearmanr(A_flat, B_flat)
-                    stat, pval = np.array(res.statistic), np.array(res.pvalue)
-                elif "Kendall" in op:
+                else:
                     res = stats.kendalltau(A_flat, B_flat)
-                    stat, pval = np.array(res.statistic), np.array(res.pvalue)
+                stat, pval = np.array(res.statistic), np.array(res.pvalue)
 
             else:  # Matrix Modes
                 if "Pearson" in op:
@@ -177,34 +119,15 @@ class NumpyCorrelationNode(ThreadedNode):
                     res = stats.spearmanr(A, b=B, axis=1)
                     stat, pval = np.asarray(res.statistic), np.asarray(res.pvalue)
 
-            if self.is_compute_cancelled():
-                return {"statistic": _EMPTY, "p_value": _EMPTY}
+            if ctx.is_cancelled():
+                return empty
 
-            shape_str = "×".join(str(d) for d in stat.shape) or "scalar"
-            self.status_updated.emit(f"Shape: ({shape_str})\nTest Complete")
-
+            ctx.display("status", f"Shape: ({_shape_str(stat)})\nTest Complete")
             return {"statistic": stat, "p_value": pval}
 
         except Exception as exc:
-            self.status_updated.emit(f"Error: {exc}")
-            return {"statistic": _EMPTY, "p_value": _EMPTY}
-
-    def on_evaluate_finished(self) -> None:
-        """Main thread completion hook per V6 §8."""
-        super().on_evaluate_finished()
-        stat = self._get_cached_value("statistic")
-        pval = self._get_cached_value("p_value")
-        if stat is not None:
-            self.result_changed.emit({"statistic": stat, "p_value": pval})
-
-    def cleanup(self) -> None:
-        """Teardown hooks per V6 §8."""
-        self.cancel_compute()
-        try:
-            self.status_updated.disconnect(self._on_status_updated)
-        except (RuntimeError, TypeError):
-            pass
-        super().cleanup()
+            ctx.display("status", f"Error: {exc}")
+            return empty
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -212,11 +135,8 @@ class NumpyCorrelationNode(ThreadedNode):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class NumpyCovarianceNode(ThreadedNode):
-    """Estimates the covariance matrix. Adheres to V6 rules."""
-
-    result_changed = Signal(object)
-    status_updated = Signal(str)
+class NumpyCovarianceNode(NodeDef):
+    """Estimates the covariance matrix."""
 
     node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
@@ -226,75 +146,28 @@ class NumpyCovarianceNode(ThreadedNode):
     node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Covariance Matrix", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (Input("A", "ndarray"), Input("B", "ndarray"))
+    outputs = (Output("covariance", "ndarray"),)
+    controls = (
+        Choice("rowvar", "Rowvar",
+               options=["True (Rows are variables)", "False (Columns are variables)"],
+               default="True (Rows are variables)"),
+        Choice("bias", "Normalization", options=["Sample (N-1)", "Population (N)"],
+               default="Sample (N-1)"),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
-        self.add_input("A", datatype="ndarray")
-        self.add_input("B", datatype="ndarray")
-        self.inputs[-1]._auto_disable = True
-
-        self.add_output("covariance", datatype="ndarray")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        self._combo_rowvar = QComboBox()
-        self._combo_rowvar.addItems(["True (Rows are variables)", "False (Columns are variables)"])
-        form.addRow("Rowvar:", self._combo_rowvar)
-        self._widget_core.register_widget(
-            "rowvar", self._combo_rowvar,
-            role=PortRole.INTERNAL, datatype="string", default="True (Rows are variables)",
-            add_to_layout=False,
-        )
-
-        self._combo_bias = QComboBox()
-        self._combo_bias.addItems(["Sample (N-1)", "Population (N)"])
-        form.addRow("Normalization:", self._combo_bias)
-        self._widget_core.register_widget(
-            "bias", self._combo_bias,
-            role=PortRole.INTERNAL, datatype="string", default="Sample (N-1)",
-            add_to_layout=False,
-        )
-
-        # Footer
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        form.addRow(self._label_status)
-        self._widget_core.register_widget(
-            "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="str", default="Idle",
-            add_to_layout=False,
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-        self.status_updated.connect(self._on_status_updated)
-        self.on_ui_change()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        try:
-            self._widget_core.push_display("status", text)
-        except RuntimeError:
-            pass
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         _EMPTY = np.array([], dtype=np.float64)
-
-        if self.is_compute_cancelled():
+        if ctx.is_cancelled():
             return {"covariance": _EMPTY}
 
         try:
             A_raw = inputs.get("A")
             if A_raw is None:
-                self.status_updated.emit("Waiting for A")
+                ctx.display("status", "Waiting for A")
                 return {"covariance": _EMPTY}
 
             A = np.asarray(A_raw)
@@ -303,33 +176,17 @@ class NumpyCovarianceNode(ThreadedNode):
 
             rowvar = "True" in str(inputs.get("rowvar", "True"))
             bias = "Population" in str(inputs.get("bias", "Sample"))
-
             cov_matrix = np.cov(A, y=B, rowvar=rowvar, bias=bias)
 
-            if self.is_compute_cancelled():
+            if ctx.is_cancelled():
                 return {"covariance": _EMPTY}
 
-            shape_str = "×".join(str(d) for d in cov_matrix.shape) or "scalar"
-            self.status_updated.emit(f"Shape: ({shape_str})")
+            ctx.display("status", f"Shape: ({_shape_str(cov_matrix)})")
             return {"covariance": cov_matrix}
 
         except Exception as exc:
-            self.status_updated.emit(f"Error: {exc}")
+            ctx.display("status", f"Error: {exc}")
             return {"covariance": _EMPTY}
-
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        cov = self._get_cached_value("covariance")
-        if cov is not None:
-            self.result_changed.emit(cov)
-
-    def cleanup(self) -> None:
-        self.cancel_compute()
-        try:
-            self.status_updated.disconnect(self._on_status_updated)
-        except (RuntimeError, TypeError):
-            pass
-        super().cleanup()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -337,11 +194,8 @@ class NumpyCovarianceNode(ThreadedNode):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class NumpyCrossCorrelationNode(ThreadedNode):
-    """Computes cross-correlation of two sequences. Adheres to V6 rules."""
-
-    result_changed = Signal(object)
-    status_updated = Signal(str)
+class NumpyCrossCorrelationNode(NodeDef):
+    """Computes cross-correlation of two sequences."""
 
     node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Statistics"
@@ -351,113 +205,46 @@ class NumpyCrossCorrelationNode(ThreadedNode):
     node_icon:         ClassVar[Optional[str]]       = "chart-covariate"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
-    def __init__(self, title: str = "Cross-Correlation", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (Input("A", "ndarray"), Input("B", "ndarray"))
+    outputs = (Output("correlation", "ndarray"), Output("lags", "ndarray"))
+    controls = (
+        Choice("mode", "Mode", options=["full", "valid", "same"], default="full"),
+        Choice("method", "Method", options=["auto", "fft", "direct"], default="auto"),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
-        self.add_input("A", datatype="ndarray")
-        self.add_input("B", datatype="ndarray")
-
-        self.add_output("correlation", datatype="ndarray")
-        self.add_output("lags", datatype="ndarray")
-
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        self._combo_mode = QComboBox()
-        self._combo_mode.addItems(["full", "valid", "same"])
-        form.addRow("Mode:", self._combo_mode)
-        self._widget_core.register_widget(
-            "mode", self._combo_mode,
-            role=PortRole.INTERNAL, datatype="string", default="full",
-            add_to_layout=False,
-        )
-
-        self._combo_method = QComboBox()
-        self._combo_method.addItems(["auto", "fft", "direct"])
-        form.addRow("Method:", self._combo_method)
-        self._widget_core.register_widget(
-            "method", self._combo_method,
-            role=PortRole.INTERNAL, datatype="string", default="auto",
-            add_to_layout=False,
-        )
-
-        # Footer
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        form.addRow(self._label_status)
-        self._widget_core.register_widget(
-            "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="str", default="Idle",
-            add_to_layout=False,
-        )
-
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-        self.status_updated.connect(self._on_status_updated)
-
-        if not HAS_SCIPY:
-            self.status_updated.emit("Error: scipy missing")
-
-        self.on_ui_change()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        try:
-            self._widget_core.push_display("status", text)
-        except RuntimeError:
-            pass
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         _EMPTY = np.array([], dtype=np.float64)
-
-        if self.is_compute_cancelled() or not HAS_SCIPY:
-            return {"correlation": _EMPTY, "lags": _EMPTY}
+        empty = {"correlation": _EMPTY, "lags": _EMPTY}
+        if ctx.is_cancelled():
+            return empty
+        if not HAS_SCIPY:
+            ctx.display("status", "Error: scipy missing")
+            return empty
 
         try:
             A_raw = inputs.get("A")
             B_raw = inputs.get("B")
-
             if A_raw is None or B_raw is None:
-                self.status_updated.emit("Waiting for A and B")
-                return {"correlation": _EMPTY, "lags": _EMPTY}
+                ctx.display("status", "Waiting for A and B")
+                return empty
 
             A = np.asarray(A_raw).ravel()
             B = np.asarray(B_raw).ravel()
-
             mode = str(inputs.get("mode", "full"))
             method = str(inputs.get("method", "auto"))
 
             corr = signal.correlate(A, B, mode=mode, method=method)
             lags = signal.correlation_lags(A.size, B.size, mode=mode)
 
-            if self.is_compute_cancelled():
-                return {"correlation": _EMPTY, "lags": _EMPTY}
+            if ctx.is_cancelled():
+                return empty
 
-            self.status_updated.emit(f"Len: {corr.size}\nLags evaluated")
+            ctx.display("status", f"Len: {corr.size}\nLags evaluated")
             return {"correlation": corr, "lags": lags}
 
         except Exception as exc:
-            self.status_updated.emit(f"Error: {exc}")
-            return {"correlation": _EMPTY, "lags": _EMPTY}
-
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()
-        corr = self._get_cached_value("correlation")
-        lags = self._get_cached_value("lags")
-        if corr is not None:
-            self.result_changed.emit({"correlation": corr, "lags": lags})
-
-    def cleanup(self) -> None:
-        self.cancel_compute()
-        try:
-            self.status_updated.disconnect(self._on_status_updated)
-        except (RuntimeError, TypeError):
-            pass
-        super().cleanup()
+            ctx.display("status", f"Error: {exc}")
+            return empty

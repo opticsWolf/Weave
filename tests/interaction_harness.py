@@ -165,7 +165,8 @@ def make_canvas_and_view(width: int = 1000, height: int = 700):
 def add_plot_node(canvas, pos: Tuple[float, float] = (0.0, 0.0)):
     """Add a PyQtPlotNode and return it (skips caller if pyqtgraph missing)."""
     from weave.library.pyqt_theme_plot import PyQtPlotNode
-    node = PyQtPlotNode()
+    from weave.spec.registration import canvas_class
+    node = canvas_class(PyQtPlotNode)()
     canvas.add_node(node, pos)
     pump(100)
     return node
@@ -173,9 +174,14 @@ def add_plot_node(canvas, pos: Tuple[float, float] = (0.0, 0.0)):
 
 # ── accessors ────────────────────────────────────────────────────────────
 
+def plot_widget(plot_node):
+    """The ``ThemeAwarePlotWidget`` of a PyQtPlotNode's plot display."""
+    return plot_node._widget_core.get_binding("plot_data").widget
+
+
 def plot_viewbox(plot_node):
     """The pyqtgraph ViewBox behind a PyQtPlotNode's plot widget."""
-    return plot_node._plot_widget.getPlotItem().getViewBox()
+    return plot_widget(plot_node).getPlotItem().getViewBox()
 
 
 def viewrange(plot_node):

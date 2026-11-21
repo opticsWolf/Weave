@@ -139,7 +139,7 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["muted"] = c.muted
         if c.format != "plain":
             out["format"] = c.format
-        if c.format == "code":
+        if c.format in ("code", "diff"):
             out["language"] = c.language
         if c.format == "table":
             out["columns"] = list(c.columns)
@@ -213,7 +213,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
     if kind == "display":
         args["muted"] = schema.get("muted", True)
         args["format"] = schema.get("format", "plain")
-        if args["format"] == "code":
+        if args["format"] in ("code", "diff"):
             args["language"] = schema.get("language") or "python"
         if args["format"] == "table":
             args["columns"] = tuple(schema.get("columns") or ())

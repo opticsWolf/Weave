@@ -346,6 +346,11 @@ class SpecHeadlessNode(HeadlessNode):
             self._reshape()
         self.logic.on_finished(self.ui)
 
+    def on_upstream_stream(self, port_name: str, value: Any) -> None:
+        """A streamed preview for input *port_name*: the definition's
+        ``on_stream``.  (The headless engine delivers no streams itself.)"""
+        self.logic.on_stream(port_name, value, self.ui)
+
     # ── persistence (weave.engine.serializer) ───────────────────────
 
     def get_state(self) -> Dict[str, Any]:

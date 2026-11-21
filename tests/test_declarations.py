@@ -214,10 +214,14 @@ def test_code_controls_round_trip_and_render_as_code_widgets(qapp):
     w = create_row_widget(listing)
     assert isinstance(w, CodeWidget) and w.mode() == "display" and w.isEnabled()
     assert w.get_code() == "{}"
-    diff = D.control_schema(Display("changes", format="diff", default="-a\n+b"), Role.DISPLAY)
-    assert diff["format"] == "diff" and "language" not in diff
+    diff = D.control_schema(Display("changes", format="diff", language="rust", default="-a\n+b"),
+                            Role.DISPLAY)
+    assert (diff["format"], diff["language"]) == ("diff", "rust")
+    assert D.control_schema(D.item_from_schema(diff), Role.DISPLAY) == diff
     w = create_row_widget(diff)
     assert isinstance(w, CodeWidget) and w.mode() == "diff" and w.get_diff_text() == "-a\n+b"
+    assert w.language() == "rust"
+    assert update_widget(w, diff, {**diff, "language": "json"}) and w.language() == "json"
     assert not update_widget(w, diff, listing), "a diff view and a listing are rebuilt"
 
 
@@ -314,16 +318,29 @@ def test_a_list_with_a_mode_adds_each_picked_path_once(qapp):
     assert not update_widget(w, schema, {**schema, "mode": ""}), "the browse button is built once"
 
 
-def test_probed_code_and_diff_readouts_are_displays(qapp):
+def test_code_nodes_declare_their_editor_and_readouts_in_their_language():
+    from weave.engine.headless import HeadlessNode, connect
     from weave.library.code.nodes.code import CodeDiffNode, CodeDisplayNode, CodeInputNode
-    shown = {c["name"]: c for c in D.probe(CodeDisplayNode)["controls"] if c.get("name")}
-    code = shown["rendered_code"]
+    from weave.spec.headless import instantiate
+
+    def rows(defn, language=None):
+        node = instantiate(defn)
+        if language is not None:
+            lang = HeadlessNode(outputs=["out"])
+            lang.set_output("out", language)
+            connect(lang.output("out"), node.input("language"))
+            node.evaluate()
+        return {r["name"]: r for r in D.form_schema(node.layout) if r.get("name")}
+
+    for defn in (CodeDisplayNode, CodeInputNode, CodeDiffNode):
+        decl = D.declare(defn)
+        assert decl["controls"] == [] and decl["structure"] == {"keys": ["language"], "dynamic": True}
+    code = rows(CodeDisplayNode)["rendered_code"]
     assert (code["kind"], code["format"], code["language"]) == ("display", "code", "python")
-    shown = {c["name"]: c for c in D.probe(CodeDiffNode)["controls"] if c.get("name")}
-    assert (shown["rendered_diff"]["kind"], shown["rendered_diff"]["format"]) == ("display", "diff")
-    # An editor keeps its saved state's signature until M4 declares it.
-    edited = {c["name"]: c for c in D.probe(CodeInputNode)["controls"] if c.get("name")}
-    assert (edited["internal_code"]["kind"], edited["internal_code"]["widget_class"]) == ("widget", "CodeWidget")
+    diff = rows(CodeDiffNode, "json")["rendered_diff"]
+    assert (diff["kind"], diff["format"], diff["language"]) == ("display", "diff", "json")
+    edited = rows(CodeInputNode, "lib.rs")["internal_code"]
+    assert (edited["kind"], edited["language"], edited["debounce_ms"]) == ("code", "rust", 100)
 
 
 def test_the_rust_core_reads_the_declaration_as_python_wrote_it(definitions):

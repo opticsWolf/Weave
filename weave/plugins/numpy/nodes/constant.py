@@ -21,8 +21,7 @@ Both nodes
 ----------
 * Single output port ``value`` (``float``).
 * Status label shows the selected constant's value and description.
-* Thread-safe computation with main-thread UI synchronization.
-* Proper undo/redo snapshot handling via WidgetCore.
+* Declarative nodes (``docs/DECLARATIVE_NODES.md``): no Qt imports.
 """
 
 from __future__ import annotations
@@ -30,36 +29,10 @@ from __future__ import annotations
 import numpy as np
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QStandardItem
-from PySide6.QtWidgets import (
-    QComboBox,
-    QFormLayout,
-    QLabel,
-)
-
-# Canonical imports per Weave rules
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.widgets.separator_line import SeparatorLine
-from weave.logger import get_logger
-
-log = get_logger("ConstantNodes")
-
-
-# ── Shared helpers ────────────────────────────────────────────────────────────
-
-def _populate_combo(combo: QComboBox, entries: Tuple) -> None:
-    """Add entries to *combo*. Header items (value is None) are disabled."""
-    for label, key, _desc in entries:
-        # Attach internal key as userData so WidgetCore's adapter reads it via currentData()
-        combo.addItem(label, userData=key if key is not None else "")
-        if key is None:
-            model = combo.model()
-            item: QStandardItem = model.item(combo.count() - 1)
-            item.setFlags(Qt.ItemFlag.NoItemFlags)
+from weave.spec import (ComputeContext, Choice, Display, Execution, NodeDef, Output,
+                        Separator)
 
 
 # ── Entry tuples: (display_label, key_string, description_string) ─────────────
@@ -137,132 +110,39 @@ _SCI_VALUES: Dict[str, float] = {
 }
 
 
-# ── Pre-built index maps ─────────────────────────────────────────────────────
-
-def _build_index_maps(entries: Tuple) -> Tuple[Dict[int, str], int, str]:
-    idx_to_val = {i: key for i, (_, key, _) in enumerate(entries) if key is not None}
-    default_idx = next(iter(idx_to_val))
-    default_val = str(entries[default_idx][1])
-    return idx_to_val, default_idx, default_val
-
-_MATH_IDX_TO_VAL, _MATH_DEFAULT_IDX, _MATH_DEFAULT_VAL = _build_index_maps(_MATH_ENTRIES)
-_SCI_IDX_TO_VAL, _SCI_DEFAULT_IDX, _SCI_DEFAULT_VAL = _build_index_maps(_SCI_ENTRIES)
+def _options(entries: Tuple) -> Tuple[Tuple[str, str], ...]:
+    """``(label, key)`` choices; the section headers (key ``None``) are left
+    out, since a choice has no disabled entries."""
+    return tuple((label, key) for label, key, _desc in entries if key is not None)
 
 
-# ── Shared base ───────────────────────────────────────────────────────────────
+_MATH_OPTIONS = _options(_MATH_ENTRIES)
+_SCI_OPTIONS = _options(_SCI_ENTRIES)
 
-class _ConstantNodeBase(ThreadedNode):
-    """
-    Internal base for constant nodes.
-    Threaded source node adhering to V6 standards.
-    """
 
-    vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
-    value_changed = Signal(float)
-    status_updated = Signal(str)
+# ── Shared compute ────────────────────────────────────────────────────────────
+
+class _LooksUpConstant:
+    """Emits the chosen constant and shows its value and description."""
 
     _ENTRIES: ClassVar[Tuple]
     _VALUES: ClassVar[Dict[str, float]]
-    _DEFAULT_IDX: ClassVar[int]
-    _DEFAULT_VAL: ClassVar[str]
 
-    def __init__(self, title: str, **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
-
-        # 1. Add ports per V6 §2
-        self.add_output("value", datatype="float")
-
-        # 2. Layout + WidgetCore per V6 §3
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Widgets & Registration per V6 §3 & §5
-        self._combo_const = QComboBox()
-        self._combo_const.setMinimumWidth(200)
-        _populate_combo(self._combo_const, self._ENTRIES)
-        self._combo_const.setCurrentIndex(self._DEFAULT_IDX)
-        form.addRow("Constant:", self._combo_const)
-
-        self._widget_core.register_widget(
-            "constant", self._combo_const,
-            role=PortRole.INTERNAL, datatype="str", default=self._DEFAULT_VAL,
-            add_to_layout=False,
-        )
-
-        # Footer Section
-        form.addRow(SeparatorLine())
-        self._label_status = QLabel("Idle")
-        self._label_status.setEnabled(False)
-        self._label_status.setWordWrap(True)
-        self._label_status.setMinimumWidth(160)
-        form.addRow(self._label_status)
-
-        self._widget_core.register_widget(
-            "status", self._label_status,
-            role=PortRole.DISPLAY, datatype="str", default="Idle",
-            add_to_layout=False
-        )
-
-        # 4. Mount per V6 §3
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-        # Cross-thread wiring for V6 status updates
-        self.status_updated.connect(self._on_status_updated)
-        self.on_ui_change()
-
-    @Slot(str)
-    def _on_status_updated(self, text: str) -> None:
-        """V6 §7: Cosmetic UI update via push_display bypass."""
-        try:
-            self._widget_core.push_display("status", text)
-        except RuntimeError:
-            pass
-
-    # ── Background Computation (STRICTLY THREAD-SAFE) ────────────────────────
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute constant lookup on a background thread per V6 §6."""
-        if self.is_compute_cancelled():
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
+        if ctx.is_cancelled():
             return {"value": np.float64(0.0)}
-
         try:
-            key = str(inputs.get("constant", self._DEFAULT_VAL))
+            default = next(k for (_l, k, _d) in self._ENTRIES if k is not None)
+            key = str(inputs.get("constant", default))
             value = self._VALUES.get(key)
             if value is None:
                 raise KeyError(f"Unknown constant key: {key!r}")
-
             desc = next((d for (_l, k, d) in self._ENTRIES if k == key), "")
-
-            # Emit status from worker thread
-            self.status_updated.emit(f"{value:.15g}\n{desc}")
-
+            ctx.display("status", f"{value:.15g}\n{desc}")
             return {"value": np.float64(value)}
-
         except Exception as exc:
-            self.status_updated.emit(f"Error: {exc}")
+            ctx.display("status", f"Error: {exc}")
             return {"value": np.float64(0.0)}
-
-    # ── Post-eval flush (Main Thread) ───────────────────────────────────────
-    def on_evaluate_finished(self) -> None:
-        """Main-thread completion hook per V6 §8."""
-        super().on_evaluate_finished()
-        result = self._get_cached_value("value")
-        if result is not None:
-            self.value_changed.emit(float(result))
-
-    # ── Cleanup ─────────────────────────────────────────────────────────────
-    def cleanup(self) -> None:
-        """Teardown hooks per V6 §8."""
-        self.cancel_compute()
-        try:
-            self.status_updated.disconnect(self._on_status_updated)
-        except (RuntimeError, TypeError):
-            pass
-        super().cleanup()
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -270,7 +150,7 @@ class _ConstantNodeBase(ThreadedNode):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class MathConstantNode(_ConstantNodeBase):
+class MathConstantNode(_LooksUpConstant, NodeDef):
     """Source node for fundamental mathematical constants."""
     node_class: ClassVar[str] = "NumPy"
     node_subclass: ClassVar[str] = "Constant"
@@ -280,14 +160,18 @@ class MathConstantNode(_ConstantNodeBase):
         "constant", "math", "pi", "tau", "euler", "golden ratio",
         "sqrt2", "phi", "log", "zeta", "catalan", "primitive"
     ]
-    node_icon:            ClassVar[str]                 = "math-pi"
+    node_icon: ClassVar[str] = "math-pi"
+    vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
     _ENTRIES = _MATH_ENTRIES
     _VALUES = _MATH_VALUES
-    _DEFAULT_IDX = _MATH_DEFAULT_IDX
-    _DEFAULT_VAL = _MATH_DEFAULT_VAL
 
-    def __init__(self, title: str = "Math Constant", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("value", "float"),)
+    controls = (
+        Choice("constant", "Constant", options=_MATH_OPTIONS, default=_MATH_OPTIONS[0][1]),
+        Separator(),
+        Display("status", default="Idle"),
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -295,7 +179,7 @@ class MathConstantNode(_ConstantNodeBase):
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class ScientificConstantNode(_ConstantNodeBase):
+class ScientificConstantNode(_LooksUpConstant, NodeDef):
     """Source node for physical/scientific constants in SI units."""
     node_class: ClassVar[str] = "NumPy"
     node_subclass: ClassVar[str] = "Constant"
@@ -307,11 +191,15 @@ class ScientificConstantNode(_ConstantNodeBase):
         "constant", "physics", "science", "si", "planck", "boltzmann",
         "avogadro", "speed of light", "electron", "gravity", "primitive"
     ]
-    node_icon:            ClassVar[str]                 = "alphabet-greek"
+    node_icon: ClassVar[str] = "alphabet-greek"
+    vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
     _ENTRIES = _SCI_ENTRIES
     _VALUES = _SCI_VALUES
-    _DEFAULT_IDX = _SCI_DEFAULT_IDX
-    _DEFAULT_VAL = _SCI_DEFAULT_VAL
 
-    def __init__(self, title: str = "Scientific Constant", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    outputs = (Output("value", "float"),)
+    controls = (
+        Choice("constant", "Constant", options=_SCI_OPTIONS, default=_SCI_OPTIONS[0][1]),
+        Separator(),
+        Display("status", default="Idle"),
+    )

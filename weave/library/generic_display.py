@@ -6,9 +6,12 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-generic_display_node.py
-------------------------
-V6-Compliant ThreadedNode display sink.
+generic_display.py
+------------------
+A display sink that shows any value as type-aware text.
+
+Declarative node (``docs/DECLARATIVE_NODES.md``): no Qt imports.  The
+text is a read-only listing; streamed previews show as they arrive.
 """
 
 from __future__ import annotations
@@ -16,16 +19,14 @@ from __future__ import annotations
 import math
 from typing import Any, ClassVar, Dict, List, Optional
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QTextEdit, QFormLayout
-
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
-from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
+from weave.engine.enums import VerticalSizePolicy
 from weave.logger import get_logger
+from weave.registry import register_node
+from weave.spec import ComputeContext, Display, Execution, Input, NodeDef, NodeUI
 
 log = get_logger("DisplayNode")
+
+_WAITING = "Waiting for data…"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -211,10 +212,8 @@ class ValueConverter:
 # ══════════════════════════════════════════════════════════════════════════════
 
 @register_node
-class GenericDisplayNode(ThreadedNode):
-    """Flexible sink node that renders any incoming value inside a read-only QTextEdit."""
-
-    display_updated = Signal(str)
+class GenericDisplayNode(NodeDef):
+    """Display sink: renders any incoming value as read-only text."""
 
     node_class:           ClassVar[str]                 = "Basic"
     node_subclass:        ClassVar[str]                 = "Display"
@@ -225,55 +224,19 @@ class GenericDisplayNode(ThreadedNode):
     node_tags:            ClassVar[List[str]]           = [
         "display", "output", "observer", "any", "smart", "threaded",
     ]
-    node_icon:            ClassVar[str]                 = "device-desktop-analytics"
+    node_icon:            ClassVar[Optional[str]]       = "device-desktop-analytics"
     vertical_size_policy: ClassVar[VerticalSizePolicy]  = VerticalSizePolicy.FIT
 
-    def __init__(
-        self,
-        title: str = "Generic Display",
-        min_width: int = 200,
-        min_height: int = 110,
-        show_type_header: bool = False,
-        placeholder: str = "Waiting for data…",
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(title=title, **kwargs)
+    #: Put a ``[type]  size`` line above the text (a subclass may set it).
+    show_type_header: ClassVar[bool] = False
 
-        self._show_type_header: bool = show_type_header
-
-        # 1. Ports — sink node, single input
-        self.add_input("data", datatype="any")
-
-        # 2. Layout + WidgetCore[cite: 2]
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Display widget
-        self._display = QTextEdit()
-        self._display.setReadOnly(True)
-        self._display.setMinimumSize(min_width, min_height)
-        self._display.setPlaceholderText(placeholder)
-        form.addRow(self._display)
-
-        # V6: Register as DISPLAY role with TRANSIENT policy[cite: 2]
-        self._widget_core.register_widget(
-            "display", self._display,
-            role=PortRole.DISPLAY, datatype="str", default="",
-            add_to_layout=False,
-        )
-
-        # 4. Mount & patch[cite: 2]
-        self.set_content_widget(self._widget_core)
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-        if hasattr(self._widget_core, 'refresh_widget_palettes'):
-            self._widget_core.refresh_widget_palettes()
-
-        self._pending_text: Optional[str] = None
-        self.on_ui_change()
+    execution = Execution.THREADED
+    inputs = (Input("data", "any"),)
+    controls = (
+        # A listing, not a label: monospace (arrays line up in columns),
+        # selectable and scrolling.  "text" has no highlighting.
+        Display("display", None, default=_WAITING, format="code", language="text"),
+    )
 
     # ── Helpers (pure Python, worker-thread safe) ─────────────────────
 
@@ -304,7 +267,7 @@ class GenericDisplayNode(ThreadedNode):
 
     def _build_display_text(self, value: Any) -> str:
         body = ValueConverter.convert(value)
-        if not self._show_type_header:
+        if not self.show_type_header:
             return body
         type_name = type(value).__qualname__
         size_str  = self._size_hint(value)
@@ -313,58 +276,22 @@ class GenericDisplayNode(ThreadedNode):
         divider   = "─" * max(len(header), 17)
         return f"{header}\n{divider}\n{body}"
 
-    # ── Computation (worker thread — NO Qt widget access) ─────────────
+    # ── Computation (worker thread) ───────────────────────────────────
 
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """Strict off-thread logic[cite: 2]."""
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
+        if ctx.is_cancelled():
+            return {}
         try:
-            if self.is_compute_cancelled():
-                return {}
-            value = inputs.get("data")
-            self._pending_text = self._build_display_text(value)
+            text = self._build_display_text(inputs.get("data"))
         except Exception as exc:
             log.error(f"Exception in GenericDisplayNode.compute: {exc}")
-            self._pending_text = f"<error: {exc}>"
+            text = f"<error: {exc}>"
+        ctx.display("display", text)
         return {}
 
-    # ── Post-compute UI flush (main thread) ───────────────────────────
+    # ── Streaming preview (main thread) ───────────────────────────────
 
-    def on_evaluate_finished(self) -> None:
-        super().on_evaluate_finished()  # MUST be first[cite: 2]
-        try:
-            if self._pending_text is not None:
-                # V6: push_display bypasses fence and syncs mirrors[cite: 2]
-                self._widget_core.push_display("display", self._pending_text)
-                self.display_updated.emit(self._pending_text)
-                self._pending_text = None
-
-                # Force repaint for proxy cache invalidation
-                self._display.viewport().update()
-                self.update()
-        except Exception as exc:
-            log.error(f"Exception in GenericDisplayNode.on_evaluate_finished: {exc}")
-
-    # ── Streaming preview override ────────────────────────────────────
-
-    def on_upstream_stream(self, port_name: str, value: Any) -> None:
-        """Handle live previews via V6 cosmetic push[cite: 2]."""
-        if port_name == "data":
-            try:
-                preview_text = self._build_display_text(value)
-                # V6: push_display for streaming bypasses graph state
-                self._widget_core.push_display("display", preview_text)
-
-                self._display.viewport().update()
-                self.update()
-            except Exception as exc:
-                log.debug(f"Failed to process stream preview: {exc}")
-        else:
-            super().on_upstream_stream(port_name, value)
-
-    # ── Cleanup ──────────────────────────────────────────────────────
-
-    def cleanup(self) -> None:
-        """Order: cancel -> super().cleanup()[cite: 2]."""
-        self._pending_text = None
-        self.cancel_compute()
-        super().cleanup()
+    def on_stream(self, port: str, value: Any, ui: NodeUI) -> None:
+        """Show an upstream node's streamed preview as it arrives."""
+        if port == "data":
+            ui.display("display", self._build_display_text(value))

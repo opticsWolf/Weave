@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 38 nodes are converted (31 static, seven dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 69 nodes are converted (47 static, 22 dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
@@ -129,6 +129,7 @@ Never call these from `compute()`.
 ### Optional hooks
 
 - `on_finished(self, ui)`: main thread, after a successful run.
+- `on_stream(self, port, value, ui)`: main thread, when an upstream node streams a preview (`ctx.stream`) into input `port`. Show it with `ui.display`; the real value still arrives through `compute()`. Without it, the host writes the preview into the control of the port's name. `GenericDisplayNode` shows streamed values this way. The headless engine delivers no streams; `SpecHeadlessNode.on_upstream_stream` calls the hook directly.
 - `cleanup(self)`: node deleted.
 - `get_state(self)` / `set_state(self, state)`: extra runtime state kept on `self`. Control values are saved automatically. Changing this shape is a state change: declare `node_state_api` (WV520).
 - `__init__(self)` with no arguments: per-node runtime state, for example `self.timer_state`.

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox,
                                QFormLayout, QLabel, QLineEdit, QProgressBar,
                                QSpinBox, QTextEdit, QWidget)
 
+from weave.logger import get_logger
 from weave.spec.declaration import control_schema
 from weave.spec.fields import Control, LayoutItem, Role
 from weave.widgetcore.binding_policy import debounced
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from weave.library.code.widgets.code_widget import CodeWidget
     from weave.spec.structure import Layout, RowKey
 
+log = get_logger("SpecRender")
 
 def _code_widget() -> type:
     """``CodeWidget``, imported on first use: it lives in ``weave.library``,
@@ -227,8 +229,8 @@ def _list(s: Schema) -> TextListWidget:
 
 def _plot_widget() -> type:
     """``ThemeAwarePlotWidget``, imported on first use: it brings in
-    pyqtgraph, and lives in ``weave.library`` (see :func:`_code_widget`)."""
-    from weave.library.pyqt_theme_plot import ThemeAwarePlotWidget
+    pyqtgraph, which only a plot needs."""
+    from weave.widgets.theme_plot import ThemeAwarePlotWidget
     return ThemeAwarePlotWidget
 
 
@@ -246,10 +248,8 @@ def _display(s: Schema) -> QWidget:
         return w
     if s.get("format") in ("code", "diff"):
         # A source listing or a diff: read-only, selectable, never greyed.
-        if s["format"] == "diff":
-            w = _code_widget()(mode="diff")
-        else:
-            w = _code_widget()(mode="display", language=s.get("language") or "python")
+        mode = "diff" if s["format"] == "diff" else "display"
+        w = _code_widget()(mode=mode, language=s.get("language") or "python")
         w.set_value(str(s.get("default") or ""))
         return w
     if s.get("format") == "markdown":
@@ -352,7 +352,7 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
         return True
     if kind == "display" and new.get("format", "plain") != old.get("format", "plain"):
         return False                                     # a label, a Markdown or code view
-    if kind == "code" or (kind == "display" and new.get("format") == "code"):
+    if kind == "code" or (kind == "display" and new.get("format") in ("code", "diff")):
         if new.get("language") != old.get("language"):
             widget.set_language(new.get("language") or "python")  # type: ignore[attr-defined]
         return True
@@ -435,6 +435,45 @@ def bind_control(wc: WidgetCore, control: Union[Control, Schema], role: Optional
         description=s.get("description") or "", policy=policy,
         add_to_layout=False,
     )
+    _wire_to_node(wc, name, widget)
+
+
+def _wire_to_node(wc: WidgetCore, name: str, widget: QWidget) -> None:
+    """Hook a widget that needs its node up to it.
+
+    A widget that raises its own context menu (``handles_own_context_menu``
+    with a ``context_menu_requested(global_pos)`` signal -- a plot, where
+    a right *drag* zooms) gets the weave widget menu on that signal.  A
+    widget with ``attach_node(node)`` is handed the node (a plot tints
+    its zoom box in the header colour).
+    """
+    node = wc.node
+    if node is None:
+        return
+    if getattr(widget, "handles_own_context_menu", False) and hasattr(widget, "context_menu_requested"):
+        widget.context_menu_requested.connect(  # type: ignore[attr-defined]
+            lambda pos, _wc=wc, _name=name, _w=widget: show_widget_menu(_wc, _name, _w, pos))
+    attach = getattr(widget, "attach_node", None)
+    if callable(attach):
+        attach(node)
+
+
+def show_widget_menu(wc: WidgetCore, name: str, widget: QWidget, global_pos: Any) -> None:
+    """Open the weave widget menu for control *name* at *global_pos*: the
+    same menu the canvas builds for a right-click on a widget."""
+    node = wc.node
+    canvas = node.scene() if node is not None else None
+    binding = wc.get_binding(name)
+    if canvas is None or binding is None:
+        return
+    try:
+        from weave.widgetcore.menus import build_for
+        menu = build_for(widget, binding, canvas)
+    except Exception as exc:
+        log.warning("Failed to build the %s menu: %s", name, exc)
+        return
+    if menu is not None:
+        menu.exec(global_pos)
 
 
 def visibility_rules(rows: List[Schema]) -> Dict[str, Dict[Any, List[str]]]:

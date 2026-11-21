@@ -16,6 +16,7 @@ import pytest  # noqa: E402
 
 from interaction_harness import make_canvas_and_view, pump  # noqa: E402
 from weave.library.file_keyword_search import FileKeywordSearchNode  # noqa: E402
+from weave.spec.registration import canvas_class  # noqa: E402
 from weave.themes.styles import StyleManager  # noqa: E402
 
 
@@ -23,7 +24,7 @@ from weave.themes.styles import StyleManager  # noqa: E402
 def node():
     sm = StyleManager.instance()
     canvas, view = make_canvas_and_view(800, 600)
-    n = FileKeywordSearchNode()
+    n = canvas_class(FileKeywordSearchNode)()
     canvas.add_node(n, (0, 0))
     sm.apply_theme("mocha")
     pump(50)

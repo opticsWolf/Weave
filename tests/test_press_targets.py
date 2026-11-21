@@ -22,6 +22,8 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets", reason="Qt required")
 
+import shiboken6  # noqa: E402
+
 from interaction_harness import make_canvas_and_view, move, press, pump, release  # noqa: E402
 from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QKeyEvent  # noqa: E402
@@ -32,6 +34,10 @@ from test_group_ops import _Double, _quiet  # noqa: E402
 @pytest.fixture
 def rig():
     canvas, view = make_canvas_and_view()
+    # These tests are about which target a press lands on, not grid
+    # snapping: with snapping on, a resize rounds to the grid and the
+    # width depends on the theme's spacing and the node's start width.
+    canvas._cached_snapping_enabled = False
     node = _Double()
     canvas.add_node(node, (0, 0))
     pump(150)
@@ -115,4 +121,5 @@ def test_delete_after_clicking_a_widget_label_removes_the_node(rig):
     assert node.isSelected()
     assert not isinstance(canvas.focusItem(), QGraphicsProxyWidget)
     _key(canvas, Qt.Key.Key_Delete)
-    assert node.scene() is None
+    # A deleted node may be destroyed outright, not only taken off the scene.
+    assert not shiboken6.isValid(node) or node.scene() is None

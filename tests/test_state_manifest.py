@@ -116,6 +116,44 @@ def test_custom_get_state_edit_changes_the_signature():
     assert _sig(changed) != _sig(with_state)
 
 
+MIXIN = '''
+from weave.spec import Dynamic, Input, Int, NodeDef, Structure
+
+
+class _FollowsA:
+    structure_keys = ("A",)
+
+    def facts(self, values):
+        return {"n": 1}
+
+    def structure(self, facts):
+        return Structure(controls=[Int("axis", "Axis", default=0)])
+
+
+@register_node
+class SigNode(_FollowsA, NodeDef):
+    inputs = (Input("A", "ndarray"),)
+    controls = (Dynamic(),)
+'''
+
+
+def _kinds(source):
+    return [part[0] for part in ss.signature_parts(_class_info(source))]
+
+
+def test_a_mixin_makes_a_definition_dynamic():
+    """structure() inherited from a helper mixin is part of the saved state."""
+    assert "dynamic" in _kinds(MIXIN)
+    edited = MIXIN.replace('default=0', 'default=1')
+    assert _sig(edited) != _sig(MIXIN)
+
+
+def test_a_plain_definition_is_not_dynamic():
+    """NodeDef's own default structure_keys do not count as a mixin."""
+    plain = MIXIN.replace("class SigNode(_FollowsA, NodeDef)", "class SigNode(NodeDef)")
+    assert "dynamic" not in _kinds(plain)
+
+
 def test_display_bindings_never_affect_the_signature():
     """DISPLAY is computed and not persisted — including it would flag
     every cosmetic UI edit."""

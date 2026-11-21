@@ -669,7 +669,7 @@ how your custom per-widget menus (registered via
 zoom rectangle, but it *replaces* left-drag pan. To keep both, subclass
 `pg.ViewBox` and switch to `RectMode` only for the duration of a modified drag
 (e.g. Ctrl+LeftButton), restoring the persistent mode after — see
-`ZoomBoxViewBox` in `pyqt_theme_plot.py`. Pass it via
+`ZoomBoxViewBox` in `weave/widgets/theme_plot.py`. Pass it via
 `PlotWidget(viewBox=ZoomBoxViewBox())`. Result: plain LMB pans, **Ctrl+LMB
 draws a zoom box**, RMB scales, wheel zooms — all at once.
 

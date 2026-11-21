@@ -414,7 +414,8 @@ class Display(Control):
     ``muted`` renders it de-emphasised (the usual status-line look).
     ``format="markdown"`` renders the text as Markdown, ``format="code"``
     as a source listing in ``language``, and ``format="diff"`` as a
-    unified diff with added and removed lines marked.
+    unified diff with added and removed lines marked (its line bodies
+    highlighted as ``language`` where the front end can).
     ``format="table"`` shows a table: the value is
     ``{"columns": [...], "rows": [[...], ...]}``, or bare rows under the
     declared ``columns``. ``format="plot"`` draws line series: the value

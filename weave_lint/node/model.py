@@ -152,6 +152,9 @@ class ClassInfo:
     outputs: list[GraphPort] = field(default_factory=list)
     # inheritance (filled by resolve_inheritance):
     bases_resolved: list["ClassInfo"] = field(default_factory=list)
+    # project-local non-node bases (mixins such as a declarative node's
+    # shared structure() hooks), in base order; searched by spec lookups:
+    mixins_resolved: list["ClassInfo"] = field(default_factory=list)
     is_abstract_base: bool = False   # a node base class others subclass, itself
                                      # not @register_node — skip "concrete" rules
     is_spec: bool = False            # declarative weave.spec.NodeDef subclass
@@ -438,11 +441,29 @@ def resolve_inheritance(file_models: list[FileModel],
             out.extend(collect(base, seen))
         return out
 
+    def collect_mixins(ci: ClassInfo, seen: set[str]) -> list[ClassInfo]:
+        out: list[ClassInfo] = []
+        for b in ci.bases:
+            # NodeDef itself is a project class too: its defaults are not a
+            # mixin's declarations.
+            if b in SPEC_BASES or b in NODE_BASES:
+                continue
+            base = project.class_infos.get(b)
+            if base is None or base.kind != "helper" or base.name in seen:
+                continue
+            seen.add(base.name)
+            out.append(base)
+            out.extend(collect_mixins(base, seen))
+        return out
+
     for fm in file_models:
         for c in fm.classes:
             if c.kind != "node":
                 continue
             c.bases_resolved = collect(c, {c.name})
+            seen_mixins: set[str] = set()
+            c.mixins_resolved = [m for ci in [c, *c.bases_resolved]
+                                 for m in collect_mixins(ci, seen_mixins)]
             c.is_abstract_base = (
                 c.name in project.node_base_names and not c.has_register_node
             )
@@ -461,8 +482,9 @@ def resolve_inheritance(file_models: list[FileModel],
 
 
 def spec_classvar(ci: ClassInfo, attr: str) -> Any:
-    """*attr*'s declaration on *ci* or, failing that, its nearest spec base."""
-    for candidate in [ci, *ci.bases_resolved]:
+    """*attr*'s declaration on *ci* or, failing that, a project-local mixin
+    or its nearest spec base."""
+    for candidate in [ci, *ci.mixins_resolved, *ci.bases_resolved]:
         stmt = candidate.classvars.get(attr)
         if stmt is not None:
             return stmt
@@ -470,8 +492,8 @@ def spec_classvar(ci: ClassInfo, attr: str) -> Any:
 
 
 def spec_method(ci: ClassInfo, name: str) -> Optional[MethodInfo]:
-    """*name* as defined on *ci* or inherited from a project-local base."""
-    for candidate in [ci, *ci.bases_resolved]:
+    """*name* as defined on *ci* or inherited from a project-local mixin or base."""
+    for candidate in [ci, *ci.mixins_resolved, *ci.bases_resolved]:
         m = candidate.methods.get(name)
         if m is not None:
             return m

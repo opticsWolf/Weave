@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # be skipped if (and only if) importing it raises ModuleNotFoundError
 # for one of these.
 OPTIONAL_DEPENDENCIES = {
-    "pyqtgraph",   # library.pyqt_theme_plot
+    "pyqtgraph",   # widgets.theme_plot
     "llama_cpp",   # plugins.silk.nodes.gguf_loader / functions.model_pool
     "mcp",         # plugins.silk.functions.mcp_toolset
 }

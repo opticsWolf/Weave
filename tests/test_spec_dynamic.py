@@ -108,7 +108,10 @@ def _decode(v):
     if isinstance(v, dict) and "ndarray" in v:
         return np.asarray(v["ndarray"], dtype=v["dtype"])
     if isinstance(v, dict) and "path" in v:
-        return Path(v["path"])
+        # "resolve": an absolute path as this machine resolves it (on
+        # Windows "/b" gains the current drive).
+        p = Path(v["path"])
+        return p.resolve() if v.get("resolve") else p
     return v
 
 

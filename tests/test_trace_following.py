@@ -45,8 +45,8 @@ from weave.node.port_utils import ConnectionFactory
 def _make_graph():
     canvas = Canvas()
     a = canvas_class(FloatInputNode)()
-    b = GenericDisplayNode()
-    c = GenericDisplayNode()
+    b = canvas_class(GenericDisplayNode)()
+    c = canvas_class(GenericDisplayNode)()
     canvas.add_node(a, (0, 0))
     canvas.add_node(b, (400, -150))
     canvas.add_node(c, (400, 150))
