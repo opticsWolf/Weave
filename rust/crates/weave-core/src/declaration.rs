@@ -216,6 +216,10 @@ pub struct ControlDecl {
     /// (`"Images (*.png *.jpg)"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<Vec<String>>,
+    /// How many recent paths a `path` control keeps (newest first), saved
+    /// with the node as `path_history`; none keeps none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debounce_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -37,7 +37,9 @@ from typing import Any, ClassVar, Dict, List, Optional, Set, Type
 from weave.engine.headless import HeadlessNode, HeadlessPort, disconnect
 from weave.logger import get_logger
 from weave.spec.definition import NodeDef
-from weave.spec.fields import Action, Control, ValueControl
+from weave.spec.fields import (
+    Action, Control, ValueControl, histories_from_state, history_keeps, remember_path,
+)
 from weave.spec.structure import Layout, StructureTracker
 
 log = get_logger("SpecHeadless")
@@ -242,6 +244,8 @@ class SpecHeadlessNode(HeadlessNode):
         self.busy: bool = False
         #: ``(output port, input port)`` names of wires a shape change cut.
         self.dropped_connections: List[Any] = []
+        #: Recent paths per Path control with a history (newest first).
+        self.path_history: Dict[str, List[str]] = {}
         self._ctx = _HeadlessContext(self)
         self.ui = _HeadlessUI(self)
 
@@ -259,12 +263,27 @@ class SpecHeadlessNode(HeadlessNode):
     def param(self, name: str) -> Any:
         return self.params.get_port_value(name)
 
-    def set_param(self, name: str, value: Any) -> None:
-        """Set a control, as a user edit: the node and its downstream go dirty."""
+    def set_param(self, name: str, value: Any, remember: bool = False) -> None:
+        """Set a control, as a user edit: the node and its downstream go dirty.
+
+        *remember*: a finished pick of a Path with a history (the dialog,
+        the dropdown, or typing done) -- the path joins :attr:`path_history`.
+        """
         self.params.set_value(name, value)
+        if remember:
+            self.remember_path(name, value)
         if name in self._structure.keys:
             self._reshape()
         self.set_dirty("param_change")
+
+    def remember_path(self, name: str, path: Any) -> None:
+        """Put *path* first in the history of the Path control *name* (a
+        control without a history keeps nothing)."""
+        keep = history_keeps(self.layout.controls).get(name, 0)
+        if keep:
+            recent = remember_path(self.path_history.get(name, ()), path, keep)
+            if recent:
+                self.path_history[name] = recent
 
     def click(self, name: str) -> None:
         """Press the :class:`~weave.spec.fields.Action` *name*."""
@@ -361,6 +380,10 @@ class SpecHeadlessNode(HeadlessNode):
         extra = self.logic.get_state()
         if extra:
             state["logic_state"] = extra
+        keeps = history_keeps(self.layout.controls)
+        histories = {n: list(p) for n, p in self.path_history.items() if n in keeps and p}
+        if histories:
+            state["path_history"] = histories
         return state
 
     def restore_state(self, state: Dict[str, Any]) -> None:
@@ -371,6 +394,7 @@ class SpecHeadlessNode(HeadlessNode):
         self.params.set_state(state.get("widget_data", {}))
         if "logic_state" in state:
             self.logic.set_state(state["logic_state"])
+        self.path_history = histories_from_state(state, history_keeps(self.layout.controls))
         self.set_dirty("restored")
 
 

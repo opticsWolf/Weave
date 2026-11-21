@@ -32,7 +32,7 @@ Three groups:
 from __future__ import annotations
 
 from dataclasses import KW_ONLY, dataclass, field
-from typing import Any, ClassVar, Optional, Tuple, Union
+from typing import Any, ClassVar, Dict, List, Optional, Sequence, Tuple, Union
 
 __all__ = [
     "Input", "Output",
@@ -247,6 +247,13 @@ class Path(ValueControl):
     write, which need not exist). ``filters`` narrow a file dialog, in
     Qt's form: ``("Images (*.png *.jpg)", "All files (*)")``. The value
     is the path as text (``""`` for none); the node checks it exists.
+
+    ``history=N`` keeps the last *N* paths picked (newest first) in a
+    dropdown on the field. A path joins it when it is picked in the
+    dialog or from the dropdown, or when typing it is finished -- not on
+    every keystroke. The list belongs to the node: it is saved with the
+    graph, in the node's state as ``path_history`` (``{control: [paths]}``),
+    not with the value. ``0`` (the default) keeps none.
     """
     _: KW_ONLY
     default: str = ""
@@ -254,6 +261,7 @@ class Path(ValueControl):
     filters: Tuple[str, ...] = ()
     placeholder: str = ""
     debounce_ms: int = 300
+    history: int = 0
 
     datatype: ClassVar[str] = "string"
     kind: ClassVar[str] = "path"
@@ -262,7 +270,46 @@ class Path(ValueControl):
         if self.mode not in PATH_MODES:
             raise ValueError(f"Path {self.name!r}: mode must be one of {', '.join(PATH_MODES)}, "
                              f"not {self.mode!r}")
+        if not isinstance(self.history, int) or isinstance(self.history, bool) or self.history < 0:
+            raise ValueError(f"Path {self.name!r}: history must be a count ≥ 0, not {self.history!r}")
         object.__setattr__(self, "filters", tuple(self.filters))
+
+
+def history_keeps(controls: Any) -> Dict[str, int]:
+    """Control → how many paths it keeps, for each Path with a history
+    among *controls* (a ``name → Control`` mapping), in order."""
+    return {name: c.history for name, c in controls.items()
+            if isinstance(c, Path) and c.history}
+
+
+def remember_path(history: Sequence[str], path: Any, keep: int) -> List[str]:
+    """*history* with *path* in front (moved there if it was already in
+    it), cut to *keep* entries. Blank paths are not remembered."""
+    text = "" if path is None else str(path).strip()
+    entries = [str(p) for p in history]
+    if not text or keep <= 0:
+        return entries[:max(keep, 0)]
+    return ([text] + [p for p in entries if p != text])[:keep]
+
+
+def histories_from_state(state: Any, keeps: Dict[str, int]) -> Dict[str, List[str]]:
+    """The saved ``path_history`` of a node, per Path control with a
+    history (*keeps*: control → how many it keeps).
+
+    Reads both forms: ``{control: [paths]}``, and the plain list the
+    hand-written Excel nodes saved, which goes to the node's first such
+    control. Unknown controls and junk are dropped.
+    """
+    saved = state.get("path_history") if isinstance(state, dict) else None
+    if isinstance(saved, (list, tuple)) and keeps:
+        saved = {next(iter(keeps)): saved}
+    if not isinstance(saved, dict):
+        return {}
+    out: Dict[str, List[str]] = {}
+    for name, paths in saved.items():
+        if name in keeps and isinstance(paths, (list, tuple)):
+            out[name] = [str(p) for p in paths if isinstance(p, str) and p.strip()][:keeps[name]]
+    return out
 
 
 @dataclass(frozen=True)

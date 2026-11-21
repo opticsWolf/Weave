@@ -137,13 +137,15 @@ fn err(e: EngineError) -> PyErr {
 }
 
 /// A parameter declaration from Python: `(name, role, default, persist)`
-/// or, with a start state for its enabled flag, `(..., enabled)`.
+/// or, with a start state for its enabled flag, `(..., enabled)`, and
+/// then how many recent paths it keeps, `(..., enabled, history)`.
 fn param_spec(item: &Bound<'_, PyAny>) -> PyResult<ParamSpec> {
     let tuple = item.cast::<pyo3::types::PyTuple>()?;
-    let enabled = match tuple.len() {
-        4 => true,
-        5 => tuple.get_item(4)?.extract()?,
-        n => return Err(PyValueError::new_err(format!("a parameter is 4 or 5 items, not {n}"))),
+    let (enabled, history) = match tuple.len() {
+        4 => (true, 0),
+        5 => (tuple.get_item(4)?.extract()?, 0),
+        6 => (tuple.get_item(4)?.extract()?, tuple.get_item(5)?.extract()?),
+        n => return Err(PyValueError::new_err(format!("a parameter is 4 to 6 items, not {n}"))),
     };
     Ok(ParamSpec {
         name: tuple.get_item(0)?.extract()?,
@@ -151,6 +153,7 @@ fn param_spec(item: &Bound<'_, PyAny>) -> PyResult<ParamSpec> {
         default: to_value(&tuple.get_item(2)?),
         persist: tuple.get_item(3)?.extract()?,
         enabled,
+        history,
     })
 }
 

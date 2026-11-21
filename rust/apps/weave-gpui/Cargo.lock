@@ -944,7 +944,7 @@ dependencies = [
  "maybe-owned",
  "rustix",
  "rustix-linux-procfs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "winx",
 ]
 
@@ -2488,7 +2488,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.61.3",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3754,7 +3754,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -4024,7 +4024,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20fd6de4ccfcc187e38bc21cfa543cb5a302cb86a8b114eb7f0bf0dc9f8ac00f"
 dependencies = [
  "io-lifetimes 3.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4208,8 +4208,8 @@ dependencies = [
 
 [[package]]
 name = "lace-gpui"
-version = "0.0.4"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.4#4017574ccf6691aa9946c1dfcf1f28785633fffc"
+version = "0.0.5"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.5#fa89e348a01dc792b1c5fe123c219b3d277f3775"
 dependencies = [
  "gpui-kit",
 ]
@@ -4217,7 +4217,7 @@ dependencies = [
 [[package]]
 name = "lace-widgets"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.4#4017574ccf6691aa9946c1dfcf1f28785633fffc"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.5#fa89e348a01dc792b1c5fe123c219b3d277f3775"
 dependencies = [
  "gpui-kit",
  "lace-gpui",

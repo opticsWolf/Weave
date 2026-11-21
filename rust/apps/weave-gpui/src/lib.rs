@@ -49,6 +49,7 @@ use lyon::tessellation::{LineCap, LineJoin};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEvent, InputState, Textarea,
     TextareaState,
@@ -1211,6 +1212,33 @@ impl WeaveWindow {
         if value != f.value {
             self.edit_field(uid, &f, value, cx);
         }
+        // Typing finished: a path field with a history remembers it, as
+        // Qt's picker does on `editingFinished`, changed or not.
+        if matches!(f.widget, Widget::Path { history, .. } if history > 0) {
+            self.remember_path(uid, key, text, cx);
+        }
+    }
+
+    /// Put *path* first among a history path field's recent paths. A blank
+    /// path is not remembered.
+    fn remember_path(&mut self, uid: &str, name: &str, path: &str, cx: &mut Context<Self>) {
+        if path.trim().is_empty() {
+            return;
+        }
+        let r = self.canvas.remember_path(uid, name, path);
+        self.report(r);
+        cx.notify();
+    }
+
+    /// A path field's value set to *path* (picked in the dialog or from the
+    /// recent paths), and remembered when the field keeps a history.
+    pub fn choose_path(&mut self, uid: &str, f: &Field, path: &str, cx: &mut Context<Self>) {
+        self.edit_field(uid, f, json!(path), cx);
+        if let (Widget::Path { history, .. }, Some(name)) = (&f.widget, &f.name) {
+            if *history > 0 {
+                self.remember_path(uid, name, path, cx);
+            }
+        }
     }
 
     /// The text input of (*uid*, *field*), made the first time it is shown
@@ -1282,7 +1310,7 @@ impl WeaveWindow {
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = chosen.await else { return };
             let text = path.to_string_lossy().into_owned();
-            let _ = this.update(cx, |w, cx| w.edit_field(&u, &fc, json!(text), cx));
+            let _ = this.update(cx, |w, cx| w.choose_path(&u, &fc, &text, cx));
         })
         .detach();
     }
@@ -1302,6 +1330,35 @@ impl WeaveWindow {
                 }),
             )
             .into_any_element()
+    }
+
+    /// A history path field's recent-paths button ("▾"), beside its browse
+    /// button: a menu of the paths it remembers, newest first, the current
+    /// one ticked; picking one sets it. Nothing while there is none.
+    fn recent_button(&self, id: String, uid: &str, f: &Field, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Widget::Path { history, recent, .. } = &f.widget else { return None };
+        if *history == 0 || recent.is_empty() {
+            return None;
+        }
+        let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
+        let (recent, current) = (recent.clone(), input_text(f));
+        let button = Button::new(SharedString::from(id.clone())).xsmall().outline().label("▾").tooltip("Recent paths");
+        Some(
+            div()
+                .debug_selector(sel(id))
+                .child(button.dropdown_menu(move |mut menu, _window, _cx| {
+                    for path in &recent {
+                        let (handle, u, fc, p) = (handle.clone(), u.clone(), fc.clone(), path.clone());
+                        menu = menu.item(PopupMenuItem::new(path.clone()).checked(*path == current).on_click(
+                            move |_, _window, cx| {
+                                let _ = handle.update(cx, |w, cx| w.choose_path(&u, &fc, &p, cx));
+                            },
+                        ));
+                    }
+                    menu
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
@@ -1689,6 +1746,22 @@ impl WeaveWindow {
         div().w_full().h(height).debug_selector(sel(id)).child(view).into_any_element()
     }
 
+    /// A table display's headers and row count, from `node.table` (no
+    /// rows): nothing when it cannot be read.
+    fn table_head(&mut self, uid: &str, f: &Field) -> (Vec<String>, usize) {
+        let name = f.name.as_deref().unwrap_or_default();
+        match self.canvas.table_window(uid, name, 0, Some(0)) {
+            Ok(w) => (
+                w["columns"]
+                    .as_array()
+                    .map(|c| c.iter().map(|s| s.as_str().unwrap_or_default().to_string()).collect())
+                    .unwrap_or_default(),
+                w["rows"].as_u64().unwrap_or(0) as usize,
+            ),
+            Err(_) => (Vec::new(), 0),
+        }
+    }
+
     /// The item view of field (*uid*, *f*) at *place*: built from the
     /// field's value, and built again when the value changes other than by
     /// an edit in the view itself.
@@ -1702,6 +1775,24 @@ impl WeaveWindow {
     ) -> Entity<ItemView> {
         let slot = (uid.to_string(), f.name.clone().unwrap_or_default(), place.to_string());
         if let Some(s) = self.item_views.get(&slot).filter(|s| s.shown == f.value && s.widget == f.widget) {
+            return s.view.clone();
+        }
+        // A new array in a table display that showed one: the same view,
+        // which keeps its scroll and reads the rows it draws again.
+        let lazy = self
+            .item_views
+            .get(&slot)
+            .filter(|s| f.value.get("$table").is_some() && s.widget == f.widget && s.model.read(cx).is_lazy())
+            .map(|s| s.model.clone());
+        if let Some(model) = lazy {
+            let (headers, rows) = self.table_head(uid, f);
+            model.update(cx, |m, cx| {
+                m.set_headers(headers);
+                m.reset_rows(rows);
+                cx.notify();
+            });
+            let s = self.item_views.get_mut(&slot).expect("held above");
+            s.shown = f.value.clone();
             return s.view.clone();
         }
         if !cx.has_global::<lace_widgets::LaceStyle>() {
@@ -1751,6 +1842,12 @@ impl WeaveWindow {
                     m.set_editable(id, *editable && live);
                 }
                 (m, Mode::Table, None)
+            }
+            // An array, described by its size: a lazy table, its rows read
+            // with `node.table` as the view draws them.
+            Widget::Display { format: DisplayFormat::Table { .. }, .. } if f.value.get("$table").is_some() => {
+                let (headers, rows) = self.table_head(uid, f);
+                (ItemModel::lazy_table(headers, rows), Mode::Table, None)
             }
             Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
                 let (columns, rows) = table_parts(&f.value, columns);
@@ -1809,7 +1906,7 @@ impl WeaveWindow {
                                 .collect(),
                         )
                     }
-                    ModelEvent::Sorted { .. } => return,
+                    ModelEvent::Sorted { .. } | ModelEvent::FetchRows { .. } => return,
                 };
                 this.commit_item_value(&s, value, cx);
             });
@@ -1825,6 +1922,24 @@ impl WeaveWindow {
                 });
                 self.subscriptions.push(sub);
             }
+        }
+        if model.read(cx).is_lazy() {
+            let (uid, name) = (slot.0.clone(), slot.1.clone());
+            let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
+                let ModelEvent::FetchRows { first, count } = *ev else { return };
+                // A failed read leaves the rows asked for: drawn empty, not
+                // asked again every frame.
+                let Ok(w) = this.canvas.table_window(&uid, &name, first, Some(count)) else { return };
+                let rows: Vec<Vec<ItemValue>> = w["cells"]
+                    .as_array()
+                    .map(|r| r.iter().map(|r| r.as_array().map(|c| c.iter().map(item_value).collect()).unwrap_or_default()).collect())
+                    .unwrap_or_default();
+                model.update(cx, |m, cx| {
+                    m.fill_rows(first, rows);
+                    cx.notify();
+                });
+            });
+            self.subscriptions.push(sub);
         }
         let shown = f.value.clone();
         let slot_state = ItemSlot {
@@ -2147,6 +2262,7 @@ impl WeaveWindow {
             Widget::Path { .. } if f.name.is_some() && f.enabled => {
                 let state = self.input_for(uid, f, place, window, cx);
                 row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
+                    .children(self.recent_button(format!("{prefix}field:{key}:recent"), uid, f, cx))
                     .child(self.browse_button(format!("{prefix}field:{key}:browse"), uid, f, cx))
             }
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
@@ -2352,6 +2468,7 @@ impl WeaveWindow {
                 let state = self.input_for(uid, f, "node", window, cx);
                 caption(row, f)
                     .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
+                    .children(self.recent_button(format!("{id}:recent"), uid, f, cx))
                     .child(self.browse_button(format!("{id}:browse"), uid, f, cx))
                     .into_any_element()
             }

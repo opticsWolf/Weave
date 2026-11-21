@@ -32,6 +32,9 @@ pub struct ParamView {
     pub value: J,
     pub enabled: bool,
     pub backs_input: bool,
+    /// A path control with a history (`Path(history=N)`): its recent paths,
+    /// newest first. `None` for every other parameter.
+    pub recent: Option<Vec<String>>,
 }
 
 /// A node as the graph shows it.
@@ -54,6 +57,15 @@ pub struct NodeView {
     pub group: Option<String>,
     /// Read with `node.describe` (empty until the node was described).
     pub params: Vec<ParamView>,
+    /// What the node's display controls show now (`ctx.display`), read
+    /// with `node.describe`: a table display holding an array comes as its
+    /// size (`{"$table": ...}`, weave-control 1.1-draft) and is read by
+    /// window with `node.table`.
+    pub displays: BTreeMap<String, J>,
+    /// Which `node.describe` read these displays (the model's count of
+    /// describes then): a table described the same size twice is still a
+    /// new table when this moved.
+    pub described: usize,
     pub error: Option<String>,
     pub busy: bool,
     /// Room its form takes in its body (see `Metrics::field_row`): the
@@ -124,6 +136,9 @@ impl NodeView {
                         value: p["value"].clone(),
                         enabled: p["enabled"].as_bool().unwrap_or(true),
                         backs_input: p["backs_input"].as_bool().unwrap_or(false),
+                        recent: p["recent"]
+                            .as_array()
+                            .map(|r| r.iter().filter_map(J::as_str).map(str::to_string).collect()),
                     })
                     .collect()
             })
@@ -143,6 +158,11 @@ impl NodeView {
             outputs: ports(&j["outputs"]),
             group: j["group"].as_str().map(str::to_string),
             params,
+            displays: j["displays"]
+                .as_object()
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
+            described: 0,
             error: j["error"].as_str().map(str::to_string),
             busy: j["busy"].as_bool().unwrap_or(false),
             form_height: 0.0,
@@ -197,6 +217,8 @@ impl GraphModel {
             if let Some(previous) = old.get(&node.uid) {
                 // The graph lists no parameters: keep the ones last read.
                 node.params = previous.params.clone();
+                node.displays = previous.displays.clone();
+                node.described = previous.described;
                 node.error = node.error.or_else(|| previous.error.clone());
             }
             self.order.push(node.uid.clone());
@@ -223,7 +245,8 @@ impl GraphModel {
     pub fn describe(&mut self, client: &mut dyn Client, uid: &str) -> Result<&NodeView, ViewError> {
         let entry = client.call("node.describe", json!({"uid": uid}))?;
         self.reads.1 += 1;
-        let node = NodeView::from_json(&entry);
+        let mut node = NodeView::from_json(&entry);
+        node.described = self.reads.1;
         if !self.nodes.contains_key(uid) {
             self.order.push(uid.to_string());
         }

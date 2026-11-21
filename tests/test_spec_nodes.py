@@ -65,6 +65,7 @@ PILOT_MODULES = (
     "weave.plugins.numpy.nodes.rolling", "weave.plugins.numpy.axis_facts",
     "weave.plugins.numpy.nodes.outlier", "weave.plugins.numpy.nodes.hypothesis",
     "weave.plugins.numpy.nodes.signal_generator", "weave.plugins.numpy.nodes.range_nd",
+    "weave.plugins.numpy.nodes.tableview",
 )
 
 with open(os.path.join(DATA, "spec_pilot_baseline.json"), encoding="utf-8") as _fh:
@@ -1758,3 +1759,44 @@ def test_range_nd_restores_a_graph_saved_by_the_hand_written_node():
     finally:
         node.cleanup()
         again.cleanup()
+
+
+@pytest.mark.parametrize("a, rows", [
+    (np.float64(2.5), [["2.5"]]),
+    (np.array([1, 2]), [["1"], ["2"]]),                       # 1-D: one column
+    (np.array([[1 / 3, 2.0]]), [["0.333333", "2"]]),
+    (np.arange(8).reshape(2, 2, 2), [["0", "1", "2", "3"], ["4", "5", "6", "7"]]),
+    (np.array([1 + 2j]), [["(1+2j)"]]),
+])
+def test_table_view_lays_out_arrays_like_the_hand_written_table(a, rows):
+    from weave.plugins.numpy.nodes.tableview import NumpyTableViewNode
+    from weave.spec.headless import instantiate
+    from weave.widgets.table_source import table_source
+
+    node = instantiate(NumpyTableViewNode)
+    _feed(node, "A", a)
+    node.request_data("table_data")
+    shown = node.displays["table_data"]
+    assert isinstance(shown, np.ndarray), "the data itself, not rows of text"
+    source = table_source(shown)
+    assert (source.rows, source.cols) == (len(rows), len(rows[0]))
+    assert source.window(0, 100, 0, 100) == rows
+    assert source.columns() == [str(c) for c in range(len(rows[0]))]
+    assert [[source.cell(r, c) for c in range(source.cols)] for r in range(source.rows)] == rows
+
+
+def test_table_view_shows_a_large_array_whole_without_copying_it():
+    from weave.plugins.numpy.nodes.tableview import NumpyTableViewNode
+    from weave.spec.headless import instantiate
+    from weave.widgets.table_source import table_source
+
+    a = np.arange(1_000_000 * 3, dtype=np.float64).reshape(1_000_000, 3)
+    node = instantiate(NumpyTableViewNode)
+    _feed(node, "A", a)
+    node.request_data("table_data")
+    shown = node.displays["table_data"]
+    assert np.shares_memory(shown, a), "no copy on the way to the display"
+    source = table_source(shown)
+    assert (source.rows, source.cols) == (1_000_000, 3)
+    assert source.window(999_999, 10, 1, 10) == [["3e+06", "3e+06"]]
+    assert source.cell(2, 0) == "6"

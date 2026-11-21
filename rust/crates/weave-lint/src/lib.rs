@@ -314,6 +314,13 @@ fn controls(cx: &mut Ctx<'_>) {
         if c.kind == "path" && !PATH_MODES.contains(&c.mode.as_deref().unwrap_or("file")) {
             cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {:?}", c.mode.as_deref().unwrap_or("")));
         }
+        if let Some(n) = c.history {
+            if c.kind != "path" {
+                cx.add("WL128", Severity::Error, &loc, format!("only a path control keeps a history, not a {}", c.kind));
+            } else if n < 0 {
+                cx.add("WL128", Severity::Error, &loc, format!("a path history keeps a count ≥ 0, not {n}"));
+            }
+        }
         if c.kind == "list" && c.mode.as_deref().is_some_and(|m| !LIST_MODES.contains(&m)) {
             cx.add("WL128", Severity::Error, &loc, format!("unknown list mode {:?}", c.mode.as_deref().unwrap_or("")));
             cx.fix(format!("one of {}", PATH_MODES.join(", ")));

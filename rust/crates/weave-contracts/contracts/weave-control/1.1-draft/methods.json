@@ -1018,6 +1018,45 @@
       }
     },
     {
+      "name": "node.table",
+      "summary": "A window of a table display: the cells of `rows` rows from `row` and `columns` columns from `column` (each to the table's end when left out), as the text the Qt view shows, with the window's headers and the whole table's size (`rows`, `cols`). Under this draft `node.describe` reports a table display holding an array as `{\"$table\": {rows, cols, shape, dtype, columns}}` and never sends the array: read it here a window at a time. Rows a node built by hand stay inline and read here too.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "the table display"
+          },
+          "row": {
+            "type": "integer",
+            "description": "the first row (0)"
+          },
+          "rows": {
+            "type": "integer",
+            "description": "how many rows (to the end)"
+          },
+          "column": {
+            "type": "integer",
+            "description": "the first column (0)"
+          },
+          "columns": {
+            "type": "integer",
+            "description": "how many columns (to the end)"
+          }
+        },
+        "required": [
+          "uid",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "node.collapse_ports",
       "summary": "Fold a node's ports into one summary port a side at its header's ends, keeping its body and form (or unfold them): the middle step of a minimize button's cycle (full, ports collapsed, minimized). With `minimized`, the node is also minimized or restored in the same undo step. `node.describe` and `graph.describe` say `ports_collapsed`.",
       "read_only": false,
@@ -1080,6 +1119,33 @@
         },
         "required": [
           "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "param.remember",
+      "summary": "A finished pick of a path control with a history (`Path(history=N)`): the path (else the control's value) goes first among its recent paths, which the node saves as `path_history`. Not an undo step and nothing runs. Returns the recent paths; `node.describe` lists them as a parameter's `recent`.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "the path control"
+          },
+          "path": {
+            "type": "string",
+            "description": "the path picked (default: the control's value)"
+          }
+        },
+        "required": [
+          "uid",
+          "name"
         ],
         "additionalProperties": false
       }

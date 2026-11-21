@@ -43,6 +43,36 @@ pub enum SerialError {
     Opaque(String, String),
 }
 
+/// A node's recent paths as saved (`path_history`: `{control: [paths]}`),
+/// or `None` when no path control has any.
+pub fn path_history_json(engine: &Engine, id: NodeId) -> Option<J> {
+    let params = engine.params(id).ok()?;
+    let saved: Map<String, J> = params
+        .iter()
+        .filter(|(_, p)| p.history > 0 && !p.recent.is_empty())
+        .map(|(name, p)| (name.clone(), json!(p.recent)))
+        .collect();
+    (!saved.is_empty()).then_some(J::Object(saved))
+}
+
+/// Put a saved `path_history` back. Reads `{control: [paths]}` and the
+/// plain list the hand-written Excel nodes saved, which goes to the node's
+/// first path control that keeps a history. Unknown controls are skipped.
+pub fn restore_path_history(engine: &mut Engine, id: NodeId, saved: &J) {
+    let first = || -> Option<String> {
+        engine.params(id).ok()?.iter().find(|(_, p)| p.history > 0).map(|(n, _)| n.clone())
+    };
+    let pairs: Vec<(String, &Vec<J>)> = match saved {
+        J::Object(m) => m.iter().filter_map(|(n, v)| Some((n.clone(), v.as_array()?))).collect(),
+        J::Array(list) => first().map(|n| vec![(n, list)]).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    for (name, paths) in pairs {
+        let paths = paths.iter().filter_map(J::as_str).map(str::to_string).collect();
+        engine.set_recent(id, &name, paths).ok();
+    }
+}
+
 fn port_list(ports: Vec<(String, String)>) -> J {
     J::Array(ports.into_iter().map(|(n, t)| json!([n, t])).collect())
 }
@@ -79,6 +109,9 @@ pub fn save(engine: &Engine, nodes: Option<&[NodeId]>) -> Result<J, SerialError>
                 data.insert(name.clone(), v);
             }
             state.insert("widget_data".into(), J::Object(data));
+            if let Some(recent) = path_history_json(engine, id) {
+                state.insert("path_history".into(), recent);
+            }
             if !kernel_state.is_none() {
                 if let Some(j) = kernel_state.to_json() {
                     state.insert("logic_state".into(), j);
@@ -167,6 +200,9 @@ pub fn load(
                 }
                 if let Some(logic) = state.get("logic_state") {
                     engine.set_kernel_state(id, &Value::from_json(logic)).ok();
+                }
+                if let Some(recent) = state.get("path_history") {
+                    restore_path_history(engine, id, recent);
                 }
                 id
             }

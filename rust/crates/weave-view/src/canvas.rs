@@ -570,11 +570,36 @@ impl<C: Client> CanvasView<C> {
         ))
     }
 
-    /// A node's form: its declaration's rows with its current values.
+    /// A node's form: its declaration's rows with its current values and
+    /// what its displays show now.
     pub fn form(&self, uid: &str) -> Option<Form> {
         let node = self.graph.nodes.get(uid)?;
         let decl = self.kinds.get(&node.kind)?;
-        Some(Form::from_declaration(decl).with_params(&node.params))
+        Some(Form::from_declaration(decl).with_params(&node.params).with_displays(&node.displays, node.described))
+    }
+
+    /// Cells of a table display, `node.table` (weave-control 1.1-draft):
+    /// rows `row .. row+rows` (`None`: to the end), all columns. The result
+    /// is `{"rows", "cols", "row", "column", "columns", "cells"}`.
+    pub fn table_window(&mut self, uid: &str, name: &str, row: usize, rows: Option<usize>) -> Result<J, ViewError> {
+        let mut params = json!({"uid": uid, "name": name, "row": row});
+        if let Some(n) = rows {
+            params["rows"] = json!(n);
+        }
+        self.client.call("node.table", params)
+    }
+
+    /// A finished pick of a path control with a history (the dialog, the
+    /// recent list, typing done): *path* goes first among its recent paths
+    /// (`param.remember`, weave-control 1.1-draft), and the node is read
+    /// again so its form offers them. Returns them.
+    pub fn remember_path(&mut self, uid: &str, name: &str, path: &str) -> Result<Vec<String>, ViewError> {
+        let out = self.client.call("param.remember", json!({"uid": uid, "name": name, "path": path}))?;
+        self.graph.describe(&mut self.client, uid)?;
+        Ok(out["recent"]
+            .as_array()
+            .map(|r| r.iter().filter_map(J::as_str).map(str::to_string).collect())
+            .unwrap_or_default())
     }
 
     /// Set a parameter (a form edit): one `param.set`.

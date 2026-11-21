@@ -7,6 +7,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use serde_json::{json, Value as J};
 use weave_control::native::NativeSession;
@@ -456,4 +457,165 @@ fn node_timing_counts_the_kernels_computes_and_starts_over_on_reset() {
     assert_eq!(ok(&mut c, &mut s, "node.timing", json!({"uid": m}))["runs"], json!(0), "reset after the answer");
     let refused = call(&mut Control::new().with_drafts(false), &mut s, "node.timing", json!({"uid": m})).unwrap_err();
     assert_eq!(refused.code, RpcError::METHOD_NOT_FOUND, "a draft method");
+}
+
+/// A kernel that shows a 1000 × 2 × 3 array on a table display, the same
+/// array on a plain one, and hand-built rows on another table.
+mod tables {
+    use std::sync::Arc;
+
+    use weave_core::array::Array;
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, Kernel, KernelError, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "TableShow";
+
+    struct Show;
+
+    impl Kernel for Show {
+        fn compute(&mut self, _inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+            let a = Value::Array(Arc::new(Array::from_vec((0..6000).map(|i| i as f64 / 4.0).collect(), vec![1000, 2, 3]).unwrap()));
+            ctx.display("grid", a.clone());
+            ctx.display("raw", a);
+            ctx.display("rows", Value::from_json(&serde_json::json!({"columns": ["k"], "rows": [[1, true], ["x"]]})));
+            Ok(KernelOutput::Scalar(Value::Int(1)))
+        }
+    }
+
+    pub fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .output("out", "int")
+            .param("grid", Role::Display, Value::list(Vec::new()))
+            .param("raw", Role::Display, Value::None)
+            .param("rows", Role::Display, Value::list(Vec::new()))
+    }
+
+    pub struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            (class_name == KIND).then(|| (spec(), Box::new(Show) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn declaration() -> Declaration {
+        let mut d = Declaration::from_spec(KIND, &spec());
+        for c in &mut d.controls {
+            match c.name.as_deref() {
+                Some("grid") => {
+                    c.format = Some("table".into());
+                    c.columns = Some(vec!["first".into()]);
+                }
+                Some("rows") => c.format = Some("table".into()),
+                _ => {}
+            }
+        }
+        d
+    }
+}
+
+#[test]
+fn an_array_table_display_is_described_by_its_size_and_read_by_window() {
+    let mut s = NativeSession::new(Arc::new(tables::Factory), vec![tables::declaration()]);
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": tables::KIND}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "graph.evaluate", json!({}));
+    ok(&mut c, &mut s, "node.request", json!({"uid": uid, "port": "out"}));
+
+    let node = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    let displays = &node["displays"];
+    assert_eq!(
+        displays["grid"],
+        json!({"$table": {"rows": 1000, "cols": 6, "shape": [1000, 2, 3], "dtype": "float64", "columns": []}}),
+        "an array on a table display is never sent whole"
+    );
+    assert_eq!(displays["raw"].as_array().map(Vec::len), Some(1000), "another display gets its value");
+    assert_eq!(displays["rows"]["rows"], json!([[1, true], ["x"]]), "hand-built rows stay inline");
+
+    let w = ok(&mut c, &mut s, "node.table",
+               json!({"uid": uid, "name": "grid", "row": 998, "rows": 50, "column": 0, "columns": 2}));
+    assert_eq!((w["rows"].clone(), w["cols"].clone(), w["row"].clone()), (json!(1000), json!(6), json!(998)));
+    assert_eq!(w["columns"], json!(["first", "1"]), "declared names, then indices");
+    assert_eq!(w["cells"], json!([["1497", "1497.25"], ["1498.5", "1498.75"]]));
+    let all_cols = ok(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "grid", "rows": 1}));
+    assert_eq!(all_cols["cells"], json!([["0", "0.25", "0.5", "0.75", "1", "1.25"]]));
+
+    let rows = ok(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "rows"}));
+    assert_eq!(rows["columns"], json!(["k", ""]));
+    assert_eq!(rows["cells"], json!([["1", "true"], ["x", ""]]));
+
+    assert!(call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "nope"}))
+        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(call(&mut c, &mut s, "node.table", json!({"uid": uid, "name": "grid", "row": -1}))
+        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+
+    // A 1.0 client reads every display whole, as before the draft.
+    let whole = ok(&mut Control::new().with_drafts(false), &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(whole["displays"]["grid"].as_array().map(Vec::len), Some(1000));
+}
+
+/// A kernel with a file path that keeps two recent paths, and a plain text.
+mod picker {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, ParamSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "Picker";
+
+    pub fn spec() -> NodeSpec {
+        let mut spec = NodeSpec::new(KIND).output("out", "string");
+        spec.params.push(ParamSpec {
+            name: "path".into(),
+            role: Role::Internal,
+            default: Value::str(""),
+            persist: true,
+            enabled: true,
+            history: 2,
+        });
+        spec.param("plain", Role::Internal, Value::str(""))
+    }
+
+    pub struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|i: &ValueMap, _: &mut Context| Ok(KernelOutput::Scalar(i["path"].clone())));
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn declaration() -> Declaration {
+        Declaration::from_spec(KIND, &spec())
+    }
+}
+
+#[test]
+fn a_path_with_a_history_remembers_its_picks_and_describes_them() {
+    let mut s = NativeSession::new(std::sync::Arc::new(picker::Factory), vec![picker::declaration()]);
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": picker::KIND}))["uid"].as_str().unwrap().to_string();
+    let recent = |c: &mut Control, s: &mut NativeSession| {
+        let d = ok(c, s, "node.describe", json!({"uid": uid}));
+        let rows = d["params"].as_array().unwrap().clone();
+        let row = |n: &str| rows.iter().find(|p| p["name"] == n).unwrap().clone();
+        (row("path").get("recent").cloned(), row("plain").get("recent").cloned())
+    };
+    assert_eq!(recent(&mut c, &mut s), (Some(json!([])), None), "only a history control reports recent");
+
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "path", "value": "a.xlsx"}));
+    let out = ok(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "path"}));
+    assert_eq!(out["recent"], json!(["a.xlsx"]), "no path: the current value");
+    ok(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "path", "path": "b.xlsx"}));
+    let out = ok(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "path", "path": "c.xlsx"}));
+    assert_eq!(out["recent"], json!(["c.xlsx", "b.xlsx"]), "newest first, two kept");
+    assert_eq!(recent(&mut c, &mut s).0, Some(json!(["c.xlsx", "b.xlsx"])));
+
+    assert!(call(&mut c, &mut s, "param.remember", json!({"uid": uid, "name": "plain", "path": "x"}))
+        .is_err_and(|e| e.code == RpcError::REFUSED && e.message.contains("keeps no history")));
+    // A 1.0 client has no such method.
+    assert!(call(&mut Control::new().with_drafts(false), &mut s, "param.remember", json!({"uid": uid, "name": "path"}))
+        .is_err());
 }

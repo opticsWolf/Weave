@@ -43,9 +43,11 @@ from weave.widgetcore.binding_policy import debounced
 from weave.widgetcore.core import WidgetCore
 from weave.widgetcore.port_models import PortRole
 from weave.widgets.markdown_widget import MarkdownWidget
+from weave.widgets.path_history_picker import PathHistoryPicker
 from weave.widgets.path_picker import PathPickerWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
+from weave.widgets.table_display import TableDisplayWidget
 from weave.widgets.table_value import TableValueWidget
 from weave.widgets.text_list import TextListWidget
 from weave.widgets.tree_choice import TreeChoiceWidget
@@ -188,8 +190,13 @@ def _text(s: Schema) -> Union[QLineEdit, QTextEdit]:
     return w
 
 
-def _path(s: Schema) -> PathPickerWidget:
-    w = PathPickerWidget(mode=s.get("mode", "file"), filters=list(s.get("filters") or []))
+def _path(s: Schema) -> Union[PathPickerWidget, PathHistoryPicker]:
+    mode, filters = s.get("mode", "file"), list(s.get("filters") or [])
+    keep = int(s.get("history") or 0)
+    # A history: the field is an editable dropdown of the recent paths,
+    # which the node saves as ``path_history`` (see ``spec_host``).
+    w = (PathHistoryPicker(mode=mode, filters=filters, keep=keep) if keep
+         else PathPickerWidget(mode=mode, filters=filters))
     w.set_path(s.get("default") or "")
     if s.get("placeholder"):
         w.line_edit.setPlaceholderText(s["placeholder"])
@@ -242,8 +249,9 @@ def _display(s: Schema) -> QWidget:
         w.set_value(s.get("default"))
         return w
     if s.get("format") == "table":
-        # Data to read: never greyed out.
-        w = TableValueWidget(columns=s.get("columns") or [], editable=False)
+        # Data to read: never greyed out. A virtual view: rows or an array,
+        # drawn a visible window at a time.
+        w = TableDisplayWidget(columns=s.get("columns") or [])
         w.set_value(s.get("default") or [])
         return w
     if s.get("format") in ("code", "diff"):
@@ -345,8 +353,9 @@ def update_widget(widget: QWidget, old: Union[Item, Schema], new: Union[Item, Sc
             widget.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True
     if kind == "path":
-        if (new.get("mode"), new.get("filters")) != (old.get("mode"), old.get("filters")):
-            return False                                 # the dialog is fixed at build
+        keys = ("mode", "filters", "history")
+        if any(new.get(k) != old.get(k) for k in keys):
+            return False                                 # the dialog and the dropdown are fixed at build
         if new.get("placeholder") != old.get("placeholder"):
             widget.line_edit.setPlaceholderText(new.get("placeholder") or "")  # type: ignore[attr-defined]
         return True

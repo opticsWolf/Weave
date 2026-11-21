@@ -186,7 +186,13 @@ fn a_path_row_is_a_text_value_with_a_dialog() {
     let f = form.get("src").unwrap();
     assert_eq!(
         f.widget,
-        Widget::Path { mode: "save_file".into(), filters: vec!["CSV (*.csv)".into()], placeholder: "where".into() }
+        Widget::Path {
+            mode: "save_file".into(),
+            filters: vec!["CSV (*.csv)".into()],
+            placeholder: "where".into(),
+            history: 0,
+            recent: Vec::new(),
+        }
     );
     assert!(f.is_value() && f.debounce_ms == 300);
     assert_eq!((f.caption.as_deref(), &f.value), (Some("Source:"), &json!("a.csv")));
@@ -200,6 +206,28 @@ fn a_path_row_is_a_text_value_with_a_dialog() {
     let bare = Form::from_rows(&[json!({"kind": "path", "name": "p"})]);
     assert!(matches!(&bare.get("p").unwrap().widget, Widget::Path { mode, .. } if mode == "file"));
     assert_eq!(bare.get("p").unwrap().value, json!(""));
+    assert!(bare.render_json()[0].get("history").is_none(), "no history: not written");
+}
+
+#[test]
+fn a_path_row_with_a_history_takes_its_recent_paths_from_the_node() {
+    use weave_view::graph::ParamView;
+    let rows = vec![json!({"kind": "path", "name": "src", "role": "INTERNAL", "datatype": "string", "history": 3})];
+    let param = |recent: Option<Vec<String>>| ParamView {
+        name: "src".into(),
+        role: "INTERNAL".into(),
+        value: json!("b.xlsx"),
+        enabled: true,
+        backs_input: false,
+        recent,
+    };
+    let form = Form::from_rows(&rows).with_params(&[param(Some(vec!["b.xlsx".into(), "a.xlsx".into()]))]);
+    let f = form.get("src").unwrap();
+    assert!(matches!(&f.widget, Widget::Path { history: 3, recent, .. } if recent == &["b.xlsx", "a.xlsx"]));
+    let record = form.render_json();
+    assert_eq!((&record[0]["history"], &record[0]["recent"]), (&json!(3), &json!(["b.xlsx", "a.xlsx"])));
+    let unknown = Form::from_rows(&rows).with_params(&[param(None)]);
+    assert!(matches!(&unknown.get("src").unwrap().widget, Widget::Path { recent, .. } if recent.is_empty()));
 }
 
 #[test]
@@ -354,6 +382,39 @@ fn plot_rows_draw_each_series_against_x_or_its_index() {
     assert_eq!(record[0]["format"], json!("plot"));
     assert_eq!(record[1]["series"], json!([[[0.0, 1.0], [5.0, 6.5]]]));
     assert_eq!(record[2]["series"], json!([]));
+}
+
+#[test]
+fn a_form_shows_what_its_displays_show_now() {
+    let rows = vec![
+        json!({"kind": "display", "name": "grid", "role": "DISPLAY", "format": "table", "columns": ["a"], "default": []}),
+        json!({"kind": "display", "name": "small", "role": "DISPLAY", "format": "table", "default": []}),
+        json!({"kind": "display", "name": "note", "role": "DISPLAY", "default": "idle"}),
+        json!({"kind": "text", "name": "edit", "default": "kept"}),
+    ];
+    let summary = json!({"$table": {"rows": 1000, "cols": 6, "shape": [1000, 2, 3], "dtype": "float64",
+                                    "columns": []}});
+    let displays = std::collections::BTreeMap::from([
+        ("grid".to_string(), summary.clone()),
+        ("small".to_string(), json!([[1, true], [null, "x"]])),
+        ("note".to_string(), json!(3)),
+        ("edit".to_string(), json!("not a display")),
+    ]);
+    let form = Form::from_rows(&rows).with_displays(&displays, 7);
+    let grid = &form.get("grid").unwrap().value;
+    assert_eq!(grid["$table"]["rows"], json!(1000), "an array stays its size: no cells here");
+    assert_eq!(grid["$table"]["read"], json!(7), "marked with the describe that read it");
+    assert_ne!(
+        Form::from_rows(&rows).with_displays(&displays, 8).get("grid").unwrap().value,
+        *grid,
+        "a new array the same size is a new value"
+    );
+    assert_eq!(form.get("small").unwrap().value, json!({"columns": ["", ""], "rows": [[1, true], [null, "x"]]}));
+    assert_eq!(form.get("note").unwrap().value, json!("3"));
+    assert_eq!(form.get("edit").unwrap().value, json!("kept"), "only displays take a display value");
+    let record = form.render_json();
+    assert_eq!(record[0]["columns"], json!([]));
+    assert_eq!(record[0]["value"]["$table"]["shape"], json!([1000, 2, 3]));
 }
 
 #[test]

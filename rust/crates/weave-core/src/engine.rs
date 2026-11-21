@@ -192,6 +192,11 @@ pub struct Param {
     pub persist: bool,
     /// Whether the control takes edits and presses (`ui.set_enabled`).
     pub enabled: bool,
+    /// How many recent paths a path control keeps (0: none).
+    pub history: usize,
+    /// Those paths, newest first ([`Engine::remember`]); saved with the
+    /// node as `path_history`.
+    pub recent: Vec<String>,
 }
 
 /// A node's per-port values besides its cache, which a host may own
@@ -536,6 +541,8 @@ impl Engine {
                     default: p.default.clone(),
                     persist: p.persist,
                     enabled: p.enabled,
+                    history: p.history,
+                    recent: Vec::new(),
                 },
             );
         }
@@ -1112,6 +1119,32 @@ impl Engine {
         Ok(())
     }
 
+    /// Put `path` first among the recent paths of the path control `name`
+    /// (moved there if it was already in them), keeping as many as the
+    /// control keeps. A control without a history, or a blank path, keeps
+    /// nothing. Nothing goes dirty: the list is the node's, not an input.
+    pub fn remember(&mut self, id: NodeId, name: &str, path: &str) -> Result<(), EngineError> {
+        let param =
+            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
+        let path = path.trim();
+        if param.history == 0 || path.is_empty() {
+            return Ok(());
+        }
+        param.recent.retain(|p| p != path);
+        param.recent.insert(0, path.to_string());
+        param.recent.truncate(param.history);
+        Ok(())
+    }
+
+    /// Replace the recent paths of `name` (a saved node's), cut to what
+    /// the control keeps.
+    pub fn set_recent(&mut self, id: NodeId, name: &str, paths: Vec<String>) -> Result<(), EngineError> {
+        let param =
+            self.node_mut(id)?.params.get_mut(name).ok_or_else(|| EngineError::NoParam(id, name.into()))?;
+        param.recent = paths.into_iter().filter(|p| !p.trim().is_empty()).take(param.history).collect();
+        Ok(())
+    }
+
     /// Set a parameter without dirtying anything (restoring a saved node).
     pub fn set_param_quiet(&mut self, id: NodeId, name: &str, value: Value) -> Result<(), EngineError> {
         let param =
@@ -1572,6 +1605,8 @@ impl Engine {
                         default: spec.default,
                         persist: spec.persist,
                         enabled: p.enabled,
+                        history: spec.history,
+                        recent: p.recent.into_iter().take(spec.history).collect(),
                     },
                     None => {
                         let value =
@@ -1585,6 +1620,8 @@ impl Engine {
                             default: spec.default,
                             persist: spec.persist,
                             enabled: spec.enabled,
+                            history: spec.history,
+                            recent: Vec::new(),
                         }
                     }
                 };
@@ -2139,9 +2176,12 @@ impl Engine {
         node.params = params
             .into_iter()
             .map(|(name, role, value)| {
-                // A control keeps its enabled flag across a re-sync.
-                let enabled = node.params.get(&name).map_or(true, |p| p.enabled);
-                (name, Param { role, default: value.clone(), value, persist: false, enabled })
+                // A control keeps its enabled flag (and its recent paths)
+                // across a re-sync.
+                let old = node.params.get(&name);
+                let enabled = old.map_or(true, |p| p.enabled);
+                let (history, recent) = old.map_or((0, Vec::new()), |p| (p.history, p.recent.clone()));
+                (name, Param { role, default: value.clone(), value, persist: false, enabled, history, recent })
             })
             .collect();
         Ok(())

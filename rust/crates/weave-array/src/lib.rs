@@ -14,5 +14,6 @@
 
 pub mod array;
 pub mod ffi;
+pub mod text;
 
 pub use array::{Array, ArrayError, Buffer, DType, Element, Validity};

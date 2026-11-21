@@ -521,21 +521,21 @@
       "suite": "weave.plugins.polars.nodes.excel",
       "file": "weave/plugins/polars/nodes/excel.py",
       "state_api": 1,
-      "signature": "sha256:2a43f913b5d0b827e82b288020f8e76443a448a7b1236325e3ef33f38080411d",
-      "declaration_signature": "sha256:2403b33e3c6d1b4dfe443efb9dc80b001f4293ddf8775da5b508029cd2e45027"
+      "signature": "sha256:a62d8ff7dae02ad8f346df1df0a4ad697cfc06c4f6adbd05897897269119aa05",
+      "declaration_signature": "sha256:d38981e07480b49d008cf55c8bb24596ff87c522c4a1faf8821cf2d902e45d9e"
     },
     "PolarsExcelWriterNode": {
       "suite": "weave.plugins.polars.nodes.excel",
       "file": "weave/plugins/polars/nodes/excel.py",
       "state_api": 1,
-      "signature": "sha256:8d1aadfe3abd4799643e4697b8e02c5278702955e0c81d9cdf4818cd970cdd65",
-      "declaration_signature": "sha256:9111a6d060a4a502f18605f8d75a85fe2f1a4880ecf6314056e7df1cddb0a581"
+      "signature": "sha256:a883c754a821b9dbff746f85eaf09003c1256277d63d572d8996bae0d81f83ba",
+      "declaration_signature": "sha256:0e6efc22c855727fa27afec38bce6754c9e52f685fe4dd81490455015da5a6a5"
     },
     "PolarsTableViewNode": {
       "suite": "weave.plugins.polars.nodes.tableview",
       "file": "weave/plugins/polars/nodes/tableview.py",
       "state_api": 1,
-      "signature": "sha256:c4af0ca38306c5822e3a119b0ca5f8ced118d9c853e6c9fe90c89b00b4582ba1",
+      "signature": "sha256:d1b493084baf878d9575d2ff4e6cbedd914bb2bd46d42a4c36c70cf4c9783b1d",
       "declaration_signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b"
     },
     "PoolMonitorNode": {

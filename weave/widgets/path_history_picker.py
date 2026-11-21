@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, List, Literal, Optional
 
 from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QLineEdit, QWidget
 
 from weave.widgets.composite_value import CompositeValueWidget
 from weave.widgets.sync_button import SyncButton
@@ -37,12 +37,15 @@ class PathHistoryPicker(CompositeValueWidget):
         parent: Optional[QWidget] = None,
         mode: Literal["folder", "file", "save_file"] = "folder",
         filters: Optional[List[str]] = None,
+        keep: Optional[int] = None,
     ) -> None:
         if mode not in ("folder", "file", "save_file"):
             raise ValueError("mode must be 'folder', 'file' or 'save_file'.")
         super().__init__(parent)
         self._mode = mode
         self._filters = list(filters) if filters is not None else []
+        if keep is not None:
+            self.MAX_HISTORY = int(keep)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -68,6 +71,17 @@ class PathHistoryPicker(CompositeValueWidget):
         self._combo.lineEdit().editingFinished.connect(self._commit_current)
         self._combo.activated.connect(self._on_activated)
         self.btn_browse.clicked.connect(self._open_dialog)
+
+    @property
+    def line_edit(self) -> QLineEdit:
+        """The text field (as on :class:`PathPickerWidget`)."""
+        return self._combo.lineEdit()
+
+    def get_path(self) -> str:
+        return self.get_value()
+
+    def set_path(self, path: Any) -> None:
+        self.set_value("" if path is None else str(path))
 
     # -- history ---------------------------------------------------------
 
@@ -137,6 +151,6 @@ class PathHistoryPicker(CompositeValueWidget):
 
     __mirror__ = MirrorContract(
         clone=lambda src, _b: PathHistoryPicker(
-            mode=src._mode, filters=list(src._filters),
+            mode=src._mode, filters=list(src._filters), keep=src.MAX_HISTORY,
         )
     )

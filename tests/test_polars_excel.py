@@ -109,36 +109,98 @@ def test_failed_write_keeps_the_old_file(tmp_path, monkeypatch):
     assert path.read_bytes() == before
 
 
-def test_reader_node(qt_app, tmp_path):
+def _headless(defn):
+    from weave.spec.headless import instantiate
+
+    return instantiate(defn)
+
+
+def test_reader_node(tmp_path):
     from weave.plugins.polars.nodes.excel import PolarsExcelReaderNode
 
     path = tmp_path / "book.xlsx"
     excel_io.write_excel({"First": _frame(), "Second": _frame().head(2)}, path)
-    node = PolarsExcelReaderNode()
-    try:
-        out = node.compute({"path": str(path), "sheet": "", "has_header": True})
-        assert out["sheets"] == ["First", "Second"]
-        assert out["table"].equals(_frame())
-        out = node.compute({"path": str(path), "sheet": "Second", "has_header": True})
-        assert out["table"].height == 2
-        with pytest.raises(RuntimeError, match="no sheet 'Third'"):
-            node.compute({"path": str(path), "sheet": "Third"})
-        assert node.compute({"path": ""}) == {"table": None, "sheets": None}
-    finally:
-        node.cleanup()
+    node = _headless(PolarsExcelReaderNode)
+    out = node.compute({"path": str(path), "sheet": "", "has_header": True})
+    assert out["sheets"] == ["First", "Second"]
+    assert out["table"].equals(_frame())
+    assert node.displays["status"].startswith("book.xlsx [First]: 3 rows x 5 columns")
+    out = node.compute({"path": str(path), "sheet": "Second", "has_header": True})
+    assert out["table"].height == 2
+    with pytest.raises(RuntimeError, match="no sheet 'Third'"):
+        node.compute({"path": str(path), "sheet": "Third"})
+    assert node.displays["status"].startswith("Failed: book.xlsx has no sheet 'Third'")
+    assert node.compute({"path": ""}) == {"table": None, "sheets": None}
+    assert node.displays["status"] == "Pick a workbook."
 
 
-def test_writer_node(qt_app, tmp_path):
+def test_writer_node(tmp_path):
     from weave.plugins.polars.nodes.excel import PolarsExcelWriterNode
 
-    node = PolarsExcelWriterNode()
+    node = _headless(PolarsExcelWriterNode)
+    out = node.compute({"table": _frame(), "target": str(tmp_path / "saved"),
+                        "sheet": "Data", "writer": "auto", "autofit": False})
+    assert out["path"].endswith("saved.xlsx")
+    assert excel_io.read_excel(out["path"], "Data").equals(_frame())
+    assert "rows x 5 columns" in node.displays["status"]
+    with pytest.raises(RuntimeError, match="Nothing to save"):
+        node.compute({"table": None, "target": str(tmp_path / "x.xlsx")})
+    assert node.displays["status"].startswith("Failed: Nothing to save")
+
+
+def test_the_writer_saves_on_save_only(tmp_path):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.plugins.polars.nodes.excel import PolarsExcelWriterNode
+
+    node = _headless(PolarsExcelWriterNode)
+    src = HeadlessNode(outputs=["out"])
+    src.set_output("out", _frame())
+    connect(src.output("out"), node.input("table"))
+    target = tmp_path / "manual.xlsx"
+    node.set_param("target", str(target))
+    node.request_data("path")
+    assert not target.exists(), "a manual node does not save on its own"
+    node.click("btn_save")
+    assert excel_io.read_excel(target).equals(_frame())
+
+
+@pytest.mark.parametrize("cls, name", [("PolarsExcelReaderNode", "path"),
+                                       ("PolarsExcelWriterNode", "target")])
+def test_each_file_field_remembers_twelve_paths(cls, name):
+    from weave.plugins.polars.nodes import excel
+
+    node = _headless(getattr(excel, cls))
+    for i in range(14):
+        node.set_param(name, f"book{i}.xlsx", remember=True)
+    node.set_param(name, "book12.xlsx", remember=True)
+    recent = node.path_history[name]
+    assert recent[0] == "book12.xlsx" and len(recent) == excel.PATH_HISTORY
+    assert recent.count("book12.xlsx") == 1, "a path is remembered once"
+    assert "book0.xlsx" not in recent, "the oldest go"
+    again = _headless(getattr(excel, cls))
+    again.restore_state(node.get_state())
+    assert again.path_history == {name: recent}, "saved with the node"
+
+
+def test_a_saved_hand_written_reader_restores(qt_app):
+    """A graph saved by the Qt node: the value under widget_data, the
+    history as a plain list -- it lands in the file field's history."""
+    from weave.plugins.polars.nodes.excel import PolarsExcelReaderNode
+    from weave.spec.registration import canvas_class
+    from weave.widgets.path_history_picker import PathHistoryPicker
+
+    node = canvas_class(PolarsExcelReaderNode)()
     try:
-        out = node.compute({"table": _frame(), "target": str(tmp_path / "saved"),
-                            "sheet": "Data", "writer": "auto", "autofit": False})
-        assert out["path"].endswith("saved.xlsx")
-        assert excel_io.read_excel(out["path"], "Data").equals(_frame())
-        assert "rows x 5 columns" in node._sync_status
-        with pytest.raises(RuntimeError, match="Nothing to save"):
-            node.compute({"table": None, "target": str(tmp_path / "x.xlsx")})
+        picker = node._widget_core.get_widget("path")
+        assert isinstance(picker, PathHistoryPicker)
+        state = node.get_state()
+        state["widget_data"]["path"] = "C:/data/b.xlsx"
+        state["widget_data"]["sheet"] = "Second"
+        state["path_history"] = ["C:/data/b.xlsx", "C:/data/a.xlsx"]
+        node.restore_state(state)
+        assert picker.get_path() == "C:/data/b.xlsx"
+        assert node._widget_core.get_widget("sheet").text() == "Second"
+        assert picker.history() == ["C:/data/b.xlsx", "C:/data/a.xlsx"]
+        assert node.get_state()["path_history"] == {"path": ["C:/data/b.xlsx", "C:/data/a.xlsx"]}
     finally:
         node.cleanup()

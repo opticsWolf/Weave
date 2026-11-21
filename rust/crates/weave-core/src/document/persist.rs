@@ -327,6 +327,9 @@ impl Document {
         doc.insert("inputs".into(), ports_json(eng.inputs(id)?));
         doc.insert("outputs".into(), ports_json(eng.outputs(id)?));
         doc.insert("params".into(), J::Object(params));
+        if let Some(recent) = crate::serial::path_history_json(eng, id) {
+            doc.insert("path_history".into(), recent);
+        }
         // A dynamic node's facts (R6): a load rebuilds its shape from them
         // before its values are put back. A static node writes none.
         let facts = eng.facts(id)?;
@@ -529,6 +532,7 @@ impl Document {
                                 default: Value::from_json(value),
                                 persist: true,
                                 enabled: true,
+                                history: 0,
                             })
                             .collect(),
                         ..Default::default()
@@ -570,6 +574,14 @@ impl Document {
             }
             if !record.is_none() {
                 eng.set_kernel_state(id, &record)?;
+            }
+            // The document's own copy; else the one in a Qt canvas node's
+            // record (its widgets keep the list there).
+            let recent = doc
+                .get("path_history")
+                .or_else(|| raw.get("state").and_then(|s| s.get("path_history")));
+            if let Some(recent) = recent.filter(|_| !placeholder) {
+                crate::serial::restore_path_history(eng, id, recent);
             }
             let state = doc.get("state").and_then(J::as_str).and_then(NodeState::parse);
             if let Some(state) =

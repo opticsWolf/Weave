@@ -47,6 +47,7 @@ pub mod python {
 }
 pub mod ops;
 pub mod server;
+pub mod table;
 
 use std::collections::VecDeque;
 
@@ -572,7 +573,50 @@ fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError>
     }))
 }
 
-fn node_detail(eng: &Engine, doc: &Document, id: NodeId, pending: &mut Pending) -> Result<J, RpcError> {
+/// The table displays of *kind*'s declaration, with their declared column
+/// names (`format: "table"` display rows).
+fn declared_tables(s: &mut dyn Session, kind: &str) -> Result<Vec<(String, Vec<String>)>, RpcError> {
+    let Some(decl) = s.kinds()?.into_iter().find(|d| d["kind"].as_str() == Some(kind)) else {
+        return Ok(Vec::new());
+    };
+    let rows = decl.get("controls").and_then(J::as_array).cloned().unwrap_or_default();
+    Ok(rows
+        .iter()
+        .filter(|r| r["kind"] == "display" && r["format"] == "table")
+        .filter_map(|r| {
+            let names = r["columns"].as_array().map(|c| c.iter().map(table::json_text).collect()).unwrap_or_default();
+            Some((r["name"].as_str()?.to_string(), names))
+        })
+        .collect())
+}
+
+/// `node.describe`'s displays once the graph is released: a display
+/// holding an array (set aside in *arrays*, described by its size) stays
+/// so only when it is a table display; any other gets its value.
+fn settle_array_displays(out: &mut J, arrays: Vec<(String, Value)>, s: &mut dyn Session) -> Result<(), RpcError> {
+    if arrays.is_empty() {
+        return Ok(());
+    }
+    let kind = out["kind"].as_str().unwrap_or_default().to_string();
+    let tables = declared_tables(s, &kind)?;
+    for (name, value) in arrays {
+        if !tables.iter().any(|(t, _)| *t == name) {
+            out["displays"][name.as_str()] = s.value_json(&value);
+        }
+    }
+    Ok(())
+}
+
+/// One node in full. With *arrays* (a client that may read `node.table`),
+/// a display holding an array is described by its size and set aside
+/// there, not sent whole.
+fn node_detail(
+    eng: &Engine,
+    doc: &Document,
+    id: NodeId,
+    pending: &mut Pending,
+    mut arrays: Option<&mut Vec<(String, Value)>>,
+) -> Result<J, RpcError> {
     let mut out = node_summary(eng, doc, id)?;
     let uid = eng.uid(id)?;
     for input in out["inputs"].as_array_mut().into_iter().flatten() {
@@ -595,13 +639,27 @@ fn node_detail(eng: &Engine, doc: &Document, id: NodeId, pending: &mut Pending) 
         .params(id)?
         .iter()
         .map(|(name, p)| {
-            json!({"name": name, "role": p.role.name(), "value": pending.put(&p.value),
+            let mut row = json!({"name": name, "role": p.role.name(), "value": pending.put(&p.value),
                    "default": pending.put(&p.default), "enabled": p.enabled,
-                   "persisted": p.persist, "backs_input": p.role.backs_input()})
+                   "persisted": p.persist, "backs_input": p.role.backs_input()});
+            // A path control with a history: its recent paths, newest first.
+            if p.history > 0 {
+                row["recent"] = json!(p.recent);
+            }
+            row
         })
         .collect();
-    let displays: Map<String, J> =
-        eng.displays(id)?.iter().map(|(k, v)| (k.clone(), pending.put(v))).collect();
+    let mut displays = Map::new();
+    for (k, v) in eng.displays(id)? {
+        let shown = match (arrays.as_deref_mut(), table::table_array(v)) {
+            (Some(set_aside), Some((a, columns))) => {
+                set_aside.push((k.clone(), v.clone()));
+                table::summary(a, &columns)
+            }
+            _ => pending.put(v),
+        };
+        displays.insert(k.clone(), shown);
+    }
     let error = eng.last_error(id)?.map(|e| json!({"message": e.message, "traceback": e.traceback}));
     out["params"] = J::Array(params);
     out["displays"] = J::Object(displays);
@@ -972,13 +1030,50 @@ impl Control {
                 let uid = p.str("uid")?;
                 let mut out = J::Null;
                 let mut pending = Pending::default();
+                // Under the draft, an array table display is read by window
+                // (`node.table`); a 1.0 client gets every display whole.
+                let mut arrays = Vec::new();
+                let drafts = self.drafts;
                 s.graph(&mut |eng, doc| {
                     let id = doc.resolve(eng, &uid)?;
-                    out = node_detail(eng, doc, id, &mut pending)?;
+                    out = node_detail(eng, doc, id, &mut pending, drafts.then_some(&mut arrays))?;
                     Ok(())
                 })?;
                 std::mem::take(&mut pending).resolve(&mut out, s);
+                settle_array_displays(&mut out, arrays, s)?;
                 Ok(out)
+            }
+            "node.table" => {
+                let uid = p.str("uid")?;
+                let name = p.str("name")?;
+                let count = |key: &str| -> Result<Option<usize>, RpcError> {
+                    match p.int(key)? {
+                        Some(n) if n < 0 => Err(RpcError::params(format!("node.table: \"{key}\" must be ≥ 0"))),
+                        n => Ok(n.map(|n| n as usize)),
+                    }
+                };
+                let (row, rows, col, cols) = (count("row")?, count("rows")?, count("column")?, count("columns")?);
+                let mut shown: Option<Value> = None;
+                let mut kind = String::new();
+                s.graph(&mut |eng, doc| {
+                    let id = doc.resolve(eng, &uid)?;
+                    kind = eng.class_name(id)?.to_string();
+                    shown = eng.displays(id)?.get(&name).cloned();
+                    Ok(())
+                })?;
+                let Some(shown) = shown else {
+                    return Err(RpcError::params(format!("node.table: {uid} has no display {name:?}")));
+                };
+                let declared = declared_tables(s, &kind)?
+                    .into_iter()
+                    .find(|(t, _)| *t == name)
+                    .map(|(_, c)| c)
+                    .unwrap_or_default();
+                let (row, col) = (row.unwrap_or(0), col.unwrap_or(0));
+                Ok(match table::table_array(&shown) {
+                    Some((a, given)) => table::array_window(a, &given, &declared, row, rows, col, cols),
+                    None => table::rows_window(&s.value_json(&shown), &declared, row, rows, col, cols),
+                })
             }
             "graph.kinds" => {
                 let mut kinds = s.kinds()?;
@@ -1222,6 +1317,30 @@ impl Control {
                     Ok(())
                 })?;
                 Ok(json!({"value": s.value_json(&now_value), "changed": !same}))
+            }
+            "param.remember" => {
+                let (uid, name) = (p.str("uid")?, p.str("name")?);
+                let path = p.opt_str("path")?;
+                let mut recent = Vec::new();
+                s.graph(&mut |eng, doc| {
+                    let id = doc.resolve(eng, &uid)?;
+                    let param = eng.params(id)?.get(&name).ok_or_else(|| EngineError::NoParam(id, name.clone()))?;
+                    if param.history == 0 {
+                        return Err(RpcError::new(
+                            RpcError::REFUSED,
+                            format!("{name:?} keeps no history (Path(history=N))"),
+                        ));
+                    }
+                    let picked = match (&path, &param.value) {
+                        (Some(p), _) => p.clone(),
+                        (None, Value::Str(v)) => v.to_string(),
+                        (None, _) => String::new(),
+                    };
+                    eng.remember(id, &name, &picked)?;
+                    recent = eng.params(id)?[name.as_str()].recent.clone();
+                    Ok(())
+                })?;
+                Ok(json!({"recent": recent}))
             }
             "node.rename" => {
                 let (uid, title) = (p.str("uid")?, p.str("title")?);

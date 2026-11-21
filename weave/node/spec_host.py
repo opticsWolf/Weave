@@ -36,7 +36,7 @@ from weave.node.multiprocess import MultiprocessingManualNode, MultiprocessingNo
 from weave.node.threaded import ThreadedManualNode, ThreadedNode
 from weave.node.port_utils import ConnectionFactory, PortUtils
 from weave.spec.definition import Execution, NodeDef
-from weave.spec.fields import Action, Control
+from weave.spec.fields import Action, Control, histories_from_state, history_keeps
 from weave.spec.structure import Layout, RowKey, StructureTracker
 from weave.widgetcore.adapter import generic_set
 from weave.widgetcore.spec_render import (bind_control, create_row_widget,
@@ -461,6 +461,14 @@ class _SpecHostMixin:
         extra = self.logic.get_state()
         if extra:
             state["logic_state"] = extra
+        histories = {}
+        for name in history_keeps(self.layout.controls):
+            widget = self._widget_core.get_widget(name)
+            recent = widget.history() if hasattr(widget, "history") else []
+            if recent:
+                histories[name] = recent
+        if histories:
+            state["path_history"] = histories
         return state
 
     def restore_state(self, state: Dict[str, Any]) -> None:
@@ -480,6 +488,10 @@ class _SpecHostMixin:
                 self._restoring_structure = False
         if "logic_state" in state:
             self.logic.set_state(state["logic_state"])
+        for name, recent in histories_from_state(state, history_keeps(self.layout.controls)).items():
+            widget = self._widget_core.get_widget(name)
+            if hasattr(widget, "set_history"):
+                widget.set_history(recent)
 
     # ── teardown ────────────────────────────────────────────────────
 

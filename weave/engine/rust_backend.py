@@ -246,9 +246,10 @@ def _spec_of(defn: Type[Any]) -> Tuple[list, list, list]:
 def _layout_spec(layout: Any) -> Tuple[list, list, list]:
     """``(inputs, outputs, params)`` of one shape (a ``Layout``), as the
     engine takes them (see ``weave.spec.headless.ParamStore`` for the
-    rules). Each parameter is ``(name, role, default, persist, enabled)``;
+    rules). Each parameter is ``(name, role, default, persist, enabled)``,
+    plus how many recent paths it keeps for a ``Path`` with a history;
     an ``Action`` is an ``ACTION`` parameter whose value is its label."""
-    from weave.spec.fields import Action, ValueControl
+    from weave.spec.fields import Action, Path, ValueControl
     inputs = [(p.name, p.datatype) for p in layout.inputs]
     outputs = [(p.name, p.datatype) for p in layout.outputs]
     params = []
@@ -256,6 +257,9 @@ def _layout_spec(layout: Any) -> Tuple[list, list, list]:
         enabled = bool(getattr(control, "enabled", True))
         if isinstance(control, Action):
             params.append((control.name, "ACTION", control.label or control.name, False, enabled))
+        elif isinstance(control, Path) and control.history:
+            params.append((control.name, layout.role_of(control), control.initial(), True, enabled,
+                           control.history))
         elif isinstance(control, ValueControl):
             params.append((control.name, layout.role_of(control), control.initial(), True, enabled))
         else:

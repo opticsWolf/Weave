@@ -824,3 +824,45 @@ fn evaluating_a_node_whose_gather_runs_upstream_leaves_it_clean() {
     assert_eq!(eng.request(s, "out").unwrap(), Value::Float(6.0));
     assert_eq!((src_runs.load(Ordering::SeqCst), runs.load(Ordering::SeqCst)), (1, 1), "nothing ran twice");
 }
+
+/// A reader with a file path that keeps three recent paths, and a plain one.
+fn reader(eng: &mut Engine) -> NodeId {
+    let mut spec = NodeSpec::new("Reader").output("out", "string");
+    spec.params.push(weave_core::node::ParamSpec {
+        name: "path".into(),
+        role: Role::Internal,
+        default: Value::str(""),
+        persist: true,
+        enabled: true,
+        history: 3,
+    });
+    spec = spec.param("plain", Role::Internal, Value::str(""));
+    eng.add_node(&spec, Box::new(FnKernel(|i: &ValueMap, _: &mut Context| out("out", i["path"].clone()))))
+}
+
+#[test]
+fn a_path_with_a_history_remembers_the_newest_first_and_saves_them() {
+    let mut eng = Engine::new();
+    let r = reader(&mut eng);
+    eng.evaluate(r).unwrap();
+    for p in ["a", "b", "c", "a", "d", "  "] {
+        eng.remember(r, "path", p).unwrap();
+    }
+    let recent = |eng: &Engine| eng.params(r).unwrap()["path"].recent.clone();
+    assert_eq!(recent(&eng), ["d", "a", "c"], "moved to the front, cut to three, blanks skipped");
+    assert!(!eng.is_dirty(r).unwrap(), "remembering is not an edit");
+    eng.remember(r, "plain", "x").unwrap();
+    assert!(eng.params(r).unwrap()["plain"].recent.is_empty(), "no history: nothing kept");
+    assert!(eng.remember(r, "nope", "x").is_err());
+
+    let saved = serial::path_history_json(&eng, r).expect("something to save");
+    assert_eq!(saved, serde_json::json!({"path": ["d", "a", "c"]}));
+    let mut again = Engine::new();
+    let r2 = reader(&mut again);
+    assert_eq!(serial::path_history_json(&again, r2), None);
+    serial::restore_path_history(&mut again, r2, &saved);
+    assert_eq!(recent(&again), ["d", "a", "c"]);
+    // The hand-written Excel nodes saved a plain list: the first history control's.
+    serial::restore_path_history(&mut again, r2, &serde_json::json!(["x", "", "y", "z", "w"]));
+    assert_eq!(again.params(r2).unwrap()["path"].recent, ["x", "y", "z"]);
+}

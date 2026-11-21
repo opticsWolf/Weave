@@ -263,6 +263,39 @@ fn a_path_field_is_a_text_input_with_a_browse_button(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    // No native kind keeps a path history: declare arithmetic's text row as
+    // one, and give it the recent paths a `node.describe` would report.
+    let kind = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&m].kind.clone());
+    s.view.update(&mut s.vcx, |w, _| {
+        let decl = w.canvas.kinds.get_mut(&kind).expect("the kind is listed");
+        let row = decl["controls"].as_array_mut().unwrap().iter_mut().find(|c| c["name"] == "op").unwrap();
+        row["kind"] = json!("path");
+        row["history"] = json!(4);
+    });
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_none(), "nothing remembered: no menu");
+    s.view.update(&mut s.vcx, |w, _| {
+        let node = w.canvas.graph.nodes.get_mut(&m).unwrap();
+        let p = node.params.iter_mut().find(|p| p.name == "op").unwrap();
+        p.recent = Some(vec!["Subtract (A - B)".into(), "Add (A + B)".into()]);
+    });
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_some(), "on the node");
+    click(&mut s, format!("header:{m}"));
+    assert!(s.vcx.debug_bounds("field:op:recent").is_some(), "and in the inspector");
+    // A recent path picked from the menu becomes the value.
+    let f = s.view.read_with(&s.vcx, |w, _| {
+        w.canvas.form(&m).unwrap().fields.into_iter().find(|f| f.name.as_deref() == Some("op")).unwrap()
+    });
+    s.view.update(&mut s.vcx, |w, cx| w.choose_path(&m, &f, "Subtract (A - B)", cx));
+    assert_eq!(param(&mut s, &m, "op"), json!("Subtract (A - B)"));
+}
+
+#[gpui_kit::test]
 fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
@@ -444,6 +477,86 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
     assert_eq!(param(&mut s, &m, "op"), json!([[1, 4.0]]), "the edited cell");
     click(&mut s, format!("header:{m}"));
     assert!(s.vcx.debug_bounds("field:op:items").is_some(), "in the inspector");
+}
+
+/// A native document whose nodes all display a `rows` × 3 array on `grid`
+/// (as `node.describe` reports one under weave-control 1.1-draft), with
+/// the `node.table` windows asked for kept in *asked*.
+struct ArrayDisplay {
+    inner: Local,
+    rows: usize,
+    asked: std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>,
+}
+
+impl Client for ArrayDisplay {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        let n = self.rows;
+        match method {
+            "node.table" => {
+                let row = params["row"].as_u64().unwrap_or(0) as usize;
+                let end = params["rows"].as_u64().map_or(n, |k| (row + k as usize).min(n));
+                if end > row {
+                    self.asked.borrow_mut().push((row, end - row));
+                }
+                let cells: Vec<J> = (row..end).map(|r| json!([format!("{r},0"), format!("{r},1"), format!("{r},2")])).collect();
+                Ok(json!({"rows": n, "cols": 3, "row": row, "column": 0, "columns": ["a", "1", "2"], "cells": cells}))
+            }
+            "node.describe" => {
+                let mut out = self.inner.call(method, params)?;
+                out["displays"]["grid"] =
+                    json!({"$table": {"rows": n, "cols": 3, "shape": [n, 3], "dtype": "float64", "columns": []}});
+                Ok(out)
+            }
+            _ => self.inner.call(method, params),
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_array_table_display_reads_only_the_rows_it_draws(cx: &mut TestAppContext) {
+    use lace_widgets::views::Value;
+    const ROWS: usize = 1_000_000;
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let client = ArrayDisplay { inner: Local::native(), rows: ROWS, asked: asked.clone() };
+    let mut s = open(cx, Box::new(client));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    redeclare_op(
+        &mut s,
+        &m,
+        json!({"kind": "number"}),
+        Some(json!({"kind": "display", "name": "grid", "role": "DISPLAY", "format": "table",
+                    "columns": ["a"], "default": []})),
+    );
+    let m = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.last().cloned()).unwrap();
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:grid:items"))).is_some(), "the table on the node");
+    let grid = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).expect("a table model");
+    let fetched = |asked: &std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>| -> usize {
+        asked.borrow().iter().map(|w| w.1).sum()
+    };
+    s.vcx.update(|_, cx| {
+        let g = grid.read(cx);
+        assert!(g.is_lazy());
+        assert_eq!(g.len(), ROWS);
+        assert_eq!(g.headers().to_vec(), vec!["a", "1", "2"]);
+        assert_eq!(g.value(0, 1), Value::from("0,1"), "the rows on screen are read");
+        assert!(!g.is_loaded(500_000), "the rest are not");
+    });
+    assert!(fetched(&asked) < 2_000, "a window, not the array: {:?}", asked.borrow());
+    // Scrolled half-way: that window is read, and only it.
+    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "grid", "node")).expect("a table view");
+    let before = fetched(&asked);
+    s.vcx.update(|_, cx| view.update(cx, |v, cx| v.select(500_000, cx)));
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+    s.vcx.update(|_, cx| assert_eq!(grid.read(cx).value(500_000, 2), Value::from("500000,2")));
+    assert!(fetched(&asked) - before < 2_000, "{:?}", asked.borrow());
+    // A new array (another describe): the same view, read again.
+    call(&mut s, "node.rename", json!({"uid": m, "title": "Again"}));
+    refresh(&mut s);
+    let again = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "grid", "node")).expect("a table view");
+    assert_eq!(again.entity_id(), view.entity_id(), "it keeps its view and scroll");
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "grid", "node")).unwrap();
+    assert_eq!(model.entity_id(), grid.entity_id());
 }
 
 #[gpui_kit::test]

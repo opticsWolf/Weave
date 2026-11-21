@@ -6,33 +6,33 @@ Copyright (c) 2026 opticsWolf
 
 SPDX-License-Identifier: AGPL-3.0-only
 
-numpy_tableview_node.py
------------------------
+tableview.py
+------------
 Basic spreadsheet-style view node for NumPy arrays.
-Adheres to Weave Framework Custom Node V2 Rules and V6 Contracts.
+
+Declarative node (``docs/DECLARATIVE_NODES.md``): no Qt imports.  The
+array itself is the ``Display(format="table")`` value: it is not turned
+into rows of text, and a view reads only the cells it draws
+(:mod:`weave.widgets.table_source`), so the whole array is shown however
+large it is.  The layout is the hand-written table's: a scalar as one
+cell, a 1-D array as one column, N-D arrays with their trailing
+dimensions flattened into columns.
 """
 
+from __future__ import annotations
+
 from typing import Any, ClassVar, Dict, List, Optional
+
 import numpy as np
 
-from PySide6.QtWidgets import QFormLayout
-
-from weave.node.base import VerticalSizePolicy
-from weave.node.threaded import ThreadedNode
+from weave.engine.enums import VerticalSizePolicy
 from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-from weave.widgetcore.binding_policy import TRANSIENT
-
-# Import the separated custom widget
-from weave.plugins.numpy.widgets.numpy_table import NumpyTableWidget
+from weave.spec import ComputeContext, Display, Execution, Input, NodeDef
 
 
 @register_node
-class NumpyTableViewNode(ThreadedNode):
-    """
-    Renders incoming arrays into a scrollable 2D spreadsheet.
-    Evaluates completely off the UI thread per V2 strict UI isolation guidelines.
-    """
+class NumpyTableViewNode(NodeDef):
+    """Renders an incoming array as a scrollable 2-D table."""
 
     node_class:        ClassVar[str]                 = "NumPy"
     node_subclass:     ClassVar[str]                 = "Display"
@@ -42,72 +42,13 @@ class NumpyTableViewNode(ThreadedNode):
     node_icon:         ClassVar[Optional[str]]       = "table"
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.GROW_ONLY
 
-    def __init__(self, title: str = "Table View", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
+    execution = Execution.THREADED
+    inputs = (Input("A", "ndarray"),)
+    controls = (Display("table_data", format="table", default=()),)
 
-        # 1. Ports
-        self.add_input("A", datatype="ndarray")
-
-        # 2. Layout + WidgetCore
-        form = QFormLayout()
-        form.setContentsMargins(5, 5, 5, 5)
-        form.setSpacing(4)
-        self._widget_core = WidgetCore(layout=form)
-        self._widget_core.set_node(self)
-
-        # 3. Create Custom Widget & Mount it in the Form
-        self._table_widget = NumpyTableWidget()
-        form.addRow(self._table_widget)
-
-        # Register the widget strictly as a DISPLAY mechanism
-        self._widget_core.register_widget(
-            "table_data", self._table_widget,
-            role=PortRole.DISPLAY,
-            datatype="ndarray",
-            default=None,
-            add_to_layout=False,
-            policy=TRANSIENT
-        )
-
-        # 4. Mount Node Logic
-        self.set_content_widget(self._widget_core)
-
-        # 5. Patch render proxy
-        if hasattr(self._widget_core, 'patch_proxy'):
-            self._widget_core.patch_proxy()
-
-    def compute(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Background threaded pass-through (R9.3 applies: DO NOT touch QTableView here).
-        """
-        if self.is_compute_cancelled():
-            return {"table_data": None}
-
+    def compute(self, inputs: Dict[str, Any], ctx: ComputeContext) -> Dict[str, Any]:
         A_raw = inputs.get("A")
-        if A_raw is None:
-            return {"table_data": None}
-
-        A = np.asarray(A_raw)
-
-        return {"table_data": A}
-
-    def on_evaluate_finished(self) -> None:
-        """
-        Main thread sync (R9.6 applies).
-        Data processed by the background thread is safely pumped to the widget here.
-        """
-        super().on_evaluate_finished()
-
-        # Read the evaluated data from the node cache
-        data = self._get_cached_value("table_data")
-
-        # Safely push the array to the Table Model entirely on the main UI thread
-        # V6 Fix: Use push_display for DISPLAY roles to bypass the evaluation fence
-        if data is not None:
-            self._widget_core.push_display("table_data", data)
-
-    def cleanup(self) -> None:
-        """Teardown hooks per V2 §15."""
-        if hasattr(self, 'cancel_compute'):
-            self.cancel_compute()
-        super().cleanup()
+        if ctx.is_cancelled() or A_raw is None:
+            return {}                     # the table keeps what it showed
+        ctx.display("table_data", np.asarray(A_raw))   # the data itself, not text
+        return {}

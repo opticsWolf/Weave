@@ -10,7 +10,9 @@ TableValueWidget — rows of values under named columns.
 ======================================================
 
 The Qt renderer of the declared ``table`` control kind
-(:class:`weave.spec.fields.Table`) and of ``Display(format="table")``.
+(:class:`weave.spec.fields.Table`): a few rows to edit, one item per cell.
+``Display(format="table")`` is :mod:`weave.widgets.table_display`, a
+virtual view that draws only the visible cells.
 
 The value is a list of rows, each a list with one value per column.
 An edited cell keeps the type the cell had (an int stays an int when
@@ -27,22 +29,11 @@ from PySide6.QtWidgets import QAbstractItemView, QTableWidget, QTableWidgetItem,
 
 from weave.panel.mirror_contracts import MirrorContract
 from weave.widgets.composite_value import CompositeValueWidget
+from weave.widgets.table_source import shown as _shown, table_parts
 
 __all__ = ["TableValueWidget", "table_parts", "parse_like"]
 
 _VALUE = Qt.ItemDataRole.UserRole
-
-
-def table_parts(value: Any, columns: Sequence[str]) -> tuple[list[str], list[list[Any]]]:
-    """``(columns, rows)`` of a table value: bare rows under *columns*, or
-    a ``{"columns", "rows"}`` dict whose columns win."""
-    if isinstance(value, dict):
-        cols = [str(c) for c in (value.get("columns") or columns)]
-        rows = value.get("rows") or []
-    else:
-        cols, rows = [str(c) for c in columns], value or []
-    rows = [list(r) if isinstance(r, (list, tuple)) else [r] for r in rows]
-    return cols, rows
 
 
 def parse_like(old: Any, text: str) -> Any:
@@ -65,14 +56,6 @@ def parse_like(old: Any, text: str) -> Any:
         except ValueError:
             return text
     return text
-
-
-def _shown(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
 
 
 class TableValueWidget(CompositeValueWidget):

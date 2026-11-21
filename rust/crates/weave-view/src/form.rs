@@ -54,11 +54,15 @@ pub enum Widget {
     },
     /// A text field with a button that opens the system's file dialog:
     /// `mode` is `file`, `folder` or `save_file`; `filters` are Qt's
-    /// (`"Images (*.png *.jpg)"`).
+    /// (`"Images (*.png *.jpg)"`). With a `history` (`Path(history=N)`)
+    /// the field also offers its `recent` paths, newest first, which the
+    /// node keeps (`param.remember`).
     Path {
         mode: String,
         filters: Vec<String>,
         placeholder: String,
+        history: usize,
+        recent: Vec<String>,
     },
     /// Markdown text: shown rendered, edited as its source.
     Markdown,
@@ -345,6 +349,11 @@ impl Field {
             // Qt's list takes a list (anything else: none, or one item)
             // and holds each item as `str(item)` ("" for none).
             Widget::List { .. } => J::Array(list_items(value).into_iter().map(J::String).collect()),
+            // An array described by its size stays so: its cells are read
+            // by window (`node.table`), never held here.
+            Widget::Display { format: DisplayFormat::Table { .. }, .. } if value.get("$table").is_some() => {
+                value.clone()
+            }
             Widget::Display { format: DisplayFormat::Table { columns }, .. } => {
                 let (columns, rows) = table_parts(value, columns);
                 json!({"columns": columns, "rows": rows})
@@ -565,6 +574,8 @@ pub fn field(row: &J) -> Field {
                 .map(|f| f.iter().filter_map(J::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
             placeholder: st(row, "placeholder"),
+            history: row.get("history").and_then(J::as_u64).unwrap_or(0) as usize,
+            recent: Vec::new(),
         },
         "markdown" => Widget::Markdown,
         "code" => Widget::Code { language: language(row) },
@@ -675,9 +686,33 @@ impl Form {
                 if !matches!(f.widget, Widget::Display { muted: true, .. }) {
                     f.enabled = p.enabled;
                 }
+                if let (Widget::Path { recent, .. }, Some(now)) = (&mut f.widget, &p.recent) {
+                    recent.clone_from(now);
+                }
             }
         }
         self.apply_visibility();
+        self
+    }
+
+    /// What the node's displays show now (`NodeView::displays`), over the
+    /// defaults its parameters hold. *described* is the describe that read
+    /// them (`NodeView::described`): an array table carries it as
+    /// `"$table"."read"`, so a new array the same size as the last still
+    /// reads as a new value.
+    pub fn with_displays(mut self, displays: &BTreeMap<String, J>, described: usize) -> Form {
+        for (name, value) in displays {
+            let Some(f) = self.fields.iter_mut().find(|f| f.name.as_deref() == Some(name.as_str())) else {
+                continue;
+            };
+            if !matches!(f.widget, Widget::Display { .. }) {
+                continue;
+            }
+            f.value = f.widget_value(value);
+            if let Some(J::Object(table)) = f.value.get_mut("$table") {
+                table.insert("read".into(), json!(described));
+            }
+        }
         self
     }
 
@@ -782,10 +817,14 @@ impl Form {
                             }
                             o.insert("value".into(), f.value.clone());
                         }
-                        Widget::Path { mode, filters, placeholder } => {
+                        Widget::Path { mode, filters, placeholder, history, recent } => {
                             o.insert("mode".into(), json!(mode));
                             o.insert("filters".into(), json!(filters));
                             o.insert("placeholder".into(), json!(placeholder));
+                            if *history > 0 {
+                                o.insert("history".into(), json!(history));
+                                o.insert("recent".into(), json!(recent));
+                            }
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Markdown => {
@@ -823,8 +862,14 @@ impl Form {
                         }
                         Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                             o.insert("format".into(), json!("table"));
-                            o.insert("columns".into(), f.value["columns"].clone());
-                            o.insert("value".into(), f.value["rows"].clone());
+                            if let Some(table) = f.value.get("$table") {
+                                // An array: its size, not its cells.
+                                o.insert("columns".into(), table["columns"].clone());
+                                o.insert("value".into(), f.value.clone());
+                            } else {
+                                o.insert("columns".into(), f.value["columns"].clone());
+                                o.insert("value".into(), f.value["rows"].clone());
+                            }
                             o.insert("enabled".into(), json!(f.enabled));
                         }
                         Widget::Display { format, .. } => {

@@ -17,8 +17,9 @@ frame means, and an empty table is the weaker answer because it looks
 like a result.
 
 What is pinned here is that the wire owns the conversion, that a
-refusal names the wire, and that the view clears rather than keeping a
-frame that is no longer true.
+refusal names the wire, that the view clears rather than keeping a
+frame that is no longer true, and -- since the node is a definition --
+that the frame reaches the table display whole, read a window at a time.
 """
 
 from __future__ import annotations
@@ -61,9 +62,25 @@ def casting_on():
 
 
 def _view():
+    """The canvas node generated from the definition."""
     from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
+    from weave.spec.registration import canvas_class
 
-    return PolarsTableViewNode()
+    return canvas_class(PolarsTableViewNode)()
+
+
+def _headless(value=None, *, fed=True):
+    from weave.engine.headless import HeadlessNode, connect
+    from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
+    from weave.spec.headless import instantiate
+
+    node = instantiate(PolarsTableViewNode)
+    if fed:
+        src = HeadlessNode(outputs=["out"])
+        src.set_output("out", value)
+        connect(src.output("out"), node.input("table"))
+    node.request_data("table_data")
+    return node
 
 
 def _wired(payload, datatype="dict"):
@@ -106,20 +123,28 @@ def test_the_wire_delivers_a_frame_the_node_never_built(
     _canvas, _src, view = _wired(payload, datatype)
     _process_events()
 
-    frame = view._get_cached_value("table_data")
+    frame = view._widget_core.get_widget("table_data").get_value()
     assert isinstance(frame, pl.DataFrame), "the cast, not compute(), built it"
     assert frame.shape == shape
 
 
-def test_the_node_converts_nothing_itself():
-    """compute() is a pass-through, so the widget stays the only net.
+def test_a_frame_reaches_the_display_as_it_is():
+    """The frame itself is the display value: no copy, no rows of text."""
+    df = pl.DataFrame({"a": [1, 2], "b": ["x", None]})
+    node = _headless(df)
+    assert node.displays["table_data"] is df
+    assert node.displays["shape"] == "2 rows × 2 cols"
 
-    Called directly -- no wire, no cast -- a dict comes straight back
-    out. If this ever starts returning a DataFrame, conversion has crept
-    back into the node and the two answers can disagree again.
-    """
-    payload = {"a": [1, 2]}
-    assert _view().compute({"table": payload})["table_data"] is payload
+
+def test_only_a_casts_off_session_has_the_node_convert():
+    """With ``WEAVE_PORT_CASTS=0`` a dict arrives raw; the node still shows
+    it as a frame, and refuses text, which polars would read as a column
+    of characters."""
+    shown = _headless({"a": [1, 2]}).displays["table_data"]
+    assert isinstance(shown, pl.DataFrame) and shown.shape == (2, 1)
+    node = _headless("not a table")
+    assert node.displays["table_data"] is None
+    assert node.displays["shape"] == "empty"
 
 
 # ── a refusal names the wire ────────────────────────────────────────────
@@ -145,16 +170,25 @@ def test_a_frame_polars_refuses_errors_the_node_instead_of_showing_nothing(
 
 def test_the_view_clears_when_the_value_goes_away():
     """A table left on screen after its input went away still reads as data."""
-    view = _view()
-    widget = view._table_widget
+    node = _headless(fed=False)
+    assert node.displays["table_data"] is None
+    assert node.displays["shape"] == "empty"
 
-    view._widget_core.push_display("table_data", pl.DataFrame({"a": [1, 2]}))
-    assert widget.model.df is not None
-    assert widget._label_shape.text() == "2 rows × 1 cols"
 
-    view._widget_core.push_display("table_data", None)
-    assert widget.model.df is None, "the frame must not outlive its input"
-    assert widget._label_shape.text() == "empty"
+def test_the_table_widget_reads_the_frame_with_its_own_columns():
+    from weave.widgets.table_display import TableDisplayWidget
+    from weave.widgets.table_source import FrameSource
+
+    w = TableDisplayWidget()
+    w.set_value(pl.DataFrame({"x": [1.5, None], "name": ["a", "b"]}))
+    assert isinstance(w.source(), FrameSource)
+    m = w.model
+    assert (m.rowCount(), m.columnCount()) == (2, 2)
+    assert w.columns() == ["x", "name"]
+    assert m.data(m.index(1, 0)) == "null"
+
+    w.set_value(None)
+    assert (m.rowCount(), m.columnCount()) == (0, 0), "the frame must not outlive its input"
 
 
 # ── identity ────────────────────────────────────────────────────────────
@@ -166,15 +200,15 @@ def test_the_node_is_registered_with_a_resolvable_icon():
     no icon rather than failing loudly.
     """
     import weave.plugins.polars  # noqa: F401
-    from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
     from weave.node.icons import NodeIconProvider
     from weave.registry import NODE_REGISTRY
 
-    assert PolarsTableViewNode in NODE_REGISTRY.get_all_nodes(), (
-        "importing the suite must register it")
-    assert PolarsTableViewNode.node_class == "Polars"
+    registered = {c.__name__: c for c in NODE_REGISTRY.get_all_nodes()}
+    assert "PolarsTableViewNode" in registered, "importing the suite must register it"
+    cls = registered["PolarsTableViewNode"]
+    assert cls.node_class == "Polars"
 
-    resolved = NodeIconProvider._resolve_full_path(PolarsTableViewNode)
+    resolved = NodeIconProvider._resolve_full_path(cls)
     assert resolved is not None, "the icon stem must resolve to a real file"
     assert resolved.endswith("table.svg")
     assert os.path.exists(resolved)

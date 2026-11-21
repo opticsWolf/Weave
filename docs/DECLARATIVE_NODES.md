@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 72 nodes are converted (49 static, 23 dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 76 nodes are converted (53 static, 23 dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
@@ -92,6 +92,7 @@ Both are saved with the graph and arrive in `compute()`'s `inputs`.
 | `Bool(name, label, default, text)` | `bool` | `QCheckBox` | |
 | `Choice(name, label, options, default)` | option value | `QComboBox` | options: `"text"` or `("label", value)` |
 | `Text(name, label, default, placeholder, multiline)` | `str` | `QLineEdit`; `QTextEdit` with `multiline=True` | debounced 300 ms by default; a multi-line box is a tall row |
+| `Path(name, label, default, mode, filters, placeholder, history)` | `str` | `PathPickerWidget`; `PathHistoryPicker` with `history` | `mode`: `"file"`, `"folder"` or `"save_file"`; `history=N` keeps the last *N* paths (newest first) in a dropdown. A path joins it when picked in the dialog or the dropdown, or when typing ends. The list is the node's, saved in its state as `path_history: {control: [paths]}`, not with the value |
 | `TextList(name, label, default, placeholder, editable, mode)` | `list[str]` | `TextListWidget` | items added, removed, moved, edited; `mode="folder"` / `"file"` adds a browse button (each path once) |
 | `Display(name, label, default, muted=True)` | — | `QLabel` | read-only; write with `ctx.display` / `ui.display` |
 | `Progress(name, label)` | — | `QProgressBar` | read-only; values 0.0–1.0 |

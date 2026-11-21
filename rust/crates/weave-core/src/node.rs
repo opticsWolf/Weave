@@ -151,6 +151,9 @@ pub struct ParamSpec {
     pub persist: bool,
     /// Whether the control starts enabled (`Action(..., enabled=False)`).
     pub enabled: bool,
+    /// How many recent paths a path control keeps (`Path(history=N)`);
+    /// 0 keeps none.
+    pub history: usize,
 }
 
 /// A node's declaration: the static layout of a `NodeDef`.
@@ -222,6 +225,7 @@ impl NodeSpec {
             default: default.into(),
             persist,
             enabled: true,
+            history: 0,
         });
         self
     }
@@ -233,6 +237,7 @@ impl NodeSpec {
             default: Value::str(label),
             persist: false,
             enabled,
+            history: 0,
         });
         self
     }

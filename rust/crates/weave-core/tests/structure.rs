@@ -33,7 +33,7 @@ fn port(name: &str, datatype: &str) -> PortSpec {
 }
 
 fn value_param(name: &str, role: Role, default: Value) -> ParamSpec {
-    ParamSpec { name: name.into(), role, default, persist: true, enabled: true }
+    ParamSpec { name: name.into(), role, default, persist: true, enabled: true, history: 0 }
 }
 
 fn shape_for(count: i64) -> Shape {
@@ -108,6 +108,7 @@ fn adapter_shape(datatype: &str) -> Shape {
             default: Value::str("any"),
             persist: false,
             enabled: true,
+            history: 0,
         }],
     }
 }

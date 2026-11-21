@@ -134,6 +134,44 @@ def test_a_path_control_round_trips_and_renders_as_a_picker(qapp):
     assert not update_widget(w, schema, dict(schema, mode="folder")), "a new dialog rebuilds"
 
 
+def test_a_path_with_a_history_round_trips_and_renders_with_its_dropdown(qapp):
+    from weave.spec.fields import Path, Role
+    from weave.widgetcore.spec_render import create_row_widget, update_widget
+    from weave.widgets.path_history_picker import PathHistoryPicker
+    item = Path("source", "Source", mode="file", history=3)
+    schema = D.control_schema(item, Role.INTERNAL)
+    assert schema["history"] == 3
+    assert D.control_schema(D.item_from_schema(schema), Role.INTERNAL) == schema
+    assert "history" not in D.control_schema(Path("p"), Role.INTERNAL), "none kept: not written"
+    for bad in (-1, True, 1.5):
+        with pytest.raises(ValueError):
+            Path("p", history=bad)
+
+    w = create_row_widget(schema)
+    assert isinstance(w, PathHistoryPicker) and w.MAX_HISTORY == 3
+    assert not update_widget(w, schema, dict(schema, history=5)), "a new length rebuilds"
+
+
+def test_path_histories_are_kept_newest_first_and_read_back_in_both_forms():
+    from weave.spec.fields import (Path, Text, histories_from_state, history_keeps,
+                                   remember_path)
+    controls = {"a": Path("a", history=2), "plain": Path("plain"), "t": Text("t"),
+                "b": Path("b", history=4)}
+    keeps = history_keeps(controls)
+    assert keeps == {"a": 2, "b": 4}
+    assert remember_path([], "x", 2) == ["x"]
+    assert remember_path(["x", "y"], "y", 2) == ["y", "x"], "moved to the front"
+    assert remember_path(["x", "y"], "z", 2) == ["z", "x"], "the oldest goes"
+    assert remember_path(["x"], "  ", 2) == ["x"], "a blank path is not remembered"
+    # The dict form, with junk and an unknown control dropped and cut to length.
+    state = {"path_history": {"a": ["1", "", 7, "2", "3"], "gone": ["x"], "b": "nope"}}
+    assert histories_from_state(state, keeps) == {"a": ["1", "2"]}
+    # The hand-written Excel nodes' plain list goes to the first history control.
+    assert histories_from_state({"path_history": ["p", "q"]}, keeps) == {"a": ["p", "q"]}
+    assert histories_from_state({"path_history": ["p"]}, {}) == {}
+    assert histories_from_state({}, keeps) == {}
+
+
 def test_a_multiline_text_control_round_trips_and_renders_as_a_text_box(qapp):
     from PySide6.QtWidgets import QLineEdit, QTextEdit
     from weave.spec.fields import Role, Text
@@ -227,6 +265,7 @@ def test_code_controls_round_trip_and_render_as_code_widgets(qapp):
 
 def test_tree_and_table_controls_round_trip_and_render(qapp):
     from weave.spec.fields import Display, Role, Table, Tree
+    from weave.widgets.table_display import TableDisplayWidget
     from weave.widgets.table_value import TableValueWidget
     from weave.widgets.tree_choice import TreeChoiceWidget
     from weave.widgetcore.adapter import generic_get, generic_set
@@ -257,7 +296,8 @@ def test_tree_and_table_controls_round_trip_and_render(qapp):
     assert (shown["format"], shown["columns"]) == ("table", ["x"])
     assert D.control_schema(D.item_from_schema(shown), Role.DISPLAY) == shown
     w = create_row_widget(shown)
-    assert isinstance(w, TableValueWidget) and not w.editable() and w.columns() == ["x"]
+    assert isinstance(w, TableDisplayWidget) and not w.editable() and w.columns() == ["x"]
+    assert w.source().window(0, 5, 0, 5) == [["1"]]
 
 
 def test_plot_displays_round_trip_and_render_as_plots(qapp):

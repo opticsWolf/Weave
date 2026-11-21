@@ -122,6 +122,8 @@ def control_schema(item: Item, role: Optional[str] = None) -> Dict[str, Any]:
         out["mode"] = c.mode
         out["filters"] = list(c.filters)
         out["placeholder"] = c.placeholder
+        if c.history:
+            out["history"] = c.history
     elif isinstance(c, Code):
         out["language"] = c.language
     elif isinstance(c, Tree):
@@ -198,6 +200,7 @@ def item_from_schema(schema: Dict[str, Any]) -> Item:
         args["mode"] = schema.get("mode", "file")
         args["filters"] = tuple(schema.get("filters", ()))
         args["placeholder"] = schema.get("placeholder", "")
+        args["history"] = int(schema.get("history", 0))
     if kind == "code":
         args["language"] = schema.get("language") or "python"
     if kind == "tree":

@@ -403,6 +403,23 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             &[("uid", s(), false, "the node"), ("kind", s(), false, "a kind, for its form at defaults")],
         ),
         m(
+            "node.table",
+            "A window of a table display: the cells of `rows` rows from `row` and `columns` columns from \
+           `column` (each to the table's end when left out), as the text the Qt view shows, with the window's \
+           headers and the whole table's size (`rows`, `cols`). Under this draft `node.describe` reports a table \
+           display holding an array as `{\"$table\": {rows, cols, shape, dtype, columns}}` and never sends the \
+           array: read it here a window at a time. Rows a node built by hand stay inline and read here too.",
+            true,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "the table display"),
+                ("row", i(), false, "the first row (0)"),
+                ("rows", i(), false, "how many rows (to the end)"),
+                ("column", i(), false, "the first column (0)"),
+                ("columns", i(), false, "how many columns (to the end)"),
+            ],
+        ),
+        m(
             "node.collapse_ports",
             "Fold a node's ports into one summary port a side at its header's ends, keeping its body and \
            form (or unfold them): the middle step of a minimize button's cycle (full, ports collapsed, \
@@ -433,6 +450,19 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
                 ("uid", s(), true, "the group"),
                 ("title", s(), false, "its new title"),
                 ("members", uids(), false, "the members it keeps"),
+            ],
+        ),
+        m(
+            "param.remember",
+            "A finished pick of a path control with a history (`Path(history=N)`): the path (else the \
+           control's value) goes first among its recent paths, which the node saves as `path_history`. \
+           Not an undo step and nothing runs. Returns the recent paths; `node.describe` lists them as a \
+           parameter's `recent`.",
+            false,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "the path control"),
+                ("path", s(), false, "the path picked (default: the control's value)"),
             ],
         ),
     ]
