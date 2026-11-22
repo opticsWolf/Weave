@@ -9,9 +9,9 @@
 //! frame round its members, not as one node with the ports and panes they
 //! configure, and a group made here has neither in its spec.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::ActiveTheme as _;
+use lace_widgets::controls::LineEdit;
 use gpui_kit::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
 
 use crate::{sel, WeaveWindow};
@@ -104,13 +104,15 @@ impl WeaveWindow {
 
     /// The dialog over the window, while it is open.
     pub(crate) fn group_dialog_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.group_dialog.as_ref()?;
+        self.ensure_lace(cx);
         let d = self.group_dialog.as_ref()?;
         let handle = cx.entity().downgrade();
         let button = |id: String, label: &str, primary: bool, on: Box<dyn Fn(&mut WeaveWindow, &mut Context<WeaveWindow>)>| {
             let h = handle.clone();
-            let b = Button::new(SharedString::from(id.clone())).small().label(label.to_string());
-            let b = if primary { b.primary() } else { b };
-            div().debug_selector(sel(id)).child(b.on_click(move |_, _, cx| {
+            let b = crate::lace_button(id.clone(), label);
+            let b = if primary { b.default_button() } else { b };
+            div().debug_selector(sel(id)).child(b.on_click(move |_, cx| {
                 let _ = h.update(cx, |w, cx| on(w, cx));
             }))
         };
@@ -185,7 +187,13 @@ impl WeaveWindow {
                                 .items_center()
                                 .gap_2()
                                 .child(div().w(px(52.0)).text_sm().child("Title"))
-                                .child(div().flex_1().debug_selector(sel("group:title".into())).child(Input::new(&d.title).small())),
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h(gpui_kit::rems(1.5))
+                                        .debug_selector(sel("group:title".into()))
+                                        .child(LineEdit::new(SharedString::from("group:title:edit"), &d.title).fill()),
+                                ),
                         )
                         .child(div().text_sm().text_color(muted).child("Members (a removed one returns to the canvas)"))
                         .child(members)

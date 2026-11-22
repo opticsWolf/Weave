@@ -9,8 +9,9 @@
 //! entries run `weave_view::actions` commands or `CanvasView` calls, each
 //! one undo step. Up, Down and Enter pick an entry; Esc closes the menu.
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::ActiveTheme as _;
+use lace_widgets::controls::LineEdit;
 use gpui_kit::{
     div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window,
 };
@@ -804,6 +805,7 @@ impl WeaveWindow {
         // Opened near the canvas's right or bottom edge, it opens leftward or
         // upward, so it stays whole.
         let screen = self.screen();
+        self.ensure_lace(cx);
         let el = div()
             .absolute()
             // The wheel scrolls the list, not the canvas under it.
@@ -847,7 +849,13 @@ impl WeaveWindow {
             .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
             .when_some(title, |d, t| d.child(div().px_2().pt_1().text_color(muted).child(SharedString::from(t))))
             .when_some(self.menu_input.clone().filter(|_| menu.searchable()), |d, input| {
-                d.child(div().debug_selector(sel(format!("{}:search", menu.selector()))).child(Input::new(&input).small()))
+                d.child(
+                    div()
+                        .mx_1()
+                        .h(gpui_kit::rems(1.5))
+                        .debug_selector(sel(format!("{}:search", menu.selector())))
+                        .child(LineEdit::new(SharedString::from(format!("{}:search:edit", menu.selector())), &input).fill()),
+                )
             })
             .child(list);
         Some(el.into_any_element())

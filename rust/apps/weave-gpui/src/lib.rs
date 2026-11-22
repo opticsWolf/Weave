@@ -46,24 +46,18 @@ use std::time::{Duration, Instant};
 
 use lyon::tessellation::{LineCap, LineJoin};
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEvent, InputState, Textarea,
-    TextareaState,
-};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::component::text::TextView;
-use lace_widgets::controls::{CheckState, SpinBox};
+use gpui_kit::component::Sizable as _;
+use lace_widgets::controls::{
+    CheckBox, CheckState, ComboBox, LineEdit, ProgressBar, PushButton, RadioButton, Separator, SpinBox, TextEdit,
+    ToolButton,
+};
 use lace_widgets::views::{ItemModel, ItemView, Mode, ModelEvent, NodeId, Value as ItemValue, ViewEvent};
-use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::{ActiveTheme as _, IndexPath};
-use gpui_kit::component::progress::Progress;
-use gpui_kit::component::radio::Radio;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, BoxShadow,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement, App, BoxShadow, ElementId,
     Bounds, ClickEvent, Context, Entity, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PathStyle, StrokeOptions,
     Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
 };
@@ -268,6 +262,30 @@ fn hsla(c: Rgba) -> Hsla {
     lace_gpui::skin::hsla(c)
 }
 
+/// The icon Qt's `SyncButton` shows for a button labelled *label*
+/// (`SEMANTIC_MAP`), for a Lace button: drawn in the face's text colour
+/// unless the map tints it (Save green, Stop red).
+/// Lace's `QPushButton` labelled *label*, with `SyncButton`'s icon for it;
+/// a one-character label (an arrow) keeps to its own width. The caller
+/// has the Lace style installed (`WeaveWindow::ensure_lace`).
+pub(crate) fn lace_button(id: impl Into<SharedString>, label: &str) -> PushButton {
+    let button = PushButton::new(ElementId::Name(id.into()), label.to_string());
+    let button = if label.chars().count() == 1 { button.min_width(0.0) } else { button };
+    match label_glyph(label) {
+        Some(glyph) => button.icon(glyph),
+        None => button,
+    }
+}
+
+fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
+    let (stem, tint) = icons::button_icon(label)?;
+    let svg = icons::widget_icon(stem)?;
+    Some(move |ink: Hsla| {
+        let c: Hsla = tint.map_or(ink, |t| gpui_kit::rgb(t).into());
+        gpui_kit::svg().data(svg).flex_none().size(px(14.0)).text_color(c).into_any_element()
+    })
+}
+
 /// Qt's `PortLabel` text: the port and its type.
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
@@ -411,8 +429,6 @@ pub struct WeaveWindow {
     code_dirty: std::collections::BTreeSet<(String, String, String)>,
     /// The tree and table views, per (node, field, where).
     item_views: BTreeMap<(String, String, String), ItemSlot>,
-    /// The choice fields drawn in nodes, per (node, field).
-    selects: BTreeMap<(String, String), (Vec<SharedString>, Entity<SelectState<Vec<SharedString>>>)>,
     subscriptions: Vec<Subscription>,
     /// The node under the pointer (its hover glow).
     hovered: Option<String>,
@@ -634,7 +650,6 @@ impl WeaveWindow {
             text_dirty: Default::default(),
             code_dirty: Default::default(),
             item_views: BTreeMap::new(),
-            selects: BTreeMap::new(),
             subscriptions: Vec::new(),
             hovered: None,
             grip_hovered: None,
@@ -1430,50 +1445,48 @@ impl WeaveWindow {
         .detach();
     }
 
-    /// A path field's "…" button, which opens [`Self::browse_path`].
-    fn browse_button(&self, id: String, uid: &str, f: &Field, cx: &mut Context<Self>) -> AnyElement {
-        let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
-        let tip = match &f.widget {
-            Widget::Path { mode, .. } if mode == "folder" => "Select Folder...",
-            Widget::Path { mode, .. } if mode == "save_file" => "Save File As...",
-            _ => "Select File...",
+    /// A path field as Qt's `PathPicker`: its text in a Lace line edit (for
+    /// a history field an editable combo of the paths it remembers, newest
+    /// first; picking one sets it), then an icon-only
+    /// browse button that opens [`Self::browse_path`]. *id* prefixes the
+    /// `:input`, `:recent` and `:browse` selectors.
+    fn path_field(&mut self, id: &str, uid: &str, f: &Field, place: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.input_for(uid, f, place, window, cx);
+        self.ensure_lace(cx);
+        let (mode, history, recent) = match &f.widget {
+            Widget::Path { mode, history, recent, .. } => (mode.as_str(), *history, recent.clone()),
+            _ => ("file", 0, Vec::new()),
         };
-        div().debug_selector(sel(id.clone()))
-            .child(
-                Button::new(SharedString::from(id)).xsmall().outline().label("…").tooltip(tip).on_click(move |_, window, cx| {
-                    let _ = handle.update(cx, |w, cx| w.browse_path(&u, &fc, window, cx));
-                }),
-            )
-            .into_any_element()
-    }
-
-    /// A history path field's recent-paths button ("▾"), beside its browse
-    /// button: a menu of the paths it remembers, newest first, the current
-    /// one ticked; picking one sets it. Nothing while there is none.
-    fn recent_button(&self, id: String, uid: &str, f: &Field, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Widget::Path { history, recent, .. } = &f.widget else { return None };
-        if *history == 0 || recent.is_empty() {
-            return None;
-        }
-        let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
-        let (recent, current) = (recent.clone(), input_text(f));
-        let button = Button::new(SharedString::from(id.clone())).xsmall().outline().label("▾").tooltip("Recent paths");
-        Some(
-            div()
-                .debug_selector(sel(id))
-                .child(button.dropdown_menu(move |mut menu, _window, _cx| {
-                    for path in &recent {
-                        let (handle, u, fc, p) = (handle.clone(), u.clone(), fc.clone(), path.clone());
-                        menu = menu.item(PopupMenuItem::new(path.clone()).checked(*path == current).on_click(
-                            move |_, _window, cx| {
-                                let _ = handle.update(cx, |w, cx| w.choose_path(&u, &fc, &p, cx));
-                            },
-                        ));
+        let field = if history > 0 {
+            let current = input_text(f);
+            let selected = recent.iter().position(|p| *p == current);
+            let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
+            let combo = ComboBox::new(SharedString::from(format!("{id}:recent")), recent.iter().map(|p| SharedString::from(p.clone())))
+                .editable(&state)
+                .selected(selected)
+                .on_select(move |i, _, cx| {
+                    if let Some(p) = recent.get(i) {
+                        let _ = handle.update(cx, |w, cx| w.choose_path(&u, &fc, p, cx));
                     }
-                    menu
-                }))
-                .into_any_element(),
-        )
+                })
+                .fill();
+            div().size_full().debug_selector(sel(format!("{id}:recent"))).child(combo).into_any_element()
+        } else {
+            self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill().into_any_element()
+        };
+        let (action, tip) = icons::browse_action(mode);
+        let (handle, u, fc) = (cx.entity().downgrade(), uid.to_string(), f.clone());
+        let browse = self.icon_button(format!("{id}:browse"), action, tip, f.enabled, move |window, cx| {
+            let _ = handle.update(cx, |w, cx| w.browse_path(&u, &fc, window, cx));
+        }, cx);
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(field))
+            .child(div().h(gpui_kit::rems(1.5)).flex().child(browse))
+            .into_any_element()
     }
 
     /// Markdown, as Qt's `MarkdownWidget` shows it: rendered, and for an
@@ -1497,8 +1510,9 @@ impl WeaveWindow {
             Some(h) => frame.h(h),
             None => frame.min_h(px(80.0)),
         };
+        self.ensure_lace(cx);
         if let Some(state) = self.markdown_edits.get(&slot).filter(|_| editable) {
-            let area = Textarea::new(state).small().h(gpui_kit::relative(1.0));
+            let area = TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:source:edit"))), state);
             return frame.child(div().size_full().debug_selector(sel(format!("{id}:source"))).child(area)).into_any_element();
         }
         let text = input_text(f);
@@ -1707,8 +1721,11 @@ impl WeaveWindow {
         div()
             .w_full()
             .h(height)
-            .debug_selector(sel(id))
-            .child(Textarea::new(&state).small().h(gpui_kit::relative(1.0)))
+            .debug_selector(sel(id.clone()))
+            .child({
+                self.ensure_lace(cx);
+                TextEdit::new(ElementId::Name(SharedString::from(format!("{id}:edit"))), &state).disabled(!f.enabled)
+            })
             .into_any_element()
     }
 
@@ -2122,7 +2139,13 @@ impl WeaveWindow {
             .flex()
             .gap_1()
             .items_center()
-            .child(div().flex_1().debug_selector(sel(format!("{id}:entry"))).child(Input::new(&entry).small()))
+            .child(
+                div()
+                    .flex_1()
+                    .h(gpui_kit::rems(1.5))
+                    .debug_selector(sel(format!("{id}:entry")))
+                    .child(self.line_edit(format!("{id}:entry:edit"), &entry, true, cx).fill()),
+            )
             .child(button(self, "add", "+", ListOp::Add, cx))
             .child(button(self, "remove", "\u{2212}", ListOp::Remove, cx))
             .child(button(self, "up", "\u{2191}", ListOp::Move(-1), cx))
@@ -2346,11 +2369,6 @@ impl WeaveWindow {
         self.item_views.get(&(uid.to_string(), name.to_string(), place.to_string())).map(|s| s.view.clone())
     }
 
-    /// The dropdown of choice field (*uid*, *name*) on its node.
-    pub fn select_state(&self, uid: &str, name: &str) -> Option<Entity<SelectState<Vec<SharedString>>>> {
-        self.selects.get(&(uid.to_string(), name.to_string())).map(|(_, s)| s.clone())
-    }
-
     /// A number field (*uid*, *f*) as lace's `QSpinBox`: typed into through
     /// the field's own text box (`input_for`, which the field menu edits),
     /// and stepped by its up/down buttons, the wheel and the arrow keys. It
@@ -2366,10 +2384,7 @@ impl WeaveWindow {
             }
             _ => return div().into_any_element(),
         };
-        if !cx.has_global::<lace_widgets::LaceStyle>() {
-            let chrome = &self.theme.chrome;
-            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
-        }
+        self.ensure_lace(cx);
         let state = self.input_for(uid, f, place, window, cx);
         let handle = cx.entity().downgrade();
         let (u, field) = (uid.to_string(), f.clone());
@@ -2390,64 +2405,111 @@ impl WeaveWindow {
             .into_any_element()
     }
 
-    /// The dropdown of choice field (*uid*, *f*), made the first time it is
-    /// shown and kept on the server's choice.
-    fn select_for(&mut self, uid: &str, f: &Field, items: &[(String, Option<J>)], window: &mut Window, cx: &mut Context<Self>) -> Entity<SelectState<Vec<SharedString>>> {
-        let key = (uid.to_string(), f.name.clone().unwrap_or_default());
-        let titles: Vec<SharedString> = items.iter().map(|(t, _)| SharedString::from(t.clone())).collect();
-        let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| IndexPath::new(i as usize));
-        if let Some((known, state)) = self.selects.get(&key).cloned() {
-            if known == titles {
-                if state.read(cx).selected_index(cx) != current {
-                    state.update(cx, |s, cx| s.set_selected_index(current, window, cx));
-                }
-                return state;
-            }
+    /// Lace's widget style, for the LaceStyle controls (installed with the
+    /// theme; a window made without one gets the current theme's here).
+    fn ensure_lace(&self, cx: &mut Context<Self>) {
+        if !cx.has_global::<lace_widgets::LaceStyle>() {
+            let chrome = &self.theme.chrome;
+            lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
         }
-        let state = cx.new(|cx| SelectState::new(titles.clone(), current, window, cx));
-        let (u, name, t2) = (uid.to_string(), key.1.clone(), titles.clone());
-        let sub = cx.subscribe_in(&state, window, move |this, _s, ev: &SelectEvent<Vec<SharedString>>, _w, cx| {
-            let SelectEvent::Confirm(Some(v)) = ev else { return };
-            let Some(i) = t2.iter().position(|t| t == v) else { return };
-            // The field as it is now, not as it was when the dropdown was
-            // made: compared with that first value, going back to it was
-            // taken for no change and the dropdown snapped back.
-            let Some(fc) = this.canvas.form(&u).and_then(|f| f.fields.into_iter().find(|f| f.name.as_deref() == Some(name.as_str())))
-            else {
-                return;
-            };
-            if fc.value.as_i64() != Some(i as i64) {
-                this.edit_field(&u, &fc, json!(i), cx);
-            }
-        });
-        self.subscriptions.push(sub);
-        self.selects.insert(key, (titles, state.clone()));
-        state
+    }
+
+    /// A choice field (*uid*, *f*) as lace's `QComboBox`: a button face with
+    /// a drop-down chevron. It holds no state of its own: each render shows
+    /// the field's value, so a pick never goes stale.
+    fn combo_box(&self, id: String, uid: &str, f: &Field, items: &[(String, Option<J>)], cx: &mut Context<Self>) -> ComboBox {
+        self.ensure_lace(cx);
+        let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| i as usize);
+        let handle = cx.entity().downgrade();
+        let (u, field) = (uid.to_string(), f.clone());
+        ComboBox::new(SharedString::from(id), items.iter().map(|(t, _)| SharedString::from(t.clone())))
+            .selected(current)
+            .disabled(!f.enabled)
+            .on_select(move |i, _, cx| {
+                if current != Some(i) {
+                    let _ = handle.update(cx, |w, cx| w.edit_field(&u, &field, json!(i), cx));
+                }
+            })
+    }
+
+    /// Lace's `QPushButton` labelled *label*, with the icon (and tint) Qt's
+    /// `SyncButton` gives that label, if any.
+    fn push_button(&self, id: impl Into<SharedString>, label: &str, enabled: bool, cx: &mut Context<Self>) -> PushButton {
+        self.ensure_lace(cx);
+        lace_button(id, label).disabled(!enabled)
+    }
+
+    /// An icon-only Lace button (Qt's `SyncButton(show_label=False)`) for
+    /// *action* (a `SEMANTIC_MAP` label), *tip* shown on hover.
+    fn icon_button(
+        &self,
+        id: String,
+        action: &str,
+        tip: &str,
+        enabled: bool,
+        on: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.ensure_lace(cx);
+        let mut button = PushButton::new(ElementId::Name(SharedString::from(format!("{id}:button"))), "")
+            .min_width(0.0)
+            .disabled(!enabled)
+            .on_click(on);
+        if let Some(glyph) = label_glyph(action) {
+            button = button.icon(glyph);
+        }
+        let tip = SharedString::from(tip.to_string());
+        div()
+            .id(SharedString::from(id.clone()))
+            .flex_none()
+            .w(px(30.0))
+            .debug_selector(sel(id))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .child(button)
+            .into_any_element()
+    }
+
+    /// Lace's `QLineEdit` over *state*.
+    fn line_edit(&self, id: String, state: &Entity<InputState>, enabled: bool, cx: &mut Context<Self>) -> LineEdit {
+        self.ensure_lace(cx);
+        LineEdit::new(ElementId::Name(SharedString::from(id)), state).disabled(!enabled)
+    }
+
+    /// A bool field (*uid*, *f*) as lace's `QCheckBox`.
+    fn check_box(&self, id: String, uid: &str, f: &Field, text: &str, cx: &mut Context<Self>) -> CheckBox {
+        self.ensure_lace(cx);
+        let handle = cx.entity().downgrade();
+        let (u, field) = (uid.to_string(), f.clone());
+        let check = CheckBox::new(SharedString::from(id));
+        let check = if text.is_empty() { check } else { check.label(text.to_string()) };
+        check
+            .checked(f.value.as_bool().unwrap_or(false))
+            .disabled(!f.enabled)
+            .on_change(move |v, _, cx| {
+                let on = v == CheckState::Checked;
+                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &field, json!(on), cx));
+            })
     }
 
     fn tool(&self, id: &str, label: &str, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let handle = cx.entity().downgrade();
-        div().debug_selector(sel(format!("tool:{id}"))).child(
-            Button::new(SharedString::from(format!("tool:{id}"))).small().label(label.to_string()).on_click(
-                move |_ev, window, cx| {
-                    let _ = handle.update(cx, |w, cx| {
-                        on(w, cx);
-                        w.focus_canvas(window, cx);
-                    });
-                },
-            ),
-        )
-        .into_any_element()
+        let button = self.push_button(format!("tool:{id}"), label, true, cx).on_click(move |window, cx| {
+            let _ = handle.update(cx, |w, cx| {
+                on(w, cx);
+                w.focus_canvas(window, cx);
+            });
+        });
+        div().debug_selector(sel(format!("tool:{id}"))).child(button).into_any_element()
     }
 
     fn stepper(&self, id: String, label: &str, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let handle = cx.entity().downgrade();
-        div().debug_selector(sel(id.clone())).child(
-            Button::new(SharedString::from(id)).xsmall().outline().label(label.to_string()).on_click(move |_, _, cx| {
-                let _ = handle.update(cx, |w, cx| on(w, cx));
-            }),
-        )
-        .into_any_element()
+        // Qt's text `QToolButton`.
+        self.ensure_lace(cx);
+        let button = ToolButton::new(ElementId::Name(SharedString::from(id.clone())), label.to_string()).on_click(move |_, cx| {
+            let _ = handle.update(cx, |w, cx| on(w, cx));
+        });
+        div().debug_selector(sel(id)).child(button).into_any_element()
     }
 
     fn field_row(&mut self, uid: &str, f: &Field, prefix: &str, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2472,13 +2534,11 @@ impl WeaveWindow {
             }
             Widget::Text { .. } if f.name.is_some() => {
                 let state = self.input_for(uid, f, place, window, cx);
-                row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
+                let edit = self.line_edit(format!("{prefix}field:{key}:edit"), &state, f.enabled, cx).fill();
+                row.child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{prefix}field:{key}:input"))).child(edit))
             }
             Widget::Path { .. } if f.name.is_some() && f.enabled => {
-                let state = self.input_for(uid, f, place, window, cx);
-                row.child(div().flex_1().debug_selector(sel(format!("{prefix}field:{key}:input"))).child(Input::new(&state).small()))
-                    .children(self.recent_button(format!("{prefix}field:{key}:recent"), uid, f, cx))
-                    .child(self.browse_button(format!("{prefix}field:{key}:browse"), uid, f, cx))
+                row.child(self.path_field(&format!("{prefix}field:{key}"), uid, f, place, window, cx))
             }
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
                 let md = self.markdown_box(format!("{prefix}field:{key}:markdown"), uid, f, place, None, cx);
@@ -2504,28 +2564,22 @@ impl WeaveWindow {
                 row.items_start().child(div().flex_1().child(items))
             }
             Widget::Bool { text } => {
-                let on = f.value.as_bool().unwrap_or(false);
-                let fc = f.clone();
-                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:toggle"))).child(
-                    Checkbox::new(SharedString::from(format!("{prefix}field:{key}:toggle")))
-                        .label(text.clone())
-                        .checked(on)
-                        .on_click(move |checked, _, cx| {
-                            let (fc, u, v) = (fc.clone(), uid_s.clone(), *checked);
-                            let _ = handle.update(cx, |w, cx| w.edit_field(&u, &fc, json!(v), cx));
-                        }),
-                ))
+                let id = format!("{prefix}field:{key}:toggle");
+                let check = self.check_box(id.clone(), uid, f, text, cx);
+                row.child(div().debug_selector(sel(id)).child(check))
             }
             Widget::Choice { items } => {
+                self.ensure_lace(cx);
                 let current = f.value.as_i64().filter(|i| *i >= 0).map(|i| i as usize);
                 let mut wrap = div().flex().flex_wrap().gap_2();
                 for (i, (text, _)) in items.iter().enumerate() {
                     let (fc, u, h) = (f.clone(), uid_s.clone(), handle.clone());
                     wrap = wrap.child(div().debug_selector(sel(format!("{prefix}field:{key}:{i}"))).child(
-                        Radio::new(SharedString::from(format!("{prefix}field:{key}:{i}")))
+                        RadioButton::new(SharedString::from(format!("{prefix}field:{key}:{i}")))
                             .label(text.clone())
                             .checked(current == Some(i))
-                            .on_click(move |_, _, cx| {
+                            .disabled(!f.enabled)
+                            .on_select(move |_, cx| {
                                 let (fc, u) = (fc.clone(), u.clone());
                                 let _ = h.update(cx, |w, cx| w.edit_field(&u, &fc, json!(i), cx));
                             }),
@@ -2536,27 +2590,26 @@ impl WeaveWindow {
             Widget::Action { .. } => {
                 let label = f.caption_text();
                 let name = key.clone();
-                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:press"))).child(
-                    Button::new(SharedString::from(format!("{prefix}field:{key}:press")))
-                        .small()
-                        .label(label)
-                        .disabled(!f.enabled)
-                        .on_click(move |_, _, cx| {
-                            let (u, n) = (uid_s.clone(), name.clone());
-                            let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
-                        }),
-                ))
+                let button = self.push_button(format!("{prefix}field:{key}:press"), &label, f.enabled, cx).on_click(move |_, cx| {
+                    let (u, n) = (uid_s.clone(), name.clone());
+                    let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                });
+                row.child(div().debug_selector(sel(format!("{prefix}field:{key}:press"))).child(button))
             }
             Widget::Progress => {
-                let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
-                row.child(div().w(px(160.0)).child(Progress::new(SharedString::from(format!("{prefix}field:{key}:progress"))).value(pct)))
+                self.ensure_lace(cx);
+                let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
+                row.child(div().w(px(160.0)).debug_selector(sel(format!("{prefix}field:{key}:progress"))).child(ProgressBar::new(pct).disabled(!f.enabled)))
                     .child(SharedString::from(format!("{pct:.0}%")))
             }
             Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
                 row.child(SharedString::from(input_text(f)))
             }
             Widget::Heading { text } => row.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(text.clone()))),
-            Widget::Separator => row.h(px(1.0)).w_full().bg(cx.theme().border),
+            Widget::Separator => {
+                self.ensure_lace(cx);
+                row.w_full().child(Separator::horizontal())
+            }
             Widget::Dynamic => row.child("(dynamic controls)"),
             Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))),
         };
@@ -2587,7 +2640,7 @@ impl WeaveWindow {
             let id = format!("{prefix}pin");
             body = body.child(
                 div().flex().justify_end().child(div().debug_selector(sel(id.clone())).child(
-                    Button::new(SharedString::from(id)).xsmall().label(label).disabled(!enabled).on_click(move |_, _, cx| {
+                    self.push_button(id, label, enabled, cx).on_click(move |_, cx| {
                         let k = k.clone();
                         let _ = handle.update(cx, |w, cx| w.toggle_pin(&k, cx));
                     }),
@@ -2671,7 +2724,10 @@ impl WeaveWindow {
                 .w_full()
                 .flex()
                 .items_center()
-                .child(div().h(px(1.0)).w_full().bg(hsla(mix_rgb(t.body_bg, t.body_text, 0.12, 255))))
+                .child({
+                    self.ensure_lace(cx);
+                    Separator::horizontal()
+                })
                 .into_any_element(),
             Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() && f.enabled => {
                 let spin = self.spin_box(format!("{id}:spin"), uid, f, "node", window, cx);
@@ -2686,17 +2742,14 @@ impl WeaveWindow {
             }
             Widget::Text { .. } if f.name.is_some() && f.enabled => {
                 let state = self.input_for(uid, f, "node", window, cx);
+                let edit = self.line_edit(format!("{id}:edit"), &state, f.enabled, cx).fill();
                 caption(row, f)
-                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
+                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:input"))).child(edit))
                     .into_any_element()
             }
             Widget::Path { .. } if f.name.is_some() && f.enabled => {
-                let state = self.input_for(uid, f, "node", window, cx);
-                caption(row, f)
-                    .child(div().flex_1().debug_selector(sel(format!("{id}:input"))).child(Input::new(&state).small()))
-                    .children(self.recent_button(format!("{id}:recent"), uid, f, cx))
-                    .child(self.browse_button(format!("{id}:browse"), uid, f, cx))
-                    .into_any_element()
+                let path = self.path_field(&id, uid, f, "node", window, cx);
+                caption(row, f).child(path).into_any_element()
             }
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
@@ -2727,45 +2780,33 @@ impl WeaveWindow {
                 caption(row.items_start(), f).child(div().flex_1().child(items)).into_any_element()
             }
             Widget::Choice { items } => {
-                let state = self.select_for(uid, f, items, window, cx);
+                // It fills a row sized in rems, so it zooms with the node,
+                // as the spin box does.
+                let combo = self.combo_box(format!("{id}:combo"), uid, f, items, cx).fill();
                 caption(row, f)
-                    .child(div().flex_1().debug_selector(sel(format!("{id}:select"))).child(Select::new(&state).small()))
+                    .child(div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:select"))).child(combo))
                     .into_any_element()
             }
             Widget::Bool { text } => {
-                let on = f.value.as_bool().unwrap_or(false);
-                let fc = f.clone();
-                caption(row, f)
-                    .child(div().debug_selector(sel(format!("{id}:toggle"))).child(
-                        Checkbox::new(SharedString::from(format!("{id}:toggle"))).label(text.clone()).checked(on).on_click(
-                            move |checked, _, cx| {
-                                let (fc, u, v) = (fc.clone(), uid_s.clone(), *checked);
-                                let _ = handle.update(cx, |w, cx| w.edit_field(&u, &fc, json!(v), cx));
-                            },
-                        ),
-                    ))
-                    .into_any_element()
+                let check = self.check_box(format!("{id}:toggle"), uid, f, text, cx);
+                caption(row, f).child(div().debug_selector(sel(format!("{id}:toggle"))).child(check)).into_any_element()
             }
             Widget::Action { .. } => {
                 let name = key.clone();
                 row.child(
-                    div().flex_1().debug_selector(sel(format!("{id}:press"))).child(
-                        Button::new(SharedString::from(format!("{id}:press")))
-                            .small()
-                            .w_full()
-                            .label(f.caption_text())
-                            .disabled(!f.enabled)
-                            .on_click(move |_, _, cx| {
-                                let (u, n) = (uid_s.clone(), name.clone());
-                                let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
-                            }),
+                    div().flex_1().h(gpui_kit::rems(1.5)).debug_selector(sel(format!("{id}:press"))).child(
+                        self.push_button(format!("{id}:press"), &f.caption_text(), f.enabled, cx).fill().on_click(move |_, cx| {
+                            let (u, n) = (uid_s.clone(), name.clone());
+                            let _ = handle.update(cx, |w, cx| w.press(&u, &n, cx));
+                        }),
                     ),
                 )
                 .into_any_element()
             }
             Widget::Progress => {
-                let pct = (f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0) as f32;
-                row.child(div().flex_1().child(Progress::new(SharedString::from(format!("{id}:progress"))).value(pct)))
+                self.ensure_lace(cx);
+                let pct = f.value.as_f64().unwrap_or(0.0) / weave_view::form::PROGRESS_STEPS as f64 * 100.0;
+                row.child(div().flex_1().debug_selector(sel(format!("{id}:progress"))).child(ProgressBar::new(pct).disabled(!f.enabled)))
                     .into_any_element()
             }
             Widget::Heading { text } => {
@@ -3428,7 +3469,6 @@ impl WeaveWindow {
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
         self.item_views
             .retain(|(u, k, place), _| place != "node" || shown_fields.contains(&(u.clone(), k.clone())));
-        self.selects.retain(|key, _| shown_fields.contains(key));
         let nodes = &self.canvas.graph.nodes;
         self.slides.retain(|u, _| nodes.contains_key(u));
         self.pulses.retain(|u, _| nodes.contains_key(u));

@@ -17,9 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::{div, prelude::*, AnyElement, App, Context, Entity, PromptLevel, SharedString, Window};
+use gpui_kit::{div, prelude::*, AnyElement, App, Context, Entity, PromptLevel, Window};
 use serde_json::{json, Value as J};
 
 use crate::{sel, WeaveWindow, KEY_CONTEXT};
@@ -179,7 +177,6 @@ impl WeaveWindow {
         self.text_dirty.clear();
         self.code_dirty.clear();
         self.item_views.clear();
-        self.selects.clear();
         self.slides.clear();
         self.folds.clear();
         self.pulses.clear();
@@ -425,7 +422,7 @@ impl WeaveWindow {
         let handle = cx.entity().downgrade();
         div()
             .debug_selector(sel("tool:file".into()))
-            .child(Button::new(SharedString::from("tool:file")).small().label("File").on_click(move |_ev, window, cx| {
+            .child(self.push_button("tool:file", "File", true, cx).on_click(move |window, cx| {
                 let _ = handle.update(cx, |w, cx| {
                     let at = w.canvas.viewport.to_world(weave_view::Point { x: 8.0, y: 8.0 });
                     w.open_menu(crate::menu::MenuTarget::File, at, window, cx);

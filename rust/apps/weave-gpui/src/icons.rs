@@ -51,9 +51,44 @@ fn with_stroke(svg: &str, width: f64) -> String {
     format!("{}{head}{}", &svg[..open], &svg[end..])
 }
 
+include!(concat!(env!("OUT_DIR"), "/widget_icons.rs"));
+include!("button_icons.rs");
+
+/// A control's icon (`weave/resources/widget_icons`, Qt's `WidgetIconProvider`).
+pub fn widget_icon(stem: &str) -> Option<&'static [u8]> {
+    WIDGET_ICONS.iter().find(|(s, _)| *s == stem).map(|(_, svg)| *svg)
+}
+
+/// The icon and tint Qt's `SyncButton` gives a button labelled *label*
+/// (`SEMANTIC_MAP`): (stem, `0xRRGGBB` or none for the label's colour).
+pub fn button_icon(label: &str) -> Option<(&'static str, Option<u32>)> {
+    BUTTON_ICONS.iter().find(|(l, _, _)| *l == label).map(|(_, stem, tint)| (*stem, *tint))
+}
+
+/// The label a path picker's browse button stands for, by `mode` (Qt's
+/// `PathPicker.mode_action_map`), and its tooltip.
+pub fn browse_action(mode: &str) -> (&'static str, &'static str) {
+    match mode {
+        "file" => ("Import", "Select File..."),
+        "folder" => ("Open", "Select Folder..."),
+        "save_file" => ("Save", "Save File As..."),
+        "new_folder" => ("Open", "Create New Folder..."),
+        _ => ("Open", "Browse..."),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_button_icon_is_embedded() {
+        for (label, stem, _) in BUTTON_ICONS {
+            assert!(widget_icon(stem).is_some(), "{label}: no widget icon {stem}");
+        }
+        assert_eq!(button_icon("Reload").map(|b| b.0), Some("reload"));
+        assert_eq!(button_icon("Save"), Some(("device-floppy", Some(0x4CAF50))));
+    }
 
     #[test]
     fn icons_are_embedded_and_take_the_titles_weight() {

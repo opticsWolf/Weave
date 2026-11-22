@@ -22,9 +22,9 @@ use gpui_kit::component::dock::{
 };
 use lace_gpui::geometry::{DockGeometryStyle, GeometryDockSkin, OutlineStyle, SplitterCap, SplitterColors, SplitterLength};
 use lace_gpui::sidebar::Sidebars;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::input::InputState;
+use gpui_kit::component::ActiveTheme as _;
+use lace_widgets::controls::LineEdit;
 use gpui_kit::{
     div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, WeakEntity,
     Window,
@@ -581,13 +581,12 @@ impl WeaveWindow {
     pub(crate) fn layouts_dialog(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let draft = self.layout_draft.clone()?;
         let handle = cx.entity().downgrade();
+        self.ensure_lace(cx);
         let button = |id: String, label: &str, on: Box<dyn Fn(&mut WeaveWindow, &mut Window, &mut Context<WeaveWindow>)>| {
             let h = handle.clone();
-            div().debug_selector(sel(id.clone())).child(Button::new(SharedString::from(id)).xsmall().label(label.to_string()).on_click(
-                move |_, window, cx| {
-                    let _ = h.update(cx, |w, cx| on(w, window, cx));
-                },
-            ))
+            div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(move |window, cx| {
+                let _ = h.update(cx, |w, cx| on(w, window, cx));
+            }))
         };
         let n = draft.entries.len();
         let mut list = div().flex().flex_col().gap_1();
@@ -600,7 +599,13 @@ impl WeaveWindow {
                     .gap_1()
                     .debug_selector(sel(format!("layout-row:{i}")))
                     .child(div().w(px(52.0)).text_xs().text_color(cx.theme().muted_foreground).child(SharedString::from(hint)))
-                    .child(div().flex_1().debug_selector(sel(format!("layout-row:{i}:name"))).child(Input::new(input).xsmall()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(gpui_kit::rems(1.5))
+                            .debug_selector(sel(format!("layout-row:{i}:name")))
+                            .child(LineEdit::new(SharedString::from(format!("layout-row:{i}:edit")), input).fill()),
+                    )
                     .when(i > 0, |r| r.child(button(format!("layout-row:{i}:up"), "↑", Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, -1), win, cx)))))
                     .when(i + 1 < n, |r| r.child(button(format!("layout-row:{i}:down"), "↓", Box::new(move |w, win, cx| w.edit_draft(|d| d.shift(i, 1), win, cx)))))
                     .when(n < weave_view::panels::MAX_LAYOUTS, |r| {
@@ -619,13 +624,13 @@ impl WeaveWindow {
             .gap_2()
             .children(self.layout_problem.clone().map(|p| div().flex_1().text_color(cx.theme().danger).child(SharedString::from(p))))
             .child(div().flex_1())
-            .child(div().debug_selector(sel("layouts:cancel".into())).child(Button::new("layouts:cancel").small().label("Cancel").on_click(
-                move |_, _, cx| {
+            .child(div().debug_selector(sel("layouts:cancel".into())).child(crate::lace_button("layouts:cancel", "Cancel").on_click(
+                move |_, cx| {
                     let _ = cancel.update(cx, |w, cx| w.cancel_layouts(cx));
                 },
             )))
-            .child(div().debug_selector(sel("layouts:ok".into())).child(Button::new("layouts:ok").small().primary().label("OK").on_click(
-                move |_, _, cx| {
+            .child(div().debug_selector(sel("layouts:ok".into())).child(crate::lace_button("layouts:ok", "OK").default_button().on_click(
+                move |_, cx| {
                     let _ = ok.update(cx, |w, cx| {
                         w.accept_layouts(cx);
                     });

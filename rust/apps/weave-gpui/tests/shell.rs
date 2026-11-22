@@ -306,7 +306,8 @@ fn a_history_path_field_offers_its_recent_paths(cx: &mut TestAppContext) {
         row["history"] = json!(4);
     });
     refresh(&mut s);
-    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_none(), "nothing remembered: no menu");
+    // An editable combo from the start, as Qt's history `PathPicker` is.
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:recent"))).is_some(), "a combo before it remembers any");
     s.view.update(&mut s.vcx, |w, _| {
         let node = w.canvas.graph.nodes.get_mut(&m).unwrap();
         let p = node.params.iter_mut().find(|p| p.name == "op").unwrap();
@@ -959,18 +960,21 @@ fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppCon
     assert!(h > m2.header + 2.0 * m2.port_row + 2.0 * m2.body_padding, "{h}");
 }
 
-/// Confirm entry *i* of node *uid*'s dropdown *name*, as its open list does.
+/// Pick entry *i* of node *uid*'s dropdown *name*: open it with a click,
+/// then click the row in its list. Lace's `ComboBox` list has rows
+/// `control_height - 2` tall, the first over the combo's own face
+/// (measured: it spans -10 to +13 px from the combo's top at height 24).
 fn pick(s: &mut Shell, uid: &str, name: &str, i: usize) {
-    use gpui_kit::component::select::SelectEvent;
-    use gpui_kit::component::IndexPath;
-    let state = s.view.read_with(&s.vcx, |w, _| w.select_state(uid, name)).expect("a dropdown");
-    s.vcx.update(|window, cx| {
-        state.update(cx, |st, cx| {
-            st.set_selected_index(Some(IndexPath::new(i)), window, cx);
-            let v = st.selected_value().cloned();
-            cx.emit(SelectEvent::Confirm(v));
-        })
-    });
+    use lace_widgets::ActiveStyle as _;
+    let b = s
+        .vcx
+        .debug_bounds(leak(format!("node-field:{uid}:{name}:select")))
+        .unwrap_or_else(|| panic!("no dropdown {name} on {uid}"));
+    s.vcx.simulate_click(b.center(), Modifiers::none());
+    s.vcx.run_until_parked();
+    let h = s.vcx.update(|_, cx| cx.lace().control_height);
+    let y = b.top() + gpui_kit::px(1.5 + (h - 2.0) * i as f32);
+    s.vcx.simulate_click(gpui_kit::point(b.left() + gpui_kit::px(20.0), y), Modifiers::none());
     s.vcx.run_until_parked();
     refresh(s);
 }

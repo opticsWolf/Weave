@@ -22,7 +22,15 @@ fn main() {
             _ => {}
         }
     }
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../weave/resources/node_icons");
+    embed("node_icons", "NODE_ICONS");
+    // The control icons Qt's `SyncButton` and path pickers draw.
+    embed("widget_icons", "WIDGET_ICONS");
+}
+
+/// `weave/resources/<folder>`'s SVGs as `<name>`, (stem, SVG) pairs by stem,
+/// in `$OUT_DIR/<folder>.rs`.
+fn embed(folder: &str, name: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../weave/resources").join(folder);
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut icons: Vec<(String, String)> = std::fs::read_dir(&dir)
         .map(|entries| {
@@ -36,6 +44,6 @@ fn main() {
     icons.sort();
     let body: String =
         icons.iter().map(|(stem, path)| format!("    ({stem:?}, include_bytes!({path:?})),\n")).collect();
-    let out = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("node_icons.rs");
-    std::fs::write(out, format!("pub static NODE_ICONS: &[(&str, &[u8])] = &[\n{body}];\n")).expect("written");
+    let out = Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join(format!("{folder}.rs"));
+    std::fs::write(out, format!("pub static {name}: &[(&str, &[u8])] = &[\n{body}];\n")).expect("written");
 }
