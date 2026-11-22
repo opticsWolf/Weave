@@ -39,12 +39,15 @@ pub struct Flight {
     /// Nodes whose last background run failed: not started again until an
     /// edit ([`Flight::edited`]).
     failed: HashSet<NodeId>,
+    /// Nodes asked to run once ([`Flight::run`]): they start even if manual
+    /// or failed.
+    forced: HashSet<NodeId>,
 }
 
 impl Default for Flight {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Flight { tx, rx, running: HashMap::new(), failed: HashSet::new() }
+        Flight { tx, rx, running: HashMap::new(), failed: HashSet::new(), forced: HashSet::new() }
     }
 }
 
@@ -70,9 +73,24 @@ impl Flight {
         uids
     }
 
+    /// Whether *id* failed in the background and waits for an edit (or a
+    /// [`Flight::run`]) before it runs again.
+    pub fn waits(&self, id: NodeId) -> bool {
+        self.failed.contains(&id)
+    }
+
     /// The document changed: nodes that failed may run again.
     pub fn edited(&mut self) {
         self.failed.clear();
+    }
+
+    /// Run *id* once at the next [`Flight::step`], manual or failed too, as
+    /// `node.trigger` does but in the background. It and what is below it
+    /// turn dirty, so the nodes below follow by themselves; a run out now
+    /// is cancelled and started again.
+    pub fn run(&mut self, eng: &mut Engine, id: NodeId) {
+        eng.set_dirty(id);
+        self.forced.insert(id);
     }
 
     /// Apply the finished jobs, cancel the stale ones, start what is
@@ -84,8 +102,11 @@ impl Flight {
                 let _ = eng.cancel(id);
             }
         }
+        // A node removed or disabled since it was asked to run never starts.
+        self.forced.retain(|&id| eng.state(id).is_ok_and(|s| s != NodeState::Disabled));
         for id in self.ready(eng) {
             let Ok(Some(mut job)) = eng.prepare(id) else { continue };
+            self.forced.remove(&id);
             let Ok(uid) = eng.uid(id).map(str::to_string) else { continue };
             self.running.insert(id, uid.clone());
             out.started.push(uid);
@@ -115,7 +136,7 @@ impl Flight {
     /// out are dropped when they come back.
     pub fn reset(&mut self) {
         let (tx, rx) = channel();
-        *self = Flight { tx, rx, running: HashMap::new(), failed: HashSet::new() };
+        *self = Flight { tx, rx, running: HashMap::new(), failed: HashSet::new(), forced: HashSet::new() };
     }
 
     fn apply(&mut self, eng: &mut Engine, job: Job) -> Option<String> {
@@ -131,16 +152,17 @@ impl Flight {
         Some(uid)
     }
 
-    /// The nodes to start now: dirty, not manual, not disabled, not
-    /// computing, not failed, and with no node above them still to run or
-    /// running. A cycle starts nothing (`graph.evaluate` runs it).
+    /// The nodes to start now: dirty, not disabled, not computing, not
+    /// manual and not failed unless asked to run, and with no node above
+    /// them still to run or running. A cycle starts nothing
+    /// (`graph.evaluate` runs it).
     fn ready(&self, eng: &Engine) -> Vec<NodeId> {
         let ids = eng.node_ids();
         let to_run = |id: NodeId| {
             eng.is_dirty(id).unwrap_or(false)
-                && !eng.is_manual(id).unwrap_or(true)
                 && eng.state(id).ok() != Some(NodeState::Disabled)
-                && !self.failed.contains(&id)
+                && (self.forced.contains(&id)
+                    || (!eng.is_manual(id).unwrap_or(true) && !self.failed.contains(&id)))
         };
         // Everything below a node that is still to run, or running, waits.
         let mut waiting: HashSet<NodeId> = HashSet::new();

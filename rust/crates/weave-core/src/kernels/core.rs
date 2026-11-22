@@ -61,6 +61,37 @@ impl Kernel for BusyWork {
     }
 }
 
+/// A diagnostic node that takes `duration_s` to pass `in` through: for
+/// checking background evaluation, cancellation and failures by hand. The
+/// native twin of Python's `LongRunningTaskNode` (no live progress: a
+/// native kernel's effects land when it finishes).
+pub struct SlowTask;
+
+impl Kernel for SlowTask {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let duration = inputs.get("duration_s").and_then(Value::as_f64).unwrap_or(3.0).max(0.0);
+        let respect_cancel = inputs.get("respect_cancel") != Some(&Value::Bool(false));
+        let fail = inputs.get("fail_at_end") == Some(&Value::Bool(true));
+        let start = std::time::Instant::now();
+        while start.elapsed().as_secs_f64() < duration {
+            if respect_cancel && ctx.is_cancelled() {
+                return Err(KernelError::new("cancelled"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let elapsed = (start.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+        if fail {
+            ctx.display("status_text", Value::str("Failed"));
+            return Err(KernelError::new(format!("SlowTask: intentional failure after {duration:.1}s")));
+        }
+        ctx.display("status_text", Value::str(format!("Done in {elapsed:.2} s")));
+        let mut out = ValueMap::new();
+        out.insert("out".into(), inputs.get("in").cloned().unwrap_or_default());
+        out.insert("elapsed".into(), Value::Float(elapsed));
+        Ok(KernelOutput::Map(out))
+    }
+}
+
 pub fn entries() -> Vec<Entry> {
     vec![
         Entry {
@@ -76,6 +107,18 @@ pub fn entries() -> Vec<Entry> {
                 .param("x", Role::Bidirectional, 0.0)
                 .param("iterations", Role::Internal, Value::Int(1_000_000)),
             make: || Box::new(BusyWork),
+        },
+        Entry {
+            kind: "weave.demo.slow",
+            spec: NodeSpec::new("SlowTask")
+                .input("in", "any")
+                .output("out", "any")
+                .output("elapsed", "float")
+                .param("duration_s", Role::Internal, Value::Float(3.0))
+                .param("respect_cancel", Role::Internal, Value::Bool(true))
+                .param("fail_at_end", Role::Internal, Value::Bool(false))
+                .param("status_text", Role::Display, Value::str("Idle")),
+            make: || Box::new(SlowTask),
         },
     ]
 }

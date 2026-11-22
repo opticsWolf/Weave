@@ -707,9 +707,16 @@ mod slow {
     use weave_core::value::{Value, ValueMap};
 
     pub const KIND: &str = "Slow";
+    /// The same, manual: it runs only when asked.
+    pub const MANUAL: &str = "SlowManual";
 
     pub fn spec() -> NodeSpec {
-        NodeSpec::new(KIND)
+        spec_of(KIND)
+    }
+
+    pub fn spec_of(kind: &str) -> NodeSpec {
+        NodeSpec::new(kind)
+            .manual(kind == MANUAL)
             .input("a", "float")
             .output("out", "float")
             .param("a", Role::Input, Value::Float(0.0))
@@ -736,17 +743,19 @@ mod slow {
 
     impl NodeFactory for Factory {
         fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
-            (class_name == KIND).then(|| (spec(), Box::new(FnKernel(compute)) as Box<dyn Kernel>))
+            [KIND, MANUAL]
+                .contains(&class_name)
+                .then(|| (spec_of(class_name), Box::new(FnKernel(compute)) as Box<dyn Kernel>))
         }
     }
 
-    pub fn declaration() -> Declaration {
-        Declaration::from_spec(KIND, &spec())
+    pub fn declarations() -> Vec<Declaration> {
+        vec![Declaration::from_spec(KIND, &spec()), Declaration::from_spec(MANUAL, &spec_of(MANUAL))]
     }
 }
 
 fn slow_session() -> (Control, NativeSession) {
-    (Control::new().with_drafts(true), NativeSession::new(Arc::new(slow::Factory), vec![slow::declaration()]))
+    (Control::new().with_drafts(true), NativeSession::new(Arc::new(slow::Factory), slow::declarations()))
 }
 
 fn add_slow(c: &mut Control, s: &mut NativeSession, params: J) -> String {
@@ -819,7 +828,13 @@ fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
     settle(&mut c, &mut s);
     assert_eq!(out(&mut c, &mut s, &a)["state"], "ERROR");
     assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([]), "not retried by itself");
+    // It says so, in both describes; a 1.0 client is not told.
+    assert_eq!(ok(&mut c, &mut s, "node.describe", json!({"uid": a}))["waiting"], json!(true));
+    assert_eq!(ok(&mut c, &mut s, "graph.describe", json!({}))["nodes"][0]["waiting"], json!(true));
+    let plain = ok(&mut Control::new().with_drafts(false), &mut s, "node.describe", json!({"uid": a}));
+    assert!(plain.get("waiting").is_none());
     ok(&mut c, &mut s, "param.set", json!({"uid": a, "name": "fail", "value": false}));
+    assert!(ok(&mut c, &mut s, "node.describe", json!({"uid": a})).get("waiting").is_none(), "an edit lifts it");
     assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([a]), "an edit retries it");
 
     // A blocking evaluation waits for the job out.
@@ -827,4 +842,36 @@ fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
     let o = out(&mut c, &mut s, &a);
     assert_eq!((o["value"].clone(), o["state"].clone()), (json!(1.0), json!("NORMAL")));
     assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["running"], json!([]));
+}
+
+#[test]
+fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
+    let (mut c, mut s) = slow_session();
+    let m = ok(&mut c, &mut s, "node.add", json!({"kind": slow::MANUAL, "params": {"a": 1.0, "ms": 10}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let below = add_slow(&mut c, &mut s, json!({"ms": 10}));
+    ok(&mut c, &mut s, "wire.connect", json!({"src": m, "output": "out", "dst": below, "input": "a"}));
+    settle(&mut c, &mut s);
+    assert_eq!(out(&mut c, &mut s, &m)["dirty"], json!(true), "a manual node waits");
+
+    let r = ok(&mut c, &mut s, "graph.start", json!({"run": [m]}));
+    assert_eq!(r["started"], json!([m]), "returns at once with it started");
+    settle(&mut c, &mut s);
+    assert_eq!(out(&mut c, &mut s, &below)["value"], json!(3.0), "below it followed");
+    assert_eq!(out(&mut c, &mut s, &m)["dirty"], json!(false));
+
+    // Run again though clean: it runs, and so does what is below.
+    ok(&mut c, &mut s, "graph.start", json!({"run": [m]}));
+    assert_eq!(settle(&mut c, &mut s), vec![m.clone(), below.clone()], "it ran, then the node below");
+
+    // A failed node is retried when asked, without an edit.
+    let f = add_slow(&mut c, &mut s, json!({"ms": 10, "fail": true}));
+    settle(&mut c, &mut s);
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([]));
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({"run": [f]}))["started"], json!([f]));
+    settle(&mut c, &mut s);
+
+    assert!(call(&mut c, &mut s, "graph.start", json!({"run": ["nope"]})).is_err(), "an unknown node is refused");
 }

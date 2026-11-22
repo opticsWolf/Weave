@@ -552,6 +552,15 @@ fn pair_json(p: (f64, f64)) -> J {
     json!([p.0, p.1])
 }
 
+/// Under the draft, a node that failed in the background says it waits
+/// (`"waiting": true`): it does not run again until an edit or a `run`.
+/// Left out otherwise.
+fn mark_waiting(node: &mut J, waiting: bool) {
+    if waiting {
+        node["waiting"] = json!(true);
+    }
+}
+
 fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError> {
     let uid = eng.uid(id)?.to_string();
     let meta = doc.meta(&uid);
@@ -927,13 +936,29 @@ impl Control {
         }
         match method {
             "graph.start" => {
+                let run = match p.get("run") {
+                    None | Some(J::Null) => Vec::new(),
+                    Some(_) => uid_list_key(&p, "run")?,
+                };
                 if !s.runs_jobs() {
-                    // A canvas evaluates by itself.
+                    // A canvas evaluates by itself; what was asked to run
+                    // runs now, as node.trigger does.
+                    s.graph(&mut |eng, doc| {
+                        for uid in &run {
+                            let id = doc.resolve(eng, uid)?;
+                            eng.trigger(id)?;
+                        }
+                        Ok(())
+                    })?;
                     return Ok(json!({"started": [], "finished": [], "running": [], "host": true}));
                 }
                 let mut step = flight::Step::default();
                 let flight = &mut self.flight;
-                s.graph(&mut |eng, _doc| {
+                s.graph(&mut |eng, doc| {
+                    let ids = run.iter().map(|u| doc.resolve(eng, u)).collect::<Result<Vec<_>, _>>()?;
+                    for id in ids {
+                        flight.run(eng, id);
+                    }
                     step = flight.step(eng);
                     Ok(())
                 })?;
@@ -1094,9 +1119,17 @@ impl Control {
             // ── reading ──────────────────────────────────────────────
             "graph.describe" => {
                 let mut out = J::Null;
+                let (flight, drafts) = (&self.flight, self.drafts);
                 s.graph(&mut |eng, doc| {
-                    let nodes =
-                        eng.node_ids().into_iter().map(|id| node_summary(eng, doc, id)).collect::<Result<Vec<_>, _>>()?;
+                    let nodes = eng
+                        .node_ids()
+                        .into_iter()
+                        .map(|id| {
+                            let mut n = node_summary(eng, doc, id)?;
+                            mark_waiting(&mut n, drafts && flight.waits(id));
+                            Ok(n)
+                        })
+                        .collect::<Result<Vec<_>, RpcError>>()?;
                     let wires: Vec<J> = eng
                         .connections()
                         .into_iter()
@@ -1116,9 +1149,11 @@ impl Control {
                 // (`node.table`); a 1.0 client gets every display whole.
                 let mut arrays = Vec::new();
                 let drafts = self.drafts;
+                let flight = &self.flight;
                 s.graph(&mut |eng, doc| {
                     let id = doc.resolve(eng, &uid)?;
                     out = node_detail(eng, doc, id, &mut pending, drafts.then_some(&mut arrays))?;
+                    mark_waiting(&mut out, drafts && flight.waits(id));
                     Ok(())
                 })?;
                 std::mem::take(&mut pending).resolve(&mut out, s);

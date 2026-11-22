@@ -383,7 +383,8 @@ impl WeaveWindow {
                         m.iter().any(|u| u.as_str().is_some_and(|u| c.selection.contains(u) || u == uid))
                     })
                 });
-                let mut out = vec![command(actions::DUPLICATE, count), command(actions::COPY, count)];
+                let mut out =
+                    vec![command(actions::RUN, count), command(actions::DUPLICATE, count), command(actions::COPY, count)];
                 if count >= 2 {
                     out.push(command(actions::GROUP, count));
                 }

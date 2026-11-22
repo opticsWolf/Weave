@@ -1168,6 +1168,62 @@ fn right_click(s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>) {
     s.vcx.run_until_parked();
 }
 
+#[gpui_kit::test]
+fn run_node_from_its_menu_runs_it_again_in_the_background(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.demo.slow", [40.0, 40.0], json!({"duration_s": 0.05}));
+    poll_until_clean(&mut s, &[&a]);
+    // Set without a poll between: the next run takes five seconds.
+    call(&mut s, "param.set", json!({"uid": a, "name": "duration_s", "value": 5.0}));
+
+    let at = center(&mut s, format!("header:{a}"));
+    right_click(&mut s, at);
+    let t = std::time::Instant::now();
+    click(&mut s, "menu:weave.canvas.run-selection".into());
+    assert!(t.elapsed().as_millis() < 2500, "the window does not wait for the run: {:?}", t.elapsed());
+    let state = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].state.clone());
+    assert_eq!(state, "COMPUTING", "it runs in the background");
+    // An edit cancels the long run, and it runs again, short.
+    call(&mut s, "param.set", json!({"uid": a, "name": "duration_s", "value": 0.05}));
+    poll_until_clean(&mut s, &[&a]);
+    assert!(t.elapsed().as_millis() < 4000, "the five-second run was cancelled: {:?}", t.elapsed());
+    let label = weave_view::actions::label_for(weave_view::actions::RUN, 3);
+    assert_eq!(label, "Run 3 Nodes");
+}
+
+/// Poll as the live window does until *done* holds for node *uid*.
+fn poll_until(s: &mut Shell, uid: &str, done: impl Fn(&weave_view::graph::NodeView) -> bool) {
+    for _ in 0..400 {
+        s.view.update(&mut s.vcx, |w, cx| w.poll(cx));
+        s.vcx.run_until_parked();
+        if s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.get(uid).is_some_and(&done)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("{uid} never got there");
+}
+
+#[gpui_kit::test]
+fn a_node_that_failed_in_the_background_says_it_waits_for_an_edit(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.demo.slow", [40.0, 40.0], json!({"duration_s": 0.02, "fail_at_end": true}));
+    poll_until(&mut s, &a, |n| n.state == "ERROR" && n.waiting);
+    refresh(&mut s);
+    let error = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].error.clone());
+    assert!(error.is_some_and(|e| e.contains("intentional failure")), "its error is read");
+    assert!(s.vcx.debug_bounds(leak(format!("waiting:{a}"))).is_some(), "the note under the node");
+    click(&mut s, format!("header:{a}"));
+    assert!(s.vcx.debug_bounds("inspector:waiting").is_some(), "and in the inspector");
+
+    // An edit lifts it; the node runs, succeeds, and the note goes.
+    call(&mut s, "param.set", json!({"uid": a, "name": "fail_at_end", "value": false}));
+    poll_until(&mut s, &a, |n| n.state == "NORMAL" && !n.dirty);
+    refresh(&mut s);
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[&a].waiting));
+    assert!(s.vcx.debug_bounds(leak(format!("waiting:{a}"))).is_none());
+}
+
 /// A point on the caption end of form row *name* of node *uid*.
 fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::Pixels> {
     let r = s.vcx.debug_bounds(leak(format!("node-field:{uid}:{name}"))).unwrap_or_else(|| panic!("no row {name}"));

@@ -191,6 +191,10 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
 /// How far (pixels) a right press may move and still be a click.
 const MENU_CLICK_SLOP: f64 = 4.0;
 
+/// Under the error of a node that failed in the background: it does not
+/// run again by itself.
+const WAITING_NOTE: &str = "Waiting for an edit — Run Node to retry";
+
 /// The key context the canvas's bindings live in.
 pub const KEY_CONTEXT: &str = "WeaveCanvas";
 
@@ -209,6 +213,7 @@ macro_rules! canvas_actions {
             Group => GROUP,
             Ungroup => UNGROUP,
             Evaluate => EVALUATE,
+            RunSelection => RUN,
             Fit => FIT,
             ResetZoom => RESET_ZOOM,
             Arrange => ARRANGE,
@@ -1066,6 +1071,10 @@ impl WeaveWindow {
             actions::PASTE => self.paste(cx),
             actions::DELETE => self.delete(cx),
             actions::EVALUATE => self.evaluate(cx),
+            actions::RUN => {
+                let r = self.canvas.run_selected();
+                self.report(r);
+            }
             actions::FIT => self.fit(cx),
             actions::ARRANGE => self.arrange(cx),
             actions::WIRE_STYLE => self.toggle_wires(cx),
@@ -2577,6 +2586,14 @@ impl WeaveWindow {
                     body = body.child(div().font_weight(gpui_kit::FontWeight::BOLD).child(SharedString::from(node.title.clone())));
                     if let Some(e) = &node.error {
                         body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
+                        if node.waiting {
+                            body = body.child(
+                                div()
+                                    .debug_selector(sel("inspector:waiting".to_string()))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(WAITING_NOTE),
+                            );
+                        }
                     }
                 }
                 let form: Option<Form> = self.canvas.form(uid);
@@ -2902,6 +2919,7 @@ impl WeaveWindow {
         let z = vp.zoom as f32;
         let t = self.theme.clone();
         let g = t.geometry;
+        let muted = cx.theme().muted_foreground;
         let targets = self.canvas.wire_targets();
         let wiring = matches!(self.canvas.gesture, weave_view::Gesture::Wire { .. });
         let (source, snapped) = match &self.canvas.gesture {
@@ -3367,6 +3385,18 @@ impl WeaveWindow {
                         .text_color(hsla([255, 70, 70, 255]))
                         .child(SharedString::from(e.clone())),
                 );
+                if node.waiting {
+                    el = el.child(
+                        div()
+                            .debug_selector(sel(format!("waiting:{uid}")))
+                            .absolute()
+                            .left_0()
+                            .top(px(h + 18.0 * z))
+                            .text_size(px(11.0 * z))
+                            .text_color(muted)
+                            .child(WAITING_NOTE),
+                    );
+                }
             }
             out.push(el.into_any_element());
         }

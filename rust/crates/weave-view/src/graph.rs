@@ -66,7 +66,12 @@ pub struct NodeView {
     /// describes then): a table described the same size twice is still a
     /// new table when this moved.
     pub described: usize,
+    /// Its last run's error message (`node.describe` sends `{"message",
+    /// "traceback"}`; a bare string is taken as the message).
     pub error: Option<String>,
+    /// It failed in the background and does not run again until an edit or
+    /// a Run Node (`"waiting"`, weave-control 1.1-draft).
+    pub waiting: bool,
     pub busy: bool,
     /// Room its form takes in its body (see `Metrics::field_row`): the
     /// canvas sets it from the node's declaration.
@@ -163,7 +168,8 @@ impl NodeView {
                 .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                 .unwrap_or_default(),
             described: 0,
-            error: j["error"].as_str().map(str::to_string),
+            error: j["error"].as_str().or_else(|| j["error"]["message"].as_str()).map(str::to_string),
+            waiting: j["waiting"].as_bool().unwrap_or(false),
             busy: j["busy"].as_bool().unwrap_or(false),
             form_height: 0.0,
         }

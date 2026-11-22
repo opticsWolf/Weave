@@ -863,6 +863,33 @@ impl<C: Client> CanvasView<C> {
         }
     }
 
+    /// Run the selected nodes once, manual ones too; what is below them
+    /// follows. In the background (`graph.start`'s `run`) where the server
+    /// has it, else `node.trigger`, which blocks until each has run.
+    pub fn run_selected(&mut self) -> Result<(), ViewError> {
+        let uids: Vec<String> = self.selection.iter().cloned().collect();
+        if uids.is_empty() {
+            return Ok(());
+        }
+        if self.background {
+            match self.client.call("graph.start", json!({"run": uids})) {
+                Ok(r) => {
+                    if r["host"] == json!(true) {
+                        // A canvas host ran them before it answered.
+                        self.background = false;
+                    }
+                    return self.sync().map(|_| ());
+                }
+                Err(e) if e.code == -32601 => self.background = false,
+                Err(e) => return Err(e),
+            }
+        }
+        for uid in &uids {
+            self.client.call("node.trigger", json!({"uid": uid}))?;
+        }
+        self.sync().map(|_| ())
+    }
+
     /// Evaluate the graph (or *roots*) on the server.
     pub fn evaluate(&mut self) -> Result<J, ViewError> {
         let out = self.client.call("graph.evaluate", json!({}))?;

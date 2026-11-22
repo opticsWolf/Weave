@@ -32,6 +32,8 @@ pub const PASTE: &str = "weave.canvas.paste";
 pub const GROUP: &str = "weave.canvas.group-selection";
 pub const UNGROUP: &str = "weave.canvas.ungroup-selection";
 pub const EVALUATE: &str = "weave.canvas.evaluate";
+/// Run the selected nodes once, manual ones too.
+pub const RUN: &str = "weave.canvas.run-selection";
 pub const FIT: &str = "weave.canvas.fit";
 pub const RESET_ZOOM: &str = "weave.canvas.reset-zoom";
 pub const ARRANGE: &str = "weave.canvas.arrange";
@@ -65,6 +67,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     a(GROUP, "Group", &["secondary-g"]),
     a(UNGROUP, "Ungroup", &["secondary-shift-g"]),
     a(EVALUATE, "Evaluate", &["f5"]),
+    a(RUN, "Run Node", &[]),
     a(FIT, "Fit View", &["home"]),
     a(RESET_ZOOM, "Reset Zoom", &["secondary-0"]),
     a(ARRANGE, "Arrange", &["secondary-shift-a"]),
@@ -95,6 +98,7 @@ pub fn label_for(id: &str, count: usize) -> String {
     let label = action(id).map_or(id, |a| a.label);
     match id {
         DELETE | DUPLICATE | GROUP if count > 1 => format!("{label} {count} Nodes"),
+        RUN if count > 1 => format!("Run {count} Nodes"),
         _ => label.to_string(),
     }
 }
