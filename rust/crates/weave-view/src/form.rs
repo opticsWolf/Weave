@@ -540,13 +540,20 @@ pub fn field(row: &J) -> Field {
     let kind = st(row, "kind");
     let name = row.get("name").and_then(J::as_str).map(str::to_string);
     let widget = match kind.as_str() {
-        "float" => Widget::Float {
-            decimals: row.get("decimals").and_then(J::as_u64).unwrap_or(3) as u32,
-            minimum: num(row, "minimum", -1e9),
-            maximum: num(row, "maximum", 1e9),
-            step: num(row, "step", 1.0),
-            suffix: st(row, "suffix"),
-        },
+        "float" => {
+            let decimals = row.get("decimals").and_then(J::as_u64).unwrap_or(3) as u32;
+            // Qt's spin box rounds its range to its decimals (±2π at four
+            // decimals is ±6.2832), so a value can't go past what it shows.
+            let scale = 10f64.powi(decimals as i32);
+            let round = |v: f64| (v * scale).round() / scale;
+            Widget::Float {
+                decimals,
+                minimum: round(num(row, "minimum", -1e9)),
+                maximum: round(num(row, "maximum", 1e9)),
+                step: num(row, "step", 1.0),
+                suffix: st(row, "suffix"),
+            }
+        }
         "int" => Widget::Int {
             minimum: num(row, "minimum", -2_147_483_647.0) as i64,
             maximum: num(row, "maximum", 2_147_483_647.0) as i64,

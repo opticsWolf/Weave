@@ -697,3 +697,134 @@ fn a_folder_lists_only_under_the_roots_its_node_shows() {
                  json!({"uid": uid, "name": "modes", "path": r})).is_err(), "a draft method");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// A kernel that takes `ms` to add one to `a`, gives up when cancelled, and
+/// fails while `fail` is set.
+mod slow {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "Slow";
+
+    pub fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .input("a", "float")
+            .output("out", "float")
+            .param("a", Role::Input, Value::Float(0.0))
+            .param("ms", Role::Internal, Value::Int(150))
+            .param("fail", Role::Internal, Value::Bool(false))
+    }
+
+    fn compute(i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let ms = i["ms"].as_f64().unwrap_or(0.0) as u64;
+        let start = std::time::Instant::now();
+        while start.elapsed().as_millis() < ms as u128 {
+            if ctx.is_cancelled() {
+                return Err(KernelError::new("cancelled"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if i["fail"] == Value::Bool(true) {
+            return Err(KernelError::new("asked to fail"));
+        }
+        Ok(KernelOutput::Scalar(Value::Float(i["a"].as_f64().unwrap_or(0.0) + 1.0)))
+    }
+
+    pub struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            (class_name == KIND).then(|| (spec(), Box::new(FnKernel(compute)) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn declaration() -> Declaration {
+        Declaration::from_spec(KIND, &spec())
+    }
+}
+
+fn slow_session() -> (Control, NativeSession) {
+    (Control::new().with_drafts(true), NativeSession::new(Arc::new(slow::Factory), vec![slow::declaration()]))
+}
+
+fn add_slow(c: &mut Control, s: &mut NativeSession, params: J) -> String {
+    ok(c, s, "node.add", json!({"kind": slow::KIND, "params": params}))["uid"].as_str().unwrap().to_string()
+}
+
+/// Call `graph.start` until nothing runs or starts; every uid finished, in order.
+fn settle(c: &mut Control, s: &mut NativeSession) -> Vec<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut finished = Vec::new();
+    loop {
+        let r = ok(c, s, "graph.start", json!({}));
+        finished.extend(r["finished"].as_array().unwrap().iter().map(|u| u.as_str().unwrap().to_string()));
+        if r["running"].as_array().unwrap().is_empty() && r["started"].as_array().unwrap().is_empty() {
+            return finished;
+        }
+        assert!(std::time::Instant::now() < deadline, "graph.start never settled");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn out(c: &mut Control, s: &mut NativeSession, uid: &str) -> J {
+    ok(c, s, "node.cached", json!({"uid": uid, "port": "out"}))
+}
+
+#[test]
+fn graph_start_evaluates_in_the_background_upstream_first() {
+    let (mut c, mut s) = slow_session();
+    let a = add_slow(&mut c, &mut s, json!({"a": 1.0}));
+    let b = add_slow(&mut c, &mut s, json!({}));
+    ok(&mut c, &mut s, "wire.connect", json!({"src": a, "output": "out", "dst": b, "input": "a"}));
+
+    let t = std::time::Instant::now();
+    let first = ok(&mut c, &mut s, "graph.start", json!({}));
+    assert!(t.elapsed().as_millis() < 100, "returns at once");
+    assert_eq!(first["started"], json!([a]), "the downstream waits for its upstream");
+    let d = ok(&mut c, &mut s, "node.describe", json!({"uid": a}));
+    assert_eq!(d["state"], "COMPUTING");
+    let events = ok(&mut c, &mut s, "events.take", json!({}));
+    assert!(events.to_string().contains("\"computing\""), "a computing event: {events}");
+
+    assert_eq!(settle(&mut c, &mut s), vec![a.clone(), b.clone()]);
+    assert_eq!(out(&mut c, &mut s, &b)["value"], json!(3.0));
+    assert_eq!(out(&mut c, &mut s, &b)["dirty"], json!(false));
+    assert_eq!(ok(&mut c, &mut s, "node.describe", json!({"uid": b}))["state"], "NORMAL");
+
+    // Without drafts there is no graph.start.
+    assert!(call(&mut Control::new().with_drafts(false), &mut s, "graph.start", json!({})).is_err());
+}
+
+#[test]
+fn an_edit_while_a_node_computes_cancels_it_and_it_runs_again() {
+    let (mut c, mut s) = slow_session();
+    let a = add_slow(&mut c, &mut s, json!({"a": 1.0, "ms": 2000}));
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    ok(&mut c, &mut s, "param.set", json!({"uid": a, "name": "ms", "value": 10}));
+    ok(&mut c, &mut s, "param.set", json!({"uid": a, "name": "a", "value": 5.0}));
+    let t = std::time::Instant::now();
+    settle(&mut c, &mut s);
+    assert!(t.elapsed().as_millis() < 1500, "the long run was cancelled");
+    let o = out(&mut c, &mut s, &a);
+    assert_eq!((o["value"].clone(), o["dirty"].clone(), o["state"].clone()), (json!(6.0), json!(false), json!("NORMAL")));
+}
+
+#[test]
+fn a_failed_node_waits_for_an_edit_and_blocking_calls_land_the_jobs_first() {
+    let (mut c, mut s) = slow_session();
+    let a = add_slow(&mut c, &mut s, json!({"ms": 10, "fail": true}));
+    settle(&mut c, &mut s);
+    assert_eq!(out(&mut c, &mut s, &a)["state"], "ERROR");
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([]), "not retried by itself");
+    ok(&mut c, &mut s, "param.set", json!({"uid": a, "name": "fail", "value": false}));
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([a]), "an edit retries it");
+
+    // A blocking evaluation waits for the job out.
+    ok(&mut c, &mut s, "graph.evaluate", json!({}));
+    let o = out(&mut c, &mut s, &a);
+    assert_eq!((o["value"].clone(), o["state"].clone()), (json!(1.0), json!("NORMAL")));
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["running"], json!([]));
+}

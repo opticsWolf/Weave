@@ -80,6 +80,8 @@ def _qt_record(row):
     elif kind == "path":
         out.update(mode=widget._mode, filters=list(widget._filters),
                    placeholder=widget.line_edit.placeholderText(), value=widget.get_path())
+        if hasattr(widget, "history"):        # PathHistoryPicker: a dropdown of recent paths
+            out.update(history=widget.MAX_HISTORY, recent=widget.history())
     elif kind == "markdown":
         out.update(value=widget.get_source())
     elif kind == "display" and row.get("format") == "markdown":
@@ -112,8 +114,13 @@ def _qt_record(row):
         out.update(format="plot", series=series, enabled=widget.isEnabled())
     elif kind == "display" and row.get("format") == "table":
         from weave.widgetcore.adapter import generic_get
-        out.update(format="table", columns=widget.columns(), value=generic_get(widget, None),
-                   enabled=widget.isEnabled())
+        from weave.widgets.table_source import RowsSource
+        # The rows the view draws (the widget keeps its value as given, a
+        # {"columns", "rows"} dict included), short rows padded as blanks.
+        source = widget.source()
+        value = ([list(r) + [None] * (source.cols - len(r)) for r in source._rows]
+                 if isinstance(source, RowsSource) else generic_get(widget, None))
+        out.update(format="table", columns=widget.columns(), value=value, enabled=widget.isEnabled())
     elif kind == "display":
         out.update(value=widget.text(), enabled=widget.isEnabled())
     elif kind == "progress":

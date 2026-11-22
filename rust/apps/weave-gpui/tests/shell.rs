@@ -142,6 +142,36 @@ fn a_wire_dragged_port_to_port_connects_and_evaluates(cx: &mut TestAppContext) {
     assert_eq!(second["value"].as_f64().unwrap(), first["value"].as_f64().unwrap() + 5.0);
 }
 
+/// Poll as the live window does until nothing is dirty; the polls it took.
+fn poll_until_clean(s: &mut Shell, uids: &[&str]) -> usize {
+    for polls in 1..400 {
+        s.view.update(&mut s.vcx, |w, cx| w.poll(cx));
+        s.vcx.run_until_parked();
+        let clean = s.view.read_with(&s.vcx, |w, _| {
+            uids.iter().all(|u| w.canvas.graph.nodes.get(*u).is_some_and(|n| !n.dirty && n.state == "NORMAL"))
+        });
+        if clean {
+            return polls;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("never evaluated by itself");
+}
+
+#[gpui_kit::test]
+fn the_poll_evaluates_what_turned_dirty_without_f5(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.core.constant", [40.0, 40.0], json!({"value": 1.0}));
+    let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({"B": 5.0}));
+    call(&mut s, "wire.connect", json!({"src": a, "output": "out", "dst": b, "input": "A", "check_types": false}));
+    poll_until_clean(&mut s, &[&a, &b]);
+    let value = |s: &mut Shell| call(s, "node.cached", json!({"uid": b, "port": "result"}))["value"].as_f64().unwrap();
+    assert_eq!(value(&mut s), 6.0, "evaluated without F5");
+    call(&mut s, "param.set", json!({"uid": a, "name": "value", "value": 10.0}));
+    poll_until_clean(&mut s, &[&a, &b]);
+    assert_eq!(value(&mut s), 15.0, "an edit upstream re-evaluates downstream by itself");
+}
+
 #[gpui_kit::test]
 fn the_shell_follows_another_client_over_tcp(cx: &mut TestAppContext) {
     use weave_control::{native::NativeSession, server::Protocol, server::Server, Control};

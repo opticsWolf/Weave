@@ -480,6 +480,17 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
                 ("path", s(), true, "the folder"),
             ],
         ),
+        m(
+            "graph.start",
+            "Evaluate in the background: apply the jobs that finished, cancel the ones whose node was edited \
+           (it runs again), and start every dirty, non-manual node whose upstream is settled; returns at once \
+           with `{\"started\", \"finished\", \"running\"}` (uids). A node computing shows as COMPUTING and logs a \
+           `computing` event. A node that failed is not started again until an edit. The blocking evaluations \
+           and a load wait for the jobs out. A host whose canvas evaluates by itself answers `{\"host\": true}` \
+           and starts nothing.",
+            false,
+            &[],
+        ),
     ]
 }
 

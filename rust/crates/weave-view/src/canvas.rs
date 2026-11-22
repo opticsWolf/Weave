@@ -237,6 +237,11 @@ pub struct CanvasView<C: Client> {
     /// The modifier keys held (a shell keeps it current): Shift while
     /// dragging inverts grid snapping, as in Qt.
     pub modifiers: Modifiers,
+    /// Whether [`CanvasView::start`] asks the server to evaluate what turned
+    /// dirty in the background, as Qt's canvas does by itself. It turns off
+    /// for a server without `graph.start` (1.0, drafts off) or one whose
+    /// canvas evaluates by itself.
+    pub background: bool,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -267,6 +272,7 @@ impl<C: Client> CanvasView<C> {
             guides: Vec::new(),
             connects: None,
             copied: None,
+            background: true,
         };
         // weave-control 1.1-draft; a server without it leaves every port open.
         if let Ok(t) = view.client.call("types.connects", json!({})) {
@@ -830,6 +836,31 @@ impl<C: Client> CanvasView<C> {
         let done = self.client.call("history.redo", json!({}))?["done"].as_bool().unwrap_or(false);
         self.sync()?;
         Ok(done)
+    }
+
+    /// Move the server's background evaluation on (`graph.start`,
+    /// weave-control 1.1-draft): what finished is applied, and dirty,
+    /// non-manual nodes whose upstream is settled start. Returns at once; a
+    /// shell calls it before each [`CanvasView::sync`], which then reads
+    /// back the states (COMPUTING while a node runs) and results.
+    pub fn start(&mut self) -> Result<(), ViewError> {
+        if !self.background {
+            return Ok(());
+        }
+        match self.client.call("graph.start", json!({})) {
+            Ok(r) => {
+                if r["host"] == json!(true) {
+                    self.background = false;
+                }
+                Ok(())
+            }
+            // Not served: F5 evaluates.
+            Err(e) if e.code == -32601 => {
+                self.background = false;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Evaluate the graph (or *roots*) on the server.

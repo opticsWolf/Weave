@@ -1019,6 +1019,16 @@ impl Engine {
     pub fn is_manual(&self, id: NodeId) -> Result<bool, EngineError> {
         Ok(self.node(id)?.manual)
     }
+    /// Whether a job of the node is out ([`Engine::prepare`]) and not
+    /// finished yet.
+    pub fn is_computing(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.computing)
+    }
+    /// Whether the node was made dirty while computing: the result of the
+    /// job out now is stale, and the node runs again after it.
+    pub fn wants_rerun(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.rerun)
+    }
     pub fn state(&self, id: NodeId) -> Result<NodeState, EngineError> {
         Ok(self.node(id)?.state)
     }
@@ -2254,6 +2264,7 @@ impl Engine {
             format!("{} ({})", n.title, n.uid)
         }
     }
+
 
     fn prepare_in(&mut self, id: NodeId, visited: Option<&mut HashSet<NodeId>>, site: &str) -> Option<Job> {
         if self.held.contains(&self.n(id).class_name) {

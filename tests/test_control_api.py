@@ -278,6 +278,23 @@ def test_the_client_reads_what_the_user_did(canvas_control):
     assert "node_added" in kinds and "history" in kinds
 
 
+def test_a_canvas_evaluates_by_itself_so_graph_start_starts_nothing(canvas_control):
+    """GPUI calls ``graph.start`` (1.1-draft) on every poll; the Qt canvas
+    runs its own workers, so the control computes nothing in its place."""
+    from weave.canvas.core import Canvas
+    from weave.canvas.rust_control import serve_canvas
+    canvas = Canvas()
+    control = serve_canvas(canvas, drafts=True)
+    try:
+        control.call("node.add", kind="PythonArithmeticNode")
+        _settle()
+        out = control.call("graph.start")
+        assert out == {"started": [], "finished": [], "running": [], "host": True}
+    finally:
+        control.close()
+        canvas.undo_manager.clear()
+
+
 def test_a_refused_canvas_edit_leaves_nothing_behind(canvas_control):
     canvas, control = canvas_control
     before = canvas.undo_manager._h.undo_len

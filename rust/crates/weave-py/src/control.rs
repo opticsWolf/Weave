@@ -207,6 +207,15 @@ impl Session for PySession {
         }
     }
 
+    fn runs_jobs(&mut self) -> bool {
+        // A Qt canvas evaluates by itself, on its own workers.
+        Python::attach(|py| self.hook(py, "evaluate").is_none())
+    }
+
+    fn pause(&mut self) {
+        Python::attach(|py| py.detach(|| std::thread::sleep(Duration::from_millis(1))));
+    }
+
     fn evaluate(&mut self, roots: Option<&[String]>, parallel: bool) -> Result<(), RpcError> {
         let hooked = self.call_hook("evaluate", |py| {
             let roots = roots.map(|r| r.to_vec());

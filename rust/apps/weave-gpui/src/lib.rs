@@ -973,11 +973,19 @@ impl WeaveWindow {
         }
     }
 
+    /// One poll: move the server's background evaluation on (what turned
+    /// dirty evaluates by itself, as in Qt), then follow the server.
+    pub fn poll(&mut self, cx: &mut Context<Self>) {
+        let r = self.canvas.start();
+        self.report(r);
+        self.sync(cx);
+    }
+
     /// Poll the server every *interval* (a live window).
     pub fn start_polling(&self, interval: Duration, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(interval).await;
-            if this.update(cx, |w, cx| w.sync(cx)).is_err() {
+            if this.update(cx, |w, cx| w.poll(cx)).is_err() {
                 break;
             }
         })
@@ -3067,7 +3075,8 @@ impl WeaveWindow {
                         }]),
                 );
             }
-            if node.busy {
+            // Qt pulses a node while it computes, or while a hook says busy.
+            if node.busy || node.state == "COMPUTING" {
                 let start = *self.pulses.entry(uid.clone()).or_insert(now);
                 el = el.children(self.pulse_glow(&uid, now.duration_since(start).as_secs_f64(), header, w, h, z));
                 animating = true;

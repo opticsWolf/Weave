@@ -33,6 +33,7 @@
 //! `weave.handshake`; a major revision the server does not serve is
 //! refused (`REVISION`).
 
+pub mod flight;
 pub mod fs;
 pub mod mcp;
 pub mod methods;
@@ -239,6 +240,19 @@ pub trait Session {
         })?;
         self.settle()?;
         Ok(recorded)
+    }
+
+    /// Whether `graph.start` may compute this host's jobs on other threads.
+    /// A canvas that evaluates by itself (its nodes may touch its widgets)
+    /// says no.
+    fn runs_jobs(&mut self) -> bool {
+        true
+    }
+
+    /// Wait a moment for background jobs, holding nothing they may need
+    /// (a Python host lets go of the GIL).
+    fn pause(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 
     /// Evaluate every dirty node reachable from `roots` (all if `None`).
@@ -561,7 +575,11 @@ fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError>
         "uid": uid,
         "kind": eng.class_name(id)?,
         "title": eng.title(id)?,
-        "state": eng.state(id)?.name(),
+        // A job out (`graph.start`) shows as computing, as a Qt worker does.
+        "state": match eng.state(id)? {
+            NodeState::Normal if eng.is_computing(id)? => NodeState::Computing.name(),
+            state => state.name(),
+        },
         "dirty": eng.is_dirty(id)?,
         "pos": pair_json(meta.pos),
         "size": meta.size.map(pair_json),
@@ -703,6 +721,8 @@ pub struct Control {
     pub log_limit: usize,
     /// Whether the draft revision's methods are served.
     pub drafts: bool,
+    /// Evaluation in the background (`graph.start`).
+    flight: flight::Flight,
 }
 
 impl Default for Control {
@@ -718,7 +738,38 @@ impl Control {
             seq: 0,
             log_limit: 10_000,
             drafts: weave_contracts::Policy::from_env().drafts,
+            flight: flight::Flight::default(),
         }
+    }
+
+    /// Whether `graph.start` has jobs computing now.
+    pub fn evaluating(&self) -> bool {
+        self.flight.busy()
+    }
+
+    /// Log an event of the control's own (not the engine's).
+    fn log_event(&mut self, event: J) {
+        self.seq += 1;
+        self.log.push_back(Logged { seq: self.seq, event });
+        if self.log.len() > self.log_limit {
+            self.log.pop_front();
+        }
+    }
+
+    /// Wait for the jobs `graph.start` has out (before a blocking
+    /// evaluation or a load).
+    fn land(&mut self, s: &mut dyn Session) -> Result<(), RpcError> {
+        while self.flight.busy() {
+            let flight = &mut self.flight;
+            s.graph(&mut |eng, _doc| {
+                flight.collect(eng);
+                Ok(())
+            })?;
+            if self.flight.busy() {
+                s.pause();
+            }
+        }
+        Ok(())
     }
 
     /// Serve the draft revision's methods, or not (the default follows
@@ -860,7 +911,37 @@ impl Control {
             ));
         }
         let p = Fields::of(method, params)?;
+        // Blocking evaluations and loads wait for the background's jobs; any
+        // change lets nodes that failed there run again.
+        if matches!(
+            method,
+            "graph.evaluate" | "node.request" | "node.trigger" | "node.press" | "session.load" | "session.clear"
+        ) {
+            self.land(s)?;
+        }
+        if matches!(method, "session.load" | "session.clear") {
+            self.flight.reset();
+        }
+        if method != "graph.start" && self.specs().iter().any(|m| m.name == method && !m.read_only) {
+            self.flight.edited();
+        }
         match method {
+            "graph.start" => {
+                if !s.runs_jobs() {
+                    // A canvas evaluates by itself.
+                    return Ok(json!({"started": [], "finished": [], "running": [], "host": true}));
+                }
+                let mut step = flight::Step::default();
+                let flight = &mut self.flight;
+                s.graph(&mut |eng, _doc| {
+                    step = flight.step(eng);
+                    Ok(())
+                })?;
+                for uid in &step.started {
+                    self.log_event(json!({"kind": "computing", "uid": uid}));
+                }
+                Ok(flight::report(&step, &self.flight))
+            }
             "weave.handshake" => {
                 if let Some(rev) = p.opt_str("revision")? {
                     let major = rev.split('.').next().unwrap_or("");
