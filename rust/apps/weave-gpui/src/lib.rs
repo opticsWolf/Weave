@@ -90,6 +90,7 @@ use weave_view::{
     form::{list_items, plot_series, table_parts, tree_ticks, DisplayFormat, Field, TreeItem, Widget},
     geometry::{NodeBox, RowSize},
     graph::NodeView,
+    permissions,
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
 
@@ -512,6 +513,62 @@ fn item_json(v: &ItemValue) -> J {
         ItemValue::Int(i) => json!(i),
         ItemValue::Float(f) => json!(f),
         ItemValue::Text(s) => json!(s.as_ref()),
+    }
+}
+
+/// *values*[*id*] = *v*, growing *values* as needed.
+fn put_value(values: &mut Vec<J>, id: NodeId, v: J) {
+    if values.len() <= id {
+        values.resize(id + 1, J::Null);
+    }
+    values[id] = v;
+}
+
+/// The row a permission tree puts under a folder not listed yet, so it
+/// can be opened (its value is null).
+const UNLISTED: &str = "\u{2026}";
+
+/// Folder *parent*'s rows, from its listing: each entry's name, its path
+/// as the row's value, and a folder an [`UNLISTED`] row of its own.
+fn fill_folder(m: &mut ItemModel, values: &mut Vec<J>, parent: NodeId, entries: Vec<(String, String, bool)>) {
+    for c in m.children(Some(parent)).to_vec() {
+        m.remove(c);
+    }
+    for (name, path, dir) in entries {
+        let id = m.add_row(Some(parent), vec![ItemValue::from(name.as_str())]);
+        m.set_editable(id, false);
+        put_value(values, id, J::String(path));
+        if dir {
+            let below = m.add_row(Some(id), vec![ItemValue::from(UNLISTED)]);
+            m.set_editable(below, false);
+            put_value(values, below, J::Null);
+        }
+    }
+}
+
+/// Every path row's box from the *rules* (and *ceiling*), as Qt's
+/// permission tree shows them: unchecked blocked, partial read, checked
+/// read and write. Not *live*: shown, not clickable.
+fn paint_permissions(
+    m: &mut ItemModel,
+    values: &[J],
+    rules: &J,
+    ceiling: Option<&weave_view::permissions::Modes>,
+    live: bool,
+) {
+    let modes = permissions::modes_of(rules);
+    for (id, v) in values.iter().enumerate() {
+        let J::String(path) = v else { continue };
+        if !m.contains(id) {
+            continue;
+        }
+        let state = match permissions::effective(&modes, ceiling, path).as_str() {
+            "read_write" => CheckState::Checked,
+            "read" => CheckState::Partial,
+            _ => CheckState::Unchecked,
+        };
+        m.set_checkable(id, Some(state));
+        m.set_enabled(id, live);
     }
 }
 
@@ -1066,7 +1123,8 @@ impl WeaveWindow {
                         has_text: !s.value().is_empty(),
                     }
                 });
-                self.open_menu(MenuTarget::Field { node, field, can_paste, text }, at, window, cx);
+                let row = self.selected_path(&node, &field, cx);
+                self.open_menu(MenuTarget::Field { node, field, can_paste, text, row }, at, window, cx);
                 return;
             }
         }
@@ -1129,12 +1187,49 @@ impl WeaveWindow {
         Some((field, default))
     }
 
+    /// The path of the row selected in permission tree (*uid*, *name*) on
+    /// the node, if any (what its menu's level entries act on).
+    pub fn selected_path(&self, uid: &str, name: &str, cx: &gpui_kit::App) -> Option<String> {
+        let slot = self.item_views.get(&(uid.to_string(), name.to_string(), "node".to_string()))?;
+        if !matches!(slot.widget, Widget::PermissionTree { .. }) {
+            return None;
+        }
+        let id = slot.view.read(cx).current()?;
+        slot.values.get(id).and_then(J::as_str).map(str::to_string)
+    }
+
     /// Run a field menu entry on (*uid*, *name*): an edit (one `param.set`),
     /// or the clipboard.
     pub fn field_command(&mut self, uid: &str, name: &str, command: &FieldCommand, cx: &mut Context<Self>) {
         let Some((field, default)) = self.menu_field(uid, name) else { return };
         if *command == FieldCommand::CopyValue {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(field_menu::copy_text(&field)));
+            return;
+        }
+        if let FieldCommand::CopyPath(path) = command {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.clone()));
+            return;
+        }
+        if let (FieldCommand::SetAccess { .. }, Widget::PermissionTree { scope }) = (command, &field.widget) {
+            // Repainted in place, as a click is, so the opened folders stay
+            // open; then committed like one.
+            let Some(value) = field_menu::apply(&field, command, default.as_ref(), None) else { return };
+            let ceiling = scope.ceiling.clone();
+            let slots: Vec<_> =
+                self.item_views.keys().filter(|(u, n, _)| u == uid && n == name).cloned().collect();
+            for slot in &slots {
+                let Some(held) = self.item_views.get_mut(slot) else { continue };
+                let (values, live, model) = (held.values.clone(), held.live, held.model.clone());
+                held.shown = value.clone();
+                model.update(cx, |m, cx| {
+                    paint_permissions(m, &values, &value, ceiling.as_ref(), live);
+                    cx.notify();
+                });
+            }
+            if value != field.value {
+                self.edit_field(uid, &field, value, cx);
+            }
+            cx.notify();
             return;
         }
         let clipboard = cx.read_from_clipboard().and_then(|c| c.text());
@@ -1865,6 +1960,25 @@ impl WeaveWindow {
                 }
                 (m, Mode::List, follow.filter(|&i| i < items.len()))
             }
+            // The roots the node shows, each listed (through the host) and
+            // open; a folder below lists when it is first opened. Ticks
+            // are set from the rules, never spread by the model: a click
+            // is cycled here (see `permissions::click`).
+            Widget::PermissionTree { scope } => {
+                let mut m = ItemModel::new([""]);
+                m.auto_tristate = false;
+                for root in &scope.roots {
+                    let label = root.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or(root);
+                    let id = m.add_row(None, vec![ItemValue::from(label)]);
+                    m.set_editable(id, false);
+                    put_value(&mut values, id, J::String(root.clone()));
+                    let entries = self.canvas.list_folder(uid, f.name.as_deref().unwrap_or(""), root).unwrap_or_default();
+                    fill_folder(&mut m, &mut values, id, entries);
+                    m.set_expanded(id, true);
+                }
+                paint_permissions(&mut m, &values, &f.value, scope.ceiling.as_ref(), live);
+                (m, Mode::Tree, None)
+            }
             _ => (ItemModel::new([""]), Mode::List, None),
         };
         let header = mode == Mode::Table;
@@ -1876,7 +1990,11 @@ impl WeaveWindow {
                 None => v,
             }
         });
-        if live {
+        let is_permissions = matches!(f.widget, Widget::PermissionTree { .. });
+        if is_permissions {
+            self.watch_permission_tree(&slot, &model, live, window, cx);
+        }
+        if live && !is_permissions {
             let s = slot.clone();
             let is_list = matches!(f.widget, Widget::List { .. });
             let sub = cx.subscribe_in(&model, window, move |this, model, ev: &ModelEvent, _window, cx| {
@@ -2116,6 +2234,72 @@ impl WeaveWindow {
 
     /// Commit *value* from the item view in *slot*: the field's new value,
     /// which the view already shows (so it is not built again).
+    /// A permission tree's two listeners: a folder opened for the first
+    /// time is listed (`fs.list`), and, when *live*, a click on a box
+    /// cycles that path's mode within its ceiling, repaints every box from
+    /// the rules and sends them.
+    fn watch_permission_tree(
+        &mut self,
+        slot: &(String, String, String),
+        model: &Entity<ItemModel>,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = slot.clone();
+        let sub = cx.observe_in(model, window, move |this, model, _window, cx| {
+            let Some(held) = this.item_views.get(&s) else { return };
+            let opened: Vec<(NodeId, String)> = {
+                let m = model.read(cx);
+                held.values
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(id, v)| {
+                        let J::String(path) = v else { return None };
+                        let n = m.node(id)?;
+                        let unlisted = n.children.first().is_some_and(|c| held.values.get(*c).is_none_or(J::is_null));
+                        (n.expanded && unlisted).then(|| (id, path.clone()))
+                    })
+                    .collect()
+            };
+            for (id, path) in opened {
+                // A folder that cannot be listed shows empty, and is not
+                // asked again.
+                let entries = this.canvas.list_folder(&s.0, &s.1, &path).unwrap_or_default();
+                let Some(held) = this.item_views.get_mut(&s) else { return };
+                let Widget::PermissionTree { scope } = &held.widget else { return };
+                let (ceiling, shown, live) = (scope.ceiling.clone(), held.shown.clone(), held.live);
+                let values = &mut held.values;
+                model.update(cx, |m, cx| {
+                    fill_folder(m, values, id, entries);
+                    paint_permissions(m, values, &shown, ceiling.as_ref(), live);
+                    cx.notify();
+                });
+            }
+        });
+        self.subscriptions.push(sub);
+        if !live {
+            return;
+        }
+        let s = slot.clone();
+        let sub = cx.subscribe_in(model, window, move |this, model, ev: &ModelEvent, _window, cx| {
+            let ModelEvent::Checked { node, .. } = ev else { return };
+            let Some(held) = this.item_views.get(&s) else { return };
+            let Some(J::String(path)) = held.values.get(*node).cloned() else { return };
+            let Widget::PermissionTree { scope } = &held.widget else { return };
+            let ceiling = scope.ceiling.clone();
+            let modes = permissions::click(&permissions::modes_of(&held.shown), ceiling.as_ref(), &path);
+            let value = permissions::entries_of(&modes);
+            let values = held.values.clone();
+            model.update(cx, |m, cx| {
+                paint_permissions(m, &values, &value, ceiling.as_ref(), true);
+                cx.notify();
+            });
+            this.commit_item_value(&s, value, cx);
+        });
+        self.subscriptions.push(sub);
+    }
+
     fn commit_item_value(&mut self, slot: &(String, String, String), value: J, cx: &mut Context<Self>) {
         let Some(f) =
             self.canvas.form(&slot.0).and_then(|form| form.fields.into_iter().find(|f| f.name.as_deref() == Some(&slot.1)))
@@ -2281,7 +2465,10 @@ impl WeaveWindow {
                 let list = self.list_box(format!("{prefix}field:{key}:list"), uid, f, place, px(180.0), window, cx);
                 row.items_start().child(div().flex_1().child(list))
             }
-            Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+            Widget::Tree { .. }
+            | Widget::Table { .. }
+            | Widget::PermissionTree { .. }
+            | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                 let items = self.item_box(format!("{prefix}field:{key}:items"), uid, f, place, px(180.0), window, cx);
                 row.items_start().child(div().flex_1().child(items))
             }
@@ -2492,7 +2679,10 @@ impl WeaveWindow {
                 let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
                 caption(row.items_start(), f).child(div().flex_1().child(list)).into_any_element()
             }
-            Widget::Tree { .. } | Widget::Table { .. } | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
+            Widget::Tree { .. }
+            | Widget::Table { .. }
+            | Widget::PermissionTree { .. }
+            | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
                 caption(row.items_start(), f).child(div().flex_1().child(items)).into_any_element()

@@ -199,8 +199,16 @@ class _SpecHostMixin:
         wc = self._widget_core
         if wc is None or not wc.has_binding(name):
             return          # e.g. a dynamic readout removed while a run was in flight
+        control = self.layout.control(name)
         try:
-            wc.push_display(name, to_widget_value(self.layout.control(name), value))
+            if getattr(control, "kind", None) == "permission_tree":
+                # A permission tree's display is its scope (the folders,
+                # a ceiling), never its value.
+                widget = wc.get_widget(name)
+                if widget is not None:
+                    widget.set_scope(value)
+                return
+            wc.push_display(name, to_widget_value(control, value))
         except RuntimeError:
             pass
 

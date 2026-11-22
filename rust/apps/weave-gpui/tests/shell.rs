@@ -479,6 +479,187 @@ fn tree_and_table_fields_pick_tick_and_edit_in_an_item_view(cx: &mut TestAppCont
     assert!(s.vcx.debug_bounds("field:op:items").is_some(), "in the inspector");
 }
 
+/// A native kind whose permission tree `modes` shows its `root` parameter.
+mod scoped {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "Scoped";
+
+    fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .output("out", "int")
+            .param("root", Role::Internal, Value::str(""))
+            .param("modes", Role::Internal, Value::list(Vec::new()))
+    }
+
+    struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|i: &ValueMap, ctx: &mut Context| {
+                let root = match &i["root"] {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                ctx.display("modes", Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})));
+                Ok(KernelOutput::Scalar(Value::Int(1)))
+            });
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn local() -> weave_view::Local {
+        let mut d = Declaration::from_spec(KIND, &spec());
+        for c in &mut d.controls {
+            if c.name.as_deref() == Some("modes") {
+                c.kind = "permission_tree".into();
+            }
+        }
+        weave_view::Local {
+            control: weave_control::Control::new().with_drafts(true),
+            session: Box::new(weave_control::native::NativeSession::new(std::sync::Arc::new(Factory), vec![d])),
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_permission_tree_lists_through_the_host_and_cycles_a_paths_mode(cx: &mut TestAppContext) {
+    use lace_widgets::controls::CheckState;
+    use lace_widgets::views::ModelEvent;
+    let tmp = std::env::temp_dir().join(format!("weave-gpui-perm-{}", std::process::id()));
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub").join("inner.txt"), "x").unwrap();
+    std::fs::write(root.join("a.txt"), "x").unwrap();
+    let r = root.to_string_lossy().replace('\\', "/");
+
+    let mut s = open(cx, Box::new(scoped::local()));
+    let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:modes:items"))).is_some(), "the tree on the node");
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
+    let rows = |s: &mut Shell, parent: Option<usize>| {
+        s.vcx.update(|_, cx| {
+            let md = model.read(cx);
+            md.children(parent).iter().map(|&id| (id, md.cells(id)[0].display(None).to_string())).collect::<Vec<_>>()
+        })
+    };
+    let top = rows(&mut s, None);
+    assert_eq!(top.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["root"], "the root, by name");
+    let below = rows(&mut s, Some(top[0].0));
+    assert_eq!(below.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["sub", "a.txt"], "listed, folders first");
+    let (sub, a) = (below[0].0, below[1].0);
+    assert_eq!(rows(&mut s, Some(sub)).len(), 1, "a folder not opened yet holds a stand-in row");
+
+    // A click cycles blocked -> read, sent as a rule.
+    let check = |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
+    assert_eq!(check(&mut s, a), Some(CheckState::Unchecked), "no rule: blocked");
+    let tick = |s: &mut Shell, id: usize| {
+        s.vcx.update(|_, cx| {
+            model.update(cx, |md, cx| {
+                for (node, state) in md.set_check(id, CheckState::Checked) {
+                    cx.emit(ModelEvent::Checked { node, state });
+                }
+            })
+        });
+        refresh(s);
+    };
+    tick(&mut s, a);
+    assert_eq!(param(&mut s, &m, "modes"), json!([{"path": format!("{r}/a.txt"), "mode": "read"}]));
+    assert_eq!(check(&mut s, a), Some(CheckState::Partial), "read shows partly checked");
+    // The root twice: read, then read and write, over everything below
+    // but a.txt's own rule.
+    tick(&mut s, top[0].0);
+    tick(&mut s, top[0].0);
+    assert_eq!(
+        param(&mut s, &m, "modes"),
+        json!([{"path": r, "mode": "read_write"}, {"path": format!("{r}/a.txt"), "mode": "read"}])
+    );
+    assert_eq!(check(&mut s, sub), Some(CheckState::Checked));
+
+    // Opening the folder lists it, its rows taking their folder's mode.
+    s.vcx.update(|_, cx| {
+        model.update(cx, |md, cx| {
+            md.set_expanded(sub, true);
+            cx.notify();
+        })
+    });
+    s.vcx.run_until_parked();
+    let inner = rows(&mut s, Some(sub));
+    assert_eq!(inner.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["inner.txt"]);
+    assert_eq!(check(&mut s, inner[0].0), Some(CheckState::Checked));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[gpui_kit::test]
+fn a_permission_trees_menu_sets_a_level_or_everything_and_keeps_folders_open(cx: &mut TestAppContext) {
+    use lace_widgets::controls::CheckState;
+    let tmp = std::env::temp_dir().join(format!("weave-gpui-permmenu-{}", std::process::id()));
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("sub").join("inner.txt"), "x").unwrap();
+    std::fs::write(root.join("a.txt"), "x").unwrap();
+    let r = root.to_string_lossy().replace('\\', "/");
+
+    let mut s = open(cx, Box::new(scoped::local()));
+    cx.update(weave_gpui::bind_keys);
+    let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let model = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("a tree model");
+    let view = s.view.read_with(&s.vcx, |w, _| w.item_view(&m, "modes", "node")).expect("a tree view");
+    let child = |s: &mut Shell, parent: usize, i: usize| s.vcx.update(|_, cx| model.read(cx).children(Some(parent))[i]);
+    let top = s.vcx.update(|_, cx| model.read(cx).children(None)[0]);
+    let sub = child(&mut s, top, 0);
+    s.vcx.update(|_, cx| {
+        model.update(cx, |md, cx| {
+            md.set_expanded(sub, true);
+            cx.notify();
+        })
+    });
+    s.vcx.run_until_parked();
+    let inner = child(&mut s, sub, 0);
+    let check = |s: &mut Shell, id: usize| s.vcx.update(|_, cx| model.read(cx).node(id).and_then(|n| n.check));
+
+    // No row selected: only the entries over every root.
+    let at = field_row(&mut s, &m, "modes");
+    right_click(&mut s, at);
+    assert_eq!(enabled(&mut s, "menu:field:access:all:read_write"), Some(true));
+    assert_eq!(enabled(&mut s, "menu:field:access:row:read"), None, "no row: no level entries");
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+
+    // The selected folder and below, as one rule.
+    s.vcx.update(|_, cx| view.update(cx, |v, cx| v.select(sub, cx)));
+    right_click(&mut s, at);
+    choose(&mut s, "menu:field:access:row:read_write");
+    assert_eq!(param(&mut s, &m, "modes"), json!([{"path": format!("{r}/sub"), "mode": "read_write"}]));
+    let expanded = s.vcx.update(|_, cx| model.read(cx).node(sub).is_some_and(|n| n.expanded));
+    assert!(expanded, "the folder stays open");
+    assert_eq!(check(&mut s, inner), Some(CheckState::Checked), "repainted in place");
+
+    // Copy Path puts the selected row's path on the clipboard.
+    right_click(&mut s, at);
+    choose(&mut s, "menu:field:copy-path");
+    let copied = s.vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied.as_deref(), Some(format!("{r}/sub").as_str()));
+
+    // Everything: one rule on the root; blocked is no rule at all.
+    right_click(&mut s, at);
+    choose(&mut s, "menu:field:access:all:read");
+    assert_eq!(param(&mut s, &m, "modes"), json!([{"path": r, "mode": "read"}]));
+    assert_eq!(check(&mut s, inner), Some(CheckState::Partial));
+    right_click(&mut s, at);
+    choose(&mut s, "menu:field:access:all:blocked");
+    assert_eq!(param(&mut s, &m, "modes"), json!([]));
+    assert_eq!(check(&mut s, inner), Some(CheckState::Unchecked));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 /// A native document whose nodes all display a `rows` × 3 array on `grid`
 /// (as `node.describe` reports one under weave-control 1.1-draft), with
 /// the `node.table` windows asked for kept in *asked*.

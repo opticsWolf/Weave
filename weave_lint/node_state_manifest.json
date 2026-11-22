@@ -114,14 +114,14 @@
       "file": "weave/library/file_permission/nodes/file_permission.py",
       "state_api": 1,
       "signature": "sha256:2b231af7ae8245887ac597b8531709c01810efebdbc90ef3219523b5857f78fe",
-      "declaration_signature": "sha256:1f775cee4da1652059445b8532a670998cb06f756c09aa0444922fbaa13646db"
+      "declaration_signature": "sha256:bc437865953577c52750e68f23a4da8bc8c89ee647658e89eda105083884e832"
     },
     "FileSelectorNode": {
       "suite": "weave.library.file_tree",
       "file": "weave/library/file_tree.py",
       "state_api": 1,
-      "signature": "sha256:26ad52e0becfd8ce1f29f7e5deb391cb52eb138bcf690fc4721e196829de513b",
-      "declaration_signature": "sha256:160eaaaf84ad0a5710b6911ef83840d4676997a3e280d3a79e95c3abd3bc5670"
+      "signature": "sha256:0e281780bdde10ac3eabf5a783b54d14dd9ed10f409a9ea3b6a7f9c6550b94c7",
+      "declaration_signature": "sha256:0556ccc424d83156768d94930f8f46ec64ff2b0e1e9e1740d25a0f21d5ae7153"
     },
     "FloatInputNode": {
       "suite": "weave.library.basic",

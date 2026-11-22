@@ -18,6 +18,7 @@ use serde_json::{json, Value as J};
 
 use crate::geometry::RowSize;
 use crate::graph::ParamView;
+use crate::permissions::{entries_of, modes_of, Scope};
 
 /// What the Qt renderer counts a progress bar in (``PROGRESS_STEPS``).
 pub const PROGRESS_STEPS: i64 = 1000;
@@ -90,6 +91,13 @@ pub enum Widget {
         placeholder: String,
         editable: bool,
         browse: String,
+    },
+    /// Paths under the `scope`'s roots, each with an access mode (the
+    /// value: the rules, `[{"path", "mode"}]`, see [`crate::permissions`]).
+    /// The node sets the scope with a display of the control's own name;
+    /// the shell lists folders through the host (`fs.list`).
+    PermissionTree {
+        scope: Scope,
     },
     /// A read-only readout, shown as its `format` says (only a plain one
     /// can be muted).
@@ -267,6 +275,7 @@ impl Field {
                 | Widget::Tree { .. }
                 | Widget::Table { .. }
                 | Widget::List { .. }
+                | Widget::PermissionTree { .. }
         )
     }
 
@@ -280,6 +289,7 @@ impl Field {
             | Widget::Tree { .. }
             | Widget::Table { .. }
             | Widget::List { .. }
+            | Widget::PermissionTree { .. }
             | Widget::Text { multiline: true, .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
             _ => RowSize::Field,
@@ -349,6 +359,9 @@ impl Field {
             // Qt's list takes a list (anything else: none, or one item)
             // and holds each item as `str(item)` ("" for none).
             Widget::List { .. } => J::Array(list_items(value).into_iter().map(J::String).collect()),
+            // The rules, cleaned and sorted by path (Qt's model holds a
+            // `{path: mode}` map and hands it back sorted).
+            Widget::PermissionTree { .. } => entries_of(&modes_of(value)),
             // An array described by its size stays so: its cells are read
             // by window (`node.table`), never held here.
             Widget::Display { format: DisplayFormat::Table { .. }, .. } if value.get("$table").is_some() => {
@@ -592,6 +605,7 @@ pub fn field(row: &J) -> Field {
             editable: row.get("editable").and_then(J::as_bool).unwrap_or(true),
             browse: st(row, "mode"),
         },
+        "permission_tree" => Widget::PermissionTree { scope: Scope::default() },
         "display" => {
             let format = match row.get("format").and_then(J::as_str) {
                 Some("markdown") => DisplayFormat::Markdown,
@@ -705,6 +719,11 @@ impl Form {
             let Some(f) = self.fields.iter_mut().find(|f| f.name.as_deref() == Some(name.as_str())) else {
                 continue;
             };
+            // A permission tree's display is its scope, not its value.
+            if let Widget::PermissionTree { scope } = &mut f.widget {
+                *scope = Scope::parse(value);
+                continue;
+            }
             if !matches!(f.widget, Widget::Display { .. }) {
                 continue;
             }
@@ -851,6 +870,10 @@ impl Form {
                             if !browse.is_empty() {
                                 o.insert("mode".into(), json!(browse));
                             }
+                            o.insert("value".into(), f.value.clone());
+                        }
+                        Widget::PermissionTree { scope } => {
+                            o.insert("scope".into(), scope.to_json());
                             o.insert("value".into(), f.value.clone());
                         }
                         Widget::Display { format: DisplayFormat::Plot, .. } => {

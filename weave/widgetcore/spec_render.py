@@ -45,6 +45,7 @@ from weave.widgetcore.port_models import PortRole
 from weave.widgets.markdown_widget import MarkdownWidget
 from weave.widgets.path_history_picker import PathHistoryPicker
 from weave.widgets.path_picker import PathPickerWidget
+from weave.widgets.permission_tree import PermissionFileTreeWidget
 from weave.widgets.separator_line import SeparatorLine
 from weave.widgets.sync_button import SyncButton
 from weave.widgets.table_display import TableDisplayWidget
@@ -107,6 +108,7 @@ WIDGET_FOR_KIND: Dict[str, type] = _KindWidgets({
     "tree": TreeChoiceWidget,
     "table": TableValueWidget,
     "list": TextListWidget,
+    "permission_tree": PermissionFileTreeWidget,
     "display": QLabel,
     "progress": QProgressBar,
     "action": SyncButton,
@@ -234,6 +236,13 @@ def _list(s: Schema) -> TextListWidget:
     return w
 
 
+def _permission_tree(s: Schema) -> PermissionFileTreeWidget:
+    # The folders come later, from the node's display of this control.
+    w = PermissionFileTreeWidget()
+    w.set_value(s.get("default") or [])
+    return w
+
+
 def _plot_widget() -> type:
     """``ThemeAwarePlotWidget``, imported on first use: it brings in
     pyqtgraph, which only a plot needs."""
@@ -293,7 +302,7 @@ def _action(s: Schema) -> SyncButton:
 _FACTORIES: Dict[str, Callable[[Schema], QWidget]] = {
     "float": _float, "int": _int, "bool": _bool, "choice": _choice, "text": _text,
     "path": _path, "markdown": _markdown, "code": _code, "tree": _tree, "table": _table, "list": _list,
-    "display": _display, "progress": _progress,
+    "permission_tree": _permission_tree, "display": _display, "progress": _progress,
     "action": _action,
 }
 

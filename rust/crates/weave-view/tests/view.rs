@@ -418,6 +418,30 @@ fn a_form_shows_what_its_displays_show_now() {
 }
 
 #[test]
+fn a_permission_tree_holds_its_rules_and_takes_its_scope_from_its_display() {
+    use weave_view::geometry::RowSize;
+    use weave_view::permissions::Scope;
+    let rows = vec![json!({"kind": "permission_tree", "name": "modes", "label": "Access",
+                           "default": [{"path": "D:\\w\\b", "mode": "read"}, {"path": "D:/w/a", "mode": "?"}]})];
+    let form = Form::from_rows(&rows);
+    let f = form.get("modes").unwrap();
+    assert!(f.is_value() && f.row_size() == RowSize::Tall);
+    assert_eq!(f.value, json!([{"path": "D:/w/b", "mode": "read"}]), "cleaned, slashes forward");
+    let displays = std::collections::BTreeMap::from([(
+        "modes".to_string(),
+        json!({"roots": ["D:/w"], "ceiling": [{"path": "D:/w", "mode": "read"}]}),
+    )]);
+    let mut form = form.with_displays(&displays, 1);
+    let Widget::PermissionTree { scope } = &form.get("modes").unwrap().widget else { panic!("a permission tree") };
+    assert_eq!(scope.roots, ["D:/w"]);
+    assert!(scope.ceiling.is_some());
+    assert_eq!(form.get("modes").unwrap().value, json!([{"path": "D:/w/b", "mode": "read"}]), "the value stays");
+    let sent = form.edit("modes", json!([{"path": "D:/w", "mode": "blocked"}])).unwrap();
+    assert_eq!(sent, json!([{"path": "D:/w", "mode": "blocked"}]));
+    assert_eq!(form.render_json()[0]["scope"], Scope::parse(&displays["modes"]).to_json());
+}
+
+#[test]
 fn list_rows_hold_their_items_as_text() {
     let rows = vec![
         json!({"kind": "list", "name": "dirs", "label": "Dirs", "placeholder": "a folder",

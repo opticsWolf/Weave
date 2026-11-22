@@ -465,6 +465,21 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
                 ("path", s(), false, "the path picked (default: the control's value)"),
             ],
         ),
+        m(
+            "fs.list",
+            "One folder's entries, for a permission tree drawn where the disk cannot be read: folders \
+           first, each group by name ignoring case, hidden entries left out. Only a folder that is one of \
+           the `roots` the node's tree shows (its display of the control's name, `{\"roots\", \"ceiling\"}`) \
+           or inside one lists; the path and the roots are resolved on disk first, so no spelling reaches \
+           outside them. Returns `{\"path\", \"entries\": [{\"name\", \"path\", \"dir\"}]}`, each entry's \
+           path under the path as asked.",
+            true,
+            &[
+                ("uid", s(), true, "the node"),
+                ("name", s(), true, "the permission tree control"),
+                ("path", s(), true, "the folder"),
+            ],
+        ),
     ]
 }
 

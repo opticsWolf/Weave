@@ -1149,6 +1149,34 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "fs.list",
+      "summary": "One folder's entries, for a permission tree drawn where the disk cannot be read: folders first, each group by name ignoring case, hidden entries left out. Only a folder that is one of the `roots` the node's tree shows (its display of the control's name, `{\"roots\", \"ceiling\"}`) or inside one lists; the path and the roots are resolved on disk first, so no spelling reaches outside them. Returns `{\"path\", \"entries\": [{\"name\", \"path\", \"dir\"}]}`, each entry's path under the path as asked.",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          },
+          "name": {
+            "type": "string",
+            "description": "the permission tree control"
+          },
+          "path": {
+            "type": "string",
+            "description": "the folder"
+          }
+        },
+        "required": [
+          "uid",
+          "name",
+          "path"
+        ],
+        "additionalProperties": false
+      }
     }
   ]
 }

@@ -41,8 +41,8 @@ import json
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Type, Union
 
 from weave.spec.fields import (Action, Bool, Choice, Code, Control, Display, Dynamic,
-                               Float, Heading, Int, LayoutItem, Markdown, Path, Progress,
-                               Separator, Table, Text, TextList, Tree, ValueControl)
+                               Float, Heading, Int, LayoutItem, Markdown, Path, PermissionTree,
+                               Progress, Separator, Table, Text, TextList, Tree, ValueControl)
 
 __all__ = ["FORMAT", "declare", "control_schema", "item_from_schema", "form_schema",
            "probe", "declare_class", "state_signature", "lint", "registered_declarations",
@@ -54,11 +54,12 @@ Item = Union[Control, LayoutItem]
 
 #: Value kinds: saved with the node and handed to ``compute``.
 VALUE_KINDS = ("float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table",
-               "list")
+               "list", "permission_tree")
 
 _KINDS: Dict[str, type] = {
     "float": Float, "int": Int, "bool": Bool, "choice": Choice, "text": Text, "path": Path,
     "markdown": Markdown, "code": Code, "tree": Tree, "table": Table, "list": TextList,
+    "permission_tree": PermissionTree,
     "display": Display, "progress": Progress, "action": Action,
     "separator": Separator, "heading": Heading, "dynamic": Dynamic,
 }
@@ -289,6 +290,9 @@ def declare(defn: Type[Any]) -> Dict[str, Any]:
     (a dynamic node's ``Dynamic`` marker in place), with roles."""
     layout = defn.static_layout()
     decl = _base(defn, "definition", defn.execution.value)
+    if getattr(defn, "resident", False):
+        # Written only when set, as weave-core writes it.
+        decl["resident"] = True
     decl["inputs"] = [_port(p) for p in defn.inputs]
     decl["outputs"] = [_port(p) for p in defn.outputs]
     decl["controls"] = [control_schema(item, layout.role_of(item) if isinstance(item, Control) else None)

@@ -1,6 +1,6 @@
 # Declarative Nodes (`weave.spec`)
 
-**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 76 nodes are converted (53 static, 23 dynamic). Hand-written V6 nodes keep working unchanged.
+**Status:** Phase 1 of the node logic / UI split. Static and dynamic declarative nodes are supported; 78 nodes are converted (55 static, 23 dynamic). Hand-written V6 nodes keep working unchanged.
 
 ## Why
 
@@ -72,6 +72,8 @@ The converted `weave/plugins/numpy/nodes/arithmetic.py` is this node; it went fr
 
 Headless, threaded definitions run synchronously in the caller's thread.
 
+**`resident = True`** (any execution mode): where the node runs in a Python worker (`weave.sdk.worker`, a Rust-only host), its instance lives between computes instead of being built anew for each one. Use it for a node that loads a model or opens a file once. Each such node gets a worker process of its own, and `cleanup()` runs in it when the node is deleted. If the worker dies, the next compute builds the instance again from the saved state. In-process hosts already keep one instance per node, so the flag changes nothing there. The declaration carries `"resident": true` only when it is set.
+
 ### Ports
 
 `Input(name, datatype="any", description="")` and `Output(...)`. Datatypes are the port-registry identifiers (`float`, `int`, `ndarray`, …).
@@ -94,6 +96,7 @@ Both are saved with the graph and arrive in `compute()`'s `inputs`.
 | `Text(name, label, default, placeholder, multiline)` | `str` | `QLineEdit`; `QTextEdit` with `multiline=True` | debounced 300 ms by default; a multi-line box is a tall row |
 | `Path(name, label, default, mode, filters, placeholder, history)` | `str` | `PathPickerWidget`; `PathHistoryPicker` with `history` | `mode`: `"file"`, `"folder"` or `"save_file"`; `history=N` keeps the last *N* paths (newest first) in a dropdown. A path joins it when picked in the dialog or the dropdown, or when typing ends. The list is the node's, saved in its state as `path_history: {control: [paths]}`, not with the value |
 | `TextList(name, label, default, placeholder, editable, mode)` | `list[str]` | `TextListWidget` | items added, removed, moved, edited; `mode="folder"` / `"file"` adds a browse button (each path once) |
+| `PermissionTree(name, label, default)` | `list[{"path", "mode"}]` | `PermissionFileTreeWidget` | a folder tree with a three-state box per path: blocked, read (partly checked), read + write. The value is the rules; a rule covers its subtree and the longest one wins (`weave.library.file_access`). The node shows the tree its folders with `ctx.display(name, scope(roots, ceiling=None))`; with a `ceiling` (upstream rules) a path keeps its grant until lowered and never rises above it. GPUI lists folders through the host (`fs.list`) |
 | `Display(name, label, default, muted=True)` | — | `QLabel` | read-only; write with `ctx.display` / `ui.display` |
 | `Progress(name, label)` | — | `QProgressBar` | read-only; values 0.0–1.0 |
 | `Action(name, label, on_click="method")` | — | `SyncButton` | calls `self.<method>(ui)` on the main thread |

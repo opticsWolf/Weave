@@ -448,6 +448,14 @@ fn default_type(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl) {
         "table" => default.as_array().is_some_and(|rows| rows.iter().all(J::is_array)),
         "tree" if c.checkable == Some(true) => default.is_array(),
         "list" => default.as_array().is_some_and(|items| items.iter().all(J::is_string)),
+        "permission_tree" => default.as_array().is_some_and(|rules| {
+            rules.iter().all(|r| {
+                r.get("path").is_some_and(J::is_string)
+                    && r.get("mode")
+                        .and_then(J::as_str)
+                        .is_some_and(|m| weave_core::declaration::ACCESS_MODES.contains(&m))
+            })
+        }),
         _ => true,
     };
     if !fits {

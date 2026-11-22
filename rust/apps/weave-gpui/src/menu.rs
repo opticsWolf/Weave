@@ -64,8 +64,9 @@ pub enum MenuTarget {
     /// The session file: New, Save, Save As, Recent Files, Open.
     File,
     /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
-    /// held text when it opened; *text*: its text box, if it has one.
-    Field { node: String, field: String, can_paste: bool, text: Option<TextBox> },
+    /// held text when it opened; *text*: its text box, if it has one;
+    /// *row*: a permission tree's selected path, if any.
+    Field { node: String, field: String, can_paste: bool, text: Option<TextBox>, row: Option<String> },
 }
 
 /// What a field's text box allowed when its menu opened.
@@ -440,7 +441,7 @@ impl WeaveWindow {
                 out.push(entry(1, MenuItem::OpenSession, "open"));
                 out
             }
-            MenuTarget::Field { node, field, can_paste, text } => {
+            MenuTarget::Field { node, field, can_paste, text, row } => {
                 let Some((f, default)) = self.menu_field(node, field) else { return Vec::new() };
                 // Its text box's own edits first, as Qt's line edit and spin
                 // box menus have them (the kit's own menu is off on these).
@@ -459,8 +460,14 @@ impl WeaveWindow {
                         .collect()
                     })
                     .unwrap_or_default();
-                out.extend(field_menu::entries(&f, default.as_ref(), *can_paste).into_iter().map(|e| {
+                let access = field_menu::access_entries(&f, row.as_deref());
+                let rest = field_menu::entries(&f, default.as_ref(), *can_paste);
+                out.extend(access.into_iter().chain(rest).map(|e| {
                         let slug = match &e.command {
+                            FieldCommand::SetAccess { path, mode } => {
+                                format!("access:{}:{mode}", if path.is_some() { "row" } else { "all" })
+                            }
+                            FieldCommand::CopyPath(_) => "copy-path".to_string(),
                             FieldCommand::StepUp => "step-up".to_string(),
                             FieldCommand::StepDown => "step-down".to_string(),
                             FieldCommand::Choose(i) => format!("choose:{i}"),

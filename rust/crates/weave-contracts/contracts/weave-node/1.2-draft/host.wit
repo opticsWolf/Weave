@@ -1,0 +1,16 @@
+package weave:node@1.2.0;
+
+/// What the host gives a running kernel.
+interface host {
+  /// The node's status line.
+  status: func(text: string);
+  /// Progress of this evaluation, 0.0 to 1.0.
+  progress: func(done: f32);
+  /// Whether this evaluation was cancelled; a long kernel checks between
+  /// iterations.
+  cancelled: func() -> bool;
+  /// Replace the state the node saves (1.1). It comes back as `state` to
+  /// the next `compute`, is saved with the document, and is carried across
+  /// a reload through `migrate`.
+  set-state: func(state: string);
+}

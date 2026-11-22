@@ -102,6 +102,9 @@ def _qt_record(row):
         out.update(placeholder=widget.placeholder(), editable=widget.editable(), value=generic_get(widget, None))
         if widget.mode():
             out["mode"] = widget.mode()
+    elif kind == "permission_tree":
+        from weave.widgetcore.adapter import generic_get
+        out.update(scope=widget.scope(), value=generic_get(widget, None))
     elif kind == "display" and row.get("format") == "plot":
         # What the plot draws: each curve's (x, y) points.
         series = [[[float(v) for v in a] for a in c.getData()] if c.getData()[0] is not None else [[], []]
@@ -293,6 +296,22 @@ def test_list_rows_render_alike(qapp):
     for row, made in zip(rows, rust, strict=True):
         qt = _qt_record(row)
         assert _close(qt, made), (row, qt, made)
+
+
+def test_permission_tree_rows_render_alike(qapp):
+    rules = [{"path": "D:\\w\\b", "mode": "read"}, {"path": "D:/w/a", "mode": "blocked"},
+             {"path": "D:/w/c", "mode": "nonsense"}, {"mode": "read"}]
+    rows = [
+        {"kind": "permission_tree", "name": "modes", "label": "Access", "default": rules},
+        {"kind": "permission_tree", "name": "empty", "label": None},
+    ]
+    rust = json.loads(weave_rs.view_form(json.dumps(rows)))
+    if "class" in rust[0]:
+        pytest.skip("this weave_rs predates the permission_tree kind (rebuild it to compare)")
+    for row, made in zip(rows, rust, strict=True):
+        qt = _qt_record(row)
+        assert _close(qt, made), (row, qt, made)
+    assert rust[0]["value"] == [{"path": "D:/w/a", "mode": "blocked"}, {"path": "D:/w/b", "mode": "read"}]
 
 
 # ── group specs ──────────────────────────────────────────────────────────

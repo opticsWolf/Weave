@@ -32,7 +32,8 @@ def _run_checks() -> None:
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
-    from weave.library.file_tree import PermissionFileTreeWidget, resolve_mode
+    from weave.library.file_access import resolve_mode
+    from weave.widgets.permission_tree import PermissionFileTreeWidget
 
     def pump(cond, n=400):
         for _ in range(n):
@@ -99,6 +100,20 @@ def _run_checks() -> None:
     w3 = PermissionFileTreeWidget()
     w3.set_available([str(root)], [{"path": str(root), "mode": "read"}])
     assert w3._model._cycle(root.as_posix()) == "blocked", "cannot exceed read"
+    # Set all and set a level are capped as they are set.
+    w3.set_all_mode("read_write")
+    assert w3._model.get_modes() == {}, "capped to the read grant: no rule"
+    w3.set_level_mode(str(root / "sub"), "blocked")
+    assert w3._model.get_modes() == {(root / "sub").as_posix(): "blocked"}
+    w3.set_all_mode("read")
+    assert w3._model.get_modes() == {}, "set all clears the rules under the root"
+    # Its menu: read + write greyed out, the level entries for a selection.
+    w3._tree.setCurrentIndex(w3._model.index(str(root / "sub")))
+    menu = w3._create_base_menu()
+    labels = {a.text(): a.isEnabled() for a in menu.actions() if a.text()}
+    assert labels["Set All to Read + Write"] is False and labels["Set All to Read"] is True
+    assert labels["Set “sub” and Below to Read + Write"] is False
+    assert labels["Block “sub” and Below"] is True and "Copy Path" in labels
     w3.deleteLater()
     print("PASS read-only ceiling")
 

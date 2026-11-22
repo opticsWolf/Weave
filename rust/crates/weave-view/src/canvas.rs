@@ -589,6 +589,23 @@ impl<C: Client> CanvasView<C> {
         self.client.call("node.table", params)
     }
 
+    /// The entries of folder *path* in permission tree (*uid*, *name*), as
+    /// `(name, path, is_folder)`, folders first (`fs.list`, weave-control
+    /// 1.1-draft: only under the roots the node shows the tree).
+    pub fn list_folder(&mut self, uid: &str, name: &str, path: &str) -> Result<Vec<(String, String, bool)>, ViewError> {
+        let out = self.client.call("fs.list", json!({"uid": uid, "name": name, "path": path}))?;
+        Ok(out["entries"]
+            .as_array()
+            .map(|e| {
+                e.iter()
+                    .filter_map(|e| {
+                        Some((e["name"].as_str()?.to_string(), e["path"].as_str()?.to_string(), e["dir"].as_bool()?))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
     /// A finished pick of a path control with a history (the dialog, the
     /// recent list, typing done): *path* goes first among its recent paths
     /// (`param.remember`, weave-control 1.1-draft), and the node is read

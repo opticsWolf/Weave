@@ -188,6 +188,17 @@ pub const TABLE: &[Revision] = &[
                   framed protocol for child processes.",
     },
     Revision {
+        contract: "weave-node",
+        major: 1,
+        minor: 2,
+        status: Status::Draft,
+        binders: &[Binder::Process],
+        files: files!("weave-node/1.2-draft": "types.wit", "host.wit", "node.wit", "process.md"),
+        frozen: None,
+        summary: "1.1, plus: resident instances in child processes (a kind declared resident keeps a live \
+                  instance per node between computes; release drops it).",
+    },
+    Revision {
         contract: "weave-control",
         major: 1,
         minor: 0,

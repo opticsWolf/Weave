@@ -50,8 +50,8 @@ from weave.spec.definition import (ComputeContext, Execution, NodeDef,
                                    NodeUI, SpecError)
 from weave.spec.fields import (Action, Bool, Choice, Control, Display,
                                Dynamic, Float, Heading, Input, Int, LayoutItem,
-                               Code, Markdown, Output, Path, Progress, Role, Separator,
-                               Table, Text, TextList, Tree, ValueControl)
+                               Code, Markdown, Output, Path, PermissionTree, Progress, Role,
+                               Separator, Table, Text, TextList, Tree, ValueControl)
 from weave.spec.structure import Layout, Structure
 
 __all__ = [
@@ -59,7 +59,7 @@ __all__ = [
     "Input", "Output",
     "Control", "ValueControl",
     "Float", "Int", "Bool", "Choice", "Text", "Path", "Markdown", "Code", "Tree", "Table", "TextList",
-    "Display", "Progress", "Action",
+    "PermissionTree", "Display", "Progress", "Action",
     "LayoutItem", "Separator", "Heading", "Dynamic",
     "Structure", "Layout",
     "Role",

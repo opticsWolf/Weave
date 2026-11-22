@@ -36,7 +36,7 @@ NODES = textwrap.dedent('''\
     """SDK test nodes."""
     import os
     import numpy as np
-    from weave.sdk import node, Float, Int
+    from weave.sdk import node, Float, Int, NodeDef, Output, Text
 
 
     @node(outputs={"y": "float"}, category=("Test", "SDK"), description="x times k",
@@ -61,9 +61,39 @@ NODES = textwrap.dedent('''\
         if crash:
             os._exit(3)
         return os.getpid()
+
+
+    class SdkKeep(NodeDef):
+        """Counts its computes on self: a live instance counts on."""
+        resident = True
+        node_class = "Test"
+        node_name = "Keep"
+        node_description = "counts the computes of its instance"
+        outputs = (Output("calls", "int"), Output("pid", "int"))
+        controls = (Int("tick", "Tick"), Text("mark", "Cleanup marker"))
+
+        def __init__(self):
+            self.calls = 0
+            self.mark = ""
+
+        def compute(self, inputs, ctx):
+            self.calls += 1
+            self.mark = inputs.get("mark") or ""
+            return {"calls": self.calls, "pid": os.getpid()}
+
+        def cleanup(self):
+            if self.mark:
+                with open(self.mark, "w") as f:
+                    f.write(str(self.calls))
+
+
+    class SdkFresh(SdkKeep):
+        """The same, built anew for every compute."""
+        resident = False
+        node_name = "Fresh"
     ''')
 
-KINDS = ["SdkFail", "SdkGain", "SdkPid", "SdkRamp"]
+KINDS = ["SdkFail", "SdkFresh", "SdkGain", "SdkKeep", "SdkPid", "SdkRamp"]
 
 
 def _write_set(root: Path, set_id: str, provider: str) -> Path:
@@ -96,8 +126,11 @@ def test_a_function_becomes_a_declared_node(tmp_path):
     (tmp_path / "nodes.py").write_text(NODES)
     from weave.sdk import declarations, definitions, load
     module = load(tmp_path / "nodes.py", "weave_sdk_test_nodes")
-    assert [d.__name__ for d in definitions(module)] == ["SdkGain", "SdkRamp", "SdkFail", "SdkPid"]
+    assert [d.__name__ for d in definitions(module)] == ["SdkGain", "SdkRamp", "SdkFail", "SdkPid", "SdkKeep",
+                                                         "SdkFresh"]
     decls = {d["kind"]: d for d in declarations(module)}
+    # "resident" is written only when set (as weave-core writes it).
+    assert decls["SdkKeep"]["resident"] is True and "resident" not in decls["SdkFresh"]
     gain = decls["SdkGain"]
     assert [p["name"] for p in gain["inputs"]] == ["x", "k"]
     assert [p["datatype"] for p in gain["outputs"]] == ["float"]
@@ -200,6 +233,33 @@ def test_a_worker_that_dies_fails_its_compute_and_the_next_one_starts_anew(tmp_p
     assert "exited" in _error(doc, p), _error(doc, p)
     doc.set_param(p, "crash", False)
     assert doc.request(p, "pid") not in (first, None), "a new process"
+
+
+def test_a_resident_node_keeps_its_instance_in_a_worker_of_its_own(tmp_path):
+    import time
+    host, doc, _ = _worker_host(tmp_path)
+    mark = tmp_path / "cleaned"
+    a = doc.add("SdkKeep")
+    doc.set_param(a, "mark", str(mark))
+    assert doc.request(a, "calls") == 1
+    pid = doc.request(a, "pid")
+    doc.set_param(a, "tick", 1)
+    assert doc.request(a, "calls") == 2, "the same instance computed again"
+    assert doc.request(a, "pid") == pid, "in the same process"
+    b = doc.add("SdkKeep")
+    assert doc.request(b, "calls") == 1, "another node has an instance of its own"
+    assert doc.request(b, "pid") not in (pid, os.getpid()), "in a process of its own"
+    fresh = doc.add("SdkFresh")
+    assert doc.request(fresh, "calls") == 1
+    doc.set_param(fresh, "tick", 1)
+    assert doc.request(fresh, "calls") == 1, "a node that is not resident is built anew"
+    # Deleting the node releases its instance: cleanup runs in the worker.
+    doc.remove(a)
+    deadline = time.monotonic() + 10
+    while not mark.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert mark.read_text() == "2"
+    assert doc.request(b, "calls") == 1
 
 
 def test_a_worker_reload_restarts_it_on_the_file_as_it_is_now(tmp_path):

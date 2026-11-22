@@ -196,6 +196,15 @@ class NodeDef:
     rust_kernel: ClassVar[Optional[str]] = None
     vertical_size_policy: ClassVar[VerticalSizePolicy] = VerticalSizePolicy.FIT
 
+    #: Keep the instance alive between computes where the node runs in a
+    #: Python worker (``weave.sdk.worker``, weave-node 1.2-draft): for a
+    #: node that loads a model or opens a file once and reuses it.  Each
+    #: such node then has a worker process of its own; :meth:`cleanup`
+    #: runs when the node is deleted.  A worker otherwise builds a fresh
+    #: instance per compute.  In-process hosts keep one instance per node
+    #: anyway, so there it changes nothing.
+    resident: ClassVar[bool] = False
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         # Normalise lists to tuples so definitions are immutable and the
@@ -235,7 +244,9 @@ class NodeDef:
         """
 
     def cleanup(self) -> None:
-        """Release resources when the node is deleted.  Optional."""
+        """Release resources when the node is deleted (for a
+        :attr:`resident` node in a worker, also when the worker stops).
+        Optional."""
 
     def get_state(self) -> Dict[str, Any]:
         """Extra runtime state to save with the graph (JSON-able).

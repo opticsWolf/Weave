@@ -28,7 +28,9 @@
 //! * [`minimap`] -- the minimap's corners, auto-hide, lens and click-to-pan;
 //! * [`panels`] -- dock panels (inspectors, mirrors) and session layouts;
 //! * [`group`] -- a new group's spec from its members' boxes, as
-//!   `weave.group.model.build_spec` makes it.
+//!   `weave.group.model.build_spec` makes it;
+//! * [`permissions`] -- the access rules a permission tree holds, as
+//!   `weave.library.file_access` resolves them.
 //!
 //! The GPUI shell (`rust/apps/weave-gpui`) is a painter over these.
 
@@ -44,6 +46,7 @@ pub mod grid;
 pub mod group;
 pub mod minimap;
 pub mod panels;
+pub mod permissions;
 pub mod search;
 pub mod subway;
 

@@ -8582,6 +8582,7 @@ dependencies = [
  "lyon",
  "serde_json",
  "weave-control",
+ "weave-core",
  "weave-view",
 ]
 

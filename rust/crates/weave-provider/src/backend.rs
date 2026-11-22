@@ -28,6 +28,28 @@ pub trait Backend: Send + Sync {
         state: Option<String>,
         host: &mut dyn Host,
     ) -> Result<Vec<(String, Value)>, String>;
+    /// One evaluation of *kind* for node *instance* (a number the node's
+    /// kernel keeps for its lifetime). A backend that keeps live instances
+    /// (a resident kind in a Python worker, weave-node 1.2-draft) runs it
+    /// on that node's own instance; every other one runs [`compute`].
+    ///
+    /// [`compute`]: Backend::compute
+    fn compute_for(
+        &self,
+        instance: u64,
+        kind: &str,
+        inputs: Vec<(String, Value)>,
+        params: serde_json::Map<String, Json>,
+        state: Option<String>,
+        host: &mut dyn Host,
+    ) -> Result<Vec<(String, Value)>, String> {
+        let _ = instance;
+        self.compute(kind, inputs, params, state, host)
+    }
+    /// Node *instance* is gone: drop whatever live instance is kept for it.
+    fn release(&self, instance: u64) {
+        let _ = instance;
+    }
     /// Bring *state* of *kind* from state api *from*.
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String>;
     /// The threads one evaluation uses: its allowance, reserved from the

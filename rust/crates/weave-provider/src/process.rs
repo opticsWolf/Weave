@@ -19,7 +19,18 @@
 //! is, so it can import its neighbours, and a reload starts new processes
 //! on the file as it is then -- Python's only safe reload. A worker holds
 //! one thread of the budget (the GIL).
+//!
+//! **Resident kinds** (weave-node 1.2-draft). A process that says hello
+//! with 1.2 or later keeps live instances: a kind declared `resident`
+//! (a `NodeDef` with `resident = True`) is computed with the node's
+//! number (`"instance"`), always on the same process, which builds the
+//! instance once and keeps it -- a loaded model, an open file -- for later
+//! computes. Each such node has a process of its own; when the node goes
+//! ([`Backend::release`]) the process gets `release` and `bye`. A process
+//! that dies loses its instances; the node's next compute starts a new
+//! one from the saved state. A 1.1 process computes every kind fresh.
 
+use std::collections::HashMap;
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -83,12 +94,30 @@ pub fn bundled_python(app_dir: &Path) -> Option<(PathBuf, Option<std::ffi::OsStr
     Some((exe, site.is_dir().then(|| site.into_os_string())))
 }
 
-/// The revision `weave.sdk.worker` speaks (its `REVISION`).
+/// The revision a Python set's worker component is bound under.
+/// `weave.sdk.worker` says hello with 1.2 (its `REVISION`): a newer minor
+/// serves an older one, as a minor revision only adds.
 pub const WORKER_REVISION: &str = "weave-node 1.1";
+
+/// The minor revision from which a process keeps resident instances.
+const RESIDENT_MINOR: u32 = 2;
 
 /// Whether *path* is a Python node file (served by `weave.sdk.worker`).
 pub fn is_python(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "py")
+}
+
+/// The minor revision a process's *hello* says it speaks, when that serves
+/// *bound* (the revision its manifest entry names): the same contract and
+/// major, and the same minor or a newer one -- a minor revision only adds.
+fn speaks(hello: &Json, bound: &str) -> Option<u32> {
+    if hello["op"] != "hello" {
+        return None;
+    }
+    let said: weave_contracts::ContractRef = hello["revision"].as_str()?.parse().ok()?;
+    let bound: weave_contracts::ContractRef = bound.parse().ok()?;
+    (said.contract == bound.contract && said.major == bound.major && said.minor >= bound.minor)
+        .then_some(said.minor)
 }
 
 struct Worker {
@@ -96,6 +125,8 @@ struct Worker {
     stdin: BufWriter<ChildStdin>,
     frames: Receiver<Frame>,
     pid: u32,
+    /// The minor revision of the contract the process said hello with.
+    minor: u32,
 }
 
 impl Worker {
@@ -160,6 +191,12 @@ pub struct ProcessBackend {
     threads: usize,
     declarations: Vec<Declaration>,
     idle: Mutex<Vec<Worker>>,
+    /// The kinds whose instances live on (declared `resident`, and the
+    /// processes speak 1.2 or later).
+    resident: Vec<String>,
+    /// The process each resident node's instance lives in, by its number;
+    /// taken out while it computes.
+    pinned: Mutex<HashMap<u64, Worker>>,
 }
 
 impl ProcessBackend {
@@ -179,6 +216,8 @@ impl ProcessBackend {
             threads: if py { 1 } else { threads.max(1) },
             declarations: Vec::new(),
             idle: Mutex::new(Vec::new()),
+            resident: Vec::new(),
+            pinned: Mutex::new(HashMap::new()),
         };
         let mut w = b.spawn()?;
         w.send(&json!({"op": "describe"}), &[])?;
@@ -187,6 +226,9 @@ impl ProcessBackend {
             return Err(format!("describe: {header}"));
         }
         b.declarations = read_declarations(&header["declarations"].to_string(), "process")?;
+        if w.minor >= RESIDENT_MINOR {
+            b.resident = b.declarations.iter().filter(|d| d.resident).map(|d| d.kind.clone()).collect();
+        }
         b.idle.lock().unwrap().push(w);
         Ok(b)
     }
@@ -232,7 +274,7 @@ impl ProcessBackend {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let mut w = Worker { child, stdin, frames, pid };
+        let mut w = Worker { child, stdin, frames, pid, minor: 0 };
         let hello = match w.recv(Duration::from_secs(30))? {
             Some((h, _)) => h,
             None => {
@@ -240,10 +282,12 @@ impl ProcessBackend {
                 return Err(format!("{} sent no hello within 30 s", self.source.display()));
             }
         };
-        let built = hello["revision"].as_str().unwrap_or("");
-        if hello["op"] != "hello" || built != self.revision.trim_end_matches("-draft") {
-            w.stop();
-            return Err(format!("the process says {hello}; its manifest entry says {}", self.revision));
+        match speaks(&hello, &self.revision) {
+            Some(minor) => w.minor = minor,
+            None => {
+                w.stop();
+                return Err(format!("the process says {hello}; its manifest entry says {}", self.revision));
+            }
         }
         Ok(w)
     }
@@ -285,20 +329,46 @@ impl ProcessBackend {
     }
 
     fn request(&self, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> Result<Frame, String> {
-        let mut w = self.take()?;
-        let reply = w.send(header, payload).and_then(|_| Self::wait(&mut w, host));
-        match reply {
-            Ok(frame) => {
-                self.give_back(w);
-                Ok(frame)
-            }
+        let w = self.take()?;
+        let (frame, w) = Self::exchange(w, header, payload, host);
+        if let Some(w) = w {
+            self.give_back(w);
+        }
+        frame
+    }
+
+    /// Send a request to *w* and wait for its reply. The process comes
+    /// back unless it failed: a dead or confused process is not reused.
+    fn exchange(mut w: Worker, header: &Json, payload: &[u8], host: Option<&mut dyn Host>) -> (Result<Frame, String>, Option<Worker>) {
+        match w.send(header, payload).and_then(|_| Self::wait(&mut w, host)) {
+            Ok(frame) => (Ok(frame), Some(w)),
             Err(e) => {
-                // A dead or confused process is not reused.
                 let _ = w.child.kill();
                 let _ = w.child.wait();
-                Err(e)
+                (Err(e), None)
             }
         }
+    }
+
+    /// The outputs a compute's reply carries.
+    fn outputs((header, payload): Frame) -> Result<Vec<(String, Value)>, String> {
+        match header["op"].as_str() {
+            Some("result") => wire::read_values(&header["outputs"], &payload),
+            Some("error") => Err(header["message"].as_str().unwrap_or("the kernel failed").to_string()),
+            _ => Err(format!("compute: {header}")),
+        }
+    }
+
+    /// Whether *kind*'s instances live on in their processes.
+    pub fn is_resident(&self, kind: &str) -> bool {
+        self.resident.iter().any(|k| k == kind)
+    }
+
+    /// The pids of the processes resident instances live in, by node number.
+    pub fn resident_pids(&self) -> Vec<(u64, u32)> {
+        let mut out: Vec<(u64, u32)> = self.pinned.lock().unwrap().iter().map(|(i, w)| (*i, w.pid)).collect();
+        out.sort();
+        out
     }
 
     /// The executable copy this backend runs (a Python node file itself).
@@ -315,7 +385,8 @@ impl ProcessBackend {
 impl Drop for ProcessBackend {
     fn drop(&mut self) {
         let idle = std::mem::take(&mut *self.idle.lock().unwrap_or_else(|e| e.into_inner()));
-        for w in idle {
+        let pinned = std::mem::take(&mut *self.pinned.lock().unwrap_or_else(|e| e.into_inner()));
+        for w in idle.into_iter().chain(pinned.into_values()) {
             w.stop();
         }
     }
@@ -349,12 +420,54 @@ impl Backend for ProcessBackend {
         // The process mapped and unlinked what it read; a file left over is
         // one it never got to.
         out.discard();
-        let (header, payload) = reply?;
-        match header["op"].as_str() {
-            Some("result") => wire::read_values(&header["outputs"], &payload),
-            Some("error") => Err(header["message"].as_str().unwrap_or("the kernel failed").to_string()),
-            _ => Err(format!("compute: {header}")),
+        Self::outputs(reply?)
+    }
+
+    fn compute_for(
+        &self,
+        instance: u64,
+        kind: &str,
+        inputs: Vec<(String, Value)>,
+        params: serde_json::Map<String, Json>,
+        state: Option<String>,
+        host: &mut dyn Host,
+    ) -> Result<Vec<(String, Value)>, String> {
+        if !self.is_resident(kind) {
+            return self.compute(kind, inputs, params, state, host);
         }
+        let mut out = Outgoing::new();
+        let values = out.values(&inputs).inspect_err(|_| out.discard())?;
+        let header = json!({"op": "compute", "kind": kind, "instance": instance, "inputs": values,
+                            "params": params, "state": state});
+        // The node's own process, or (the first compute, or after a crash)
+        // a new one for it, which builds the instance from the state.
+        let pinned = self.pinned.lock().unwrap().remove(&instance);
+        let w = match pinned {
+            Some(w) => w,
+            None => self.take().inspect_err(|_| out.discard())?,
+        };
+        let (reply, w) = Self::exchange(w, &header, &out.payload, Some(host));
+        out.discard();
+        if let Some(w) = w {
+            // Two computes of one node at once would each have a process;
+            // the one put back second wins, and the other stops.
+            if let Some(other) = self.pinned.lock().unwrap().insert(instance, w) {
+                std::thread::spawn(move || other.stop());
+            }
+        }
+        Self::outputs(reply?)
+    }
+
+    fn release(&self, instance: u64) {
+        let Some(mut w) = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).remove(&instance) else {
+            return;
+        };
+        // Off the caller's thread: a node's deletion does not wait for the
+        // instance's cleanup or the process's exit.
+        std::thread::spawn(move || {
+            let _ = w.send(&json!({"op": "release", "instance": instance}), &[]);
+            w.stop();
+        });
     }
 
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
@@ -382,6 +495,18 @@ mod tests {
         let (exe, path) = python();
         assert_eq!(exe, PathBuf::from("/opt/python/bin/python3"));
         assert_eq!(path.as_deref(), Some(std::ffi::OsStr::new("/a:/b")));
+    }
+
+    #[test]
+    fn a_hello_serves_its_own_revision_and_older_minors_only() {
+        let hello = |rev: &str| json!({"op": "hello", "revision": rev, "pid": 1});
+        assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 1.1"), Some(1));
+        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.1"), Some(2), "a minor only adds");
+        assert_eq!(speaks(&hello("weave-node 1.2"), "weave-node 1.2-draft"), Some(2));
+        assert_eq!(speaks(&hello("weave-node 1.1"), "weave-node 1.2-draft"), None, "too old");
+        assert_eq!(speaks(&hello("weave-node 2.0"), "weave-node 1.1"), None, "another major");
+        assert_eq!(speaks(&hello("weave-control 1.1"), "weave-node 1.1"), None);
+        assert_eq!(speaks(&json!({"op": "error"}), "weave-node 1.1"), None);
     }
 
     #[test]

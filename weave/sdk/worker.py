@@ -10,7 +10,7 @@ A Python node file served as a child process (manifest P5).
 
     python -m weave.sdk.worker NODES.py
 
-speaks ``weave-node 1.1``'s child-process binding (``process.md``) over
+speaks ``weave-node 1.2-draft``'s child-process binding (``process.md``) over
 standard input and output for the nodes *NODES.py* defines (with
 :func:`weave.sdk.node` or as ``NodeDef`` subclasses). Weave starts it for
 a ``process`` component whose ``path`` is a ``.py`` file; a reload stops
@@ -20,6 +20,10 @@ and ``WEAVE_SDK_WORKER`` before the file is.
 
 Each compute gets a fresh instance of the node's definition, its saved
 state restored first (``set_state``) and sent back when it changed. A
+compute that names an ``instance`` (a ``resident`` definition's, 1.2)
+runs on the instance kept under that number, built on its first compute;
+its state is restored again only when the host sends one it did not
+have. ``release`` (or the worker's end) runs the instance's ``cleanup``. A
 ``cancel`` from the host makes ``ctx.is_cancelled()`` true; ``status``
 and ``progress`` reach the host as they happen. Standard output is the
 protocol, so anything a node prints goes to standard error.
@@ -34,7 +38,9 @@ import threading
 import traceback
 from typing import Any, BinaryIO, Dict, List, Optional
 
-REVISION = "weave-node 1.1"
+#: 1.2 is a draft: 1.1 plus resident instances. A host bound to 1.1 takes
+#: it (a minor revision only adds) and never names an instance.
+REVISION = "weave-node 1.2"
 
 
 class _Context:
@@ -69,6 +75,9 @@ class Worker:
         self.cancelled = threading.Event()
         self.lock = threading.Lock()
         self.threads = 1
+        #: Resident instances by the host's number: ``[instance, state]``,
+        #: the state being the one it last had (restored or reported).
+        self.instances: Dict[int, List[Any]] = {}
 
     def send(self, header: Dict[str, Any], payload: bytes = b"") -> None:
         with self.lock:
@@ -100,6 +109,13 @@ class Worker:
     def run(self) -> int:
         self.send({"op": "hello", "revision": REVISION, "pid": os.getpid()})
         threading.Thread(target=self._read, name="weave-sdk-reader", daemon=True).start()
+        try:
+            return self._serve()
+        finally:
+            for number in list(self.instances):
+                self.release(number)
+
+    def _serve(self) -> int:
         while True:
             frame = self.frames.get()
             if frame is None:
@@ -108,7 +124,9 @@ class Worker:
             op = header.get("op")
             if op == "bye":
                 return 0
-            if op == "describe":
+            if op == "release":
+                self.release(header.get("instance"))
+            elif op == "describe":
                 self.send({"op": "declarations", "declarations": self.declarations()})
             elif op == "threads":
                 self.threads = max(1, int(header.get("threads") or 1))
@@ -132,17 +150,33 @@ class Worker:
             for name, value in self.wire.read_values(header.get("inputs") or [], payload):
                 if value is not None or name not in values:
                     values[name] = value
-            instance = defn()
             saved = header.get("state")
-            before = None
-            if saved:
-                state = json.loads(saved)
-                instance.set_state(state)
-                before = state
+            state = json.loads(saved) if saved else None
+            number = header.get("instance")
+            kept = self.instances.get(number) if number is not None else None
+            if kept is not None and kept[0].__class__ is defn:
+                instance, before = kept
+                if state is not None and state != before:
+                    # The host's state is not the instance's (an undo, a
+                    # file loaded into the node): it wins.
+                    instance.set_state(state)
+                    before = kept[1] = state
+            else:
+                if kept is not None:
+                    self.release(number)
+                instance = defn()
+                before = None
+                if state:
+                    instance.set_state(state)
+                    before = state
+                if number is not None:
+                    kept = self.instances[number] = [instance, before]
             result = instance.compute(values, _Context(self.send, self.cancelled))
             after = instance.get_state()
             if after and after != before:
                 self.send({"op": "set_state", "state": json.dumps(after)})
+                if kept is not None:
+                    kept[1] = after
             items = [(name, result.get(name)) for name in (o.name for o in defn.outputs) if name in result]
             outputs = out.values(items)
         except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
@@ -152,6 +186,16 @@ class Worker:
             self.send({"op": "error", "message": message})
             return
         self.send({"op": "result", "outputs": outputs}, bytes(out.payload))
+
+    def release(self, number: Any) -> None:
+        """Drop resident instance *number*, running its ``cleanup``."""
+        kept = self.instances.pop(number, None)
+        hook = getattr(kept[0], "cleanup", None) if kept is not None else None
+        if callable(hook):
+            try:
+                hook()
+            except Exception:  # noqa: BLE001 - a failed cleanup is logged, not fatal
+                print(traceback.format_exc(), file=sys.stderr)
 
     def migrate(self, header: Dict[str, Any]) -> None:
         defn = self.defs.get(header.get("kind"))

@@ -9,6 +9,11 @@
 //! * a choice: each option, the current one marked;
 //! * a check box: Toggle;
 //! * each of these: Reset to default, when the kind declares one;
+//! * a permission tree ([`access_entries`], before the rest): with a row
+//!   selected, that row and everything below it set to Read, Read + Write
+//!   or blocked, and Copy Path; then the same for the whole tree ("Set All
+//!   to Read", ...). Each is capped at the ceiling as it is set, and an
+//!   entry the ceiling allows nowhere at its level is greyed out;
 //! * a read-only field (a display, a progress bar, a disabled one): Copy
 //!   value alone.
 //!
@@ -32,6 +37,51 @@ pub enum FieldCommand {
     Reset,
     CopyValue,
     PasteValue,
+    /// A permission tree: *path* and everything below it (`None`: every
+    /// root) at *mode*.
+    SetAccess { path: Option<String>, mode: String },
+    /// Put *path* on the clipboard.
+    CopyPath(String),
+}
+
+/// The permission tree entries of *field*, for *row* (the selected row's
+/// path, if any); none for any other field, or a read-only one.
+pub fn access_entries(field: &Field, row: Option<&str>) -> Vec<FieldEntry> {
+    use crate::permissions::{ceiling_for, MODE_ORDER};
+    let Widget::PermissionTree { scope } = &field.widget else { return Vec::new() };
+    if !field.enabled {
+        return row.map(|p| vec![entry("Copy Path", FieldCommand::CopyPath(p.to_string()), true)]).unwrap_or_default();
+    }
+    let ceiling = scope.ceiling.as_ref();
+    // Whether *mode* is allowed at one of *paths* (blocking always is).
+    let allowed = |paths: &[&str], mode: &str| {
+        let need = MODE_ORDER.iter().position(|m| *m == mode).unwrap_or(0);
+        paths.iter().any(|p| MODE_ORDER.iter().position(|m| *m == ceiling_for(ceiling, p)).unwrap_or(0) >= need)
+    };
+    let set = |label: String, path: Option<&str>, mode: &str, on: bool| {
+        entry(label, FieldCommand::SetAccess { path: path.map(str::to_string), mode: mode.into() }, on)
+    };
+    let mut out = Vec::new();
+    if let Some(p) = row {
+        let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or(p);
+        out.push(set(format!("Set \u{201c}{name}\u{201d} and Below to Read"), Some(p), "read", allowed(&[p], "read")));
+        out.push(set(
+            format!("Set \u{201c}{name}\u{201d} and Below to Read + Write"),
+            Some(p),
+            "read_write",
+            allowed(&[p], "read_write"),
+        ));
+        out.push(set(format!("Block \u{201c}{name}\u{201d} and Below"), Some(p), "blocked", true));
+    }
+    let roots: Vec<&str> = scope.roots.iter().map(String::as_str).collect();
+    let any = !roots.is_empty();
+    out.push(set("Set All to Read".into(), None, "read", any && allowed(&roots, "read")));
+    out.push(set("Set All to Read + Write".into(), None, "read_write", any && allowed(&roots, "read_write")));
+    out.push(set("Block All".into(), None, "blocked", any));
+    if let Some(p) = row {
+        out.push(entry("Copy Path", FieldCommand::CopyPath(p.to_string()), true));
+    }
+    out
 }
 
 /// One entry: its text, what it does, whether it can be chosen now, and
@@ -115,6 +165,14 @@ pub fn apply(field: &Field, command: &FieldCommand, default: Option<&Field>, cli
         (FieldCommand::Choose(i), Widget::Choice { items }) if *i < items.len() => json!(i),
         (FieldCommand::Toggle, Widget::Bool { .. }) => json!(v.as_bool() != Some(true)),
         (FieldCommand::Reset, _) => default?.value.clone(),
+        (FieldCommand::SetAccess { path, mode }, Widget::PermissionTree { scope }) => {
+            use crate::permissions::{entries_of, modes_of, set_all, set_subtree};
+            let (modes, ceiling) = (modes_of(v), scope.ceiling.as_ref());
+            entries_of(&match path {
+                Some(p) => set_subtree(&modes, ceiling, p, mode),
+                None => set_all(&modes, ceiling, &scope.roots, mode),
+            })
+        }
         // A text field takes the text as it is.
         (FieldCommand::PasteValue, Widget::Text { .. } | Widget::Path { .. } | Widget::Markdown | Widget::Code { .. }) => {
             J::String(clipboard?.to_string())
@@ -260,6 +318,42 @@ mod tests {
                                   "step": 0.5, "decimals": 2}));
         f.value = json!(2.0);
         f
+    }
+
+    #[test]
+    fn a_permission_tree_sets_a_level_or_everything_within_its_ceiling() {
+        use crate::form::Widget;
+        use crate::permissions::Scope;
+        let mut f = field(&json!({"name": "modes", "kind": "permission_tree"}));
+        f.value = json!([{"path": "D:/w/a/x", "mode": "read_write"}]);
+        let scope = json!({"roots": ["D:/w"], "ceiling": [{"path": "D:/w", "mode": "read"}]});
+        f.widget = Widget::PermissionTree { scope: Scope::parse(&scope) };
+
+        let labels = |e: &[FieldEntry]| e.iter().map(|e| (e.label.clone(), e.enabled)).collect::<Vec<_>>();
+        let rows = access_entries(&f, Some("D:/w/a"));
+        assert_eq!(
+            labels(&rows),
+            [
+                ("Set \u{201c}a\u{201d} and Below to Read".into(), true),
+                ("Set \u{201c}a\u{201d} and Below to Read + Write".into(), false),
+                ("Block \u{201c}a\u{201d} and Below".into(), true),
+                ("Set All to Read".into(), true),
+                ("Set All to Read + Write".into(), false),
+                ("Block All".into(), true),
+                ("Copy Path".into(), true),
+            ],
+            "read + write is above the grant: greyed out"
+        );
+        assert_eq!(access_entries(&f, None).len(), 3, "no row: the whole tree only");
+        // Blocking a level drops the rules under it.
+        let blocked = apply(&f, &rows[2].command, None, None).unwrap();
+        assert_eq!(blocked, json!([{"path": "D:/w/a", "mode": "blocked"}]));
+        // Set All to Read under a read grant: keep the grant, no rules.
+        assert_eq!(apply(&f, &rows[3].command, None, None).unwrap(), json!([]));
+        // Not a permission tree, or read-only: none.
+        assert!(access_entries(&spin(), Some("x")).is_empty());
+        f.enabled = false;
+        assert_eq!(labels(&access_entries(&f, Some("D:/w/a"))), [("Copy Path".into(), true)]);
     }
 
     #[test]

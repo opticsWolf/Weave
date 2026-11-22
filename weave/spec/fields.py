@@ -418,6 +418,34 @@ class Table(ValueControl):
 
 
 @dataclass(frozen=True)
+class PermissionTree(ValueControl):
+    """Access modes for paths under one or more folders (kind
+    ``permission_tree``): a lazily listed file tree with a three-state box
+    per path, cycling blocked → read → read + write.
+
+    The value is the list of rules, ``[{"path": ..., "mode": "read" |
+    "read_write" | "blocked"}, ...]`` (forward slashes). A rule covers its
+    path's whole subtree and the longest matching rule wins
+    (:mod:`weave.library.file_access`), so a folder grant reaches files
+    made later and a rule on a file overrides its folder.
+
+    The folders the tree shows come from the node at run time, as a
+    display of the control's name: ``ctx.display(name, {"roots": [...],
+    "ceiling": None | [{"path", "mode"}, ...]})``. A ceiling caps every
+    path at the mode it grants; a path then starts at its ceiling and can
+    only be lowered (a downselect).
+    """
+    _: KW_ONLY
+    default: Tuple[Any, ...] = ()
+
+    datatype: ClassVar[str] = "list"
+    kind: ClassVar[str] = "permission_tree"
+
+    def initial(self) -> Any:
+        return [dict(r) for r in self.default]
+
+
+@dataclass(frozen=True)
 class TextList(ValueControl):
     """An ordered list of text items (kind ``list``): include paths, tags,
     names. The value is the list of strings.

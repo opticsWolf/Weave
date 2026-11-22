@@ -17,6 +17,7 @@
 //! state is migrated through the kernel's own `migrate` first
 //! ([`Kernel::adopt`]); a migration that fails keeps the old kernel.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -145,11 +146,31 @@ pub struct PluginKernel {
     /// State of another api that could not be migrated (kept, so saving
     /// the node writes it back unchanged), and why.
     stale: Option<(u32, String, String)>,
+    /// This node's number for the backend ([`Backend::compute_for`]): a
+    /// resident kind keeps one live instance per number until the kernel
+    /// is dropped.
+    instance: u64,
 }
+
+/// The next [`PluginKernel::instance`].
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 impl PluginKernel {
     pub fn new(backend: Arc<dyn Backend>, kind: &str, ports: Vec<(String, String)>, state_api: u32) -> Self {
-        PluginKernel { backend, kind: kind.to_string(), ports, state_api, state: None, stale: None }
+        PluginKernel {
+            backend,
+            kind: kind.to_string(),
+            ports,
+            state_api,
+            state: None,
+            stale: None,
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    /// This node's number for the backend.
+    pub fn instance(&self) -> u64 {
+        self.instance
     }
 
     /// The text state the kernel holds.
@@ -253,7 +274,7 @@ impl Kernel for PluginKernel {
         let mut state = self.state.clone();
         let result = {
             let mut host = EngineHost { ctx, state: &mut state };
-            self.backend.compute(&self.kind, ports, params, self.state.clone(), &mut host)
+            self.backend.compute_for(self.instance, &self.kind, ports, params, self.state.clone(), &mut host)
         };
         // State set before a failure is kept: the kernel said so.
         self.state = state;
@@ -294,6 +315,12 @@ impl Kernel for PluginKernel {
 
     fn adopt(&mut self, previous: &Value) -> Result<(), KernelError> {
         self.take_saved(previous)
+    }
+}
+
+impl Drop for PluginKernel {
+    fn drop(&mut self) {
+        self.backend.release(self.instance);
     }
 }
 

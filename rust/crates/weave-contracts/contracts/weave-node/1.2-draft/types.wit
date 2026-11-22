@@ -1,0 +1,61 @@
+package weave:node@1.2.0;
+
+/// The values a kernel reads and writes, and what it declares.
+///
+/// 1.1 adds to 1.0: a guest can make a blob (its constructor), and read
+/// an array's dtype, shape and element bytes directly, without decoding
+/// Arrow IPC.
+interface types {
+  /// A large value: an array with Arrow's memory layout. `len` and `read`
+  /// give it as an Arrow IPC stream (1.0); `dtype`, `shape` and
+  /// `read-values` give its elements as they lie in Arrow's values buffer
+  /// (1.1). A kernel reads only the slices it needs.
+  resource blob {
+    /// A new array (1.1): `dtype` is one of bool, int8, int16, int32,
+    /// int64, uint8, uint16, uint32, uint64, float32, float64, complex64,
+    /// complex128; `values` holds the elements in row-major order,
+    /// little-endian, booleans one byte each, complex numbers as (real,
+    /// imaginary) pairs.
+    constructor(dtype: string, shape: list<u64>, values: list<u8>);
+    /// The Arrow IPC stream's length in bytes.
+    len: func() -> u64;
+    /// Bytes of the Arrow IPC stream.
+    read: func(offset: u64, len: u64) -> list<u8>;
+    /// The element type (1.1).
+    dtype: func() -> string;
+    /// The shape, outermost axis first (1.1).
+    shape: func() -> list<u64>;
+    /// Bytes of the elements, as the constructor takes them (1.1).
+    read-values: func(offset: u64, len: u64) -> list<u8>;
+  }
+
+  /// A value on a port or in a parameter. Small values travel as they
+  /// are; arrays and tables as Arrow (`array`).
+  variant value {
+    none,
+    boolean(bool),
+    int(s64),
+    float(f64),
+    text(string),
+    json(string),
+    array(blob),
+  }
+
+  record port {
+    name: string,
+    datatype: string,
+    required: bool,
+  }
+
+  /// A node kind, as `describe` lists it. `params-schema` is the control
+  /// schema of `weave-declaration-1`, as JSON.
+  record declaration {
+    kind: string,
+    version: string,
+    inputs: list<port>,
+    outputs: list<port>,
+    params-schema: string,
+    state-api: u32,
+    capabilities: list<string>,
+  }
+}

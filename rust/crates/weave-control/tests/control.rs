@@ -619,3 +619,81 @@ fn a_path_with_a_history_remembers_its_picks_and_describes_them() {
     assert!(call(&mut Control::new().with_drafts(false), &mut s, "param.remember", json!({"uid": uid, "name": "path"}))
         .is_err());
 }
+
+/// A kernel that shows its `root` parameter as its permission tree's scope.
+mod scoped {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "Scoped";
+
+    pub fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .output("out", "int")
+            .param("root", Role::Internal, Value::str(""))
+            .param("modes", Role::Internal, Value::list(Vec::new()))
+    }
+
+    pub struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let kernel = FnKernel(|i: &ValueMap, ctx: &mut Context| {
+                let root = match &i["root"] {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                ctx.display("modes", Value::from_json(&serde_json::json!({"roots": [root], "ceiling": null})));
+                Ok(KernelOutput::Scalar(Value::Int(1)))
+            });
+            (class_name == KIND).then(|| (spec(), Box::new(kernel) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn declaration() -> Declaration {
+        let mut d = Declaration::from_spec(KIND, &spec());
+        for c in &mut d.controls {
+            if c.name.as_deref() == Some("modes") {
+                c.kind = "permission_tree".into();
+            }
+        }
+        d
+    }
+}
+
+#[test]
+fn a_folder_lists_only_under_the_roots_its_node_shows() {
+    let tmp = std::env::temp_dir().join(format!("weave-control-fs-{}", std::process::id()));
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::write(root.join("a.txt"), "x").unwrap();
+    std::fs::create_dir_all(tmp.join("other")).unwrap();
+    let posix = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+    let (r, other) = (posix(&root), posix(&tmp.join("other")));
+
+    let mut s = NativeSession::new(Arc::new(scoped::Factory), vec![scoped::declaration()]);
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": scoped::KIND}))["uid"].as_str().unwrap().to_string();
+    let list = |c: &mut Control, s: &mut NativeSession, path: &str| {
+        call(c, s, "fs.list", json!({"uid": uid, "name": "modes", "path": path}))
+    };
+    // Before it shows anything, nothing lists.
+    assert!(list(&mut c, &mut s, &r).is_err_and(|e| e.code == RpcError::REFUSED));
+
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "root", "value": r}));
+    ok(&mut c, &mut s, "graph.evaluate", json!({}));
+    let out = list(&mut c, &mut s, &r).unwrap();
+    assert_eq!(
+        out["entries"],
+        json!([{"name": "sub", "path": format!("{r}/sub"), "dir": true},
+               {"name": "a.txt", "path": format!("{r}/a.txt"), "dir": false}])
+    );
+    assert!(list(&mut c, &mut s, &other).is_err_and(|e| e.message.contains("not under a root")));
+    assert!(list(&mut c, &mut s, &format!("{r}/../other")).is_err(), "no way round");
+    assert!(call(&mut c, &mut s, "fs.list", json!({"uid": uid, "name": "root", "path": r})).is_err(), "not a scope");
+    assert!(call(&mut Control::new().with_drafts(false), &mut s, "fs.list",
+                 json!({"uid": uid, "name": "modes", "path": r})).is_err(), "a draft method");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

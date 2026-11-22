@@ -141,8 +141,27 @@ fn a_minor_revision_only_adds() {
             }
         }
         let added: Vec<&String> = b.keys().filter(|k| !a.contains_key(*k)).collect();
-        assert!(!added.is_empty(), "{} adds nothing to {}", new.name(), old.name());
+        // The child-process binding's messages: it keeps every one, and a
+        // revision may add only there (1.2: resident instances).
+        let (old_ops, new_ops) = (process_ops(old), process_ops(new));
+        for op in &old_ops {
+            assert!(new_ops.contains(op), "{} drops the {op} message, which {} has", new.name(), old.name());
+        }
+        let added_ops: Vec<&String> = new_ops.iter().filter(|o| !old_ops.contains(*o)).collect();
+        assert!(!added.is_empty() || !added_ops.is_empty(), "{} adds nothing to {}", new.name(), old.name());
     }
+}
+
+/// The messages a revision's `process.md` names (`"op": "<name>"`).
+fn process_ops(rev: &weave_contracts::Revision) -> std::collections::BTreeSet<String> {
+    let Some(text) = rev.file("process.md") else { return Default::default() };
+    let mut out = std::collections::BTreeSet::new();
+    for part in text.split("\"op\": \"").skip(1) {
+        if let Some(name) = part.split('"').next() {
+            out.insert(name.to_string());
+        }
+    }
+    out
 }
 
 #[test]

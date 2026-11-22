@@ -33,6 +33,7 @@
 //! `weave.handshake`; a major revision the server does not serve is
 //! refused (`REVISION`).
 
+pub mod fs;
 pub mod mcp;
 pub mod methods;
 pub mod native;
@@ -1341,6 +1342,17 @@ impl Control {
                     Ok(())
                 })?;
                 Ok(json!({"recent": recent}))
+            }
+            "fs.list" => {
+                let (uid, name, path) = (p.str("uid")?, p.str("name")?, p.str("path")?);
+                let mut shown: Option<Value> = None;
+                s.graph(&mut |eng, doc| {
+                    let id = doc.resolve(eng, &uid)?;
+                    shown = eng.displays(id)?.get(&name).cloned();
+                    Ok(())
+                })?;
+                let roots = shown.map(|v| fs::scope_roots(&s.value_json(&v))).unwrap_or_default();
+                fs::list(&roots, &path).map_err(|why| RpcError::new(RpcError::REFUSED, format!("fs.list: {why}")))
             }
             "node.rename" => {
                 let (uid, title) = (p.str("uid")?, p.str("title")?);

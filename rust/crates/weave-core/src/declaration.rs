@@ -54,7 +54,7 @@ pub const FORMAT: &str = "weave-declaration-1";
 /// The control kinds a renderer must know (`weave.spec.fields`), plus
 /// `widget`: a control a probe of a hand-written node found and could not
 /// map to a declared kind (it needs a widget kind of its own, R7 / P9).
-pub const CONTROL_KINDS: [&str; 18] = [
+pub const CONTROL_KINDS: [&str; 19] = [
     "float",
     "int",
     "bool",
@@ -66,6 +66,7 @@ pub const CONTROL_KINDS: [&str; 18] = [
     "tree",
     "table",
     "list",
+    "permission_tree",
     "display",
     "progress",
     "action",
@@ -76,8 +77,24 @@ pub const CONTROL_KINDS: [&str; 18] = [
 ];
 
 /// Kinds that hold a saved, user-edited value.
-pub const VALUE_KINDS: [&str; 11] =
-    ["float", "int", "bool", "choice", "text", "path", "markdown", "code", "tree", "table", "list"];
+pub const VALUE_KINDS: [&str; 12] = [
+    "float",
+    "int",
+    "bool",
+    "choice",
+    "text",
+    "path",
+    "markdown",
+    "code",
+    "tree",
+    "table",
+    "list",
+    "permission_tree",
+];
+
+/// The access modes of a `permission_tree` rule (`{"path", "mode"}`), from
+/// least to most access.
+pub const ACCESS_MODES: [&str; 3] = ["blocked", "read", "read_write"];
 
 /// What a `path` control picks: an existing file, an existing folder, or a
 /// file to write (which need not exist yet).
@@ -119,6 +136,12 @@ pub struct Declaration {
     pub source: String,
     pub meta: Meta,
     pub execution: String,
+    /// The node's instance lives on between computes where it runs in a
+    /// worker (a `NodeDef`'s `resident = True`; weave-node 1.2-draft):
+    /// for a node that loads a model or opens a file once. Written only
+    /// when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resident: bool,
     pub inputs: Vec<PortDecl>,
     pub outputs: Vec<PortDecl>,
     /// The control schema, in form order.
