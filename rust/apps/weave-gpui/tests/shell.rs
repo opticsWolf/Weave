@@ -959,6 +959,37 @@ fn a_node_draws_its_form_in_its_body_and_its_widgets_edit_it(cx: &mut TestAppCon
     assert!(h > m2.header + 2.0 * m2.port_row + 2.0 * m2.body_padding, "{h}");
 }
 
+/// Confirm entry *i* of node *uid*'s dropdown *name*, as its open list does.
+fn pick(s: &mut Shell, uid: &str, name: &str, i: usize) {
+    use gpui_kit::component::select::SelectEvent;
+    use gpui_kit::component::IndexPath;
+    let state = s.view.read_with(&s.vcx, |w, _| w.select_state(uid, name)).expect("a dropdown");
+    s.vcx.update(|window, cx| {
+        state.update(cx, |st, cx| {
+            st.set_selected_index(Some(IndexPath::new(i)), window, cx);
+            let v = st.selected_value().cloned();
+            cx.emit(SelectEvent::Confirm(v));
+        })
+    });
+    s.vcx.run_until_parked();
+    refresh(s);
+}
+
+#[gpui_kit::test]
+fn a_dropdown_changes_again_and_again_back_to_its_first_value_too(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let ops = ["Add (A + B)", "Subtract (A - B)", "Multiply (A * B)"];
+    let options: Vec<J> = ops.iter().map(|o| json!({"label": o, "value": o})).collect();
+    redeclare_op(&mut s, &m, json!({"kind": "choice", "options": options}), None);
+    assert!(s.vcx.debug_bounds(leak(format!("node-field:{m}:op:select"))).is_some(), "a dropdown on the node");
+    assert_eq!(param(&mut s, &m, "op"), json!(ops[0]));
+    for i in [1, 2, 0, 2, 1] {
+        pick(&mut s, &m, "op", i);
+        assert_eq!(param(&mut s, &m, "op"), json!(ops[i]), "picked {}", ops[i]);
+    }
+}
+
 #[gpui_kit::test]
 fn the_header_slider_and_button_set_state_and_minimize(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));

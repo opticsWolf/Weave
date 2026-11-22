@@ -252,6 +252,34 @@ fn a_multiline_text_row_is_a_tall_box_and_a_one_line_row_is_not() {
 }
 
 #[test]
+fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
+    use weave_view::geometry::{node_box, Metrics};
+    use weave_view::graph::{NodeView, PortView};
+    let long = "A rather long option, longer than a node";
+    let rows = vec![json!({"kind": "choice", "name": "op", "label": "Operation", "role": "INTERNAL",
+                           "options": [{"label": "Add", "value": 0}, {"label": long, "value": 1}]})];
+    let form = Form::from_rows(&rows);
+    let op = form.get("op").unwrap();
+    let w = op.least_width(6.5);
+    assert!(w > ("Operation:".len() as f64 + long.len() as f64) * 6.5, "caption beside the longest item: {w}");
+
+    let m = Metrics { field_row: 34.0, form_gap: 24.0, form_char: 6.5, form_inset: 14.0, spread_ports: false,
+                      ..Default::default() };
+    let port = |n: &str| PortView { name: n.into(), datatype: "any".into(), connected: false };
+    let mut n = NodeView::from_json(&json!({"uid": "n", "kind": "K", "title": "n", "pos": [0, 0]}));
+    n.inputs = vec![port("a"), port("b")];
+    n.form_height = m.form_height([op.row_size()]);
+    n.form_width = w + 2.0 * m.form_inset;
+    assert_eq!(node_box(&n, &m).rect.w, n.form_width, "unsized: widened to its form");
+    // A saved size smaller than the form (Qt's, say) neither squeezes the
+    // form nor lets it run past the bottom: the port rows count too.
+    n.size = Some((120.0, 40.0));
+    let b = node_box(&n, &m);
+    assert_eq!(b.rect.w, n.form_width);
+    assert_eq!(b.rect.h, m.header + 2.0 * m.port_row + 2.0 * m.body_padding + n.form_height);
+}
+
+#[test]
 fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     use weave_view::geometry::{Metrics, RowSize};
     let rows = vec![

@@ -78,6 +78,11 @@ pub struct Metrics {
     pub separator_row: f64,
     pub tall_row: f64,
     pub form_gap: f64,
+    /// For a node's least width from its form: the width of one caption
+    /// character, and the inset of the form on each side (both 0: no
+    /// least width from the form).
+    pub form_char: f64,
+    pub form_inset: f64,
     /// A sized node spreads its ports over its body; without, they keep
     /// their rows under the header, as for an unsized node (the form
     /// below them).
@@ -145,6 +150,8 @@ impl Default for Metrics {
             separator_row: 0.0,
             tall_row: 0.0,
             form_gap: 0.0,
+            form_char: 0.0,
+            form_inset: 0.0,
             spread_ports: true,
             grip: Grip::default(),
         }
@@ -468,9 +475,17 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
         (_, true) => (node.size.map_or(m.node_width, |s| s.0), m.header),
         (Some((w, h)), false) => {
             let folded = if node.ports_collapsed { rows * m.port_row } else { 0.0 };
-            (w, (h - folded).max(m.header + 2.0 * m.body_padding + node.form_height).max(m.header))
+            // Ports kept in rows under the header take their room above the
+            // form, so a saved size (Qt's, with smaller rows) never lets the
+            // form run past the node's bottom.
+            let ports = if m.spread_ports { 0.0 } else { port_area };
+            let least = m.header + ports + 2.0 * m.body_padding + node.form_height;
+            (w.max(node.form_width), (h - folded).max(least).max(m.header))
         }
-        (None, false) => (m.node_width, m.header + port_area + 2.0 * m.body_padding + node.form_height),
+        (None, false) => (
+            m.node_width.max(node.form_width),
+            m.header + port_area + 2.0 * m.body_padding + node.form_height,
+        ),
     };
     let rect = Rect::new(node.pos.0, node.pos.1, w, h);
     let header = Rect::new(rect.x, rect.y, w, m.header);

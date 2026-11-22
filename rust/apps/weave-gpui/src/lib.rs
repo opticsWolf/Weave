@@ -178,6 +178,9 @@ pub fn metrics_for(theme: &NodeTheme) -> Metrics {
         separator_row: SEPARATOR_ROW,
         tall_row: TALL_ROW,
         form_gap: FORM_TOP + FORM_BOTTOM,
+        // A 12 px caption character, on average (Segoe UI).
+        form_char: 6.5,
+        form_inset: FORM_INSET,
         spread_ports: false,
         grip: weave_view::Grip {
             radius: theme.geometry.resize_handle_radius,
@@ -2343,6 +2346,11 @@ impl WeaveWindow {
         self.item_views.get(&(uid.to_string(), name.to_string(), place.to_string())).map(|s| s.view.clone())
     }
 
+    /// The dropdown of choice field (*uid*, *name*) on its node.
+    pub fn select_state(&self, uid: &str, name: &str) -> Option<Entity<SelectState<Vec<SharedString>>>> {
+        self.selects.get(&(uid.to_string(), name.to_string())).map(|(_, s)| s.clone())
+    }
+
     /// A number field (*uid*, *f*) as lace's `QSpinBox`: typed into through
     /// the field's own text box (`input_for`, which the field menu edits),
     /// and stepped by its up/down buttons, the wheel and the arrow keys. It
@@ -2397,13 +2405,19 @@ impl WeaveWindow {
             }
         }
         let state = cx.new(|cx| SelectState::new(titles.clone(), current, window, cx));
-        let (u, fc, t2) = (uid.to_string(), f.clone(), titles.clone());
+        let (u, name, t2) = (uid.to_string(), key.1.clone(), titles.clone());
         let sub = cx.subscribe_in(&state, window, move |this, _s, ev: &SelectEvent<Vec<SharedString>>, _w, cx| {
             let SelectEvent::Confirm(Some(v)) = ev else { return };
-            if let Some(i) = t2.iter().position(|t| t == v) {
-                if fc.value.as_i64() != Some(i as i64) {
-                    this.edit_field(&u, &fc, json!(i), cx);
-                }
+            let Some(i) = t2.iter().position(|t| t == v) else { return };
+            // The field as it is now, not as it was when the dropdown was
+            // made: compared with that first value, going back to it was
+            // taken for no change and the dropdown snapped back.
+            let Some(fc) = this.canvas.form(&u).and_then(|f| f.fields.into_iter().find(|f| f.name.as_deref() == Some(name.as_str())))
+            else {
+                return;
+            };
+            if fc.value.as_i64() != Some(i as i64) {
+                this.edit_field(&u, &fc, json!(i), cx);
             }
         });
         self.subscriptions.push(sub);

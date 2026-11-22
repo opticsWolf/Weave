@@ -76,6 +76,10 @@ pub struct NodeView {
     /// Room its form takes in its body (see `Metrics::field_row`): the
     /// canvas sets it from the node's declaration.
     pub form_height: f64,
+    /// The least width its form takes (captions, the longest choice; see
+    /// `Metrics::form_char`), 0 when not measured: the node is never laid
+    /// out narrower, whatever its saved size.
+    pub form_width: f64,
 }
 
 /// A wire: `(source uid, output, destination uid, input)`.
@@ -172,6 +176,7 @@ impl NodeView {
             waiting: j["waiting"].as_bool().unwrap_or(false),
             busy: j["busy"].as_bool().unwrap_or(false),
             form_height: 0.0,
+            form_width: 0.0,
         }
     }
 

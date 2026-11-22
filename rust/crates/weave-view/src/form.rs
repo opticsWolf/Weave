@@ -939,4 +939,27 @@ impl Field {
     pub fn caption_text(&self) -> String {
         self.label.clone().or_else(|| self.name.clone()).unwrap_or_default()
     }
+
+    /// The least width the row takes on a node when a caption character
+    /// is *ch* wide: its caption beside the widget's own least width (a
+    /// dropdown's longest item, drawn a little larger than captions, plus
+    /// its padding and arrow), as Qt's layout takes a combo's size hint.
+    pub fn least_width(&self, ch: f64) -> f64 {
+        let chars = |s: &str| s.chars().count() as f64;
+        let caption = self.caption.as_deref().map_or(0.0, |c| (chars(c) + 1.0) * ch + 6.0);
+        let widget = match &self.widget {
+            Widget::Choice { items } => {
+                let longest = items.iter().map(|(t, _)| chars(t)).fold(0.0, f64::max);
+                longest * ch * 14.0 / 12.0 + 36.0
+            }
+            Widget::Float { .. } | Widget::Int { .. } => 90.0,
+            Widget::Path { .. } => 80.0 + 56.0,
+            Widget::Bool { text } => 22.0 + chars(text) * ch,
+            Widget::Action { .. } => chars(&self.caption_text()) * ch + 24.0,
+            Widget::Heading { text } => chars(text) * ch,
+            Widget::Separator => 0.0,
+            _ => 80.0,
+        };
+        caption + widget
+    }
 }

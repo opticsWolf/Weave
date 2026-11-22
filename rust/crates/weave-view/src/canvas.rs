@@ -298,25 +298,35 @@ impl<C: Client> CanvasView<C> {
         self.generation += 1;
     }
 
-    /// Each node's form height in its body, under the current metrics.
+    /// Each node's form height in its body, and the least width its form
+    /// takes, under the current metrics.
     fn measure_forms(&mut self) {
-        let heights: Vec<(String, f64)> = self
+        let m = self.metrics;
+        let sizes: Vec<(String, f64, f64)> = self
             .graph
             .order
             .iter()
             .map(|uid| {
                 // A ghost has a row for its note instead of a form.
                 if self.is_ghost(uid) {
-                    return (uid.clone(), self.metrics.form_height([RowSize::Field]));
+                    return (uid.clone(), m.form_height([RowSize::Field]), 0.0);
                 }
-                let rows = self.form(uid).map(|f| f.fields).unwrap_or_default();
-                let rows = rows.iter().filter(|f| f.visible).map(|f| f.row_size());
-                (uid.clone(), self.metrics.form_height(rows))
+                let fields = self.form(uid).map(|f| f.fields).unwrap_or_default();
+                let shown = || fields.iter().filter(|f| f.visible);
+                let h = m.form_height(shown().map(|f| f.row_size()));
+                let w = if m.form_char > 0.0 && h > 0.0 {
+                    let widest = shown().map(|f| f.least_width(m.form_char)).fold(0.0, f64::max);
+                    widest + 2.0 * m.form_inset
+                } else {
+                    0.0
+                };
+                (uid.clone(), h, w)
             })
             .collect();
-        for (uid, h) in heights {
+        for (uid, h, w) in sizes {
             if let Some(n) = self.graph.nodes.get_mut(&uid) {
                 n.form_height = h;
+                n.form_width = w;
             }
         }
     }
@@ -1078,7 +1088,7 @@ impl<C: Client> CanvasView<C> {
     pub fn least_size(&self, uid: &str) -> (f64, f64) {
         let Some(n) = self.graph.nodes.get(uid) else { return (MIN_NODE_WIDTH, self.metrics.header) };
         let natural = crate::geometry::node_box(&NodeView { size: None, minimized: false, ..n.clone() }, &self.metrics);
-        (MIN_NODE_WIDTH, natural.rect.h)
+        (MIN_NODE_WIDTH.max(n.form_width), natural.rect.h)
     }
 
     /// Shaken loose: every wire on *nodes* goes, in one `graph.apply`, and
