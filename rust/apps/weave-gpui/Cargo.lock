@@ -4208,8 +4208,8 @@ dependencies = [
 
 [[package]]
 name = "lace-gpui"
-version = "0.0.5"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.5#fa89e348a01dc792b1c5fe123c219b3d277f3775"
+version = "0.0.6"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.6#33862d36fd543e832fac07ee90a1cb7922f2c3e0"
 dependencies = [
  "gpui-kit",
 ]
@@ -4217,7 +4217,7 @@ dependencies = [
 [[package]]
 name = "lace-widgets"
 version = "0.0.1"
-source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.5#fa89e348a01dc792b1c5fe123c219b3d277f3775"
+source = "git+https://github.com/opticsWolf/Lace-gpui?tag=v0.0.6#33862d36fd543e832fac07ee90a1cb7922f2c3e0"
 dependencies = [
  "gpui-kit",
  "lace-gpui",

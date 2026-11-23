@@ -940,14 +940,35 @@ impl Field {
         self.label.clone().or_else(|| self.name.clone()).unwrap_or_default()
     }
 
+    /// Whether the row's caption sits in the form's caption column, as a
+    /// `QFormLayout` label does; a row without one (a button, a heading, a
+    /// separator, a progress bar, an uncaptioned check box) spans the form.
+    pub fn in_caption_column(&self) -> bool {
+        self.caption.as_deref().is_some_and(|c| !c.is_empty())
+            && !matches!(self.widget, Widget::Action { .. } | Widget::Heading { .. } | Widget::Separator | Widget::Progress)
+    }
+
+    /// The width its caption ("Label:") needs in the caption column when a
+    /// character is *ch* wide, gap included; 0 for a spanning row.
+    pub fn caption_width(&self, ch: f64) -> f64 {
+        match self.caption.as_deref() {
+            Some(c) if self.in_caption_column() => (c.chars().count() as f64 + 1.0) * ch + 6.0,
+            _ => 0.0,
+        }
+    }
+
     /// The least width the row takes on a node when a caption character
-    /// is *ch* wide: its caption beside the widget's own least width (a
-    /// dropdown's longest item, drawn a little larger than captions, plus
-    /// its padding and arrow), as Qt's layout takes a combo's size hint.
+    /// is *ch* wide: its caption beside the widget's own least width.
     pub fn least_width(&self, ch: f64) -> f64 {
+        self.caption_width(ch) + self.widget_width(ch)
+    }
+
+    /// The widget's own least width (a dropdown's longest item, drawn a
+    /// little larger than captions, plus its padding and arrow), as Qt's
+    /// layout takes a combo's size hint.
+    pub fn widget_width(&self, ch: f64) -> f64 {
         let chars = |s: &str| s.chars().count() as f64;
-        let caption = self.caption.as_deref().map_or(0.0, |c| (chars(c) + 1.0) * ch + 6.0);
-        let widget = match &self.widget {
+        match &self.widget {
             Widget::Choice { items } => {
                 let longest = items.iter().map(|(t, _)| chars(t)).fold(0.0, f64::max);
                 longest * ch * 14.0 / 12.0 + 36.0
@@ -959,7 +980,22 @@ impl Field {
             Widget::Heading { text } => chars(text) * ch,
             Widget::Separator => 0.0,
             _ => 80.0,
-        };
-        caption + widget
+        }
     }
+}
+
+/// The least width *fields* take together on a node, as Qt's
+/// `QFormLayout` lays them out: one caption column as wide as the widest
+/// caption, beside the widest widget, or a wider spanning row.
+pub fn form_least_width<'a>(fields: impl IntoIterator<Item = &'a Field>, ch: f64) -> f64 {
+    let (mut column, mut widget, mut span) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for f in fields {
+        if f.in_caption_column() {
+            column = column.max(f.caption_width(ch));
+            widget = widget.max(f.widget_width(ch));
+        } else {
+            span = span.max(f.least_width(ch));
+        }
+    }
+    (column + widget).max(span)
 }

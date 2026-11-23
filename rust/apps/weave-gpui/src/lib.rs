@@ -265,6 +265,38 @@ fn hsla(c: Rgba) -> Hsla {
 /// The icon Qt's `SyncButton` shows for a button labelled *label*
 /// (`SEMANTIC_MAP`), for a Lace button: drawn in the face's text colour
 /// unless the map tints it (Save green, Stop red).
+/// A caption as a node shows it: ending in a colon.
+fn caption_text(c: &str) -> String {
+    if c.ends_with(':') { c.to_string() } else { format!("{c}:") }
+}
+
+/// The width of a node's caption column at zoom *z*: its widest caption
+/// among the visible *fields* in a caption column, measured in the node's
+/// 12 px text (Qt's `QFormLayout` label column).
+fn caption_column(fields: &[Field], z: f32, window: &mut Window) -> Pixels {
+    let font = window.text_style().font();
+    let size = px(12.0 * z);
+    fields
+        .iter()
+        .filter(|f| f.visible && f.in_caption_column())
+        .filter_map(|f| f.caption.as_deref())
+        .map(|c| {
+            let text = caption_text(c);
+            let run = gpui_kit::TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window.text_system().layout_line(&text, size, &[run], None).width
+        })
+        .fold(px(0.0), |a, b| if b > a { b } else { a })
+        // Rounded up, so a caption never wraps for a fraction of a pixel.
+        .ceil()
+}
+
 /// Lace's `QPushButton` labelled *label*, with `SyncButton`'s icon for it;
 /// a one-character label (an arrow) keeps to its own width. The caller
 /// has the Lace style installed (`WeaveWindow::ensure_lace`).
@@ -2684,7 +2716,15 @@ impl WeaveWindow {
 
     /// One field of a node's form, drawn in the node's body the way the Qt
     /// node lays out its widgets: a caption and the kit widget, a row each.
-    fn node_field(&mut self, uid: &str, f: &Field, z: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn node_field(
+        &mut self,
+        uid: &str,
+        f: &Field,
+        z: f32,
+        column: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !f.visible {
             return None;
         }
@@ -2709,11 +2749,13 @@ impl WeaveWindow {
             .text_size(px(12.0 * z))
             .text_color(hsla(t.body_text))
             .debug_selector(sel(id.clone()));
+        // Qt's `QFormLayout`: every caption in one column, `column` wide,
+        // so the widgets beside them line up.
         let caption = |row: gpui_kit::Div, f: &Field| match &f.caption {
-            Some(c) if !c.is_empty() => {
-                let c = if c.ends_with(':') { c.clone() } else { format!("{c}:") };
-                row.child(div().flex_none().child(SharedString::from(c)))
-            }
+            Some(c) if f.in_caption_column() => row.child(
+                div().flex_none().w(column).whitespace_nowrap().child(SharedString::from(caption_text(c))),
+            ),
+            Some(c) if !c.is_empty() => row.child(div().flex_none().child(SharedString::from(caption_text(c)))),
             _ => row,
         };
         let uid_s = uid.to_string();
@@ -2812,14 +2854,12 @@ impl WeaveWindow {
             Widget::Heading { text } => {
                 row.font_weight(FontWeight::BOLD).child(SharedString::from(text.clone())).into_any_element()
             }
-            // Read-only values (a disabled spin box, a display): muted text.
+            // Read-only values (a disabled spin box, a display): the
+            // caption in its column, the value muted in the field's.
             Widget::Text { .. } | Widget::Path { .. } | Widget::Display { .. } | Widget::Float { .. } | Widget::Int { .. } => {
-                let text = match &f.caption {
-                    Some(c) if !c.is_empty() => format!("{} {}", if c.ends_with(':') { c.clone() } else { format!("{c}:") }, input_text(f)),
-                    _ => input_text(f),
-                };
-                row.text_color(hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255)))
-                    .child(SharedString::from(text))
+                let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+                caption(row, f)
+                    .child(div().flex_1().min_w_0().truncate().text_color(muted).child(SharedString::from(input_text(f))))
                     .into_any_element()
             }
             Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
@@ -3295,6 +3335,7 @@ impl WeaveWindow {
                     let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
                     let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
+                    let column = caption_column(&fields, z, window);
                     let mut form = div()
                         .absolute()
                         .top(px(top))
@@ -3322,7 +3363,7 @@ impl WeaveWindow {
                         });
                     let mut any = false;
                     for f in &fields {
-                        if let Some(row) = self.node_field(&uid, f, z, window, cx) {
+                        if let Some(row) = self.node_field(&uid, f, z, column, window, cx) {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
                             let row = match f.name.clone() {

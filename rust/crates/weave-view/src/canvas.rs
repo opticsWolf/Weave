@@ -315,8 +315,7 @@ impl<C: Client> CanvasView<C> {
                 let shown = || fields.iter().filter(|f| f.visible);
                 let h = m.form_height(shown().map(|f| f.row_size()));
                 let w = if m.form_char > 0.0 && h > 0.0 {
-                    let widest = shown().map(|f| f.least_width(m.form_char)).fold(0.0, f64::max);
-                    widest + 2.0 * m.form_inset
+                    crate::form::form_least_width(shown(), m.form_char) + 2.0 * m.form_inset
                 } else {
                     0.0
                 };
