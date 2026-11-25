@@ -1266,13 +1266,10 @@ fn field_row(s: &mut Shell, uid: &str, name: &str) -> gpui_kit::Point<gpui_kit::
 }
 
 /// Pick the open menu's entry *selector* by the keyboard: Down until it is
-/// highlighted, then Enter.
+/// current, then Enter (which opens a submenu at its first entry).
 fn choose(s: &mut Shell, selector: &str) {
     for _ in 0..64 {
-        let on = s.view.read_with(&s.vcx, |w, _| {
-            let menu = w.menu.as_ref()?;
-            w.menu_items(menu).into_iter().nth(menu.highlight).map(|e| e.3)
-        });
+        let on = s.view.read_with(&s.vcx, |w, _| w.menu_current());
         match on {
             Some(on) if on == selector => {
                 s.vcx.simulate_keystrokes("enter");
@@ -1660,12 +1657,15 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
     let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
     right_click(&mut s, empty);
-    click(&mut s, "menu:view".into());
-    assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the view options are open");
+    // Styles ▸ Grid Style ▸, each submenu opened by a click on its item.
+    click(&mut s, "menu:styles".into());
+    click(&mut s, "menu:grid-style".into());
+    assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the grid styles are open");
     click(&mut s, "menu:grid:lines-accent".into());
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_type), weave_view::grid::GridType::LinesAccent);
     right_click(&mut s, empty);
-    click(&mut s, "menu:view".into());
+    click(&mut s, "menu:styles".into());
+    click(&mut s, "menu:trace-style".into());
     click(&mut s, "menu:wires:angular".into());
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.wire_style), weave_view::WireStyle::Angular);
     assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.grid_snap), "snapping is on, as in Qt");
@@ -1687,12 +1687,42 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
 }
 
 #[gpui_kit::test]
+fn the_font_size_scales_lace_and_the_kit_and_outlives_a_theme(cx: &mut TestAppContext) {
+    use lace_widgets::ActiveStyle as _;
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:styles".into());
+    assert!(s.vcx.debug_bounds("menu:font-size").is_some(), "Styles ends with the font size slider");
+
+    let sizes = |s: &mut Shell| {
+        s.view.read_with(&s.vcx, |w, cx| {
+            (w.font_scale, cx.lace().font_size, cx.lace().control_height, f32::from(gpui_kit::component::Theme::global(cx).font_size))
+        })
+    };
+    let (_, font, height, rem) = sizes(&mut s);
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.5, cx));
+    assert_eq!(sizes(&mut s), (1.5, font * 1.5, height * 1.5, rem * 1.5));
+    // A new theme installs a new style: drawn at the same scale.
+    s.view.update(&mut s.vcx, |w, cx| assert!(w.set_theme("light", cx)));
+    assert_eq!(sizes(&mut s), (1.5, font * 1.5, height * 1.5, rem * 1.5));
+    // Out of range, it stops at Lace's ends.
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(9.0, cx));
+    assert_eq!(sizes(&mut s).0, lace_widgets::FONT_SCALE_RANGE.1);
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.0, cx));
+    assert_eq!(sizes(&mut s), (1.0, font, height, rem));
+}
+
+#[gpui_kit::test]
 fn themes_and_header_colours_from_the_menus_and_a_theme_file(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
     let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
     let empty = gpui_kit::point(node.origin.x + gpui_kit::px(400.0), node.origin.y + gpui_kit::px(300.0));
     right_click(&mut s, empty);
+    click(&mut s, "menu:styles".into());
     click(&mut s, "menu:themes".into());
     assert!(s.vcx.debug_bounds("menu:theme:light_neo").is_some(), "the sixteen are listed");
     click(&mut s, "menu:theme:mocha_neo".into());
@@ -1765,9 +1795,8 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
     let name = s.view.update(&mut s.vcx, |w, cx| w.add_layout(cx)).unwrap();
     assert_eq!(name, "Layout 1");
     right_click(&mut s, empty);
-    // With a panel docked under it the canvas is short, and Panels is
-    // below the menu's scrolled-off end: reached by the keyboard.
-    choose(&mut s, "menu:panels");
+    // By the keyboard: Enter on Layouts opens it at its first entry.
+    choose(&mut s, "menu:layouts");
     choose(&mut s, "menu:close-panels");
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.panels.is_empty()));
     assert!(s.vcx.debug_bounds("inspector").is_none() && s.vcx.debug_bounds(leak(field.clone())).is_none());
@@ -1779,7 +1808,8 @@ fn panels_follow_the_selection_mirror_nodes_and_layouts_bring_them_back(cx: &mut
 
     // Hidden, a panel leaves the dock and is kept; shown, it is back.
     right_click(&mut s, empty);
-    choose(&mut s, "menu:panels");
+    choose(&mut s, "menu:layouts");
+    choose(&mut s, "menu:dock-panels");
     choose(&mut s, &format!("menu:panel:{mirror}"));
     assert!(s.vcx.debug_bounds(leak(field.clone())).is_none());
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.get(&mirror).unwrap().hidden));
@@ -1891,8 +1921,11 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
         [copy.clone(), foreign.clone(), first.clone()],
         "newest first"
     );
-    // The toolbar's File menu: the commands, Recent Files, and Open.
+    // The toolbar's File menu: the commands, Recent Files (a submenu, as
+    // in Qt), and Open.
     click(&mut s, "tool:file".into());
+    assert!(s.vcx.debug_bounds("menu:recent:0").is_none(), "Recent Files is closed");
+    click(&mut s, "menu:recent".into());
     for entry in ["menu:file:new", "menu:file:save", "menu:file:save-as", "menu:recent:0", "menu:recent:2", "menu:file:open"] {
         assert!(s.vcx.debug_bounds(leak(entry.to_string())).is_some(), "{entry} listed");
     }

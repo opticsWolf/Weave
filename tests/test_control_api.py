@@ -133,6 +133,57 @@ def test_kinds_are_declarations_and_values_travel_as_json(local):
     assert to_json(np.float32(1.5)) == 1.5
 
 
+def test_a_numpy_array_in_a_table_display_is_read_by_window():
+    """The engine carries a NumPy array as a host object: a table display
+    holding one is still described by its size and read by window."""
+    pytest.importorskip("numpy")
+    doc = headless_document(["weave.plugins.numpy.nodes.range", "weave.plugins.numpy.nodes.tableview"],
+                            bundled=True)
+    grid = doc.add("NumpyRange2DNode", (0.0, 0.0))
+    doc.add("NumpyTableViewNode", (300.0, 0.0))
+    table = doc.add("NumpyTableViewNode", (300.0, 300.0))
+    doc.connect(grid, "array", table, "A")
+    doc.settle(40)
+    control = LocalControl(doc, drafts=True)
+    assert control.call("graph.evaluate")["errors"] == []
+    views = [n["uid"] for n in control.call("graph.describe")["nodes"] if n["kind"] == "NumpyTableViewNode"]
+    shown = {uid: control.call("node.describe", uid=uid)["displays"]["table_data"] for uid in views}
+    fed = next(uid for uid, d in shown.items() if isinstance(d, dict))
+    assert shown[fed]["$table"] == {"rows": 10, "cols": 10, "shape": [10, 10], "dtype": "float64", "columns": []}
+    window = control.call("node.table", uid=fed, name="table_data", row=2, rows=2, column=8)
+    assert (window["rows"], window["cols"], window["columns"]) == (10, 10, ["8", "9"])
+    assert window["cells"] == [["2", "2"], ["3", "3"]]
+    empty = next(uid for uid in views if uid != fed)
+    assert control.call("node.table", uid=empty, name="table_data")["rows"] == 0
+
+
+def test_a_dynamic_node_is_described_with_the_rows_of_its_shape():
+    """``node.describe`` (draft) sends a dynamic node's rows for its shape
+    now, the ``dynamic`` marker replaced; a static node sends none."""
+    pytest.importorskip("numpy")
+    doc = headless_document(["weave.plugins.numpy.nodes.range_nd", "weave.plugins.numpy.nodes.range"], bundled=True)
+    doc.add("NumpyRangeNDNode", (0.0, 0.0))
+    doc.add("NumpyRange1DNode", (300.0, 0.0))
+    doc.settle(20)
+    control = LocalControl(doc, drafts=True)
+    uids = {n["kind"]: n["uid"] for n in control.call("graph.describe")["nodes"]}
+    nd = uids["NumpyRangeNDNode"]
+
+    def named():
+        rows = control.call("node.describe", uid=nd)["controls"]
+        assert all(r["kind"] != "dynamic" for r in rows)
+        return [r["name"] for r in rows if r.get("name")]
+
+    assert [n for n in named() if n[-1].isdigit()] == ["Start 0", "Stop 0", "Step 0", "Num 0"]
+    control.call("param.set", uid=nd, name="dims", value=2)
+    assert [n for n in named() if n.endswith("1")] == ["Start 1", "Stop 1", "Step 1", "Num 1"]
+    row = next(r for r in control.call("node.describe", uid=nd)["controls"] if r.get("name") == "Start 1")
+    assert (row["kind"], row["role"], row["decimals"]) == ("float", "BIDIRECTIONAL", 2)
+    control.call("param.set", uid=nd, name="dims", value=1)
+    assert "Start 1" not in named()
+    assert "controls" not in control.call("node.describe", uid=uids["NumpyRange1DNode"])
+
+
 def test_a_session_saved_through_the_api_loads_back(local, monkeypatch):
     a, m = _build(local.call)
     text = local.call("session.save")["text"]

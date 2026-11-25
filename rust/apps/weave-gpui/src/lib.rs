@@ -72,7 +72,6 @@ pub mod legacy;
 pub mod map;
 pub mod pulse;
 pub mod menu;
-pub mod rem_scaled;
 pub mod theme;
 pub mod theme_file;
 pub mod title;
@@ -433,7 +432,6 @@ pub struct WeaveWindow {
     menu_input: Option<Entity<InputState>>,
     menu_subscription: Option<Subscription>,
     menu_focus: Option<gpui_kit::FocusHandle>,
-    menu_scroll: gpui_kit::ScrollHandle,
     /// Where the right button went down (a click there opens a menu).
     right_down: Option<Point>,
     /// The form row (node, field) the right button went down on.
@@ -485,6 +483,9 @@ pub struct WeaveWindow {
     pub theme_files: Vec<std::path::PathBuf>,
     /// The theme the settings file last kept.
     pub saved_theme: Option<String>,
+    /// The central font scale (the Styles menu's Font Size), kept in the
+    /// settings; [`WeaveWindow::set_font_scale`] applies it.
+    pub font_scale: f32,
     /// The minimap in its corner.
     pub minimap: weave_view::minimap::Minimap,
     /// The settings file the minimap's corner and pin are kept in.
@@ -668,7 +669,6 @@ impl WeaveWindow {
             menu_input: None,
             menu_subscription: None,
             menu_focus: None,
-            menu_scroll: gpui_kit::ScrollHandle::new(),
             right_down: None,
             right_field: None,
             renders: 0,
@@ -696,6 +696,7 @@ impl WeaveWindow {
             file_themes: Vec::new(),
             theme_files: Vec::new(),
             saved_theme: None,
+            font_scale: 1.0,
             settings: None,
             panels: weave_view::panels::Panels::with_inspector(),
             dock: None,
@@ -709,6 +710,19 @@ impl WeaveWindow {
             layout_problem: None,
             group_dialog: None,
             file: file::SessionFile::default(),
+        }
+    }
+
+    /// Draw every widget, menu and panel at central font scale *scale*
+    /// (clamped to Lace's range), and keep it in the settings. The canvas's
+    /// nodes keep following its zoom.
+    pub fn set_font_scale(&mut self, scale: f32, cx: &mut gpui_kit::App) {
+        let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
+        let scale = scale.clamp(lo, hi);
+        lace_widgets::set_font_scale(scale, cx);
+        if self.font_scale != scale {
+            self.font_scale = scale;
+            self.save_settings();
         }
     }
 
@@ -1907,7 +1921,7 @@ impl WeaveWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let view = self.item_view_for(uid, f, place, window, cx);
-        div().w_full().h(height).debug_selector(sel(id)).child(view).into_any_element()
+        div().w_full().min_w_0().h(height).overflow_hidden().debug_selector(sel(id)).child(view).into_any_element()
     }
 
     /// A table display's headers and row count, from `node.table` (no
@@ -2438,11 +2452,18 @@ impl WeaveWindow {
     }
 
     /// Lace's widget style, for the LaceStyle controls (installed with the
-    /// theme; a window made without one gets the current theme's here).
+    /// theme; a window made without one gets the current theme's here), and
+    /// Weave's icon sets: the menu icons first, then the control icons, as
+    /// Qt's menus look a stem up.
     fn ensure_lace(&self, cx: &mut Context<Self>) {
         if !cx.has_global::<lace_widgets::LaceStyle>() {
             let chrome = &self.theme.chrome;
             lace_widgets::install(lace_widgets::LaceStyle::new(chrome, &lace_gpui::engine::build(chrome)), cx);
+        }
+        if !cx.has_global::<lace_widgets::icons::Icons>() {
+            use lace_widgets::icons::{register, IconSet};
+            register(IconSet::from_static("weave-menu", icons::MENU_ICONS), cx);
+            register(IconSet::from_static("weave-widget", icons::WIDGET_ICONS), cx);
         }
     }
 
@@ -2549,7 +2570,16 @@ impl WeaveWindow {
             return None;
         }
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
-        let mut row = div().flex().gap_2().items_center().debug_selector(sel(format!("{prefix}field:{key}")));
+        // Qt's `QFormLayout` rows: each at least a control high, so a spin
+        // box's row is as far from the next as a label's or a radio's.
+        self.ensure_lace(cx);
+        let control = px(cx.global::<lace_widgets::LaceStyle>().control_height);
+        let mut row = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .when(!matches!(f.widget, Widget::Separator), |d| d.min_h(control))
+            .debug_selector(sel(format!("{prefix}field:{key}")));
         if let Some(caption) = &f.caption {
             row = row.child(div().min_w(px(80.0)).child(SharedString::from(caption.clone())));
         }
@@ -2695,12 +2725,16 @@ impl WeaveWindow {
                         }
                     }
                 }
+                // The form's rows a control high, closer than the panel's
+                // other parts.
                 let form: Option<Form> = self.canvas.form(uid);
+                let mut rows = div().flex().flex_col().gap_1();
                 for f in form.map(|f| f.fields).unwrap_or_default() {
                     if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
-                        body = body.child(row);
+                        rows = rows.child(row);
                     }
                 }
+                body = body.child(rows);
             }
             None if selected.is_empty() => body = body.child("Nothing selected"),
             None => body = body.child(SharedString::from(format!("{} nodes selected", selected.len()))),
@@ -2780,7 +2814,7 @@ impl WeaveWindow {
             Widget::Text { multiline: true, .. } if f.name.is_some() && f.enabled => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let area = self.text_area_box(format!("{id}:input"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().child(area)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(area)).into_any_element()
             }
             Widget::Text { .. } if f.name.is_some() && f.enabled => {
                 let state = self.input_for(uid, f, "node", window, cx);
@@ -2796,22 +2830,22 @@ impl WeaveWindow {
             Widget::Markdown | Widget::Display { format: DisplayFormat::Markdown, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let md = self.markdown_box(format!("{id}:markdown"), uid, f, "node", Some(h), cx);
-                caption(row.items_start(), f).child(div().flex_1().child(md)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(md)).into_any_element()
             }
             Widget::Code { .. } | Widget::Display { format: DisplayFormat::Code { .. } | DisplayFormat::Diff, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let code = self.code_box(format!("{id}:code"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().child(code)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(code)).into_any_element()
             }
             Widget::Display { format: DisplayFormat::Plot, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let plot = self.plot_box(format!("{id}:plot"), f, h, cx);
-                caption(row.items_start(), f).child(div().flex_1().child(plot)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(plot)).into_any_element()
             }
             Widget::List { .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let list = self.list_box(format!("{id}:list"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().child(list)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(list)).into_any_element()
             }
             Widget::Tree { .. }
             | Widget::Table { .. }
@@ -2819,7 +2853,7 @@ impl WeaveWindow {
             | Widget::Display { format: DisplayFormat::Table { .. }, .. } => {
                 let h = px(((TALL_ROW - 6.0) as f32) * z);
                 let items = self.item_box(format!("{id}:items"), uid, f, "node", h, window, cx);
-                caption(row.items_start(), f).child(div().flex_1().child(items)).into_any_element()
+                caption(row.items_start(), f).child(div().flex_1().min_w_0().child(items)).into_any_element()
             }
             Widget::Choice { items } => {
                 // It fills a row sized in rems, so it zooms with the node,
@@ -3388,10 +3422,12 @@ impl WeaveWindow {
                         }
                     }
                     if any {
-                        // The kit's widgets size in rems: drawn under
-                        // `rem * zoom`, they scale with the node like Qt's
-                        // proxy widgets do with the view.
-                        el = el.child(rem_scaled::rem_scaled(z, form));
+                        // Drawn at font scale `zoom` (Lace's sizes and the
+                        // kit's rem), the widgets scale with the node like
+                        // Qt's proxy widgets do with the view, their text
+                        // the size of the captions beside them. The canvas
+                        // follows its zoom, not the central font size.
+                        el = el.child(lace_widgets::with_font_scale(z, form));
                     }
                 }
                 // The resize grip, `ResizeHandle`'s path from the body's

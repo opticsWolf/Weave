@@ -178,6 +178,23 @@ fn a_form_comes_from_the_declaration_with_the_nodes_values() {
 }
 
 #[test]
+fn a_nodes_own_controls_replace_its_kinds_rows() {
+    let mut v = view();
+    let m = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({"B": 2.5}));
+    assert!(v.form(&m).unwrap().get("B").is_some());
+    // A dynamic node's describe carries the rows of its current shape.
+    v.graph.nodes.get_mut(&m).unwrap().controls = Some(vec![json!({
+        "kind": "float", "name": "start_0", "label": "Start 1", "role": "BIDIRECTIONAL", "default": 0.0
+    })]);
+    let form = v.form(&m).unwrap();
+    assert!(form.get("B").is_none(), "the kind's rows are replaced");
+    assert!(matches!(form.get("start_0").unwrap().widget, Widget::Float { .. }));
+    // Without rows of its own, the node draws its kind's again.
+    v.graph.nodes.get_mut(&m).unwrap().controls = None;
+    assert!(v.form(&m).unwrap().get("B").is_some());
+}
+
+#[test]
 fn a_path_row_is_a_text_value_with_a_dialog() {
     let rows = vec![json!({"kind": "path", "name": "src", "label": "Source", "role": "INTERNAL",
                            "datatype": "string", "default": "a.csv", "mode": "save_file",

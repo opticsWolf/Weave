@@ -25,6 +25,8 @@ fn main() {
     embed("node_icons", "NODE_ICONS");
     // The control icons Qt's `SyncButton` and path pickers draw.
     embed("widget_icons", "WIDGET_ICONS");
+    // The icons Qt's canvas and field menus draw.
+    embed("menu_icons", "MENU_ICONS");
 }
 
 /// `weave/resources/<folder>`'s SVGs as `<name>`, (stem, SVG) pairs by stem,

@@ -289,6 +289,19 @@ impl Session for PySession {
         }
     }
 
+    fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+        let hooked = self.call_hook("controls", |py| {
+            PyTuple::new(py, [kind.into_pyobject(py)?.into_any().unbind(), json_py(py, facts)?])
+        });
+        match hooked {
+            Some(r) => r.map(|v| match v {
+                J::Array(rows) => Some(rows),
+                _ => None,
+            }),
+            None => Ok(None),
+        }
+    }
+
     fn plugins_list(&mut self) -> Result<J, RpcError> {
         self.call_hook("plugins_list", |py| Ok(PyTuple::empty(py)))
             .unwrap_or_else(|| Err(RpcError::unsupported("this host has no plugin host")))

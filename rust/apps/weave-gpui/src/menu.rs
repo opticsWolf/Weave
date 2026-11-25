@@ -2,19 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The canvas's menus, as the Qt canvas has them: a right-click on the
-//! empty canvas (its commands, and a search over every kind), on a node or
-//! the selection (duplicate, delete, group, ...), on a port (disconnect it,
-//! add a node that takes it) or on a wire (delete it), and the menu a wire
-//! let go over nothing opens (the kinds that take it, searchable). Their
-//! entries run `weave_view::actions` commands or `CanvasView` calls, each
-//! one undo step. Up, Down and Enter pick an entry; Esc closes the menu.
+//! empty canvas (File, Layouts and Styles submenus, the canvas commands,
+//! and a search over every kind), on a node or the selection (duplicate,
+//! delete, group, header colour, ...), on a port (disconnect it, add a node
+//! that takes it), on a wire (delete it) or on a form field, and the menu a
+//! wire let go over nothing opens (the kinds that take it, searchable).
+//!
+//! Each menu is a tree of [`Row`]s drawn by Lace's [`Menu`]: icons from the
+//! icon sets Qt draws them from, submenus that fan out beside their item
+//! (a moment after the pointer rests on it, at once on a click or Right).
+//! Entries run `weave_view::actions` commands or `CanvasView` calls, each
+//! one undo step. Up, Down, Enter, Right and Left move through it; Esc
+//! closes a submenu, then the menu.
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::ActiveTheme as _;
-use lace_widgets::controls::LineEdit;
-use gpui_kit::{
-    div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window,
-};
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
+use lace_widgets::controls::{Activation, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, Slider};
+use lace_widgets::ActiveStyle as _;
 use weave_view::field_menu::{self, FieldCommand};
 use weave_view::grid::GridType;
 use weave_view::{actions, graph::WireView, Point, WireStyle};
@@ -24,10 +33,11 @@ use crate::{sel, WeaveWindow};
 /// The key context of an open menu (and of its search field).
 pub const MENU_CONTEXT: &str = "WeaveMenu";
 
-gpui_kit::actions!(weave_menu, [MenuUp, MenuDown, MenuEnter, MenuClose]);
+gpui_kit::actions!(weave_menu, [MenuUp, MenuDown, MenuEnter, MenuClose, MenuLeft, MenuRight]);
 
 /// Bind Up, Down, Enter and Esc in an open menu, its search field included
-/// (over the field's own bindings for them).
+/// (over the field's own bindings for them), and Left and Right outside the
+/// field (in it they move the caret).
 pub fn bind_menu_keys(cx: &mut gpui_kit::App) {
     let mut bindings = Vec::new();
     for context in [MENU_CONTEXT, "WeaveMenu > Input"] {
@@ -36,6 +46,8 @@ pub fn bind_menu_keys(cx: &mut gpui_kit::App) {
         bindings.push(gpui_kit::KeyBinding::new("enter", MenuEnter, Some(context)));
         bindings.push(gpui_kit::KeyBinding::new("escape", MenuClose, Some(context)));
     }
+    bindings.push(gpui_kit::KeyBinding::new("left", MenuLeft, Some(MENU_CONTEXT)));
+    bindings.push(gpui_kit::KeyBinding::new("right", MenuRight, Some(MENU_CONTEXT)));
     cx.bind_keys(bindings);
 }
 
@@ -52,17 +64,8 @@ pub enum MenuTarget {
     Wire(WireView),
     /// A wire let go over nothing: the kinds that take it (the catalog).
     Drop { node: String, port: String, output: bool },
-    /// The canvas's view options: grid, wire style, grid snapping.
-    View,
-    /// The themes, and loading a theme file.
-    Themes,
-    /// The header colours for the selection.
-    Colors,
-    /// The dock panels: add an inspector, show, hide, close.
-    Panels,
-    /// The session layouts: apply, add, replace, manage.
-    Layouts,
-    /// The session file: New, Save, Save As, Recent Files, Open.
+    /// The session file (the toolbar's File button): New, Save, Save As,
+    /// Recent Files, Open.
     File,
     /// A form field (`weave_view::field_menu`); *can_paste*: the clipboard
     /// held text when it opened; *text*: its text box, if it has one;
@@ -105,28 +108,20 @@ pub enum MenuItem {
     DeleteWire,
     /// Open the kinds that take the target port.
     AddFor,
-    /// Open the view options.
-    View,
+    /// Open its submenu.
+    Submenu,
     /// Draw this grid.
     Grid(GridType),
     /// Draw wires this way.
     Wires(WireStyle),
-    /// Open the themes.
-    Themes,
     /// Draw in this theme.
     Theme(String),
     /// Ask for a theme file and load it.
     LoadTheme,
-    /// Open the header colours.
-    Colors,
     /// Open the target node's group's Configure Group dialog.
     ConfigureGroup,
     /// Give the selection this header colour (`None`: the theme's own).
     Color(Option<i64>),
-    /// Open the panels.
-    Panels,
-    /// Open the layouts.
-    Layouts,
     /// A new inspector, following the selection.
     AddInspector,
     /// Show panel *key* if hidden, else hide it.
@@ -146,8 +141,6 @@ pub enum MenuItem {
     ReplaceLayout,
     /// Rename, reorder, duplicate or remove layouts.
     ManageLayouts,
-    /// Open the File menu.
-    File,
     /// A new, empty session.
     NewSession,
     /// Ask for a session file and open it.
@@ -182,6 +175,213 @@ impl MenuItem {
     }
 }
 
+/// One menu entry: what it shows and what it does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub label: String,
+    /// Right-aligned: its key, or where a search result lives.
+    pub hint: String,
+    pub item: MenuItem,
+    /// Its debug selector (`menu:...`).
+    pub selector: String,
+    /// Its icon's stem in the registered icon sets.
+    pub icon: Option<&'static str>,
+    /// Checkable, with its state (Qt's check in the icon column).
+    pub checked: Option<bool>,
+    /// A colour swatch in the icon column (Set Header Color).
+    pub swatch: Option<gpui_kit::Hsla>,
+}
+
+impl Entry {
+    fn new(label: impl Into<String>, item: MenuItem, selector: impl Into<String>) -> Self {
+        Entry {
+            label: label.into(),
+            hint: String::new(),
+            item,
+            selector: selector.into(),
+            icon: None,
+            checked: None,
+            swatch: None,
+        }
+    }
+
+    fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+
+    fn icon(mut self, stem: &'static str) -> Self {
+        self.icon = Some(stem);
+        self
+    }
+
+    fn checked(mut self, on: bool) -> Self {
+        self.checked = Some(on);
+        self
+    }
+
+    fn enabled_if(mut self, on: bool) -> Self {
+        self.item = self.item.enabled_if(on);
+        self
+    }
+
+    fn row(self) -> Row {
+        Row::Item(self)
+    }
+
+    /// A submenu item opening *rows*; greyed out when they are empty.
+    fn sub(self, rows: Vec<Row>) -> Row {
+        let any = rows.iter().any(|r| matches!(r, Row::Item(_) | Row::Sub(..)));
+        Row::Sub(self.enabled_if(any), rows)
+    }
+}
+
+/// A submenu entry called *label*.
+fn submenu(label: &str, selector: &str) -> Entry {
+    Entry::new(label, MenuItem::Submenu, selector)
+}
+
+/// One row of a menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Item(Entry),
+    Sub(Entry, Vec<Row>),
+    Separator,
+    /// A section header (Qt's `addSection`).
+    Section(String),
+    /// The font size slider (a `QWidgetAction`), at this central scale.
+    FontSize(f32),
+}
+
+impl Row {
+    pub fn entry(&self) -> Option<&Entry> {
+        match self {
+            Row::Item(e) | Row::Sub(e, _) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// *rows* without a separator first, last or after another, as `QMenu`
+/// collapses them.
+fn tidy(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let row = match row {
+            Row::Sub(e, rows) => Row::Sub(e, tidy(rows)),
+            r => r,
+        };
+        if matches!(row, Row::Separator) && matches!(out.last(), None | Some(Row::Separator) | Some(Row::Section(_))) {
+            continue;
+        }
+        out.push(row);
+    }
+    if matches!(out.last(), Some(Row::Separator)) {
+        out.pop();
+    }
+    out
+}
+
+/// The row at *path* (an index per level) of *rows*.
+pub fn row_at<'a>(rows: &'a [Row], path: &[usize]) -> Option<&'a Row> {
+    let (last, outer) = path.split_last()?;
+    let mut level = rows;
+    for &i in outer {
+        match level.get(i)? {
+            Row::Sub(_, rows) => level = rows,
+            _ => return None,
+        }
+    }
+    level.get(*last)
+}
+
+/// Every entry of *rows*, depth first.
+fn flatten<'a>(rows: &'a [Row], out: &mut Vec<&'a Entry>) {
+    for row in rows {
+        match row {
+            Row::Item(e) => out.push(e),
+            Row::Sub(e, rows) => {
+                out.push(e);
+                flatten(rows, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// *rows* as Lace's menu entries, icons looked up in the registered sets.
+fn lace_entries(rows: &[Row], cx: &Context<WeaveWindow>) -> Vec<MenuEntry> {
+    let border = cx.theme().border;
+    rows.iter()
+        .map(|row| match row {
+            Row::Separator => MenuEntry::Separator,
+            Row::Section(t) => MenuEntry::section(t.clone()),
+            Row::FontSize(scale) => font_size_row(*scale, cx.entity().downgrade()),
+            Row::Item(e) | Row::Sub(e, _) => {
+                let mut a = MenuAction::new(e.label.clone()).disabled(!e.item.is_enabled()).selector(e.selector.clone());
+                if !e.hint.is_empty() {
+                    a = a.shortcut(e.hint.clone());
+                }
+                if let Some(on) = e.checked {
+                    a = a.checked(on);
+                }
+                if let Some(stem) = e.icon {
+                    a = a.icon_named(stem, cx);
+                }
+                if let Some(c) = e.swatch {
+
+                    a = a.icon(Rc::new(move |_: gpui_kit::Hsla| {
+                        div().size(px(12.0)).rounded_sm().bg(c).border_1().border_color(border).into_any_element()
+                    }));
+                }
+                match row {
+                    Row::Sub(_, rows) => MenuEntry::submenu(a, lace_entries(rows, cx)),
+                    _ => MenuEntry::action(a),
+                }
+            }
+        })
+        .collect()
+}
+
+/// The font size row: its name, a slider over the central font scale in
+/// percent (steps of 5) and the percentage. It works live: the menu itself
+/// grows and shrinks as it moves.
+fn font_size_row(scale: f32, handle: gpui_kit::WeakEntity<WeaveWindow>) -> MenuEntry {
+    MenuEntry::widget(240.0 * scale, move |_, cx| {
+        let style = cx.lace().clone();
+        let (lo, hi) = lace_widgets::FONT_SCALE_RANGE;
+        let pct = (scale * 100.0).round();
+        let handle = handle.clone();
+        let muted = lace_widgets::style::hsla(lace_widgets::style::paint::muted(&style, lace_widgets::State::NORMAL));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(style.control_height + 4.0))
+            .px(px(8.0))
+            .text_size(px(style.font_size))
+            .debug_selector(sel("menu:font-size".into()))
+            .child(div().flex_none().child("Font Size"))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Slider::new("menu:font-size:slider", pct as f64)
+                        .range((lo * 100.0) as f64, (hi * 100.0) as f64)
+                        .steps(5.0, 25.0)
+                        .on_change(move |v, _, cx| {
+                            let s = ((v / 5.0).round() * 5.0 / 100.0) as f32;
+                            let _ = handle.update(cx, |w, cx| w.set_font_scale(s, cx));
+                        }),
+                ),
+            )
+            .child(div().flex_none().w(px(style.font_size * 3.0)).text_right().text_color(muted).child(format!("{pct}%")))
+            .into_any_element()
+    })
+}
+
+/// Gives each menu its own element ids, so a new one opens scrolled to its
+/// top whatever the last one was scrolled to.
+static OPENED: AtomicUsize = AtomicUsize::new(0);
+
 /// An open menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CanvasMenu {
@@ -190,13 +390,15 @@ pub struct CanvasMenu {
     pub at: Point,
     /// What its search field holds.
     pub query: String,
-    /// The entry Enter picks.
-    pub highlight: usize,
+    /// Its open submenus and current entries.
+    pub nav: MenuNav,
+    /// Which opening this is.
+    serial: usize,
 }
 
 impl CanvasMenu {
     pub fn new(target: MenuTarget, at: Point) -> Self {
-        CanvasMenu { target, at, query: String::new(), highlight: 0 }
+        CanvasMenu { target, at, query: String::new(), nav: MenuNav::new(), serial: OPENED.fetch_add(1, Ordering::Relaxed) }
     }
 
     /// Whether it has a search field.
@@ -215,23 +417,17 @@ impl CanvasMenu {
 }
 
 /// The room (pixels) a menu needs right of and below where it opens.
-const MENU_ROOM: (f64, f64) = (260.0, 380.0);
+const MENU_ROOM: (f64, f64) = (260.0, 500.0);
+
+/// The tallest a menu's own list grows before it scrolls, px.
+const MENU_LIST: f32 = 440.0;
 
 /// How many search results a menu lists.
 const RESULTS: usize = 40;
 
-/// The canvas commands the empty canvas's menu offers, in order.
-const CANVAS_COMMANDS: [&str; 9] = [
-    actions::PASTE,
-    actions::SELECT_ALL,
-    actions::UNDO,
-    actions::REDO,
-    actions::FIT,
-    actions::RESET_ZOOM,
-    actions::ARRANGE,
-    actions::WIRE_STYLE,
-    actions::EVALUATE,
-];
+/// How long the pointer rests on a submenu's item before it opens (Qt's
+/// Fusion `SH_Menu_SubMenuPopupDelay`).
+const SUBMENU_DELAY: Duration = Duration::from_millis(225);
 
 /// A key in GPUI notation as a menu shows it: `secondary-shift-z` is
 /// "Ctrl+Shift+Z" (Cmd on macOS).
@@ -245,128 +441,213 @@ pub fn key_hint(key: &str) -> String {
             "escape" => "Esc".to_string(),
             "delete" => "Del".to_string(),
             "home" => "Home".to_string(),
-            p if p.len() == 1 => p.to_uppercase(),
             p => p.to_uppercase(),
         })
         .collect::<Vec<_>>()
         .join("+")
 }
 
+/// The icon Qt's menus (or, where Qt has none, the nearest Tabler icon)
+/// give canvas command *id*.
+fn command_icon(id: &str) -> Option<&'static str> {
+    Some(match id {
+        actions::UNDO => "undo",
+        actions::REDO => "redo",
+        actions::DELETE => "square-minus",
+        actions::DUPLICATE => "duplicate",
+        actions::SELECT_ALL => "click",
+        actions::COPY => "copy",
+        actions::PASTE => "clipboard",
+        actions::GROUP => "stack-2",
+        actions::UNGROUP => "stack-pop",
+        actions::EVALUATE => "refresh",
+        actions::RUN => "player-play",
+        actions::FIT => "zoom-scan",
+        actions::RESET_ZOOM => "restore",
+        actions::ARRANGE => "layout-distribute-vertical",
+        actions::FOCUS => "crosshair",
+        actions::WIRE_STYLE => "trace",
+        _ => return None,
+    })
+}
+
+/// "mocha_neo" as Qt titles it: "Mocha Neo".
+fn theme_title(name: &str) -> String {
+    name.split('_')
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl WeaveWindow {
-    /// The entries of *menu*: `(label, key hint, item, selector)`.
-    pub fn menu_items(&self, menu: &CanvasMenu) -> Vec<(String, String, MenuItem, String)> {
-        let c = &self.canvas;
-        let command = |id: &'static str, count: usize| {
-            let hint = actions::action(id).and_then(|a| a.keys.first()).map(|k| key_hint(k)).unwrap_or_default();
-            // Paste with nothing copied is greyed out, as in Qt.
-            let item = MenuItem::Action(id).enabled_if(id != actions::PASTE || c.copied.is_some());
-            (actions::label_for(id, count), hint, item, format!("menu:{id}"))
+    /// The canvas command *id* as an entry, labelled for *count* nodes.
+    fn command(&self, id: &'static str, count: usize) -> Entry {
+        let hint = actions::action(id).and_then(|a| a.keys.first()).map(|k| key_hint(k)).unwrap_or_default();
+        // Paste with nothing copied is greyed out, as in Qt.
+        let item = MenuItem::Action(id).enabled_if(id != actions::PASTE || self.canvas.copied.is_some());
+        let mut e = Entry::new(actions::label_for(id, count), item, format!("menu:{id}")).hint(hint);
+        e.icon = command_icon(id);
+        e
+    }
+
+    /// The File menu, in Qt's order.
+    fn file_rows(&self) -> Vec<Row> {
+        let keys = crate::file::KEYS;
+        let entry = |i: usize, item: MenuItem, id: &str, icon: &'static str| {
+            Entry::new(keys[i].0, item, format!("menu:file:{id}")).hint(key_hint(keys[i].1)).icon(icon).row()
         };
+        let mut out = vec![
+            entry(0, MenuItem::NewSession, "new", "file-new"),
+            entry(2, MenuItem::SaveSession, "save", "file-save"),
+            entry(3, MenuItem::SaveSessionAs, "save-as", "file-save_as"),
+        ];
+        if !self.file.recent.is_empty() {
+            let recent = self
+                .file
+                .recent
+                .iter()
+                .enumerate()
+                .map(|(i, p)| Entry::new(p.display().to_string(), MenuItem::OpenRecent(i), format!("menu:recent:{i}")).row())
+                .collect();
+            out.push(submenu("Recent Files", "menu:recent").icon("history").sub(recent));
+            out.push(Row::Separator);
+        }
+        out.push(entry(1, MenuItem::OpenSession, "open", "open"));
+        out
+    }
+
+    /// Qt's Styles submenu: Themes, Grid Style and Trace Style.
+    fn styles_rows(&self) -> Vec<Row> {
+        let c = &self.canvas;
+        // Lace's sections: the Basics, the Neos, then the rest.
+        let current = &self.theme.name;
+        let mut sections: [(&str, Vec<Row>); 3] = [("Basics", Vec::new()), ("Basics Neo", Vec::new()), ("Other", Vec::new())];
+        for n in self.theme_names() {
+            let section = if self.file_themes.iter().any(|t| t.name == n) {
+                2
+            } else if n.ends_with("_neo") {
+                1
+            } else {
+                0
+            };
+            let e = Entry::new(theme_title(&n), MenuItem::Theme(n.clone()), format!("menu:theme:{n}")).checked(*current == n);
+            sections[section].1.push(e.row());
+        }
+        let mut themes = Vec::new();
+        for (title, rows) in sections {
+            if !rows.is_empty() {
+                themes.push(Row::Section(title.to_string()));
+                themes.extend(rows);
+            }
+        }
+        themes.push(Row::Separator);
+        themes.push(Entry::new("Load Theme from File…", MenuItem::LoadTheme, "menu:load-theme").icon("open").row());
+        let grid = GridType::ALL
+            .into_iter()
+            .map(|g| Entry::new(g.label(), MenuItem::Grid(g), format!("menu:grid:{}", g.name())).checked(c.grid_type == g).row())
+            .collect();
+        let wires = WireStyle::ALL
+            .into_iter()
+            .map(|w| Entry::new(w.label(), MenuItem::Wires(w), format!("menu:wires:{}", w.name())).checked(c.wire_style == w).row())
+            .collect();
+        vec![
+            submenu("Themes", "menu:themes").icon("brush").sub(themes),
+            submenu("Grid Style", "menu:grid-style").icon("grid").sub(grid),
+            submenu("Trace Style", "menu:trace-style").icon("trace").sub(wires),
+            Row::Separator,
+            Row::FontSize(self.font_scale),
+        ]
+    }
+
+    /// Qt's Layouts submenu: Dock Panels, the inspectors, every panel at
+    /// once, then the session layouts.
+    fn layouts_rows(&self) -> Vec<Row> {
+        let panels: Vec<Row> = self
+            .panels
+            .panels
+            .iter()
+            // No icon: the check takes the icon column, as in Qt.
+            .map(|p| Entry::new(p.title.clone(), MenuItem::TogglePanel(p.key.clone()), format!("menu:panel:{}", p.key)).checked(!p.hidden).row())
+            .collect();
+        let any = !panels.is_empty();
+        let active = self.panels.active.as_deref();
+        let mut out = vec![
+            submenu("Dock Panels", "menu:dock-panels").icon("layout-2").sub(panels),
+            Row::Separator,
+            Entry::new("Add Inspector", MenuItem::AddInspector, "menu:add-inspector").icon("eye-plus").row(),
+            Row::Separator,
+            Entry::new("Show All Panels", MenuItem::ShowAllPanels, "menu:show-panels").icon("layout").enabled_if(any).row(),
+            Entry::new("Hide All Panels", MenuItem::HideAllPanels, "menu:hide-panels").icon("layout-off").enabled_if(any).row(),
+            Entry::new("Close All Panels", MenuItem::CloseAllPanels, "menu:close-panels").icon("square-x").enabled_if(any).row(),
+            Row::Separator,
+            Entry::new("Add Layout", MenuItem::AddLayout, "menu:add-layout").icon("plus").enabled_if(self.panels.can_add_layout()).row(),
+            Entry::new(
+                active.map_or("Replace Current".to_string(), |n| format!("Replace “{n}”")),
+                MenuItem::ReplaceLayout,
+                "menu:replace-layout",
+            )
+            .icon("replace")
+            .enabled_if(active.is_some())
+            .row(),
+            Entry::new("Manage Layouts…", MenuItem::ManageLayouts, "menu:manage-layouts")
+                .icon("settings")
+                .enabled_if(!self.panels.layouts.is_empty())
+                .row(),
+            Row::Separator,
+        ];
+        out.extend(self.panels.layouts.iter().enumerate().map(|(i, l)| {
+            let hint = key_hint(actions::action(actions::LAYOUTS[i]).map_or("", |a| a.keys[0]));
+            Entry::new(l.name.clone(), MenuItem::ApplyLayout(i), format!("menu:layout:{i}"))
+                .hint(hint)
+                .checked(active == Some(l.name.as_str()))
+                .row()
+        }));
+        out
+    }
+
+    /// The header colours for the selection, each with its swatch.
+    fn color_rows(&self) -> Vec<Row> {
+        let mut out = vec![Entry::new("Theme Default", MenuItem::Color(None), "menu:color:default").icon("restore").row()];
+        out.extend((0..self.theme.headers.len()).map(|i| {
+            let mut e = Entry::new(format!("Color {}", i + 1), MenuItem::Color(Some(i as i64)), format!("menu:color:{i}"));
+            e.swatch = Some(crate::hsla(self.theme.header(Some(i as i64))));
+            e.row()
+        }));
+        out
+    }
+
+    /// The rows of *menu*: its entries, submenus, separators and sections.
+    pub fn menu_rows(&self, menu: &CanvasMenu) -> Vec<Row> {
+        let c = &self.canvas;
         let label = |kind: &str| weave_view::kind_label(kind, c.kinds.get(kind));
-        match &menu.target {
+        let rows = match &menu.target {
             MenuTarget::Canvas if menu.query.trim().is_empty() => {
-                let mut out: Vec<_> = CANVAS_COMMANDS.iter().map(|id| command(id, 0)).collect();
-                out.push(("View".to_string(), "▸".to_string(), MenuItem::View, "menu:view".into()));
-                out.push(("Themes".to_string(), "▸".to_string(), MenuItem::Themes, "menu:themes".into()));
-                out.push(("Panels".to_string(), "▸".to_string(), MenuItem::Panels, "menu:panels".into()));
-                out.push(("Layouts".to_string(), "▸".to_string(), MenuItem::Layouts, "menu:layouts".into()));
-                out.push(("File".to_string(), "▸".to_string(), MenuItem::File, "menu:file".into()));
-                out
-            }
-            MenuTarget::Panels => {
-                let mut out = vec![("Add Inspector".to_string(), String::new(), MenuItem::AddInspector, "menu:add-inspector".into())];
-                // Qt's View menu: each panel, ticked while it is shown.
-                out.extend(self.panels.panels.iter().map(|p| {
-                    let text = format!("{} {}", if p.hidden { "☐" } else { "☑" }, p.title);
-                    (text, String::new(), MenuItem::TogglePanel(p.key.clone()), format!("menu:panel:{}", p.key))
-                }));
-                if !self.panels.panels.is_empty() {
-                    out.extend([
-                        ("Show All Panels".to_string(), String::new(), MenuItem::ShowAllPanels, "menu:show-panels".into()),
-                        ("Hide All Panels".to_string(), String::new(), MenuItem::HideAllPanels, "menu:hide-panels".into()),
-                        ("Close All Panels".to_string(), String::new(), MenuItem::CloseAllPanels, "menu:close-panels".into()),
-                    ]);
-                }
-                out
-            }
-            MenuTarget::Layouts => {
-                let active = self.panels.active.as_deref();
-                let mut out: Vec<_> = self
-                    .panels
-                    .layouts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, l)| {
-                        let text = format!("{} {}", if active == Some(l.name.as_str()) { "●" } else { "○" }, l.name);
-                        let hint = key_hint(actions::action(actions::LAYOUTS[i]).map_or("", |a| a.keys[0]));
-                        (text, hint, MenuItem::ApplyLayout(i), format!("menu:layout:{i}"))
-                    })
-                    .collect();
-                if self.panels.can_add_layout() {
-                    out.push(("Add Layout".to_string(), String::new(), MenuItem::AddLayout, "menu:add-layout".into()));
-                }
-                if let Some(name) = active {
-                    out.push((format!("Replace “{name}”"), String::new(), MenuItem::ReplaceLayout, "menu:replace-layout".into()));
-                }
-                out.push(("Manage Layouts…".to_string(), String::new(), MenuItem::ManageLayouts, "menu:manage-layouts".into()));
-                out
-            }
-            MenuTarget::Themes => {
-                // Lace's sections: the Basics, the Neos, then files.
-                let current = &self.theme.name;
-                let mut out: Vec<_> = self
-                    .theme_names()
-                    .into_iter()
-                    .map(|n| {
-                        let pretty = n.replace('_', " ");
-                        let pretty: String = pretty
-                            .split(' ')
-                            .map(|w| {
-                                let mut c = w.chars();
-                                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let section = if self.file_themes.iter().any(|t| t.name == n) {
-                            "file"
-                        } else if n.ends_with("_neo") {
-                            "Neo"
-                        } else {
-                            "Basic"
-                        };
-                        let text = format!("{} {pretty}", if *current == n { "●" } else { "○" });
-                        (text, section.to_string(), MenuItem::Theme(n.clone()), format!("menu:theme:{n}"))
-                    })
-                    .collect();
-                out.push(("Load Theme File…".to_string(), String::new(), MenuItem::LoadTheme, "menu:load-theme".into()));
-                out
-            }
-            MenuTarget::Colors => {
-                let mut out =
-                    vec![("Theme Default".to_string(), String::new(), MenuItem::Color(None), "menu:color:default".into())];
-                out.extend((0..self.theme.headers.len()).map(|i| {
-                    (format!("Color {}", i + 1), String::new(), MenuItem::Color(Some(i as i64)), format!("menu:color:{i}"))
-                }));
-                out
-            }
-            MenuTarget::View => {
-                // Radio entries, as Qt's Grid and Trace Style submenus.
-                let mark = |on: bool, text: &str| format!("{} {text}", if on { "●" } else { "○" });
-                let mut out: Vec<_> = GridType::ALL
-                    .into_iter()
-                    .map(|g| {
-                        let text = mark(c.grid_type == g, g.label());
-                        (text, String::new(), MenuItem::Grid(g), format!("menu:grid:{}", g.name()))
-                    })
-                    .collect();
-                out.extend(WireStyle::ALL.into_iter().map(|w| {
-                    let text = mark(c.wire_style == w, &format!("{} Wires", w.label()));
-                    (text, String::new(), MenuItem::Wires(w), format!("menu:wires:{}", w.name()))
-                }));
-                let snap = format!("{} Snap to Grid", if c.grid_snap { "☑" } else { "☐" });
-                out.push((snap, String::new(), MenuItem::Action(actions::GRID_SNAP), format!("menu:{}", actions::GRID_SNAP)));
-                out.push(command(actions::FOCUS, 0));
-                out
+                let view = vec![
+                    self.command(actions::FIT, 0).row(),
+                    self.command(actions::RESET_ZOOM, 0).row(),
+                    self.command(actions::FOCUS, 0).row(),
+                    Row::Separator,
+                    Entry { label: "Snap to Grid".into(), ..self.command(actions::GRID_SNAP, 0) }.checked(c.grid_snap).row(),
+                ];
+                vec![
+                    submenu("File", "menu:file").icon("file").sub(self.file_rows()),
+                    Row::Separator,
+                    self.command(actions::PASTE, 0).row(),
+                    self.command(actions::SELECT_ALL, 0).row(),
+                    Row::Separator,
+                    self.command(actions::UNDO, 0).row(),
+                    self.command(actions::REDO, 0).row(),
+                    Row::Separator,
+                    submenu("View", "menu:view").icon("eye").sub(view),
+                    self.command(actions::ARRANGE, 0).row(),
+                    self.command(actions::EVALUATE, 0).row(),
+                    Row::Separator,
+                    submenu("Layouts", "menu:layouts").icon("layout").sub(self.layouts_rows()),
+                    submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()),
+                ]
             }
             MenuTarget::Canvas => c
                 .search_kinds(&menu.query)
@@ -374,38 +655,46 @@ impl WeaveWindow {
                 .take(RESULTS)
                 .map(|k| {
                     let place = weave_view::search::category(c.kinds.get(&k));
-                    (label(&k), place, MenuItem::Place(k.clone()), format!("menu:place:{k}"))
+                    Entry::new(label(&k), MenuItem::Place(k.clone()), format!("menu:place:{k}")).hint(place).row()
                 })
                 .collect(),
             MenuTarget::Node(uid) => {
+                // Qt's node menu, in its order.
                 let count = c.selection.len().max(1);
                 let grouped = c.graph.groups.iter().any(|g| {
                     g["members"].as_array().is_some_and(|m| {
                         m.iter().any(|u| u.as_str().is_some_and(|u| c.selection.contains(u) || u == uid))
                     })
                 });
-                let mut out =
-                    vec![command(actions::RUN, count), command(actions::DUPLICATE, count), command(actions::COPY, count)];
+                let mut out = vec![
+                    self.command(actions::RUN, count).row(),
+                    self.command(actions::DUPLICATE, count).row(),
+                    self.command(actions::COPY, count).row(),
+                    self.command(actions::DELETE, count).row(),
+                ];
+                if c.group_of(uid).is_some() {
+                    out.push(Entry::new("Configure Group…", MenuItem::ConfigureGroup, "menu:configure-group").icon("adjustments").row());
+                }
                 if count >= 2 {
-                    out.push(command(actions::GROUP, count));
+                    out.push(self.command(actions::GROUP, count).row());
                 }
                 if grouped {
-                    out.push(command(actions::UNGROUP, count));
+                    out.push(self.command(actions::UNGROUP, count).row());
                 }
-                if c.group_of(uid).is_some() {
-                    out.push(("Configure Group…".to_string(), String::new(), MenuItem::ConfigureGroup, "menu:configure-group".into()));
-                }
-                out.push(("Set Header Color".to_string(), "▸".to_string(), MenuItem::Colors, "menu:colors".into()));
-                // Qt's "Mirror in Panel": the node's own panel.
+                out.extend([Row::Separator, self.command(actions::UNDO, 0).row(), self.command(actions::REDO, 0).row(), Row::Separator]);
+                // Qt's "Mirror to Panel": the node's own panel.
                 if c.selection.len() <= 1 {
                     if self.panels.has_mirror(uid) {
-                        out.push(("Show Node Panel".to_string(), String::new(), MenuItem::Mirror, "menu:mirror".into()));
-                        out.push(("Close Node Panel".to_string(), String::new(), MenuItem::CloseMirror, "menu:close-mirror".into()));
+                        out.push(Entry::new("Show Node Panel", MenuItem::Mirror, "menu:mirror").icon("eye").row());
+                        out.push(Entry::new("Close Node Panel", MenuItem::CloseMirror, "menu:close-mirror").icon("remove-mirror").row());
                     } else {
-                        out.push(("Mirror in Panel".to_string(), String::new(), MenuItem::Mirror, "menu:mirror".into()));
+                        out.push(Entry::new("Mirror in Panel", MenuItem::Mirror, "menu:mirror").icon("add-mirror").row());
                     }
                 }
-                out.extend([command(actions::DELETE, count), command(actions::UNDO, 0), command(actions::REDO, 0)]);
+                out.push(Row::Separator);
+                out.push(submenu("Set Header Color", "menu:colors").icon("palette").sub(self.color_rows()));
+                out.push(Row::Separator);
+                out.push(submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()));
                 out
             }
             MenuTarget::Port { node, port, output } => {
@@ -418,92 +707,122 @@ impl WeaveWindow {
                 });
                 let mut out = Vec::new();
                 if connected {
-                    out.push(("Disconnect".to_string(), String::new(), MenuItem::Disconnect, "menu:disconnect".into()));
+                    out.push(Entry::new("Disconnect", MenuItem::Disconnect, "menu:disconnect").icon("plug-off").row());
                 }
-                out.push(("Add Connected Node…".to_string(), String::new(), MenuItem::AddFor, "menu:add-for".into()));
+                out.push(Entry::new("Add Connected Node…", MenuItem::AddFor, "menu:add-for").icon("plus").row());
                 out
             }
             MenuTarget::Wire(_) => {
-                vec![("Delete Wire".to_string(), String::new(), MenuItem::DeleteWire, "menu:delete-wire".into())]
+                vec![Entry::new("Delete Wire", MenuItem::DeleteWire, "menu:delete-wire").icon("trash").row()]
             }
-            MenuTarget::File => {
-                // The Qt canvas's File menu, in its order.
-                let keys = crate::file::KEYS;
-                let entry = |i: usize, item: MenuItem, id: &str| {
-                    (keys[i].0.to_string(), key_hint(keys[i].1), item, format!("menu:file:{id}"))
-                };
-                let mut out = vec![
-                    entry(0, MenuItem::NewSession, "new"),
-                    entry(2, MenuItem::SaveSession, "save"),
-                    entry(3, MenuItem::SaveSessionAs, "save-as"),
-                ];
-                out.extend(self.file.recent.iter().enumerate().map(|(i, p)| {
-                    (format!("{} {}", i + 1, p.display()), "recent".to_string(), MenuItem::OpenRecent(i), format!("menu:recent:{i}"))
-                }));
-                out.push(entry(1, MenuItem::OpenSession, "open"));
-                out
-            }
-            MenuTarget::Field { node, field, can_paste, text, row } => {
-                let Some((f, default)) = self.menu_field(node, field) else { return Vec::new() };
-                // Its text box's own edits first, as Qt's line edit and spin
-                // box menus have them (the kit's own menu is off on these).
-                let mut out: Vec<_> = text
-                    .map(|t| {
-                        [
-                            ("Cut", TextEdit::Cut, "cut", t.editable && t.copyable),
-                            ("Copy", TextEdit::Copy, "copy-text", t.copyable),
-                            ("Paste", TextEdit::Paste, "paste-text", t.editable && *can_paste),
-                            ("Select All", TextEdit::SelectAll, "select-all", t.has_text),
-                        ]
-                        .into_iter()
-                        .map(|(label, edit, slug, on)| {
-                            (label.to_string(), String::new(), MenuItem::Text(edit).enabled_if(on), format!("menu:field:{slug}"))
-                        })
-                        .collect()
-                    })
-                    .unwrap_or_default();
-                let access = field_menu::access_entries(&f, row.as_deref());
-                let rest = field_menu::entries(&f, default.as_ref(), *can_paste);
-                out.extend(access.into_iter().chain(rest).map(|e| {
-                        let slug = match &e.command {
-                            FieldCommand::SetAccess { path, mode } => {
-                                format!("access:{}:{mode}", if path.is_some() { "row" } else { "all" })
-                            }
-                            FieldCommand::CopyPath(_) => "copy-path".to_string(),
-                            FieldCommand::StepUp => "step-up".to_string(),
-                            FieldCommand::StepDown => "step-down".to_string(),
-                            FieldCommand::Choose(i) => format!("choose:{i}"),
-                            FieldCommand::Toggle => "toggle".to_string(),
-                            FieldCommand::Reset => "reset".to_string(),
-                            FieldCommand::CopyValue => "copy".to_string(),
-                            FieldCommand::PasteValue => "paste".to_string(),
-                        };
-                        let text = match e.checked {
-                            Some(on) => format!("{} {}", if on { "●" } else { "○" }, e.label),
-                            None => e.label,
-                        };
-                        (text, String::new(), MenuItem::Field(e.command).enabled_if(e.enabled), format!("menu:field:{slug}"))
-                    }));
-                out
-            }
+            MenuTarget::File => self.file_rows(),
+            MenuTarget::Field { node, field, can_paste, text, row } => self.field_rows(node, field, *can_paste, *text, row.as_deref()),
             MenuTarget::Drop { node, port, output } => c
                 .search_kinds_for(node, port, *output, &menu.query)
                 .into_iter()
                 .take(RESULTS)
                 .map(|(k, their)| {
                     let text = format!("{} ({their})", label(&k));
-                    (text, String::new(), MenuItem::PlaceConnected { kind: k.clone(), port: their }, format!("catalog:{k}"))
+                    Entry::new(text, MenuItem::PlaceConnected { kind: k.clone(), port: their }, format!("catalog:{k}")).row()
                 })
                 .collect(),
+        };
+        tidy(rows)
+    }
+
+    /// A form field's menu, as Qt's `widgetcore.menus` builds it: its text
+    /// box's edits, a permission tree's levels, then the value's own.
+    fn field_rows(&self, node: &str, field: &str, can_paste: bool, text: Option<TextBox>, row: Option<&str>) -> Vec<Row> {
+        let Some((f, default)) = self.menu_field(node, field) else { return Vec::new() };
+        let slug = |command: &FieldCommand| match command {
+            FieldCommand::SetAccess { path, mode } => format!("access:{}:{mode}", if path.is_some() { "row" } else { "all" }),
+            FieldCommand::CopyPath(_) => "copy-path".to_string(),
+            FieldCommand::StepUp => "step-up".to_string(),
+            FieldCommand::StepDown => "step-down".to_string(),
+            FieldCommand::Choose(i) => format!("choose:{i}"),
+            FieldCommand::Toggle => "toggle".to_string(),
+            FieldCommand::Reset => "reset".to_string(),
+            FieldCommand::CopyValue => "copy".to_string(),
+            FieldCommand::PasteValue => "paste".to_string(),
+        };
+        let entry = |e: field_menu::FieldEntry| {
+            let icon = match e.command {
+                FieldCommand::StepUp => Some("chevron-up"),
+                FieldCommand::StepDown => Some("chevron-down"),
+                FieldCommand::Toggle => Some("square-check"),
+                FieldCommand::Reset => Some("restore"),
+                FieldCommand::CopyValue => Some("copy-plus"),
+                FieldCommand::PasteValue => Some("clipboard-data"),
+                _ => None,
+            };
+            let mut out = Entry::new(e.label, MenuItem::Field(e.command.clone()).enabled_if(e.enabled), format!("menu:field:{}", slug(&e.command)));
+            out.icon = icon;
+            out.checked = e.checked;
+            out
+        };
+        // Its text box's own edits first, as Qt's line edit and spin box
+        // menus have them (the kit's own menu is off on these).
+        let mut out = Vec::new();
+        if let Some(t) = text {
+            for (label, edit, slug, key, icon, on) in [
+                ("Cut", TextEdit::Cut, "cut", "secondary-x", "cut", t.editable && t.copyable),
+                ("Copy", TextEdit::Copy, "copy-text", "secondary-c", "copy", t.copyable),
+                ("Paste", TextEdit::Paste, "paste-text", "secondary-v", "clipboard", t.editable && can_paste),
+                ("Select All", TextEdit::SelectAll, "select-all", "secondary-a", "scan-position", t.has_text),
+            ] {
+                if edit == TextEdit::SelectAll {
+                    out.push(Row::Separator);
+                }
+                out.push(
+                    Entry::new(label, MenuItem::Text(edit).enabled_if(on), format!("menu:field:{slug}"))
+                        .hint(key_hint(key))
+                        .icon(icon)
+                        .row(),
+                );
+            }
+            out.push(Row::Separator);
         }
+        out.extend(field_menu::access_entries(&f, row).into_iter().map(|e| entry(e).row()));
+        out.push(Row::Separator);
+        // Qt's combo box menu puts its options in a Choose… submenu, the
+        // reset and the clipboard each behind a line.
+        let mut choose = Vec::new();
+        for e in field_menu::entries(&f, default.as_ref(), can_paste) {
+            match e.command {
+                FieldCommand::Choose(_) => choose.push(entry(e).row()),
+                FieldCommand::Reset | FieldCommand::CopyValue => {
+                    if !choose.is_empty() {
+                        out.push(submenu("Choose…", "menu:field:choose").icon("list").sub(std::mem::take(&mut choose)));
+                    }
+                    out.push(Row::Separator);
+                    out.push(entry(e).row());
+                }
+                _ => out.push(entry(e).row()),
+            }
+        }
+        out
+    }
+
+    /// Every entry of *menu*, its submenus' included, depth first:
+    /// `(label, hint, item, selector)`.
+    pub fn menu_items(&self, menu: &CanvasMenu) -> Vec<(String, String, MenuItem, String)> {
+        let rows = self.menu_rows(menu);
+        let mut all = Vec::new();
+        flatten(&rows, &mut all);
+        all.into_iter().map(|e| (e.label.clone(), e.hint.clone(), e.item.clone(), e.selector.clone())).collect()
+    }
+
+    /// The selector of the open menu's current entry (the one Enter picks).
+    pub fn menu_current(&self) -> Option<String> {
+        let menu = self.menu.as_ref()?;
+        let path = menu.nav.current_path()?;
+        Some(row_at(&self.menu_rows(menu), &path)?.entry()?.selector.clone())
     }
 
     /// Open a menu on *target* at the world point *at*; a searchable one
     /// takes the keyboard in its field, another in itself.
     pub fn open_menu(&mut self, target: MenuTarget, at: Point, window: &mut Window, cx: &mut Context<Self>) {
         let menu = CanvasMenu::new(target, at);
-        // A new menu opens at its top, whatever the last one was scrolled to.
-        self.menu_scroll.set_offset(gpui_kit::point(px(0.0), px(0.0)));
         if menu.searchable() {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search nodes…"));
             let sub = cx.subscribe_in(&input, window, |this, state, ev: &InputEvent, _w, cx| {
@@ -511,8 +830,8 @@ impl WeaveWindow {
                     let text = state.read(cx).value().to_string();
                     if let Some(m) = this.menu.as_mut() {
                         m.query = text;
-                        m.highlight = 0;
                     }
+                    this.menu_first(cx);
                     cx.notify();
                 }
             });
@@ -525,10 +844,20 @@ impl WeaveWindow {
             let focus = self.menu_focus.get_or_insert_with(|| cx.focus_handle()).clone();
             window.focus(&focus, cx);
         }
+        self.menu = Some(menu);
         // Enter picks the first entry that can run.
-        let first = self.menu_items(&menu).iter().position(|(_, _, item, _)| item.is_enabled()).unwrap_or(0);
-        self.menu = Some(CanvasMenu { highlight: first, ..menu });
+        self.menu_first(cx);
         cx.notify();
+    }
+
+    /// Make the open menu's first entry that can run current, its
+    /// submenus closed.
+    fn menu_first(&mut self, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_ref() else { return };
+        let entries = lace_entries(&self.menu_rows(menu), cx);
+        if let Some(m) = self.menu.as_mut() {
+            m.nav = MenuNav::first(&entries);
+        }
     }
 
     /// Close the open menu and give the canvas the keyboard back.
@@ -540,28 +869,69 @@ impl WeaveWindow {
         cx.notify();
     }
 
-    /// Move the highlight by *by* entries, wrapping.
-    pub fn menu_step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let Some(menu) = self.menu.clone() else { return };
-        let items = self.menu_items(&menu);
-        let n = items.len() as isize;
-        // The next entry that can run, past greyed-out ones.
-        let next = (1..=n)
-            .map(|k| (menu.highlight as isize + by * k).rem_euclid(n.max(1)) as usize)
-            .find(|&i| items[i].2.is_enabled());
-        if let (Some(i), Some(m)) = (next, self.menu.as_mut()) {
-            m.highlight = i;
-        }
+    /// Update the open menu's place with *f*, given its entries.
+    fn menu_nav<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut MenuNav, &[MenuEntry]) -> R) -> Option<R> {
+        let menu = self.menu.as_ref()?;
+        let entries = lace_entries(&self.menu_rows(menu), cx);
+        let out = f(&mut self.menu.as_mut()?.nav, &entries);
         cx.notify();
+        Some(out)
     }
 
-    /// Run the menu's entry *index* (Enter: the highlighted one).
-    pub fn menu_activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Up (-1) or Down (1): the next entry that can run, wrapping.
+    pub fn menu_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.menu_nav(cx, |nav, entries| nav.step(entries, by));
+    }
+
+    /// The pointer entered the entry at *path*: it becomes current, and a
+    /// moment later, if it is still there, its submenu opens (or another's
+    /// closes).
+    fn menu_hover(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_mut() else { return };
+        if menu.nav.current(path.len() - 1) == path.last().copied() {
+            return;
+        }
+        menu.nav.hover(&path);
+        let serial = menu.serial;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SUBMENU_DELAY).await;
+            let _ = this.update(cx, |w, cx| {
+                if w.menu.as_ref().is_some_and(|m| m.serial == serial) {
+                    w.menu_nav(cx, |nav, entries| nav.settle(entries, &path));
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A click on the entry at *path*: open its submenu, or run it.
+    fn menu_click(&mut self, path: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_ref() else { return };
+        match row_at(&self.menu_rows(menu), &path) {
+            Some(Row::Sub(..)) => {
+                self.menu_nav(cx, |nav, entries| nav.open(entries, &path));
+            }
+            Some(Row::Item(_)) => self.menu_run(&path, window, cx),
+            _ => {}
+        }
+    }
+
+    /// Enter: open the current entry's submenu, or run it.
+    pub fn menu_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Activation::Run(path)) = self.menu_nav(cx, |nav, entries| nav.activate(entries)) {
+            self.menu_run(&path, window, cx);
+        }
+    }
+
+    /// Run the open menu's entry at *path*.
+    pub fn menu_run(&mut self, path: &[usize], window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.clone() else { return };
-        let Some((_, _, item, _)) = self.menu_items(&menu).into_iter().nth(index) else { return };
-        match item {
-            // Greyed out: nothing happens, and the menu stays open.
-            MenuItem::Disabled(_) => return,
+        let Some(Row::Item(entry)) = row_at(&self.menu_rows(&menu), path).cloned() else { return };
+        match entry.item {
+            // Greyed out (or a submenu's): nothing happens, and the menu
+            // stays open.
+            MenuItem::Disabled(_) | MenuItem::Submenu => return,
             MenuItem::Text(edit) => {
                 self.close_menu(window, cx);
                 if let MenuTarget::Field { node, field, .. } = &menu.target {
@@ -578,30 +948,6 @@ impl WeaveWindow {
             MenuItem::Action(id) => {
                 self.close_menu(window, cx);
                 self.run_action(id, cx);
-                return;
-            }
-            MenuItem::View => {
-                self.open_menu(MenuTarget::View, menu.at, window, cx);
-                return;
-            }
-            MenuItem::Themes => {
-                self.open_menu(MenuTarget::Themes, menu.at, window, cx);
-                return;
-            }
-            MenuItem::Colors => {
-                self.open_menu(MenuTarget::Colors, menu.at, window, cx);
-                return;
-            }
-            MenuItem::Panels => {
-                self.open_menu(MenuTarget::Panels, menu.at, window, cx);
-                return;
-            }
-            MenuItem::Layouts => {
-                self.open_menu(MenuTarget::Layouts, menu.at, window, cx);
-                return;
-            }
-            MenuItem::File => {
-                self.open_menu(MenuTarget::File, menu.at, window, cx);
                 return;
             }
             MenuItem::NewSession => {
@@ -742,70 +1088,44 @@ impl WeaveWindow {
     /// The open menu, drawn where it opened.
     pub(crate) fn menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
-        let items = self.menu_items(menu);
+        self.ensure_lace(cx);
+        let rows = self.menu_rows(menu);
+        let entries = lace_entries(&rows, cx);
         let s = self.canvas.viewport.to_screen(menu.at);
-        let theme = cx.theme();
-        let (accent, accent_fg, muted, border, bg, fg) =
-            (theme.accent, theme.accent_foreground, theme.muted_foreground, theme.border, theme.popover, theme.popover_foreground);
-        let mut list = div()
-            .id("menu-items")
-            .flex()
-            .flex_col()
-            // Scrolls past 320 px, or past what a short canvas has room for.
-            .max_h(px((self.screen().h as f32 - 72.0).clamp(96.0, 320.0)))
-            .overflow_y_scroll()
-            .track_scroll(&self.menu_scroll);
-        if items.is_empty() {
-            let empty = match menu.target {
-                MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
-                _ => "No nodes found",
-            };
-            list = list.child(div().px_2().py_1().text_color(muted).child(SharedString::from(empty)));
+        let empty = match menu.target {
+            MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
+            _ => "No nodes found",
+        };
+        let screen = self.screen();
+        let handle = cx.entity().downgrade();
+        let (hover, click) = (handle.clone(), handle);
+        let mut lace = Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
+            .empty_text(empty)
+            .min_width(if menu.searchable() { 220.0 } else { 160.0 })
+            // Scrolls past MENU_LIST, or past what a short canvas has room for.
+            .max_height((screen.h as f32 - 72.0).clamp(96.0, MENU_LIST))
+            .on_hover(move |path, _, cx| {
+                let path = path.to_vec();
+                let _ = hover.update(cx, |w, cx| w.menu_hover(path, cx));
+            })
+            .on_activate(move |path, window, cx| {
+                let path = path.to_vec();
+                let _ = click.update(cx, |w, cx| w.menu_click(path, window, cx));
+            });
+        if matches!(menu.target, MenuTarget::Drop { .. }) {
+            lace = lace.title("Add and connect");
         }
-        let highlight = menu.highlight.min(items.len().saturating_sub(1));
-        for (i, (label, hint, item, selector)) in items.into_iter().enumerate() {
-            // Greyed out as the kit's popup menu draws a disabled entry: in
-            // the muted text colour, never highlighted.
-            let enabled = item.is_enabled();
-            let on = i == highlight && enabled;
-            let swatch = match item {
-                MenuItem::Color(c) => Some(crate::hsla(self.theme.header(c))),
-                _ => None,
-            };
-            list = list.child(
+        if let Some(input) = self.menu_input.clone().filter(|_| menu.searchable()) {
+            lace = lace.header(
                 div()
-                    .id(("menu-item", i))
-                    .debug_selector(sel(selector))
-                    .flex()
-                    .justify_between()
-                    .gap_4()
-                    .px_2()
-                    .py(px(3.0))
-                    .rounded_sm()
-                    .when(on, |d| d.bg(accent).text_color(accent_fg))
-                    .when(enabled, |d| d.hover(move |d| d.bg(accent).text_color(accent_fg)))
-                    .when(!enabled, |d| d.text_color(muted))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when_some(swatch, |d, c| d.child(div().size(px(12.0)).rounded_sm().bg(c).border_1().border_color(border)))
-                            .child(SharedString::from(label)),
-                    )
-                    .child(div().text_color(if on { accent_fg } else { muted }).child(SharedString::from(hint)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.menu_activate(i, window, cx))),
+                    .h(gpui_kit::rems(1.5))
+                    .debug_selector(sel(format!("{}:search", menu.selector())))
+                    .child(LineEdit::new(SharedString::from(format!("{}:search:edit", menu.selector())), &input).fill()),
             );
         }
-        let title = match menu.target {
-            MenuTarget::Drop { .. } => Some("Add and connect"),
-            _ => None,
-        };
         let focus = (!menu.searchable()).then(|| self.menu_focus.clone()).flatten();
         // Opened near the canvas's right or bottom edge, it opens leftward or
         // upward, so it stays whole.
-        let screen = self.screen();
-        self.ensure_lace(cx);
         let el = div()
             .absolute()
             // The wheel scrolls the list, not the canvas under it.
@@ -819,21 +1139,9 @@ impl WeaveWindow {
                 } else if s.y >= MENU_ROOM.1 {
                     d.bottom(px((screen.h - s.y) as f32))
                 } else {
-                    d.top(px((screen.h - MENU_ROOM.1).clamp(0.0, s.y) as f32)).max_h(px(screen.h as f32)).overflow_hidden()
+                    d.top(px((screen.h - MENU_ROOM.1).clamp(0.0, s.y) as f32))
                 }
             })
-            .min_w(px(220.0))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_1()
-            .rounded_md()
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .text_color(fg)
-            .text_sm()
-            .shadow_md()
             .key_context(MENU_CONTEXT)
             .when_some(focus, |d, f| d.track_focus(&f))
             .debug_selector(sel(menu.selector().into()))
@@ -842,22 +1150,50 @@ impl WeaveWindow {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.menu_step(-1, cx)))
             .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.menu_step(1, cx)))
-            .on_action(cx.listener(|this, _: &MenuEnter, window, cx| {
-                let i = this.menu.as_ref().map_or(0, |m| m.highlight);
-                this.menu_activate(i, window, cx);
+            .on_action(cx.listener(|this, _: &MenuEnter, window, cx| this.menu_enter(window, cx)))
+            .on_action(cx.listener(|this, _: &MenuRight, _, cx| {
+                this.menu_nav(cx, |nav, entries| nav.enter(entries));
             }))
-            .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
-            .when_some(title, |d, t| d.child(div().px_2().pt_1().text_color(muted).child(SharedString::from(t))))
-            .when_some(self.menu_input.clone().filter(|_| menu.searchable()), |d, input| {
-                d.child(
-                    div()
-                        .mx_1()
-                        .h(gpui_kit::rems(1.5))
-                        .debug_selector(sel(format!("{}:search", menu.selector())))
-                        .child(LineEdit::new(SharedString::from(format!("{}:search:edit", menu.selector())), &input).fill()),
-                )
-            })
-            .child(list);
+            .on_action(cx.listener(|this, _: &MenuLeft, _, cx| {
+                this.menu_nav(cx, |nav, _| nav.back());
+            }))
+            // Esc closes a submenu, then the menu.
+            .on_action(cx.listener(|this, _: &MenuClose, window, cx| {
+                if this.menu_nav(cx, |nav, _| nav.back()) != Some(true) {
+                    this.close_menu(window, cx);
+                }
+            }))
+            .child(lace);
         Some(el.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(label: &str) -> Row {
+        Entry::new(label, MenuItem::Submenu, "").row()
+    }
+
+    #[test]
+    fn separators_collapse_as_qmenu_collapses_them() {
+        let rows = tidy(vec![
+            Row::Separator,
+            item("a"),
+            Row::Separator,
+            Row::Separator,
+            Row::Section("S".into()),
+            Row::Separator,
+            item("b"),
+            Row::Separator,
+        ]);
+        assert_eq!(rows, vec![item("a"), Row::Separator, Row::Section("S".into()), item("b")]);
+    }
+
+    #[test]
+    fn an_empty_submenu_is_greyed_out() {
+        let Row::Sub(e, _) = submenu("Dock Panels", "x").sub(vec![Row::Separator]) else { panic!() };
+        assert!(!e.item.is_enabled());
     }
 }

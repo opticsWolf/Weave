@@ -280,6 +280,10 @@ fn main() {
         } else if !window.set_theme(&theme, cx) {
             window.set_theme(weave_gpui::DEFAULT_THEME, cx);
         }
+        // The font size the settings kept, over the theme just installed.
+        let scale = window.font_scale;
+        window.font_scale = 1.0;
+        window.set_font_scale(scale, cx);
         window.center_on_open = true;
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx);
         // GPUI Kit's window: its Root holds the kit's overlays (dialogs,

@@ -301,6 +301,16 @@ pub trait Session {
         Ok(Vec::new())
     }
 
+    /// A dynamic node's control rows for *facts* (`node.describe`'s
+    /// `"controls"`, weave-control 1.1-draft): its kind's declared rows
+    /// with the `dynamic` marker replaced by what its `structure()` gives,
+    /// in the declaration's row format. `None`: this host cannot say, and
+    /// a front end shows the declared rows.
+    fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+        let _ = (kind, facts);
+        Ok(None)
+    }
+
     /// The full spec of a new group `uid` of `members`: the canvas's pane
     /// layout. The default holds only what the document reads.
     fn group_spec(&mut self, uid: &str, members: &[String], title: Option<&str>) -> Result<J, RpcError> {
@@ -619,8 +629,10 @@ fn declared_tables(s: &mut dyn Session, kind: &str) -> Result<Vec<(String, Vec<S
 }
 
 /// `node.describe`'s displays once the graph is released: a display
-/// holding an array (set aside in *arrays*, described by its size) stays
-/// so only when it is a table display; any other gets its value.
+/// holding an array (set aside in *arrays*) is described by its size only
+/// when it is a table display; any other gets its value. A host object set
+/// aside there is read now: a NumPy array in a table display is described
+/// by its size too.
 fn settle_array_displays(out: &mut J, arrays: Vec<(String, Value)>, s: &mut dyn Session) -> Result<(), RpcError> {
     if arrays.is_empty() {
         return Ok(());
@@ -628,9 +640,16 @@ fn settle_array_displays(out: &mut J, arrays: Vec<(String, Value)>, s: &mut dyn 
     let kind = out["kind"].as_str().unwrap_or_default().to_string();
     let tables = declared_tables(s, &kind)?;
     for (name, value) in arrays {
-        if !tables.iter().any(|(t, _)| *t == name) {
-            out["displays"][name.as_str()] = s.value_json(&value);
-        }
+        let shown = if tables.iter().any(|(t, _)| *t == name) {
+            let native = table::with_native_rows(&value);
+            match table::table_array(native.as_ref().unwrap_or(&value)) {
+                Some((a, columns)) => table::summary(a, &columns),
+                None => s.value_json(&value),
+            }
+        } else {
+            s.value_json(&value)
+        };
+        out["displays"][name.as_str()] = shown;
     }
     Ok(())
 }
@@ -683,6 +702,12 @@ fn node_detail(
             (Some(set_aside), Some((a, columns))) => {
                 set_aside.push((k.clone(), v.clone()));
                 table::summary(a, &columns)
+            }
+            // A host object that may be a NumPy array: read once the graph
+            // is released (`settle_array_displays`).
+            (Some(set_aside), None) if table::may_hold_host_array(v) => {
+                set_aside.push((k.clone(), v.clone()));
+                J::Null
             }
             _ => pending.put(v),
         };
@@ -1158,6 +1183,15 @@ impl Control {
                 })?;
                 std::mem::take(&mut pending).resolve(&mut out, s);
                 settle_array_displays(&mut out, arrays, s)?;
+                // Under the draft, a dynamic node's current rows: the form
+                // its shape has now, not its kind's `dynamic` marker. A
+                // shape the host cannot build leaves the declared rows.
+                if drafts && out["dynamic"] == json!(true) {
+                    let kind = out["kind"].as_str().unwrap_or_default().to_string();
+                    if let Ok(Some(rows)) = s.controls(&kind, &out["facts"]) {
+                        out["controls"] = J::Array(rows);
+                    }
+                }
                 Ok(out)
             }
             "node.table" => {
@@ -1187,7 +1221,8 @@ impl Control {
                     .map(|(_, c)| c)
                     .unwrap_or_default();
                 let (row, col) = (row.unwrap_or(0), col.unwrap_or(0));
-                Ok(match table::table_array(&shown) {
+                let native = table::with_native_rows(&shown);
+                Ok(match table::table_array(native.as_ref().unwrap_or(&shown)) {
                     Some((a, given)) => table::array_window(a, &given, &declared, row, rows, col, cols),
                     None => table::rows_window(&s.value_json(&shown), &declared, row, rows, col, cols),
                 })

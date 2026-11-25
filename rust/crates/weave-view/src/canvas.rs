@@ -585,12 +585,21 @@ impl<C: Client> CanvasView<C> {
         ))
     }
 
-    /// A node's form: its declaration's rows with its current values and
-    /// what its displays show now.
+    /// A node's form: its declaration's rows (a dynamic node's rows for
+    /// its current shape) with its current values and what its displays
+    /// show now.
     pub fn form(&self, uid: &str) -> Option<Form> {
         let node = self.graph.nodes.get(uid)?;
         let decl = self.kinds.get(&node.kind)?;
-        Some(Form::from_declaration(decl).with_params(&node.params).with_displays(&node.displays, node.described))
+        let form = match &node.controls {
+            Some(rows) => {
+                let mut shaped = decl.clone();
+                shaped["controls"] = J::Array(rows.clone());
+                Form::from_declaration(&shaped)
+            }
+            None => Form::from_declaration(decl),
+        };
+        Some(form.with_params(&node.params).with_displays(&node.displays, node.described))
     }
 
     /// Cells of a table display, `node.table` (weave-control 1.1-draft):

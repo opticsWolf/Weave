@@ -52,6 +52,7 @@ fn with_stroke(svg: &str, width: f64) -> String {
 }
 
 include!(concat!(env!("OUT_DIR"), "/widget_icons.rs"));
+include!(concat!(env!("OUT_DIR"), "/menu_icons.rs"));
 include!("button_icons.rs");
 
 /// A control's icon (`weave/resources/widget_icons`, Qt's `WidgetIconProvider`).

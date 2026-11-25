@@ -152,6 +152,12 @@ class CanvasHost(PluginHooks):
         from weave.spec.declaration import registered_declarations
         return registered_declarations(self.manager._get_registry_map())
 
+    def controls(self, kind: str, facts: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """A dynamic node's control rows for *facts* (``node.describe``)."""
+        from weave.spec.declaration import current_controls
+        cls = self.manager._get_registry_map().get(kind)
+        return current_controls(cls, facts) if cls is not None else None
+
     def value_json(self, value: Any) -> Any:
         return to_json(value)
 

@@ -57,6 +57,10 @@ pub struct NodeView {
     pub group: Option<String>,
     /// Read with `node.describe` (empty until the node was described).
     pub params: Vec<ParamView>,
+    /// A dynamic node's control rows for its current shape (`node.describe`
+    /// `"controls"`, weave-control 1.1-draft), in place of its kind's
+    /// declared rows. `None`: the declared rows are the form.
+    pub controls: Option<Vec<J>>,
     /// What the node's display controls show now (`ctx.display`), read
     /// with `node.describe`: a table display holding an array comes as its
     /// size (`{"$table": ...}`, weave-control 1.1-draft) and is read by
@@ -167,6 +171,7 @@ impl NodeView {
             outputs: ports(&j["outputs"]),
             group: j["group"].as_str().map(str::to_string),
             params,
+            controls: j["controls"].as_array().cloned(),
             displays: j["displays"]
                 .as_object()
                 .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -228,6 +233,7 @@ impl GraphModel {
             if let Some(previous) = old.get(&node.uid) {
                 // The graph lists no parameters: keep the ones last read.
                 node.params = previous.params.clone();
+                node.controls = previous.controls.clone();
                 node.displays = previous.displays.clone();
                 node.described = previous.described;
                 node.error = node.error.or_else(|| previous.error.clone());

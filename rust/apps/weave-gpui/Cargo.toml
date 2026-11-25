@@ -24,10 +24,10 @@ plugins-wasm = ["plugins", "weave-view/plugins-wasm"]
 gpui-kit = { version = "0.8.0", features = ["syntect"] }
 # Lace's OKLCH theme engine for gpui-kit: the palettes the node themes are
 # built on, and the skin that paints the kit widgets to match.
-lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.6", features = ["gpui-kit"] }
+lace-gpui = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.8", features = ["gpui-kit"] }
 # LaceStyle controls and the tree/table/list item views (RUST_APP_PLAN M3).
 # Same tag as lace-gpui: the two crates are one workspace and move together.
-lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.6" }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.8" }
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
 lyon = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

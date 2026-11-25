@@ -19,7 +19,8 @@
 
 use serde_json::{json, Value as J};
 use weave_core::array::Array;
-use weave_core::value::Value;
+use std::sync::Arc;
+use weave_core::value::{Opaque, Value};
 
 /// The array a table display holds, and the column names the value gives
 /// with it (`{"columns": [...], "rows": <array>}`).
@@ -39,6 +40,44 @@ pub fn table_array(v: &Value) -> Option<(&Array, Vec<String>)> {
                     _ => Vec::new(),
                 };
                 Some((a, columns))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether *v* may hold a host array (a NumPy array the engine carries as
+/// an opaque object), bare or as the `"rows"` of a map. Asks nothing of
+/// the host, so it is safe while the graph is held.
+pub fn may_hold_host_array(v: &Value) -> bool {
+    match v {
+        Value::Opaque(_) => true,
+        Value::Map(m) => matches!(m.get("rows"), Some(Value::Opaque(_))),
+        _ => false,
+    }
+}
+
+/// *v* with its host array read as a native one, when it holds one (see
+/// [`may_hold_host_array`]); [`table_array`] then finds it. Only a NumPy
+/// `ndarray` is read (zero-copy for the dtypes the core knows); any other
+/// host object stays as it is. Calls into the host, so never while the
+/// graph is held.
+pub fn with_native_rows(v: &Value) -> Option<Value> {
+    fn native(o: &Arc<dyn Opaque>) -> Option<Value> {
+        if o.type_name() != "ndarray" {
+            return None;
+        }
+        o.to_native().filter(|n| matches!(n, Value::Array(_)))
+    }
+    match v {
+        Value::Opaque(o) => native(o),
+        Value::Map(m) => match m.get("rows") {
+            Some(Value::Opaque(o)) => {
+                let rows = native(o)?;
+                let mut m = (**m).clone();
+                m.insert("rows".to_string(), rows);
+                Some(Value::map(m))
             }
             _ => None,
         },
@@ -166,6 +205,40 @@ mod tests {
         let (_, cols) = table_array(&Value::map(m)).unwrap();
         assert_eq!(cols, ["p", "q"]);
         assert!(table_array(&Value::list(vec![Value::Int(1)])).is_none(), "rows stay inline");
+    }
+
+    #[derive(Debug)]
+    struct Host(&'static str, Option<Value>);
+
+    impl weave_core::value::Opaque for Host {
+        fn type_name(&self) -> String {
+            self.0.into()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn to_native(&self) -> Option<Value> {
+            self.1.clone()
+        }
+    }
+
+    #[test]
+    fn a_numpy_array_the_host_carries_reads_as_a_table() {
+        let a = Array::from_vec(vec![1.0f64; 6], vec![3, 2]).unwrap();
+        let held = Value::Opaque(Arc::new(Host("ndarray", Some(Value::Array(Arc::new(a))))));
+        assert!(may_hold_host_array(&held));
+        let native = with_native_rows(&held).unwrap();
+        assert_eq!(table_array(&native).unwrap().0.grid(), (3, 2));
+        let mut m = indexmap::IndexMap::new();
+        m.insert("columns".to_string(), Value::list(vec![Value::str("p")]));
+        m.insert("rows".to_string(), held);
+        let map = Value::map(m);
+        assert!(may_hold_host_array(&map));
+        let (_, cols) = table_array(&with_native_rows(&map).unwrap()).map(|(a, c)| (a.grid(), c)).unwrap();
+        assert_eq!(cols, ["p"]);
+        let other = Value::Opaque(Arc::new(Host("DataFrame", Some(Value::Int(1)))));
+        assert!(with_native_rows(&other).is_none(), "only an ndarray is read");
+        assert!(!may_hold_host_array(&Value::Int(1)));
     }
 
     #[test]

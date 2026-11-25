@@ -221,6 +221,12 @@ class DocumentHost(PluginHooks):
                     out.append(json.loads(text))
         return out
 
+    def controls(self, kind: str, facts: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """A dynamic node's control rows for *facts* (``node.describe``)."""
+        from weave.spec.declaration import current_controls
+        defn = self.document._definitions.get(kind)
+        return current_controls(defn, facts) if defn is not None else None
+
     def value_json(self, value: Any) -> Any:
         return to_json(value)
 

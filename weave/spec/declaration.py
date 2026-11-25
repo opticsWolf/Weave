@@ -301,6 +301,23 @@ def declare(defn: Type[Any]) -> Dict[str, Any]:
     return _finish(decl, defn)
 
 
+def current_controls(cls: type, facts: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """A dynamic node's control rows for *facts*: the declared rows with
+    the ``Dynamic`` marker replaced by what ``structure(facts)`` gives,
+    with roles from that shape (what ``node.describe`` sends as
+    ``"controls"``). *cls* is a definition or a canvas class made from
+    one; ``None`` for any other class or a static definition."""
+    from weave.spec.definition import NodeDef
+    from weave.spec.structure import Layout
+    defn = getattr(cls, "node_definition", None) or cls
+    if not (isinstance(defn, type) and issubclass(defn, NodeDef)) or not defn.is_dynamic():
+        return None
+    # structure() is a pure function of the facts: any instance gives it.
+    layout = Layout(defn, defn().structure(dict(facts or {})))
+    return [control_schema(item, layout.role_of(item) if isinstance(item, Control) else None)
+            for item in layout.items]
+
+
 def state_signature(decl: Dict[str, Any]) -> str:
     """``"sha256:<hex>"`` of what *decl*'s node saves: ports, persisted
     controls (name, kind, value type) and what decides its shape -- the
