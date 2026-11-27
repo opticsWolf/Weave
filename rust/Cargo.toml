@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+  "apps/weave-gpui",
   "crates/weave-array",
   "crates/weave-contracts",
   "crates/weave-control",
   "crates/weave-core",
+  "crates/weave-gpui-ext",
   "crates/weave-lint",
   "crates/weave-lint-rust",
   "crates/weave-plugin",
@@ -16,14 +18,33 @@ members = [
   "sdk/weave-node",
   "sdk/weave-node-macros",
 ]
-exclude = ["apps"]
+# Headless default build: excludes apps/weave-gpui unless requested via
+# `-p weave-gpui` or `--workspace`, so CI hosts without GUI system libraries
+# can still run `cargo check` / `cargo test` at the workspace root.
+default-members = [
+  "crates/weave-array",
+  "crates/weave-contracts",
+  "crates/weave-control",
+  "crates/weave-core",
+  "crates/weave-gpui-ext",
+  "crates/weave-lint",
+  "crates/weave-lint-rust",
+  "crates/weave-plugin",
+  "crates/weave-provider",
+  "crates/weave-py",
+  "crates/weave-view",
+  "plugins/veil-kernels",
+  "plugins/demo-kernels",
+  "sdk/weave-node",
+  "sdk/weave-node-macros",
+]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
-rust-version = "1.80"
+rust-version = "1.85"
 
 [workspace.dependencies]
 indexmap = { version = "2", features = ["serde"] }

@@ -38,7 +38,16 @@ import pytest
 weave_rs = pytest.importorskip("weave_rs")
 
 ROOT = Path(__file__).resolve().parent.parent
-GPUI = ROOT / "rust" / "apps" / "weave-gpui"
+RUST_WORKSPACE = ROOT / "rust"
+
+
+def _gpui_was_built() -> bool:
+    exe = ".exe" if os.name == "nt" else ""
+    debug = RUST_WORKSPACE / "target" / "debug"
+    if (debug / f"weave-gpui{exe}").is_file():
+        return True
+    deps = debug / "deps"
+    return deps.is_dir() and any(deps.glob("*gpui_kit*"))
 
 
 @pytest.fixture(scope="module")
@@ -46,9 +55,10 @@ def remote_binary() -> Path:
     cargo = shutil.which("cargo")
     if cargo is None:
         pytest.skip("no cargo")
-    if os.environ.get("WEAVE_GPUI_GATE") != "1" and not (GPUI / "target" / "debug").is_dir():
+    if os.environ.get("WEAVE_GPUI_GATE") != "1" and not _gpui_was_built():
         pytest.skip("the GPUI crate is not built (WEAVE_GPUI_GATE=1 builds it)")
-    out = subprocess.run([cargo, "test", "--manifest-path", str(GPUI / "Cargo.toml"), "--test", "remote",
+    out = subprocess.run([cargo, "test", "--manifest-path", str(RUST_WORKSPACE / "Cargo.toml"),
+                          "-p", "weave-gpui", "--test", "remote",
                           "--no-run", "--message-format=json"], capture_output=True, text=True, timeout=3600,
                          env={**os.environ, "CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"})
     assert out.returncode == 0, out.stderr[-3000:]

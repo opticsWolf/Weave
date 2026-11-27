@@ -7,13 +7,13 @@ license = "AGPL-3.0-only"
 authors = ["opticsWolf"]
 publish = false
 
-# A workspace of its own: GPUI Kit needs edition 2024 and system libraries
-# (libxkbcommon, wayland, fontconfig, vulkan) the core crates do not.
-[workspace]
+# Member of the unified `rust/` workspace (omitted from `default-members`
+# so headless builds do not require GUI system libraries unless `-p weave-gpui`
+# or `--workspace` is requested).
 
 [features]
 # GPUI Fast (retained mode) instead of upstream GPUI, through GPUI Kit.
-gpui-fast = ["gpui-kit/gpui-fast"]
+gpui-fast = ["gpui-kit/gpui-fast", "weave-gpui-ext/gpui-fast"]
 # `--plugins ROOT`: plugin sets in the window's own session (no server).
 plugins = ["weave-view/plugins"]
 # ... and WASM components among them (wasmtime).
@@ -31,6 +31,7 @@ lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.8"
 # Line caps and joins for the strokes gpui tessellates (its own lyon).
 lyon = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
+weave-gpui-ext = { path = "../../crates/weave-gpui-ext" }
 weave-view = { path = "../../crates/weave-view" }
 
 [dev-dependencies]
