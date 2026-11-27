@@ -5,7 +5,12 @@ __pycache__/
 
 # Virtual environments
 .venv/
+.venv-dev/
 venv/
+
+# Agent / scratch worktrees
+.claude/
+weave/.claude/
 
 # Tooling caches
 .mypy_cache/
@@ -16,6 +21,8 @@ venv/
 *.egg-info/
 build/
 dist/
+rust/target/
+rust/apps/weave-gpui/target/
 
 # Backups
 *.bak
