@@ -12,7 +12,7 @@
 //! rules show. A shell draws the fields; [`Form::render_json`] is the
 //! parity record a test compares with the Qt widgets.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as J};
 
@@ -240,6 +240,24 @@ impl DisplayFormat {
     }
 }
 
+/// True for vendor extension control kinds of the form `x-<vendor>.<kind>`,
+/// where `<vendor>` and `<kind>` start with `[a-z]` and contain only `[a-z0-9_-]`.
+pub fn is_extension_control_kind(kind: &str) -> bool {
+    let Some(rest) = kind.strip_prefix("x-") else {
+        return false;
+    };
+    let Some((vendor, name)) = rest.split_once('.') else {
+        return false;
+    };
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    };
+    valid(vendor) && valid(name)
+}
+
 /// One row of a form.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
@@ -258,6 +276,8 @@ pub struct Field {
     pub visible: bool,
     pub debounce_ms: u64,
     pub show_when: Option<(String, Vec<J>)>,
+    /// Full control-schema row for `x-<vendor>.<kind>` extension controls.
+    pub schema: Option<J>,
 }
 
 impl Field {
@@ -276,7 +296,9 @@ impl Field {
                 | Widget::Table { .. }
                 | Widget::List { .. }
                 | Widget::PermissionTree { .. }
-        )
+        ) || (matches!(self.widget, Widget::Opaque { .. })
+            && is_extension_control_kind(&self.kind)
+            && !matches!(self.role.as_str(), "DISPLAY" | "ACTION"))
     }
 
     /// How tall the row is drawn on a node: a Markdown or code editor or
@@ -292,6 +314,13 @@ impl Field {
             | Widget::PermissionTree { .. }
             | Widget::Text { multiline: true, .. } => RowSize::Tall,
             Widget::Display { format, .. } if *format != DisplayFormat::Plain => RowSize::Tall,
+            Widget::Opaque { .. } if is_extension_control_kind(&self.kind) => {
+                let tall = self.schema.as_ref().is_some_and(|s| {
+                    s.get("tall").and_then(J::as_bool) == Some(true)
+                        || s.get("size").and_then(J::as_str) == Some("tall")
+                });
+                if tall { RowSize::Tall } else { RowSize::Field }
+            }
             _ => RowSize::Field,
         }
     }
@@ -384,6 +413,7 @@ impl Field {
                 let f = value.as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
                 json!((f * PROGRESS_STEPS as f64).round() as i64)
             }
+            Widget::Opaque { .. } if is_extension_control_kind(&self.kind) => value.clone(),
             Widget::Action { .. }
             | Widget::Separator
             | Widget::Heading { .. }
@@ -635,8 +665,10 @@ pub fn field(row: &J) -> Field {
         },
     };
     let label = row.get("label").and_then(J::as_str).filter(|l| !l.is_empty());
+    let role = row.get("role").and_then(J::as_str).unwrap_or("INTERNAL").to_string();
+    let ext = is_extension_control_kind(&kind);
     let caption = match (&name, label) {
-        (Some(_), Some(label)) if kind != "action" => Some(format!("{label}:")),
+        (Some(_), Some(label)) if kind != "action" && !(ext && role == "ACTION") => Some(format!("{label}:")),
         _ => None,
     };
     let show_when = row
@@ -648,14 +680,15 @@ pub fn field(row: &J) -> Field {
         caption,
         label: label.map(str::to_string),
         tooltip: st(row, "description"),
-        role: row.get("role").and_then(J::as_str).unwrap_or("INTERNAL").to_string(),
+        role,
         datatype: row.get("datatype").and_then(J::as_str).unwrap_or("any").to_string(),
         widget,
         value: J::Null,
-        enabled: true,
+        enabled: if ext { row.get("enabled").and_then(J::as_bool).unwrap_or(true) } else { true },
         visible: true,
         debounce_ms: row.get("debounce_ms").and_then(J::as_u64).unwrap_or(0),
         show_when,
+        schema: ext.then(|| row.clone()),
     };
     let default = match (&f.widget, row.get("default")) {
         // `s.get("default") or 0`: a missing or falsy default is zero.
@@ -731,7 +764,15 @@ impl Form {
                 *scope = Scope::parse(value);
                 continue;
             }
-            if !matches!(f.widget, Widget::Display { .. }) {
+            if matches!(f.widget, Widget::Progress) {
+                let raw = value.as_f64().unwrap_or(0.0);
+                let frac = if raw > 1.0 { raw / 100.0 } else { raw };
+                f.value = f.widget_value(&json!(frac));
+                continue;
+            }
+            let is_ext_display =
+                matches!(f.widget, Widget::Opaque { .. }) && is_extension_control_kind(&f.kind) && f.role == "DISPLAY";
+            if !matches!(f.widget, Widget::Display { .. }) && !is_ext_display {
                 continue;
             }
             f.value = f.widget_value(value);
@@ -740,6 +781,34 @@ impl Form {
             }
         }
         self
+    }
+
+    /// Apply `progress` (`0..=100`) to `Widget::Progress` fields except any
+    /// listed in `overrides` (explicit `ctx.display` updates for the current
+    /// run).
+    pub fn with_progress_except(mut self, progress: Option<i32>, overrides: &BTreeSet<String>) -> Form {
+        let Some(pct) = progress else {
+            return self;
+        };
+        let frac = (pct.clamp(0, 100) as f64) / 100.0;
+        let val = json!(frac);
+        for f in &mut self.fields {
+            if matches!(f.widget, Widget::Progress)
+                && !f.name.as_deref().is_some_and(|n| overrides.contains(n))
+            {
+                f.value = f.widget_value(&val);
+            }
+        }
+        self
+    }
+
+    /// Apply `progress` (`0..=100`) to every `Widget::Progress` field.
+    ///
+    /// Call this after [`Form::with_displays`] when `ctx.progress` is active
+    /// (so stale or default `displays` entries do not shadow it), or before
+    /// [`Form::with_displays`] when `ctx.display` drives the progress bar.
+    pub fn with_progress(self, progress: Option<i32>) -> Form {
+        self.with_progress_except(progress, &BTreeSet::new())
     }
 
     /// The `show_when` rules as `{trigger: [(value, [names])]}` -- what
@@ -975,6 +1044,9 @@ impl Field {
             }
             Widget::Float { .. } | Widget::Int { .. } => 90.0,
             Widget::Path { .. } => 80.0 + 56.0,
+            Widget::List { editable: true, browse, .. } => {
+                if browse.is_empty() { 180.0 } else { 210.0 }
+            }
             Widget::Bool { text } => 22.0 + chars(text) * ch,
             Widget::Action { .. } => chars(&self.caption_text()) * ch + 24.0,
             Widget::Heading { text } => chars(text) * ch,

@@ -203,6 +203,9 @@ fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewErro
         .collect())
 }
 
+/// Optional callback measuring an extension node body: returns `(height, replaces_form)`.
+pub type BodyMeasure = std::sync::Arc<dyn Fn(&NodeView) -> Option<(f64, bool)> + Send + Sync>;
+
 /// A canvas over a client.
 pub struct CanvasView<C: Client> {
     pub client: C,
@@ -242,6 +245,7 @@ pub struct CanvasView<C: Client> {
     /// for a server without `graph.start` (1.0, drafts off) or one whose
     /// canvas evaluates by itself.
     pub background: bool,
+    body_measure: Option<BodyMeasure>,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -273,6 +277,7 @@ impl<C: Client> CanvasView<C> {
             connects: None,
             copied: None,
             background: true,
+            body_measure: None,
         };
         // weave-control 1.1-draft; a server without it leaves every port open.
         if let Ok(t) = view.client.call("types.connects", json!({})) {
@@ -313,11 +318,33 @@ impl<C: Client> CanvasView<C> {
                 }
                 let fields = self.form(uid).map(|f| f.fields).unwrap_or_default();
                 let shown = || fields.iter().filter(|f| f.visible);
-                let h = m.form_height(shown().map(|f| f.row_size()));
-                let w = if m.form_char > 0.0 && h > 0.0 {
+                let base_h = m.form_height(shown().map(|f| f.row_size()));
+                let base_w = if m.form_char > 0.0 && base_h > 0.0 {
                     crate::form::form_least_width(shown(), m.form_char) + 2.0 * m.form_inset
                 } else {
                     0.0
+                };
+                let (h, w) = match (&self.body_measure, self.graph.nodes.get(uid)) {
+                    (Some(measure), Some(node)) => {
+                        let floor = if m.field_row > 0.0 { m.field_row * 2.0 } else { 40.0 };
+                        match measure(node) {
+                            Some((body_h, true)) => {
+                                let body_h = if body_h > 0.0 { body_h } else { floor };
+                                (body_h + m.form_gap, 0.0)
+                            }
+                            Some((body_h, false)) => {
+                                let body_h = if body_h > 0.0 { body_h } else { floor };
+                                let total_h = if base_h > 0.0 {
+                                    base_h + body_h
+                                } else {
+                                    body_h + m.form_gap
+                                };
+                                (total_h, base_w)
+                            }
+                            None => (base_h, base_w),
+                        }
+                    }
+                    _ => (base_h, base_w),
                 };
                 (uid.clone(), h, w)
             })
@@ -328,6 +355,12 @@ impl<C: Client> CanvasView<C> {
                 n.form_width = w;
             }
         }
+    }
+
+    /// Measure extension node bodies (`BodyRenderer`) when laying out nodes.
+    pub fn set_body_measure(&mut self, measure: Option<BodyMeasure>) {
+        self.body_measure = measure;
+        self.relayout();
     }
 
     /// Draw nodes with *metrics* (a shell's own sizes).
@@ -599,7 +632,11 @@ impl<C: Client> CanvasView<C> {
             }
             None => Form::from_declaration(decl),
         };
-        Some(form.with_params(&node.params).with_displays(&node.displays, node.described))
+        Some(
+            form.with_params(&node.params)
+                .with_displays(&node.displays, node.described)
+                .with_progress_except(node.progress, &node.explicit_displays),
+        )
     }
 
     /// Cells of a table display, `node.table` (weave-control 1.1-draft):

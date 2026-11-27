@@ -136,7 +136,8 @@ pub fn entries(field: &Field, default: Option<&Field>, can_paste: bool) -> Vec<F
         let resettable = matches!(
             field.widget,
             Widget::Float { .. } | Widget::Int { .. } | Widget::Choice { .. } | Widget::Bool { .. }
-        );
+        ) || (matches!(field.widget, Widget::Opaque { .. })
+            && crate::form::is_extension_control_kind(&field.kind));
         if let Some(d) = default.filter(|d| resettable && !d.value.is_null()) {
             out.push(entry(format!("Reset to default ({})", shown(field, &d.value)), FieldCommand::Reset, true));
         }

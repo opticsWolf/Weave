@@ -126,6 +126,8 @@ pub enum MenuItem {
     AddInspector,
     /// Show panel *key* if hidden, else hide it.
     TogglePanel(String),
+    /// Show extension dock panel *id* if closed, else hide it.
+    ToggleExtPanel(String),
     ShowAllPanels,
     HideAllPanels,
     CloseAllPanels,
@@ -565,13 +567,25 @@ impl WeaveWindow {
     /// Qt's Layouts submenu: Dock Panels, the inspectors, every panel at
     /// once, then the session layouts.
     fn layouts_rows(&self) -> Vec<Row> {
-        let panels: Vec<Row> = self
+        let mut panels: Vec<Row> = self
             .panels
             .panels
             .iter()
             // No icon: the check takes the icon column, as in Qt.
             .map(|p| Entry::new(p.title.clone(), MenuItem::TogglePanel(p.key.clone()), format!("menu:panel:{}", p.key)).checked(!p.hidden).row())
             .collect();
+        for ext in self.extensions.dock_extensions() {
+            let open = self.ext_open.get(ext.id()).copied().unwrap_or(false);
+            panels.push(
+                Entry::new(
+                    ext.title().to_string(),
+                    MenuItem::ToggleExtPanel(ext.id().to_string()),
+                    format!("menu:ext-panel:{}", ext.id()),
+                )
+                .checked(open)
+                .row(),
+            );
+        }
         let any = !panels.is_empty();
         let active = self.panels.active.as_deref();
         let mut out = vec![
@@ -984,9 +998,19 @@ impl WeaveWindow {
                 let hidden = self.panels.get(&key).is_some_and(|p| p.hidden);
                 self.panels.set_hidden(&key, !hidden);
             }
-            MenuItem::ShowAllPanels => self.panels.show_all(),
-            MenuItem::HideAllPanels => self.panels.hide_all(),
-            MenuItem::CloseAllPanels => self.panels.close_all(),
+            MenuItem::ToggleExtPanel(id) => self.toggle_ext_panel(&id, cx),
+            MenuItem::ShowAllPanels => {
+                self.panels.show_all();
+                self.show_all_ext_panels();
+            }
+            MenuItem::HideAllPanels => {
+                self.panels.hide_all();
+                self.hide_all_ext_panels();
+            }
+            MenuItem::CloseAllPanels => {
+                self.panels.close_all();
+                self.hide_all_ext_panels();
+            }
             MenuItem::Mirror => {
                 if let MenuTarget::Node(uid) = &menu.target {
                     self.mirror_node(uid, cx);

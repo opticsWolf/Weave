@@ -77,6 +77,21 @@ pub struct NodeView {
     /// a Run Node (`"waiting"`, weave-control 1.1-draft).
     pub waiting: bool,
     pub busy: bool,
+    /// Live or described progress (`0..=100`).
+    pub progress: Option<i32>,
+    /// Live streamed chunks `(port, value)` for the current `run_gen`.
+    pub streams: Vec<(String, J)>,
+    /// Monotonic run generation for filtering stale `node.live` frames.
+    pub run_gen: u64,
+    /// Set to `Some(run_gen)` when `node.live` has updated this run, so a
+    /// subsequent `evaluated` event for the same live run does not reset
+    /// `explicit_displays`.
+    pub live_run_gen: Option<u64>,
+    /// Display keys explicitly updated via `ctx.display` in the current run
+    /// (so an explicit `ctx.display("progress", 0.0)` takes precedence over
+    /// `node.progress`, while declaration defaults or prior-run display values
+    /// do not shadow `ctx.progress(...)`).
+    pub explicit_displays: BTreeSet<String>,
     /// Room its form takes in its body (see `Metrics::field_row`): the
     /// canvas sets it from the node's declaration.
     pub form_height: f64,
@@ -104,13 +119,15 @@ pub struct Stale {
     pub nodes: BTreeSet<String>,
     /// Nodes that are gone.
     pub removed: BTreeSet<String>,
+    /// Nodes updated directly via `node.live` (no `node.describe` needed).
+    pub live: BTreeSet<String>,
     /// The history's revision and dirty flag, if it moved.
     pub history: Option<(i64, bool)>,
 }
 
 impl Stale {
     pub fn is_empty(&self) -> bool {
-        !self.graph && self.nodes.is_empty() && self.removed.is_empty() && self.history.is_none()
+        !self.graph && self.nodes.is_empty() && self.removed.is_empty() && self.live.is_empty() && self.history.is_none()
     }
 }
 
@@ -156,6 +173,19 @@ impl NodeView {
                     .collect()
             })
             .unwrap_or_default();
+        let displays: BTreeMap<String, J> = j["displays"]
+            .as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default();
+        let progress = j.get("progress").and_then(J::as_i64).map(|p| p.clamp(0, 100) as i32);
+        let mut explicit_displays = BTreeSet::new();
+        if progress.unwrap_or(0) == 0 {
+            for (k, v) in &displays {
+                if v.as_f64().is_some_and(|x| x > 0.0) {
+                    explicit_displays.insert(k.clone());
+                }
+            }
+        }
         NodeView {
             uid: s(&j["uid"]),
             kind: s(&j["kind"]),
@@ -172,14 +202,16 @@ impl NodeView {
             group: j["group"].as_str().map(str::to_string),
             params,
             controls: j["controls"].as_array().cloned(),
-            displays: j["displays"]
-                .as_object()
-                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-                .unwrap_or_default(),
+            displays,
             described: 0,
             error: j["error"].as_str().or_else(|| j["error"]["message"].as_str()).map(str::to_string),
             waiting: j["waiting"].as_bool().unwrap_or(false),
             busy: j["busy"].as_bool().unwrap_or(false),
+            progress,
+            streams: Vec::new(),
+            run_gen: j.get("run_gen").and_then(J::as_u64).unwrap_or(0),
+            live_run_gen: None,
+            explicit_displays,
             form_height: 0.0,
             form_width: 0.0,
         }
@@ -237,6 +269,11 @@ impl GraphModel {
                 node.displays = previous.displays.clone();
                 node.described = previous.described;
                 node.error = node.error.or_else(|| previous.error.clone());
+                node.progress = node.progress.or(previous.progress);
+                node.streams = previous.streams.clone();
+                node.run_gen = node.run_gen.max(previous.run_gen);
+                node.live_run_gen = previous.live_run_gen;
+                node.explicit_displays = previous.explicit_displays.clone();
             }
             self.order.push(node.uid.clone());
             self.nodes.insert(node.uid.clone(), node);
@@ -264,6 +301,18 @@ impl GraphModel {
         self.reads.1 += 1;
         let mut node = NodeView::from_json(&entry);
         node.described = self.reads.1;
+        if let Some(previous) = self.nodes.get(uid) {
+            node.streams = previous.streams.clone();
+            node.run_gen = node.run_gen.max(previous.run_gen);
+            node.live_run_gen = previous.live_run_gen;
+            let mut explicit = previous.explicit_displays.clone();
+            for (k, v) in &node.displays {
+                if previous.displays.get(k) != Some(v) {
+                    explicit.insert(k.clone());
+                }
+            }
+            node.explicit_displays = explicit;
+        }
         if !self.nodes.contains_key(uid) {
             self.order.push(uid.to_string());
         }
@@ -275,6 +324,8 @@ impl GraphModel {
     pub fn stale(&mut self, events: &[J]) -> Stale {
         let mut out = Stale::default();
         let mut steps = false;
+        let mut live_in_batch = BTreeSet::new();
+        let mut display_keys_in_batch: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for event in events {
             if let Some(seq) = event["seq"].as_u64() {
                 if seq <= self.seq {
@@ -301,6 +352,93 @@ impl GraphModel {
                 }
                 "step" => steps = true,
                 "settled" => {}
+                "node.live" => {
+                    if let Some(uid) = uid {
+                        if let Some(node) = self.nodes.get_mut(&uid) {
+                            let run_gen = event["run_gen"].as_u64().unwrap_or(0);
+                            if run_gen < node.run_gen {
+                                continue;
+                            }
+                            if run_gen > node.run_gen {
+                                node.run_gen = run_gen;
+                                node.streams.clear();
+                                node.progress = None;
+                                node.explicit_displays.clear();
+                            }
+                            node.live_run_gen = Some(node.run_gen);
+                            live_in_batch.insert(uid.clone());
+                            let mut touched_numeric_display = false;
+                            if let Some(displays) = event["displays"].as_object() {
+                                if !displays.is_empty() {
+                                    let entry = display_keys_in_batch.entry(uid.clone()).or_default();
+                                    for (k, v) in displays {
+                                        node.displays.insert(k.clone(), v.clone());
+                                        node.explicit_displays.insert(k.clone());
+                                        entry.insert(k.clone());
+                                        if v.is_number() {
+                                            touched_numeric_display = true;
+                                        }
+                                    }
+                                    node.described += 1;
+                                }
+                            }
+                            if let Some(p) = event["progress"].as_i64() {
+                                node.progress = Some(p.clamp(0, 100) as i32);
+                                if !touched_numeric_display {
+                                    node.explicit_displays
+                                        .retain(|k| !node.displays.get(k).is_some_and(J::is_number));
+                                }
+                            }
+                            if let Some(chunks) = event["streams"].as_array() {
+                                for chunk in chunks {
+                                    if let Some(port) = chunk.get("port").and_then(J::as_str) {
+                                        node.streams.push((port.to_string(), chunk["value"].clone()));
+                                    }
+                                }
+                            }
+                            out.live.insert(uid);
+                        }
+                    }
+                }
+                "computing" => {
+                    if let Some(uid) = uid {
+                        if !live_in_batch.contains(&uid) {
+                            if let Some(node) = self.nodes.get_mut(&uid) {
+                                node.live_run_gen = None;
+                                node.explicit_displays.clear();
+                                node.progress = None;
+                            }
+                        }
+                        out.nodes.insert(uid);
+                    }
+                }
+                "display" => {
+                    if let Some(uid) = uid {
+                        if let Some(key) = event["detail"].as_str() {
+                            if let Some(node) = self.nodes.get_mut(&uid) {
+                                node.explicit_displays.insert(key.to_string());
+                            }
+                            display_keys_in_batch.entry(uid.clone()).or_default().insert(key.to_string());
+                        }
+                        out.nodes.insert(uid);
+                    }
+                }
+                "evaluated" | "failed" => {
+                    if let Some(uid) = uid {
+                        if let Some(node) = self.nodes.get_mut(&uid) {
+                            if node.live_run_gen == Some(node.run_gen) {
+                                node.live_run_gen = None;
+                            } else {
+                                let kept = display_keys_in_batch.get(&uid);
+                                node.explicit_displays.retain(|k| {
+                                    !node.displays.get(k).is_some_and(J::is_number)
+                                        || kept.is_some_and(|s| s.contains(k))
+                                });
+                            }
+                        }
+                        out.nodes.insert(uid);
+                    }
+                }
                 _ => {
                     // param, display, title, state, dirty, evaluated,
                     // failed, ui, activity, execute, meta, color: one node.

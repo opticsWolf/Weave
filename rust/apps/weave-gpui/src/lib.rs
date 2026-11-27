@@ -62,6 +62,7 @@ use gpui_kit::{
     Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Window, Focusable as _,
 };
 use serde_json::{json, Value as J};
+pub use weave_gpui_ext;
 pub use weave_view;
 
 pub mod dock;
@@ -499,6 +500,10 @@ pub struct WeaveWindow {
     sidebars: Option<Entity<lace_gpui::sidebar::Sidebars>>,
     canvas_panel: Option<Entity<dock::CanvasPanel>>,
     panel_views: HashMap<String, Entity<dock::NodePanel>>,
+    /// Registered GPUI extensions (custom controls, node bodies, dock panels).
+    pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
+    pub(crate) ext_open: BTreeMap<String, bool>,
+    pub(crate) ext_panel_views: HashMap<String, Entity<dock::ExtPanel>>,
     /// A layout's dock arrangement, applied on the next frame.
     pub(crate) pending_layout: Option<J>,
     /// The Manage Layouts dialog: its list, its name fields, what is wrong.
@@ -653,6 +658,52 @@ fn input_text(f: &Field) -> String {
     }
 }
 
+struct WeaveHost {
+    window: gpui_kit::WeakEntity<WeaveWindow>,
+}
+
+impl weave_gpui_ext::ExtensionHost for WeaveHost {
+    fn set_param(&self, uid: &str, name: &str, value: J, cx: &mut App) {
+        let _ = self.window.update(cx, |w, cx| {
+            let r = w.canvas.set_param(uid, name, value);
+            w.report(r);
+            cx.notify();
+        });
+    }
+
+    fn press_action(&self, uid: &str, name: &str, cx: &mut App) {
+        let _ = self.window.update(cx, |w, cx| {
+            w.press(uid, name, cx);
+        });
+    }
+
+    fn call_control(&self, method: &str, params: J, cx: &mut App) -> Result<J, weave_view::ViewError> {
+        self.window
+            .update(cx, |w, cx| {
+                let r = w.canvas.client.call(method, params);
+                let ok = r.is_ok();
+                if let Err(e) = &r {
+                    w.status = Some(e.to_string());
+                } else {
+                    w.status = None;
+                    let _ = w.canvas.sync();
+                }
+                if ok || w.status.is_some() {
+                    cx.notify();
+                }
+                r
+            })
+            .unwrap_or_else(|_| Err(weave_view::ViewError::new(weave_view::ViewError::TRANSPORT, "window closed")))
+    }
+
+    fn set_status(&self, message: Option<String>, cx: &mut App) {
+        let _ = self.window.update(cx, |w, cx| {
+            w.status = message;
+            cx.notify();
+        });
+    }
+}
+
 impl WeaveWindow {
     pub fn new(mut canvas: CanvasView<Box<dyn Client>>) -> Self {
         let theme = NodeTheme::by_name(DEFAULT_THEME).expect("a basic theme");
@@ -704,6 +755,9 @@ impl WeaveWindow {
             sidebars: None,
             canvas_panel: None,
             panel_views: HashMap::new(),
+            extensions: weave_gpui_ext::ExtensionRegistry::new(),
+            ext_open: BTreeMap::new(),
+            ext_panel_views: HashMap::new(),
             pending_layout: None,
             layout_draft: None,
             layout_names: Vec::new(),
@@ -875,6 +929,101 @@ impl WeaveWindow {
     /// Open what *client* serves.
     pub fn open(client: Box<dyn Client>) -> Result<Self, weave_view::ViewError> {
         Ok(Self::new(CanvasView::open(client)?))
+    }
+
+    pub fn with_extensions(mut self, extensions: weave_gpui_ext::ExtensionRegistry) -> Self {
+        self.set_extensions(extensions);
+        self
+    }
+
+    pub fn set_extensions(&mut self, extensions: weave_gpui_ext::ExtensionRegistry) {
+        let mut open = BTreeMap::new();
+        for ext in extensions.dock_extensions() {
+            let id = ext.id().to_string();
+            let was = self.ext_open.get(&id).copied().unwrap_or_else(|| ext.default_open());
+            open.insert(id, was);
+        }
+        self.ext_open = open;
+        self.extensions = extensions;
+        let reg = self.extensions.clone();
+        self.canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
+            let body = reg.body_renderer(&node.kind)?;
+            let h = body.preferred_height(node);
+            let full = body.placement() == weave_gpui_ext::BodyPlacement::Full;
+            // Enforce a positive floor when a BodyRenderer keeps the default
+            // `preferred_height() == 0.0` so `node-body:{uid}` remains enclosed
+            // inside `NodeBox.rect`.
+            let h = if h > 0.0 { h } else { FIELD_ROW * 2.0 };
+            Some((h, full))
+        })));
+    }
+
+    pub fn extensions(&self) -> &weave_gpui_ext::ExtensionRegistry {
+        &self.extensions
+    }
+
+    pub(crate) fn show_all_ext_panels(&mut self) {
+        for v in self.ext_open.values_mut() {
+            *v = true;
+        }
+    }
+
+    pub(crate) fn hide_all_ext_panels(&mut self) {
+        for v in self.ext_open.values_mut() {
+            *v = false;
+        }
+    }
+
+    fn extension_host(&self, cx: &Context<Self>) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
+        Rc::new(WeaveHost { window: cx.entity().downgrade() })
+    }
+
+    pub(crate) fn ext_panel_body(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .bg(cx.theme().sidebar)
+            .text_color(cx.theme().sidebar_foreground)
+            .debug_selector(sel(format!("ext-panel:{id}")));
+        match self.extensions.resolve_dock_or_fallback(id, cx.theme().muted_foreground, &format!("ext-panel:{id}")) {
+            Ok(ext) => {
+                let ctx = weave_gpui_ext::DockCtx::new(id, self.extension_host(cx));
+                body = body.child(ext.build(&ctx, window, cx));
+            }
+            Err(fallback) => body = body.child(fallback),
+        }
+        body.into_any_element()
+    }
+
+    fn build_field_ctx(&self, uid: &str, f: &Field, place: &str, zoom: f32, cx: &Context<Self>) -> weave_gpui_ext::FieldCtx {
+        let (node_kind, displays) = self
+            .canvas
+            .graph
+            .nodes
+            .get(uid)
+            .map(|n| (n.kind.clone(), n.displays.clone()))
+            .unwrap_or_default();
+        let scope = f.name.as_deref().and_then(|n| displays.get(n).cloned());
+        let default = f.name.as_deref().and_then(|n| {
+            self.canvas
+                .kinds
+                .get(&node_kind)
+                .and_then(|decl| Form::from_declaration(decl).get(n).map(|d| d.value.clone()))
+        });
+        weave_gpui_ext::FieldCtx::new(
+            uid,
+            node_kind,
+            f.clone(),
+            displays,
+            scope,
+            default,
+            place,
+            zoom,
+            self.extension_host(cx),
+        )
     }
 
     /// A window pixel as a point in the canvas area.
@@ -1251,20 +1400,28 @@ impl WeaveWindow {
         window.focus(&focus, cx);
     }
 
+    fn field_wired(&self, uid: &str, name: &str) -> bool {
+        self.canvas.graph.nodes.get(uid).is_some_and(|n| {
+            n.inputs.iter().any(|p| p.connected && p.name == name)
+                && n.params.iter().any(|p| p.backs_input && p.name == name)
+        })
+    }
+
     /// Field *name* of node *uid* as its menu sees it (greyed out while a
     /// wire feeds it, as the row is), and as the kind declares it (its
     /// value the default).
     pub fn menu_field(&self, uid: &str, name: &str) -> Option<(Field, Option<Field>)> {
         let node = self.canvas.graph.nodes.get(uid)?;
         let mut field = self.canvas.form(uid)?.get(name)?.clone();
-        let wired = node.inputs.iter().any(|p| p.connected && p.name == name)
-            && node.params.iter().any(|p| p.backs_input && p.name == name);
-        field.enabled &= !wired;
+        field.enabled &= !self.field_wired(uid, name);
         let default = self
             .canvas
             .kinds
             .get(&node.kind)
             .and_then(|decl| Form::from_declaration(decl).get(name).cloned());
+        if matches!(field.widget, Widget::Opaque { .. }) && !self.extensions.has_control_renderer(&field.kind) {
+            field.enabled = false;
+        }
         Some((field, default))
     }
 
@@ -1353,7 +1510,7 @@ impl WeaveWindow {
     }
 
     pub fn press(&mut self, uid: &str, name: &str, cx: &mut Context<Self>) {
-        let r = self.canvas.client.call("node.press", json!({"uid": uid, "name": name}));
+        let r = self.canvas.client.call("node.press", json!({"uid": uid, "action": name}));
         self.report(r);
         let r = self.canvas.sync();
         self.report(r);
@@ -2585,6 +2742,15 @@ impl WeaveWindow {
         }
         let uid_s = uid.to_string();
         let handle = cx.entity().downgrade();
+        if let Some(renderer) = self.extensions.control_arc(&f.kind) {
+            let ctx = self.build_field_ctx(uid, f, place, 1.0, cx);
+            let built = renderer.build(&ctx, window, cx);
+            if renderer.row_size(f) == RowSize::Tall {
+                row = row.items_start();
+            }
+            row = row.child(div().flex_1().min_w_0().child(built));
+            return Some(row.into_any_element());
+        }
         row = match &f.widget {
             Widget::Float { .. } | Widget::Int { .. } if f.name.is_some() => {
                 let spin = self.spin_box(format!("{prefix}field:{key}:spin"), uid, f, place, window, cx);
@@ -2673,7 +2839,15 @@ impl WeaveWindow {
                 row.w_full().child(Separator::horizontal())
             }
             Widget::Dynamic => row.child("(dynamic controls)"),
-            Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))),
+            Widget::Opaque { class } => {
+                let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
+                    f.kind.as_str()
+                } else {
+                    class.as_str()
+                };
+                let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
+                row.child(div().flex_1().min_w_0().child(fb.build_element(cx.theme().muted_foreground, &format!("{prefix}field:{key}"))))
+            }
         };
         Some(row.into_any_element())
     }
@@ -2727,14 +2901,37 @@ impl WeaveWindow {
                 }
                 // The form's rows a control high, closer than the panel's
                 // other parts.
-                let form: Option<Form> = self.canvas.form(uid);
-                let mut rows = div().flex().flex_col().gap_1();
-                for f in form.map(|f| f.fields).unwrap_or_default() {
-                    if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
-                        rows = rows.child(row);
+                let body_ext = self
+                    .canvas
+                    .graph
+                    .nodes
+                    .get(uid)
+                    .and_then(|n| self.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
+                let full_body = body_ext
+                    .as_ref()
+                    .is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
+                if !full_body {
+                    let form: Option<Form> = self.canvas.form(uid);
+                    let mut rows = div().flex().flex_col().gap_1();
+                    for mut f in form.map(|f| f.fields).unwrap_or_default() {
+                        if let Some(name) = f.name.as_deref() {
+                            f.enabled &= !self.field_wired(uid, name);
+                        }
+                        if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
+                            rows = rows.child(row);
+                        }
                     }
+                    body = body.child(rows);
                 }
-                body = body.child(rows);
+                if let Some((node, renderer)) = body_ext {
+                    let ctx = weave_gpui_ext::BodyCtx::new(
+                        node,
+                        weave_gpui_ext::BodyPlace::Panel { key: key.to_string() },
+                        self.extension_host(cx),
+                    );
+                    let built = renderer.build(&ctx, window, cx);
+                    body = body.child(div().debug_selector(sel(format!("{prefix}node-body"))).child(built));
+                }
             }
             None if selected.is_empty() => body = body.child("Nothing selected"),
             None => body = body.child(SharedString::from(format!("{} nodes selected", selected.len()))),
@@ -2763,17 +2960,16 @@ impl WeaveWindow {
             return None;
         }
         // A field that backs an input greys out while a wire feeds it.
-        let wired = self.canvas.graph.nodes.get(uid).is_some_and(|n| {
-            n.inputs.iter().any(|p| p.connected && f.name.as_deref() == Some(p.name.as_str()))
-                && n.params.iter().any(|p| p.backs_input && f.name.as_deref() == Some(p.name.as_str()))
-        });
+        let wired = f.name.as_deref().is_some_and(|name| self.field_wired(uid, name));
         let mut f = f.clone();
         f.enabled &= !wired;
         let f = &f;
         let t = self.theme.clone();
         let key = f.name.clone().unwrap_or_else(|| f.kind.clone());
         let id = format!("node-field:{uid}:{key}");
-        let row_h = px((if f.row_size() == RowSize::Tall { TALL_ROW } else { FIELD_ROW } as f32) * z);
+        let ext_renderer = self.extensions.control_arc(&f.kind);
+        let row_sz = ext_renderer.as_ref().map_or_else(|| f.row_size(), |r| r.row_size(f));
+        let row_h = px((if row_sz == RowSize::Tall { TALL_ROW } else { FIELD_ROW } as f32) * z);
         let row = div()
             .flex()
             .items_center()
@@ -2794,7 +2990,13 @@ impl WeaveWindow {
         };
         let uid_s = uid.to_string();
         let handle = cx.entity().downgrade();
-        let el = match &f.widget {
+        let el = if let Some(renderer) = ext_renderer {
+            let ctx = self.build_field_ctx(uid, f, "node", z, cx);
+            let built = renderer.build(&ctx, window, cx);
+            let row = if row_sz == RowSize::Tall { row.items_start() } else { row };
+            caption(row, f).child(div().flex_1().min_w_0().child(built)).into_any_element()
+        } else {
+            match &f.widget {
             Widget::Separator => div()
                 .h(px((SEPARATOR_ROW as f32) * z))
                 .w_full()
@@ -2897,7 +3099,19 @@ impl WeaveWindow {
                     .into_any_element()
             }
             Widget::Dynamic => row.child("(dynamic controls)").into_any_element(),
-            Widget::Opaque { class } => row.child(SharedString::from(format!("({class})"))).into_any_element(),
+            Widget::Opaque { class } => {
+                let kind_label = if weave_view::form::is_extension_control_kind(&f.kind) {
+                    f.kind.as_str()
+                } else {
+                    class.as_str()
+                };
+                let fb = self.extensions.resolve_control_or_fallback(kind_label, &f.value);
+                let muted = hsla(mix_rgb(t.body_text, t.body_bg, 0.55, 255));
+                caption(row, f)
+                    .child(div().flex_1().min_w_0().child(fb.build_element(muted, &id)))
+                    .into_any_element()
+            }
+            }
         };
         Some(el)
     }
@@ -3368,7 +3582,15 @@ impl WeaveWindow {
                 if ghost.is_none() && vp.zoom >= FORM_MIN_ZOOM && !folding {
                     let rows = if node.ports_collapsed { 0.0 } else { node.inputs.len().max(node.outputs.len()) as f64 };
                     let top = (m.header + m.body_padding + rows * m.port_row + FORM_TOP) as f32 * z;
-                    let fields = self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default();
+                    let body_ext = self.extensions.body_arc(&node.kind);
+                    let full_body = body_ext
+                        .as_ref()
+                        .is_some_and(|b| b.placement() == weave_gpui_ext::BodyPlacement::Full);
+                    let fields = if full_body {
+                        Vec::new()
+                    } else {
+                        self.canvas.form(&uid).map(|f| f.fields).unwrap_or_default()
+                    };
                     let column = caption_column(&fields, z, window);
                     let mut form = div()
                         .absolute()
@@ -3420,6 +3642,16 @@ impl WeaveWindow {
                             any = true;
                             shown_fields.push((uid.clone(), f.name.clone().unwrap_or_default()));
                         }
+                    }
+                    if let Some(renderer) = body_ext {
+                        let ctx = weave_gpui_ext::BodyCtx::new(
+                            node.clone(),
+                            weave_gpui_ext::BodyPlace::Canvas { zoom: z },
+                            self.extension_host(cx),
+                        );
+                        let built = renderer.build(&ctx, window, cx);
+                        form = form.child(div().w_full().debug_selector(sel(format!("node-body:{uid}"))).child(built));
+                        any = true;
                     }
                     if any {
                         // Drawn at font scale `zoom` (Lace's sizes and the

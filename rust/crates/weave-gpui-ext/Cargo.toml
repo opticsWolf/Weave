@@ -1,0 +1,21 @@
+[package]
+name = "weave-gpui-ext"
+description = "Extension traits, registry, and opaque fallback shells for Weave's GPUI front end."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+gpui-fast = ["gpui-kit/gpui-fast"]
+
+[dependencies]
+gpui-kit = { version = "0.8.0" }
+serde_json.workspace = true
+weave-view = { path = "../weave-view", default-features = false }
+
+[dev-dependencies]
+gpui-kit = { version = "0.8.0", features = ["test-support"] }
+weave-control = { path = "../weave-control" }

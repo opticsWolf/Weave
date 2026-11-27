@@ -238,10 +238,13 @@ fn main() {
             std::process::exit(2);
         }
     }
-    let mut window = WeaveWindow::open(client).unwrap_or_else(|e| {
-        eprintln!("weave-gpui: {e}");
-        std::process::exit(1)
-    });
+    let window = WeaveWindow::open(client)
+        .unwrap_or_else(|e| {
+            eprintln!("weave-gpui: {e}");
+            std::process::exit(1)
+        })
+        .with_extensions(weave_gpui_ext::ExtensionRegistry::new());
+    let mut window = window;
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
         window.use_settings(path);
@@ -293,7 +296,7 @@ fn main() {
             cx,
             move |win, cx| {
                 let view = cx.new(move |cx| {
-                    window.start_polling(Duration::from_millis(50), cx);
+                    window.start_polling(Duration::from_millis(25), cx);
                     window
                 });
                 // Closing with unsaved changes asks first.

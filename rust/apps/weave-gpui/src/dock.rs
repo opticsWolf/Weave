@@ -43,6 +43,7 @@ pub const FIRST_INSPECTOR: &str = "inspector:Inspector";
 
 const CANVAS_PANEL: &str = "WeaveCanvas";
 const NODE_PANEL: &str = "WeaveNodePanel";
+const EXT_PANEL: &str = "WeaveExtPanel";
 
 fn leaf(name: &str, key: &str) -> PanelState {
     PanelState { info: PanelInfo::panel(json!({ "key": key })), ..PanelState::new(name) }
@@ -168,6 +169,75 @@ impl DockPanel for NodePanel {
     }
 }
 
+/// An extension dock panel (`weave_gpui_ext::DockExtension`).
+pub struct ExtPanel {
+    weave: WeakEntity<WeaveWindow>,
+    pub id: String,
+    pub title: SharedString,
+    pub closable: bool,
+    focus: FocusHandle,
+    _redraw: Subscription,
+}
+
+impl EventEmitter<PanelEvent> for ExtPanel {}
+
+impl Focusable for ExtPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for ExtPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = self.id.clone();
+        let body = self.weave.update(cx, |w, cx| w.ext_panel_body(&id, window, cx)).ok();
+        div().size_full().children(body)
+    }
+}
+
+impl BasePanel for ExtPanel {
+    fn panel_name(&self) -> &'static str {
+        EXT_PANEL
+    }
+
+    fn closable(&self, _: &App) -> bool {
+        self.closable
+    }
+
+    fn dump(&self, _: &App) -> PanelState {
+        leaf(EXT_PANEL, &format!("ext:{}", self.id))
+    }
+
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let (weave, id) = (self.weave.clone(), self.id.clone());
+        cx.defer(move |cx| {
+            let _ = weave.update(cx, |w, cx| w.ext_panel_removed(&id, cx));
+        });
+    }
+}
+
+impl DockPanel for ExtPanel {
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().debug_selector(sel(format!("tab:ext:{}", self.id))).child(self.title.clone())
+    }
+
+    fn tab_name(&self, _: &App) -> Option<SharedString> {
+        Some(self.title.clone())
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+fn dock_placement(side: weave_gpui_ext::DockSide) -> DockPlacement {
+    match side {
+        weave_gpui_ext::DockSide::Left => DockPlacement::Left,
+        weave_gpui_ext::DockSide::Right => DockPlacement::Right,
+        weave_gpui_ext::DockSide::Bottom => DockPlacement::Bottom,
+    }
+}
+
 /// A dock state's tree as a layout of the panels in *views*, each once
 /// (`used`); what it names that is not there is left out.
 fn rebuild(state: &PanelState, views: &HashMap<String, Arc<dyn BasePanelView>>, used: &mut HashSet<String>, cx: &App) -> Option<DockLayout> {
@@ -214,6 +284,15 @@ impl InfoKey for PanelState {
             PanelInfo::Panel(v) => v["key"].as_str().map(String::from),
             _ => None,
         }
+    }
+}
+
+fn collect_panel_keys(state: &PanelState, out: &mut HashSet<String>) {
+    if let Some(key) = state.info_key() {
+        out.insert(key);
+    }
+    for child in &state.children {
+        collect_panel_keys(child, out);
     }
 }
 
@@ -306,6 +385,27 @@ impl WeaveWindow {
         v
     }
 
+    fn ext_panel_view(&mut self, ext: &dyn weave_gpui_ext::DockExtension, cx: &mut Context<Self>) -> Entity<ExtPanel> {
+        let id = ext.id();
+        if let Some(v) = self.ext_panel_views.get(id) {
+            return v.clone();
+        }
+        let (weave, this) = (cx.entity().downgrade(), cx.entity());
+        let v = cx.new(|cx| ExtPanel {
+            weave,
+            id: id.to_string(),
+            title: SharedString::from(ext.title().to_string()),
+            closable: ext.closable(),
+            focus: cx.focus_handle(),
+            _redraw: cx.observe(&this, |_, _, cx| cx.notify()),
+        });
+        if let Some(s) = &self.sidebars {
+            s.update(cx, |s, _| s.pinnable(&v, None));
+        }
+        self.ext_panel_views.insert(id.to_string(), v.clone());
+        v
+    }
+
     /// Bring the dock in step with the panels: a layout being applied
     /// arranges it first; then hidden and closed panels leave it, and shown
     /// ones not in it join the right dock.
@@ -326,6 +426,20 @@ impl WeaveWindow {
             }
             if self.panels.get(&key).is_none() {
                 self.panel_views.remove(&key);
+            }
+        }
+        let ext_views: Vec<(String, Entity<ExtPanel>)> =
+            self.ext_panel_views.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (id, view) in ext_views {
+            let registered = self.extensions.has_dock_extension(&id);
+            let shown = registered && self.ext_open.get(&id).copied().unwrap_or(false);
+            let pid = PanelId::from(view.entity_id());
+            if !shown && self.in_dock(pid, cx) {
+                self.unpin(pid, window, cx);
+                area.update(cx, |a, cx| a.remove_panel(view.clone(), window, cx));
+            }
+            if !registered {
+                self.ext_panel_views.remove(&id);
             }
         }
         // A dock left with nothing in it goes, rather than stand empty.
@@ -351,6 +465,26 @@ impl WeaveWindow {
                 area.update(cx, |a, cx| a.add_panel_view(handle, DockPlacement::Right, Some(px(INSPECTOR)), window, cx));
             }
         }
+        let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
+            self.extensions.dock_extensions().cloned().collect();
+        for ext in exts {
+            if !self.ext_open.get(ext.id()).copied().unwrap_or(false) {
+                continue;
+            }
+            let view = self.ext_panel_view(ext.as_ref(), cx);
+            let title = ext.title().to_string();
+            if view.read(cx).title.as_ref() != title {
+                view.update(cx, |v, cx| {
+                    v.title = title.into();
+                    cx.notify();
+                });
+            }
+            if !self.in_dock(PanelId::from(view.entity_id()), cx) {
+                let placement = dock_placement(ext.placement());
+                let handle = panel_handle(view);
+                area.update(cx, |a, cx| a.add_panel_view(handle, placement, Some(px(INSPECTOR)), window, cx));
+            }
+        }
     }
 
     /// Lay the dock out as *dock* (a `DockArea::dump`) says, with the
@@ -358,7 +492,12 @@ impl WeaveWindow {
     fn arrange_dock(&mut self, area: &Entity<DockArea>, dock: J, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(state) = serde_json::from_value::<DockAreaState>(dock) else { return };
         // The layout places every panel; none stays in a sidebar.
-        let pinned: Vec<PanelId> = self.panel_views.values().map(|v| PanelId::from(v.entity_id())).collect();
+        let pinned: Vec<PanelId> = self
+            .panel_views
+            .values()
+            .map(|v| PanelId::from(v.entity_id()))
+            .chain(self.ext_panel_views.values().map(|v| PanelId::from(v.entity_id())))
+            .collect();
         for id in pinned {
             self.unpin(id, window, cx);
         }
@@ -370,6 +509,22 @@ impl WeaveWindow {
         for key in keys {
             let v = self.panel_view(&key, cx);
             views.insert(key, panel_handle(v));
+        }
+        let mut saved_keys = HashSet::new();
+        collect_panel_keys(&state.center, &mut saved_keys);
+        for d in [&state.left_dock, &state.right_dock, &state.bottom_dock].into_iter().flatten() {
+            collect_panel_keys(d.panel(), &mut saved_keys);
+        }
+        let exts: Vec<Arc<dyn weave_gpui_ext::DockExtension>> =
+            self.extensions.dock_extensions().cloned().collect();
+        for ext in exts {
+            let ext_key = format!("ext:{}", ext.id());
+            let in_saved_state = saved_keys.contains(&ext_key);
+            self.ext_open.insert(ext.id().to_string(), in_saved_state);
+            if in_saved_state {
+                let v = self.ext_panel_view(ext.as_ref(), cx);
+                views.insert(ext_key, panel_handle(v));
+            }
         }
         let mut used = HashSet::new();
         area.update(cx, |a, cx| {
@@ -412,6 +567,28 @@ impl WeaveWindow {
             self.panel_views.remove(key);
             cx.notify();
         }
+    }
+
+    pub(crate) fn ext_panel_removed(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.ext_panel_views.get(id) else { return };
+        let shown = self.ext_open.get(id).copied().unwrap_or(false);
+        if shown && !self.in_dock(PanelId::from(view.entity_id()), cx) {
+            self.ext_open.insert(id.to_string(), false);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_ext_panel(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.extensions.has_dock_extension(id) {
+            return;
+        }
+        let open = self.ext_open.get(id).copied().unwrap_or(false);
+        self.ext_open.insert(id.to_string(), !open);
+        cx.notify();
+    }
+
+    pub fn ext_panel_entity(&self, id: &str) -> Option<Entity<ExtPanel>> {
+        self.ext_panel_views.get(id).cloned()
     }
 
     /// The dock's arrangement, as a layout keeps it.

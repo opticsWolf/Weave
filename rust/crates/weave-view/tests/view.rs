@@ -169,9 +169,9 @@ fn a_form_comes_from_the_declaration_with_the_nodes_values() {
     let b = form.get("B").unwrap();
     assert!(matches!(b.widget, Widget::Float { .. }));
     assert_eq!(b.value, json!(2.5));
-    // The native kernel declares its op as text (a Python definition, a choice).
+    // The native kernel declares its op as choice.
     let op = form.get("op").unwrap();
-    assert!(matches!(op.widget, Widget::Text { .. }));
+    assert!(matches!(op.widget, Widget::Choice { .. }));
     assert_eq!(op.param_value(&op.value), json!("Multiply (A * B)"));
     v.set_param(&m, "B", form.get("B").unwrap().param_value(&json!(4.0))).unwrap();
     assert_eq!(v.form(&m).unwrap().get("B").unwrap().value, json!(4.0));
@@ -1127,3 +1127,328 @@ fn the_wire_being_drawn_takes_the_wire_style_and_routes_follow_a_drag() {
     assert!(!v.layout.wires[0].route.is_empty(), "routed mid-drag");
     v.pointer_up(Point::new(grab.x + 10.0, grab.y + 140.0));
 }
+
+#[test]
+fn extension_controls_preserve_schema_values_roles_displays_and_menus() {
+    use std::collections::BTreeMap;
+    use weave_view::field_menu::{self, FieldCommand};
+    use weave_view::form::is_extension_control_kind;
+    use weave_view::geometry::RowSize;
+    use weave_view::graph::ParamView;
+
+    assert!(is_extension_control_kind("x-acme.custom_slider"));
+    assert!(!is_extension_control_kind("widget"));
+    assert!(!is_extension_control_kind("float"));
+
+    let rows = vec![
+        json!({
+            "kind": "x-acme.custom_slider",
+            "name": "gain",
+            "label": "Gain",
+            "role": "BIDIRECTIONAL",
+            "default": 0.4,
+            "tall": true,
+            "step": 0.05,
+        }),
+        json!({
+            "kind": "x-acme.spectrum",
+            "name": "spec",
+            "label": "Spectrum",
+            "role": "DISPLAY",
+            "default": {"bins": []},
+        }),
+        json!({
+            "kind": "x-acme.trigger",
+            "name": "fire",
+            "label": "Fire",
+            "role": "ACTION",
+            "enabled": false,
+        }),
+        json!({
+            "kind": "widget",
+            "name": "legacy_qt",
+            "label": "Legacy",
+            "widget": "QCustomDial",
+            "default": 99,
+        }),
+    ];
+    let mut form = Form::from_rows(&rows);
+    let gain = form.get("gain").unwrap();
+    assert!(matches!(&gain.widget, Widget::Opaque { class } if class == "x-acme.custom_slider"));
+    assert!(gain.is_value());
+    assert_eq!(gain.value, json!(0.4));
+    assert_eq!(gain.caption.as_deref(), Some("Gain:"));
+    assert_eq!(gain.row_size(), RowSize::Tall);
+    assert_eq!(gain.schema.as_ref().and_then(|s| s.get("step")), Some(&json!(0.05)));
+
+    let spec = form.get("spec").unwrap();
+    assert!(!spec.is_value());
+    assert_eq!(spec.value, json!({"bins": []}));
+    assert_eq!(spec.row_size(), RowSize::Field);
+
+    let fire = form.get("fire").unwrap();
+    assert!(!fire.is_value());
+    assert_eq!(fire.caption, None, "ACTION x-* suppresses trailing colon caption");
+    assert!(!fire.enabled, "x-* respects enabled=false");
+
+    let legacy = form.get("legacy_qt").unwrap();
+    assert!(matches!(&legacy.widget, Widget::Opaque { class } if class == "QCustomDial"));
+    assert!(!legacy.is_value());
+    assert_eq!(legacy.value, json!(null), "legacy widget keeps Null");
+    assert!(legacy.schema.is_none());
+
+    // Edit & param sync
+    assert_eq!(form.edit("gain", json!(0.8)), Some(json!(0.8)));
+    assert_eq!(form.edit("spec", json!({})), None);
+    let default_gain = Form::from_rows(&rows).get("gain").unwrap().clone();
+    let menu_labels: Vec<String> = field_menu::entries(form.get("gain").unwrap(), Some(&default_gain), true)
+        .into_iter()
+        .map(|e| e.label)
+        .collect();
+    assert!(menu_labels.iter().any(|l| l.starts_with("Reset to default")));
+    assert_eq!(
+        field_menu::apply(form.get("gain").unwrap(), &FieldCommand::Reset, Some(&default_gain), None),
+        Some(json!(0.4))
+    );
+    assert_eq!(
+        field_menu::apply(form.get("gain").unwrap(), &FieldCommand::PasteValue, None, Some("0.9")),
+        Some(json!(0.9))
+    );
+
+    form = form
+        .with_params(&[ParamView {
+            name: "gain".into(),
+            role: "BIDIRECTIONAL".into(),
+            value: json!(0.75),
+            enabled: true,
+            backs_input: false,
+            recent: None,
+        }])
+        .with_displays(&BTreeMap::from([("spec".into(), json!({"bins": [1, 2, 3]}))]), 2);
+    assert_eq!(form.get("gain").unwrap().value, json!(0.75));
+    assert_eq!(form.get("spec").unwrap().value, json!({"bins": [1, 2, 3]}));
+}
+
+#[test]
+fn node_progress_displays_and_node_live_events_update_without_describe() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use weave_view::form::PROGRESS_STEPS;
+    use weave_view::graph::{GraphModel, NodeView};
+
+    let rows = vec![
+        json!({"kind": "progress", "name": "prog", "default": 0.0}),
+        json!({"kind": "display", "name": "status_text", "role": "DISPLAY", "default": "idle"}),
+    ];
+
+    // Form::with_progress updates Widget::Progress even when stale displays are present,
+    // while explicit displays win when applied after (or via with_progress_except).
+    let f_prog = Form::from_rows(&rows)
+        .with_displays(&BTreeMap::from([("prog".into(), json!(0.75))]), 1)
+        .with_progress(Some(42));
+    assert_eq!(f_prog.get("prog").unwrap().value, json!((0.42 * PROGRESS_STEPS as f64).round() as i64));
+
+    let f_zero_disp = Form::from_rows(&rows)
+        .with_progress(Some(50))
+        .with_displays(&BTreeMap::from([("prog".into(), json!(0.0))]), 1);
+    assert_eq!(f_zero_disp.get("prog").unwrap().value, json!(0));
+
+    let f_disp = Form::from_rows(&rows)
+        .with_displays(&BTreeMap::from([("prog".into(), json!(75.0))]), 1)
+        .with_progress_except(Some(10), &BTreeSet::from(["prog".into()]));
+    assert_eq!(f_disp.get("prog").unwrap().value, json!((0.75 * PROGRESS_STEPS as f64).round() as i64));
+
+    // GraphModel::stale handles node.live directly with run_gen monotonicity.
+    let mut g = GraphModel::new();
+    g.insert(NodeView::from_json(&json!({"uid": "n1", "kind": "SlowTask", "title": "Slow", "pos": [0, 0], "progress": 10})));
+
+    let stale = g.stale(&[
+        json!({"seq": 1, "kind": "node.live", "uid": "n1", "run_gen": 2, "progress": 35, "displays": {"status_text": "Running 35%"}, "streams": [{"port": "out", "value": 1}]}),
+        json!({"seq": 2, "kind": "node.live", "uid": "n1", "run_gen": 1, "progress": 99, "streams": [{"port": "out", "value": 999}]}),
+    ]);
+    assert!(stale.nodes.is_empty(), "node.live must not force node.describe");
+    assert!(stale.live.contains("n1"));
+    assert!(!stale.is_empty());
+
+    let n = &g.nodes["n1"];
+    assert_eq!(n.run_gen, 2);
+    assert_eq!(n.progress, Some(35));
+    assert_eq!(n.displays.get("status_text"), Some(&json!("Running 35%")));
+    assert_eq!(n.streams, vec![("out".to_string(), json!(1))]);
+
+    // Same run_gen stream-only tick preserves previous progress.
+    let _ = g.stale(&[
+        json!({"seq": 3, "kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {"prog": 0.6}, "streams": [{"port": "out", "value": 2}]}),
+    ]);
+    assert_eq!(g.nodes["n1"].streams, vec![("out".to_string(), json!(1)), ("out".to_string(), json!(2))]);
+    assert_eq!(g.nodes["n1"].progress, Some(35));
+    assert!(g.nodes["n1"].explicit_displays.contains("prog"));
+
+    // Higher run_gen clears prior run's streams, progress, and explicit display overrides.
+    let _ = g.stale(&[
+        json!({"seq": 4, "kind": "node.live", "uid": "n1", "run_gen": 3, "streams": [{"port": "out", "value": 3}]}),
+    ]);
+    assert_eq!(g.nodes["n1"].streams, vec![("out".to_string(), json!(3))]);
+    assert_eq!(g.nodes["n1"].progress, None);
+    assert!(g.nodes["n1"].explicit_displays.is_empty());
+}
+
+#[test]
+fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use weave_view::form::PROGRESS_STEPS;
+    use weave_view::ViewError;
+
+    struct ScriptedClient {
+        events: RefCell<VecDeque<J>>,
+        seq: RefCell<u64>,
+        displays_progress: RefCell<f64>,
+        node_progress: RefCell<i32>,
+    }
+    impl Client for ScriptedClient {
+        fn call(&mut self, method: &str, _params: J) -> Result<J, ViewError> {
+            match method {
+                "events.take" => {
+                    let mut out = Vec::new();
+                    let mut q = self.events.borrow_mut();
+                    while let Some(ev) = q.pop_front() {
+                        out.push(ev);
+                    }
+                    let last = *self.seq.borrow();
+                    Ok(json!({"events": out, "last": last, "dropped": false}))
+                }
+                "history.state" => Ok(json!({"revision": 1, "dirty": false})),
+                "graph.kinds" => Ok(json!({"kinds": [{
+                    "kind": "test.mixed_progress",
+                    "controls": [
+                        {"kind": "progress", "name": "progress", "label": "Progress", "role": "DISPLAY", "default": 0.0},
+                        {"kind": "display", "name": "status_text", "role": "DISPLAY", "default": ""}
+                    ]
+                }]})),
+                "graph.describe" => Ok(json!({
+                    "nodes": [{
+                        "uid": "n1",
+                        "kind": "test.mixed_progress",
+                        "title": "Mixed",
+                        "pos": [0.0, 0.0],
+                        "inputs": [],
+                        "outputs": []
+                    }],
+                    "wires": [],
+                    "groups": []
+                })),
+                "node.describe" => Ok(json!({
+                    "uid": "n1",
+                    "kind": "test.mixed_progress",
+                    "title": "Mixed",
+                    "pos": [0.0, 0.0],
+                    "inputs": [],
+                    "outputs": [],
+                    "params": [],
+                    "displays": {
+                        "progress": *self.displays_progress.borrow(),
+                        "status_text": "describe"
+                    },
+                    "progress": *self.node_progress.borrow()
+                })),
+                "types.connects" => Ok(json!({"connects": {}})),
+                _ => Ok(json!({})),
+            }
+        }
+    }
+
+    let client = ScriptedClient {
+        events: RefCell::new(VecDeque::new()),
+        seq: RefCell::new(0),
+        displays_progress: RefCell::new(0.0),
+        node_progress: RefCell::new(0),
+    };
+    let mut v = CanvasView::open(client).unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(0));
+
+    let push = |v: &mut CanvasView<ScriptedClient>, mut ev: J| {
+        let mut s = v.client.seq.borrow_mut();
+        *s += 1;
+        ev["seq"] = json!(*s);
+        v.client.events.borrow_mut().push_back(ev);
+    };
+
+    // Run 1: ctx.display("progress", 0.8) -> 800
+    *v.client.displays_progress.borrow_mut() = 0.8;
+    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 1, "displays": {"progress": 0.8}, "progress": null, "streams": []}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(800));
+
+    // Run 2: ctx.progress(25) even while displays["progress"] still holds stale 0.8 from Run 1,
+    // AND a concurrent node.describe caused by status_text display event.
+    *v.client.node_progress.borrow_mut() = 25;
+    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {"status_text": "Running"}, "progress": 25, "streams": []}));
+    push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "status_text"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(250));
+
+    // Run 2 finishes at 100 -> 1000.
+    *v.client.node_progress.borrow_mut() = 100;
+    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 2, "displays": {}, "progress": 100, "streams": []}));
+    push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(PROGRESS_STEPS));
+
+    // Run 3: explicit ctx.display("progress", 0.0) MUST win over stale node.progress=100,
+    // including across node.describe!
+    *v.client.displays_progress.borrow_mut() = 0.0;
+    push(&mut v, json!({"kind": "node.live", "uid": "n1", "run_gen": 3, "displays": {"progress": 0.0}, "progress": null, "streams": []}));
+    push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "progress"}));
+    push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(0));
+
+    // Run 4 (synchronous evaluate, no node.live): ctx.progress(50) overrides stale displays["progress"]=0.8
+    *v.client.displays_progress.borrow_mut() = 0.8;
+    push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "progress"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(800));
+
+    *v.client.node_progress.borrow_mut() = 50;
+    push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(500));
+
+    // Run 5 (synchronous evaluate, no node.live): explicit ctx.display("progress", 0.0) overrides node.progress=50
+    *v.client.displays_progress.borrow_mut() = 0.0;
+    push(&mut v, json!({"kind": "display", "uid": "n1", "detail": "progress"}));
+    push(&mut v, json!({"kind": "evaluated", "uid": "n1"}));
+    v.sync().unwrap();
+    assert_eq!(v.form("n1").unwrap().get("progress").unwrap().value, json!(0));
+}
+
+#[test]
+fn canvas_body_measure_expands_and_replaces_node_box_height() {
+    use std::sync::Arc;
+    let mut v = view();
+    let mut m = v.metrics;
+    m.field_row = 34.0;
+    m.tall_row = 156.0;
+    m.form_gap = 24.0;
+    v.set_metrics(m);
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let base_h = v.layout.node(&a).unwrap().rect.h;
+    let base_form_h = v.graph.nodes[&a].form_height;
+    assert!(base_form_h > 0.0);
+
+    v.set_body_measure(Some(Arc::new(|_node| Some((50.0, false)))));
+    let below_h = v.layout.node(&a).unwrap().rect.h;
+    assert!((below_h - (base_h + 50.0)).abs() < 1e-6, "BelowForm adds extra height: {base_h} -> {below_h}");
+
+    v.set_body_measure(Some(Arc::new(|_node| Some((20.0, true)))));
+    let full_h = v.layout.node(&a).unwrap().rect.h;
+    assert!(full_h < below_h, "Full replaces tall form height: {below_h} -> {full_h}");
+    assert!((v.graph.nodes[&a].form_height - (20.0 + m.form_gap)).abs() < 1e-6);
+
+    // Zero preferred_height still reserves a positive floor for both Full and BelowForm.
+    v.set_body_measure(Some(Arc::new(|_node| Some((0.0, true)))));
+    assert!(v.graph.nodes[&a].form_height >= m.field_row * 2.0 + m.form_gap);
+    v.set_body_measure(Some(Arc::new(|_node| Some((0.0, false)))));
+    assert!(v.layout.node(&a).unwrap().rect.h > base_h);
+}
+
