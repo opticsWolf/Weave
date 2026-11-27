@@ -38,9 +38,11 @@ use navette::structure::{
     Structure,
 };
 use num_complex::Complex64;
+use serde_json::json;
 use weave_core::array::{self, Array};
+use weave_core::declaration::{ControlDecl, Declaration, Meta, OptionDecl, PortDecl, FORMAT};
 use weave_core::kernels::Entry;
-use weave_core::node::{Context, Kernel, KernelError, KernelOutput, NodeSpec, Role};
+use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
 use weave_core::value::{Value, ValueMap};
 
 /// The catalog kinds this crate provides.
@@ -375,23 +377,74 @@ impl Kernel for VeilSolve {
 
 /// The catalog entries (`weave_core::kernels::Catalog::add`).
 pub fn entries() -> Vec<Entry> {
-    vec![Entry {
-        kind: "veil.solve",
-        spec: NodeSpec::new("VeilSolve")
-            .titled("Solve")
-            .about(
-                "Veil",
-                Some("Solve"),
-                "S-matrix solve of a structure over a wavelength grid (native, on the navette crate)",
-                &["veil", "optics", "thin film", "native"],
-            )
-            .input("structure", "veil_structure")
-            .input("wavelengths", "ndarray")
-            .input("angles", "ndarray")
-            .output("spectra", "veil_spectra")
-            .param("family", Role::Internal, "rt")
-            .param("coherence", Role::Internal, "front_block")
-            .param("angle", Role::Internal, 0.0),
-        make: || Box::new(VeilSolve),
-    }]
+    let port = |name: &str, datatype: &str| PortDecl {
+        name: name.into(),
+        datatype: datatype.into(),
+        description: String::new(),
+    };
+    let choice = |name: &str, label: &str, opts: &[&str]| ControlDecl {
+        kind: "choice".into(),
+        name: Some(name.into()),
+        label: Some(label.into()),
+        description: Some(String::new()),
+        role: Some("INTERNAL".into()),
+        datatype: Some("string".into()),
+        persisted: Some(true),
+        default: Some(json!(opts[0])),
+        options: Some(
+            opts.iter()
+                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), children: Vec::new() })
+                .collect(),
+        ),
+        option_pairs: Some(vec![false; opts.len()]),
+        debounce_ms: Some(0),
+        ..Default::default()
+    };
+    let coherence_names: Vec<&str> = COHERENCE_MODES.iter().map(|(n, _)| *n).collect();
+    let decl = Declaration {
+        format: FORMAT.into(),
+        kind: "VeilSolve".into(),
+        module: "veil.solve".into(),
+        language: "rust".into(),
+        provider: "native".into(),
+        source: "native".into(),
+        meta: Meta {
+            name: Some("Solve".into()),
+            title: Some("Solve".into()),
+            class: Some("Veil".into()),
+            subclass: Some("Solve".into()),
+            description: Some(
+                "S-matrix solve of a structure over a wavelength grid (native, on the navette crate)".into(),
+            ),
+            tags: vec!["veil".into(), "optics".into(), "thin film".into(), "native".into()],
+            ..Default::default()
+        },
+        execution: "native".into(),
+        inputs: vec![port("structure", "veil_structure"), port("wavelengths", "ndarray"), port("angles", "ndarray")],
+        outputs: vec![port("spectra", "veil_spectra")],
+        controls: vec![
+            choice("family", "Family", &FAMILIES),
+            choice("coherence", "Coherence", &coherence_names),
+            ControlDecl {
+                kind: "float".into(),
+                name: Some("angle".into()),
+                label: Some("Angle".into()),
+                description: Some(String::new()),
+                role: Some("INTERNAL".into()),
+                datatype: Some("float".into()),
+                persisted: Some(true),
+                default: Some(json!(0.0)),
+                minimum: Some(0.0),
+                maximum: Some(90.0),
+                step: Some(1.0),
+                decimals: Some(2),
+                suffix: Some(" deg".into()),
+                debounce_ms: Some(0),
+                ..Default::default()
+            },
+        ],
+        native_kernel: Some("veil.solve".into()),
+        ..Default::default()
+    };
+    vec![Entry::new("veil.solve", decl, || Box::new(VeilSolve))]
 }

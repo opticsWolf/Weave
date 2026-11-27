@@ -1,10 +1,11 @@
-package weave:node@1.1.0;
+package weave:node@1.3.0;
 
 /// The values a kernel reads and writes, and what it declares.
 ///
 /// 1.1 adds to 1.0: a guest can make a blob (its constructor), and read
 /// an array's dtype, shape and element bytes directly, without decoding
 /// Arrow IPC.
+/// 1.3 adds UI hook effects (`ui-effect`) and `hook-outcome`.
 interface types {
   /// A large value: an array with Arrow's memory layout. `len` and `read`
   /// give it as an Arrow IPC stream (1.0); `dtype`, `shape` and
@@ -57,5 +58,22 @@ interface types {
     params-schema: string,
     state-api: u32,
     capabilities: list<string>,
+  }
+
+  /// UI effects emitted by `on-action` and `on-finished` hooks (1.3).
+  variant ui-effect {
+    execute,
+    display(tuple<string, value>),
+    set(tuple<string, value>),
+    enabled(tuple<string, bool>),
+    label(tuple<string, string>),
+    busy(bool),
+    pulse(tuple<string, value>),
+  }
+
+  /// Result of `on-action` or `on-finished` (1.3).
+  record hook-outcome {
+    effects: list<ui-effect>,
+    state: option<string>,
   }
 }

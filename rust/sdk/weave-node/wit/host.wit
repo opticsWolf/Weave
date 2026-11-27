@@ -1,7 +1,9 @@
-package weave:node@1.1.0;
+package weave:node@1.3.0;
 
 /// What the host gives a running kernel.
 interface host {
+  use types.{value};
+
   /// The node's status line.
   status: func(text: string);
   /// Progress of this evaluation, 0.0 to 1.0.
@@ -13,4 +15,12 @@ interface host {
   /// the next `compute`, is saved with the document, and is carried across
   /// a reload through `migrate`.
   set-state: func(state: string);
+  /// Update a named display readout mid-compute (1.3).
+  display: func(name: string, val: value);
+  /// Report progress with an optional status message (1.3).
+  progress-labeled: func(done: f32, message: option<string>);
+  /// Emit a live stream chunk on `port` mid-compute (1.3).
+  %stream: func(port: string, val: value);
+  /// Fire an executive pulse on `port` (1.3).
+  pulse: func(port: string);
 }

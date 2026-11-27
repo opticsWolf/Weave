@@ -8,7 +8,14 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use weave_core::declaration::Declaration;
-use weave_node::{Host, Value};
+use weave_node::{Host, UiEffect, Value};
+
+/// Effects and optional state delta returned by a 1.3 `on_action` or `on_finished` hook.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HookOutcome {
+    pub effects: Vec<UiEffect>,
+    pub state: Option<String>,
+}
 
 /// One loaded artefact (a component, a library, an executable): its
 /// declarations, and the calls the contract has.
@@ -49,6 +56,51 @@ pub trait Backend: Send + Sync {
     /// Node *instance* is gone: drop whatever live instance is kept for it.
     fn release(&self, instance: u64) {
         let _ = instance;
+    }
+    /// Whether this backend supports `weave-node 1.3` interactive and dynamic hooks.
+    fn supports_hooks(&self) -> bool {
+        false
+    }
+    /// Reduce dynamic `structure_keys` values to JSON facts (1.3).
+    fn facts(
+        &self,
+        kind: &str,
+        _values: Vec<(String, Value)>,
+        _state: Option<String>,
+    ) -> Result<Json, String> {
+        Err(format!("{kind} ({}) does not support facts", self.revision()))
+    }
+    /// Compute variable `Structure` JSON (`{"inputs", "outputs", "controls"}`) from *facts* (1.3).
+    fn structure(
+        &self,
+        kind: &str,
+        _facts: &Json,
+        _state: Option<String>,
+    ) -> Result<Json, String> {
+        Err(format!("{kind} ({}) does not support structure", self.revision()))
+    }
+    /// Invoke an `Action` button handler on *kind* (1.3).
+    fn on_action(
+        &self,
+        kind: &str,
+        _instance: Option<u64>,
+        _action: &str,
+        _params: serde_json::Map<String, Json>,
+        _cached: Vec<(String, Value)>,
+        _state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        Err(format!("{kind} ({}) does not support on_action", self.revision()))
+    }
+    /// Invoke the `on_finished` lifecycle hook on *kind* (1.3).
+    fn on_finished(
+        &self,
+        kind: &str,
+        _instance: Option<u64>,
+        _params: serde_json::Map<String, Json>,
+        _cached: Vec<(String, Value)>,
+        _state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        Err(format!("{kind} ({}) does not support on_finished", self.revision()))
     }
     /// Bring *state* of *kind* from state api *from*.
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String>;

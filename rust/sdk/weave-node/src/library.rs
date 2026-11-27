@@ -10,12 +10,14 @@
 use std::ffi::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use crate::abi::{self, Packed, WeaveBytes, WeaveHost, WeaveNamed, WeaveResult};
-use crate::{Ctx, Host, Inputs, Plugin};
+use serde_json::{json, Value as Json};
+
+use crate::abi::{self, Packed, WeaveBytes, WeaveHost, WeaveHost13, WeaveNamed, WeaveResult};
+use crate::{Ctx, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 /// `weave_node_revision`: NUL-terminated, static.
 pub fn revision() -> *const c_char {
-    static REV: &[u8] = b"weave-node 1.1\0";
+    static REV: &[u8] = b"weave-node 1.3\0";
     debug_assert_eq!(&REV[..REV.len() - 1], crate::REVISION.as_bytes());
     REV.as_ptr() as *const c_char
 }
@@ -49,7 +51,7 @@ pub unsafe fn declarations(plugin: &Plugin, out: *mut WeaveResult) {
     guard(out, || Ok((Packed::default(), plugin.declarations_json())));
 }
 
-/// The host's callbacks as a [`Host`].
+/// The 1.1 host's callbacks as a [`Host`].
 struct CHost<'a>(&'a WeaveHost);
 
 impl Host for CHost<'_> {
@@ -73,6 +75,125 @@ impl Host for CHost<'_> {
     }
 }
 
+/// The 1.3 host's callbacks as a [`Host`].
+struct CHost13<'a>(&'a WeaveHost13);
+
+impl Host for CHost13<'_> {
+    fn status(&mut self, text: &str) {
+        if let Some(f) = self.0.base.status {
+            unsafe { f(self.0.base.ctx, WeaveBytes::of(text.as_bytes())) }
+        }
+    }
+    fn progress(&mut self, done: f32) {
+        if let Some(f) = self.0.base.progress {
+            unsafe { f(self.0.base.ctx, done) }
+        }
+    }
+    fn cancelled(&self) -> bool {
+        self.0.base.cancelled.map(|f| unsafe { f(self.0.base.ctx) }).unwrap_or(false)
+    }
+    fn set_state(&mut self, state: &str) {
+        if let Some(f) = self.0.base.set_state {
+            unsafe { f(self.0.base.ctx, WeaveBytes::of(state.as_bytes())) }
+        }
+    }
+    fn display(&mut self, name: &str, value: &Value) {
+        if let Some(f) = self.0.display {
+            abi::with_weave_value(value, |wv| unsafe {
+                f(self.0.base.ctx, WeaveBytes::of(name.as_bytes()), wv as *mut _)
+            });
+        }
+    }
+    fn progress_labeled(&mut self, done: f32, message: Option<&str>) {
+        if let Some(f) = self.0.progress_labeled {
+            let msg = message.unwrap_or("");
+            unsafe { f(self.0.base.ctx, done, WeaveBytes::of(msg.as_bytes())) }
+        } else {
+            self.progress(done);
+        }
+    }
+    fn stream(&mut self, port: &str, value: &Value) {
+        if let Some(f) = self.0.stream {
+            abi::with_weave_value(value, |wv| unsafe {
+                f(self.0.base.ctx, WeaveBytes::of(port.as_bytes()), wv as *mut _)
+            });
+        }
+    }
+    fn pulse(&mut self, port: &str) {
+        if let Some(f) = self.0.pulse {
+            unsafe { f(self.0.base.ctx, WeaveBytes::of(port.as_bytes())) }
+        }
+    }
+}
+
+fn parse_params(params: WeaveBytes) -> Result<serde_json::Map<String, Json>, String> {
+    unsafe {
+        match params.text()?.trim() {
+            "" => Ok(serde_json::Map::new()),
+            text => match serde_json::from_str(text).map_err(|e| format!("parameters: {e}"))? {
+                Json::Object(m) => Ok(m),
+                _ => Err("parameters are a JSON object".into()),
+            },
+        }
+    }
+}
+
+fn encode_hook_outcome(ui: NodeUi) -> Result<(Packed, String), String> {
+    let mut packed = Packed::default();
+    let mut effects = Vec::with_capacity(ui.effects.len());
+    let mut encode_val = |v: &Value| -> Result<Json, String> {
+        match v {
+            Value::Array(_) => {
+                let idx = packed.items.len();
+                packed.push(&format!("__effect_{idx}"), v)?;
+                Ok(json!({"array_output": idx}))
+            }
+            other => Ok(json!({"value": other.to_json()})),
+        }
+    };
+    for eff in &ui.effects {
+        let j = match eff {
+            UiEffect::Execute => json!({"kind": "execute"}),
+            UiEffect::Display(name, val) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("kind".into(), json!("display"));
+                obj.insert("name".into(), json!(name));
+                if let Json::Object(extra) = encode_val(val)? {
+                    obj.extend(extra);
+                }
+                Json::Object(obj)
+            }
+            UiEffect::Set(name, val) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("kind".into(), json!("set"));
+                obj.insert("name".into(), json!(name));
+                if let Json::Object(extra) = encode_val(val)? {
+                    obj.extend(extra);
+                }
+                Json::Object(obj)
+            }
+            UiEffect::Enabled(name, en) => json!({"kind": "enabled", "name": name, "enabled": en}),
+            UiEffect::Label(name, text) => json!({"kind": "label", "name": name, "text": text}),
+            UiEffect::Busy(b) => json!({"kind": "busy", "busy": b}),
+            UiEffect::Pulse(port, val) => {
+                let mut obj = serde_json::Map::new();
+                obj.insert("kind".into(), json!("pulse"));
+                obj.insert("port".into(), json!(port));
+                if let Json::Object(extra) = encode_val(val)? {
+                    obj.extend(extra);
+                }
+                Json::Object(obj)
+            }
+        };
+        effects.push(j);
+    }
+    let payload = json!({
+        "effects": effects,
+        "state": ui.changed_state(),
+    });
+    Ok((packed, payload.to_string()))
+}
+
 /// `weave_node_compute`.
 ///
 /// # Safety
@@ -92,13 +213,7 @@ pub unsafe fn compute(
     guard(out, || {
         let kind = kind.text()?;
         let ports = abi::take_all(inputs, count)?;
-        let params = match params.text()?.trim() {
-            "" => serde_json::Map::new(),
-            text => match serde_json::from_str(text).map_err(|e| format!("parameters: {e}"))? {
-                serde_json::Value::Object(m) => m,
-                _ => return Err("parameters are a JSON object".into()),
-            },
-        };
+        let params = parse_params(params)?;
         let state = if state.is_null() { None } else { Some((*state).text()?) };
         let mut no_host = crate::NoHost;
         let mut chost;
@@ -118,6 +233,44 @@ pub unsafe fn compute(
     });
 }
 
+/// `weave_node_compute_13` (1.3 resident + extended host callbacks).
+///
+/// # Safety
+/// Valid spans, `count` inputs, valid `host` (or NULL) and `out`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn compute_13(
+    plugin: &Plugin,
+    instance: u64,
+    kind: WeaveBytes,
+    inputs: *mut WeaveNamed,
+    count: usize,
+    params: WeaveBytes,
+    state: *const WeaveBytes,
+    host: *const WeaveHost13,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let ports = abi::take_all(inputs, count)?;
+        let params = parse_params(params)?;
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let mut no_host = crate::NoHost;
+        let mut chost;
+        let h: &mut dyn Host = if host.is_null() {
+            &mut no_host
+        } else {
+            chost = CHost13(&*host);
+            &mut chost
+        };
+        let outputs = plugin.compute_instance(instance, &kind, &Inputs::new(ports, params), h, state)?;
+        let mut packed = Packed::default();
+        for (name, value) in &outputs.0 {
+            packed.push(name, value)?;
+        }
+        Ok((packed, String::new()))
+    });
+}
+
 /// `weave_node_migrate`.
 ///
 /// # Safety
@@ -127,5 +280,105 @@ pub unsafe fn migrate(plugin: &Plugin, kind: WeaveBytes, from: u32, state: Weave
         let kind = kind.text()?;
         let state = state.text()?;
         Ok((Packed::default(), plugin.migrate(&kind, from, &state)?))
+    });
+}
+
+/// `weave_node_facts` (1.3).
+///
+/// # Safety
+/// Valid spans and `out`.
+pub unsafe fn facts(
+    plugin: &Plugin,
+    kind: WeaveBytes,
+    values: *mut WeaveNamed,
+    count: usize,
+    state: *const WeaveBytes,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let ports = abi::take_all(values, count)?;
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let res = plugin.facts(&kind, &Inputs::new(ports, serde_json::Map::new()), state.as_deref())?;
+        Ok((Packed::default(), res.to_string()))
+    });
+}
+
+/// `weave_node_structure` (1.3).
+///
+/// # Safety
+/// Valid spans and `out`.
+pub unsafe fn structure(
+    plugin: &Plugin,
+    kind: WeaveBytes,
+    facts_json: WeaveBytes,
+    state: *const WeaveBytes,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let facts_text = facts_json.text()?;
+        let facts: Json = if facts_text.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&facts_text).map_err(|e| format!("facts: {e}"))?
+        };
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let s = plugin.structure(&kind, &facts, state.as_deref())?;
+        Ok((Packed::default(), s.to_json().to_string()))
+    });
+}
+
+/// `weave_node_on_action` (1.3).
+///
+/// # Safety
+/// Valid spans and `out`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn on_action(
+    plugin: &Plugin,
+    kind: WeaveBytes,
+    instance: u64,
+    action: WeaveBytes,
+    params: WeaveBytes,
+    cached: *mut WeaveNamed,
+    cached_count: usize,
+    state: *const WeaveBytes,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let action = action.text()?;
+        let params = parse_params(params)?;
+        let ports = abi::take_all(cached, cached_count)?;
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let inst = (instance != 0).then_some(instance);
+        let ui = plugin.on_action(&kind, inst, &action, &Inputs::new(ports, params), state.as_deref())?;
+        encode_hook_outcome(ui)
+    });
+}
+
+/// `weave_node_on_finished` (1.3).
+///
+/// # Safety
+/// Valid spans and `out`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn on_finished(
+    plugin: &Plugin,
+    kind: WeaveBytes,
+    instance: u64,
+    params: WeaveBytes,
+    cached: *mut WeaveNamed,
+    cached_count: usize,
+    state: *const WeaveBytes,
+    out: *mut WeaveResult,
+) {
+    guard(out, || {
+        let kind = kind.text()?;
+        let params = parse_params(params)?;
+        let ports = abi::take_all(cached, cached_count)?;
+        let state = if state.is_null() { None } else { Some((*state).text()?) };
+        let inst = (instance != 0).then_some(instance);
+        let ui = plugin.on_finished(&kind, inst, &Inputs::new(ports, params), state.as_deref())?;
+        encode_hook_outcome(ui)
     });
 }

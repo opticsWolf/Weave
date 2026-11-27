@@ -20,9 +20,10 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rayon::prelude::*;
 use weave_node::prelude::*;
 use weave_node::json;
+
+pub mod parity;
 
 /// Multiplies a signal by a gain.
 #[derive(Default, Node)]
@@ -88,7 +89,7 @@ fn serde_total(state: &str) -> Result<f64, String> {
 /// Spreads work over the thread allowance.
 #[derive(Default, Node)]
 #[node(kind = "DemoSpin", class = "Demo", state_api = 1,
-       example = r#"{"params": {"work": 60000000}, "tolerance": 1e-6}"#)]
+       example = r#"{"params": {"work": 160000000}, "tolerance": 1e-6}"#)]
 pub struct Spin {
     #[param(default = 2_000_000, min = 1.0, max = 1.0e9, label = "Work")]
     work: i64,
@@ -117,21 +118,18 @@ impl Compute for Spin {
         }
         let seen = Mutex::new(HashSet::new());
         let n = self.work.max(1) as u64;
-        let chunks = (ctx.threads() as u64 * 8).max(1);
-        let sum: f64 = ctx.pool().install(|| {
-            (0..chunks)
-                .into_par_iter()
-                .map(|c| {
-                    seen.lock().unwrap().insert(std::thread::current().id());
-                    let (lo, hi) = (c * n / chunks, (c + 1) * n / chunks);
-                    let mut s = 0.0f64;
-                    for i in lo..hi {
-                        s += ((i as f64) * 1e-6).sin().abs();
-                    }
-                    s
-                })
-                .sum()
+        let parts = ctx.pool().broadcast(|b| {
+            seen.lock().unwrap().insert(std::thread::current().id());
+            let count = b.num_threads().max(1) as u64;
+            let idx = b.index() as u64;
+            let (lo, hi) = (idx * n / count, (idx + 1) * n / count);
+            let mut s = 0.0f64;
+            for i in lo..hi {
+                s += ((i as f64) * 1e-6).sin().abs();
+            }
+            s
         });
+        let sum: f64 = parts.into_iter().sum();
         self.sum = sum;
         self.threads = seen.into_inner().unwrap().len() as i64;
         self.allowance = ctx.threads() as i64;

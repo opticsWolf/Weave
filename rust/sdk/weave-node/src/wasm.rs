@@ -1,7 +1,7 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The WASM component binding: the `weave:node@1.1` world.
+//! The WASM component binding: the `weave:node@1.3` world.
 //!
 //! [`crate::export!`] implements the world's exports on `wasm32` by
 //! calling [`describe`] and [`compute`] here. An input array is read from
@@ -23,11 +23,13 @@ pub mod bindings {
 use std::sync::Arc;
 
 use bindings::weave::node::host;
-use bindings::weave::node::types::{Blob, Declaration, Port, Value as WitValue};
+use bindings::weave::node::types::{
+    Blob, Declaration, HookOutcome, Port, UiEffect as WitUiEffect, Value as WitValue,
+};
 use serde_json::Value as Json;
 use weave_array::{Array, Buffer, DType};
 
-use crate::{Ctx, Host, Inputs, Plugin, Value};
+use crate::{Ctx, Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 struct WitHost;
 
@@ -43,6 +45,18 @@ impl Host for WitHost {
     }
     fn set_state(&mut self, state: &str) {
         host::set_state(state);
+    }
+    fn display(&mut self, name: &str, value: &Value) {
+        host::display(name, to_wit(value));
+    }
+    fn progress_labeled(&mut self, done: f32, message: Option<&str>) {
+        host::progress_labeled(done, message);
+    }
+    fn stream(&mut self, port: &str, value: &Value) {
+        host::stream(port, to_wit(value));
+    }
+    fn pulse(&mut self, port: &str) {
+        host::pulse(port);
     }
 }
 
@@ -114,6 +128,34 @@ fn to_wit(v: &Value) -> WitValue {
     }
 }
 
+fn parse_params(params: &str) -> Result<serde_json::Map<String, Json>, String> {
+    match serde_json::from_str::<Json>(if params.trim().is_empty() { "{}" } else { params }) {
+        Ok(Json::Object(m)) => Ok(m),
+        Ok(_) => Err("parameters are a JSON object".into()),
+        Err(e) => Err(format!("parameters: {e}")),
+    }
+}
+
+fn to_wit_outcome(ui: NodeUi) -> HookOutcome {
+    let effects = ui
+        .effects
+        .iter()
+        .map(|eff| match eff {
+            UiEffect::Execute => WitUiEffect::Execute,
+            UiEffect::Display(name, val) => WitUiEffect::Display((name.clone(), to_wit(val))),
+            UiEffect::Set(name, val) => WitUiEffect::Set((name.clone(), to_wit(val))),
+            UiEffect::Enabled(name, en) => WitUiEffect::Enabled((name.clone(), *en)),
+            UiEffect::Label(name, text) => WitUiEffect::Label((name.clone(), text.clone())),
+            UiEffect::Busy(b) => WitUiEffect::Busy(*b),
+            UiEffect::Pulse(port, val) => WitUiEffect::Pulse((port.clone(), to_wit(val))),
+        })
+        .collect();
+    HookOutcome {
+        effects,
+        state: ui.changed_state().map(str::to_string),
+    }
+}
+
 /// `compute`.
 pub fn compute(
     plugin: &Plugin,
@@ -123,13 +165,84 @@ pub fn compute(
     state: Option<String>,
 ) -> Result<Vec<(String, WitValue)>, String> {
     let ports = inputs.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
-    let params = match serde_json::from_str::<Json>(if params.trim().is_empty() { "{}" } else { &params }) {
-        Ok(Json::Object(m)) => m,
-        Ok(_) => return Err("parameters are a JSON object".into()),
-        Err(e) => return Err(format!("parameters: {e}")),
-    };
+    let params = parse_params(&params)?;
     let mut host = WitHost;
     let mut ctx = Ctx::new(&mut host, state);
     let outputs = plugin.compute(&kind, &Inputs::new(ports, params), &mut ctx)?;
     Ok(outputs.0.iter().map(|(n, v)| (n.clone(), to_wit(v))).collect())
+}
+
+/// `compute-instance` (1.3).
+pub fn compute_instance(
+    plugin: &Plugin,
+    instance: u64,
+    kind: String,
+    inputs: Vec<(String, WitValue)>,
+    params: String,
+    state: Option<String>,
+) -> Result<Vec<(String, WitValue)>, String> {
+    let ports = inputs.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let params = parse_params(&params)?;
+    let mut host = WitHost;
+    let outputs = plugin.compute_instance(instance, &kind, &Inputs::new(ports, params), &mut host, state)?;
+    Ok(outputs.0.iter().map(|(n, v)| (n.clone(), to_wit(v))).collect())
+}
+
+/// `facts` (1.3).
+pub fn facts(
+    plugin: &Plugin,
+    kind: String,
+    values: Vec<(String, WitValue)>,
+    state: Option<String>,
+) -> Result<String, String> {
+    let ports = values.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let res = plugin.facts(&kind, &Inputs::new(ports, Default::default()), state.as_deref())?;
+    Ok(res.to_string())
+}
+
+/// `structure` (1.3).
+pub fn structure(
+    plugin: &Plugin,
+    kind: String,
+    facts_json: String,
+    state: Option<String>,
+) -> Result<String, String> {
+    let facts: Json = if facts_json.trim().is_empty() {
+        Json::Object(Default::default())
+    } else {
+        serde_json::from_str(&facts_json).map_err(|e| format!("facts: {e}"))?
+    };
+    let s = plugin.structure(&kind, &facts, state.as_deref())?;
+    Ok(s.to_json().to_string())
+}
+
+/// `on-action` (1.3).
+pub fn on_action(
+    plugin: &Plugin,
+    kind: String,
+    instance: Option<u64>,
+    action: String,
+    params: String,
+    cached: Vec<(String, WitValue)>,
+    state: Option<String>,
+) -> Result<HookOutcome, String> {
+    let params = parse_params(&params)?;
+    let ports = cached.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let ui = plugin.on_action(&kind, instance, &action, &Inputs::new(ports, params), state.as_deref())?;
+    Ok(to_wit_outcome(ui))
+}
+
+/// `on-finished` (1.3).
+pub fn on_finished(
+    plugin: &Plugin,
+    kind: String,
+    instance: Option<u64>,
+    params: String,
+    cached: Vec<(String, WitValue)>,
+    state: Option<String>,
+) -> Result<HookOutcome, String> {
+    let params = parse_params(&params)?;
+    let ports = cached.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
+    let ui = plugin.on_finished(&kind, instance, &Inputs::new(ports, params), state.as_deref())?;
+    Ok(to_wit_outcome(ui))
 }

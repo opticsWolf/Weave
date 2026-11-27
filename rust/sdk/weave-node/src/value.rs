@@ -305,3 +305,54 @@ impl IntoValue for Vec<i64> {
         Value::Array(Array::vector(self))
     }
 }
+
+impl FromValue for Vec<String> {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::Json(Json::Array(items)) => items
+                .iter()
+                .map(|item| match item {
+                    Json::String(s) => Ok(s.clone()),
+                    other => Ok(other.to_string()),
+                })
+                .collect(),
+            Value::Text(s) => {
+                if let Ok(Json::Array(items)) = serde_json::from_str::<Json>(s) {
+                    return items
+                        .iter()
+                        .map(|item| Ok(item.as_str().map(str::to_string).unwrap_or_else(|| item.to_string())))
+                        .collect();
+                }
+                Err(expected("a list of strings", v))
+            }
+            other => Err(expected("a list of strings", other)),
+        }
+    }
+}
+
+impl IntoValue for Vec<String> {
+    fn into_value(self) -> Value {
+        Value::Json(Json::Array(self.into_iter().map(Json::String).collect()))
+    }
+}
+
+impl FromValue for Vec<Vec<Json>> {
+    fn from_value(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::Json(Json::Array(rows)) => rows
+                .iter()
+                .map(|row| match row {
+                    Json::Array(cells) => Ok(cells.clone()),
+                    other => Err(format!("expected table row array, got {other}")),
+                })
+                .collect(),
+            other => Err(expected("a table (list of rows)", other)),
+        }
+    }
+}
+
+impl IntoValue for Vec<Vec<Json>> {
+    fn into_value(self) -> Value {
+        Value::Json(Json::Array(self.into_iter().map(Json::Array).collect()))
+    }
+}

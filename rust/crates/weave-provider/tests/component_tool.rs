@@ -23,7 +23,7 @@ fn the_entry_for_a_library_names_its_revision_and_kinds() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("[[component]]\nid = \"demo.kernels\"\nprovider = \"native\"\n"), "{text}");
-    assert!(text.contains("contract = \"weave-node 1.1\""), "{text}");
+    assert!(text.contains("contract = \"weave-node 1.3\""), "{text}");
     assert!(text.contains(r#"nodes = ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"]"#)
         || ["DemoCounter", "DemoFail", "DemoGain", "DemoSpin"].iter().all(|k| text.contains(&format!("{k:?}"))), "{text}");
     assert!(!text.contains("sha256"));
@@ -60,7 +60,7 @@ fn written_into_a_set_it_replaces_the_stale_entry_and_the_set_loads() {
         "[plugin]\nid = \"demo\"\nversion = \"0.1.0\"\nweave = \">=0.1, <0.2\"\n\n[capabilities]\nthreads = true\n\n\
          [[component]]\nid = \"demo.kernels\"\nprovider = \"native\"\npath = \"bin/old.so\"\ncontract = \"weave-node 1.0\"\n\
          nodes = [\"DemoGone\"]\n\n[[component]]\nid = \"demo.proc\"\nprovider = \"process\"\npath = \"bin/demo-kernels-process\"\n\
-         contract = \"weave-node 1.1\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n",
+         contract = \"weave-node 1.3\"\nnodes = [\"DemoCounter\", \"DemoFail\", \"DemoGain\", \"DemoSpin\"]\n",
     )
     .unwrap();
     let out = tool().arg(demo_library()).args(["--provider", "native", "--write"]).arg(&set).output().unwrap();

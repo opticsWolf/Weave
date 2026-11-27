@@ -65,7 +65,7 @@ fn failures_case(doc: &mut Doc) {
 fn a_native_library_loads_computes_and_keeps_failures_inside() {
     let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let root = scratch("lib");
-    write_set(&root, "demo", "native", &demo_library(), "weave-node 1.1", DEMO_KINDS);
+    write_set(&root, "demo", "native", &demo_library(), "weave-node 1.3", DEMO_KINDS);
     let mut host = host();
     let (components, report) = load(&mut host, &[root]);
     let line = report.get("demo").unwrap();
@@ -90,7 +90,7 @@ fn a_native_library_loads_computes_and_keeps_failures_inside() {
 fn a_child_process_computes_and_a_crash_takes_only_itself_down() {
     let _shared = BUDGET.read().unwrap_or_else(|e| e.into_inner());
     let root = scratch("proc");
-    write_set(&root, "demo", "process", &demo_process(), "weave-node 1.1", DEMO_KINDS);
+    write_set(&root, "demo", "process", &demo_process(), "weave-node 1.3", DEMO_KINDS);
     let mut host = host();
     let (components, report) = load(&mut host, &[root]);
     assert_eq!(report.get("demo").unwrap().outcome, Outcome::Loaded, "{:?}", report.summary());
@@ -136,7 +136,7 @@ fn a_library_built_against_another_revision_is_refused_naming_both() {
     let line = report.get("demo").unwrap();
     assert_eq!(line.outcome, Outcome::Refused);
     let msg = &line.findings.iter().find(|f| f.rule == "WL315").unwrap().message;
-    assert!(msg.contains("weave-node 1.0") && msg.contains("weave-node 1.1"), "{msg}");
+    assert!(msg.contains("weave-node 1.0") && msg.contains("weave-node 1.3"), "{msg}");
     assert!(components.registry.classes().is_empty());
 }
 
@@ -144,14 +144,14 @@ fn a_library_built_against_another_revision_is_refused_naming_both() {
 /// nothing starts while the swap waits, and the node then runs the new one.
 fn reload_waits_for_the_running_evaluation(provider: &str, artefact: std::path::PathBuf) {
     let root = scratch(&format!("busy-{provider}"));
-    let set = write_set(&root, "demo", provider, &artefact, "weave-node 1.1", DEMO_KINDS);
+    let set = write_set(&root, "demo", provider, &artefact, "weave-node 1.3", DEMO_KINDS);
     let mut host = host();
     let (mut components, report) = load(&mut host, &[root]);
     assert_eq!(report.get("demo").unwrap().outcome, Outcome::Loaded, "{:?}", report.summary());
     let mut doc = Doc::new(&components.registry);
     components.attach(doc.engine.clone());
     let spin = doc.add("DemoSpin");
-    doc.set(&spin, "delay_ms", Value::Int(400));
+    doc.set(&spin, "delay_ms", Value::Int(800));
     let id = doc.id(&spin);
     let before = components.backend("demo.kernels").unwrap().describe();
 
@@ -208,7 +208,7 @@ fn a_process_reload_waits_for_the_evaluation_in_flight() {
 fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
     let _alone = BUDGET.write().unwrap_or_else(|e| e.into_inner());
     let root = scratch("threads");
-    write_set(&root, "demo", "native", &demo_library(), "weave-node 1.1", DEMO_KINDS);
+    write_set(&root, "demo", "native", &demo_library(), "weave-node 1.3", DEMO_KINDS);
     let mut one = host();
     let mut components = weave_provider::Components::default();
     components.threads = 1;
@@ -221,7 +221,7 @@ fn an_allowance_sizes_the_kernels_pool_and_is_reserved_from_the_budget() {
 
     // The same build, loaded again with the whole budget: every core.
     let root = scratch("threads-all");
-    write_set(&root, "demo2", "native", &demo_library(), "weave-node 1.1", &[]);
+    write_set(&root, "demo2", "native", &demo_library(), "weave-node 1.3", &[]);
     let mut host = host();
     let (components, _) = load(&mut host, &[root]);
     let total = weave_core::budget::total() as i64;
@@ -268,7 +268,7 @@ fn settle() {
 fn editable_demo(dir: &std::path::Path) -> std::path::PathBuf {
     let src = workspace().join("plugins/demo-kernels");
     std::fs::create_dir_all(dir.join("src/bin")).unwrap();
-    for f in ["src/lib.rs", "src/bin/process.rs"] {
+    for f in ["src/lib.rs", "src/parity.rs", "src/bin/process.rs"] {
         std::fs::copy(src.join(f), dir.join(f)).unwrap();
     }
     let sdk = workspace().join("sdk/weave-node");
@@ -300,7 +300,7 @@ fn an_edited_crate_reloads_as_a_native_library_during_an_evaluation() {
     cargo_build(&manifest, &["--lib", "--features", "library"]);
     let built = guest_target().join("debug").join(lib_name("demo_kernels"));
     let root = work.join("sets");
-    let set = write_set(&root, "demo", "native", &built, "weave-node 1.1", DEMO_KINDS);
+    let set = write_set(&root, "demo", "native", &built, "weave-node 1.3", DEMO_KINDS);
     let artefact = set.join("bin").join(lib_name("demo_kernels"));
     let mut host = host();
     let (mut components, report) = load(&mut host, &[root]);

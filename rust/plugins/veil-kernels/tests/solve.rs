@@ -9,7 +9,6 @@ use std::sync::Arc;
 use serde_json::{json, Value as J};
 use veil_kernels::{entries, solve_arrays, FAMILIES};
 use weave_control::{native::NativeSession, Control};
-use weave_core::declaration::Declaration;
 use weave_core::kernels::Catalog;
 use weave_core::value::Value;
 
@@ -104,7 +103,7 @@ fn a_veil_graph_runs_through_the_control_api_with_no_python() {
     let decls = catalog
         .kinds()
         .into_iter()
-        .map(|k| Declaration::from_spec(k, &catalog.get(k).unwrap().spec))
+        .map(|k| catalog.get(k).unwrap().declaration.clone())
         .collect();
     let mut s = NativeSession::new(Arc::new(catalog), decls);
     let mut c = Control::new();

@@ -17,14 +17,16 @@
 //! state is migrated through the kernel's own `migrate` first
 //! ([`Kernel::adopt`]); a migration that fails keeps the old kernel.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
 use indexmap::IndexMap;
 use serde_json::Value as Json;
-use weave_core::node::{Context, Kernel, KernelError, KernelOutput};
+use weave_core::declaration::{ControlDecl, Declaration, PortDecl};
+use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, Shape, Ui};
 use weave_core::{Value, ValueMap};
-use weave_node::Value as Sdk;
+use weave_node::{UiEffect as SdkUiEffect, Value as Sdk};
 
 use crate::backend::Backend;
 use weave_core::budget;
@@ -117,6 +119,7 @@ pub fn from_sdk(v: Sdk) -> Value {
 struct EngineHost<'a> {
     ctx: &'a mut Context,
     state: &'a mut Option<String>,
+    pulses: &'a Mutex<Vec<String>>,
 }
 
 impl weave_node::Host for EngineHost<'_> {
@@ -126,23 +129,248 @@ impl weave_node::Host for EngineHost<'_> {
     fn progress(&mut self, done: f32) {
         self.ctx.progress((done.clamp(0.0, 1.0) * 100.0).round() as i32);
     }
+    fn progress_labeled(&mut self, done: f32, message: Option<&str>) {
+        if let Some(msg) = message.filter(|s| !s.is_empty()) {
+            self.ctx.display("status", Value::str(msg));
+        }
+        self.ctx.progress((done.clamp(0.0, 1.0) * 100.0).round() as i32);
+    }
     fn cancelled(&self) -> bool {
         self.ctx.is_cancelled()
     }
     fn set_state(&mut self, state: &str) {
         *self.state = Some(state.to_string());
     }
+    fn display(&mut self, name: &str, value: &Sdk) {
+        self.ctx.display(name, from_sdk(value.clone()));
+    }
+    fn stream(&mut self, port: &str, value: &Sdk) {
+        self.ctx.stream(port, from_sdk(value.clone()));
+    }
+    fn pulse(&mut self, port: &str) {
+        self.pulses.lock().unwrap_or_else(|e| e.into_inner()).push(port.to_string());
+    }
+}
+
+/// Splice a guest's `Structure` JSON (`{"inputs", "outputs", "controls"}`)
+/// into a static `Declaration`, recompute control binding roles, and validate
+/// invariants before returning the merged `Declaration`.
+pub(crate) fn splice_structure(decl: &Declaration, structure: &Json) -> Result<Declaration, String> {
+    let parse_ports = |key: &str| -> Result<Vec<PortDecl>, String> {
+        match structure.get(key) {
+            None | Some(Json::Null) => Ok(Vec::new()),
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("structure.{key}: {e}")),
+        }
+    };
+    let dyn_inputs = parse_ports("inputs")?;
+    let dyn_outputs = parse_ports("outputs")?;
+    let dyn_controls: Vec<ControlDecl> = match structure.get("controls") {
+        None | Some(Json::Null) => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("structure.controls: {e}"))?,
+    };
+
+    let mut merged = decl.clone();
+    merged.inputs.extend(dyn_inputs);
+    merged.outputs.extend(dyn_outputs);
+
+    let mut controls = Vec::with_capacity(decl.controls.len() + dyn_controls.len());
+    let mut placed = false;
+    for c in &decl.controls {
+        if c.kind == "dynamic" {
+            controls.extend(dyn_controls.clone());
+            placed = true;
+        } else {
+            controls.push(c.clone());
+        }
+    }
+    if !placed {
+        controls.extend(dyn_controls);
+    }
+
+    let in_names: HashSet<&str> = merged.inputs.iter().map(|p| p.name.as_str()).collect();
+    for c in &mut controls {
+        if c.is_layout() {
+            continue;
+        }
+        if c.kind == "action" || c.role.as_deref() == Some("ACTION") {
+            c.role = Some("ACTION".into());
+        } else if !c.is_value() {
+            c.role = Some("DISPLAY".into());
+        } else if let Some(name) = c.name.as_deref() {
+            c.role = Some(if in_names.contains(name) { "BIDIRECTIONAL" } else { "INTERNAL" }.into());
+        }
+    }
+    merged.controls = controls;
+
+    if let Err(errs) = merged.validate() {
+        return Err(errs.join("; "));
+    }
+
+    let mut seen_in = HashSet::new();
+    for p in &merged.inputs {
+        if !seen_in.insert(p.name.as_str()) {
+            return Err(format!("duplicate input name {:?}", p.name));
+        }
+    }
+    let mut seen_out = HashSet::new();
+    for p in &merged.outputs {
+        if !seen_out.insert(p.name.as_str()) {
+            return Err(format!("duplicate output name {:?}", p.name));
+        }
+    }
+    let mut seen_ctrl = HashSet::new();
+    for c in &merged.controls {
+        if let Some(name) = c.name.as_deref() {
+            if !seen_ctrl.insert(name) {
+                return Err(format!("duplicate control name {name:?}"));
+            }
+            if seen_out.contains(name) {
+                return Err(format!("control {name:?} shares its name with an output"));
+            }
+            if !c.is_value() && seen_in.contains(name) {
+                return Err(format!("non-value control {name:?} shares its name with an input"));
+            }
+        }
+    }
+
+    Ok(merged)
+}
+
+fn apply_sdk_effect(ui: &mut Ui, eff: SdkUiEffect) {
+    match eff {
+        SdkUiEffect::Execute => ui.execute(),
+        SdkUiEffect::Display(n, v) => ui.display(&n, from_sdk(v)),
+        SdkUiEffect::Set(n, v) => ui.set(&n, from_sdk(v)),
+        SdkUiEffect::Enabled(n, b) => ui.set_enabled(&n, b),
+        SdkUiEffect::Label(n, t) => ui.set_label(&n, &t),
+        SdkUiEffect::Busy(b) => ui.set_busy(b),
+        SdkUiEffect::Pulse(p, v) => ui.pulse(&p, from_sdk(v)),
+    }
+}
+
+struct PluginHooks {
+    backend: Arc<dyn Backend>,
+    decl: Arc<Declaration>,
+    kind: String,
+    resident: bool,
+    instance: u64,
+    state: Arc<Mutex<Option<String>>>,
+    live_ports: Arc<RwLock<Vec<(String, String)>>>,
+    live_outputs: Arc<RwLock<Vec<String>>>,
+    live_controls: Arc<RwLock<Vec<String>>>,
+    compute_pulses: Arc<Mutex<Vec<String>>>,
+}
+
+impl PluginHooks {
+    fn gather_ui(&self, ui: &Ui) -> Result<(serde_json::Map<String, Json>, Vec<(String, Sdk)>), KernelError> {
+        let mut params = serde_json::Map::new();
+        for name in self.live_controls.read().unwrap_or_else(|e| e.into_inner()).iter() {
+            if let Some(j) = ui.get(name).native().to_json() {
+                params.insert(name.clone(), j);
+            }
+        }
+        let mut cached = Vec::new();
+        for name in self.live_outputs.read().unwrap_or_else(|e| e.into_inner()).iter() {
+            let v = to_sdk(&ui.cached(name)).map_err(|e| KernelError::new(format!("cached {name:?}: {e}")))?;
+            cached.push((name.clone(), v));
+        }
+        Ok((params, cached))
+    }
+}
+
+impl Hooks for PluginHooks {
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        let (params, cached) = self.gather_ui(ui)?;
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let inst = self.resident.then_some(self.instance);
+        let outcome = self
+            .backend
+            .on_action(&self.kind, inst, name, params, cached, state)
+            .map_err(KernelError::new)?;
+        if let Some(new_state) = outcome.state {
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_state);
+        }
+        for eff in outcome.effects {
+            apply_sdk_effect(ui, eff);
+        }
+        Ok(())
+    }
+
+    fn on_finished(&self, ui: &mut Ui) -> Result<(), KernelError> {
+        let pulses = std::mem::take(&mut *self.compute_pulses.lock().unwrap_or_else(|e| e.into_inner()));
+        for port in pulses {
+            ui.pulse(&port, Value::Bool(true));
+        }
+        if !self.backend.supports_hooks() {
+            return Ok(());
+        }
+        let (params, cached) = self.gather_ui(ui)?;
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let inst = self.resident.then_some(self.instance);
+        let outcome = self
+            .backend
+            .on_finished(&self.kind, inst, params, cached, state)
+            .map_err(KernelError::new)?;
+        if let Some(new_state) = outcome.state {
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(new_state);
+        }
+        for eff in outcome.effects {
+            apply_sdk_effect(ui, eff);
+        }
+        Ok(())
+    }
+
+    fn wants_finished(&self) -> bool {
+        self.backend.supports_hooks() || !self.compute_pulses.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
+        let mut pairs = Vec::with_capacity(values.len());
+        for (name, val) in values.iter() {
+            let sdk = to_sdk(val).map_err(|e| KernelError::new(format!("facts {name:?}: {e}")))?;
+            pairs.push((name.clone(), sdk));
+        }
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let json = self
+            .backend
+            .facts(&self.kind, pairs, state)
+            .map_err(KernelError::new)?;
+        Ok(Value::from_json(&json))
+    }
+
+    fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
+        let facts_json = facts.to_json().unwrap_or(Json::Null);
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let structure_json = self
+            .backend
+            .structure(&self.kind, &facts_json, state)
+            .map_err(KernelError::new)?;
+        let merged = splice_structure(&self.decl, &structure_json).map_err(KernelError::new)?;
+        let new_ports: Vec<(String, String)> =
+            merged.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect();
+        let new_outputs: Vec<String> = merged.outputs.iter().map(|p| p.name.clone()).collect();
+        let new_controls: Vec<String> = merged.controls.iter().filter_map(|c| c.name.clone()).collect();
+        let spec = merged.to_spec();
+        *self.live_ports.write().unwrap_or_else(|e| e.into_inner()) = new_ports;
+        *self.live_outputs.write().unwrap_or_else(|e| e.into_inner()) = new_outputs;
+        *self.live_controls.write().unwrap_or_else(|e| e.into_inner()) = new_controls;
+        Ok(Shape { inputs: spec.inputs, outputs: spec.outputs, params: spec.params })
+    }
 }
 
 /// The kernel of one node of a plugin kind.
 pub struct PluginKernel {
     backend: Arc<dyn Backend>,
+    decl: Option<Arc<Declaration>>,
     kind: String,
+    resident: bool,
     /// The kind's input ports and their types: the rest of the gathered
     /// values are parameters.
-    ports: Vec<(String, String)>,
+    live_ports: Arc<RwLock<Vec<(String, String)>>>,
+    live_outputs: Arc<RwLock<Vec<String>>>,
+    live_controls: Arc<RwLock<Vec<String>>>,
     state_api: u32,
-    state: Option<String>,
+    state: Arc<Mutex<Option<String>>>,
     /// State of another api that could not be migrated (kept, so saving
     /// the node writes it back unchanged), and why.
     stale: Option<(u32, String, String)>,
@@ -150,21 +378,59 @@ pub struct PluginKernel {
     /// resident kind keeps one live instance per number until the kernel
     /// is dropped.
     instance: u64,
+    /// Pulses emitted via `ctx.pulse(...)` during `compute()`, drained by
+    /// `PluginHooks::on_finished`.
+    compute_pulses: Arc<Mutex<Vec<String>>>,
 }
 
 /// The next [`PluginKernel::instance`].
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
 
 impl PluginKernel {
+    pub fn from_declaration(backend: Arc<dyn Backend>, decl: Arc<Declaration>) -> Self {
+        Self::from_declarations(backend, decl, None)
+    }
+
+    pub fn from_declarations(
+        backend: Arc<dyn Backend>,
+        decl: Arc<Declaration>,
+        initial: Option<&Declaration>,
+    ) -> Self {
+        let active = initial.unwrap_or(decl.as_ref());
+        let ports = active.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect();
+        let outputs = active.outputs.iter().map(|p| p.name.clone()).collect();
+        let controls = active.controls.iter().filter_map(|c| c.name.clone()).collect();
+        let state_api = decl.state.api.max(0) as u32;
+        PluginKernel {
+            backend,
+            kind: decl.kind.clone(),
+            resident: decl.resident,
+            decl: Some(decl),
+            live_ports: Arc::new(RwLock::new(ports)),
+            live_outputs: Arc::new(RwLock::new(outputs)),
+            live_controls: Arc::new(RwLock::new(controls)),
+            state_api,
+            state: Arc::new(Mutex::new(None)),
+            stale: None,
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            compute_pulses: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
     pub fn new(backend: Arc<dyn Backend>, kind: &str, ports: Vec<(String, String)>, state_api: u32) -> Self {
         PluginKernel {
             backend,
+            decl: None,
             kind: kind.to_string(),
-            ports,
+            resident: false,
+            live_ports: Arc::new(RwLock::new(ports)),
+            live_outputs: Arc::new(RwLock::new(Vec::new())),
+            live_controls: Arc::new(RwLock::new(Vec::new())),
             state_api,
-            state: None,
+            state: Arc::new(Mutex::new(None)),
             stale: None,
             instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            compute_pulses: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -174,14 +440,14 @@ impl PluginKernel {
     }
 
     /// The text state the kernel holds.
-    pub fn state_text(&self) -> Option<&str> {
-        self.state.as_deref()
+    pub fn state_text(&self) -> Option<String> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn take_saved(&mut self, saved: &Value) -> Result<(), KernelError> {
         let (api, text) = match saved {
             Value::None => {
-                self.state = None;
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 self.stale = None;
                 return Ok(());
             }
@@ -190,7 +456,7 @@ impl PluginKernel {
             // holds: no plugin state, as the parameters and layout are in
             // the document part.
             Value::Map(m) if !m.contains_key("api") && m.contains_key("state_api") => {
-                self.state = None;
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 self.stale = None;
                 return Ok(());
             }
@@ -204,7 +470,7 @@ impl PluginKernel {
                 match (api, text) {
                     (Some(api), Some(text)) => (api, text),
                     (Some(_), None) => {
-                        self.state = None;
+                        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         return Ok(());
                     }
                     _ => return Err(KernelError::new("saved plugin state is {\"api\": n, \"state\": text}")),
@@ -215,13 +481,13 @@ impl PluginKernel {
             other => return Err(KernelError::new(format!("saved plugin state is not text: {other:?}"))),
         };
         if api == self.state_api {
-            self.state = Some(text);
+            *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
             self.stale = None;
             return Ok(());
         }
         match self.backend.migrate(&self.kind, api, &text) {
             Ok(migrated) => {
-                self.state = Some(migrated);
+                *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(migrated);
                 self.stale = None;
                 Ok(())
             }
@@ -236,14 +502,35 @@ impl Kernel for PluginKernel {
         true
     }
 
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        if !self.backend.supports_hooks() {
+            return None;
+        }
+        let decl = self.decl.clone()?;
+        Some(Arc::new(PluginHooks {
+            backend: self.backend.clone(),
+            decl,
+            kind: self.kind.clone(),
+            resident: self.resident,
+            instance: self.instance,
+            state: self.state.clone(),
+            live_ports: self.live_ports.clone(),
+            live_outputs: self.live_outputs.clone(),
+            live_controls: self.live_controls.clone(),
+            compute_pulses: self.compute_pulses.clone(),
+        }))
+    }
+
     fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
         if let Some((api, _, why)) = &self.stale {
             return Err(KernelError::new(format!("the saved state (api {api}) is not readable: {why}")));
         }
-        let mut ports = Vec::with_capacity(self.ports.len());
+        self.compute_pulses.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let port_defs = self.live_ports.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut ports = Vec::with_capacity(port_defs.len());
         let mut params = serde_json::Map::new();
         for (name, value) in inputs.iter() {
-            match self.ports.iter().find(|(p, _)| p == name) {
+            match port_defs.iter().find(|(p, _)| p == name) {
                 Some((_, datatype)) => {
                     // A list of numbers for an array port goes as an array,
                     // straight (not by way of JSON: a long signal costs a
@@ -265,19 +552,20 @@ impl Kernel for PluginKernel {
                 }
             }
         }
-        for (p, _) in &self.ports {
+        for (p, _) in &port_defs {
             if !ports.iter().any(|(n, _)| n == p) {
                 ports.push((p.clone(), Sdk::None));
             }
         }
         let _reserved = budget::reserve(self.backend.threads());
-        let mut state = self.state.clone();
+        let initial_state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut state = initial_state.clone();
         let result = {
-            let mut host = EngineHost { ctx, state: &mut state };
-            self.backend.compute_for(self.instance, &self.kind, ports, params, self.state.clone(), &mut host)
+            let mut host = EngineHost { ctx, state: &mut state, pulses: &self.compute_pulses };
+            self.backend.compute_for(self.instance, &self.kind, ports, params, initial_state, &mut host)
         };
         // State set before a failure is kept: the kernel said so.
-        self.state = state;
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
         let outputs = result.map_err(KernelError::new)?;
         let mut map: ValueMap = IndexMap::new();
         for (name, value) in outputs {
@@ -290,7 +578,8 @@ impl Kernel for PluginKernel {
         if let Some((api, text, _)) = &self.stale {
             return state_value(*api, Some(text));
         }
-        match &self.state {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match &*guard {
             None => Value::None,
             Some(text) => state_value(self.state_api, Some(text)),
         }
@@ -380,9 +669,9 @@ mod tests {
         }));
         let mut k = kernel();
         k.set_state(&record);
-        assert!(k.stale.is_none() && k.state.is_none(), "a session the Qt app saved opens");
+        assert!(k.stale.is_none() && k.state_text().is_none(), "a session the Qt app saved opens");
         k.set_state(&state_value(1, Some(&"s".to_string())));
-        assert_eq!(k.state_text(), Some("s"));
+        assert_eq!(k.state_text().as_deref(), Some("s"));
         k.set_state(&Value::from_json(&serde_json::json!({"state": "s"})));
         assert!(k.stale.is_some(), "a record without its api is still refused");
     }

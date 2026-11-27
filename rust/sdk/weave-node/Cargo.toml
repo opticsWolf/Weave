@@ -1,6 +1,6 @@
 [package]
 name = "weave-node"
-description = "The Rust guest SDK for Weave nodes (weave-node 1.1): one crate builds to a WASM component, a native library, a child process or a compiled-in kernel."
+description = "The Rust guest SDK for Weave nodes (weave-node 1.3): one crate builds to a WASM component, a native library, a child process or a compiled-in kernel."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,6 +17,7 @@ check-wasm = ["dep:wit-bindgen"]
 weave-array = { path = "../../crates/weave-array" }
 weave-node-macros = { path = "../weave-node-macros" }
 serde_json.workspace = true
+sha2.workspace = true
 rayon = { workspace = true, optional = true }
 wit-bindgen = { version = "0.46", optional = true }
 
@@ -28,3 +29,8 @@ memmap2 = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+weave-core = { path = "../../crates/weave-core" }
+weave-lint = { path = "../../crates/weave-lint" }
+weave-view = { path = "../../crates/weave-view", default-features = false }

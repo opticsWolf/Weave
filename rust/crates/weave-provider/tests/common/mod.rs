@@ -11,10 +11,13 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use weave_contracts::Policy;
+use weave_core::declaration::Declaration;
 use weave_core::document::Document;
 use weave_core::kernels::Catalog;
 use weave_core::{Engine, Factories, NodeFactory, Value};
+use weave_node::{Host as SdkHost, Inputs as SdkInputs, NodeUi as SdkNodeUi, Plugin as SdkPlugin, Value as SdkValue};
 use weave_plugin::{Always, Grants, Host, ProviderKind};
+use weave_provider::backend::{read_declarations, Backend, HookOutcome};
 use weave_provider::{Components, Registry};
 
 pub fn workspace() -> PathBuf {
@@ -32,6 +35,7 @@ pub fn cargo_build(manifest: &Path, args: &[&str]) -> std::time::Duration {
     let t = std::time::Instant::now();
     let out = Command::new(env!("CARGO"))
         .arg("build")
+        .arg("--offline")
         .arg("--manifest-path")
         .arg(manifest)
         .args(args)
@@ -219,5 +223,206 @@ pub fn floats(v: &Value) -> Vec<f64> {
         Value::Array(a) => a.to_f64(),
         Value::List(items) => items.iter().filter_map(Value::as_f64).collect(),
         other => panic!("not an array: {other:?}"),
+    }
+}
+
+/// Stage the `parity-kernels` fixture crate into `target/p4-guests/parity-crate`
+/// with the workspace `Cargo.lock` so building leaves `tests/fixtures/` clean.
+fn parity_manifest() -> PathBuf {
+    static M: OnceLock<PathBuf> = OnceLock::new();
+    M.get_or_init(|| {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/parity-kernels");
+        let dst = guest_target().join("parity-crate");
+        std::fs::create_dir_all(dst.join("src/bin")).unwrap();
+        std::fs::copy(src.join("src/bin/process.rs"), dst.join("src/bin/process.rs")).unwrap();
+        std::fs::copy(workspace().join("plugins/demo-kernels/src/parity.rs"), dst.join("src/parity.rs")).unwrap();
+        std::fs::write(dst.join("src/lib.rs"), "mod parity;\nweave_node::export!(parity::ParityNode);\n").unwrap();
+        let sdk = workspace().join("sdk/weave-node");
+        std::fs::write(
+            dst.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"parity-kernels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                 [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n\
+                 [features]\nlibrary = []\nprocess = []\ncheck-wasm = [\"weave-node/check-wasm\"]\n\n\
+                 [dependencies]\n\
+                 weave-node = {{ path = {:?}, features = [\"rayon\"] }}\n\n\
+                 [[bin]]\nname = \"parity-kernels-process\"\npath = \"src/bin/process.rs\"\nrequired-features = [\"process\"]\n\n\
+                 [workspace]\n",
+                sdk.display().to_string(),
+            ),
+        )
+        .unwrap();
+        std::fs::copy(workspace().join("Cargo.lock"), dst.join("Cargo.lock")).unwrap();
+        dst.join("Cargo.toml")
+    })
+    .clone()
+}
+
+/// `parity-kernels` built as a native library (`cdylib`).
+pub fn parity_library() -> PathBuf {
+    static P: OnceLock<PathBuf> = OnceLock::new();
+    P.get_or_init(|| {
+        cargo_build(&parity_manifest(), &["-p", "parity-kernels", "--lib", "--features", "library"]);
+        guest_target().join("debug").join(lib_name("parity_kernels"))
+    })
+    .clone()
+}
+
+/// `parity-kernels` built as a child-process executable.
+pub fn parity_process() -> PathBuf {
+    static P: OnceLock<PathBuf> = OnceLock::new();
+    P.get_or_init(|| {
+        cargo_build(&parity_manifest(), &["-p", "parity-kernels", "--features", "process", "--bin", "parity-kernels-process"]);
+        guest_target().join("debug").join(format!("parity-kernels-process{}", std::env::consts::EXE_SUFFIX))
+    })
+    .clone()
+}
+
+/// `parity-kernels` built as a `wasm32-wasip2` component (None if target unavailable).
+pub fn parity_wasm() -> Option<PathBuf> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| {
+        let manifest = parity_manifest();
+        let out = Command::new(env!("CARGO"))
+            .args(["build", "--offline", "--manifest-path"])
+            .arg(&manifest)
+            .args(["-p", "parity-kernels", "--lib", "--release", "--target", "wasm32-wasip2"])
+            .env("CARGO_TARGET_DIR", guest_target())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("may not be installed") || err.contains("target may not be installed") {
+                return None;
+            }
+            panic!("cargo build parity wasm:\n{err}");
+        }
+        Some(guest_target().join("wasm32-wasip2/release/parity_kernels.wasm"))
+    })
+    .clone()
+}
+
+/// Compiled-in Rust [`Backend`] wrapping a `&'static weave_node::Plugin` so
+/// compiled-in Rust runs through the exact same `KindEntry` + `PluginKernel` + `Doc`
+/// harness as `cdylib`, `process`, and `wasm32-wasip2`.
+pub struct InProcessBackend {
+    plugin: &'static SdkPlugin,
+    declarations: Vec<Declaration>,
+}
+
+impl InProcessBackend {
+    pub fn new(plugin: &'static SdkPlugin) -> Self {
+        let declarations = read_declarations(&plugin.declarations_json(), "native").unwrap();
+        InProcessBackend { plugin, declarations }
+    }
+}
+
+fn sdk_ui_to_outcome(ui: SdkNodeUi) -> HookOutcome {
+    let state = ui.changed_state().map(str::to_string);
+    HookOutcome { effects: ui.effects, state }
+}
+
+impl Backend for InProcessBackend {
+    fn describe(&self) -> String {
+        format!("compiled-in {} ({})", self.plugin.name, weave_node::REVISION)
+    }
+
+    fn revision(&self) -> &str {
+        weave_node::REVISION
+    }
+
+    fn declarations(&self) -> &[Declaration] {
+        &self.declarations
+    }
+
+    fn compute(
+        &self,
+        kind: &str,
+        inputs: Vec<(String, SdkValue)>,
+        params: serde_json::Map<String, serde_json::Value>,
+        state: Option<String>,
+        host: &mut dyn SdkHost,
+    ) -> Result<Vec<(String, SdkValue)>, String> {
+        self.plugin
+            .compute_instance(0, kind, &SdkInputs::new(inputs, params), host, state)
+            .map(|o| o.0)
+    }
+
+    fn compute_for(
+        &self,
+        instance: u64,
+        kind: &str,
+        inputs: Vec<(String, SdkValue)>,
+        params: serde_json::Map<String, serde_json::Value>,
+        state: Option<String>,
+        host: &mut dyn SdkHost,
+    ) -> Result<Vec<(String, SdkValue)>, String> {
+        self.plugin
+            .compute_instance(instance, kind, &SdkInputs::new(inputs, params), host, state)
+            .map(|o| o.0)
+    }
+
+    fn release(&self, instance: u64) {
+        self.plugin.release_instance(instance);
+    }
+
+    fn supports_hooks(&self) -> bool {
+        true
+    }
+
+    fn facts(
+        &self,
+        kind: &str,
+        values: Vec<(String, SdkValue)>,
+        state: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        self.plugin
+            .facts(kind, &SdkInputs::new(values, Default::default()), state.as_deref())
+    }
+
+    fn structure(
+        &self,
+        kind: &str,
+        facts: &serde_json::Value,
+        state: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        self.plugin
+            .structure(kind, facts, state.as_deref())
+            .map(|s| s.to_json())
+    }
+
+    fn on_action(
+        &self,
+        kind: &str,
+        instance: Option<u64>,
+        action: &str,
+        params: serde_json::Map<String, serde_json::Value>,
+        cached: Vec<(String, SdkValue)>,
+        state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        self.plugin
+            .on_action(kind, instance, action, &SdkInputs::new(cached, params), state.as_deref())
+            .map(sdk_ui_to_outcome)
+    }
+
+    fn on_finished(
+        &self,
+        kind: &str,
+        instance: Option<u64>,
+        params: serde_json::Map<String, serde_json::Value>,
+        cached: Vec<(String, SdkValue)>,
+        state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        self.plugin
+            .on_finished(kind, instance, &SdkInputs::new(cached, params), state.as_deref())
+            .map(sdk_ui_to_outcome)
+    }
+
+    fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {
+        self.plugin.migrate(kind, from, state)
+    }
+
+    fn threads(&self) -> usize {
+        weave_core::budget::total()
     }
 }

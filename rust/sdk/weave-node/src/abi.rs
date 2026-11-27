@@ -89,6 +89,16 @@ pub struct WeaveHost {
     pub set_state: Option<unsafe extern "C" fn(*mut c_void, WeaveBytes)>,
 }
 
+/// `WeaveHost13`: extended 1.3 callbacks into the host for one call.
+#[repr(C)]
+pub struct WeaveHost13 {
+    pub base: WeaveHost,
+    pub display: Option<unsafe extern "C" fn(*mut c_void, WeaveBytes, *mut WeaveValue)>,
+    pub progress_labeled: Option<unsafe extern "C" fn(*mut c_void, f32, WeaveBytes)>,
+    pub stream: Option<unsafe extern "C" fn(*mut c_void, WeaveBytes, *mut WeaveValue)>,
+    pub pulse: Option<unsafe extern "C" fn(*mut c_void, WeaveBytes)>,
+}
+
 /// `WeaveResult`: owned by the side that filled it until
 /// `weave_node_release`.
 #[repr(C)]
@@ -125,7 +135,13 @@ impl Packed {
     /// Append *value* under *name*; an array is exported without a copy.
     pub fn push(&mut self, name: &str, value: &Value) -> Result<(), String> {
         let name = self.keep(name.as_bytes());
-        let value = match value {
+        let value = self.build_value(value);
+        self.items.push(WeaveNamed { name, value });
+        Ok(())
+    }
+
+    pub fn build_value(&mut self, value: &Value) -> WeaveValue {
+        match value {
             Value::None => WeaveValue::scalar(WEAVE_NONE, 0, 0.0, WeaveBytes::EMPTY),
             Value::Bool(b) => WeaveValue::scalar(WEAVE_BOOL, *b as i64, 0.0, WeaveBytes::EMPTY),
             Value::Int(i) => WeaveValue::scalar(WEAVE_INT, *i, 0.0, WeaveBytes::EMPTY),
@@ -142,10 +158,44 @@ impl Packed {
                 let (schema, array) = ffi::export(a);
                 WeaveValue { tag: WEAVE_ARRAY, integer: 0, number: 0.0, text: WeaveBytes::EMPTY, schema, array }
             }
-        };
-        self.items.push(WeaveNamed { name, value });
-        Ok(())
+        }
     }
+}
+
+/// Convert a [`Value`] into a temporary [`WeaveValue`] (backed by `buf` for text/JSON).
+/// If `Value::Array`, the caller's callback must move the Arrow struct out or release it.
+pub fn with_weave_value<R>(value: &Value, f: impl FnOnce(&mut WeaveValue) -> R) -> R {
+    let text_buf: Vec<u8>;
+    let mut wv = match value {
+        Value::None => WeaveValue::scalar(WEAVE_NONE, 0, 0.0, WeaveBytes::EMPTY),
+        Value::Bool(b) => WeaveValue::scalar(WEAVE_BOOL, *b as i64, 0.0, WeaveBytes::EMPTY),
+        Value::Int(i) => WeaveValue::scalar(WEAVE_INT, *i, 0.0, WeaveBytes::EMPTY),
+        Value::Float(f) => WeaveValue::scalar(WEAVE_FLOAT, 0, *f, WeaveBytes::EMPTY),
+        Value::Text(s) => {
+            text_buf = s.as_bytes().to_vec();
+            WeaveValue::scalar(WEAVE_TEXT, 0, 0.0, WeaveBytes::of(&text_buf))
+        }
+        Value::Json(j) => {
+            text_buf = j.to_string().into_bytes();
+            WeaveValue::scalar(WEAVE_JSON, 0, 0.0, WeaveBytes::of(&text_buf))
+        }
+        Value::Array(a) => {
+            let (schema, array) = ffi::export(a);
+            WeaveValue { tag: WEAVE_ARRAY, integer: 0, number: 0.0, text: WeaveBytes::EMPTY, schema, array }
+        }
+    };
+    let res = f(&mut wv);
+    if wv.tag == WEAVE_ARRAY {
+        unsafe {
+            if let Some(rel) = wv.array.release {
+                rel(&mut wv.array as *mut FfiArray);
+            }
+            if let Some(rel) = wv.schema.release {
+                rel(&mut wv.schema as *mut FfiSchema);
+            }
+        }
+    }
+    res
 }
 
 /// Read a value, moving an array out of it (its `release` becomes NULL,

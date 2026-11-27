@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value as Json};
 
 use crate::wire::{self, Outgoing};
-use crate::{Ctx, Host, Inputs, Plugin};
+use crate::{Host, Inputs, NodeUi, Plugin, UiEffect, Value};
 
 type Out = Arc<Mutex<Box<dyn Write + Send>>>;
 
@@ -66,10 +66,69 @@ impl Host for ProcHost {
     fn set_state(&mut self, state: &str) {
         send(&self.out, &json!({"op": "set_state", "state": state}), &[]);
     }
+    fn display(&mut self, name: &str, value: &Value) {
+        let mut outgoing = Outgoing::new();
+        if let Ok(val) = outgoing.value(value) {
+            send(&self.out, &json!({"op": "display", "name": name, "value": val}), &outgoing.payload);
+        } else {
+            outgoing.discard();
+        }
+    }
+    fn progress_labeled(&mut self, done: f32, message: Option<&str>) {
+        match message {
+            Some(m) if !m.is_empty() => send(&self.out, &json!({"op": "progress", "done": done, "message": m}), &[]),
+            _ => self.progress(done),
+        }
+    }
+    fn stream(&mut self, port: &str, value: &Value) {
+        let mut outgoing = Outgoing::new();
+        if let Ok(val) = outgoing.value(value) {
+            send(&self.out, &json!({"op": "stream", "port": port, "value": val}), &outgoing.payload);
+        } else {
+            outgoing.discard();
+        }
+    }
+    fn pulse(&mut self, port: &str) {
+        send(&self.out, &json!({"op": "pulse", "port": port}), &[]);
+    }
 }
 
 fn error(out: &Out, message: &str) {
     send(out, &json!({"op": "error", "message": message}), &[]);
+}
+
+fn encode_hook_frame(ui: NodeUi) -> Result<(Json, Outgoing), String> {
+    let mut outgoing = Outgoing::new();
+    let mut effects = Vec::with_capacity(ui.effects.len());
+    for eff in &ui.effects {
+        let j = match eff {
+            UiEffect::Execute => json!({"kind": "execute"}),
+            UiEffect::Display(name, val) => {
+                let v = outgoing.value(val).inspect_err(|_| outgoing.discard())?;
+                json!({"kind": "display", "name": name, "value": v})
+            }
+            UiEffect::Set(name, val) => {
+                let v = outgoing.value(val).inspect_err(|_| outgoing.discard())?;
+                json!({"kind": "set", "name": name, "value": v})
+            }
+            UiEffect::Enabled(name, en) => json!({"kind": "enabled", "name": name, "enabled": en}),
+            UiEffect::Label(name, text) => json!({"kind": "label", "name": name, "text": text}),
+            UiEffect::Busy(b) => json!({"kind": "busy", "busy": b}),
+            UiEffect::Pulse(port, val) => {
+                let v = outgoing.value(val).inspect_err(|_| outgoing.discard())?;
+                json!({"kind": "pulse", "port": port, "value": v})
+            }
+        };
+        effects.push(j);
+    }
+    Ok((
+        json!({
+            "op": "hook_result",
+            "effects": effects,
+            "state": ui.changed_state(),
+        }),
+        outgoing,
+    ))
 }
 
 /// Serve *plugin* until the host says `bye` or closes the pipe.
@@ -113,9 +172,15 @@ pub fn serve(plugin: &'static Plugin) -> ! {
                     let ports = wire::read_values(&header["inputs"], &payload)?;
                     let params = header["params"].as_object().cloned().unwrap_or_default();
                     let state = header["state"].as_str().map(str::to_string);
+                    let instance = header.get("instance").and_then(Json::as_u64).unwrap_or(0);
                     let mut host = ProcHost { out: out.clone(), cancel: cancel.clone() };
-                    let mut ctx = Ctx::new(&mut host, state);
-                    let outputs = plugin.compute(kind, &Inputs::new(ports, params), &mut ctx)?;
+                    let outputs = plugin.compute_instance(
+                        instance,
+                        kind,
+                        &Inputs::new(ports, params),
+                        &mut host,
+                        state,
+                    )?;
                     let mut outgoing = Outgoing::new();
                     let values = outgoing.values(&outputs.0).inspect_err(|_| outgoing.discard())?;
                     Ok((values, outgoing))
@@ -123,6 +188,11 @@ pub fn serve(plugin: &'static Plugin) -> ! {
                 match run() {
                     Ok((values, outgoing)) => send(&out, &json!({"op": "result", "outputs": values}), &outgoing.payload),
                     Err(message) => error(&out, &message),
+                }
+            }
+            "release" => {
+                if let Some(instance) = header.get("instance").and_then(Json::as_u64) {
+                    plugin.release_instance(instance);
                 }
             }
             "migrate" => {
@@ -134,8 +204,77 @@ pub fn serve(plugin: &'static Plugin) -> ! {
                     Err(message) => error(&out, &message),
                 }
             }
-            "bye" => break,
-            other => error(&out, &format!("{other:?} is not an op of weave-node 1.1")),
+            "facts" => {
+                let run = || -> Result<Json, String> {
+                    let kind = header["kind"].as_str().ok_or("facts without a kind")?;
+                    let ports = match header.get("values") {
+                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
+                        _ => Vec::new(),
+                    };
+                    let state = header["state"].as_str();
+                    let facts = plugin.facts(kind, &Inputs::new(ports, Default::default()), state)?;
+                    Ok(json!({"op": "facts_result", "facts": facts}))
+                };
+                match run() {
+                    Ok(resp) => send(&out, &resp, &[]),
+                    Err(message) => error(&out, &message),
+                }
+            }
+            "structure" => {
+                let run = || -> Result<Json, String> {
+                    let kind = header["kind"].as_str().ok_or("structure without a kind")?;
+                    let facts = header.get("facts").cloned().unwrap_or_else(|| json!({}));
+                    let state = header["state"].as_str();
+                    let s = plugin.structure(kind, &facts, state)?;
+                    Ok(json!({"op": "structure_result", "structure": s.to_json()}))
+                };
+                match run() {
+                    Ok(resp) => send(&out, &resp, &[]),
+                    Err(message) => error(&out, &message),
+                }
+            }
+            "on_action" => {
+                let run = || -> Result<(Json, Outgoing), String> {
+                    let kind = header["kind"].as_str().ok_or("on_action without a kind")?;
+                    let instance = header.get("instance").and_then(Json::as_u64);
+                    let action = header["action"].as_str().ok_or("on_action without an action")?;
+                    let params = header["params"].as_object().cloned().unwrap_or_default();
+                    let cached = match header.get("cached") {
+                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
+                        _ => Vec::new(),
+                    };
+                    let state = header["state"].as_str();
+                    let ui = plugin.on_action(kind, instance, action, &Inputs::new(cached, params), state)?;
+                    encode_hook_frame(ui)
+                };
+                match run() {
+                    Ok((resp, outgoing)) => send(&out, &resp, &outgoing.payload),
+                    Err(message) => error(&out, &message),
+                }
+            }
+            "on_finished" => {
+                let run = || -> Result<(Json, Outgoing), String> {
+                    let kind = header["kind"].as_str().ok_or("on_finished without a kind")?;
+                    let instance = header.get("instance").and_then(Json::as_u64);
+                    let params = header["params"].as_object().cloned().unwrap_or_default();
+                    let cached = match header.get("cached") {
+                        Some(v) if !v.is_null() => wire::read_values(v, &payload)?,
+                        _ => Vec::new(),
+                    };
+                    let state = header["state"].as_str();
+                    let ui = plugin.on_finished(kind, instance, &Inputs::new(cached, params), state)?;
+                    encode_hook_frame(ui)
+                };
+                match run() {
+                    Ok((resp, outgoing)) => send(&out, &resp, &outgoing.payload),
+                    Err(message) => error(&out, &message),
+                }
+            }
+            "bye" => {
+                plugin.release_all();
+                break;
+            }
+            other => error(&out, &format!("{other:?} is not an op of weave-node 1.3")),
         }
     }
     let _ = out.lock().map(|mut w| w.flush());

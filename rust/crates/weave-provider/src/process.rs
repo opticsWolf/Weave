@@ -41,9 +41,9 @@ use std::time::Duration;
 use serde_json::{json, Value as Json};
 use weave_core::declaration::Declaration;
 use weave_node::wire::{self, Outgoing};
-use weave_node::{Host, Value};
+use weave_node::{Host, UiEffect, Value};
 
-use crate::backend::{read_declarations, versioned_copy, Backend};
+use crate::backend::{read_declarations, versioned_copy, Backend, HookOutcome};
 
 type Frame = (Json, Vec<u8>);
 
@@ -101,6 +101,8 @@ pub const WORKER_REVISION: &str = "weave-node 1.1";
 
 /// The minor revision from which a process keeps resident instances.
 const RESIDENT_MINOR: u32 = 2;
+/// The minor revision from which a process supports 1.3 hooks and extended host ops.
+const HOOKS_MINOR: u32 = 3;
 
 /// Whether *path* is a Python node file (served by `weave.sdk.worker`).
 pub fn is_python(path: &Path) -> bool {
@@ -188,6 +190,7 @@ pub struct ProcessBackend {
     source: PathBuf,
     exe: PathBuf,
     revision: String,
+    minor: u32,
     threads: usize,
     declarations: Vec<Declaration>,
     idle: Mutex<Vec<Worker>>,
@@ -213,6 +216,7 @@ impl ProcessBackend {
             source: path.to_path_buf(),
             exe,
             revision: revision.to_string(),
+            minor: 0,
             threads: if py { 1 } else { threads.max(1) },
             declarations: Vec::new(),
             idle: Mutex::new(Vec::new()),
@@ -220,6 +224,7 @@ impl ProcessBackend {
             pinned: Mutex::new(HashMap::new()),
         };
         let mut w = b.spawn()?;
+        b.minor = w.minor;
         w.send(&json!({"op": "describe"}), &[])?;
         let (header, _) = Self::wait(&mut w, None)?;
         if header["op"] != "declarations" {
@@ -308,9 +313,32 @@ impl ProcessBackend {
                 }
                 Some((header, payload)) => match (header["op"].as_str().unwrap_or(""), host.as_deref_mut()) {
                     ("status", Some(h)) => h.status(header["text"].as_str().unwrap_or("")),
-                    ("progress", Some(h)) => h.progress(header["done"].as_f64().unwrap_or(0.0) as f32),
+                    ("progress", Some(h)) => {
+                        let done = header["done"].as_f64().unwrap_or(0.0) as f32;
+                        match header.get("message").and_then(Json::as_str) {
+                            Some(msg) => h.progress_labeled(done, Some(msg)),
+                            None => h.progress(done),
+                        }
+                    }
                     ("set_state", Some(h)) => h.set_state(header["state"].as_str().unwrap_or("")),
-                    ("status" | "progress" | "set_state", None) => {}
+                    ("display", Some(h)) => {
+                        let name = header["name"].as_str().unwrap_or("");
+                        let val = wire::read_value(&header["value"], &payload)?;
+                        h.display(name, &val);
+                    }
+                    ("stream", Some(h)) => {
+                        let port = header["port"].as_str().unwrap_or("");
+                        let val = wire::read_value(&header["value"], &payload)?;
+                        h.stream(port, &val);
+                    }
+                    ("pulse", Some(h)) => {
+                        let port = header["port"].as_str().unwrap_or("");
+                        h.pulse(port);
+                    }
+                    ("display" | "stream", None) => {
+                        let _ = wire::read_value(&header["value"], &payload);
+                    }
+                    ("status" | "progress" | "set_state" | "pulse", None) => {}
                     _ => return Ok((header, payload)),
                 },
             }
@@ -347,6 +375,77 @@ impl ProcessBackend {
                 let _ = w.child.wait();
                 (Err(e), None)
             }
+        }
+    }
+
+    fn request_for(
+        &self,
+        instance: Option<u64>,
+        kind: &str,
+        header: &Json,
+        payload: &[u8],
+        host: Option<&mut dyn Host>,
+    ) -> Result<Frame, String> {
+        let Some(inst) = instance.filter(|&id| id != 0 && self.is_resident(kind)) else {
+            return self.request(header, payload, host);
+        };
+        let pinned = self.pinned.lock().unwrap().remove(&inst);
+        let w = match pinned {
+            Some(w) => w,
+            None => self.take()?,
+        };
+        let (reply, w) = Self::exchange(w, header, payload, host);
+        if let Some(w) = w {
+            if let Some(other) = self.pinned.lock().unwrap().insert(inst, w) {
+                std::thread::spawn(move || other.stop());
+            }
+        }
+        reply
+    }
+
+    fn decode_hook_frame((header, payload): Frame) -> Result<HookOutcome, String> {
+        match header["op"].as_str() {
+            Some("hook_result") => {
+                let state = header.get("state").and_then(Json::as_str).map(str::to_string);
+                let mut effects = Vec::new();
+                if let Some(items) = header.get("effects").and_then(Json::as_array) {
+                    for eff in items {
+                        let kind = eff.get("kind").and_then(Json::as_str).unwrap_or("");
+                        let mapped = match kind {
+                            "execute" => UiEffect::Execute,
+                            "display" => {
+                                let name = eff["name"].as_str().unwrap_or("").to_string();
+                                let val = wire::read_value(&eff["value"], &payload)?;
+                                UiEffect::Display(name, val)
+                            }
+                            "set" => {
+                                let name = eff["name"].as_str().unwrap_or("").to_string();
+                                let val = wire::read_value(&eff["value"], &payload)?;
+                                UiEffect::Set(name, val)
+                            }
+                            "enabled" => UiEffect::Enabled(
+                                eff["name"].as_str().unwrap_or("").to_string(),
+                                eff["enabled"].as_bool().unwrap_or(false),
+                            ),
+                            "label" => UiEffect::Label(
+                                eff["name"].as_str().unwrap_or("").to_string(),
+                                eff["text"].as_str().unwrap_or("").to_string(),
+                            ),
+                            "busy" => UiEffect::Busy(eff["busy"].as_bool().unwrap_or(false)),
+                            "pulse" => {
+                                let port = eff["port"].as_str().unwrap_or("").to_string();
+                                let val = wire::read_value(&eff["value"], &payload)?;
+                                UiEffect::Pulse(port, val)
+                            }
+                            other => return Err(format!("unknown hook effect kind {other:?}")),
+                        };
+                        effects.push(mapped);
+                    }
+                }
+                Ok(HookOutcome { effects, state })
+            }
+            Some("error") => Err(header["message"].as_str().unwrap_or("hook failed").to_string()),
+            _ => Err(format!("hook: {header}")),
         }
     }
 
@@ -439,22 +538,8 @@ impl Backend for ProcessBackend {
         let values = out.values(&inputs).inspect_err(|_| out.discard())?;
         let header = json!({"op": "compute", "kind": kind, "instance": instance, "inputs": values,
                             "params": params, "state": state});
-        // The node's own process, or (the first compute, or after a crash)
-        // a new one for it, which builds the instance from the state.
-        let pinned = self.pinned.lock().unwrap().remove(&instance);
-        let w = match pinned {
-            Some(w) => w,
-            None => self.take().inspect_err(|_| out.discard())?,
-        };
-        let (reply, w) = Self::exchange(w, &header, &out.payload, Some(host));
+        let reply = self.request_for(Some(instance), kind, &header, &out.payload, Some(host));
         out.discard();
-        if let Some(w) = w {
-            // Two computes of one node at once would each have a process;
-            // the one put back second wins, and the other stops.
-            if let Some(other) = self.pinned.lock().unwrap().insert(instance, w) {
-                std::thread::spawn(move || other.stop());
-            }
-        }
         Self::outputs(reply?)
     }
 
@@ -468,6 +553,104 @@ impl Backend for ProcessBackend {
             let _ = w.send(&json!({"op": "release", "instance": instance}), &[]);
             w.stop();
         });
+    }
+
+    fn supports_hooks(&self) -> bool {
+        self.minor >= HOOKS_MINOR
+    }
+
+    fn facts(
+        &self,
+        kind: &str,
+        values: Vec<(String, Value)>,
+        state: Option<String>,
+    ) -> Result<Json, String> {
+        if self.minor < HOOKS_MINOR {
+            return Err(format!("{kind} ({}) does not support facts", self.revision));
+        }
+        let mut out = Outgoing::new();
+        let encoded = out.values(&values).inspect_err(|_| out.discard())?;
+        let header = json!({"op": "facts", "kind": kind, "values": encoded, "state": state});
+        let reply = self.request(&header, &out.payload, None);
+        out.discard();
+        let (resp, _) = reply?;
+        match resp["op"].as_str() {
+            Some("facts_result") => Ok(resp["facts"].clone()),
+            Some("error") => Err(resp["message"].as_str().unwrap_or("facts failed").to_string()),
+            _ => Err(format!("facts: {resp}")),
+        }
+    }
+
+    fn structure(
+        &self,
+        kind: &str,
+        facts: &Json,
+        state: Option<String>,
+    ) -> Result<Json, String> {
+        if self.minor < HOOKS_MINOR {
+            return Err(format!("{kind} ({}) does not support structure", self.revision));
+        }
+        let header = json!({"op": "structure", "kind": kind, "facts": facts, "state": state});
+        let (resp, _) = self.request(&header, &[], None)?;
+        match resp["op"].as_str() {
+            Some("structure_result") => Ok(resp["structure"].clone()),
+            Some("error") => Err(resp["message"].as_str().unwrap_or("structure failed").to_string()),
+            _ => Err(format!("structure: {resp}")),
+        }
+    }
+
+    fn on_action(
+        &self,
+        kind: &str,
+        instance: Option<u64>,
+        action: &str,
+        params: serde_json::Map<String, Json>,
+        cached: Vec<(String, Value)>,
+        state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        if self.minor < HOOKS_MINOR {
+            return Err(format!("{kind} ({}) does not support on_action", self.revision));
+        }
+        let mut out = Outgoing::new();
+        let encoded = out.values(&cached).inspect_err(|_| out.discard())?;
+        let header = json!({
+            "op": "on_action",
+            "kind": kind,
+            "instance": instance,
+            "action": action,
+            "params": params,
+            "cached": encoded,
+            "state": state,
+        });
+        let reply = self.request_for(instance, kind, &header, &out.payload, None);
+        out.discard();
+        Self::decode_hook_frame(reply?)
+    }
+
+    fn on_finished(
+        &self,
+        kind: &str,
+        instance: Option<u64>,
+        params: serde_json::Map<String, Json>,
+        cached: Vec<(String, Value)>,
+        state: Option<String>,
+    ) -> Result<HookOutcome, String> {
+        if self.minor < HOOKS_MINOR {
+            return Err(format!("{kind} ({}) does not support on_finished", self.revision));
+        }
+        let mut out = Outgoing::new();
+        let encoded = out.values(&cached).inspect_err(|_| out.discard())?;
+        let header = json!({
+            "op": "on_finished",
+            "kind": kind,
+            "instance": instance,
+            "params": params,
+            "cached": encoded,
+            "state": state,
+        });
+        let reply = self.request_for(instance, kind, &header, &out.payload, None);
+        out.discard();
+        Self::decode_hook_frame(reply?)
     }
 
     fn migrate(&self, kind: &str, from: u32, state: &str) -> Result<String, String> {

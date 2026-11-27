@@ -56,6 +56,8 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL209", Severity::Error, "a capability used that the set was not granted"),
     ("WL210", Severity::Info, "what an example cost (time; fuel for a WASM component)"),
     ("WL211", Severity::Info, "a kind declares no examples, so nothing of it ran"),
+    ("WL212", Severity::Error, "a dynamic node's facts or structure hook failed or returned an invalid shape"),
+    ("WL213", Severity::Error, "a node's lifecycle or action hook failed"),
 ];
 
 /// The harness's budgets.
@@ -104,19 +106,45 @@ fn finding(rule: &str, plugin: &str, kind: &str, location: &str, message: String
     }
 }
 
-/// A host for the harness: a cancel flag, nothing else.
+/// A host for the harness: records cancel flag and 1.3 readout/stream/pulse calls.
 struct HarnessHost {
     cancel: Arc<AtomicBool>,
+    displays: Vec<(String, Value)>,
+    streams: Vec<(String, Value)>,
+    pulses: Vec<String>,
+}
+
+impl HarnessHost {
+    fn new(cancel: Arc<AtomicBool>) -> Self {
+        HarnessHost { cancel, displays: Vec::new(), streams: Vec::new(), pulses: Vec::new() }
+    }
 }
 
 impl Host for HarnessHost {
+    fn status(&mut self, text: &str) {
+        self.displays.push(("status".into(), Value::Text(text.to_string())));
+    }
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+    fn display(&mut self, name: &str, value: &Value) {
+        self.displays.push((name.to_string(), value.clone()));
+    }
+    fn progress_labeled(&mut self, _done: f32, message: Option<&str>) {
+        if let Some(m) = message.filter(|s| !s.is_empty()) {
+            self.displays.push(("status".into(), Value::Text(m.to_string())));
+        }
+    }
+    fn stream(&mut self, port: &str, value: &Value) {
+        self.streams.push((port.to_string(), value.clone()));
+    }
+    fn pulse(&mut self, port: &str) {
+        self.pulses.push(port.to_string());
     }
 }
 
 enum Ran {
-    Done(Result<Vec<(String, Value)>, String>, Duration),
+    Done(Result<Vec<(String, Value)>, String>, Duration, Vec<(String, Value)>),
     /// Still running at the deadline (the thread is left to finish).
     Overran,
 }
@@ -136,15 +164,15 @@ fn run_once(
     let (b, k, i, p, c) = (backend.clone(), kind.to_string(), inputs.to_vec(), params.clone(), cancel.clone());
     let started = Instant::now();
     std::thread::spawn(move || {
-        let mut host = HarnessHost { cancel: c };
+        let mut host = HarnessHost::new(c);
         let t = Instant::now();
         let out = b.compute(&k, i, p, None, &mut host);
-        let _ = tx.send((out, t.elapsed()));
+        let _ = tx.send((out, t.elapsed(), host.displays));
     });
     let mut cancelled_at = None;
     if let Some(after) = cancel_at {
         match rx.recv_timeout(after) {
-            Ok((out, took)) => return (Ran::Done(out, took), None),
+            Ok((out, took, displays)) => return (Ran::Done(out, took, displays), None),
             Err(_) => {
                 cancel.store(true, Ordering::Relaxed);
                 cancelled_at = Some(Instant::now());
@@ -153,7 +181,7 @@ fn run_once(
     }
     let left = limit.saturating_sub(started.elapsed());
     match rx.recv_timeout(left) {
-        Ok((out, took)) => (Ran::Done(out, took), cancelled_at),
+        Ok((out, took, displays)) => (Ran::Done(out, took, displays), cancelled_at),
         Err(_) => (Ran::Overran, cancelled_at),
     }
 }
@@ -245,12 +273,60 @@ fn trap_rule(message: &str) -> Option<&'static str> {
     }
 }
 
+fn structure_key_values(decl: &Declaration, example: Option<&Json>) -> Vec<(String, Value)> {
+    decl.structure
+        .keys
+        .iter()
+        .map(|key| {
+            let from_ex = example.and_then(|ex| {
+                ex.get("inputs")
+                    .and_then(|m| m.get(key))
+                    .or_else(|| ex.get("params").and_then(|m| m.get(key)))
+            });
+            let json = from_ex.cloned().unwrap_or_else(|| {
+                decl.controls
+                    .iter()
+                    .find(|c| c.name.as_deref() == Some(key.as_str()))
+                    .and_then(|c| c.default.clone())
+                    .unwrap_or(Json::Null)
+            });
+            (key.clone(), Value::from_json(json))
+        })
+        .collect()
+}
+
 /// Run the conformance checks on every kind *backend* provides.
 pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
     let limit = opts.time + opts.cancel_grace;
     for decl in backend.declarations().to_vec() {
         let kind = decl.kind.as_str();
+        let mut default_shaped: Option<Declaration> = None;
+        if backend.supports_hooks() && decl.structure.dynamic {
+            let key_vals = structure_key_values(&decl, decl.examples.first());
+            match (backend.facts(kind, key_vals.clone(), None), backend.facts(kind, key_vals, None)) {
+                (Ok(f1), Ok(f2)) if f1 == f2 && f1.is_object() => {
+                    match backend.structure(kind, &f1, None) {
+                        Ok(s) => match crate::kernel::splice_structure(&decl, &s) {
+                            Ok(merged) => default_shaped = Some(merged),
+                            Err(e) => out.push(finding("WL212", plugin, kind, "structure",
+                                format!("{kind} structure() returned an invalid shape: {e}"))),
+                        },
+                        Err(e) => out.push(finding("WL212", plugin, kind, "structure",
+                            format!("{kind} structure() failed: {e}"))),
+                    }
+                }
+                (Ok(f1), Ok(f2)) if !f1.is_object() => {
+                    let _ = f2;
+                    out.push(finding("WL212", plugin, kind, "facts",
+                        format!("{kind} facts() must return a JSON object, got {f1}")));
+                }
+                (Ok(f1), Ok(f2)) => out.push(finding("WL212", plugin, kind, "facts",
+                    format!("{kind} facts() is not deterministic: {f1} != {f2}"))),
+                (Err(e), _) | (_, Err(e)) => out.push(finding("WL212", plugin, kind, "facts",
+                    format!("{kind} facts() failed: {e}"))),
+            }
+        }
         if decl.examples.is_empty() {
             out.push(finding("WL211", plugin, kind, "examples", format!("{kind} declares no examples")));
         }
@@ -258,18 +334,29 @@ pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool,
         for (n, example) in decl.examples.iter().enumerate() {
             let at = format!("examples[{n}]");
             let tolerance = example["tolerance"].as_f64().unwrap_or(opts.tolerance);
-            let inputs = example_inputs(&decl, example);
+            let ex_shaped = if backend.supports_hooks() && decl.structure.dynamic {
+                let key_vals = structure_key_values(&decl, Some(example));
+                backend
+                    .facts(kind, key_vals, None)
+                    .ok()
+                    .and_then(|f| backend.structure(kind, &f, None).ok())
+                    .and_then(|s| crate::kernel::splice_structure(&decl, &s).ok())
+            } else {
+                None
+            };
+            let active_decl = ex_shaped.as_ref().or(default_shaped.as_ref()).unwrap_or(&decl);
+            let inputs = example_inputs(active_decl, example);
             let params = example["params"].as_object().cloned().unwrap_or_default();
             let mut first: Option<Vec<(String, Value)>> = None;
             for run in 0..opts.runs.max(1) {
                 let (ran, _) = run_once(&backend, kind, &inputs, &params, limit, None);
-                let (result, took) = match ran {
+                let (result, took, displays) = match ran {
                     Ran::Overran => {
                         out.push(finding("WL205", plugin, kind, &at, format!(
                             "still running after {:.1} s (the budget is {:.1} s)", limit.as_secs_f64(), opts.time.as_secs_f64())));
                         break;
                     }
-                    Ran::Done(r, took) => (r, took),
+                    Ran::Done(r, took, d) => (r, took, d),
                 };
                 if took > opts.time {
                     out.push(finding("WL205", plugin, kind, &at, format!(
@@ -286,7 +373,7 @@ pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool,
                 if run == 0 {
                     long = long.or(Some((inputs.clone(), params.clone(), took)));
                     out.push(finding("WL210", plugin, kind, &at, format!("{:.3} ms", took.as_secs_f64() * 1e3)));
-                    for p in &decl.outputs {
+                    for p in &active_decl.outputs {
                         match outputs.iter().find(|(name, _)| *name == p.name) {
                             None => out.push(finding("WL203", plugin, kind, &format!("{at}.outputs.{}", p.name),
                                                      format!("{kind} gave no output {:?}", p.name))),
@@ -297,7 +384,7 @@ pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool,
                         }
                     }
                     for (name, _) in &outputs {
-                        if !decl.outputs.iter().any(|p| &p.name == name) {
+                        if !active_decl.outputs.iter().any(|p| &p.name == name) {
                             out.push(finding("WL203", plugin, kind, &format!("{at}.outputs.{name}"),
                                              format!("{kind} gave {name:?}, which it does not declare")));
                         }
@@ -313,6 +400,39 @@ pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool,
                                             short(&got), short(&expected)))),
                                 None => out.push(finding("WL201", plugin, kind, &format!("{at}.outputs.{name}"),
                                     format!("{name:?} is {} and the example says {}", short(&got), short(&expected)))),
+                            }
+                        }
+                    }
+                    if backend.supports_hooks() {
+                        if let Some(want_displays) = example["displays"].as_object() {
+                            for (name, expected) in want_displays {
+                                let got = displays
+                                    .iter()
+                                    .rev()
+                                    .find(|(n, _)| n == name)
+                                    .map(|(_, v)| v.clone())
+                                    .unwrap_or_default();
+                                let expected = Value::from_json(expected.clone());
+                                match distance(&got, &expected) {
+                                    Some(d) if d <= tolerance => {}
+                                    Some(d) => out.push(finding("WL201", plugin, kind, &format!("{at}.displays.{name}"),
+                                        format!("display {name:?} is {} and the example says {} (off by {d:e}, tolerance {tolerance:e})",
+                                                short(&got), short(&expected)))),
+                                    None => out.push(finding("WL201", plugin, kind, &format!("{at}.displays.{name}"),
+                                        format!("display {name:?} is {} and the example says {}", short(&got), short(&expected)))),
+                                }
+                            }
+                        }
+                        if let Some(action) = example["action"].as_str() {
+                            if let Err(e) = backend.on_action(kind, None, action, params.clone(), outputs.clone(), None) {
+                                out.push(finding("WL213", plugin, kind, &format!("{at}.action"),
+                                    format!("{kind} action {action:?} failed: {e}")));
+                            }
+                        }
+                        if example["on_finished"].as_bool() == Some(true) {
+                            if let Err(e) = backend.on_finished(kind, None, params.clone(), outputs.clone(), None) {
+                                out.push(finding("WL213", plugin, kind, &format!("{at}.on_finished"),
+                                    format!("{kind} on_finished() failed: {e}")));
                             }
                         }
                     }

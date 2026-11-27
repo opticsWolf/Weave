@@ -56,19 +56,54 @@ pub struct KindEntry {
     pub declaration: Declaration,
     pub spec: NodeSpec,
     pub backend: Arc<dyn Backend>,
+    initial: Option<Declaration>,
 }
 
 impl KindEntry {
     pub fn new(declaration: Declaration, backend: Arc<dyn Backend>) -> KindEntry {
-        let spec = declaration.to_spec();
-        KindEntry { declaration, spec, backend }
+        let mut spec = declaration.to_spec();
+        let mut initial = None;
+        if declaration.structure.dynamic && backend.supports_hooks() {
+            let key_vals: Vec<(String, weave_node::Value)> = declaration
+                .structure
+                .keys
+                .iter()
+                .map(|key| {
+                    let ctrl = declaration.controls.iter().find(|c| c.name.as_deref() == Some(key.as_str()));
+                    let json = ctrl
+                        .and_then(|c| {
+                            c.default.clone().filter(|d| !d.is_null()).or_else(|| {
+                                if c.kind == "choice" {
+                                    c.options.as_deref().and_then(|o| o.first()).map(|o| o.value.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .unwrap_or(serde_json::Value::Null);
+                    (key.clone(), weave_node::Value::from_json(json))
+                })
+                .collect();
+            if let Ok(facts_json) = backend.facts(&declaration.kind, key_vals, None) {
+                if let Ok(struct_json) = backend.structure(&declaration.kind, &facts_json, None) {
+                    if let Ok(merged) = kernel::splice_structure(&declaration, &struct_json) {
+                        spec = merged.to_spec();
+                        spec.facts = weave_core::Value::from_json(&facts_json);
+                        initial = Some(merged);
+                    }
+                }
+            }
+        }
+        KindEntry { declaration, spec, backend, initial }
     }
 
     /// A kernel for one node of this kind.
     pub fn kernel(&self) -> Box<dyn Kernel> {
-        let ports = self.declaration.inputs.iter().map(|p| (p.name.clone(), p.datatype.clone())).collect();
-        let api = self.declaration.state.api.max(0) as u32;
-        Box::new(PluginKernel::new(self.backend.clone(), &self.declaration.kind, ports, api))
+        Box::new(PluginKernel::from_declarations(
+            self.backend.clone(),
+            Arc::new(self.declaration.clone()),
+            self.initial.as_ref(),
+        ))
     }
 }
 
@@ -141,8 +176,32 @@ pub fn serves(component: &Component) -> bool {
 
 /// The file a `python` component's *module* (dotted, relative to *set_dir*)
 /// is: `<module>/__init__.py` for a package, else `<module>.py`.
+/// When *set_dir*'s own folder name equals the module's top-level segment
+/// (matching `weave_plugin::python_package_dir`), resolves inside *set_dir*
+/// directly before checking `<set_dir>/<module>`.
 pub fn python_entry(set_dir: &Path, module: &str) -> Result<PathBuf, String> {
-    let rel: PathBuf = module.split('.').collect();
+    let parts: Vec<&str> = module.split('.').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Err(format!("empty Python module name in {}", set_dir.display()));
+    }
+    if set_dir.file_name().is_some_and(|n| n == parts[0]) {
+        let sub_rel: PathBuf = parts[1..].iter().collect();
+        let package = if sub_rel.as_os_str().is_empty() {
+            set_dir.join("__init__.py")
+        } else {
+            set_dir.join(&sub_rel).join("__init__.py")
+        };
+        if package.is_file() {
+            return Ok(package);
+        }
+        if !sub_rel.as_os_str().is_empty() {
+            let file = set_dir.join(&sub_rel).with_extension("py");
+            if file.is_file() {
+                return Ok(file);
+            }
+        }
+    }
+    let rel: PathBuf = parts.iter().collect();
     let package = set_dir.join(&rel).join("__init__.py");
     if package.is_file() {
         return Ok(package);
@@ -223,11 +282,27 @@ pub struct Place {
     pub project: Option<PathBuf>,
 }
 
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    home_dir_from(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
+}
+
+pub(crate) fn home_dir_from(
+    home: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    home.filter(|v| !v.is_empty())
+        .or_else(|| userprofile.filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
 impl Place {
     /// `$PLUGIN_DATA`: `~/.weave/plugins/<set>/data`, made on first use.
     pub fn plugin_data(&self) -> Option<PathBuf> {
-        let home = std::env::var_os("HOME").map(PathBuf::from)?;
-        let dir = home.join(".weave").join("plugins").join(&self.set_id).join("data");
+        self.plugin_data_under(home_dir().as_deref())
+    }
+
+    pub(crate) fn plugin_data_under(&self, home: Option<&Path>) -> Option<PathBuf> {
+        let dir = home?.join(".weave").join("plugins").join(&self.set_id).join("data");
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     }
@@ -564,5 +639,50 @@ impl Provider for Components {
 
     fn abandon(&mut self, _set: &Planned, component: &Component) {
         self.staged.remove(&component.id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn plugin_data_creates_data_dir_under_home_or_userprofile() {
+        assert_eq!(
+            home_dir_from(Some(OsString::from("/h")), Some(OsString::from("/u"))),
+            Some(PathBuf::from("/h"))
+        );
+        assert_eq!(
+            home_dir_from(None, Some(OsString::from(r"C:\Users\demo"))),
+            Some(PathBuf::from(r"C:\Users\demo"))
+        );
+        assert_eq!(
+            home_dir_from(Some(OsString::from("")), Some(OsString::from(r"C:\Users\demo"))),
+            Some(PathBuf::from(r"C:\Users\demo"))
+        );
+        assert_eq!(home_dir_from(Some(OsString::from("")), Some(OsString::from(""))), None);
+        assert_eq!(home_dir_from(None, None), None);
+
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp_root = std::env::temp_dir().join(format!(
+            "weave-provider-plugin-data-{}-{}",
+            std::process::id(),
+            nanos
+        ));
+        let place = Place {
+            set_id: "unit-test-set".to_string(),
+            ..Place::default()
+        };
+        assert_eq!(place.plugin_data_under(None), None);
+        let dir = place
+            .plugin_data_under(Some(&temp_root))
+            .expect("plugin_data_under should create data directory");
+        assert!(dir.is_dir(), "expected directory {}", dir.display());
+        assert_eq!(dir, temp_root.join(".weave").join("plugins").join("unit-test-set").join("data"));
+        let _ = std::fs::remove_dir_all(&temp_root);
     }
 }
