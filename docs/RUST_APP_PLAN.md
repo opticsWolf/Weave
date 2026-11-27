@@ -1,5 +1,7 @@
 # Weave as a Rust app: the plan
 
+> **Status Note (2026-11-25):** Superseded as the active execution roadmap by [`RUST_MASTER_PLAN.md`](RUST_MASTER_PLAN.md), which locks in the **100% Clean-Slate Rust Weave + Rust Silk** architecture (retiring PySide6/Python from core Weave and Silk, unifying the `rust/` Cargo workspace, porting `weave-stdlib`/`weave-numpy`/`weave-polars` natively to Rust, and consuming Rust Silk from `opticsWolf/Silk` via tagged git dependencies). This document remains the design reference for milestones `M0`–`M9` (`weave-gpui`, `weave-gpui-ext`, WASM function sandboxing, and graph compilation).
+
 **Date:** 2026-11-19
 **Builds on:** [`RUST_CORE_AND_GPUI_REVIEW.md`](RUST_CORE_AND_GPUI_REVIEW.md) (reviewed `c48a93d`) and [`RUST_UNTANGLE_PLAN.md`](RUST_UNTANGLE_PLAN.md) (P4–P6).
 **New input:** Lace-gpui from `964b024` (Weave's pin, 2026-10-26) to `32a6856` (`main`, 2026-11-19), plus its `modern-look` branch.
