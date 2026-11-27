@@ -191,12 +191,23 @@ pub const TABLE: &[Revision] = &[
         contract: "weave-node",
         major: 1,
         minor: 2,
-        status: Status::Draft,
+        status: Status::Stable,
         binders: &[Binder::Process],
-        files: files!("weave-node/1.2-draft": "types.wit", "host.wit", "node.wit", "process.md"),
-        frozen: None,
+        files: files!("weave-node/1.2": "types.wit", "host.wit", "node.wit", "process.md"),
+        frozen: Some("4b0f2a43c91868fec33b97051f4a28412ebd41cafdced1f35681cf3d246a2932"),
         summary: "1.1, plus: resident instances in child processes (a kind declared resident keeps a live \
                   instance per node between computes; release drops it).",
+    },
+    Revision {
+        contract: "weave-node",
+        major: 1,
+        minor: 3,
+        status: Status::Stable,
+        binders: &[Binder::Component, Binder::Library, Binder::Process],
+        files: files!("weave-node/1.3": "types.wit", "host.wit", "node.wit", "weave_node.h", "process.md"),
+        frozen: Some("0d4f372b9b159b5573b796462d8ba7315a5b4f2750cf7cb84b395ec523e798fa"),
+        summary: "1.2, plus: named/typed displays, labeled progress, mid-compute streams, pulses, \
+                  and dynamic structure / action / finished lifecycle hooks across Component, Library, and Process.",
     },
     Revision {
         contract: "weave-control",

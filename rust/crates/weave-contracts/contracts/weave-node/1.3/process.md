@@ -1,14 +1,14 @@
-# weave-node 1.2 (draft): the child-process binding
+# weave-node 1.3: the child-process binding
 
 A kernel crate built as an executable speaks the contract over its
 standard input and output. The host starts it, reads its hello, and from
 then on sends requests and reads replies one at a time; a reload or a
 crash restarts it.
 
-1.2 is 1.1 plus **resident instances**: a kind whose declaration says
-`"resident": true` keeps a live instance per node (a loaded model, an
-open file) between computes, instead of a fresh one per compute. The
-Python worker (`weave.sdk.worker`) speaks it.
+1.3 is 1.2 plus **named/typed displays, streams, pulses, and lifecycle hooks**:
+`display(name, value)`, labeled `progress(done, message)`, `stream(port, value)`,
+`pulse(port)`, and `Hooks` (`facts`, `structure`, `on_action`, `on_finished`).
+The Python worker (`weave.sdk.worker`) and Rust `weave-node` SDK speak it.
 
 ## Frames
 
@@ -38,11 +38,15 @@ are is one of:
                             elsewhere). The receiver maps it and unlinks it;
                             the mapping keeps the memory.
 
+Array values in `display`, `stream`, `facts`, `on_action`, `on_finished`, and
+`hook_result` use the exact same inline-payload / `shm` wire transport. Mixed-column
+tables travel as `{"json": "<JSON text>"}` (`{"columns": [...], "rows": [...]}`).
+
 Null rows are not carried; an array with nulls is refused by the sender.
 
 ## Messages
 
-    child -> host  {"op": "hello", "revision": "weave-node 1.2", "pid": n}
+    child -> host  {"op": "hello", "revision": "weave-node 1.3", "pid": n}
                    first, always; the host binds it when it is the
                    revision the component names or a newer minor of it
                    (a minor only adds), else stops it
@@ -57,7 +61,11 @@ Null rows are not carried; an array with nulls is refused by the sender.
     host -> child  {"op": "compute", "kind": k, "inputs": [[name, value], ...],
                     "params": {...}, "state": "<text>" | null}
     child -> host  any number of {"op": "status", "text": t},
-                   {"op": "progress", "done": f}, {"op": "set_state", "state": s};
+                   {"op": "progress", "done": f}, {"op": "set_state", "state": s},
+                   {"op": "display", "name": n, "value": <value>},
+                   {"op": "progress", "done": f, "message": m},
+                   {"op": "stream", "port": p, "value": <value>},
+                   {"op": "pulse", "port": p};
                    then {"op": "result", "outputs": [[name, value], ...]}
                    or {"op": "error", "message": m}
     host -> child  {"op": "cancel"} at any time during a compute: the
@@ -80,6 +88,29 @@ Null rows are not carried; an array with nulls is refused by the sender.
     host -> child  {"op": "release", "instance": n}                (1.2)
                    node n is gone: the child drops its instance, running
                    its cleanup; no reply
+
+    host -> child  {"op": "facts", "kind": k, "values": [[name, value], ...],
+                    "state": "<text>" | null}                       (1.3)
+    child -> host  {"op": "facts_result", "facts": {...}}
+                   or {"op": "error", "message": m}
+
+    host -> child  {"op": "structure", "kind": k, "facts": {...},
+                    "state": "<text>" | null}                       (1.3)
+    child -> host  {"op": "structure_result",
+                    "structure": {"inputs": [...], "outputs": [...], "controls": [...]}}
+                   or {"op": "error", "message": m}
+
+    host -> child  {"op": "on_action", "kind": k, "instance": n | null,
+                    "action": a, "params": {...},
+                    "cached": [[name, value], ...], "state": "<text>" | null} (1.3)
+    child -> host  {"op": "hook_result", "effects": [...], "state": s | null}
+                   or {"op": "error", "message": m}
+
+    host -> child  {"op": "on_finished", "kind": k, "instance": n | null,
+                    "params": {...}, "cached": [[name, value], ...],
+                    "state": "<text>" | null}                       (1.3)
+    child -> host  {"op": "hook_result", "effects": [...], "state": s | null}
+                   or {"op": "error", "message": m}
 
     host -> child  {"op": "bye"}: the child exits (1.2: dropping every
                    instance it keeps, as release does)

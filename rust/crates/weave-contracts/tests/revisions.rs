@@ -176,7 +176,7 @@ fn one_one_was_promoted_and_carries_every_binding() {
     let stale = bind_str("weave-node 1.1-draft", Policy { drafts: true }).unwrap_err();
     assert_eq!(stale.rule, "WL401");
     assert!(stale.message.contains("stable"), "{}", stale.message);
-    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.1");
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.3");
     // 1.0 still binds: a component built against it keeps working.
     assert_eq!(bind_str("weave-node 1.0", Policy::default()).unwrap().revision.minor, 0);
     // The C header names the revision the table gives it, as stable.
@@ -190,6 +190,66 @@ fn one_one_was_promoted_and_carries_every_binding() {
     let protocol = rev.file("process.md").unwrap();
     for op in ["hello", "describe", "declarations", "threads", "compute", "result", "error", "cancel", "migrate",
                "migrated", "bye", "status", "progress", "set_state"] {
+        assert!(protocol.contains(&format!("\"op\": \"{op}\"")), "{op}");
+    }
+}
+
+#[test]
+fn one_three_was_promoted_and_carries_every_binding() {
+    let bound = bind_str("weave-node 1.3", Policy::default()).unwrap();
+    let rev = bound.revision;
+    assert_eq!(rev.status, Status::Stable);
+    assert!(rev.frozen.is_some());
+    assert_eq!(current("weave-node").unwrap().name(), "weave-node 1.3");
+    assert_eq!(bind_str("weave-node 1.2", Policy::default()).unwrap().revision.minor, 2);
+    assert_eq!(bind_str("weave-node 1.2-draft", Policy { drafts: true }).unwrap_err().rule, "WL401");
+    let header = rev.file("weave_node.h").unwrap();
+    assert!(header.contains("#define WEAVE_NODE_REVISION \"weave-node 1.3\""));
+    for symbol in [
+        "weave_node_revision",
+        "weave_node_declarations",
+        "weave_node_compute",
+        "weave_node_migrate",
+        "weave_node_set_threads",
+        "weave_node_release",
+        "weave_node_compute_13",
+        "weave_node_facts",
+        "weave_node_structure",
+        "weave_node_on_action",
+        "weave_node_on_finished",
+        "weave_node_release_instance",
+    ] {
+        assert!(header.contains(&format!("{symbol}(")), "{symbol}");
+    }
+    assert!(header.contains("WeaveHost13"));
+    let protocol = rev.file("process.md").unwrap();
+    for op in [
+        "hello",
+        "describe",
+        "declarations",
+        "threads",
+        "compute",
+        "result",
+        "error",
+        "cancel",
+        "migrate",
+        "migrated",
+        "release",
+        "bye",
+        "status",
+        "progress",
+        "set_state",
+        "display",
+        "stream",
+        "pulse",
+        "facts",
+        "facts_result",
+        "structure",
+        "structure_result",
+        "on_action",
+        "on_finished",
+        "hook_result",
+    ] {
         assert!(protocol.contains(&format!("\"op\": \"{op}\"")), "{op}");
     }
 }

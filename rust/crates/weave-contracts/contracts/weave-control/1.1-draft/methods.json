@@ -1197,5 +1197,60 @@
         "additionalProperties": false
       }
     }
+  ],
+  "events": [
+    {
+      "kind": "node.live",
+      "summary": "Coalesced mid-compute display, progress, and stream updates emitted while a background job is running.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the computing node"
+          },
+          "run_gen": {
+            "type": "integer",
+            "description": "monotonic run generation for stale-frame filtering"
+          },
+          "displays": {
+            "type": "object",
+            "description": "coalesced display updates keyed by control name"
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "latest progress percentage, if updated"
+          },
+          "streams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "port": {
+                  "type": "string"
+                },
+                "value": {}
+              },
+              "required": [
+                "port",
+                "value"
+              ]
+            },
+            "description": "ordered stream chunks emitted since the last tick"
+          }
+        },
+        "required": [
+          "uid",
+          "run_gen",
+          "displays",
+          "progress",
+          "streams"
+        ],
+        "additionalProperties": false
+      }
+    }
   ]
 }
