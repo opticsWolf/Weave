@@ -122,8 +122,17 @@ def discover_suites() -> List[SuiteInfo]:
 
     root = _builtin_root()
     if root is not None:
-        for child in sorted(root.iterdir()):
-            if not _is_package_dir(child) or child.name.startswith("_"):
+        try:
+            children = sorted(root.iterdir())
+        except OSError as exc:
+            log.warning("Cannot scan builtin suite directory '%s': %s", root, exc)
+            children = []
+        for child in children:
+            try:
+                is_pkg = _is_package_dir(child)
+            except OSError:
+                continue
+            if not is_pkg or child.name.startswith("_"):
                 continue
             module = f"{BUILTIN_PACKAGE}.{child.name}"
             found[child.name] = SuiteInfo(
@@ -132,22 +141,30 @@ def discover_suites() -> List[SuiteInfo]:
             )
 
     user_root = user_plugin_dir()
-    if user_root.is_dir():
-        for child in sorted(user_root.iterdir()):
-            if not _is_package_dir(child) or child.name.startswith("_"):
-                continue
-            if child.name in found:
-                # A user suite may not impersonate a shipped one: the
-                # name is what a saved file records.
-                log.warning(
-                    "User suite '%s' shadows a shipped suite of the same "
-                    "name and is ignored.", child.name)
-                continue
-            module = f"{USER_PACKAGE_PREFIX}.{child.name}"
-            found[child.name] = SuiteInfo(
-                name=child.name, module=module, path=child,
-                origin="user", loaded=module in sys.modules,
-            )
+    try:
+        user_children = sorted(user_root.iterdir()) if user_root.is_dir() else []
+    except OSError as exc:
+        log.warning("Cannot scan user plugin directory '%s': %s", user_root, exc)
+        user_children = []
+    for child in user_children:
+        try:
+            is_pkg = _is_package_dir(child)
+        except OSError:
+            continue
+        if not is_pkg or child.name.startswith("_"):
+            continue
+        if child.name in found:
+            # A user suite may not impersonate a shipped one: the
+            # name is what a saved file records.
+            log.warning(
+                "User suite '%s' shadows a shipped suite of the same "
+                "name and is ignored.", child.name)
+            continue
+        module = f"{USER_PACKAGE_PREFIX}.{child.name}"
+        found[child.name] = SuiteInfo(
+            name=child.name, module=module, path=child,
+            origin="user", loaded=module in sys.modules,
+        )
 
     return sorted(found.values(), key=lambda s: s.name)
 

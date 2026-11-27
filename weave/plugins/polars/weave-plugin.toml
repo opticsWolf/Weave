@@ -1,0 +1,19 @@
+format = "weave-plugin 1.1"
+
+[plugin]
+id = "polars"
+publisher = "weave"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+description = "Polars Excel I/O and DataFrame table view nodes."
+
+[[component]]
+id = "polars.nodes"
+provider = "python"
+module = "polars"
+contract = "weave-node 1.3"
+nodes = [
+  "PolarsExcelReaderNode",
+  "PolarsExcelWriterNode",
+  "PolarsTableViewNode",
+]

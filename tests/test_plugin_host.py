@@ -197,7 +197,8 @@ def test_manifests_and_the_contract_table_from_python():
     assert manifest is None
     assert {f["rule"] for f in findings} >= {"WL303", "WL304", "WL302"}
     table = {r["name"]: r for r in weave_rs.contract_table()}
-    assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-control 1.0", "weave-control 1.1-draft",
+    assert set(table) == {"weave-node 1.0", "weave-node 1.1", "weave-node 1.2", "weave-node 1.3",
+                          "weave-control 1.0", "weave-control 1.1-draft",
                           "weave-ops 1.0", "weave-plugin 1.0", "weave-plugin 1.1"}
     stable = {n: r for n, r in table.items() if not n.endswith("-draft")}
     assert all(r["status"] == "stable" and r["digest"] == r["frozen"] for r in stable.values())
@@ -314,3 +315,31 @@ def test_a_session_saved_before_publishers_reopens_unchanged(tmp_path, clean):
     line = control.call("plugins.load", roots=[str(tmp_path / "sets")])["sets"][0]
     assert (line["id"], line["outcome"], line["reconciled"]) == ("acme/saved", "loaded", 1), line
     assert control.call("node.describe", uid=ghost)["kind"] == "D1SavedNode"
+
+
+@pytest.mark.parametrize("suite,expected_count", [("numpy", 33), ("polars", 3)])
+def test_numpy_and_polars_manifests_lint_and_load_cleanly(suite, expected_count, tmp_path):
+    """First-party numpy and polars manifests pass WL300-WL325 with 0 findings and load cleanly."""
+    set_dir = os.path.join(ROOT, "weave", "plugins", suite)
+    toml_path = os.path.join(set_dir, "weave-plugin.toml")
+    assert os.path.isfile(toml_path), toml_path
+    with open(toml_path, encoding="utf-8") as fh:
+        manifest, findings = weave_rs.plugin_manifest(fh.read())
+    assert manifest is not None
+    assert findings == [], f"{suite} manifest had findings: {findings}"
+    assert manifest["format"] == "weave-plugin 1.1"
+    assert manifest["publisher"] == "weave"
+    assert manifest["id"] == suite
+    assert manifest["components"][0]["contract"] == "weave-node 1.3"
+    assert len(manifest["components"][0]["nodes"]) == expected_count
+
+    # Load directly from weave/plugins/<suite> via weave.plugin CLI (no --yes: zero capabilities).
+    cmd = [sys.executable, "-m", "weave.plugin", set_dir, "--json", "--project", str(tmp_path)]
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-3000:]
+    report = json.loads(out.stdout)
+    line = next(s for s in report["sets"] if s["id"] == f"weave/{suite}")
+    assert line["outcome"] == "loaded"
+    assert line["findings"] == [], f"{suite} load findings: {line['findings']}"
+    assert len(line["kinds"]) == expected_count
+    assert set(line["kinds"]) == set(manifest["components"][0]["nodes"])

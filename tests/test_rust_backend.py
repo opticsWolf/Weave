@@ -400,3 +400,347 @@ def test_a_deep_pull_is_correct():
         g.connect(last, port, node, "A")
         last, port = node, "result"
     assert last.request("result") == 5001.0
+
+
+# ======================================================================
+# weave.sdk.worker (weave-node 1.3) & numpy/polars cross-backend parity
+# ======================================================================
+
+def _spawn_worker(target):
+    import os
+    import subprocess
+    import sys
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root, "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.Popen(
+        [sys.executable, "-m", "weave.sdk.worker", str(target)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=None,
+        cwd=root,
+        env=env,
+    )
+
+
+def _read_until_terminal(wire, stdout, terminal_ops):
+    events = []
+    while True:
+        frame = wire.read_frame(stdout)
+        assert frame is not None, "worker closed stdout unexpectedly"
+        header, payload = frame
+        if header.get("op") in terminal_ops:
+            return events, (header, payload)
+        events.append((header, payload))
+
+
+def test_worker_1_3_protocol_handshake_streaming_display_pulse_and_hooks(tmp_path):
+    import json
+    from weave.sdk import wire
+
+    node_file = tmp_path / "worker_13_nodes.py"
+    node_file.write_text(
+        '''\
+from weave.registry import register_node
+from weave.spec import Action, Choice, Display, Dynamic, Float, Input, NodeDef, Output, Structure
+
+@register_node
+class WorkerParity13(NodeDef):
+    """Test node exercising weave-node 1.3 worker ops."""
+    node_class = "Test"
+    resident = True
+    structure_keys = ("mode",)
+    controls = (
+        Choice("mode", options=(("Alpha", "alpha"), ("Beta", "beta")), default="alpha"),
+        Dynamic(),
+        Display("md_out", "Markdown", format="markdown"),
+        Display("status", "Status"),
+        Action("btn_go", "Go", on_click="handle_go"),
+    )
+    outputs = (Output("summary", "json"), Output("done", "exec"))
+
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def structure(self, facts):
+        if facts.get("mode", "alpha") == "alpha":
+            return Structure(inputs=(Input("x", "float"),), outputs=(Output("y", "float"),), controls=(Float("k", default=2.0),))
+        return Structure(inputs=(Input("x", "float"),), outputs=(Output("y", "float"),), controls=(Float("k", default=5.0),))
+
+    def get_state(self):
+        return {"calls": self.calls} if self.calls else {}
+
+    def set_state(self, state):
+        self.calls = int((state or {}).get("calls", 0))
+
+    def handle_go(self, ui):
+        self.calls += 10
+        ui.display("md_out", f"cur={ui.get('mode')};cached={ui.cached('y')}")
+        ui.set("mode", "beta")
+        ui.set_enabled("k", False)
+        ui.set_label("btn_go", "Done")
+        ui.set_busy(True)
+        ui.pulse("done", {"ok": True})
+        ui.execute()
+
+    def on_finished(self, ui):
+        ui.display("status", f"finished:{ui.cached('y')}")
+
+    def compute(self, inputs, ctx):
+        self.calls += 1
+        ctx.display("md_out", f"mode={inputs.get('mode')}")
+        ctx.stream("summary", {"step": 1, "calls": self.calls})
+        ctx.progress(50, "halfway")
+        ctx.progress_labeled(0.75, "almost")
+        ctx.pulse("done")
+        y = float(inputs.get("x") or 0.0) * float(inputs.get("k", 2.0))
+        return {"summary": {"calls": self.calls}, "done": True, "y": y}
+''',
+        encoding="utf-8",
+    )
+
+    proc = _spawn_worker(node_file)
+    try:
+        hello, _ = wire.read_frame(proc.stdout)
+        assert hello["op"] == "hello"
+        assert hello["revision"] == "weave-node 1.3"
+
+        wire.write_frame(proc.stdin, {"op": "describe"})
+        decls, _ = wire.read_frame(proc.stdout)
+        assert decls["op"] == "declarations"
+        assert decls["declarations"][0]["kind"] == "WorkerParity13"
+
+        wire.write_frame(proc.stdin, {"op": "facts", "kind": "WorkerParity13", "values": [["mode", {"text": "alpha"}]], "state": None})
+        facts_resp, _ = wire.read_frame(proc.stdout)
+        assert facts_resp == {"op": "facts_result", "facts": {"mode": "alpha"}}
+
+        wire.write_frame(proc.stdin, {"op": "structure", "kind": "WorkerParity13", "facts": {"mode": "beta"}, "state": None})
+        struct_resp, _ = wire.read_frame(proc.stdout)
+        assert struct_resp["op"] == "structure_result"
+        assert struct_resp["structure"]["controls"][0]["default"] == 5.0
+
+        wire.write_frame(
+            proc.stdin,
+            {
+                "op": "compute",
+                "kind": "WorkerParity13",
+                "instance": 7,
+                "inputs": [["x", {"float": 3.5}]],
+                "params": {"mode": "alpha", "k": 2.0},
+                "state": None,
+            },
+        )
+        events, (res_hdr, res_pay) = _read_until_terminal(wire, proc.stdout, ("result", "error"))
+        assert res_hdr["op"] == "result"
+        outputs = dict(wire.read_values(res_hdr["outputs"], res_pay))
+        assert outputs["y"] == 7.0
+        assert outputs["summary"] == {"calls": 1}
+
+        ops = [h["op"] for h, _ in events]
+        assert ops == ["display", "stream", "progress", "progress", "pulse", "set_state"]
+        assert events[0][0]["name"] == "md_out"
+        assert wire.read_value(events[0][0]["value"], events[0][1]) == "mode=alpha"
+        assert events[1][0]["port"] == "summary"
+        assert wire.read_value(events[1][0]["value"], events[1][1]) == {"step": 1, "calls": 1}
+        assert events[2][0] == {"op": "progress", "done": 0.5, "message": "halfway"}
+        assert events[3][0] == {"op": "progress", "done": 0.75, "message": "almost"}
+        assert events[4][0] == {"op": "pulse", "port": "done"}
+        assert json.loads(events[5][0]["state"]) == {"calls": 1}
+
+        wire.write_frame(
+            proc.stdin,
+            {
+                "op": "on_action",
+                "kind": "WorkerParity13",
+                "instance": 7,
+                "action": "btn_go",
+                "params": {"mode": "alpha"},
+                "cached": [["y", {"float": 7.0}]],
+                "state": None,
+            },
+        )
+        act_hdr, act_pay = wire.read_frame(proc.stdout)
+        assert act_hdr["op"] == "hook_result"
+        assert json.loads(act_hdr["state"]) == {"calls": 11}
+        eff_kinds = [e["kind"] for e in act_hdr["effects"]]
+        assert eff_kinds == ["display", "set", "enabled", "label", "busy", "pulse", "execute"]
+        assert wire.read_value(act_hdr["effects"][0]["value"], act_pay) == "cur=alpha;cached=7.0"
+        assert wire.read_value(act_hdr["effects"][5]["value"], act_pay) == {"ok": True}
+
+        wire.write_frame(
+            proc.stdin,
+            {
+                "op": "on_finished",
+                "kind": "WorkerParity13",
+                "instance": 7,
+                "params": {"mode": "alpha"},
+                "cached": [["y", {"float": 7.0}]],
+                "state": None,
+            },
+        )
+        fin_hdr, fin_pay = wire.read_frame(proc.stdout)
+        assert fin_hdr["op"] == "hook_result"
+        assert fin_hdr["effects"][0]["kind"] == "display"
+        assert wire.read_value(fin_hdr["effects"][0]["value"], fin_pay) == "finished:7.0"
+
+        wire.write_frame(proc.stdin, {"op": "bye"})
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_worker_1_3_serves_polars_package_dataframe_display_and_action():
+    import os
+    pytest.importorskip("polars")
+    from weave.sdk import wire
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    polars_init = os.path.join(root, "weave", "plugins", "polars", "__init__.py")
+    proc = _spawn_worker(polars_init)
+    try:
+        hello, _ = wire.read_frame(proc.stdout)
+        assert hello["revision"] == "weave-node 1.3"
+
+        wire.write_frame(proc.stdin, {"op": "describe"})
+        decls, _ = wire.read_frame(proc.stdout)
+        kinds = sorted(d["kind"] for d in decls["declarations"])
+        assert kinds == ["PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode"]
+
+        out = wire.Outgoing()
+        table_wire = out.value({"a": [1, 2], "b": ["x", "y"]})
+        wire.write_frame(
+            proc.stdin,
+            {
+                "op": "compute",
+                "kind": "PolarsTableViewNode",
+                "inputs": [["table", table_wire]],
+                "params": {},
+                "state": None,
+            },
+            bytes(out.payload),
+        )
+        events, (res_hdr, _) = _read_until_terminal(wire, proc.stdout, ("result", "error"))
+        assert res_hdr["op"] == "result"
+        displays = {
+            h["name"]: wire.read_value(h["value"], p)
+            for h, p in events
+            if h.get("op") == "display"
+        }
+        assert displays["table_data"] == {"columns": ["a", "b"], "rows": [[1, "x"], [2, "y"]]}
+        assert displays["shape"] == "2 rows × 2 cols"
+
+        # PolarsExcelWriterNode Action("btn_save", on_click="save") -> ui.execute()
+        wire.write_frame(
+            proc.stdin,
+            {
+                "op": "on_action",
+                "kind": "PolarsExcelWriterNode",
+                "instance": None,
+                "action": "btn_save",
+                "params": {},
+                "cached": [],
+                "state": None,
+            },
+        )
+        act_hdr, _ = wire.read_frame(proc.stdout)
+        assert act_hdr["op"] == "hook_result"
+        assert act_hdr["effects"] == [{"kind": "execute"}]
+
+        wire.write_frame(proc.stdin, {"op": "bye"})
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_numpy_and_polars_cross_backend_parity():
+    np = pytest.importorskip("numpy")
+    pl = pytest.importorskip("polars")
+
+    from weave.plugins.numpy.nodes.arithmetic import NumpyArithmeticNode
+    from weave.plugins.numpy.nodes.slicer import NumpyArraySlicerNode
+    from weave.plugins.numpy.nodes.tableview import NumpyTableViewNode
+    from weave.plugins.polars.nodes.tableview import PolarsTableViewNode
+
+    # 1. NumpyArithmeticNode across Python Headless vs RustGraph
+    py_arith = instantiate(NumpyArithmeticNode)
+    py_arith.set_param("op", "Multiply (A * B)")
+    src_a = HeadlessNode(outputs=["out"])
+    src_b = HeadlessNode(outputs=["out"])
+    arr_a = np.array([1.0, 2.0, 3.0])
+    arr_b = np.array([4.0, 5.0, 6.0])
+    src_a.set_output("out", arr_a)
+    src_b.set_output("out", arr_b)
+    connect(src_a.output("out"), py_arith.input("A"))
+    connect(src_b.output("out"), py_arith.input("B"))
+    py_arith.request_data("result")
+    want_arr = py_arith._get_cached_value("result")
+
+    g = RustGraph(casts=False)
+    ra = g.add_source(["out"], {"out": arr_a})
+    rb = g.add_source(["out"], {"out": arr_b})
+    r_arith = g.add(NumpyArithmeticNode)
+    r_arith.set_param("op", "Multiply (A * B)")
+    g.connect(ra, "out", r_arith, "A")
+    g.connect(rb, "out", r_arith, "B")
+    got_arr = r_arith.request("result")
+    np.testing.assert_allclose(got_arr, want_arr)
+
+    # 2. NumpyArraySlicerNode dynamic facts/structure + slicing across Headless vs RustGraph
+    mat = np.arange(12, dtype=np.float64).reshape(3, 4)
+    py_slicer = instantiate(NumpyArraySlicerNode)
+    src_m = HeadlessNode(outputs=["out"])
+    src_m.set_output("out", mat)
+    connect(src_m.output("out"), py_slicer.input("A"))
+    py_slicer.request_data("result")
+    assert py_slicer.facts == {"shape": [3, 4]}
+    py_slicer.set_param("mode_0", "Index")
+    py_slicer.set_param("idx_0", 1)
+    py_slicer.request_data("result")
+    want_slice = py_slicer._get_cached_value("result")
+
+    g2 = RustGraph(casts=False)
+    rm = g2.add_source(["out"], {"out": mat})
+    r_slicer = g2.add(NumpyArraySlicerNode)
+    g2.connect(rm, "out", r_slicer, "A")
+    r_slicer.request("result")
+    assert g2.engine.facts(r_slicer.id) == {"shape": [3, 4]}
+    r_slicer.set_param("mode_0", "Index")
+    r_slicer.set_param("idx_0", 1)
+    got_slice = r_slicer.request("result")
+    np.testing.assert_allclose(got_slice, want_slice)
+
+    # 3. NumpyTableViewNode & PolarsTableViewNode displays across Headless vs RustGraph
+    py_np_tbl = instantiate(NumpyTableViewNode)
+    src_t = HeadlessNode(outputs=["out"])
+    src_t.set_output("out", mat)
+    connect(src_t.output("out"), py_np_tbl.input("A"))
+    py_np_tbl.evaluate()
+
+    g3 = RustGraph(casts=False)
+    rt = g3.add_source(["out"], {"out": mat})
+    r_np_tbl = g3.add(NumpyTableViewNode)
+    g3.connect(rt, "out", r_np_tbl, "A")
+    g3.run()
+    np.testing.assert_allclose(r_np_tbl.displays["table_data"], py_np_tbl.displays["table_data"])
+
+    df = pl.DataFrame({"x": [1, 2], "y": [3.0, 4.0]})
+    py_pl_tbl = instantiate(PolarsTableViewNode)
+    src_df = HeadlessNode(outputs=["out"])
+    src_df.set_output("out", df)
+    connect(src_df.output("out"), py_pl_tbl.input("table"))
+    py_pl_tbl.evaluate()
+
+    g4 = RustGraph(casts=False)
+    rdf = g4.add_source(["out"], {"out": df})
+    r_pl_tbl = g4.add(PolarsTableViewNode)
+    g4.connect(rdf, "out", r_pl_tbl, "table")
+    g4.run()
+    assert r_pl_tbl.displays["shape"] == py_pl_tbl.displays["shape"] == "2 rows × 2 cols"
+    assert r_pl_tbl.displays["table_data"].equals(df)

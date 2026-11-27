@@ -251,5 +251,119 @@ def test_the_reserved_namespace_cannot_import_arbitrary_files(user_root):
         __import__("weave_user_plugins.elsewhere")
 
 
+# ── package_definitions headless Qt & dotted traversal ────────────────────
+
+def _make_sdk_pkg(root, pkg_root_name, pkg_name):
+    pkg = root / pkg_root_name / "plugins" / pkg_name
+    pkg.mkdir(parents=True)
+    (root / pkg_root_name / "__init__.py").write_text("", encoding="utf-8")
+    (root / pkg_root_name / "plugins" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "__init__.py").write_text(
+        textwrap.dedent('''\
+            from weave.sdk import node
+
+            @node
+            def RootNode(x: float = 1.0) -> float:
+                return x
+        '''),
+        encoding="utf-8",
+    )
+    (pkg / "extra.py").write_text(
+        textwrap.dedent('''\
+            from weave.sdk import node
+
+            @node
+            def ExtraNode(x: float = 2.0) -> float:
+                return x
+        '''),
+        encoding="utf-8",
+    )
+    return pkg
+
+
+def _cleanup_pkg(pkg_root_name, root):
+    for mod in [m for m in sys.modules if m == pkg_root_name or m.startswith(pkg_root_name + ".")]:
+        del sys.modules[mod]
+    root_str = str(root.resolve())
+    sys.path[:] = [p for p in sys.path if p != root_str]
+
+
+def test_package_definitions_skips_widgets_init_without_importing_and_preserves_dotted_name(
+    tmp_path, monkeypatch
+):
+    from weave.sdk import package_definitions
+
+    monkeypatch.setenv("WEAVE_SDK_WORKER", "1")
+    pkg_root = "test_pkg_widgets_skip"
+    pkg = _make_sdk_pkg(tmp_path, pkg_root, "json")
+    (pkg / "widgets").mkdir()
+    marker = tmp_path / "widgets_imported.marker"
+    (pkg / "widgets" / "__init__.py").write_text(
+        f"from pathlib import Path\n"
+        f"Path({str(marker)!r}).write_text('imported', encoding='utf-8')\n"
+        f"raise ImportError(\"No module named 'PySide6'\", name='PySide6')\n",
+        encoding="utf-8",
+    )
+    (pkg / "widgets" / "panel.py").write_text(
+        "raise AssertionError('widgets/panel.py must never be imported')\n",
+        encoding="utf-8",
+    )
+    (pkg / "qt_sub").mkdir()
+    (pkg / "qt_sub" / "__init__.py").write_text(
+        "raise ImportError(\"No module named 'shiboken6'\", name='shiboken6')\n",
+        encoding="utf-8",
+    )
+    (pkg / "qt_sub" / "child.py").write_text(
+        "raise AssertionError('qt_sub/child.py must not be imported')\n",
+        encoding="utf-8",
+    )
+    (pkg / "qt_leaf.py").write_text(
+        "raise ImportError(\"No module named 'PySide6.QtCore'\", name='PySide6.QtCore')\n",
+        encoding="utf-8",
+    )
+
+    try:
+        defs = package_definitions(pkg)
+        assert [d.__name__ for d in defs] == ["RootNode", "ExtraNode"]
+        assert [d.__module__ for d in defs] == [
+            f"{pkg_root}.plugins.json",
+            f"{pkg_root}.plugins.json.extra",
+        ]
+        assert not marker.exists()
+        assert f"{pkg_root}.plugins.json.widgets" not in sys.modules
+        assert f"{pkg_root}.plugins.json.widgets.panel" not in sys.modules
+    finally:
+        _cleanup_pkg(pkg_root, tmp_path)
+
+
+@pytest.mark.parametrize("location", ["subpkg_init", "leaf_module"])
+def test_package_definitions_propagates_non_qt_import_errors(tmp_path, monkeypatch, location):
+    from weave.sdk import package_definitions
+
+    monkeypatch.setenv("WEAVE_SDK_WORKER", "1")
+    pkg_root = f"test_pkg_nonqt_{location}"
+    pkg = _make_sdk_pkg(tmp_path, pkg_root, "plug")
+    if location == "subpkg_init":
+        (pkg / "broken_sub").mkdir()
+        (pkg / "broken_sub" / "__init__.py").write_text(
+            "raise ImportError(\"No module named 'nonexistent_dep_xyz'\", "
+            "name='nonexistent_dep_xyz')\n",
+            encoding="utf-8",
+        )
+    else:
+        (pkg / "broken_leaf.py").write_text(
+            "raise ImportError(\"No module named 'nonexistent_dep_xyz'\", "
+            "name='nonexistent_dep_xyz')\n",
+            encoding="utf-8",
+        )
+
+    try:
+        with pytest.raises(ImportError, match="nonexistent_dep_xyz") as exc_info:
+            package_definitions(pkg)
+        assert exc_info.value.name == "nonexistent_dep_xyz"
+    finally:
+        _cleanup_pkg(pkg_root, tmp_path)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

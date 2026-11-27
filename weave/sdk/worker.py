@@ -38,29 +38,119 @@ import threading
 import traceback
 from typing import Any, BinaryIO, Dict, List, Optional
 
-#: 1.2 is a draft: 1.1 plus resident instances. A host bound to 1.1 takes
-#: it (a minor revision only adds) and never names an instance.
-REVISION = "weave-node 1.2"
+#: Revision spoken by this worker (backwards-compatible with 1.0–1.2 hosts).
+REVISION = "weave-node 1.3"
+
+
+def _wire_compatible(value: Any) -> Any:
+    """Normalize objects unsupported by ``wire.Outgoing`` (such as Polars DataFrames)."""
+    mod = type(value).__module__
+    if mod.startswith("polars"):
+        if hasattr(value, "columns") and hasattr(value, "iter_rows"):
+            return {
+                "columns": list(value.columns),
+                "rows": [[_wire_compatible(cell) for cell in row] for row in value.iter_rows()],
+            }
+        if hasattr(value, "to_list"):
+            return [_wire_compatible(item) for item in value.to_list()]
+    if isinstance(value, dict):
+        return {k: _wire_compatible(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_wire_compatible(v) for v in value]
+    if isinstance(value, tuple):
+        return [_wire_compatible(v) for v in value]
+    return value
 
 
 class _Context:
     """The :class:`weave.spec.ComputeContext` of one compute in a worker."""
 
-    def __init__(self, send: Any, cancelled: threading.Event) -> None:
+    def __init__(self, send: Any, cancelled: threading.Event, wire: Any) -> None:
         self._send = send
         self._cancelled = cancelled
+        self._wire = wire
 
     def display(self, name: str, value: Any) -> None:
-        self._send({"op": "status", "text": f"{name}: {value}"})
+        out = self._wire.Outgoing()
+        try:
+            wire_val = out.value(_wire_compatible(value))
+            self._send({"op": "display", "name": name, "value": wire_val}, bytes(out.payload))
+        except Exception:
+            out.discard()
+            raise
 
     def is_cancelled(self) -> bool:
         return self._cancelled.is_set()
 
     def stream(self, port: str, value: Any, throttle_ms: Optional[int] = None) -> None:
-        """Previews do not cross the process boundary."""
+        del throttle_ms
+        out = self._wire.Outgoing()
+        try:
+            wire_val = out.value(_wire_compatible(value))
+            self._send({"op": "stream", "port": port, "value": wire_val}, bytes(out.payload))
+        except Exception:
+            out.discard()
+            raise
 
-    def progress(self, percent: int) -> None:
-        self._send({"op": "progress", "done": max(0.0, min(1.0, float(percent) / 100.0))})
+    def progress(self, percent: int, message: Optional[str] = None) -> None:
+        done = max(0.0, min(1.0, float(percent) / 100.0))
+        header: Dict[str, Any] = {"op": "progress", "done": done}
+        if message is not None:
+            header["message"] = str(message)
+        self._send(header)
+
+    def progress_labeled(self, done: float, message: Optional[str] = None) -> None:
+        clamped = max(0.0, min(1.0, float(done)))
+        header: Dict[str, Any] = {"op": "progress", "done": clamped}
+        if message is not None:
+            header["message"] = str(message)
+        self._send(header)
+
+    def pulse(self, port: str) -> None:
+        self._send({"op": "pulse", "port": port})
+
+
+class _WorkerUI:
+    """The :class:`weave.spec.NodeUI` collected across an ``on_action`` or ``on_finished`` hook."""
+
+    def __init__(self, params: Dict[str, Any], cached: Dict[str, Any], out: Any) -> None:
+        self._params: Dict[str, Any] = dict(params)
+        self._cached: Dict[str, Any] = dict(cached)
+        self._out = out
+        self.effects: List[Dict[str, Any]] = []
+
+    def execute(self) -> None:
+        self.effects.append({"kind": "execute"})
+
+    def display(self, name: str, value: Any) -> None:
+        val = self._out.value(_wire_compatible(value))
+        self.effects.append({"kind": "display", "name": name, "value": val})
+
+    def get(self, name: str) -> Any:
+        return self._params.get(name)
+
+    def set(self, name: str, value: Any) -> None:
+        self._params[name] = value
+        val = self._out.value(_wire_compatible(value))
+        self.effects.append({"kind": "set", "name": name, "value": val})
+
+    def set_enabled(self, name: str, enabled: bool) -> None:
+        self.effects.append({"kind": "enabled", "name": name, "enabled": bool(enabled)})
+
+    def set_label(self, name: str, text: str) -> None:
+        label = str(text)
+        self._params[name] = label
+        self.effects.append({"kind": "label", "name": name, "text": label})
+
+    def set_busy(self, busy: bool) -> None:
+        self.effects.append({"kind": "busy", "busy": bool(busy)})
+
+    def cached(self, port: str) -> Any:
+        return self._cached.get(port)
+
+    def pulse(self, port: str, payload: Any = None) -> None:
+        val = self._out.value(_wire_compatible(payload))
+        self.effects.append({"kind": "pulse", "port": port, "value": val})
 
 
 class Worker:
@@ -69,8 +159,12 @@ class Worker:
     def __init__(self, defs: List[type], inp: BinaryIO, out: BinaryIO) -> None:
         from weave.sdk import wire
         self.wire = wire
+        # Pre-warm NumPy before starting the stdin reader thread so Windows
+        # DLL/CRT initialization never contends with the blocked reader.
+        wire._numpy()
         self.defs = {d.__name__: d for d in defs}
-        self.inp, self.out = inp, out
+        self.inp = getattr(inp, "raw", inp)
+        self.out = out
         self.frames: "queue.Queue[Optional[Any]]" = queue.Queue()
         self.cancelled = threading.Event()
         self.lock = threading.Lock()
@@ -134,8 +228,43 @@ class Worker:
                 self.compute(header, payload)
             elif op == "migrate":
                 self.migrate(header)
+            elif op == "facts":
+                self.facts(header, payload)
+            elif op == "structure":
+                self.structure(header)
+            elif op == "on_action":
+                self.on_action(header, payload)
+            elif op == "on_finished":
+                self.on_finished(header, payload)
             else:
                 self.send({"op": "error", "message": f"unknown op {op!r}"})
+
+    def _acquire_instance(
+        self,
+        defn: type,
+        number: Any,
+        saved: Optional[str],
+    ) -> Any:
+        state = json.loads(saved) if saved else None
+        kept = self.instances.get(number) if number is not None else None
+        if kept is not None and kept[0].__class__ is defn:
+            instance, before = kept
+            if state is not None and state != before:
+                # The host's state is not the instance's (an undo, a
+                # file loaded into the node): it wins.
+                instance.set_state(state)
+                before = kept[1] = state
+        else:
+            if kept is not None:
+                self.release(number)
+            instance = defn()
+            before = None
+            if state:
+                instance.set_state(state)
+                before = state
+            if number is not None:
+                kept = self.instances[number] = [instance, before]
+        return instance, before, kept
 
     def compute(self, header: Dict[str, Any], payload: bytes) -> None:
         self.cancelled.clear()
@@ -150,34 +279,20 @@ class Worker:
             for name, value in self.wire.read_values(header.get("inputs") or [], payload):
                 if value is not None or name not in values:
                     values[name] = value
-            saved = header.get("state")
-            state = json.loads(saved) if saved else None
-            number = header.get("instance")
-            kept = self.instances.get(number) if number is not None else None
-            if kept is not None and kept[0].__class__ is defn:
-                instance, before = kept
-                if state is not None and state != before:
-                    # The host's state is not the instance's (an undo, a
-                    # file loaded into the node): it wins.
-                    instance.set_state(state)
-                    before = kept[1] = state
-            else:
-                if kept is not None:
-                    self.release(number)
-                instance = defn()
-                before = None
-                if state:
-                    instance.set_state(state)
-                    before = state
-                if number is not None:
-                    kept = self.instances[number] = [instance, before]
-            result = instance.compute(values, _Context(self.send, self.cancelled))
+            instance, before, kept = self._acquire_instance(defn, header.get("instance"), header.get("state"))
+            result = instance.compute(values, _Context(self.send, self.cancelled, self.wire)) or {}
             after = instance.get_state()
             if after and after != before:
                 self.send({"op": "set_state", "state": json.dumps(after)})
                 if kept is not None:
                     kept[1] = after
-            items = [(name, result.get(name)) for name in (o.name for o in defn.outputs) if name in result]
+            static_names = [o.name for o in defn.outputs]
+            items = [(name, _wire_compatible(result.get(name))) for name in static_names if name in result]
+            if getattr(defn, "is_dynamic", lambda: False)():
+                static_set = set(static_names)
+                for name, val in result.items():
+                    if name not in static_set:
+                        items.append((name, _wire_compatible(val)))
             outputs = out.values(items)
         except Exception as exc:  # noqa: BLE001 - a node's failure is the compute's result
             out.discard()
@@ -186,6 +301,127 @@ class Worker:
             self.send({"op": "error", "message": message})
             return
         self.send({"op": "result", "outputs": outputs}, bytes(out.payload))
+
+    def facts(self, header: Dict[str, Any], payload: bytes) -> None:
+        kind = header.get("kind")
+        defn = self.defs.get(kind)
+        if defn is None:
+            self.send({"op": "error", "message": f"no node {kind!r} here"})
+            return
+        try:
+            from weave.spec.structure import normalize_facts
+            raw_vals = self.wire.read_values(header.get("values") or [], payload)
+            values = {name: value for name, value in raw_vals}
+            saved = header.get("state")
+            state = json.loads(saved) if saved else None
+            instance = defn()
+            if state:
+                instance.set_state(state)
+            facts = normalize_facts(instance.facts(values))
+            self.send({"op": "facts_result", "facts": facts})
+        except Exception as exc:  # noqa: BLE001
+            self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
+
+    def structure(self, header: Dict[str, Any]) -> None:
+        kind = header.get("kind")
+        defn = self.defs.get(kind)
+        if defn is None:
+            self.send({"op": "error", "message": f"no node {kind!r} here"})
+            return
+        try:
+            from weave.spec.declaration import _port, control_schema
+            from weave.spec.fields import Control
+            from weave.spec.structure import Layout, Structure
+            saved = header.get("state")
+            state = json.loads(saved) if saved else None
+            instance = defn()
+            if state:
+                instance.set_state(state)
+            facts = dict(header.get("facts") or {})
+            struct = instance.structure(facts) if defn.is_dynamic() else Structure()
+            layout = Layout(defn, struct)
+            self.send({
+                "op": "structure_result",
+                "structure": {
+                    "inputs": [_port(p) for p in struct.inputs],
+                    "outputs": [_port(p) for p in struct.outputs],
+                    "controls": [
+                        control_schema(item, layout.role_of(item) if isinstance(item, Control) else None)
+                        for item in struct.controls
+                    ],
+                },
+            })
+        except Exception as exc:  # noqa: BLE001
+            self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
+
+    def _dispatch_action(self, defn: type, instance: Any, action: str, params: Dict[str, Any], ui: _WorkerUI) -> None:
+        from weave.spec.fields import Action
+        from weave.spec.structure import Layout, normalize_facts
+        control = next((c for c in defn.controls if isinstance(c, Action) and c.name == action), None)
+        if control is None and getattr(defn, "is_dynamic", lambda: False)():
+            facts = normalize_facts(instance.facts(params))
+            dyn_ctrl = Layout(defn, instance.structure(facts)).control(action)
+            if isinstance(dyn_ctrl, Action):
+                control = dyn_ctrl
+        if isinstance(control, Action) and control.on_click:
+            getattr(instance, control.on_click)(ui)
+            return
+        direct = getattr(instance, action, None)
+        if callable(direct):
+            direct(ui)
+            return
+        raise KeyError(f"no action named {action!r}")
+
+    def on_action(self, header: Dict[str, Any], payload: bytes) -> None:
+        kind = header.get("kind")
+        defn = self.defs.get(kind)
+        if defn is None:
+            self.send({"op": "error", "message": f"no node {kind!r} here"})
+            return
+        out = self.wire.Outgoing()
+        try:
+            action = header.get("action")
+            if not action:
+                raise ValueError("on_action without an action")
+            params: Dict[str, Any] = dict(header.get("params") or {})
+            cached = dict(self.wire.read_values(header.get("cached") or [], payload))
+            instance, before, kept = self._acquire_instance(defn, header.get("instance"), header.get("state"))
+            ui = _WorkerUI(params, cached, out)
+            self._dispatch_action(defn, instance, action, params, ui)
+            after = instance.get_state()
+            state_text: Optional[str] = None
+            if after and after != before:
+                state_text = json.dumps(after)
+                if kept is not None:
+                    kept[1] = after
+            self.send({"op": "hook_result", "effects": ui.effects, "state": state_text}, bytes(out.payload))
+        except Exception as exc:  # noqa: BLE001
+            out.discard()
+            self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
+
+    def on_finished(self, header: Dict[str, Any], payload: bytes) -> None:
+        kind = header.get("kind")
+        defn = self.defs.get(kind)
+        if defn is None:
+            self.send({"op": "error", "message": f"no node {kind!r} here"})
+            return
+        out = self.wire.Outgoing()
+        try:
+            params: Dict[str, Any] = dict(header.get("params") or {})
+            cached = dict(self.wire.read_values(header.get("cached") or [], payload))
+            instance, before, kept = self._acquire_instance(defn, header.get("instance"), header.get("state"))
+            ui = _WorkerUI(params, cached, out)
+            instance.on_finished(ui)
+            after = instance.get_state()
+            state_text: Optional[str] = None
+            if after and after != before:
+                state_text = json.dumps(after)
+                if kept is not None:
+                    kept[1] = after
+            self.send({"op": "hook_result", "effects": ui.effects, "state": state_text}, bytes(out.payload))
+        except Exception as exc:  # noqa: BLE001
+            out.discard()
+            self.send({"op": "error", "message": f"{type(exc).__name__}: {exc}"})
 
     def release(self, number: Any) -> None:
         """Drop resident instance *number*, running its ``cleanup``."""

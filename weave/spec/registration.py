@@ -29,7 +29,10 @@ __all__ = ["materialize", "canvas_class"]
 
 def _qt_missing(exc: ImportError) -> bool:
     name = getattr(exc, "name", None) or ""
-    return name == "PySide6" or name.startswith("PySide6.")
+    return (
+        name in ("PySide6", "shiboken6")
+        or name.startswith(("PySide6.", "shiboken6."))
+    )
 
 
 def headless() -> bool:

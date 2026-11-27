@@ -842,7 +842,8 @@ def test_the_real_tree_is_clean_of_the_layout_rules():
     diags, _, _ = run_linter(
         NODE_DOMAIN, [os.path.join(root, "weave")], STRICT,
         {"WV207", "WV605", "WV606", "WV607"}, set(),
-        exclude=[".claude"])
+        # weave/plugins/silk is an external frozen submodule pending Phase 3-5 Rust replacement.
+        exclude=[".claude", "plugins/silk/", "plugins\\silk\\"])
     assert not diags, ", ".join(
         f"{d.path}:{d.lineno} {d.code}" for d in diags)
 

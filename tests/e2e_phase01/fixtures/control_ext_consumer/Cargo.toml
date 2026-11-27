@@ -1,0 +1,12 @@
+[package]
+name = "e2e-control-ext-consumer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+weave-core = { path = "../../../../rust/crates/weave-core" }
+weave-control = { path = "../../../../rust/crates/weave-control" }
+serde_json = "1"
+
+[workspace]

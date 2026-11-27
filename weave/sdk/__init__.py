@@ -251,23 +251,52 @@ def definitions(module: Any) -> List[type]:
 
 def package_definitions(folder: Union[str, os.PathLike]) -> List[type]:
     """The :class:`NodeDef` subclasses the modules of the package in
-    *folder* define, the package first, then its modules as
-    :func:`pkgutil.walk_packages` finds them (how a worker serves a set's
-    ``python`` component). The package's parent goes on ``sys.path``."""
+    *folder* define, the package first, then its modules and subpackages
+    (skipping ``widgets`` and Qt-only modules, as a worker serves a set's
+    ``python`` component). Enclosing packages (e.g. ``weave.plugins.numpy``)
+    are preserved so suite folder names do not shadow third-party libraries."""
     import importlib
     import pkgutil
+    from weave.spec.registration import _qt_missing
+
     folder = Path(folder).resolve()
-    parent = str(folder.parent)
-    if parent not in sys.path:
-        sys.path.insert(0, parent)
-    package = importlib.import_module(folder.name)
+    parts = [folder.name]
+    cur = folder
+    while (cur.parent / "__init__.py").is_file():
+        cur = cur.parent
+        parts.append(cur.name)
+    parts.reverse()
+    pkg_name = ".".join(parts)
+    sys_entry = str(cur.parent)
+    if sys_entry not in sys.path:
+        sys.path.insert(0, sys_entry)
+
+    package = importlib.import_module(pkg_name)
     modules = [package]
 
-    def failed(name: str) -> None:
-        raise ImportError(f"{name} did not import")
+    package_path = getattr(package, "__path__", None)
+    if package_path is not None:
+        prefix = pkg_name + "."
 
-    for info in pkgutil.walk_packages(package.__path__, folder.name + ".", onerror=failed):
-        modules.append(importlib.import_module(info.name))
+        def _walk(paths: Any, cur_prefix: str) -> None:
+            for info in pkgutil.iter_modules(list(paths), cur_prefix):
+                rel_parts = info.name[len(prefix):].split(".")
+                if "widgets" in rel_parts or "__pycache__" in rel_parts:
+                    continue
+                try:
+                    mod = importlib.import_module(info.name)
+                except ImportError as exc:
+                    if _qt_missing(exc):
+                        continue
+                    raise
+                modules.append(mod)
+                if info.ispkg:
+                    sub_path = getattr(mod, "__path__", None)
+                    if sub_path is not None:
+                        _walk(sub_path, info.name + ".")
+
+        _walk(package_path, prefix)
+
     out: List[type] = []
     for module in modules:
         out.extend(d for d in definitions(module) if d not in out)
