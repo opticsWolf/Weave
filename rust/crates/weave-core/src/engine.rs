@@ -40,8 +40,8 @@ use rayon::prelude::*;
 
 use crate::fence::{Fence, FenceToken};
 use crate::node::{
-    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Shape,
-    Ui, UiEffect,
+    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, LiveEffect, LiveFrame, NodeSpec,
+    NodeState, Role, Shape, Ui, UiEffect,
 };
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry, EXEC};
@@ -254,6 +254,8 @@ struct NodeData {
     /// Made dirty again while a job held it (an edit, a button, upstream):
     /// the job's result is already stale, so the node stays dirty.
     rerun: bool,
+    /// Monotonic counter incremented every time a job starts computing.
+    run_gen: u64,
     /// The host computes the node outside any engine job (a Python
     /// evaluate or worker on its way): a pull leaves it alone.
     busy: bool,
@@ -295,6 +297,7 @@ enum JobMode {
 /// One evaluation, taken out of the engine to compute anywhere.
 pub struct Job {
     node: NodeId,
+    run_gen: u64,
     /// Holds the engine's evaluation fence until the job is finished or
     /// dropped ([`crate::fence`]).
     _fence: Option<FenceToken>,
@@ -339,6 +342,10 @@ impl Timing {
 impl Job {
     pub fn node(&self) -> NodeId {
         self.node
+    }
+
+    pub fn run_gen(&self) -> u64 {
+        self.run_gen
     }
 
     /// The gathered inputs (what `compute` receives).
@@ -560,6 +567,7 @@ impl Engine {
             dirty: true,
             computing: false,
             rerun: false,
+            run_gen: 0,
             busy: false,
             timing: Timing::default(),
             opaque: false,
@@ -1028,6 +1036,10 @@ impl Engine {
     /// job out now is stale, and the node runs again after it.
     pub fn wants_rerun(&self, id: NodeId) -> Result<bool, EngineError> {
         Ok(self.node(id)?.rerun)
+    }
+    /// Monotonic generation counter incremented each time a job starts for `id`.
+    pub fn run_gen(&self, id: NodeId) -> Result<u64, EngineError> {
+        Ok(self.node(id)?.run_gen)
     }
     pub fn state(&self, id: NodeId) -> Result<NodeState, EngineError> {
         Ok(self.node(id)?.state)
@@ -2043,6 +2055,51 @@ impl Engine {
         Ok(self.prepare_in(id, None, "thread"))
     }
 
+    /// As [`Engine::prepare`], attaching a live channel to the job's [`Context`]
+    /// so `display`, `progress`, and `stream` calls arrive mid-compute.
+    pub fn prepare_live(
+        &mut self,
+        id: NodeId,
+        tx: std::sync::mpsc::Sender<LiveFrame>,
+    ) -> Result<Option<Job>, EngineError> {
+        self.node(id)?;
+        let Some(mut job) = self.prepare_in(id, None, "thread") else {
+            return Ok(None);
+        };
+        if matches!(job.mode, JobMode::Compute) {
+            job.ctx = job.ctx.with_live(id, job.run_gen, tx);
+        }
+        Ok(Some(job))
+    }
+
+    /// Apply a live effect emitted mid-compute by a running job.
+    /// Returns `Ok(false)` when the node is gone, no longer computing, marked
+    /// for rerun, or the frame's `run_gen` is stale.
+    pub fn apply_live(&mut self, frame: &LiveFrame) -> Result<bool, EngineError> {
+        if !self.contains(frame.node) {
+            return Ok(false);
+        }
+        {
+            let node = self.n(frame.node);
+            if !node.computing || node.run_gen != frame.run_gen || node.rerun {
+                return Ok(false);
+            }
+        }
+        match &frame.effect {
+            LiveEffect::Display { name, value } => {
+                self.n_mut(frame.node).displays.insert(name.clone(), value.clone());
+                self.emit(Event::Display(frame.node, name.clone()));
+            }
+            LiveEffect::Progress { percent } => {
+                self.n_mut(frame.node).progress = *percent;
+            }
+            LiveEffect::Stream { port, value } => {
+                self.n_mut(frame.node).streams.push((port.clone(), value.clone()));
+            }
+        }
+        Ok(true)
+    }
+
     /// A host decides what evaluates (see the field). Pulls serve caches.
     pub fn set_host_driven(&mut self, on: bool) {
         self.host_driven = on;
@@ -2069,15 +2126,17 @@ impl Engine {
         if self.held.contains(&self.n(id).class_name) {
             return Ok(None);
         }
-        {
+        let run_gen = {
             let node = self.n_mut(id);
             if node.state == NodeState::Disabled || node.computing {
                 return Ok(None);
             }
             node.computing = true;
             node.rerun = false;
+            node.run_gen = node.run_gen.wrapping_add(1);
             node.cancel.store(false, Ordering::Relaxed);
-        }
+            node.run_gen
+        };
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let mut visited = HashSet::from([id]);
@@ -2087,6 +2146,7 @@ impl Engine {
         let token = self.fence.acquire_node(self.n(id).uid.clone(), owner);
         let mut job = Job {
             node: id,
+            run_gen,
             _fence: Some(token),
             inputs: ValueMap::new(),
             kernel: None,
@@ -2214,15 +2274,17 @@ impl Engine {
         label: Option<&str>,
     ) -> Result<Option<Job>, EngineError> {
         self.node(id)?;
-        {
+        let run_gen = {
             let node = self.n_mut(id);
             if node.state == NodeState::Disabled || node.computing {
                 return Ok(None);
             }
             node.computing = true;
             node.rerun = false;
+            node.run_gen = node.run_gen.wrapping_add(1);
             node.cancel.store(false, Ordering::Relaxed);
-        }
+            node.run_gen
+        };
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let owner = label.map(str::to_string).unwrap_or_else(|| self.owner_label(id));
@@ -2233,6 +2295,7 @@ impl Engine {
         };
         Ok(Some(Job {
             node: id,
+            run_gen,
             _fence: Some(self.fence.acquire_node(self.n(id).uid.clone(), owner)),
             inputs,
             kernel,
@@ -2271,15 +2334,17 @@ impl Engine {
             // Held for a reload: it stays dirty and runs on the new kernel.
             return None;
         }
-        {
+        let run_gen = {
             let node = self.n_mut(id);
             if node.state == NodeState::Disabled || node.computing {
                 return None;
             }
             node.computing = true;
             node.rerun = false;
+            node.run_gen = node.run_gen.wrapping_add(1);
             node.cancel.store(false, Ordering::Relaxed);
-        }
+            node.run_gen
+        };
         let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
         let ctx = Context::new(self.n(id).cancel.clone(), output_names);
         let gathered = self.gather_inputs(id, visited, site, None);
@@ -2289,6 +2354,7 @@ impl Engine {
         let owner = self.owner_label(id);
         let mut job = Job {
             node: id,
+            run_gen,
             _fence: Some(self.fence.acquire_node(self.n(id).uid.clone(), owner)),
             inputs: ValueMap::new(),
             kernel: None,

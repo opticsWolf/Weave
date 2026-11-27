@@ -111,27 +111,65 @@ impl Server {
         while let Ok(incoming) = self.rx.try_recv() {
             handled += self.dispatch(incoming, control, session);
         }
+        if control.evaluating() && control.tick(session) {
+            self.notify(control);
+        }
         handled
     }
 
     /// Handle messages until every connection has closed (or, with
     /// `idle`, until nothing arrived for that long). For a headless host.
+    /// While background jobs are active, ticks [`Control::tick`] every 25 ms
+    /// so `events.subscribe` clients receive live updates at `>= 20 Hz`.
     pub fn serve(&mut self, control: &mut Control, session: &mut dyn Session, idle: Option<Duration>) {
+        const LIVE_TICK: Duration = Duration::from_millis(25);
+        let mut last_msg = std::time::Instant::now();
+        let mut last_tick = std::time::Instant::now();
         loop {
-            let incoming = match idle {
+            let wait = if control.evaluating() {
+                let until_tick = LIVE_TICK.saturating_sub(last_tick.elapsed());
+                Some(match idle {
+                    Some(limit) => until_tick.min(limit.saturating_sub(last_msg.elapsed())),
+                    None => until_tick,
+                })
+            } else {
+                idle.map(|limit| limit.saturating_sub(last_msg.elapsed()))
+            };
+            let incoming = match wait {
                 Some(timeout) => match self.rx.recv_timeout(timeout) {
-                    Ok(i) => i,
-                    Err(RecvTimeoutError::Timeout) => return,
+                    Ok(i) => Some(i),
+                    Err(RecvTimeoutError::Timeout) => {
+                        if control.evaluating() {
+                            last_tick = std::time::Instant::now();
+                            if control.tick(session) {
+                                self.notify(control);
+                            }
+                            if idle.is_some_and(|limit| last_msg.elapsed() >= limit) {
+                                return;
+                            }
+                            continue;
+                        }
+                        return;
+                    }
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
                 None => match self.rx.recv() {
-                    Ok(i) => i,
+                    Ok(i) => Some(i),
                     Err(_) => return,
                 },
             };
-            self.dispatch(incoming, control, session);
-            if self.opened && self.conns.is_empty() {
-                return;
+            if let Some(incoming) = incoming {
+                last_msg = std::time::Instant::now();
+                self.dispatch(incoming, control, session);
+                if control.evaluating() && last_tick.elapsed() >= LIVE_TICK {
+                    last_tick = std::time::Instant::now();
+                    if control.tick(session) {
+                        self.notify(control);
+                    }
+                }
+                if self.opened && self.conns.is_empty() {
+                    return;
+                }
             }
         }
     }

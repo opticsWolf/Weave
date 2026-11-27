@@ -501,6 +501,50 @@ pub fn is_draft(name: &str) -> bool {
     draft_method_specs().iter().any(|m| m.name == name)
 }
 
+/// One control-plane event kind documented under `weave-control`.
+#[derive(Clone, Debug)]
+pub struct EventSpec {
+    pub kind: &'static str,
+    pub summary: &'static str,
+    pub payload: J,
+}
+
+impl EventSpec {
+    pub fn to_json(&self) -> J {
+        json!({"kind": self.kind, "summary": self.summary, "payload": self.payload})
+    }
+}
+
+/// The control-plane event kinds added in `weave-control 1.1-draft`.
+pub fn draft_event_specs() -> Vec<EventSpec> {
+    vec![EventSpec {
+        kind: "node.live",
+        summary: "Coalesced mid-compute display, progress, and stream updates emitted while a background job is running.",
+        payload: schema(&[
+            ("uid", s(), true, "the computing node"),
+            ("run_gen", i(), true, "monotonic run generation for stale-frame filtering"),
+            ("displays", json!({"type": "object"}), true, "coalesced display updates keyed by control name"),
+            ("progress", json!({"type": ["integer", "null"]}), true, "latest progress percentage, if updated"),
+            (
+                "streams",
+                json!({
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "port": {"type": "string"},
+                            "value": {}
+                        },
+                        "required": ["port", "value"]
+                    }
+                }),
+                true,
+                "ordered stream chunks emitted since the last tick",
+            ),
+        ]),
+    }]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

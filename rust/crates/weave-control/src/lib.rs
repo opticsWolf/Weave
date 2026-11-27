@@ -60,7 +60,7 @@ use weave_core::history::{Coalesce, HistoryEvent, Kind};
 use weave_core::node::{NodeState, Role};
 use weave_core::value::Value;
 
-pub use methods::{draft_method_specs, method_specs, MethodSpec};
+pub use methods::{draft_event_specs, draft_method_specs, method_specs, EventSpec, MethodSpec};
 use ops::{op_from_json, op_to_json, Fields, OP_KINDS};
 
 /// The contract this crate serves.
@@ -163,6 +163,71 @@ impl From<DocError> for RpcError {
 impl From<EngineError> for RpcError {
     fn from(e: EngineError) -> Self {
         RpcError::engine(e)
+    }
+}
+
+// ── extensible namespaces ────────────────────────────────────────────────
+
+/// Handler for a custom `<prefix>.*` JSON-RPC namespace registered on a [`Session`].
+/// Receives the sub-method after `<prefix>.` (e.g. `"decisions.list"` for
+/// `"silk.decisions.list"`) and the JSON `params` value.
+pub type NamespaceHandler = std::sync::Arc<dyn Fn(&str, &J) -> Result<J, RpcError> + Send + Sync>;
+
+/// Whether *prefix* is a valid custom namespace prefix (`[a-z][a-z0-9_-]*`).
+pub fn is_valid_namespace_prefix(prefix: &str) -> bool {
+    !prefix.is_empty()
+        && prefix.as_bytes()[0].is_ascii_lowercase()
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+}
+
+/// Whether *prefix* collides with any built-in `weave-control` (`1.0` or
+/// `1.1-draft`) or transport/MCP namespace.
+pub fn is_builtin_namespace(prefix: &str) -> bool {
+    methods::method_specs()
+        .iter()
+        .chain(methods::draft_method_specs().iter())
+        .filter_map(|m| m.name.split('.').next())
+        .any(|ns| ns == prefix)
+        || matches!(prefix, "events" | "weave" | "notifications")
+}
+
+/// Registry of custom `<prefix>.*` namespace handlers held by a [`Session`].
+#[derive(Default)]
+pub struct NamespaceRegistry {
+    handlers: std::collections::BTreeMap<String, NamespaceHandler>,
+}
+
+impl NamespaceRegistry {
+    pub fn register(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
+        if !is_valid_namespace_prefix(prefix) {
+            return Err(RpcError::params(format!(
+                "invalid namespace prefix {prefix:?}: expected [a-z][a-z0-9_-]* without '.'"
+            )));
+        }
+        if is_builtin_namespace(prefix) {
+            return Err(RpcError::new(
+                RpcError::REFUSED,
+                format!("cannot register built-in namespace {prefix:?}"),
+            ));
+        }
+        if self.handlers.contains_key(prefix) {
+            return Err(RpcError::new(
+                RpcError::REFUSED,
+                format!("namespace {prefix:?} is already registered"),
+            ));
+        }
+        self.handlers.insert(prefix.to_string(), handler);
+        Ok(())
+    }
+
+    pub fn get(&self, prefix: &str) -> Option<NamespaceHandler> {
+        self.handlers.get(prefix).cloned()
+    }
+
+    pub fn prefixes(&self) -> Vec<String> {
+        self.handlers.keys().cloned().collect()
     }
 }
 
@@ -461,6 +526,23 @@ pub trait Session {
         })?;
         self.settle()?;
         Ok(json!({"removed": removed}))
+    }
+
+    /// Register a custom `<prefix>.*` JSON-RPC namespace handler on this host.
+    fn register_namespace(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
+        let _ = (prefix, handler);
+        Err(RpcError::unsupported("this host does not support custom namespaces"))
+    }
+
+    /// Look up a registered custom namespace handler by its prefix.
+    fn namespace_handler(&self, prefix: &str) -> Option<NamespaceHandler> {
+        let _ = prefix;
+        None
+    }
+
+    /// Names of custom namespaces registered on this session, sorted.
+    fn namespaces(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -794,16 +876,67 @@ impl Control {
     /// evaluation or a load).
     fn land(&mut self, s: &mut dyn Session) -> Result<(), RpcError> {
         while self.flight.busy() {
+            let mut live = Vec::new();
             let flight = &mut self.flight;
             s.graph(&mut |eng, _doc| {
-                flight.collect(eng);
+                let (_, drained) = flight.collect_with_live(eng);
+                live = drained;
                 Ok(())
             })?;
+            self.log_live_updates(s, &live);
+            self.collect_events(s);
             if self.flight.busy() {
                 s.pause();
             }
         }
         Ok(())
+    }
+
+    fn log_live_updates(&mut self, s: &mut dyn Session, live: &[flight::LiveUpdate]) {
+        for u in live {
+            let mut displays = Map::new();
+            for (k, v) in &u.displays {
+                displays.insert(k.clone(), s.value_json(v));
+            }
+            let streams: Vec<J> = u
+                .streams
+                .iter()
+                .map(|(port, v)| json!({"port": port, "value": s.value_json(v)}))
+                .collect();
+            self.log_event(json!({
+                "kind": "node.live",
+                "uid": u.uid,
+                "run_gen": u.run_gen,
+                "displays": displays,
+                "progress": u.progress,
+                "streams": streams,
+            }));
+        }
+    }
+
+    /// Advance active background jobs by draining live updates and finishing
+    /// completed jobs. Returns `true` if any live update, start, or finish
+    /// occurred.
+    pub fn tick(&mut self, s: &mut dyn Session) -> bool {
+        if !self.flight.busy() {
+            return false;
+        }
+        let mut step = flight::Step::default();
+        let flight = &mut self.flight;
+        if s.graph(&mut |eng, _doc| {
+            step = flight.step(eng);
+            Ok(())
+        })
+        .is_err()
+        {
+            return false;
+        }
+        self.log_live_updates(s, &step.live);
+        for uid in &step.started {
+            self.log_event(json!({"kind": "computing", "uid": uid}));
+        }
+        self.collect_events(s);
+        !step.live.is_empty() || !step.started.is_empty() || !step.finished.is_empty()
     }
 
     /// Serve the draft revision's methods, or not (the default follows
@@ -944,6 +1077,13 @@ impl Control {
                          WEAVE_CONTRACT_DRAFTS=1"),
             ));
         }
+        if let Some((prefix, submethod)) = method.split_once('.') {
+            if !submethod.is_empty() {
+                if let Some(handler) = s.namespace_handler(prefix) {
+                    return handler(submethod, params);
+                }
+            }
+        }
         let p = Fields::of(method, params)?;
         // Blocking evaluations and loads wait for the background's jobs; any
         // change lets nodes that failed there run again.
@@ -987,6 +1127,7 @@ impl Control {
                     step = flight.step(eng);
                     Ok(())
                 })?;
+                self.log_live_updates(s, &step.live);
                 for uid in &step.started {
                     self.log_event(json!({"kind": "computing", "uid": uid}));
                 }
@@ -1014,6 +1155,7 @@ impl Control {
                     "op_kinds": OP_KINDS, "server": "weave",
                     "drafts": if self.drafts { vec![DRAFT_REVISION] } else { Vec::new() },
                     "methods": self.method_names(),
+                    "namespaces": s.namespaces(),
                     // Every contract revision this Weave binds (weave-contracts).
                     "contracts": weave_contracts::TABLE.iter().filter(|r| r.binds())
                         .map(|r| r.name()).collect::<Vec<_>>(),
@@ -1866,4 +2008,76 @@ fn uid_list_key(p: &Fields<'_>, key: &str) -> Result<Vec<String>, RpcError> {
 
 fn error_response(id: J, e: RpcError) -> J {
     json!({"jsonrpc": "2.0", "id": id, "error": e.to_json()})
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    use super::*;
+
+    #[test]
+    fn builtin_namespace_check_covers_contracts_and_transports() {
+        let mut expected: BTreeSet<String> = methods::method_specs()
+            .into_iter()
+            .chain(methods::draft_method_specs())
+            .filter_map(|m| m.name.split('.').next().map(str::to_string))
+            .collect();
+        expected.extend(["events".into(), "weave".into(), "notifications".into()]);
+        assert!(expected.len() >= 16, "{expected:?}");
+        for ns in &expected {
+            assert!(is_builtin_namespace(ns), "missing built-in guard for {ns}");
+        }
+        assert!(!is_builtin_namespace("silk"));
+        assert!(!is_builtin_namespace("x-vendor"));
+    }
+
+    #[test]
+    fn namespace_registry_validates_prefixes_and_rejects_collisions() {
+        let mut reg = NamespaceRegistry::default();
+        let noop: NamespaceHandler = Arc::new(|_, _| Ok(json!({})));
+
+        for bad in ["", " ", " a", "a ", "a.b", ".a", "a.", ".", "a/b", "1a", "-a", "_a", "Silk", "Node"] {
+            let err = reg.register(bad, noop.clone()).unwrap_err();
+            assert_eq!(err.code, RpcError::INVALID_PARAMS, "prefix {bad:?}: {err}");
+        }
+        for builtin in [
+            "weave", "graph", "node", "history", "events", "ops", "wire", "param", "port", "group",
+            "session", "plugins", "document", "types", "fs", "notifications",
+        ] {
+            let err = reg.register(builtin, noop.clone()).unwrap_err();
+            assert_eq!(err.code, RpcError::REFUSED, "builtin {builtin:?}: {err}");
+        }
+
+        for good in ["silk", "x-vendor", "my_ns_2"] {
+            reg.register(good, noop.clone()).unwrap();
+        }
+        assert_eq!(reg.prefixes(), vec!["my_ns_2", "silk", "x-vendor"]);
+        let dup = reg.register("silk", noop).unwrap_err();
+        assert_eq!(dup.code, RpcError::REFUSED);
+    }
+
+    struct MinimalSession;
+
+    impl Session for MinimalSession {
+        fn now(&self) -> u64 {
+            0
+        }
+        fn graph(&mut self, f: &mut GraphFn<'_>) -> Result<(), RpcError> {
+            let mut eng = Engine::new();
+            let mut doc = Document::new(Arc::new(weave_core::kernels::Catalog::builtin()));
+            f(&mut eng, &mut doc)
+        }
+    }
+
+    #[test]
+    fn default_session_impl_refuses_custom_namespaces() {
+        let mut s = MinimalSession;
+        let noop: NamespaceHandler = Arc::new(|_, _| Ok(json!({})));
+        let err = s.register_namespace("silk", noop).unwrap_err();
+        assert_eq!(err.code, RpcError::UNSUPPORTED);
+        assert!(s.namespace_handler("silk").is_none());
+        assert!(s.namespaces().is_empty());
+    }
 }

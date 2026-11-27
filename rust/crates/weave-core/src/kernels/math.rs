@@ -18,8 +18,11 @@
 //! (floor of 1e300) are floats; `Hypot` may differ in the last bit
 //! (CPython has its own algorithm).
 
+use serde_json::json;
+
+use crate::declaration::{ControlDecl, Declaration, Meta, OptionDecl, PortDecl, FORMAT};
 use crate::kernels::Entry;
-use crate::node::{Context, Kernel, KernelError, KernelOutput, NodeSpec, Role};
+use crate::node::{Context, Kernel, KernelError, KernelOutput};
 use crate::value::{Value, ValueMap};
 
 pub const ARITHMETIC_OPS: &[&str] = &[
@@ -490,30 +493,162 @@ impl Kernel for UnaryMath {
     }
 }
 
+fn port(name: &str, datatype: &str) -> PortDecl {
+    PortDecl { name: name.into(), datatype: datatype.into(), description: String::new() }
+}
+
+fn choice_control(name: &str, label: &str, ops: &[&str]) -> ControlDecl {
+    ControlDecl {
+        kind: "choice".into(),
+        name: Some(name.into()),
+        label: Some(label.into()),
+        description: Some(String::new()),
+        role: Some("INTERNAL".into()),
+        datatype: Some("string".into()),
+        persisted: Some(true),
+        default: Some(json!(ops[0])),
+        options: Some(
+            ops.iter()
+                .map(|s| OptionDecl { label: (*s).into(), value: json!(s), children: Vec::new() })
+                .collect(),
+        ),
+        option_pairs: Some(vec![false; ops.len()]),
+        debounce_ms: Some(0),
+        ..Default::default()
+    }
+}
+
+fn native_decl(
+    kind_name: &str,
+    catalog_kind: &str,
+    meta: Meta,
+    inputs: Vec<PortDecl>,
+    outputs: Vec<PortDecl>,
+    controls: Vec<ControlDecl>,
+) -> Declaration {
+    Declaration {
+        format: FORMAT.into(),
+        kind: kind_name.into(),
+        module: catalog_kind.into(),
+        language: "rust".into(),
+        provider: "native".into(),
+        source: "native".into(),
+        meta,
+        execution: "native".into(),
+        inputs,
+        outputs,
+        controls,
+        native_kernel: Some(catalog_kind.into()),
+        ..Default::default()
+    }
+}
+
 pub fn entries() -> Vec<Entry> {
     vec![
-        Entry {
-            kind: "weave.math.arithmetic",
-            spec: NodeSpec::new("PythonArithmeticNode")
-                .title("Float Arithmetic")
-                .input("A", "float")
-                .input("B", "float")
-                .output("result", "float")
-                .param("op", Role::Internal, ARITHMETIC_OPS[0])
-                .param("B", Role::Bidirectional, 1.0)
-                .param("status", Role::Display, "Waiting for input"),
-            make: || Box::new(Arithmetic),
-        },
-        Entry {
-            kind: "weave.math.unary",
-            spec: NodeSpec::new("PythonUnaryMathNode")
-                .title("Python Unary Math")
-                .input("val", "float")
-                .output("result", "float")
-                .param("op", Role::Internal, UNARY_OPS[0])
-                .param("status", Role::Display, "Waiting for input"),
-            make: || Box::new(UnaryMath),
-        },
+        Entry::new(
+            "weave.math.arithmetic",
+            native_decl(
+                "PythonArithmeticNode",
+                "weave.math.arithmetic",
+                Meta {
+                    name: Some("Float Arithmetic".into()),
+                    title: Some("Float Arithmetic".into()),
+                    class: Some("Basic".into()),
+                    subclass: Some("Math".into()),
+                    description: Some("Element-wise arithmetic on two scalar floats".into()),
+                    tags: vec![
+                        "python".into(),
+                        "math".into(),
+                        "arithmetic".into(),
+                        "float".into(),
+                        "scalar".into(),
+                    ],
+                    icon: Some("math-symbols".into()),
+                    ..Default::default()
+                },
+                vec![port("A", "float"), port("B", "float")],
+                vec![port("result", "float")],
+                vec![
+                    choice_control("op", "Op", ARITHMETIC_OPS),
+                    ControlDecl { kind: "separator".into(), ..Default::default() },
+                    ControlDecl {
+                        kind: "float".into(),
+                        name: Some("B".into()),
+                        label: Some("Scalar B".into()),
+                        description: Some(String::new()),
+                        role: Some("BIDIRECTIONAL".into()),
+                        datatype: Some("float".into()),
+                        persisted: Some(true),
+                        default: Some(json!(1.0)),
+                        minimum: Some(-1e12),
+                        maximum: Some(1e12),
+                        step: Some(1.0),
+                        decimals: Some(6),
+                        suffix: Some(String::new()),
+                        debounce_ms: Some(0),
+                        ..Default::default()
+                    },
+                    ControlDecl { kind: "separator".into(), ..Default::default() },
+                    ControlDecl {
+                        kind: "display".into(),
+                        name: Some("status".into()),
+                        label: None,
+                        description: Some(String::new()),
+                        role: Some("DISPLAY".into()),
+                        datatype: Some("string".into()),
+                        persisted: Some(false),
+                        default: Some(json!("Waiting for input")),
+                        muted: Some(true),
+                        ..Default::default()
+                    },
+                ],
+            ),
+            || Box::new(Arithmetic),
+        ),
+        Entry::new(
+            "weave.math.unary",
+            native_decl(
+                "PythonUnaryMathNode",
+                "weave.math.unary",
+                Meta {
+                    name: Some("Float Unary Math".into()),
+                    title: Some("Python Unary Math".into()),
+                    class: Some("Basic".into()),
+                    subclass: Some("Math".into()),
+                    description: Some("Trig, Exp, Log, and rounding operations on scalar floats".into()),
+                    tags: vec![
+                        "python".into(),
+                        "math".into(),
+                        "unary".into(),
+                        "trig".into(),
+                        "exp".into(),
+                        "log".into(),
+                        "scalar".into(),
+                    ],
+                    icon: Some("math-cos".into()),
+                    ..Default::default()
+                },
+                vec![port("val", "float")],
+                vec![port("result", "float")],
+                vec![
+                    choice_control("op", "Op", UNARY_OPS),
+                    ControlDecl { kind: "separator".into(), ..Default::default() },
+                    ControlDecl {
+                        kind: "display".into(),
+                        name: Some("status".into()),
+                        label: None,
+                        description: Some(String::new()),
+                        role: Some("DISPLAY".into()),
+                        datatype: Some("string".into()),
+                        persisted: Some(false),
+                        default: Some(json!("Waiting for input")),
+                        muted: Some(true),
+                        ..Default::default()
+                    },
+                ],
+            ),
+            || Box::new(UnaryMath),
+        ),
     ]
 }
 

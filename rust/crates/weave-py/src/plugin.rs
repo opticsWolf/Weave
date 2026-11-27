@@ -115,7 +115,7 @@ impl<'py> Mixed<'py, '_> {
             .iter()
             .map(|k| {
                 let entry = cat.get(k).expect("a compiled-in crate's kinds are in the catalog");
-                let mut d = Declaration::from_spec(k, &entry.spec);
+                let mut d = entry.declaration.clone();
                 d.provider = "native".into();
                 d
             })

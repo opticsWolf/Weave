@@ -866,3 +866,207 @@ fn a_path_with_a_history_remembers_the_newest_first_and_saves_them() {
     serial::restore_path_history(&mut again, r2, &serde_json::json!(["x", "", "y", "z", "w"]));
     assert_eq!(again.params(r2).unwrap()["path"].recent, ["x", "y", "z"]);
 }
+
+// ── live mid-compute effects (M4 / R3.1) ─────────────────────────────
+
+#[test]
+fn live_context_delivers_mid_compute_without_duplication_on_finish() {
+    use std::sync::mpsc;
+    use weave_core::node::{LiveEffect, LiveFrame};
+
+    let mut eng = Engine::new();
+    eng.record_events(true);
+    let (mid_tx, mid_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+
+    let spec = NodeSpec::new("Streamer")
+        .output("out", "int")
+        .param("status", Role::Display, Value::str("Idle"));
+    let n = eng.add_node(
+        &spec,
+        Box::new(FnKernel(move |_: &ValueMap, ctx: &mut Context| {
+            ctx.progress(42);
+            ctx.display("status", Value::str("Mid-run"));
+            ctx.stream("tokens", Value::str("chunk-1"));
+            ctx.stream("tokens", Value::str("chunk-2"));
+            let _ = mid_tx.send(());
+            let _ = release_rx.lock().unwrap().recv();
+            ctx.progress(100);
+            ctx.display("status", Value::str("Done"));
+            ctx.stream("tokens", Value::str("chunk-3"));
+            out("out", 7i64)
+        })),
+    );
+
+    let (live_tx, live_rx) = mpsc::channel::<LiveFrame>();
+    let mut job = eng.prepare_live(n, live_tx).unwrap().unwrap();
+    let gen1 = job.run_gen();
+    assert_eq!(gen1, 1);
+    assert_eq!(eng.run_gen(n).unwrap(), 1);
+
+    let handle = std::thread::spawn(move || {
+        job.run();
+        job
+    });
+
+    mid_rx.recv().unwrap();
+    // Job is still blocked in compute(): drain live frames right now.
+    let mut frames = Vec::new();
+    while frames.len() < 4 {
+        frames.push(live_rx.recv().unwrap());
+    }
+    for f in &frames {
+        assert!(eng.apply_live(f).unwrap(), "active run_gen must apply");
+    }
+    assert_eq!(eng.progress(n).unwrap(), 42);
+    assert_eq!(eng.displays(n).unwrap()["status"], Value::str("Mid-run"));
+    assert_eq!(
+        eng.take_streams(n).unwrap(),
+        vec![("tokens".into(), Value::str("chunk-1")), ("tokens".into(), Value::str("chunk-2"))]
+    );
+    let mid_events = eng.take_events();
+    assert_eq!(mid_events, vec![Event::Display(n, "status".into())]);
+
+    release_tx.send(()).unwrap();
+    let job = handle.join().unwrap();
+    while let Ok(f) = live_rx.try_recv() {
+        assert!(eng.apply_live(&f).unwrap());
+    }
+    let trailing_live_events = eng.take_events();
+    assert_eq!(trailing_live_events, vec![Event::Display(n, "status".into())]);
+    eng.finish(job);
+
+    // No duplicate streams or duplicate Event::Display on finish.
+    assert_eq!(eng.take_streams(n).unwrap(), vec![("tokens".into(), Value::str("chunk-3"))]);
+    assert_eq!(eng.progress(n).unwrap(), 100);
+    assert_eq!(eng.displays(n).unwrap()["status"], Value::str("Done"));
+    let finish_events = eng.take_events();
+    assert!(
+        !finish_events.iter().any(|e| matches!(e, Event::Display(..))),
+        "live display already emitted; finish must not duplicate: {finish_events:?}"
+    );
+    assert!(finish_events.contains(&Event::Evaluated(n)));
+    assert_eq!(eng.cached(n, "out").unwrap(), Value::Int(7));
+
+    // Stale frame after finish (node no longer computing) is rejected.
+    let stale = LiveFrame { node: n, run_gen: gen1, effect: LiveEffect::Progress { percent: 11 } };
+    assert!(!eng.apply_live(&stale).unwrap());
+    assert_eq!(eng.progress(n).unwrap(), 100);
+}
+
+#[test]
+fn live_context_falls_back_to_batch_when_unattached_or_disconnected() {
+    use std::sync::mpsc;
+    use weave_core::node::LiveFrame;
+
+    // 1. Standard prepare() without live channel buffers and applies on finish.
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("Batch")
+        .output("out", "int")
+        .param("status", Role::Display, Value::str("Idle"));
+    let n = eng.add_node(
+        &spec,
+        Box::new(FnKernel(|_: &ValueMap, ctx: &mut Context| {
+            ctx.progress(75);
+            ctx.display("status", Value::str("BatchDone"));
+            ctx.stream("s", Value::Int(1));
+            out("out", 1i64)
+        })),
+    );
+    eng.evaluate(n).unwrap();
+    assert_eq!(eng.progress(n).unwrap(), 75);
+    assert_eq!(eng.displays(n).unwrap()["status"], Value::str("BatchDone"));
+    assert_eq!(eng.take_streams(n).unwrap(), vec![("s".into(), Value::Int(1))]);
+
+    // 2. Dropped receiver falls back to batch buffer cleanly on finish.
+    let (live_tx, live_rx) = mpsc::channel::<LiveFrame>();
+    drop(live_rx);
+    eng.set_dirty(n);
+    let mut job = eng.prepare_live(n, live_tx).unwrap().unwrap();
+    assert_eq!(job.run_gen(), 2);
+    job.run();
+    eng.finish(job);
+    assert_eq!(eng.take_streams(n).unwrap(), vec![("s".into(), Value::Int(1))]);
+}
+
+#[test]
+fn apply_live_rejects_stale_run_gen_rerun_and_removed_node() {
+    use std::sync::mpsc;
+    use weave_core::node::{LiveEffect, LiveFrame};
+
+    let mut eng = Engine::new();
+    let spec = NodeSpec::new("Guard").output("out", "int");
+    let n = eng.add_node(&spec, Box::new(FnKernel(|_: &ValueMap, _: &mut Context| out("out", 1i64))));
+
+    let (live_tx, _live_rx) = mpsc::channel::<LiveFrame>();
+    let job = eng.prepare_live(n, live_tx).unwrap().unwrap();
+    let gen1 = job.run_gen();
+
+    // Wrong run_gen rejected.
+    let wrong_gen = LiveFrame { node: n, run_gen: gen1 + 1, effect: LiveEffect::Progress { percent: 50 } };
+    assert!(!eng.apply_live(&wrong_gen).unwrap());
+    assert_eq!(eng.progress(n).unwrap(), 0);
+
+    // Correct run_gen accepted while computing and !rerun.
+    let ok_frame = LiveFrame { node: n, run_gen: gen1, effect: LiveEffect::Progress { percent: 50 } };
+    assert!(eng.apply_live(&ok_frame).unwrap());
+    assert_eq!(eng.progress(n).unwrap(), 50);
+
+    // Dirtying while computing sets rerun=true -> live frames from stale run rejected.
+    eng.set_dirty(n);
+    assert!(eng.wants_rerun(n).unwrap());
+    let after_edit = LiveFrame { node: n, run_gen: gen1, effect: LiveEffect::Progress { percent: 80 } };
+    assert!(!eng.apply_live(&after_edit).unwrap());
+    assert_eq!(eng.progress(n).unwrap(), 50);
+
+    eng.abandon(job);
+    eng.remove_node(n).unwrap();
+    assert!(!eng.apply_live(&ok_frame).unwrap(), "removed node returns Ok(false)");
+}
+
+#[test]
+fn slow_task_emits_live_progress_and_status_text_mid_compute() {
+    use std::sync::mpsc;
+    use weave_core::node::{LiveEffect, LiveFrame};
+
+    let cat = Catalog::builtin();
+    let entry = cat.get("weave.demo.slow").unwrap();
+    let mut eng = Engine::new();
+    let n = eng.add_node(&entry.spec, (entry.make)());
+    eng.set_param(n, "duration_s", Value::Float(0.12)).unwrap();
+
+    let (live_tx, live_rx) = mpsc::channel::<LiveFrame>();
+    let mut job = eng.prepare_live(n, live_tx).unwrap().unwrap();
+    let handle = std::thread::spawn(move || {
+        job.run();
+        job
+    });
+    let job = handle.join().unwrap();
+    let frames: Vec<LiveFrame> = live_rx.try_iter().collect();
+    let progresses: Vec<i32> = frames
+        .iter()
+        .filter_map(|f| match f.effect {
+            LiveEffect::Progress { percent } => Some(percent),
+            _ => None,
+        })
+        .collect();
+    let displays: Vec<String> = frames
+        .iter()
+        .filter_map(|f| match &f.effect {
+            LiveEffect::Display { name, value } if name == "status_text" => {
+                value.as_str().map(str::to_string)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(progresses.len() >= 4, "expected multiple progress updates, got {progresses:?}");
+    assert_eq!(progresses.last().copied(), Some(100));
+    assert!(displays.iter().any(|s| s.starts_with("Running")), "{displays:?}");
+    assert!(displays.last().is_some_and(|s| s.starts_with("Done in")), "{displays:?}");
+    for f in &frames {
+        assert!(eng.apply_live(f).unwrap());
+    }
+    eng.finish(job);
+    assert_eq!(eng.progress(n).unwrap(), 100);
+}

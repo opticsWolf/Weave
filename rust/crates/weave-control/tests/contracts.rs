@@ -14,7 +14,7 @@
 
 use serde_json::{json, Value as J};
 use weave_contracts::revisions;
-use weave_control::{draft_method_specs, method_specs, ops::OP_KINDS};
+use weave_control::{draft_event_specs, draft_method_specs, method_specs, ops::OP_KINDS};
 
 fn check(contract: &str, minor: u32, file: &str, now: J) {
     let rev = revisions(contract).find(|r| r.major == 1 && r.minor == minor).expect("in the table");
@@ -39,7 +39,13 @@ fn the_method_table_is_weave_control_1_0() {
 fn the_draft_method_table_is_weave_control_1_1_draft() {
     // 1.0's methods, then the draft's: a minor revision only adds.
     let methods: Vec<J> = method_specs().iter().chain(draft_method_specs().iter()).map(|m| m.to_json()).collect();
-    check("weave-control", 1, "methods.json", json!({"contract": "weave-control 1.1-draft", "methods": methods}));
+    let events: Vec<J> = draft_event_specs().iter().map(|e| e.to_json()).collect();
+    check(
+        "weave-control",
+        1,
+        "methods.json",
+        json!({"contract": "weave-control 1.1-draft", "methods": methods, "events": events}),
+    );
 }
 
 #[test]

@@ -875,3 +875,587 @@ fn run_starts_a_manual_or_failed_node_once_and_what_is_below_follows() {
 
     assert!(call(&mut c, &mut s, "graph.start", json!({"run": ["nope"]})).is_err(), "an unknown node is refused");
 }
+
+// ── R3.1: live mid-compute streaming (>= 20 Hz) ──────────────────────────
+
+mod live_streamer {
+    use weave_core::declaration::Declaration;
+    use weave_core::document::NodeFactory;
+    use weave_core::node::{Context, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, Role};
+    use weave_core::value::{Value, ValueMap};
+
+    pub const KIND: &str = "LiveStreamer";
+
+    pub fn spec() -> NodeSpec {
+        NodeSpec::new(KIND)
+            .output("out", "string")
+            .param("tag", Role::Internal, Value::str("v1"))
+            .param("steps", Role::Internal, Value::Int(25))
+            .param("step_ms", Role::Internal, Value::Int(12))
+            .param("fail", Role::Internal, Value::Bool(false))
+            .param("status_text", Role::Display, Value::str("Idle"))
+    }
+
+    fn compute(i: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        let tag = i.get("tag").and_then(Value::as_str).unwrap_or("v1").to_string();
+        let steps = i.get("steps").and_then(Value::as_f64).unwrap_or(25.0).max(1.0) as usize;
+        let step_ms = i.get("step_ms").and_then(Value::as_f64).unwrap_or(12.0).max(1.0) as u64;
+        let fail = i.get("fail") == Some(&Value::Bool(true));
+
+        for idx in 0..steps {
+            if ctx.is_cancelled() {
+                return Err(KernelError::new("cancelled"));
+            }
+            let pct = (((idx + 1) * 100) / steps).min(99) as i32;
+            ctx.progress(pct);
+            ctx.display("status_text", Value::str(format!("{tag}:step-{idx}")));
+            ctx.stream("tokens", Value::str(format!("{tag}:{idx}")));
+            std::thread::sleep(std::time::Duration::from_millis(step_ms));
+        }
+        if fail {
+            ctx.display("status_text", Value::str("Failed mid-stream"));
+            return Err(KernelError::new("stream failed"));
+        }
+        ctx.progress(100);
+        ctx.display("status_text", Value::str(format!("{tag}:done")));
+        Ok(KernelOutput::Scalar(Value::str(tag)))
+    }
+
+    pub struct Factory;
+
+    impl NodeFactory for Factory {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            (class_name == KIND).then(|| (spec(), Box::new(FnKernel(compute)) as Box<dyn Kernel>))
+        }
+    }
+
+    pub fn declarations() -> Vec<Declaration> {
+        vec![Declaration::from_spec(KIND, &spec())]
+    }
+}
+
+#[test]
+fn slow_task_emits_live_progress_and_display_at_20hz_via_flight() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let uid = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.demo.slow", "params": {"duration_s": 0.45, "fail_at_end": false}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let started = ok(&mut c, &mut s, "graph.start", json!({}));
+    assert_eq!(started["started"], json!([uid]));
+
+    let t0 = std::time::Instant::now();
+    let mut live_ticks = Vec::new();
+    let mut saw_mid_describe = false;
+    let mut seq = 0u64;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+    loop {
+        let evs = ok(&mut c, &mut s, "events.take", json!({"since": seq}));
+        seq = evs["last"].as_u64().unwrap();
+        for ev in evs["events"].as_array().unwrap() {
+            if ev["kind"] == "node.live" && ev["uid"] == uid {
+                live_ticks.push(ev.clone());
+            }
+        }
+
+        let r = ok(&mut c, &mut s, "graph.start", json!({}));
+        if !r["running"].as_array().unwrap().is_empty() {
+            let desc = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+            if desc["state"] == "COMPUTING" {
+                let p = desc["progress"].as_i64().unwrap_or(0);
+                let txt = desc["displays"]["status_text"].as_str().unwrap_or("");
+                if (1..100).contains(&p) && txt.starts_with("Running") {
+                    saw_mid_describe = true;
+                }
+            }
+        } else if r["started"].as_array().unwrap().is_empty() {
+            let evs = ok(&mut c, &mut s, "events.take", json!({"since": seq}));
+            for ev in evs["events"].as_array().unwrap() {
+                if ev["kind"] == "node.live" && ev["uid"] == uid {
+                    live_ticks.push(ev.clone());
+                }
+            }
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "SlowTask did not finish in time");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+
+    let elapsed = t0.elapsed().as_secs_f64();
+    let hz = live_ticks.len() as f64 / elapsed.max(0.001);
+    assert!(
+        live_ticks.len() >= 9 && hz >= 20.0,
+        "expected >= 20 Hz live updates for SlowTask, got {} ticks in {elapsed:.3}s ({hz:.1} Hz)",
+        live_ticks.len()
+    );
+    assert!(saw_mid_describe, "expected node.describe to reflect live progress & status_text while COMPUTING");
+
+    let mut prev_p = 0i64;
+    for ev in &live_ticks {
+        if let Some(p) = ev["progress"].as_i64() {
+            assert!(p >= prev_p, "progress regressed: {prev_p} -> {p}");
+            prev_p = p;
+        }
+    }
+    assert_eq!(prev_p, 100);
+
+    let done = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(done["state"], "NORMAL");
+    assert_eq!(done["progress"], 100);
+    assert!(done["displays"]["status_text"].as_str().unwrap().starts_with("Done in"));
+}
+
+#[test]
+fn streaming_kernel_emits_live_display_progress_and_ordered_streams_at_20hz() {
+    let mut s = NativeSession::new(Arc::new(live_streamer::Factory), live_streamer::declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": live_streamer::KIND, "params": {"tag": "runA", "steps": 30, "step_ms": 12}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    let t0 = std::time::Instant::now();
+    let mut seq = 0u64;
+    let mut live_ticks = Vec::new();
+    let mut streamed_chunks = Vec::new();
+    let mut saw_mid_describe = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+    loop {
+        let evs = ok(&mut c, &mut s, "events.take", json!({"since": seq}));
+        seq = evs["last"].as_u64().unwrap();
+        for ev in evs["events"].as_array().unwrap() {
+            if ev["kind"] == "node.live" && ev["uid"] == uid {
+                live_ticks.push(ev.clone());
+                for chunk in ev["streams"].as_array().unwrap() {
+                    assert_eq!(chunk["port"], "tokens");
+                    streamed_chunks.push(chunk["value"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        let r = ok(&mut c, &mut s, "graph.start", json!({}));
+        if !r["running"].as_array().unwrap().is_empty() {
+            let desc = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+            if desc["state"] == "COMPUTING"
+                && desc["progress"].as_i64().unwrap_or(0) > 0
+                && desc["displays"]["status_text"].as_str().is_some_and(|t| t.starts_with("runA:step-"))
+            {
+                saw_mid_describe = true;
+            }
+        } else if r["started"].as_array().unwrap().is_empty() {
+            let evs = ok(&mut c, &mut s, "events.take", json!({"since": seq}));
+            for ev in evs["events"].as_array().unwrap() {
+                if ev["kind"] == "node.live" && ev["uid"] == uid {
+                    live_ticks.push(ev.clone());
+                    for chunk in ev["streams"].as_array().unwrap() {
+                        streamed_chunks.push(chunk["value"].as_str().unwrap().to_string());
+                    }
+                }
+            }
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "LiveStreamer did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+
+    let elapsed = t0.elapsed().as_secs_f64();
+    let hz = live_ticks.len() as f64 / elapsed.max(0.001);
+    assert!(
+        live_ticks.len() >= 8 && hz >= 20.0,
+        "expected >= 20 Hz live updates, got {} ticks in {elapsed:.3}s ({hz:.1} Hz)",
+        live_ticks.len()
+    );
+    assert!(saw_mid_describe, "node.describe did not show mid-compute display & progress");
+
+    let expected_chunks: Vec<String> = (0..30).map(|i| format!("runA:{i}")).collect();
+    assert_eq!(streamed_chunks, expected_chunks, "ordered stream chunks without loss or duplication");
+
+    // Verify engine's own streams buffer also holds exactly 30 chunks (no finish duplication).
+    use weave_control::Session;
+    s.graph(&mut |eng, doc| {
+        let id = doc.resolve(eng, &uid)?;
+        let eng_streams = eng.take_streams(id)?;
+        assert_eq!(eng_streams.len(), 30, "Engine::finish must not duplicate live-applied streams");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn server_serve_pushes_node_live_events_at_20hz_without_polling_graph_start() {
+    let (client_read, server_write) = std::io::pipe().unwrap();
+    let (server_read, mut client_write) = std::io::pipe().unwrap();
+
+    let server_handle = std::thread::spawn(move || {
+        let mut server = Server::new();
+        server.attach(server_read, server_write, Protocol::Control);
+        let mut c = Control::new().with_drafts(true);
+        let mut s = NativeSession::with_catalog();
+        server.serve(&mut c, &mut s, Some(std::time::Duration::from_secs(10)));
+    });
+
+    let mut reader = BufReader::new(client_read);
+    writeln!(
+        client_write,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#
+    )
+    .unwrap();
+    client_write.flush().unwrap();
+    assert_eq!(line(&mut reader)["id"], 1);
+
+    writeln!(
+        client_write,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"node.add","params":{{"kind":"weave.demo.slow","params":{{"duration_s":0.45,"fail_at_end":false}}}}}}"#
+    )
+    .unwrap();
+    client_write.flush().unwrap();
+    let add_reply = line(&mut reader);
+    let uid = add_reply["result"]["uid"].as_str().unwrap().to_string();
+
+    // Wait for node_added notification, then issue graph.start ONCE.
+    let mut saw_added = false;
+    while !saw_added {
+        let note = line(&mut reader);
+        if note["method"] == "weave.events" {
+            saw_added = note["params"]["events"].as_array().unwrap().iter().any(|e| e["kind"] == "node_added");
+        }
+    }
+
+    let t0 = std::time::Instant::now();
+    writeln!(client_write, r#"{{"jsonrpc":"2.0","id":3,"method":"graph.start","params":{{}}}}"#).unwrap();
+    client_write.flush().unwrap();
+
+    let mut live_events = Vec::new();
+    let mut saw_evaluated = false;
+    while !saw_evaluated {
+        let msg = line(&mut reader);
+        if msg.get("id") == Some(&json!(3)) {
+            assert_eq!(msg["result"]["started"], json!([uid]));
+            continue;
+        }
+        if msg.get("method") == Some(&json!("weave.events")) {
+            for ev in msg["params"]["events"].as_array().unwrap() {
+                if ev["kind"] == "node.live" && ev["uid"] == uid {
+                    live_events.push(ev.clone());
+                } else if ev["kind"] == "evaluated" && ev["uid"] == uid {
+                    saw_evaluated = true;
+                }
+            }
+        }
+    }
+    let elapsed = t0.elapsed().as_secs_f64();
+    drop(client_write);
+    drop(reader);
+    server_handle.join().unwrap();
+
+    let hz = live_events.len() as f64 / elapsed.max(0.001);
+    assert!(
+        live_events.len() >= 9 && hz >= 20.0,
+        "expected >= 20 Hz pushed node.live events from Server::serve, got {} in {elapsed:.3}s ({hz:.1} Hz)",
+        live_events.len()
+    );
+    assert_eq!(live_events.last().unwrap()["progress"], 100);
+}
+
+#[test]
+fn stale_run_gen_live_frames_are_discarded_on_mid_compute_edit_and_rerun() {
+    let mut s = NativeSession::new(Arc::new(live_streamer::Factory), live_streamer::declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": live_streamer::KIND, "params": {"tag": "run1", "steps": 80, "step_ms": 15}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    ok(&mut c, &mut s, "graph.start", json!({}));
+
+    // Wait until run_gen=1 emits at least one live event.
+    let mut seq = 0u64;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let evs = ok(&mut c, &mut s, "events.take", json!({"since": seq}));
+        seq = evs["last"].as_u64().unwrap();
+        if evs["events"].as_array().unwrap().iter().any(|e| e["kind"] == "node.live" && e["run_gen"] == 1) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "run1 never emitted live event");
+        ok(&mut c, &mut s, "graph.start", json!({}));
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    // Edit while computing -> cancels run_gen=1 and queues run_gen=2 with tag="run2".
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "tag", "value": "run2"}));
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "steps", "value": 8}));
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "step_ms", "value": 10}));
+
+    let edit_seq = ok(&mut c, &mut s, "events.take", json!({"since": seq}))["last"].as_u64().unwrap();
+    settle(&mut c, &mut s);
+
+    let after = ok(&mut c, &mut s, "events.take", json!({"since": edit_seq}));
+    let live_after: Vec<&J> = after["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "node.live")
+        .collect();
+    assert!(
+        live_after.iter().all(|e| e["run_gen"].as_u64().unwrap() >= 2),
+        "stale run_gen=1 frames leaked after edit: {live_after:?}"
+    );
+    assert!(
+        live_after.iter().any(|e| e["displays"]["status_text"].as_str().is_some_and(|t| t.starts_with("run2:"))),
+        "expected run2 live updates: {live_after:?}"
+    );
+    assert_eq!(out(&mut c, &mut s, &uid)["value"], json!("run2"));
+}
+
+#[test]
+fn streaming_failure_mid_compute_preserves_displays_and_marks_waiting() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let uid = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.demo.slow", "params": {"duration_s": 0.12, "fail_at_end": true}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    settle(&mut c, &mut s);
+
+    let d = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(d["state"], "ERROR");
+    assert_eq!(d["waiting"], json!(true));
+    assert_eq!(d["displays"]["status_text"], json!("Failed"));
+    assert!(d["progress"].as_i64().unwrap_or(0) > 0);
+}
+
+// ── R3.2: extensible namespace RPC (Session::register_namespace) ─────────
+
+#[test]
+fn custom_namespace_dispatches_single_and_multidot_methods_across_transports() {
+    let mut s = NativeSession::with_catalog();
+    s.register_namespace(
+        "silk",
+        Arc::new(|method, params| match method {
+            "run_action" => Ok(json!({"ok": true, "method": method, "params": params})),
+            "decisions.list" => Ok(json!({"decisions": ["d1", "d2"], "filter": params.get("filter")})),
+            "decisions.answer" => Ok(json!({"answered": params["id"], "choice": params["choice"]})),
+            other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("unknown silk method {other}"))),
+        }),
+    )
+    .unwrap();
+    s.register_namespace("alpha", Arc::new(|m, _| Ok(json!({"alpha": m})))).unwrap();
+
+    // Works with drafts=false and drafts=true.
+    for drafts in [false, true] {
+        let mut c = Control::new().with_drafts(drafts);
+        let hello = ok(&mut c, &mut s, "weave.handshake", json!({}));
+        assert_eq!(hello["namespaces"], json!(["alpha", "silk"]));
+
+        let r1 = ok(&mut c, &mut s, "silk.run_action", json!({"name": "build"}));
+        assert_eq!(r1, json!({"ok": true, "method": "run_action", "params": {"name": "build"}}));
+
+        let r2 = ok(&mut c, &mut s, "silk.decisions.list", json!({"filter": "open"}));
+        assert_eq!(r2, json!({"decisions": ["d1", "d2"], "filter": "open"}));
+
+        // Non-object JSON params pass directly to custom namespace handler.
+        let r3 = ok(&mut c, &mut s, "silk.run_action", json!([1, 2, 3]));
+        assert_eq!(r3["params"], json!([1, 2, 3]));
+    }
+
+    // Control::handle_text: request, notification, and batch.
+    let mut c = Control::new();
+    let reply: J = serde_json::from_str(
+        &c.handle_text(&mut s, r#"{"jsonrpc":"2.0","id":10,"method":"silk.decisions.answer","params":{"id":"d1","choice":"yes"}}"#)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["result"], json!({"answered": "d1", "choice": "yes"}));
+    assert!(c.handle_text(&mut s, r#"{"jsonrpc":"2.0","method":"silk.run_action"}"#).is_none());
+
+    let batch: J = serde_json::from_str(
+        &c.handle_text(
+            &mut s,
+            r#"[{"jsonrpc":"2.0","id":1,"method":"alpha.ping"},
+                {"jsonrpc":"2.0","id":2,"method":"silk.unknown"}]"#,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(batch[0]["result"], json!({"alpha": "ping"}));
+    assert_eq!(batch[1]["error"]["code"], RpcError::METHOD_NOT_FOUND);
+
+    // Works through Box<dyn Session> object-safe dispatch.
+    let mut boxed: Box<dyn weave_control::Session> = Box::new(NativeSession::with_catalog());
+    boxed.register_namespace("silk", Arc::new(|m, p| Ok(json!({"via": "dyn", "m": m, "p": p})))).unwrap();
+    let r = c.call(boxed.as_mut(), "silk.decisions.list", &json!({"x": 1})).unwrap();
+    assert_eq!(r, json!({"via": "dyn", "m": "decisions.list", "p": {"x": 1}}));
+}
+
+#[test]
+fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_errors() {
+    let mut s = NativeSession::with_catalog();
+    let mut c = Control::new().with_drafts(true);
+
+    // Reject all 15 built-in namespaces + MCP "notifications".
+    for builtin in [
+        "weave", "graph", "node", "history", "events", "ops", "wire", "param", "port", "group",
+        "session", "plugins", "document", "types", "fs", "notifications",
+    ] {
+        let err = s.register_namespace(builtin, Arc::new(|_, _| Ok(json!({})))).unwrap_err();
+        assert_eq!(err.code, RpcError::REFUSED, "built-in {builtin} must be refused");
+    }
+    // Built-in methods continue to work.
+    assert!(ok(&mut c, &mut s, "history.state", json!({})).is_object());
+
+    // Invalid prefixes.
+    for bad in ["", "silk.sub", ".silk", "silk.", "1bad", "-bad", "Silk", "a b", "a/b"] {
+        let err = s.register_namespace(bad, Arc::new(|_, _| Ok(json!({})))).unwrap_err();
+        assert_eq!(err.code, RpcError::INVALID_PARAMS, "invalid prefix {bad:?}");
+    }
+
+    // Duplicate registration refused and preserves original handler.
+    let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen_orig = seen.clone();
+    s.register_namespace(
+        "silk",
+        Arc::new(move |sub, _| {
+            seen_orig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match sub {
+                "bad_params" => Err(RpcError::params("missing field")),
+                "refused" => Err(RpcError::new(RpcError::REFUSED, "denied")),
+                "node_err" => Err(RpcError::new(RpcError::NODE, "boom").with_data(json!({"detail": 42}))),
+                _ => Ok(json!({"original": true})),
+            }
+        }),
+    )
+    .unwrap();
+    let dup = s.register_namespace("silk", Arc::new(|_, _| Ok(json!({"replacement": true})))).unwrap_err();
+    assert_eq!(dup.code, RpcError::REFUSED);
+    assert_eq!(ok(&mut c, &mut s, "silk.ping", json!({})), json!({"original": true}));
+
+    // Bare prefix and trailing dot return METHOD_NOT_FOUND without invoking the handler.
+    let before = seen.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(call(&mut c, &mut s, "silk", json!({})).unwrap_err().code, RpcError::METHOD_NOT_FOUND);
+    assert_eq!(call(&mut c, &mut s, "silk.", json!({})).unwrap_err().code, RpcError::METHOD_NOT_FOUND);
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), before);
+
+    // Handler errors propagate verbatim.
+    assert_eq!(call(&mut c, &mut s, "silk.bad_params", json!({})).unwrap_err().code, RpcError::INVALID_PARAMS);
+    assert_eq!(call(&mut c, &mut s, "silk.refused", json!({})).unwrap_err().code, RpcError::REFUSED);
+    let node_err = call(&mut c, &mut s, "silk.node_err", json!({})).unwrap_err();
+    assert_eq!(node_err.code, RpcError::NODE);
+    assert_eq!(node_err.data, Some(json!({"detail": 42})));
+}
+
+#[test]
+fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute() {
+    // 1. Server::attach + Server::poll over std::io::pipe() with events.subscribe.
+    let (client_read, server_write) = std::io::pipe().unwrap();
+    let (server_read, mut client_write) = std::io::pipe().unwrap();
+
+    let mut server = Server::new();
+    server.attach(server_read, server_write, Protocol::Control);
+    let handle = std::thread::spawn(move || {
+        let mut c = Control::new().with_drafts(true);
+        let mut s = NativeSession::with_catalog();
+        s.register_namespace(
+            "silk",
+            Arc::new(|method, params| Ok(json!({"submethod": method, "params": params}))),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            server.poll(&mut c, &mut s);
+            if server.served() && server.connections() == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    });
+
+    let mut reader = BufReader::new(client_read);
+    writeln!(client_write, r#"{{"jsonrpc":"2.0","id":1,"method":"events.subscribe","params":{{"since":0}}}}"#).unwrap();
+    client_write.flush().unwrap();
+    assert_eq!(line(&mut reader)["id"], 1);
+
+    writeln!(
+        client_write,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"silk.decisions.list","params":{{"limit":5}}}}"#
+    )
+    .unwrap();
+    client_write.flush().unwrap();
+    let reply = line(&mut reader);
+    assert_eq!(reply["id"], 2);
+    assert_eq!(reply["result"], json!({"submethod": "decisions.list", "params": {"limit": 5}}));
+    drop(client_write);
+    drop(reader);
+    handle.join().unwrap();
+
+    // 2. Non-blocking during active Flight background compute & does not clear failed node wait state.
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    s.register_namespace("silk", Arc::new(|m, p| Ok(json!({"m": m, "p": p})))).unwrap();
+
+    let failing = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.demo.slow", "params": {"duration_s": 0.01, "fail_at_end": true}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    settle(&mut c, &mut s);
+    assert_eq!(ok(&mut c, &mut s, "node.describe", json!({"uid": failing}))["waiting"], json!(true));
+
+    // Calling custom namespace RPC must not trigger flight.edited().
+    let _ = ok(&mut c, &mut s, "silk.decisions.list", json!({"check": "waiting"}));
+    assert_eq!(
+        ok(&mut c, &mut s, "node.describe", json!({"uid": failing}))["waiting"],
+        json!(true),
+        "custom RPC must not call flight.edited()"
+    );
+    assert_eq!(ok(&mut c, &mut s, "graph.start", json!({}))["started"], json!([]));
+    ok(&mut c, &mut s, "node.remove", json!({"uid": failing}));
+
+    let running = ok(
+        &mut c,
+        &mut s,
+        "node.add",
+        json!({"kind": "weave.demo.slow", "params": {"duration_s": 0.35, "fail_at_end": false}}),
+    )["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let started = ok(&mut c, &mut s, "graph.start", json!({"run": [running]}));
+    assert_eq!(started["started"], json!([running]));
+    assert!(c.evaluating());
+
+    let t = std::time::Instant::now();
+    let custom = ok(&mut c, &mut s, "silk.decisions.list", json!({"open": true}));
+    assert!(t.elapsed().as_millis() < 50, "custom RPC must not land Flight jobs");
+    assert_eq!(custom, json!({"m": "decisions.list", "p": {"open": true}}));
+    assert!(c.evaluating(), "background job must remain active");
+    settle(&mut c, &mut s);
+    assert_eq!(ok(&mut c, &mut s, "node.describe", json!({"uid": running}))["state"], "NORMAL");
+}

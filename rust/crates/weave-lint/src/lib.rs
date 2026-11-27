@@ -26,7 +26,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as J};
 use weave_core::declaration::{
-    ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS, EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
+    is_extension_control_kind, is_valid_control_kind, ControlDecl, Declaration, CONTROL_KINDS, DISPLAY_FORMATS,
+    EXECUTIONS, FORMAT, LIST_MODES, PATH_MODES,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -267,9 +268,9 @@ fn controls(cx: &mut Ctx<'_>) {
     let mut seen = HashSet::new();
     for (i, c) in d.controls.iter().enumerate() {
         let loc = control_location(i, c);
-        if !CONTROL_KINDS.contains(&c.kind.as_str()) {
+        if !is_valid_control_kind(&c.kind) {
             cx.add("WL120", Severity::Error, &loc, format!("unknown control kind {:?}", c.kind));
-            cx.fix(format!("one of {}", CONTROL_KINDS.join(", ")));
+            cx.fix(format!("one of {} (or x-<vendor>.<kind>)", CONTROL_KINDS.join(", ")));
             continue;
         }
         if c.is_layout() {
@@ -375,6 +376,7 @@ fn role(cx: &mut Ctx<'_>, i: usize, c: &ControlDecl, name: &str, inputs: &HashSe
         "action" => &["ACTION"],
         "widget" => &["BIDIRECTIONAL", "INPUT", "INTERNAL", "DISPLAY", "OUTPUT", "ACTION"],
         _ if inputs.contains(name) => &["BIDIRECTIONAL", "INPUT"],
+        _ if is_extension_control_kind(&c.kind) => &["INTERNAL", "DISPLAY", "ACTION"],
         _ => &["INTERNAL"],
     };
     if !expected.contains(&role) {
@@ -950,12 +952,41 @@ mod tests {
         let catalog = Catalog::builtin();
         for kind in catalog.kinds() {
             let entry = catalog.get(kind).unwrap();
-            let decl = Declaration::from_spec(kind, &entry.spec);
-            let errors: Vec<Finding> = lint(&decl, &Options::default())
+            let errors: Vec<Finding> = lint(&entry.declaration, &Options::default())
                 .into_iter()
-                .filter(|f| f.severity == Severity::Error)
+                .filter(|f| f.severity != Severity::Info)
                 .collect();
             assert!(errors.is_empty(), "{kind}: {errors:#?}");
+        }
+    }
+
+    #[test]
+    fn extension_control_kinds_pass_or_fail_wl120_as_specified() {
+        for good in ["x-acme.custom_slider", "x-acme.gauge", "x-acme.rotary"] {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: good.into(),
+                name: Some("ext".into()),
+                role: Some("INTERNAL".into()),
+                datatype: Some("float".into()),
+                default: Some(json!(1.0)),
+                ..Default::default()
+            });
+            d.state.signature = d.signature();
+            let got = lint(&d, &Options::default());
+            assert!(!rules(&got).iter().any(|r| r == "WL120"), "{good}: {got:?}");
+        }
+        for bad in ["bogus_kind", "x-", "x-.slider", "x-acme", "x-Acme.Slider"] {
+            let mut d = clean();
+            d.controls.push(ControlDecl {
+                kind: bad.into(),
+                name: Some("ext".into()),
+                role: Some("INTERNAL".into()),
+                ..Default::default()
+            });
+            d.state.signature = d.signature();
+            let got = lint(&d, &Options::default());
+            assert!(rules(&got).iter().any(|r| r == "WL120"), "{bad}: {got:?}");
         }
     }
 

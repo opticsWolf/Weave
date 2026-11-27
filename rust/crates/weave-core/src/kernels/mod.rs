@@ -15,6 +15,7 @@ pub mod math;
 
 use std::collections::HashMap;
 
+use crate::declaration::Declaration;
 use crate::node::{Kernel, NodeSpec};
 
 pub type Make = fn() -> Box<dyn Kernel>;
@@ -23,7 +24,23 @@ pub type Make = fn() -> Box<dyn Kernel>;
 pub struct Entry {
     pub kind: &'static str,
     pub spec: NodeSpec,
+    pub declaration: Declaration,
     pub make: Make,
+}
+
+impl Entry {
+    /// Construct an entry from its full [`Declaration`], deriving `spec`
+    /// via [`Declaration::to_spec`] and populating `state` if unset.
+    pub fn new(kind: &'static str, mut declaration: Declaration, make: Make) -> Self {
+        if declaration.state.api < 1 {
+            declaration.state.api = 1;
+        }
+        if declaration.state.signature.is_empty() {
+            declaration.state.signature = declaration.signature();
+        }
+        let spec = declaration.to_spec();
+        Entry { kind, spec, declaration, make }
+    }
 }
 
 #[derive(Clone, Default)]

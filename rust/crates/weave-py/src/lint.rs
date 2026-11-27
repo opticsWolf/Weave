@@ -106,7 +106,7 @@ pub fn native_declarations() -> PyResult<String> {
     let decls: Vec<Declaration> = catalog
         .kinds()
         .into_iter()
-        .map(|kind| Declaration::from_spec(kind, &catalog.get(kind).expect("listed").spec))
+        .map(|kind| catalog.get(kind).expect("listed").declaration.clone())
         .collect();
     serde_json::to_string(&decls).map_err(|e| PyValueError::new_err(e.to_string()))
 }

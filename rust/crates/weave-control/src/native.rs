@@ -17,7 +17,7 @@ use weave_core::document::{Document, NodeFactory};
 use weave_core::engine::Engine;
 use weave_core::kernels::Catalog;
 
-use crate::{GraphFn, RpcError, Session};
+use crate::{GraphFn, NamespaceHandler, NamespaceRegistry, RpcError, Session};
 
 /// An engine and a document of its own, built by `factory`.
 pub struct NativeSession {
@@ -27,6 +27,7 @@ pub struct NativeSession {
     /// The kinds a client can place, as declarations.
     pub declarations: Vec<Declaration>,
     started: Instant,
+    namespaces: NamespaceRegistry,
     #[cfg(feature = "plugins")]
     plugins: Option<crate::native_plugins::Plugins>,
 }
@@ -38,7 +39,7 @@ impl NativeSession {
         let declarations = catalog
             .kinds()
             .into_iter()
-            .map(|kind| Declaration::from_spec(kind, &catalog.get(kind).expect("listed").spec))
+            .map(|kind| catalog.get(kind).expect("listed").declaration.clone())
             .collect();
         Self::new(Arc::new(catalog), declarations)
     }
@@ -51,9 +52,15 @@ impl NativeSession {
             document: Document::new(factory),
             declarations,
             started: Instant::now(),
+            namespaces: NamespaceRegistry::default(),
             #[cfg(feature = "plugins")]
             plugins: None,
         }
+    }
+
+    /// Register a custom `<prefix>.*` JSON-RPC namespace handler on this session.
+    pub fn register_namespace(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
+        self.namespaces.register(prefix, handler)
     }
 
     /// Over the native catalog, with a plugin host: *roots* are the folders
@@ -71,7 +78,7 @@ impl NativeSession {
         let mut declarations: Vec<Declaration> = catalog
             .kinds()
             .into_iter()
-            .map(|kind| Declaration::from_spec(kind, &catalog.get(kind).expect("listed").spec))
+            .map(|kind| catalog.get(kind).expect("listed").declaration.clone())
             .collect();
         declarations.sort_by(|a, b| a.kind.cmp(&b.kind));
         let host_kinds: Vec<String> = declarations.iter().map(|d| d.kind.clone()).collect();
@@ -141,6 +148,18 @@ impl Session for NativeSession {
     #[cfg(feature = "plugins")]
     fn plugins_unpin(&mut self, set: &str, component: Option<&str>, sha256: Option<&str>) -> Result<J, RpcError> {
         self.plugins_mut()?.unpin(set, component, sha256)
+    }
+
+    fn register_namespace(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
+        self.namespaces.register(prefix, handler)
+    }
+
+    fn namespace_handler(&self, prefix: &str) -> Option<NamespaceHandler> {
+        self.namespaces.get(prefix)
+    }
+
+    fn namespaces(&self) -> Vec<String> {
+        self.namespaces.prefixes()
     }
 }
 

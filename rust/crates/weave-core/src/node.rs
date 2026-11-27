@@ -301,9 +301,26 @@ impl std::fmt::Display for KernelError {
     }
 }
 
+/// An effect emitted mid-compute on [`Context`] when a live sink is attached.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiveEffect {
+    Display { name: String, value: Value },
+    Progress { percent: i32 },
+    Stream { port: String, value: Value },
+}
+
+/// One live effect tagged with the originating node and its monotonic `run_gen`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveFrame {
+    pub node: crate::engine::NodeId,
+    pub run_gen: u64,
+    pub effect: LiveEffect,
+}
+
 /// The `ComputeContext` a kernel gets: everything it may touch from any
 /// thread.  Effects are buffered and applied by the engine when the
-/// computation is finished, on the engine's thread.
+/// computation is finished, on the engine's thread, or forwarded through
+/// `live` mid-compute when attached via [`Context::with_live`].
 #[derive(Debug, Default)]
 pub struct Context {
     pub(crate) cancel: Arc<AtomicBool>,
@@ -311,24 +328,51 @@ pub struct Context {
     pub(crate) streams: Vec<(String, Value)>,
     pub(crate) progress: Option<i32>,
     pub(crate) output_names: Vec<String>,
+    pub(crate) live: Option<(crate::engine::NodeId, u64, std::sync::mpsc::Sender<LiveFrame>)>,
 }
 
 impl Context {
     pub fn new(cancel: Arc<AtomicBool>, output_names: Vec<String>) -> Self {
         Context { cancel, output_names, ..Default::default() }
     }
+    /// Attach a non-blocking live sink for mid-compute `display`, `stream`,
+    /// and `progress` updates tagged with `(node, run_gen)`.
+    pub fn with_live(
+        mut self,
+        node: crate::engine::NodeId,
+        run_gen: u64,
+        tx: std::sync::mpsc::Sender<LiveFrame>,
+    ) -> Self {
+        self.live = Some((node, run_gen, tx));
+        self
+    }
+    fn send_live(&self, effect: LiveEffect) -> Result<(), LiveEffect> {
+        let Some((node, run_gen, tx)) = &self.live else {
+            return Err(effect);
+        };
+        tx.send(LiveFrame { node: *node, run_gen: *run_gen, effect }).map_err(|err| err.0.effect)
+    }
     /// Show *value* on the display control *name* (`ctx.display`).
     pub fn display(&mut self, name: &str, value: impl Into<Value>) {
-        self.displays.push((name.to_string(), value.into()));
+        let effect = LiveEffect::Display { name: name.to_string(), value: value.into() };
+        if let Err(LiveEffect::Display { name, value }) = self.send_live(effect) {
+            self.displays.push((name, value));
+        }
     }
     pub fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
     pub fn stream(&mut self, port: &str, value: Value) {
-        self.streams.push((port.to_string(), value));
+        let effect = LiveEffect::Stream { port: port.to_string(), value };
+        if let Err(LiveEffect::Stream { port, value }) = self.send_live(effect) {
+            self.streams.push((port, value));
+        }
     }
     pub fn progress(&mut self, percent: i32) {
-        self.progress = Some(percent);
+        let effect = LiveEffect::Progress { percent };
+        if let Err(LiveEffect::Progress { percent }) = self.send_live(effect) {
+            self.progress = Some(percent);
+        }
     }
     pub fn output_names(&self) -> &[String] {
         &self.output_names

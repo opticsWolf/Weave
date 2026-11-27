@@ -76,7 +76,7 @@ fn run() -> Result<bool, String> {
     if native {
         let catalog = Catalog::builtin();
         for kind in catalog.kinds() {
-            decls.push(Declaration::from_spec(kind, &catalog.get(kind).expect("listed").spec));
+            decls.push(catalog.get(kind).expect("listed").declaration.clone());
         }
     }
     let mut findings = lint_all(&decls, &opts);

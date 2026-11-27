@@ -114,6 +114,29 @@ pub const DISPLAY_FORMATS: [&str; 6] = ["plain", "markdown", "code", "diff", "ta
 /// Layout-only kinds: never named, never saved.
 pub const LAYOUT_KINDS: [&str; 3] = ["separator", "heading", "dynamic"];
 
+/// True for vendor extension control kinds of the form `x-<vendor>.<kind>`,
+/// where `<vendor>` and `<kind>` start with `[a-z]` and contain only `[a-z0-9_-]`.
+pub fn is_extension_control_kind(kind: &str) -> bool {
+    let Some(rest) = kind.strip_prefix("x-") else {
+        return false;
+    };
+    let Some((vendor, name)) = rest.split_once('.') else {
+        return false;
+    };
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+    };
+    valid(vendor) && valid(name)
+}
+
+/// True for built-in [`CONTROL_KINDS`] and valid `x-<vendor>.<kind>` extension controls.
+pub fn is_valid_control_kind(kind: &str) -> bool {
+    CONTROL_KINDS.contains(&kind) || is_extension_control_kind(kind)
+}
+
 /// `Execution` members.
 pub const EXECUTIONS: [&str; 7] =
     ["active", "manual", "threaded", "threaded_manual", "process", "process_manual", "native"];
@@ -276,7 +299,11 @@ pub struct ControlDecl {
 
 impl ControlDecl {
     pub fn is_value(&self) -> bool {
-        VALUE_KINDS.contains(&self.kind.as_str()) || (self.kind == "widget" && self.persisted == Some(true))
+        VALUE_KINDS.contains(&self.kind.as_str())
+            || (self.kind == "widget" && self.persisted == Some(true))
+            || (is_extension_control_kind(&self.kind)
+                && !matches!(self.role.as_deref(), Some("DISPLAY" | "ACTION"))
+                && self.persisted != Some(false))
     }
     pub fn is_layout(&self) -> bool {
         LAYOUT_KINDS.contains(&self.kind.as_str())
@@ -424,6 +451,39 @@ impl Declaration {
 }
 
 impl Declaration {
+    /// Validate structural invariants of a declaration (format, kind,
+    /// execution mode, control kinds, layout vs named control rules).
+    pub fn validate(&self) -> Result<(), Vec<String>> {
+        let mut errors = Vec::new();
+        if self.format != FORMAT {
+            errors.push(format!("format {:?}, expected {FORMAT:?}", self.format));
+        }
+        if self.kind.trim().is_empty() {
+            errors.push("kind must not be empty".into());
+        }
+        if !EXECUTIONS.contains(&self.execution.as_str()) {
+            errors.push(format!("unknown execution {:?}", self.execution));
+        }
+        for (i, c) in self.controls.iter().enumerate() {
+            if !is_valid_control_kind(&c.kind) {
+                errors.push(format!("controls[{i}]: unknown control kind {:?}", c.kind));
+                continue;
+            }
+            if c.is_layout() {
+                if c.name.is_some() {
+                    errors.push(format!("controls[{i}]: layout row {} must not have a name", c.kind));
+                }
+            } else if c.name.as_deref().is_none_or(str::is_empty) {
+                errors.push(format!("controls[{i}]: control {} must have a name", c.kind));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+
     /// The engine's spec for a node of this kind: what a kernel that
     /// arrives as a declaration only (a WASM component, a native library,
     /// a child process; P4) is built with. Value controls become
@@ -444,7 +504,18 @@ impl Declaration {
         }
         for c in &self.controls {
             let Some(name) = c.name.as_deref() else { continue };
-            let default = c.default.as_ref().map(Value::from_json).unwrap_or_default();
+            let default = match c.kind.as_str() {
+                "choice" => match c.default.as_ref().filter(|d| !d.is_null()) {
+                    Some(d) => Value::from_json(d),
+                    None => c
+                        .options
+                        .as_deref()
+                        .and_then(|o| o.first())
+                        .map(|o| Value::from_json(&o.value))
+                        .unwrap_or_default(),
+                },
+                _ => c.default.as_ref().map(Value::from_json).unwrap_or_default(),
+            };
             match c.kind.as_str() {
                 "action" => {
                     let label = c.text.clone().or_else(|| c.label.clone()).unwrap_or_else(|| name.to_string());
@@ -456,8 +527,9 @@ impl Declaration {
                     let role = c.role.as_deref().and_then(Role::parse).unwrap_or(Role::Internal);
                     spec = spec.param(name, role, default);
                     if let Some(last) = spec.params.last_mut() {
-                        last.persist = c.persisted != Some(false);
+                        last.persist = !matches!(role, Role::Display | Role::Action) && c.persisted != Some(false);
                         last.enabled = c.enabled != Some(false);
+                        last.history = c.history.and_then(|h| usize::try_from(h).ok()).unwrap_or(0);
                     }
                 }
             }
@@ -508,12 +580,16 @@ mod tests {
     fn a_native_kernel_declares_itself_and_round_trips() {
         let catalog = Catalog::builtin();
         let entry = catalog.get("weave.math.arithmetic").unwrap();
-        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        let decl = &entry.declaration;
         assert_eq!(decl.kind, "PythonArithmeticNode");
-        assert!(decl.controls.iter().any(|c| c.name.as_deref() == Some("op") && c.kind == "text"));
-        let text = serde_json::to_string(&decl).unwrap();
+        let op = decl.controls.iter().find(|c| c.name.as_deref() == Some("op")).unwrap();
+        assert_eq!(op.kind, "choice");
+        assert_eq!(op.options.as_ref().map_or(0, Vec::len), 15);
+        let b = decl.controls.iter().find(|c| c.name.as_deref() == Some("B")).unwrap();
+        assert_eq!(b.minimum, Some(-1e12));
+        let text = serde_json::to_string(decl).unwrap();
         let back: Declaration = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, decl);
+        assert_eq!(back, *decl);
         assert_eq!(back.signature(), decl.state.signature);
     }
 
@@ -521,7 +597,7 @@ mod tests {
     fn the_signature_follows_the_saved_shape_only() {
         let catalog = Catalog::builtin();
         let entry = catalog.get("weave.math.arithmetic").unwrap();
-        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        let decl = &entry.declaration;
         let mut relabelled = decl.clone();
         relabelled.controls[0].label = Some("Another caption".into());
         relabelled.controls[0].default = Some(json!(99));
@@ -535,15 +611,132 @@ mod tests {
     fn a_declaration_gives_the_spec_it_came_from() {
         let catalog = Catalog::builtin();
         let entry = catalog.get("weave.math.arithmetic").unwrap();
-        let decl = Declaration::from_spec(entry.kind, &entry.spec);
+        let decl = &entry.declaration;
         let spec = decl.to_spec();
-        let again = Declaration::from_spec(entry.kind, &spec);
-        assert_eq!(again.signature(), decl.signature(), "the same ports and saved controls");
         assert_eq!(spec.inputs.len(), entry.spec.inputs.len());
         assert_eq!(spec.params.len(), entry.spec.params.len());
         for (a, b) in spec.params.iter().zip(&entry.spec.params) {
-            assert_eq!((a.name.as_str(), a.role, &a.default, a.persist), (b.name.as_str(), b.role, &b.default, b.persist));
+            assert_eq!(
+                (a.name.as_str(), a.role, &a.default, a.persist, a.history),
+                (b.name.as_str(), b.role, &b.default, b.persist, b.history)
+            );
         }
+        let from_spec = Declaration::from_spec(entry.kind, &spec);
+        assert_eq!(from_spec.inputs.len(), decl.inputs.len());
+        assert_eq!(from_spec.outputs.len(), decl.outputs.len());
+    }
+
+    #[test]
+    fn extension_control_kinds_and_to_spec_edge_cases() {
+        for good in ["x-acme.custom_slider", "x-acme.gauge", "x-my_co.rotary-2"] {
+            assert!(is_extension_control_kind(good), "expected valid: {good}");
+            assert!(is_valid_control_kind(good), "expected valid: {good}");
+        }
+        for bad in ["bogus_kind", "x-", "x-.slider", "x-acme", "x-Acme.Slider", "x-acme.", "x-1a.ok"] {
+            assert!(!is_extension_control_kind(bad), "expected invalid: {bad}");
+        }
+
+        let mut decl = Declaration {
+            format: FORMAT.into(),
+            kind: "ExtNode".into(),
+            execution: "native".into(),
+            inputs: vec![PortDecl { name: "x".into(), datatype: "float".into(), description: String::new() }],
+            controls: vec![
+                ControlDecl {
+                    kind: "x-acme.custom_slider".into(),
+                    name: Some("x".into()),
+                    role: Some("BIDIRECTIONAL".into()),
+                    datatype: Some("float".into()),
+                    default: Some(json!(0.5)),
+                    ..Default::default()
+                },
+                ControlDecl {
+                    kind: "path".into(),
+                    name: Some("src".into()),
+                    role: Some("INTERNAL".into()),
+                    datatype: Some("string".into()),
+                    history: Some(4),
+                    default: Some(json!("")),
+                    ..Default::default()
+                },
+                ControlDecl {
+                    kind: "choice".into(),
+                    name: Some("mode".into()),
+                    role: Some("INTERNAL".into()),
+                    datatype: Some("string".into()),
+                    options: Some(vec![
+                        OptionDecl { label: "First".into(), value: json!("first"), children: Vec::new() },
+                        OptionDecl { label: "Second".into(), value: json!("second"), children: Vec::new() },
+                    ]),
+                    default: None,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(decl.validate().is_ok());
+        assert!(decl.controls[0].is_value());
+        let shape = decl.state_shape();
+        let names: Vec<&str> = shape["state"].as_array().unwrap().iter().map(|s| s[0].as_str().unwrap()).collect();
+        assert_eq!(names, ["x", "src", "mode"]);
+
+        let spec = decl.to_spec();
+        assert_eq!(spec.params[0].role, Role::Bidirectional);
+        assert_eq!(spec.params[1].history, 4);
+        assert_eq!(spec.params[2].default, Value::str("first"));
+
+        decl.controls.push(ControlDecl { kind: "bogus".into(), name: Some("bad".into()), ..Default::default() });
+        assert!(decl.validate().is_err());
+    }
+
+    #[test]
+    fn extension_controls_with_display_or_action_role_are_not_persisted() {
+        let decl = Declaration {
+            format: FORMAT.into(),
+            kind: "ExtRoleNode".into(),
+            execution: "native".into(),
+            controls: vec![
+                ControlDecl {
+                    kind: "x-acme.custom_disp".into(),
+                    name: Some("disp".into()),
+                    role: Some("DISPLAY".into()),
+                    datatype: Some("string".into()),
+                    persisted: Some(true), // even if persisted=Some(true) in input JSON
+                    default: Some(json!("")),
+                    ..Default::default()
+                },
+                ControlDecl {
+                    kind: "x-acme.custom_act".into(),
+                    name: Some("act".into()),
+                    role: Some("ACTION".into()),
+                    datatype: Some("any".into()),
+                    persisted: None,
+                    ..Default::default()
+                },
+                ControlDecl {
+                    kind: "x-acme.custom_slider".into(),
+                    name: Some("slider".into()),
+                    role: Some("INTERNAL".into()),
+                    datatype: Some("float".into()),
+                    persisted: None,
+                    default: Some(json!(0.25)),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert!(decl.validate().is_ok());
+        assert!(!decl.controls[0].is_value());
+        assert!(!decl.controls[1].is_value());
+        assert!(decl.controls[2].is_value());
+
+        let spec = decl.to_spec();
+        assert_eq!(spec.params[0].role, Role::Display);
+        assert!(!spec.params[0].persist, "DISPLAY extension control must have persist=false");
+        assert_eq!(spec.params[1].role, Role::Action);
+        assert!(!spec.params[1].persist, "ACTION extension control must have persist=false");
+        assert_eq!(spec.params[2].role, Role::Internal);
+        assert!(spec.params[2].persist, "INTERNAL extension control must have persist=true");
     }
 
     #[test]
