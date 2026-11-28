@@ -38,7 +38,7 @@ def _run(
     replace_env: bool = False,
 ):
     merged = env if (replace_env and env is not None) else {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 def test_t3_01_f1_f9_lf_wit_and_weave_node_13_frozen_digest():
@@ -268,7 +268,7 @@ def test_t3_07_f7_f15_catalog_and_extension_controls_validated_by_weave_lint(
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     p = tmp_path / "ext_decl.json"
     p.write_text(json.dumps(custom), encoding="utf-8")
@@ -428,7 +428,7 @@ def test_t3_13_f13_f15_x_vendor_lint_and_opaque_fallback_roundtrip(
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     p = tmp_path / "fb.json"
     p.write_text(json.dumps(decl), encoding="utf-8")

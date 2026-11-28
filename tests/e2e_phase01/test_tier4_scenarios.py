@@ -30,7 +30,7 @@ pytestmark = pytest.mark.tier4
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path = ROOT, timeout: int = 300):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 def test_t4_scenario1_greenfield_rust_plugin_dev_loop_zero_python(
@@ -193,7 +193,7 @@ def test_t4_scenario4_custom_extension_control_and_opaque_fallback_roundtrip(
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     p = tmp_path / "ext_scenario.json"
     p.write_text(json.dumps(decl), encoding="utf-8")
@@ -270,7 +270,7 @@ def test_t4_scenario7_windows_portability_and_multicore_ci_gate(tmp_path: Path):
             "--tests",
         ],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         cwd=str(ROOT),
         env=env,
         timeout=600,

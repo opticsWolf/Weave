@@ -14,6 +14,7 @@ from weave.spec import (
     Float,
     Heading,
     Input,
+    Int,
     Markdown,
     NodeDef,
     Output,
@@ -110,6 +111,7 @@ class WorkerStreamingNode(NodeDef):
     inputs = (Input("steps", "int", "Number of steps"),)
     outputs = (Output("total", "int", "Completed steps"),)
     controls = (
+        Int("steps", "Steps", default=5, minimum=1, maximum=1000),
         Float("delay_s", "Step Delay (s)", default=0.02, minimum=0.0, maximum=1.0),
         Progress("pct", "Progress"),
         Display("live", "Live"),

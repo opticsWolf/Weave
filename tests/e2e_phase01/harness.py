@@ -34,7 +34,7 @@ def has_wasm32_wasip2() -> bool:
     rustc = shutil.which("rustc")
     if not rustc:
         return False
-    proc = subprocess.run([rustc, "--print", "sysroot"], capture_output=True, text=True, timeout=30)
+    proc = subprocess.run([rustc, "--print", "sysroot"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
     if proc.returncode != 0:
         return False
     sysroot = Path(proc.stdout.strip())
@@ -128,7 +128,7 @@ def run_cargo_test_checked(
     proc = subprocess.run(
         cmd,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         cwd=str(cwd),
         env=merged,
         timeout=timeout,
@@ -194,7 +194,7 @@ def locate_rust_tool(
         "CARGO_TARGET_DIR": str(effective_target),
         "CARGO_NET_OFFLINE": "true",
     }
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, env=env)
     assert proc.returncode == 0, (
         f"Failed to build {bin_name} (package={pkg}, features={features}):\n"
         f"{proc.stderr[-3000:]}"
@@ -257,7 +257,7 @@ def build_plugin_crate(
     if release:
         cmd.append("--release")
     env = {**os.environ, "CARGO_TARGET_DIR": str(target_dir), "CARGO_NET_OFFLINE": "true"}
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, env=env)
 
 
 def build_provider_probe(target_dir: Path, work_dir: Path) -> Path:
@@ -394,8 +394,7 @@ class ControlRpcClient:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
+            text=True, encoding="utf-8", errors="replace",
             bufsize=1,
             cwd=str(self.cwd),
             env=merged_env,

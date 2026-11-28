@@ -30,7 +30,7 @@ pytestmark = pytest.mark.tier2
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path = ROOT, timeout: int = 300):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 # ── F7: Catalog::Entry Declaration retention boundary/negative ───────────────
@@ -216,10 +216,18 @@ def test_f8_dynamic_node_facts_error_preserves_existing_shape(
         uid = client.call("node.add", kind=kind, pos=[0, 0])["uid"]
         before = {p["name"] for p in client.call("node.describe", uid=uid)["outputs"]}
         assert "scaled_extra" in before, before
-        client.call("param.set", uid=uid, name="op", value="add")
+        # An edit of a structure key whose facts() fails is undone and the
+        # hook's error returned (RUST_UNTANGLE_PLAN: "the edit is undone and
+        # the error returned"); the node keeps the shape it had.
+        from tests.e2e_phase01.harness import RpcError
+
+        with pytest.raises(RpcError) as exc:
+            client.call("param.set", uid=uid, name="op", value="add")
+        assert "facts()" in str(exc.value) and "bad facts" in str(exc.value), exc.value
         client.call("graph.evaluate")
         desc = client.call("node.describe", uid=uid)
-        assert desc.get("error") and "bad facts" in desc["error"]["message"], desc
+        op = next(p for p in desc["params"] if p["name"] == "op")
+        assert op["value"] == "scale", f"The failed edit was not undone: {op}"
         after = {p["name"] for p in desc["outputs"]}
         assert "scaled_extra" in after, f"Existing shape dropped on facts error: {after}"
 
@@ -585,19 +593,19 @@ def test_f10_numpy_polars_manifests_rejected_from_non_first_party_root(
     with ControlRpcClient(ctrl_exe, ["--plugins", str(untrusted.parent)]) as client:
         client.call("weave.handshake", revision="1.1-draft")
         load_rep = client.call("plugins.load", roots=[str(untrusted.parent)])
+        # `plugins.load`'s report: `refused` lists set ids, and `sets` holds a
+        # record per set ({"id", "dir", "outcome", "findings", ...}), refused
+        # ones included. `plugins.list` lists refused sets as records.
         assert "weave/numpy" in load_rep.get("refused", []), load_rep
         assert "weave/numpy" not in load_rep.get("loaded", []), load_rep
-        findings = [
-            f
-            for s in load_rep.get("sets", [])
-            if s.get("id") == "weave/numpy"
-            for f in s.get("findings", [])
-        ]
+        record = next(s for s in load_rep.get("sets", []) if s.get("id") == "weave/numpy")
+        assert record.get("outcome") == "refused", record
+        findings = record.get("findings", [])
         assert any(f.get("rule") == "WL323" for f in findings), load_rep
         rep = client.call("plugins.list")
         loaded_ids = [s["id"] for s in rep.get("sets", [])]
         assert "weave/numpy" not in loaded_ids, f"Untrusted root loaded publisher='weave': {rep}"
-        assert "weave/numpy" in rep.get("refused", []), rep
+        assert "weave/numpy" in [s.get("id") for s in rep.get("refused", [])], rep
 
 
 def test_f10_polars_manifest_loads_without_syntax_errors_via_plugin_crate(rust_tool):
@@ -1078,7 +1086,7 @@ def test_f15_wl120_rejects_malformed_extension_kinds(tmp_path: Path, rust_tool):
             "structure": {"keys": [], "dynamic": False},
             "capabilities": [],
             "examples": [],
-            "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+            "state": {"api": 1, "signature": ""},
         }
         p = tmp_path / f"bad_{bad_kind}.json"
         p.write_text(json.dumps(decl), encoding="utf-8")
@@ -1108,7 +1116,7 @@ def test_f15_wl128_distinguishes_path_modes_vs_list_modes(tmp_path: Path, rust_t
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     p = tmp_path / "modes.json"
     p.write_text(json.dumps(decl), encoding="utf-8")
@@ -1175,7 +1183,7 @@ def test_f15_weave_lint_sarif_accepts_x_vendor_extension_control(tmp_path: Path,
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     p = tmp_path / "sarif.json"
     p.write_text(json.dumps(decl), encoding="utf-8")

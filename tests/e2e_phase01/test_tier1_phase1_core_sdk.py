@@ -28,7 +28,7 @@ pytestmark = pytest.mark.tier1
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path = ROOT, timeout: int = 300):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 # ── F7: Catalog::Entry Declaration retention & built-in kernels ──────────────
@@ -476,8 +476,8 @@ def test_f10_python_worker_speaks_weave_node_13_displays_stream_and_hooks():
         act_resp, _ = w.recv() or ({}, b"")
         assert act_resp.get("op") == "hook_result", act_resp
         effects = act_resp.get("effects", [])
-        assert any(e.get("op") == "display" and e.get("name") == "md_out" for e in effects), effects
-        assert any(e.get("op") == "pulse" and e.get("port") == "on_saved" for e in effects), effects
+        assert any(e.get("kind") == "display" and e.get("name") == "md_out" for e in effects), effects
+        assert any(e.get("kind") == "pulse" and e.get("port") == "on_saved" for e in effects), effects
 
         w.send(
             {
@@ -493,7 +493,7 @@ def test_f10_python_worker_speaks_weave_node_13_displays_stream_and_hooks():
         assert fin_resp.get("op") == "hook_result", fin_resp
         fin_effects = fin_resp.get("effects", [])
         assert any(
-            e.get("op") == "display" and e.get("name") == "diff_out" for e in fin_effects
+            e.get("kind") == "display" and e.get("name") == "diff_out" for e in fin_effects
         ), fin_effects
 
 

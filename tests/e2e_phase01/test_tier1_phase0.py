@@ -32,7 +32,7 @@ def _run(
     replace_env: bool = False,
 ):
     merged = env if (replace_env and env is not None) else {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 # ── F1: .gitattributes & LF WIT normalization (revisions.rs) ─────────────────

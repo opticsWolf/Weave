@@ -29,7 +29,7 @@ pytestmark = pytest.mark.tier1
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path = ROOT, timeout: int = 300):
     merged = {**os.environ, **(env or {})}
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=str(cwd), env=merged, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd), env=merged, timeout=timeout)
 
 
 def _flatten_events(event_batches: list[tuple[float, dict]]) -> list[tuple[float, dict]]:
@@ -440,7 +440,7 @@ def test_f15_weave_lint_wl120_accepts_vendor_extension_control_kind(tmp_path: Pa
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     f = tmp_path / "decl.json"
     f.write_text(json.dumps(decl), encoding="utf-8")
@@ -468,7 +468,7 @@ def test_f15_weave_lint_wl127_removes_stale_qt_only_wording(tmp_path: Path, rust
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     f = tmp_path / "widget.json"
     f.write_text(json.dumps(decl), encoding="utf-8")
@@ -496,7 +496,7 @@ def test_f15_weave_lint_wl128_reports_list_modes_not_path_modes(tmp_path: Path, 
         "structure": {"keys": [], "dynamic": False},
         "capabilities": [],
         "examples": [],
-        "state": {"api": 1, "signature": "sha256:" + "0" * 64},
+        "state": {"api": 1, "signature": ""},
     }
     f = tmp_path / "list.json"
     f.write_text(json.dumps(decl), encoding="utf-8")
