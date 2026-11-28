@@ -203,6 +203,33 @@ fn opaque_fallback_handles_null_nested_json_and_utf8_boundaries() {
     assert!(!reg_fb.is_read_only());
 }
 
+/// Every edit an extension control makes goes through the host's
+/// `set_param`, the shell's one funnel for edits (undo/redo, Reset,
+/// Copy/Paste Value and saved sessions all hang off it).
+#[gpui_kit::test]
+fn set_param_and_set_own_param_route_edits_through_the_host(cx: &mut TestAppContext) {
+    let host = Rc::new(RecordingHost::default());
+    let host_dyn: Rc<dyn ExtensionHost> = host.clone();
+    let f = field(&json!({"kind": "x-acme.custom_slider", "name": "gain", "default": 0.25}));
+    let ctx = FieldCtx::new("n7", "AcmeNode", f, BTreeMap::new(), None, Some(json!(0.25)), "inspector", 1.0, host_dyn);
+    cx.update(|cx| {
+        ctx.set_own_param(json!(0.5), cx);
+        ctx.set_param("other", json!("x"), cx);
+    });
+    assert_eq!(
+        &*host.params.borrow(),
+        &[("n7".to_string(), "gain".to_string(), json!(0.5)), ("n7".to_string(), "other".to_string(), json!("x"))]
+    );
+
+    // A field without a name has no parameter of its own to set.
+    let host2 = Rc::new(RecordingHost::default());
+    let host2_dyn: Rc<dyn ExtensionHost> = host2.clone();
+    let unnamed = field(&json!({"kind": "x-acme.banner"}));
+    let ctx2 = FieldCtx::new("n8", "AcmeNode", unnamed, BTreeMap::new(), None, None, "node", 1.0, host2_dyn);
+    cx.update(|cx| ctx2.set_own_param(json!(1), cx));
+    assert!(host2.params.borrow().is_empty());
+}
+
 #[gpui_kit::test]
 fn custom_control_renderer_dispatches_edits_actions_and_rpc_via_host(cx: &mut TestAppContext) {
     let mut reg = ExtensionRegistry::new();
