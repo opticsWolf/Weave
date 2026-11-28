@@ -377,6 +377,11 @@ impl Context {
     pub fn output_names(&self) -> &[String] {
         &self.output_names
     }
+    /// The displays buffered so far (`(control, value)`, in order): what a
+    /// test of a kernel reads its status texts from.
+    pub fn displays(&self) -> &[(String, Value)] {
+        &self.displays
+    }
     /// The cancellation flag, for a kernel that hands it to helpers.
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.cancel.clone()

@@ -1,0 +1,86 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "The folder to browse (when no folder list is wired in).",
+    "filters": [],
+    "history": 12,
+    "kind": "path",
+    "label": "Folder",
+    "mode": "folder",
+    "name": "root_path",
+    "persisted": true,
+    "placeholder": "",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "list",
+    "debounce_ms": 0,
+    "default": [],
+    "description": "Click a box to cycle blocked → read → read + write.",
+    "kind": "permission_tree",
+    "label": "Access",
+    "name": "path_modes",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "dirpath_list",
+    "description": "",
+    "name": "root_paths"
+   }
+  ],
+  "kind": "FileSelectorNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Selects paths under one or more roots with per-path access modes (blocked / read / read + write); root dropdown remembers recent folders.",
+   "icon": "folder-open",
+   "name": "Checkable Folder Tree",
+   "subclass": "Files",
+   "supersedes": [],
+   "tags": [
+    "files",
+    "folder",
+    "permissions",
+    "sandbox",
+    "select"
+   ],
+   "title": "Select Files",
+   "version": null
+  },
+  "module": "weave.library.file_tree",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "file_permissions",
+    "description": "",
+    "name": "permissions"
+   },
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "selected_files"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0556ccc424d83156768d94930f8f46ec64ff2b0e1e9e1740d25a0f21d5ae7153"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

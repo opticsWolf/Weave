@@ -1,0 +1,70 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "list",
+    "debounce_ms": 0,
+    "default": [],
+    "description": "Keep a path's grant, lower it to read, or block it.",
+    "kind": "permission_tree",
+    "label": "Access",
+    "name": "ui_state",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "file_permissions",
+    "description": "",
+    "name": "permissions"
+   }
+  ],
+  "kind": "FilePermissionNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Further restricts an incoming file-permission structure: per path keep, downgrade to read, or block — never upgrade.",
+   "icon": "switch-2",
+   "name": "Permission Downselect",
+   "subclass": "Files",
+   "supersedes": [],
+   "tags": [
+    "files",
+    "permissions",
+    "sandbox",
+    "downselect"
+   ],
+   "title": "Set Permissions",
+   "version": null
+  },
+  "module": "weave.library.file_permission.nodes.file_permission",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "file_permissions",
+    "description": "",
+    "name": "permissions"
+   },
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "selected_paths"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bc437865953577c52750e68f23a4da8bc8c89ee647658e89eda105083884e832"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

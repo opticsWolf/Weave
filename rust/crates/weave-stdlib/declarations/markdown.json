@@ -1,0 +1,186 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "*Waiting for Markdown data...*",
+    "description": "",
+    "format": "markdown",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "rendered_html",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "markdown"
+   }
+  ],
+  "kind": "MarkdownDisplayNode",
+  "language": "python",
+  "meta": {
+   "class": "Markdown",
+   "description": "Renders Markdown text as HTML.",
+   "icon": "markdown",
+   "name": "Markdown Display",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "html",
+    "display",
+    "threaded"
+   ],
+   "title": "Markdown Display",
+   "version": null
+  },
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "html"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:77200b07ef53b767ed9934118a76fca25504bb6bdccdc1a5d5846d5add82b135"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 100,
+    "default": "",
+    "description": "",
+    "kind": "markdown",
+    "label": null,
+    "name": "internal_markdown",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "MarkdownInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Markdown",
+   "description": "Editable Markdown source node.",
+   "icon": "markdown",
+   "name": "Markdown Input",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "edit",
+    "source",
+    "input"
+   ],
+   "title": "Markdown Input",
+   "version": null
+  },
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "markdown"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:ac6271f3b858b460d39b06cfe1ae8e74b2a62a7b1b8b63ee7779efaa30f3393c"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 100,
+    "default": "",
+    "description": "",
+    "kind": "markdown",
+    "label": null,
+    "name": "internal_markdown",
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "markdown_in"
+   }
+  ],
+  "kind": "MarkdownEditInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Markdown",
+   "description": "Editable Markdown. Upstream input overwrites local content.",
+   "icon": "markdown",
+   "name": "Markdown Edit",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "markdown",
+    "edit",
+    "input",
+    "overwrite"
+   ],
+   "title": "Markdown Edit (Input)",
+   "version": null
+  },
+  "module": "weave.library.markdown",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "markdown_out"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:404f94fd9c4514ecb3ebae1b002774d8cbc8ca8f3c4d3f32398e00eca5c4832d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

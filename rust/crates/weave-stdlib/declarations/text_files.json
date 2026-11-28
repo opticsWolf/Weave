@@ -1,0 +1,223 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "filters": [],
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "internal_path",
+    "persisted": true,
+    "placeholder": "",
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "utf-8",
+    "description": "",
+    "kind": "choice",
+    "label": "Encoding",
+    "name": "internal_encoding",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "utf-8",
+      "value": "utf-8"
+     },
+     {
+      "label": "latin-1",
+      "value": "latin-1"
+     },
+     {
+      "label": "ascii",
+      "value": "ascii"
+     },
+     {
+      "label": "utf-16",
+      "value": "utf-16"
+     },
+     {
+      "label": "cp1252",
+      "value": "cp1252"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "TextFileLoaderNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Loads text content from files (txt, csv, py, md)",
+   "icon": "file-text",
+   "name": "Text File Loader",
+   "subclass": "File",
+   "supersedes": [],
+   "tags": [
+    "file",
+    "load",
+    "text",
+    "read",
+    "io",
+    "csv",
+    "md"
+   ],
+   "title": "Text File Loader",
+   "version": null
+  },
+  "module": "weave.library.text_files",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   },
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "filepath"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:277613c21687a52253a29534fac8134cf3f527969ea48441bf6e7d30ee949509"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "filters": [],
+    "kind": "path",
+    "label": "Destination",
+    "mode": "save_file",
+    "name": "filepath",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   },
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "filepath"
+   }
+  ],
+  "kind": "TextFileSaveNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Saves text content to a destination file on button press",
+   "icon": "file-export",
+   "name": "Text File Save",
+   "subclass": "File",
+   "supersedes": [],
+   "tags": [
+    "file",
+    "save",
+    "text",
+    "write",
+    "io",
+    "manual",
+    "button"
+   ],
+   "title": "Text File Save",
+   "version": null
+  },
+  "module": "weave.library.text_files",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "saved_path"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:c6c40cfc3ac40dc901378210f15fcb33fcd20286a2e5c9713ccc41e99747668c"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

@@ -1,0 +1,63 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "Waiting for data…",
+    "description": "",
+    "format": "code",
+    "kind": "display",
+    "label": null,
+    "language": "text",
+    "muted": true,
+    "name": "display",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "any",
+    "description": "",
+    "name": "data"
+   }
+  ],
+  "kind": "GenericDisplayNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Displays any value with type-aware formatting; conversion runs off-thread",
+   "icon": "device-desktop-analytics",
+   "name": "Generic Display",
+   "subclass": "Display",
+   "supersedes": [],
+   "tags": [
+    "display",
+    "output",
+    "observer",
+    "any",
+    "smart",
+    "threaded"
+   ],
+   "title": "Generic Display",
+   "version": null
+  },
+  "module": "weave.library.generic_display",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0a79cae68b20a51ea98aa947cfa777db45422414c0e2edaab1541df1ec925676"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

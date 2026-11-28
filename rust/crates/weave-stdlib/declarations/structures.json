@@ -1,0 +1,4660 @@
+{
+ "AdvancedPathNode": [
+  {
+   "facts": {
+    "mode": "Join"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [
+     {
+      "datatype": "pathbase",
+      "description": "",
+      "name": "folder"
+     },
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "filename"
+     }
+    ],
+    "outputs": [
+     {
+      "datatype": "filepath",
+      "description": "",
+      "name": "path_out"
+     }
+    ]
+   },
+   "values": {
+    "mode": "Join"
+   }
+  },
+  {
+   "facts": {
+    "mode": "Split"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [
+     {
+      "datatype": "filepath",
+      "description": "",
+      "name": "path_in"
+     }
+    ],
+    "outputs": [
+     {
+      "datatype": "dirpath",
+      "description": "",
+      "name": "folder_out"
+     },
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "filename_out"
+     }
+    ]
+   },
+   "values": {
+    "mode": "Split"
+   }
+  },
+  {
+   "facts": {
+    "mode": "Resolve Name"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [
+     {
+      "datatype": "filepath",
+      "description": "",
+      "name": "path_in"
+     }
+    ],
+    "outputs": [
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "filename_out"
+     },
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "stem"
+     },
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "extension"
+     }
+    ]
+   },
+   "values": {
+    "mode": "Resolve Name"
+   }
+  },
+  {
+   "facts": {
+    "mode": "Resolve Absolute"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [
+     {
+      "datatype": "pathbase",
+      "description": "",
+      "name": "path_in"
+     }
+    ],
+    "outputs": [
+     {
+      "datatype": "pathbase",
+      "description": "",
+      "name": "path_out"
+     }
+    ]
+   },
+   "values": {
+    "mode": "Resolve Absolute"
+   }
+  },
+  {
+   "facts": {
+    "mode": "nonsense"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [
+     {
+      "datatype": "pathbase",
+      "description": "",
+      "name": "folder"
+     },
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "filename"
+     }
+    ],
+    "outputs": [
+     {
+      "datatype": "filepath",
+      "description": "",
+      "name": "path_out"
+     }
+    ]
+   },
+   "values": {
+    "mode": "nonsense"
+   }
+  }
+ ],
+ "CodeDiffNode": [
+  {
+   "facts": {
+    "language": "python"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "diff",
+      "kind": "display",
+      "label": null,
+      "language": "python",
+      "muted": true,
+      "name": "rendered_diff",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": null
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "diff",
+      "kind": "display",
+      "label": null,
+      "language": "rust",
+      "muted": true,
+      "name": "rendered_diff",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "rust"
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "diff",
+      "kind": "display",
+      "label": null,
+      "language": "rust",
+      "muted": true,
+      "name": "rendered_diff",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "lib.rs"
+   }
+  },
+  {
+   "facts": {
+    "language": "json"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "diff",
+      "kind": "display",
+      "label": null,
+      "language": "json",
+      "muted": true,
+      "name": "rendered_diff",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "JSON"
+   }
+  },
+  {
+   "facts": {
+    "language": "nonsense"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "diff",
+      "kind": "display",
+      "label": null,
+      "language": "nonsense",
+      "muted": true,
+      "name": "rendered_diff",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "nonsense"
+   }
+  }
+ ],
+ "CodeDisplayNode": [
+  {
+   "facts": {
+    "language": "python"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "code",
+      "kind": "display",
+      "label": null,
+      "language": "python",
+      "muted": true,
+      "name": "rendered_code",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": null
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "code",
+      "kind": "display",
+      "label": null,
+      "language": "rust",
+      "muted": true,
+      "name": "rendered_code",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "rust"
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "code",
+      "kind": "display",
+      "label": null,
+      "language": "rust",
+      "muted": true,
+      "name": "rendered_code",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "lib.rs"
+   }
+  },
+  {
+   "facts": {
+    "language": "json"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "code",
+      "kind": "display",
+      "label": null,
+      "language": "json",
+      "muted": true,
+      "name": "rendered_code",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "JSON"
+   }
+  },
+  {
+   "facts": {
+    "language": "nonsense"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "default": "",
+      "description": "",
+      "format": "code",
+      "kind": "display",
+      "label": null,
+      "language": "nonsense",
+      "muted": true,
+      "name": "rendered_code",
+      "persisted": false,
+      "role": "DISPLAY"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "nonsense"
+   }
+  }
+ ],
+ "CodeEditInputNode": [
+  {
+   "facts": {
+    "language": "python"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "python",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": null
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "rust",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "rust"
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "rust",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "lib.rs"
+   }
+  },
+  {
+   "facts": {
+    "language": "json"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "json",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "JSON"
+   }
+  },
+  {
+   "facts": {
+    "language": "nonsense"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "nonsense",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "nonsense"
+   }
+  }
+ ],
+ "CodeInputNode": [
+  {
+   "facts": {
+    "language": "python"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "python",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": null
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "rust",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "rust"
+   }
+  },
+  {
+   "facts": {
+    "language": "rust"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "rust",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "lib.rs"
+   }
+  },
+  {
+   "facts": {
+    "language": "json"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "json",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "JSON"
+   }
+  },
+  {
+   "facts": {
+    "language": "nonsense"
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 100,
+      "default": "",
+      "description": "",
+      "kind": "code",
+      "label": null,
+      "language": "nonsense",
+      "name": "internal_code",
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "language": "nonsense"
+   }
+  }
+ ],
+ "MultiBoolOutputNode": [
+  {
+   "facts": {
+    "count": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 0",
+      "name": "internal_bool_0",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_0"
+     }
+    ]
+   },
+   "values": {
+    "count": 1
+   }
+  },
+  {
+   "facts": {
+    "count": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 0",
+      "name": "internal_bool_0",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 1",
+      "name": "internal_bool_1",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 2",
+      "name": "internal_bool_2",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_0"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_1"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_2"
+     }
+    ]
+   },
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 0",
+      "name": "internal_bool_0",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 1",
+      "name": "internal_bool_1",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_0"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_1"
+     }
+    ]
+   },
+   "values": {
+    "count": "x"
+   }
+  },
+  {
+   "facts": {
+    "count": 32
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 0",
+      "name": "internal_bool_0",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 1",
+      "name": "internal_bool_1",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 2",
+      "name": "internal_bool_2",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 3",
+      "name": "internal_bool_3",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 4",
+      "name": "internal_bool_4",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 5",
+      "name": "internal_bool_5",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 6",
+      "name": "internal_bool_6",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 7",
+      "name": "internal_bool_7",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 8",
+      "name": "internal_bool_8",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 9",
+      "name": "internal_bool_9",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 10",
+      "name": "internal_bool_10",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 11",
+      "name": "internal_bool_11",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 12",
+      "name": "internal_bool_12",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 13",
+      "name": "internal_bool_13",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 14",
+      "name": "internal_bool_14",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 15",
+      "name": "internal_bool_15",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 16",
+      "name": "internal_bool_16",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 17",
+      "name": "internal_bool_17",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 18",
+      "name": "internal_bool_18",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 19",
+      "name": "internal_bool_19",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 20",
+      "name": "internal_bool_20",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 21",
+      "name": "internal_bool_21",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 22",
+      "name": "internal_bool_22",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 23",
+      "name": "internal_bool_23",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 24",
+      "name": "internal_bool_24",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 25",
+      "name": "internal_bool_25",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 26",
+      "name": "internal_bool_26",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 27",
+      "name": "internal_bool_27",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 28",
+      "name": "internal_bool_28",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 29",
+      "name": "internal_bool_29",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 30",
+      "name": "internal_bool_30",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 31",
+      "name": "internal_bool_31",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_0"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_1"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_2"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_3"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_4"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_5"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_6"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_7"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_8"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_9"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_10"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_11"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_12"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_13"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_14"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_15"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_16"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_17"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_18"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_19"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_20"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_21"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_22"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_23"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_24"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_25"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_26"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_27"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_28"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_29"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_30"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_31"
+     }
+    ]
+   },
+   "values": {
+    "count": 99
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 0",
+      "name": "internal_bool_0",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": false,
+      "description": "",
+      "kind": "choice",
+      "label": "Bool 1",
+      "name": "internal_bool_1",
+      "option_pairs": [
+       true,
+       true
+      ],
+      "options": [
+       {
+        "label": "True",
+        "value": true
+       },
+       {
+        "label": "False",
+        "value": false
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_0"
+     },
+     {
+      "datatype": "bool",
+      "description": "",
+      "name": "bool_1"
+     }
+    ]
+   },
+   "values": {
+    "count": null
+   }
+  }
+ ],
+ "MultiFloatOutputNode": [
+  {
+   "facts": {
+    "count": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_0"
+     }
+    ]
+   },
+   "values": {
+    "count": 1
+   }
+  },
+  {
+   "facts": {
+    "count": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_2"
+     }
+    ]
+   },
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_1"
+     }
+    ]
+   },
+   "values": {
+    "count": "x"
+   }
+  },
+  {
+   "facts": {
+    "count": 32
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 3",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 4",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 5",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 6",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 7",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 8",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_8",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 9",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_9",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 10",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_10",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 11",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_11",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 12",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_12",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 13",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_13",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 14",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_14",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 15",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_15",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 16",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_16",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 17",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_17",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 18",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_18",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 19",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_19",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 20",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_20",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 21",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_21",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 22",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_22",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 23",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_23",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 24",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_24",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 25",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_25",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 26",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_26",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 27",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_27",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 28",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_28",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 29",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_29",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 30",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_30",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 31",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_31",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_7"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_8"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_9"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_10"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_11"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_12"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_13"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_14"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_15"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_16"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_17"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_18"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_19"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_20"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_21"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_22"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_23"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_24"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_25"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_26"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_27"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_28"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_29"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_30"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_31"
+     }
+    ]
+   },
+   "values": {
+    "count": 99
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 4,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Float 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "internal_float_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "float_1"
+     }
+    ]
+   },
+   "values": {
+    "count": null
+   }
+  }
+ ],
+ "MultiIntOutputNode": [
+  {
+   "facts": {
+    "count": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 0",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_0"
+     }
+    ]
+   },
+   "values": {
+    "count": 1
+   }
+  },
+  {
+   "facts": {
+    "count": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 0",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 1",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 2",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_2"
+     }
+    ]
+   },
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 0",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 1",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_1"
+     }
+    ]
+   },
+   "values": {
+    "count": "x"
+   }
+  },
+  {
+   "facts": {
+    "count": 32
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 0",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 1",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 2",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 3",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 4",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 5",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 6",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 7",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 8",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_8",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 9",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_9",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 10",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_10",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 11",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_11",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 12",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_12",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 13",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_13",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 14",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_14",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 15",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_15",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 16",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_16",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 17",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_17",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 18",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_18",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 19",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_19",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 20",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_20",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 21",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_21",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 22",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_22",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 23",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_23",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 24",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_24",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 25",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_25",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 26",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_26",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 27",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_27",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 28",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_28",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 29",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_29",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 30",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_30",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 31",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_31",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_2"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_3"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_4"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_5"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_6"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_7"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_8"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_9"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_10"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_11"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_12"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_13"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_14"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_15"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_16"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_17"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_18"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_19"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_20"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_21"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_22"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_23"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_24"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_25"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_26"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_27"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_28"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_29"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_30"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_31"
+     }
+    ]
+   },
+   "values": {
+    "count": 99
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 0",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Int 1",
+      "maximum": 1000000000,
+      "minimum": -1000000000,
+      "name": "internal_int_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "int_1"
+     }
+    ]
+   },
+   "values": {
+    "count": null
+   }
+  }
+ ],
+ "MultiTextOutputNode": [
+  {
+   "facts": {
+    "count": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 0",
+      "name": "internal_text_0",
+      "persisted": true,
+      "placeholder": "Text 0",
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_0"
+     }
+    ]
+   },
+   "values": {
+    "count": 1
+   }
+  },
+  {
+   "facts": {
+    "count": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 0",
+      "name": "internal_text_0",
+      "persisted": true,
+      "placeholder": "Text 0",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 1",
+      "name": "internal_text_1",
+      "persisted": true,
+      "placeholder": "Text 1",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 2",
+      "name": "internal_text_2",
+      "persisted": true,
+      "placeholder": "Text 2",
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_0"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_1"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_2"
+     }
+    ]
+   },
+   "values": {
+    "count": 3
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 0",
+      "name": "internal_text_0",
+      "persisted": true,
+      "placeholder": "Text 0",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 1",
+      "name": "internal_text_1",
+      "persisted": true,
+      "placeholder": "Text 1",
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_0"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_1"
+     }
+    ]
+   },
+   "values": {
+    "count": "x"
+   }
+  },
+  {
+   "facts": {
+    "count": 32
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 0",
+      "name": "internal_text_0",
+      "persisted": true,
+      "placeholder": "Text 0",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 1",
+      "name": "internal_text_1",
+      "persisted": true,
+      "placeholder": "Text 1",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 2",
+      "name": "internal_text_2",
+      "persisted": true,
+      "placeholder": "Text 2",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 3",
+      "name": "internal_text_3",
+      "persisted": true,
+      "placeholder": "Text 3",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 4",
+      "name": "internal_text_4",
+      "persisted": true,
+      "placeholder": "Text 4",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 5",
+      "name": "internal_text_5",
+      "persisted": true,
+      "placeholder": "Text 5",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 6",
+      "name": "internal_text_6",
+      "persisted": true,
+      "placeholder": "Text 6",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 7",
+      "name": "internal_text_7",
+      "persisted": true,
+      "placeholder": "Text 7",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 8",
+      "name": "internal_text_8",
+      "persisted": true,
+      "placeholder": "Text 8",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 9",
+      "name": "internal_text_9",
+      "persisted": true,
+      "placeholder": "Text 9",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 10",
+      "name": "internal_text_10",
+      "persisted": true,
+      "placeholder": "Text 10",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 11",
+      "name": "internal_text_11",
+      "persisted": true,
+      "placeholder": "Text 11",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 12",
+      "name": "internal_text_12",
+      "persisted": true,
+      "placeholder": "Text 12",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 13",
+      "name": "internal_text_13",
+      "persisted": true,
+      "placeholder": "Text 13",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 14",
+      "name": "internal_text_14",
+      "persisted": true,
+      "placeholder": "Text 14",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 15",
+      "name": "internal_text_15",
+      "persisted": true,
+      "placeholder": "Text 15",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 16",
+      "name": "internal_text_16",
+      "persisted": true,
+      "placeholder": "Text 16",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 17",
+      "name": "internal_text_17",
+      "persisted": true,
+      "placeholder": "Text 17",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 18",
+      "name": "internal_text_18",
+      "persisted": true,
+      "placeholder": "Text 18",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 19",
+      "name": "internal_text_19",
+      "persisted": true,
+      "placeholder": "Text 19",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 20",
+      "name": "internal_text_20",
+      "persisted": true,
+      "placeholder": "Text 20",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 21",
+      "name": "internal_text_21",
+      "persisted": true,
+      "placeholder": "Text 21",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 22",
+      "name": "internal_text_22",
+      "persisted": true,
+      "placeholder": "Text 22",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 23",
+      "name": "internal_text_23",
+      "persisted": true,
+      "placeholder": "Text 23",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 24",
+      "name": "internal_text_24",
+      "persisted": true,
+      "placeholder": "Text 24",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 25",
+      "name": "internal_text_25",
+      "persisted": true,
+      "placeholder": "Text 25",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 26",
+      "name": "internal_text_26",
+      "persisted": true,
+      "placeholder": "Text 26",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 27",
+      "name": "internal_text_27",
+      "persisted": true,
+      "placeholder": "Text 27",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 28",
+      "name": "internal_text_28",
+      "persisted": true,
+      "placeholder": "Text 28",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 29",
+      "name": "internal_text_29",
+      "persisted": true,
+      "placeholder": "Text 29",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 30",
+      "name": "internal_text_30",
+      "persisted": true,
+      "placeholder": "Text 30",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 31",
+      "name": "internal_text_31",
+      "persisted": true,
+      "placeholder": "Text 31",
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_0"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_1"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_2"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_3"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_4"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_5"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_6"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_7"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_8"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_9"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_10"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_11"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_12"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_13"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_14"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_15"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_16"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_17"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_18"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_19"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_20"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_21"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_22"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_23"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_24"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_25"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_26"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_27"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_28"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_29"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_30"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_31"
+     }
+    ]
+   },
+   "values": {
+    "count": 99
+   }
+  },
+  {
+   "facts": {
+    "count": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 0",
+      "name": "internal_text_0",
+      "persisted": true,
+      "placeholder": "Text 0",
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 300,
+      "default": "",
+      "description": "",
+      "kind": "text",
+      "label": "Text 1",
+      "name": "internal_text_1",
+      "persisted": true,
+      "placeholder": "Text 1",
+      "role": "INTERNAL"
+     }
+    ],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_0"
+     },
+     {
+      "datatype": "str",
+      "description": "",
+      "name": "text_1"
+     }
+    ]
+   },
+   "values": {
+    "count": null
+   }
+  }
+ ],
+ "TypeAdapterNode": [
+  {
+   "facts": {
+    "type": "any"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "any",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": null
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": 3
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": 2.5
+   }
+  },
+  {
+   "facts": {
+    "type": "string"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "string",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": "x"
+   }
+  },
+  {
+   "facts": {
+    "type": "float"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": true
+   }
+  },
+  {
+   "facts": {
+    "type": "list"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "list",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": [
+     1,
+     2
+    ]
+   }
+  },
+  {
+   "facts": {
+    "type": "json"
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": [
+     {
+      "datatype": "json",
+      "description": "",
+      "name": "data_out"
+     }
+    ]
+   },
+   "values": {
+    "data_in": {
+     "a": 1
+    }
+   }
+  }
+ ]
+}

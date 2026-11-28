@@ -32,10 +32,19 @@ pub struct NativeSession {
     plugins: Option<crate::native_plugins::Plugins>,
 }
 
+/// The kernels compiled into this host: the core's, and the standard
+/// library's with the `stdlib` feature (on by default).
+pub fn host_catalog() -> Catalog {
+    #[cfg(feature = "stdlib")]
+    return weave_stdlib::catalog();
+    #[cfg(not(feature = "stdlib"))]
+    return Catalog::builtin();
+}
+
 impl NativeSession {
-    /// Over the native catalog: the kernels compiled into the core.
+    /// Over the native catalog ([`host_catalog`]).
     pub fn with_catalog() -> Self {
-        let catalog = Catalog::builtin();
+        let catalog = host_catalog();
         let declarations = catalog
             .kinds()
             .into_iter()
@@ -47,6 +56,8 @@ impl NativeSession {
     pub fn new(factory: Arc<dyn NodeFactory>, declarations: Vec<Declaration>) -> Self {
         let mut engine = Engine::new();
         engine.record_events(true);
+        #[cfg(feature = "stdlib")]
+        weave_stdlib::register_types(&mut engine.types);
         NativeSession {
             engine: Arc::new(Mutex::new(engine)),
             document: Document::new(factory),
@@ -80,7 +91,7 @@ impl NativeSession {
         grant_new: bool,
         project: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
-        let catalog = Catalog::builtin();
+        let catalog = host_catalog();
         let mut declarations: Vec<Declaration> = catalog
             .kinds()
             .into_iter()

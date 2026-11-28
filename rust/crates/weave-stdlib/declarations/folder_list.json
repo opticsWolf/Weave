@@ -1,0 +1,63 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "list",
+    "debounce_ms": 0,
+    "default": [],
+    "description": "Sandbox root directories (order = display order).",
+    "editable": true,
+    "kind": "list",
+    "label": "Folders",
+    "mode": "folder",
+    "name": "folder_paths",
+    "persisted": true,
+    "placeholder": "Folder path",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "FolderListNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Ordered list of directories as a dirpath_list — e.g. the sandbox roots (hard ceiling) of a Silk ToolBox.",
+   "icon": "folder-open",
+   "name": "Folder List",
+   "subclass": "Files",
+   "supersedes": [],
+   "tags": [
+    "files",
+    "folder",
+    "roots",
+    "sandbox",
+    "list"
+   ],
+   "title": "Folder List",
+   "version": null
+  },
+  "module": "weave.library.folder_list",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "dirpath_list",
+    "description": "",
+    "name": "folders"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:86d3c45605b8bfe2151b222b11854e9bfe532e0dd3af67c11012b7c23c3273ca"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

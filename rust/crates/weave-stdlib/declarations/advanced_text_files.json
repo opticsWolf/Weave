@@ -1,0 +1,284 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "filters": [],
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "filepath",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Reload",
+    "name": "btn_reload",
+    "on_click": "reload",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "utf-8",
+    "description": "",
+    "kind": "choice",
+    "label": "Encoding",
+    "name": "internal_encoding",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "utf-8",
+      "value": "utf-8"
+     },
+     {
+      "label": "latin-1",
+      "value": "latin-1"
+     },
+     {
+      "label": "ascii",
+      "value": "ascii"
+     },
+     {
+      "label": "utf-16",
+      "value": "utf-16"
+     },
+     {
+      "label": "cp1252",
+      "value": "cp1252"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "filepath"
+   },
+   {
+    "datatype": "exec",
+    "description": "",
+    "name": "reload"
+   }
+  ],
+  "kind": "AdvancedTextLoaderNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Loads text with dynamic filepath input, trigger, and manual reload capabilities.",
+   "icon": "file-text",
+   "name": "Advanced Text Loader",
+   "subclass": "File",
+   "supersedes": [],
+   "tags": [
+    "file",
+    "load",
+    "text",
+    "read",
+    "io",
+    "advanced",
+    "trigger"
+   ],
+   "title": "Advanced Text Loader",
+   "version": null
+  },
+  "module": "weave.library.advanced_text_files",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   },
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "filepath_out"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a5442526d2f7f4147ff2f1deaed9c982d15b0addabafb79b70723a59d9ee38b5"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "filters": [],
+    "kind": "path",
+    "label": "Destination",
+    "mode": "save_file",
+    "name": "filepath",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "",
+    "kind": "bool",
+    "label": "",
+    "name": "auto_save",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Enable Auto-Save"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 2.0,
+    "description": "",
+    "kind": "float",
+    "label": "Delay",
+    "maximum": 10000.0,
+    "minimum": 0.5,
+    "name": "delay_sec",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "auto_save",
+     "values": [
+      true
+     ]
+    },
+    "step": 0.5,
+    "suffix": " sec"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save Now",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION",
+    "show_when": {
+     "control": "auto_save",
+     "values": [
+      false
+     ]
+    }
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   },
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "filepath"
+   }
+  ],
+  "kind": "AdvancedTextSaverNode",
+  "language": "python",
+  "meta": {
+   "class": "IO",
+   "description": "Saves text to a file manually or automatically with a debounce timer.",
+   "icon": "file-export",
+   "name": "Advanced Text Saver",
+   "subclass": "File",
+   "supersedes": [],
+   "tags": [
+    "file",
+    "save",
+    "text",
+    "write",
+    "io",
+    "auto-save",
+    "timer"
+   ],
+   "title": "Advanced Text Saver",
+   "version": null
+  },
+  "module": "weave.library.advanced_text_files",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "saved_path"
+   },
+   {
+    "datatype": "exec",
+    "description": "",
+    "name": "on_saved"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:143e4a766c848c5640b3bcc10a69eea81194a5f629092f3b5484e1917ac2eb57"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

@@ -1,0 +1,221 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 0,
+    "description": "",
+    "kind": "int",
+    "label": "Start",
+    "maximum": 999999,
+    "minimum": -999999,
+    "name": "start",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "",
+    "kind": "int",
+    "label": "Stop",
+    "maximum": 999999,
+    "minimum": -999999,
+    "name": "stop",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1,
+    "description": "",
+    "kind": "int",
+    "label": "Step",
+    "maximum": 999999,
+    "minimum": 1,
+    "name": "step",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "start"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "stop"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "step"
+   }
+  ],
+  "kind": "IntRangeListNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates integer lists via range(start, stop, step)",
+   "icon": "list-numbers",
+   "name": "Int Range List",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "range",
+    "generator",
+    "int",
+    "integer"
+   ],
+   "title": "Int Range List",
+   "version": null
+  },
+  "module": "weave.library.list_generators",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "list"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a66628fe2a2f6239db96b977f22208f66708693756fba71cdca9025907f9466e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 3,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Start",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "start",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 3,
+    "default": 10.0,
+    "description": "",
+    "kind": "float",
+    "label": "Stop",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "stop",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 3,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Step",
+    "maximum": 1000000000.0,
+    "minimum": 0.001,
+    "name": "step",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "start"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "stop"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "step"
+   }
+  ],
+  "kind": "FloatRangeListNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates float lists via np.arange(start, stop, step)",
+   "icon": "list-numbers",
+   "name": "Float Range List",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "range",
+    "generator",
+    "float",
+    "numpy"
+   ],
+   "title": "Float Range List",
+   "version": null
+  },
+  "module": "weave.library.list_generators",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "list"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:1285bf17909521a44762d47503292b043ec1c7b7d29ebebe33192aa482cc8001"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

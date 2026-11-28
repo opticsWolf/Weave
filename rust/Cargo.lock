@@ -8810,6 +8810,7 @@ dependencies = [
  "weave-core",
  "weave-plugin",
  "weave-provider",
+ "weave-stdlib",
 ]
 
 [[package]]
@@ -8966,6 +8967,18 @@ dependencies = [
  "weave-plugin",
  "weave-provider",
  "weave-view",
+]
+
+[[package]]
+name = "weave-stdlib"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "markdown",
+ "serde_json",
+ "weave-array",
+ "weave-core",
+ "weave-lint",
 ]
 
 [[package]]

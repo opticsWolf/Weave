@@ -8,6 +8,10 @@ authors.workspace = true
 rust-version.workspace = true
 
 [features]
+default = ["stdlib"]
+# The native sessions' catalog holds the standard library (weave-stdlib's
+# V6 weave.library nodes); without it, only the core's kernels.
+stdlib = ["dep:weave-stdlib"]
 # NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
 # libraries and child processes; WASM components with plugins-wasm).
 plugins = ["dep:weave-plugin", "dep:weave-provider"]
@@ -16,6 +20,7 @@ plugins-wasm = ["plugins", "weave-provider/wasm"]
 [dependencies]
 weave-core = { path = "../weave-core" }
 weave-contracts = { path = "../weave-contracts" }
+weave-stdlib = { path = "../weave-stdlib", optional = true }
 weave-plugin = { path = "../weave-plugin", optional = true }
 weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true

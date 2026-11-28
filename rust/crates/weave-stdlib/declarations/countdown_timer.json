@@ -1,0 +1,130 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "float",
+    "debounce_ms": 300,
+    "decimals": 1,
+    "default": 10.0,
+    "description": "",
+    "kind": "float",
+    "label": "Duration",
+    "maximum": 3600.0,
+    "minimum": 0.1,
+    "name": "duration",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": " s"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": false,
+    "name": "status_text",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "float",
+    "default": 0.0,
+    "description": "",
+    "kind": "progress",
+    "label": null,
+    "name": "progress_bar",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Start",
+    "name": "btn_start_pause",
+    "on_click": "start_pause",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": false,
+    "kind": "action",
+    "label": "Stop",
+    "name": "btn_stop",
+    "on_click": "stop",
+    "persisted": false,
+    "role": "ACTION"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "duration"
+   }
+  ],
+  "kind": "CountdownTimerNode",
+  "language": "python",
+  "meta": {
+   "class": "Demo",
+   "description": "Smooth timer with streaming progress and mirror support.",
+   "icon": "stopwatch",
+   "name": "Countdown Timer",
+   "subclass": "Utility",
+   "supersedes": [],
+   "tags": [
+    "timer",
+    "countdown",
+    "manual",
+    "threaded",
+    "streaming"
+   ],
+   "title": "Countdown Timer",
+   "version": null
+  },
+  "module": "weave.library.countdown_timer",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "remaining"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "progress"
+   },
+   {
+    "datatype": "bool",
+    "description": "",
+    "name": "finished"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:3c69a6b805e6f58eefaf1593ee95f89d2ecaca7444f8f0909465218abb30bd8d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

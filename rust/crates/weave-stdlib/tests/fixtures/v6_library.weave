@@ -1,0 +1,3614 @@
+{
+  "format": "weave-document-1",
+  "meta": {
+    "version": "4.3"
+  },
+  "canvas": {},
+  "panels": {
+    "dynamic": [],
+    "static": []
+  },
+  "groups": [],
+  "nodes": [
+    {
+      "id": "d7b90eb4-ec2d-4d8f-bf91-c3adb2cc2a6e",
+      "class": "AdvancedPathNode",
+      "suite": "weave.library.advanced_paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "d7b90eb4-ec2d-4d8f-bf91-c3adb2cc2a6e",
+        "title": "Path Operations",
+        "width": 376.0,
+        "height": 159.0,
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "path_in",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "folder_out",
+            "datatype": "dirpath",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "filename_out",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "mode": "Split"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "mode": "Split"
+          }
+        }
+      },
+      "document": {
+        "uid": "d7b90eb4-ec2d-4d8f-bf91-c3adb2cc2a6e",
+        "class": "AdvancedPathNode",
+        "title": "Path Operations",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            376.0,
+            159.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "path_in",
+            "FilePath"
+          ]
+        ],
+        "outputs": [
+          [
+            "folder_out",
+            "DirPath"
+          ],
+          [
+            "filename_out",
+            "String"
+          ]
+        ],
+        "params": {
+          "mode": "Split"
+        },
+        "facts": {
+          "mode": "Split"
+        }
+      }
+    },
+    {
+      "id": "7f9f8ebc-ae8b-4622-91b7-2df0e3951fbe",
+      "class": "AdvancedTextLoaderNode",
+      "suite": "weave.library.advanced_text_files",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "7f9f8ebc-ae8b-4622-91b7-2df0e3951fbe",
+        "title": "Advanced Text Loader",
+        "width": 367.1333333333333,
+        "height": 231.0,
+        "pos": [
+          320.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "filepath",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "reload",
+            "datatype": "exec",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "filepath_out",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "filepath": "",
+          "internal_encoding": "utf-8"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "7f9f8ebc-ae8b-4622-91b7-2df0e3951fbe",
+        "class": "AdvancedTextLoaderNode",
+        "title": "Advanced Text Loader",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            0.0
+          ],
+          "size": [
+            367.1333333333333,
+            231.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "filepath",
+            "FilePath"
+          ],
+          [
+            "reload",
+            "Exec"
+          ]
+        ],
+        "outputs": [
+          [
+            "text",
+            "String"
+          ],
+          [
+            "filepath_out",
+            "FilePath"
+          ]
+        ],
+        "params": {
+          "filepath": "",
+          "btn_reload": "Reload",
+          "internal_encoding": "utf-8"
+        }
+      }
+    },
+    {
+      "id": "c3abb15f-b4ef-445e-8d04-22f88303f10a",
+      "class": "AdvancedTextSaverNode",
+      "suite": "weave.library.advanced_text_files",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c3abb15f-b4ef-445e-8d04-22f88303f10a",
+        "title": "Advanced Text Saver",
+        "width": 358.0,
+        "height": 225.0,
+        "pos": [
+          640.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "filepath",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "saved_path",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "on_saved",
+            "datatype": "exec",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "filepath": "",
+          "auto_save": true,
+          "delay_sec": 2.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "c3abb15f-b4ef-445e-8d04-22f88303f10a",
+        "class": "AdvancedTextSaverNode",
+        "title": "Advanced Text Saver",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            0.0
+          ],
+          "size": [
+            358.0,
+            225.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "text",
+            "String"
+          ],
+          [
+            "filepath",
+            "FilePath"
+          ]
+        ],
+        "outputs": [
+          [
+            "saved_path",
+            "FilePath"
+          ],
+          [
+            "on_saved",
+            "Exec"
+          ]
+        ],
+        "params": {
+          "filepath": "",
+          "auto_save": true,
+          "delay_sec": 2.0,
+          "btn_save": "Save Now"
+        }
+      }
+    },
+    {
+      "id": "a9c39b88-736a-4432-ae1f-ad564f9a55a9",
+      "class": "IntInputNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "a9c39b88-736a-4432-ae1f-ad564f9a55a9",
+        "title": "Integer Value",
+        "width": 276.1333333333333,
+        "height": 126.0,
+        "pos": [
+          960.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "value",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_value": 42
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "a9c39b88-736a-4432-ae1f-ad564f9a55a9",
+        "class": "IntInputNode",
+        "title": "Integer Value",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            0.0
+          ],
+          "size": [
+            276.1333333333333,
+            126.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "value",
+            "Int"
+          ]
+        ],
+        "params": {
+          "internal_value": 42
+        }
+      }
+    },
+    {
+      "id": "bb783b4d-e2ef-4fa7-b271-222281632114",
+      "class": "FloatInputNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "bb783b4d-e2ef-4fa7-b271-222281632114",
+        "title": "Float Value",
+        "width": 334.0,
+        "height": 126.0,
+        "pos": [
+          1280.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "value",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_value": 2.5
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "bb783b4d-e2ef-4fa7-b271-222281632114",
+        "class": "FloatInputNode",
+        "title": "Float Value",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            0.0
+          ],
+          "size": [
+            334.0,
+            126.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "value",
+            "Float"
+          ]
+        ],
+        "params": {
+          "internal_value": 2.5
+        }
+      }
+    },
+    {
+      "id": "9f1b7832-f9f1-418a-97c0-6ab0910c002b",
+      "class": "StringInputNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "9f1b7832-f9f1-418a-97c0-6ab0910c002b",
+        "title": "String Value",
+        "width": 263.1333333333333,
+        "height": 125.0,
+        "pos": [
+          1600.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_text": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "9f1b7832-f9f1-418a-97c0-6ab0910c002b",
+        "class": "StringInputNode",
+        "title": "String Value",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            0.0
+          ],
+          "size": [
+            263.1333333333333,
+            125.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "text",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_text": ""
+        }
+      }
+    },
+    {
+      "id": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
+      "class": "TextBoxInputNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
+        "title": "Text Box",
+        "width": 211.13333333333333,
+        "height": 173.0,
+        "pos": [
+          1920.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "internal_text": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
+        "class": "TextBoxInputNode",
+        "title": "Text Box",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            0.0
+          ],
+          "size": [
+            211.13333333333333,
+            173.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "text",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_text": ""
+        }
+      }
+    },
+    {
+      "id": "5607e203-49da-439a-a944-6cd6c8f575df",
+      "class": "BoolInputNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "5607e203-49da-439a-a944-6cd6c8f575df",
+        "title": "Boolean Value",
+        "width": 276.1333333333333,
+        "height": 125.0,
+        "pos": [
+          2240.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "value",
+            "datatype": "bool",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_value": false
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "5607e203-49da-439a-a944-6cd6c8f575df",
+        "class": "BoolInputNode",
+        "title": "Boolean Value",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            0.0
+          ],
+          "size": [
+            276.1333333333333,
+            125.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "value",
+            "Bool"
+          ]
+        ],
+        "params": {
+          "internal_value": false
+        }
+      }
+    },
+    {
+      "id": "b6b360a5-492f-48a8-9380-ebb5e51e2f6a",
+      "class": "TextListNode",
+      "suite": "weave.library.basic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "b6b360a5-492f-48a8-9380-ebb5e51e2f6a",
+        "title": "Text List",
+        "width": 224.13333333333333,
+        "height": 173.0,
+        "pos": [
+          0.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "list",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "raw_text": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "b6b360a5-492f-48a8-9380-ebb5e51e2f6a",
+        "class": "TextListNode",
+        "title": "Text List",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            260.0
+          ],
+          "size": [
+            224.13333333333333,
+            173.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "list",
+            "List"
+          ]
+        ],
+        "params": {
+          "raw_text": ""
+        }
+      }
+    },
+    {
+      "id": "39948764-5132-4af7-8c63-debef583f9ec",
+      "class": "FloatToIntConverterNode",
+      "suite": "weave.library.basic_converter",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "39948764-5132-4af7-8c63-debef583f9ec",
+        "title": "Float to Int",
+        "width": 328.0,
+        "height": 155.0,
+        "pos": [
+          320.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "val",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "method": "Floor (⌊x⌋)"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "39948764-5132-4af7-8c63-debef583f9ec",
+        "class": "FloatToIntConverterNode",
+        "title": "Float to Int",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            260.0
+          ],
+          "size": [
+            328.0,
+            155.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "val",
+            "Float"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "Int"
+          ]
+        ],
+        "params": {
+          "method": "Floor (⌊x⌋)"
+        }
+      }
+    },
+    {
+      "id": "a354419e-ed51-49a1-ba67-21e33c039e00",
+      "class": "CodeDisplayNode",
+      "suite": "weave.library.code.nodes.code",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "a354419e-ed51-49a1-ba67-21e33c039e00",
+        "title": "Code Display",
+        "width": 266.0,
+        "height": 287.0,
+        "pos": [
+          640.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "code",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "code",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "language": "python"
+          }
+        }
+      },
+      "document": {
+        "uid": "a354419e-ed51-49a1-ba67-21e33c039e00",
+        "class": "CodeDisplayNode",
+        "title": "Code Display",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            260.0
+          ],
+          "size": [
+            266.0,
+            287.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "code",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "code",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "params": {},
+        "facts": {
+          "language": "python"
+        }
+      }
+    },
+    {
+      "id": "742adcfd-8cfd-464b-96dd-989a3190066a",
+      "class": "CodeInputNode",
+      "suite": "weave.library.code.nodes.code",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "742adcfd-8cfd-464b-96dd-989a3190066a",
+        "title": "Code Input",
+        "width": 266.0,
+        "height": 287.0,
+        "pos": [
+          960.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "code",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "internal_code": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "language": "python"
+          }
+        }
+      },
+      "document": {
+        "uid": "742adcfd-8cfd-464b-96dd-989a3190066a",
+        "class": "CodeInputNode",
+        "title": "Code Input",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            260.0
+          ],
+          "size": [
+            266.0,
+            287.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "code",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_code": ""
+        },
+        "facts": {
+          "language": "python"
+        }
+      }
+    },
+    {
+      "id": "03dcedcb-120a-4086-9cac-b3e392b4b1ea",
+      "class": "CodeEditInputNode",
+      "suite": "weave.library.code.nodes.code",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "03dcedcb-120a-4086-9cac-b3e392b4b1ea",
+        "title": "Code Edit (Input)",
+        "width": 328.1333333333333,
+        "height": 287.0,
+        "pos": [
+          1280.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "code_in",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "code_out",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "internal_code": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "language": "python"
+          }
+        }
+      },
+      "document": {
+        "uid": "03dcedcb-120a-4086-9cac-b3e392b4b1ea",
+        "class": "CodeEditInputNode",
+        "title": "Code Edit (Input)",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            260.0
+          ],
+          "size": [
+            328.1333333333333,
+            287.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "code_in",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "code_out",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_code": ""
+        },
+        "facts": {
+          "language": "python"
+        }
+      }
+    },
+    {
+      "id": "97451814-2796-421a-a371-6ae9c4da1faa",
+      "class": "CodeDiffNode",
+      "suite": "weave.library.code.nodes.code",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "97451814-2796-421a-a371-6ae9c4da1faa",
+        "title": "Code Diff",
+        "width": 266.0,
+        "height": 321.0,
+        "pos": [
+          1600.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "old",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "new",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "diff",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "language",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "language": "python"
+          }
+        }
+      },
+      "document": {
+        "uid": "97451814-2796-421a-a371-6ae9c4da1faa",
+        "class": "CodeDiffNode",
+        "title": "Code Diff",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            260.0
+          ],
+          "size": [
+            266.0,
+            321.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "old",
+            "String"
+          ],
+          [
+            "new",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "diff",
+            "String"
+          ],
+          [
+            "language",
+            "String"
+          ]
+        ],
+        "params": {},
+        "facts": {
+          "language": "python"
+        }
+      }
+    },
+    {
+      "id": "79a7450e-d10a-43f4-a62c-7baa3ca6b728",
+      "class": "CountdownTimerNode",
+      "suite": "weave.library.countdown_timer",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "79a7450e-d10a-43f4-a62c-7baa3ca6b728",
+        "title": "Countdown Timer",
+        "width": 302.1333333333333,
+        "height": 306.0,
+        "pos": [
+          1920.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "duration",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "remaining",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "progress",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "finished",
+            "datatype": "bool",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "duration": 10.0
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "79a7450e-d10a-43f4-a62c-7baa3ca6b728",
+        "class": "CountdownTimerNode",
+        "title": "Countdown Timer",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            260.0
+          ],
+          "size": [
+            302.1333333333333,
+            306.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "duration",
+            "Float"
+          ]
+        ],
+        "outputs": [
+          [
+            "remaining",
+            "Float"
+          ],
+          [
+            "progress",
+            "Float"
+          ],
+          [
+            "finished",
+            "Bool"
+          ]
+        ],
+        "params": {
+          "duration": 10.0,
+          "btn_start_pause": "Start",
+          "btn_stop": "Stop"
+        }
+      }
+    },
+    {
+      "id": "0cef6c64-06e7-4543-a168-5e76eee68beb",
+      "class": "FileKeywordSearchNode",
+      "suite": "weave.library.file_keyword_search",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "0cef6c64-06e7-4543-a168-5e76eee68beb",
+        "title": "Keyword Search",
+        "width": 334.0,
+        "height": 286.0,
+        "pos": [
+          2240.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "files",
+            "datatype": "list",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "keyword",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "char_limit",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "results",
+            "datatype": "dict",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "keyword": "",
+          "char_limit": 2000
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "0cef6c64-06e7-4543-a168-5e76eee68beb",
+        "class": "FileKeywordSearchNode",
+        "title": "Keyword Search",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            260.0
+          ],
+          "size": [
+            334.0,
+            286.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "files",
+            "List"
+          ],
+          [
+            "keyword",
+            "String"
+          ],
+          [
+            "char_limit",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "results",
+            "Dict"
+          ]
+        ],
+        "params": {
+          "keyword": "",
+          "char_limit": 2000,
+          "search_btn": "Search Files"
+        }
+      }
+    },
+    {
+      "id": "e7794ca8-297f-43b8-9d10-76c04aade8ca",
+      "class": "FilePermissionNode",
+      "suite": "weave.library.file_permission.nodes.file_permission",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "e7794ca8-297f-43b8-9d10-76c04aade8ca",
+        "title": "Set Permissions",
+        "width": 506.0,
+        "height": 349.0,
+        "pos": [
+          0.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "permissions",
+            "datatype": "file_permissions",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "permissions",
+            "datatype": "file_permissions",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "selected_paths",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "ui_state": []
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "e7794ca8-297f-43b8-9d10-76c04aade8ca",
+        "class": "FilePermissionNode",
+        "title": "Set Permissions",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            520.0
+          ],
+          "size": [
+            506.0,
+            349.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "permissions",
+            "file_permissions"
+          ]
+        ],
+        "outputs": [
+          [
+            "permissions",
+            "file_permissions"
+          ],
+          [
+            "selected_paths",
+            "List"
+          ]
+        ],
+        "params": {
+          "ui_state": []
+        }
+      }
+    },
+    {
+      "id": "156fb38b-d2f0-40b9-b39e-917f56140328",
+      "class": "FileSelectorNode",
+      "suite": "weave.library.file_tree",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "156fb38b-d2f0-40b9-b39e-917f56140328",
+        "title": "Select Files",
+        "width": 488.0,
+        "height": 377.0,
+        "pos": [
+          320.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "root_paths",
+            "datatype": "dirpath_list",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "permissions",
+            "datatype": "file_permissions",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "selected_files",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "root_path": "",
+          "path_modes": []
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "156fb38b-d2f0-40b9-b39e-917f56140328",
+        "class": "FileSelectorNode",
+        "title": "Select Files",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            520.0
+          ],
+          "size": [
+            488.0,
+            377.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "root_paths",
+            "dirpath_list"
+          ]
+        ],
+        "outputs": [
+          [
+            "permissions",
+            "file_permissions"
+          ],
+          [
+            "selected_files",
+            "List"
+          ]
+        ],
+        "params": {
+          "root_path": "",
+          "path_modes": []
+        }
+      }
+    },
+    {
+      "id": "9657b7f6-e9bf-4f18-919d-85de7088db6b",
+      "class": "FolderListNode",
+      "suite": "weave.library.folder_list",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "9657b7f6-e9bf-4f18-919d-85de7088db6b",
+        "title": "Folder List",
+        "width": 378.0,
+        "height": 247.0,
+        "pos": [
+          640.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "folders",
+            "datatype": "dirpath_list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "folder_paths": []
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "9657b7f6-e9bf-4f18-919d-85de7088db6b",
+        "class": "FolderListNode",
+        "title": "Folder List",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            520.0
+          ],
+          "size": [
+            378.0,
+            247.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "folders",
+            "dirpath_list"
+          ]
+        ],
+        "params": {
+          "folder_paths": []
+        }
+      }
+    },
+    {
+      "id": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
+      "class": "GenericDisplayNode",
+      "suite": "weave.library.generic_display",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
+        "title": "Generic Display",
+        "width": 302.1333333333333,
+        "height": 253.0,
+        "pos": [
+          960.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "data",
+            "datatype": "any",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
+        "class": "GenericDisplayNode",
+        "title": "Generic Display",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            520.0
+          ],
+          "size": [
+            302.1333333333333,
+            253.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "data",
+            "Generic"
+          ]
+        ],
+        "outputs": [],
+        "params": {}
+      }
+    },
+    {
+      "id": "52fa0834-b673-4f6c-8f3f-a2e31cf44235",
+      "class": "IntRangeListNode",
+      "suite": "weave.library.list_generators",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "52fa0834-b673-4f6c-8f3f-a2e31cf44235",
+        "title": "Int Range List",
+        "width": 289.1333333333333,
+        "height": 236.0,
+        "pos": [
+          1280.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "start",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "stop",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "step",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "list",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "start": 0,
+          "stop": 10,
+          "step": 1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "52fa0834-b673-4f6c-8f3f-a2e31cf44235",
+        "class": "IntRangeListNode",
+        "title": "Int Range List",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            520.0
+          ],
+          "size": [
+            289.1333333333333,
+            236.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "start",
+            "Int"
+          ],
+          [
+            "stop",
+            "Int"
+          ],
+          [
+            "step",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "list",
+            "List"
+          ]
+        ],
+        "params": {
+          "start": 0,
+          "stop": 10,
+          "step": 1
+        }
+      }
+    },
+    {
+      "id": "737ab8ca-9f68-4fc6-a861-3547aa12ed56",
+      "class": "FloatRangeListNode",
+      "suite": "weave.library.list_generators",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "737ab8ca-9f68-4fc6-a861-3547aa12ed56",
+        "title": "Float Range List",
+        "width": 322.0,
+        "height": 248.0,
+        "pos": [
+          1600.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "start",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "stop",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "step",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "list",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "start": 0.0,
+          "stop": 10.0,
+          "step": 1.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "737ab8ca-9f68-4fc6-a861-3547aa12ed56",
+        "class": "FloatRangeListNode",
+        "title": "Float Range List",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            520.0
+          ],
+          "size": [
+            322.0,
+            248.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "start",
+            "Float"
+          ],
+          [
+            "stop",
+            "Float"
+          ],
+          [
+            "step",
+            "Float"
+          ]
+        ],
+        "outputs": [
+          [
+            "list",
+            "List"
+          ]
+        ],
+        "params": {
+          "start": 0.0,
+          "stop": 10.0,
+          "step": 1.0
+        }
+      }
+    },
+    {
+      "id": "797c68d0-282a-4e3b-bc5b-9f61f1eb19cb",
+      "class": "LongRunningTaskNode",
+      "document": {
+        "uid": "797c68d0-282a-4e3b-bc5b-9f61f1eb19cb",
+        "class": "LongRunningTaskNode",
+        "title": "Long Running Task",
+        "state": "COMPUTING",
+        "recorded": false,
+        "meta": {
+          "pos": [
+            1920.0,
+            520.0
+          ],
+          "size": [
+            330.0,
+            244.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "in",
+            "Generic"
+          ]
+        ],
+        "outputs": [
+          [
+            "out",
+            "Generic"
+          ],
+          [
+            "elapsed",
+            "Float"
+          ]
+        ],
+        "params": {
+          "duration_s": 5.0,
+          "respect_cancel": true,
+          "fail_at_end": false
+        }
+      }
+    },
+    {
+      "id": "f6f98359-1aef-4551-85f6-872469e189f2",
+      "class": "MarkdownDisplayNode",
+      "suite": "weave.library.markdown",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "f6f98359-1aef-4551-85f6-872469e189f2",
+        "title": "Markdown Display",
+        "width": 315.1333333333333,
+        "height": 253.0,
+        "pos": [
+          2240.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "markdown",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "html",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "f6f98359-1aef-4551-85f6-872469e189f2",
+        "class": "MarkdownDisplayNode",
+        "title": "Markdown Display",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            520.0
+          ],
+          "size": [
+            315.1333333333333,
+            253.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "markdown",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "html",
+            "String"
+          ]
+        ],
+        "params": {}
+      }
+    },
+    {
+      "id": "52dc6c7e-1a80-463b-9c13-891429179d3b",
+      "class": "MarkdownInputNode",
+      "suite": "weave.library.markdown",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "52dc6c7e-1a80-463b-9c13-891429179d3b",
+        "title": "Markdown Input",
+        "width": 289.1333333333333,
+        "height": 253.0,
+        "pos": [
+          0.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "markdown",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "internal_markdown": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "52dc6c7e-1a80-463b-9c13-891429179d3b",
+        "class": "MarkdownInputNode",
+        "title": "Markdown Input",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            780.0
+          ],
+          "size": [
+            289.1333333333333,
+            253.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "markdown",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_markdown": ""
+        }
+      }
+    },
+    {
+      "id": "41a12fc5-00b5-41a7-8458-6f58423454fd",
+      "class": "MarkdownEditInputNode",
+      "suite": "weave.library.markdown",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "41a12fc5-00b5-41a7-8458-6f58423454fd",
+        "title": "Markdown Edit (Input)",
+        "width": 380.1333333333333,
+        "height": 253.0,
+        "pos": [
+          320.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "markdown_in",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "markdown_out",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {
+          "internal_markdown": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "41a12fc5-00b5-41a7-8458-6f58423454fd",
+        "class": "MarkdownEditInputNode",
+        "title": "Markdown Edit (Input)",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            780.0
+          ],
+          "size": [
+            380.1333333333333,
+            253.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "markdown_in",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "markdown_out",
+            "String"
+          ]
+        ],
+        "params": {
+          "internal_markdown": ""
+        }
+      }
+    },
+    {
+      "id": "c043610f-71b3-4fec-bf4f-91fa375a0f9c",
+      "class": "MultiFloatOutputNode",
+      "suite": "weave.library.multi_output",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c043610f-71b3-4fec-bf4f-91fa375a0f9c",
+        "title": "Multi Float",
+        "width": 358.0,
+        "height": 228.0,
+        "pos": [
+          640.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "count",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "float_0",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "float_1",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "count": 2,
+          "internal_float_0": 1.0,
+          "internal_float_1": 1.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "count": 2
+          }
+        }
+      },
+      "document": {
+        "uid": "c043610f-71b3-4fec-bf4f-91fa375a0f9c",
+        "class": "MultiFloatOutputNode",
+        "title": "Multi Float",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            780.0
+          ],
+          "size": [
+            358.0,
+            228.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "count",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "float_0",
+            "Float"
+          ],
+          [
+            "float_1",
+            "Float"
+          ]
+        ],
+        "params": {
+          "count": 2,
+          "internal_float_0": 1.0,
+          "internal_float_1": 1.0
+        },
+        "facts": {
+          "count": 2
+        }
+      }
+    },
+    {
+      "id": "c478caf6-9d46-4ab8-be61-8d3fd264dc5d",
+      "class": "MultiIntOutputNode",
+      "suite": "weave.library.multi_output",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c478caf6-9d46-4ab8-be61-8d3fd264dc5d",
+        "title": "Multi Int",
+        "width": 274.0,
+        "height": 350.0,
+        "pos": [
+          960.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "count",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "int_0",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "int_1",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "int_2",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "int_3",
+            "datatype": "int",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "count": 4,
+          "internal_int_0": 1,
+          "internal_int_1": 1,
+          "internal_int_2": 1,
+          "internal_int_3": 1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "count": 4
+          }
+        }
+      },
+      "document": {
+        "uid": "c478caf6-9d46-4ab8-be61-8d3fd264dc5d",
+        "class": "MultiIntOutputNode",
+        "title": "Multi Int",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            780.0
+          ],
+          "size": [
+            274.0,
+            350.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "count",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "int_0",
+            "Int"
+          ],
+          [
+            "int_1",
+            "Int"
+          ],
+          [
+            "int_2",
+            "Int"
+          ],
+          [
+            "int_3",
+            "Int"
+          ]
+        ],
+        "params": {
+          "count": 4,
+          "internal_int_0": 1,
+          "internal_int_1": 1,
+          "internal_int_2": 1,
+          "internal_int_3": 1
+        },
+        "facts": {
+          "count": 4
+        }
+      }
+    },
+    {
+      "id": "74269efa-8eb7-49b6-8608-a0dde53f2c2e",
+      "class": "MultiTextOutputNode",
+      "suite": "weave.library.multi_output",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "74269efa-8eb7-49b6-8608-a0dde53f2c2e",
+        "title": "Multi Text",
+        "width": 242.0,
+        "height": 226.0,
+        "pos": [
+          1280.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "count",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "text_0",
+            "datatype": "str",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "text_1",
+            "datatype": "str",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "count": 2,
+          "internal_text_0": "",
+          "internal_text_1": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "count": 2
+          }
+        }
+      },
+      "document": {
+        "uid": "74269efa-8eb7-49b6-8608-a0dde53f2c2e",
+        "class": "MultiTextOutputNode",
+        "title": "Multi Text",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            780.0
+          ],
+          "size": [
+            242.0,
+            226.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "count",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "text_0",
+            "Generic"
+          ],
+          [
+            "text_1",
+            "Generic"
+          ]
+        ],
+        "params": {
+          "count": 2,
+          "internal_text_0": "",
+          "internal_text_1": ""
+        },
+        "facts": {
+          "count": 2
+        }
+      }
+    },
+    {
+      "id": "e8236919-b117-4ecd-a343-a7cea0d8bba9",
+      "class": "MultiBoolOutputNode",
+      "suite": "weave.library.multi_output",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "e8236919-b117-4ecd-a343-a7cea0d8bba9",
+        "title": "Multi Bool",
+        "width": 237.13333333333333,
+        "height": 226.0,
+        "pos": [
+          1600.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "count",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "bool_0",
+            "datatype": "bool",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "bool_1",
+            "datatype": "bool",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "count": 2,
+          "internal_bool_0": false,
+          "internal_bool_1": false
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "count": 2
+          }
+        }
+      },
+      "document": {
+        "uid": "e8236919-b117-4ecd-a343-a7cea0d8bba9",
+        "class": "MultiBoolOutputNode",
+        "title": "Multi Bool",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            780.0
+          ],
+          "size": [
+            237.13333333333333,
+            226.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "count",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "bool_0",
+            "Bool"
+          ],
+          [
+            "bool_1",
+            "Bool"
+          ]
+        ],
+        "params": {
+          "count": 2,
+          "internal_bool_0": false,
+          "internal_bool_1": false
+        },
+        "facts": {
+          "count": 2
+        }
+      }
+    },
+    {
+      "id": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
+      "class": "FilePathInputNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
+        "title": "File Path",
+        "width": 224.13333333333333,
+        "height": 127.0,
+        "pos": [
+          1920.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "path",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_path": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
+        "class": "FilePathInputNode",
+        "title": "File Path",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            780.0
+          ],
+          "size": [
+            224.13333333333333,
+            127.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "path",
+            "FilePath"
+          ]
+        ],
+        "params": {
+          "internal_path": ""
+        }
+      }
+    },
+    {
+      "id": "90773eb9-e564-48f2-8e83-dc7e859e94e5",
+      "class": "FolderPathInputNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "90773eb9-e564-48f2-8e83-dc7e859e94e5",
+        "title": "Folder Path",
+        "width": 250.13333333333333,
+        "height": 127.0,
+        "pos": [
+          2240.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "path",
+            "datatype": "dirpath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_path": ""
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "90773eb9-e564-48f2-8e83-dc7e859e94e5",
+        "class": "FolderPathInputNode",
+        "title": "Folder Path",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            780.0
+          ],
+          "size": [
+            250.13333333333333,
+            127.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "path",
+            "DirPath"
+          ]
+        ],
+        "params": {
+          "internal_path": ""
+        }
+      }
+    },
+    {
+      "id": "1a4bcb15-16de-43ec-9a2f-b99b31934d84",
+      "class": "PathJoinNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "1a4bcb15-16de-43ec-9a2f-b99b31934d84",
+        "title": "Join Path",
+        "width": 314.0,
+        "height": 137.0,
+        "pos": [
+          0.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "folder",
+            "datatype": "pathbase",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "filename",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "path_out",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "1a4bcb15-16de-43ec-9a2f-b99b31934d84",
+        "class": "PathJoinNode",
+        "title": "Join Path",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            1040.0
+          ],
+          "size": [
+            314.0,
+            137.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "folder",
+            "PathBase"
+          ],
+          [
+            "filename",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "path_out",
+            "FilePath"
+          ]
+        ],
+        "params": {}
+      }
+    },
+    {
+      "id": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
+      "class": "PathSplitNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
+        "title": "Split Path",
+        "width": 302.0,
+        "height": 137.0,
+        "pos": [
+          320.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "path_in",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "folder",
+            "datatype": "dirpath",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "filename",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
+        "class": "PathSplitNode",
+        "title": "Split Path",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            1040.0
+          ],
+          "size": [
+            302.0,
+            137.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "path_in",
+            "FilePath"
+          ]
+        ],
+        "outputs": [
+          [
+            "folder",
+            "DirPath"
+          ],
+          [
+            "filename",
+            "String"
+          ]
+        ],
+        "params": {}
+      }
+    },
+    {
+      "id": "d3c2ab3f-7b17-4e58-8a0f-d8018b0131c6",
+      "class": "FileNameResolverNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "d3c2ab3f-7b17-4e58-8a0f-d8018b0131c6",
+        "title": "File Name Resolver",
+        "width": 341.1333333333333,
+        "height": 171.0,
+        "pos": [
+          640.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "path_in",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "filename",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "stem",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "extension",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "d3c2ab3f-7b17-4e58-8a0f-d8018b0131c6",
+        "class": "FileNameResolverNode",
+        "title": "File Name Resolver",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            1040.0
+          ],
+          "size": [
+            341.1333333333333,
+            171.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "path_in",
+            "FilePath"
+          ]
+        ],
+        "outputs": [
+          [
+            "filename",
+            "String"
+          ],
+          [
+            "stem",
+            "String"
+          ],
+          [
+            "extension",
+            "String"
+          ]
+        ],
+        "params": {}
+      }
+    },
+    {
+      "id": "a803e3d3-3198-4e7e-ae6e-4a55c7e5304c",
+      "class": "PathResolverNode",
+      "suite": "weave.library.paths",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "a803e3d3-3198-4e7e-ae6e-4a55c7e5304c",
+        "title": "Path Resolver",
+        "width": 314.0,
+        "height": 103.0,
+        "pos": [
+          960.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "path_in",
+            "datatype": "pathbase",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "path_out",
+            "datatype": "pathbase",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "a803e3d3-3198-4e7e-ae6e-4a55c7e5304c",
+        "class": "PathResolverNode",
+        "title": "Path Resolver",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            1040.0
+          ],
+          "size": [
+            314.0,
+            103.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "path_in",
+            "PathBase"
+          ]
+        ],
+        "outputs": [
+          [
+            "path_out",
+            "PathBase"
+          ]
+        ],
+        "params": {}
+      }
+    },
+    {
+      "id": "8f1617cb-4212-4356-80d8-5e3af999ec7f",
+      "class": "TextFileLoaderNode",
+      "suite": "weave.library.text_files",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "8f1617cb-4212-4356-80d8-5e3af999ec7f",
+        "title": "Text File Loader",
+        "width": 315.1333333333333,
+        "height": 217.0,
+        "pos": [
+          1280.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "filepath",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "internal_path": "",
+          "internal_encoding": "utf-8"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "8f1617cb-4212-4356-80d8-5e3af999ec7f",
+        "class": "TextFileLoaderNode",
+        "title": "Text File Loader",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            1040.0
+          ],
+          "size": [
+            315.1333333333333,
+            217.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "text",
+            "String"
+          ],
+          [
+            "filepath",
+            "FilePath"
+          ]
+        ],
+        "params": {
+          "internal_path": "",
+          "internal_encoding": "utf-8"
+        }
+      }
+    },
+    {
+      "id": "5e847720-043f-481e-adb0-b525df5106c1",
+      "class": "TextFileSaveNode",
+      "suite": "weave.library.text_files",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "5e847720-043f-481e-adb0-b525df5106c1",
+        "title": "Text File Save",
+        "width": 338.0,
+        "height": 219.0,
+        "pos": [
+          1600.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "text",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "filepath",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "saved_path",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "filepath": ""
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "5e847720-043f-481e-adb0-b525df5106c1",
+        "class": "TextFileSaveNode",
+        "title": "Text File Save",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            1040.0
+          ],
+          "size": [
+            338.0,
+            219.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "text",
+            "String"
+          ],
+          [
+            "filepath",
+            "FilePath"
+          ]
+        ],
+        "outputs": [
+          [
+            "saved_path",
+            "FilePath"
+          ]
+        ],
+        "params": {
+          "filepath": "",
+          "btn_save": "Save"
+        }
+      }
+    },
+    {
+      "id": "dd5ddce6-1c61-49e3-a550-f0c8b029fde8",
+      "class": "TypeAdapterNode",
+      "suite": "weave.library.type_adapter",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "dd5ddce6-1c61-49e3-a550-f0c8b029fde8",
+        "title": "Type Adapter",
+        "width": 290.0,
+        "height": 115.0,
+        "pos": [
+          1920.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "data_in",
+            "datatype": "any",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "data_out",
+            "datatype": "any",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "type": "any"
+          }
+        }
+      },
+      "document": {
+        "uid": "dd5ddce6-1c61-49e3-a550-f0c8b029fde8",
+        "class": "TypeAdapterNode",
+        "title": "Type Adapter",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            1040.0
+          ],
+          "size": [
+            290.0,
+            115.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "data_in",
+            "Generic"
+          ]
+        ],
+        "outputs": [
+          [
+            "data_out",
+            "Generic"
+          ]
+        ],
+        "params": {},
+        "facts": {
+          "type": "any"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {
+      "source_node_id": "22232b6b-e7bb-4c2e-9272-63b97b11a7c0",
+      "target_node_id": "dcb5d88e-b18e-4293-8f54-ed4faf562d42",
+      "source_port_name": "path",
+      "target_port_name": "path_in",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "39948764-5132-4af7-8c63-debef583f9ec",
+      "target_node_id": "3d70cbaa-2b8a-4fd2-957a-3cc4c0a9c78a",
+      "source_port_name": "result",
+      "target_port_name": "data",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "ae1ca831-70ec-40a2-b76d-cc2d79425fbd",
+      "target_node_id": "a354419e-ed51-49a1-ba67-21e33c039e00",
+      "source_port_name": "text",
+      "target_port_name": "code",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "bb783b4d-e2ef-4fa7-b271-222281632114",
+      "target_node_id": "39948764-5132-4af7-8c63-debef583f9ec",
+      "source_port_name": "value",
+      "target_port_name": "val",
+      "type": "NodeTrace"
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "float",
+    "debounce_ms": 300,
+    "decimals": 1,
+    "default": 5.0,
+    "description": "",
+    "kind": "float",
+    "label": "Duration",
+    "maximum": 3600.0,
+    "minimum": 0.1,
+    "name": "duration_s",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1.0,
+    "suffix": " s"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "OFF simulates a rude compute that never polls is_cancelled() and holds its fence token for the full duration.",
+    "kind": "bool",
+    "label": "",
+    "name": "respect_cancel",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Respect cancel requests"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Raise RuntimeError when the run completes, to exercise node_error / last_error handling.",
+    "kind": "bool",
+    "label": "",
+    "name": "fail_at_end",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Fail at end"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": "Status",
+    "muted": false,
+    "name": "status_text",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "float",
+    "default": 0.0,
+    "description": "",
+    "kind": "progress",
+    "label": null,
+    "name": "progress",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "any",
+    "description": "",
+    "name": "in"
+   }
+  ],
+  "kind": "LongRunningTaskNode",
+  "language": "python",
+  "meta": {
+   "class": "Demo",
+   "description": "Diagnostic node: configurable-duration compute with progress streaming, optional cancel-ignoring, and optional failure — for testing fences, undo, and cancellation behavior.",
+   "icon": "stopwatch",
+   "name": "Long Running Task",
+   "subclass": "Utility",
+   "supersedes": [],
+   "tags": [
+    "test",
+    "diagnostic",
+    "long",
+    "fence",
+    "cancel",
+    "threaded"
+   ],
+   "title": "Long Running Task",
+   "version": null
+  },
+  "module": "weave.library.long_task",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "any",
+    "description": "",
+    "name": "out"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "elapsed"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:639667a1b372288d8d93fedf055668657bdf2554ce3c1060e7ebf686c2fee807"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

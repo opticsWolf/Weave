@@ -1,0 +1,20 @@
+[package]
+name = "weave-stdlib"
+description = "Weave's standard library as native kernels: the V6 weave.library nodes, same class names and saved state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+weave-array = { path = "../weave-array" }
+indexmap.workspace = true
+# Markdown Display's HTML: CommonMark + GFM, raw HTML escaped.
+markdown = "1.0.0"
+serde_json.workspace = true
+
+[dev-dependencies]
+weave-lint = { path = "../weave-lint" }
+weave-array = { path = "../weave-array" }

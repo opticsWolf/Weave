@@ -1,0 +1,278 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "count"
+   }
+  ],
+  "kind": "MultiFloatOutputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates dynamic float output ports",
+   "icon": "decimal",
+   "name": "Multi Float",
+   "subclass": "MultiOutput",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "float",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Float",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "count"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "count"
+   }
+  ],
+  "kind": "MultiIntOutputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates dynamic integer output ports",
+   "icon": "number-123",
+   "name": "Multi Int",
+   "subclass": "MultiOutput",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "int",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Int",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "count"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "count"
+   }
+  ],
+  "kind": "MultiTextOutputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates dynamic string output ports",
+   "icon": "abc",
+   "name": "Multi Text",
+   "subclass": "MultiOutput",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "string",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Text",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "count"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2,
+    "description": "",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 32,
+    "minimum": 1,
+    "name": "count",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "count"
+   }
+  ],
+  "kind": "MultiBoolOutputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Generates dynamic boolean output ports",
+   "icon": "number-10",
+   "name": "Multi Bool",
+   "subclass": "MultiOutput",
+   "supersedes": [],
+   "tags": [
+    "dynamic",
+    "bool",
+    "multi",
+    "generator"
+   ],
+   "title": "Multi Bool",
+   "version": null
+  },
+  "module": "weave.library.multi_output",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6428673213244c4333ee709e1e82d4a68a3eb4984f20f3bbdc6711e7435fe045"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "count"
+   ]
+  }
+ }
+]

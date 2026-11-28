@@ -1,0 +1,62 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "default": "any",
+    "description": "",
+    "kind": "display",
+    "label": "Type",
+    "muted": true,
+    "name": "type",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "any",
+    "description": "",
+    "name": "data_in"
+   }
+  ],
+  "kind": "TypeAdapterNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Adapts output port type to match connected input type",
+   "icon": null,
+   "name": "Type Adapter",
+   "subclass": "Utility",
+   "supersedes": [],
+   "tags": [
+    "demo",
+    "adapter",
+    "type",
+    "dynamic",
+    "passthrough"
+   ],
+   "title": "Type Adapter",
+   "version": null
+  },
+  "module": "weave.library.type_adapter",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:81c3209a931998053c8a2b5188f191657511844942361a743a958e5894998447"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "data_in"
+   ]
+  }
+ }
+]

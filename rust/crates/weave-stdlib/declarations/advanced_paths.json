@@ -1,0 +1,80 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Join",
+    "description": "",
+    "kind": "choice",
+    "label": "Operation",
+    "name": "mode",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Join",
+      "value": "Join"
+     },
+     {
+      "label": "Split",
+      "value": "Split"
+     },
+     {
+      "label": "Resolve Name",
+      "value": "Resolve Name"
+     },
+     {
+      "label": "Resolve Absolute",
+      "value": "Resolve Absolute"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "active",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "AdvancedPathNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "All-in-one node to join, split, and resolve file paths.",
+   "icon": "switch-2",
+   "name": "Advanced Path Ops",
+   "subclass": "Path",
+   "supersedes": [],
+   "tags": [
+    "path",
+    "join",
+    "split",
+    "resolve",
+    "dynamic"
+   ],
+   "title": "Path Operations",
+   "version": null
+  },
+  "module": "weave.library.advanced_paths",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:695b89c45a9b0b85a4612bf8a45dd2e69299772391337f40b350ebcd6d6bfa0b"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "mode"
+   ]
+  }
+ }
+]

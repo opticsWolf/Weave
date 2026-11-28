@@ -333,15 +333,18 @@ Following [`AGENT_PROTOCOLS_ACP_AHP_REVIEW.md`](AGENT_PROTOCOLS_ACP_AHP_REVIEW.m
 
 Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weave-stdlib` (preserving exact `kind` / class names and `node_state_manifest.json` saved-state keys so existing V6 `.weave` files open seamlessly without Python!):
 
-| Category | Nodes Ported to `crates/weave-stdlib` | Rust Implementation Notes |
+**Status: done (39 nodes).** The class names, ports, controls and saved state are V6's. The declarations are exported from the Python definitions (`declarations/*.json`, by `export_declarations.py`) and held to `node_state_manifest.json`. `PythonArithmeticNode` and the other math kernels were already in `weave-core`.
+
+| Category | Nodes in `crates/weave-stdlib` | Rust Implementation Notes |
 |---|---|---|
-| **Primitives & Constants (6)** | `IntNode`, `FloatNode`, `BoolNode`, `StringNode`, `MultilineStringNode`, `JsonNode` | `BIDIRECTIONAL` / `INTERNAL` Lace controls, exact V6 `widget_data` keys |
-| **Math, Logic & Flow (4+)** | `PythonArithmeticNode`, `PythonUnaryMathNode`, `BasicConverterNode`, `TypeAdapterNode`, `MultiOutputNode` | Upgrade `op` to `Choice`; dynamic `structure()` on `TypeAdapter` & `MultiOutput` |
-| **Generators (2)** | `IntRangeListNode`, `FloatRangeListNode` | `BIDIRECTIONAL` `start`/`stop`/`step` spinboxes |
-| **Paths & File Permissions (9)** | `FilePathNode`, `FolderPathNode`, `SaveFilePathNode`, `PathJoinNode`, `ResolveAbsoluteNode`, `AdvancedPathNode`, `FolderListNode`, `FileSelectorNode`, `PermissionDownselectNode` | `Path(history=N)`, `TextList(mode="folder")`, `PermissionTree` + `weave_view::permissions` rules |
-| **Text & File I/O (5)** | `TextLoaderNode`, `TextSaverNode`, `AdvancedTextLoaderNode`, `AdvancedTextSaverNode`, `FileKeywordSearchNode` | `encoding_rs` + cancellable `delay` + `Action` intent flags + `ui.pulse("on_saved")` + live `Progress` |
-| **Markdown & Code/Diff (7)** | `MarkdownInputNode`, `MarkdownEditInputNode`, `MarkdownDisplayNode`, `CodeInputNode`, `CodeEditInputNode`, `CodeDisplayNode`, `CodeDiffNode` | `pulldown-cmark` / `mordant`, dynamic `language` `structure()`, `similar` unified diff |
-| **Displays & Utility (5)** | `GenericDisplayNode`, `PyQtPlotNode`, `CountdownTimerNode`, `LongRunningTaskNode` | `on_stream` live readout, `Display(format="plot")`, live `Progress` via `Flight` |
+| **Inputs (6)** `basic` | `IntInputNode`, `FloatInputNode`, `StringInputNode`, `TextBoxInputNode`, `BoolInputNode`, `TextListNode` | Python `int()`/`float()`/`str()` semantics (`py.rs`); `splitlines` as Python |
+| **Conversion & Flow (6)** | `FloatToIntConverterNode`, `TypeAdapterNode`, `MultiIntOutputNode`, `MultiFloatOutputNode`, `MultiTextOutputNode`, `MultiBoolOutputNode` | dynamic `structure()` on `TypeAdapter` and `Multi*`, facts and structures checked against V6's |
+| **Generators (2)** | `IntRangeListNode`, `FloatRangeListNode` | numpy-style `arange` |
+| **Paths (7)** | `FilePathInputNode`, `FolderPathInputNode`, `PathJoinNode`, `PathSplitNode`, `FileNameResolverNode`, `PathResolverNode`, `AdvancedPathNode` | `PyPath` (Python `pathlib` rules, paths emitted as `str(Path)`); dynamic `mode` structure |
+| **File Access (3)** | `FolderListNode`, `FileSelectorNode`, `FilePermissionNode` | the `file_access` rules (longest covering rule, downselect never raises a grant); `file_permissions` / `dirpath_list` port types and the `dirpath` → list cast (`register_types`) |
+| **Text & File I/O (5)** | `TextFileLoaderNode`, `TextFileSaveNode`, `AdvancedTextLoaderNode`, `AdvancedTextSaverNode`, `FileKeywordSearchNode` | utf-8 / latin-1 / ascii / utf-16 / cp1252, cancellable save delay, `Action` intent, `ui.pulse("on_saved")`, byte-counted progress |
+| **Markdown & Code/Diff (7)** | `MarkdownInputNode`, `MarkdownEditInputNode`, `MarkdownDisplayNode`, `CodeInputNode`, `CodeEditInputNode`, `CodeDisplayNode`, `CodeDiffNode` | `markdown` crate (CommonMark + GFM, raw HTML escaped); dynamic `language` structure; `difflib` ported line for line |
+| **Displays & Demos (3)** | `GenericDisplayNode`, `CountdownTimerNode`, `LongRunningTaskNode` | V6's `ValueConverter` text for every value kind and ndarray; streamed timer |
 
 *(The 4 Qt-only widget gallery/example nodes — `example_simple_panel`, `example_status_badge`, and the 2 `SyncButton` galleries — stay legacy-only and retire in Phase 6.)*
 
@@ -399,6 +402,17 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 ### Phase 2 — Native Rust Standard Library & Scientific Suites (`Weave`, 2–3 weeks)
 - **Scope:**
   1. **Phase 2a — `crates/weave-stdlib`:** Port all ~38 general-purpose `weave.library` nodes to native Rust, preserving exact V6 class names and saved-state schemas (`node_state_manifest.json`). Link `weave-stdlib` into `weave-core` / `weave-control` / `weave-gpui` by default.
+     - **Status: done.**
+       - **The port.** All 39 nodes are ported. Hosts link the library through `weave-control`'s default `stdlib` feature: `NativeSession` opens on `weave_stdlib::catalog()` and registers the file port types. `weave-gpui`, `weave-view` (`local`) and `weave-dev` all build their sessions that way. `weave-core` can't link it itself, because the stdlib depends on the core.
+       - **The proof.** `tests/v6_session.rs` loads a session V6 saved (`tests/fixtures/v6_library.weave`, one of every node, wired and edited). Every node is native and every wire holds, the edits evaluate, and it saves back byte-stable. V6 opens that save again with all 39 nodes and their values.
+       - **Not saved by a native host:**
+         - the Qt widgets' records (`recorded: false`; the `document` part carries the state);
+         - the action buttons' labels, which V6 writes as params;
+         - whether a node was mid-compute.
+       - **Not ported:**
+         - the old pre-`facts` state of `AdvancedPathNode` / `TypeAdapterNode` (`legacy_facts`);
+         - `GenericDisplayNode`'s `on_stream` preview, which has no Rust hook yet.
+       - **Differs from V6:** `MarkdownDisplayNode`'s HTML comes from the `markdown` crate, not V6's own converter, so it can differ in detail.
   2. **Phase 2b — `plugins/weave-numpy` (33 nodes) & `plugins/weave-polars` (3 nodes):** Port the NumPy and Polars suites natively to Rust (`weave-array` + `ndarray` + `realfft` + `statrs`, and `polars` + `calamine` + `rust_xlsxwriter` with native `$table` windowing in `weave-control`).
   3. **Phase 2c — `weave:fn@1.0` WASM Function Runner (`M6` Core):** Ship `WasmFunctionNode` and `weave:fn@1.0` host support in `weave-provider` (shared with Silk's `ToolLoader`).
 - **Done when:**

@@ -1,0 +1,121 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "kind": "text",
+    "label": "Keyword",
+    "name": "keyword",
+    "persisted": true,
+    "placeholder": "Enter keyword...",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 2000,
+    "description": "",
+    "kind": "int",
+    "label": "Max Length",
+    "maximum": 10000,
+    "minimum": 100,
+    "name": "char_limit",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": " chars"
+   },
+   {
+    "datatype": "float",
+    "default": 0.0,
+    "description": "",
+    "kind": "progress",
+    "label": null,
+    "name": "progress",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Search Files",
+    "name": "search_btn",
+    "on_click": "search",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Ready",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "files"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "keyword"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "char_limit"
+   }
+  ],
+  "kind": "FileKeywordSearchNode",
+  "language": "python",
+  "meta": {
+   "class": "File I/O",
+   "description": "Searches files for a keyword with streaming progress.",
+   "icon": "search",
+   "name": "Contextual Keyword Search",
+   "subclass": "Search",
+   "supersedes": [],
+   "tags": [],
+   "title": "Keyword Search",
+   "version": null
+  },
+  "module": "weave.library.file_keyword_search",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "dict",
+    "description": "",
+    "name": "results"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:3716108fe7d1203c70054d8cdc5b6413fbd4fd0a52937734901649c113383ea2"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

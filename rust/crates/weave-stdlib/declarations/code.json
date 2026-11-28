@@ -1,0 +1,255 @@
+[
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "code"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "kind": "CodeDisplayNode",
+  "language": "python",
+  "meta": {
+   "class": "Code",
+   "description": "Renders code with syntax highlighting.",
+   "icon": "code",
+   "name": "Code Display",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "syntax",
+    "display",
+    "threaded"
+   ],
+   "title": "Code Display",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "code"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:ca8e27b0e33614e492fa9c81aa2246c79f00227bfdde01432ae97123317255b1"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "language"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "kind": "CodeInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Code",
+   "description": "Editable code source node with syntax highlighting.",
+   "icon": "code",
+   "name": "Code Input",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "edit",
+    "source",
+    "input"
+   ],
+   "title": "Code Input",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "code"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:32d2773f21c8199a44401110fb832e4ea452c3409cc977fcb45176b393af24fb"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "language"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "code_in"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "kind": "CodeEditInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Code",
+   "description": "Editable code. Upstream input overwrites local content.",
+   "icon": "code",
+   "name": "Code Edit",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "edit",
+    "input",
+    "overwrite"
+   ],
+   "title": "Code Edit (Input)",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "code_out"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:856f42573d720801bd0f67e8e3a735ec3b4abe58515cfe78a4e5fd81c773e2ac"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "language"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "old"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "new"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "kind": "CodeDiffNode",
+  "language": "python",
+  "meta": {
+   "class": "Code",
+   "description": "Compute and display a unified diff of two strings.",
+   "icon": "code",
+   "name": "Code Diff",
+   "subclass": "Basic",
+   "supersedes": [],
+   "tags": [
+    "code",
+    "diff",
+    "compare",
+    "display",
+    "threaded"
+   ],
+   "title": "Code Diff",
+   "version": null
+  },
+  "module": "weave.library.code.nodes.code",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "diff"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "language"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:918f3a5e55a2c584dce5393dc8508269ad218610e06c08fe8caec388e690ee76"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "language"
+   ]
+  }
+ }
+]

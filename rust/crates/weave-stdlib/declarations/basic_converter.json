@@ -1,0 +1,105 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Floor (⌊x⌋)",
+    "description": "",
+    "kind": "choice",
+    "label": "Method",
+    "name": "method",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Floor (⌊x⌋)",
+      "value": "Floor (⌊x⌋)"
+     },
+     {
+      "label": "Ceil (⌈x⌉)",
+      "value": "Ceil (⌈x⌉)"
+     },
+     {
+      "label": "Round (nearest)",
+      "value": "Round (nearest)"
+     },
+     {
+      "label": "Truncate (→0)",
+      "value": "Truncate (→0)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Waiting for input",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "val"
+   }
+  ],
+  "kind": "FloatToIntConverterNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Converts a float to an integer using a specified rounding/truncation method",
+   "icon": "number-123",
+   "name": "Float to Int",
+   "subclass": "Convert",
+   "supersedes": [],
+   "tags": [
+    "python",
+    "convert",
+    "float",
+    "int",
+    "math",
+    "round"
+   ],
+   "title": "Float to Int",
+   "version": null
+  },
+  "module": "weave.library.basic_converter",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bd8abfdc313fba2b796a3eb8b96cd46bae8c08dc64c69d45f5e3e587f2ab731f"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

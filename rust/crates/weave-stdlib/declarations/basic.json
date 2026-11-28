@@ -1,0 +1,375 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1,
+    "description": "",
+    "kind": "int",
+    "label": "Value",
+    "maximum": 2147483647,
+    "minimum": -2147483648,
+    "name": "internal_value",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "IntInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Integer value source",
+   "icon": "number-123",
+   "name": "Integer Value",
+   "subclass": "Output",
+   "supersedes": [],
+   "tags": [
+    "int",
+    "integer",
+    "number",
+    "output",
+    "primitive"
+   ],
+   "title": "Integer Value",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:5eff99c6cc794c0c635d17b6eeddbbd015bee400e03c5915991b872e86cc7934"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Value",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "internal_value",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 0.1,
+    "suffix": ""
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "FloatInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Floating-point value source",
+   "icon": "decimal",
+   "name": "Float Value",
+   "subclass": "Output",
+   "supersedes": [],
+   "tags": [
+    "float",
+    "number",
+    "output",
+    "primitive"
+   ],
+   "title": "Float Value",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:01fbe4af9c514b38ce08e55c575f1993cd3bb453fc336e5c8063dcb074bc5145"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "kind": "text",
+    "label": "Text",
+    "name": "internal_text",
+    "persisted": true,
+    "placeholder": "Enter text…",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "StringInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Single-line string source",
+   "icon": "abc",
+   "name": "String Value",
+   "subclass": "Output",
+   "supersedes": [],
+   "tags": [
+    "string",
+    "text",
+    "output",
+    "primitive"
+   ],
+   "title": "String Value",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "kind": "text",
+    "label": null,
+    "multiline": true,
+    "name": "internal_text",
+    "persisted": true,
+    "placeholder": "",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "TextBoxInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Multi-line text editor source",
+   "icon": "article",
+   "name": "Text Box",
+   "subclass": "Output",
+   "supersedes": [],
+   "tags": [
+    "text",
+    "multiline",
+    "editor",
+    "output",
+    "primitive"
+   ],
+   "title": "Text Box",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "text"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:00809892b3d5ee6dbc912f83dd246b84892a7aa81961a5cbef4e4aaeab9e0e5d"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "",
+    "kind": "choice",
+    "label": "State",
+    "name": "internal_value",
+    "option_pairs": [
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "True",
+      "value": true
+     },
+     {
+      "label": "False",
+      "value": false
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "BoolInputNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Boolean value source (True/False)",
+   "icon": "number-10",
+   "name": "Boolean Value",
+   "subclass": "Output",
+   "supersedes": [],
+   "tags": [
+    "bool",
+    "boolean",
+    "output",
+    "primitive"
+   ],
+   "title": "Boolean Value",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "bool",
+    "description": "",
+    "name": "value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0cfa353a4bed9ee8444aacda88274761800b7ba0b9a6b1c4bc818db3f628d9de"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "",
+    "kind": "text",
+    "label": null,
+    "multiline": true,
+    "name": "raw_text",
+    "persisted": true,
+    "placeholder": "One item per line…",
+    "role": "INTERNAL"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "TextListNode",
+  "language": "python",
+  "meta": {
+   "class": "Basic",
+   "description": "Builds a list from newline-separated editor text",
+   "icon": "list-letters",
+   "name": "Text List",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "list",
+    "generator",
+    "text",
+    "input",
+    "primitive"
+   ],
+   "title": "Text List",
+   "version": null
+  },
+  "module": "weave.library.basic",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "list"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:ecc3ed7c62e76c74e88cf81c1cacdb400e28656497e53ae117826da7c4ca0109"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]
