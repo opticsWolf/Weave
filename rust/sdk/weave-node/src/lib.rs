@@ -221,6 +221,14 @@ impl Inputs {
         Inputs { ports, params }
     }
 
+    /// What `DynamicNode::facts` is given: the host sends each structure
+    /// key's effective value once, so it reads as a port (`get`) and as a
+    /// parameter (`param`) alike, whether the key is an input or a control.
+    pub fn structure_values(values: Vec<(String, Value)>) -> Self {
+        let params = values.iter().map(|(n, v)| (n.clone(), v.to_json())).collect();
+        Inputs { ports: values, params }
+    }
+
     /// An input port's value (`Value::None` if it is not connected).
     pub fn get(&self, name: &str) -> &Value {
         static NONE: Value = Value::None;

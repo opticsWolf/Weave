@@ -299,7 +299,7 @@ pub unsafe fn facts(
         let kind = kind.text()?;
         let ports = abi::take_all(values, count)?;
         let state = if state.is_null() { None } else { Some((*state).text()?) };
-        let res = plugin.facts(&kind, &Inputs::new(ports, serde_json::Map::new()), state.as_deref())?;
+        let res = plugin.facts(&kind, &Inputs::structure_values(ports), state.as_deref())?;
         Ok((Packed::default(), res.to_string()))
     });
 }

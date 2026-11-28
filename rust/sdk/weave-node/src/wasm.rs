@@ -196,7 +196,7 @@ pub fn facts(
     state: Option<String>,
 ) -> Result<String, String> {
     let ports = values.into_iter().map(|(n, v)| Ok((n, from_wit(v)?))).collect::<Result<Vec<_>, String>>()?;
-    let res = plugin.facts(&kind, &Inputs::new(ports, Default::default()), state.as_deref())?;
+    let res = plugin.facts(&kind, &Inputs::structure_values(ports), state.as_deref())?;
     Ok(res.to_string())
 }
 
