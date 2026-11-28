@@ -20,6 +20,12 @@
 //! on the file as it is then -- Python's only safe reload. A worker holds
 //! one thread of the budget (the GIL).
 //!
+//! **JavaScript workers.** An artefact that is a `.js`, `.mjs`, `.cjs`,
+//! `.ts` or `.mts` file runs as `node FILE` (the Node.js [`nodejs`] names;
+//! `.ts` needs Node 23.6 or later, which strips the types). Like a Python
+//! file it runs where it is and holds one thread. `weave-dev scaffold ts`
+//! writes one, with the protocol in `weave_node.ts`.
+//!
 //! **Resident kinds** (weave-node 1.2-draft). A process that says hello
 //! with 1.2 or later keeps live instances: a kind declared `resident`
 //! (a `NodeDef` with `resident = True`) is computed with the node's
@@ -107,6 +113,24 @@ const HOOKS_MINOR: u32 = 3;
 /// Whether *path* is a Python node file (served by `weave.sdk.worker`).
 pub fn is_python(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "py")
+}
+
+/// Whether *path* is a JavaScript or TypeScript node file, run by Node.js
+/// (`node FILE`; Node 23.6 and later run `.ts` by stripping its types).
+pub fn is_javascript(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "js" | "mjs" | "cjs" | "ts" | "mts"))
+}
+
+/// Whether *path* is a script an interpreter runs, not an executable: it
+/// runs where it is (so it imports its neighbours) and holds one thread.
+pub fn is_script(path: &Path) -> bool {
+    is_python(path) || is_javascript(path)
+}
+
+/// The Node.js that runs JavaScript node files: `$WEAVE_NODEJS`, else
+/// `node` on `PATH`.
+pub fn nodejs() -> PathBuf {
+    std::env::var_os("WEAVE_NODEJS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node"))
 }
 
 /// The minor revision a process's *hello* says it speaks, when that serves
@@ -206,9 +230,14 @@ impl ProcessBackend {
     /// Start the executable at *path* (a copy of it) for contract
     /// *revision*, with a thread allowance of *threads*, and read its kinds.
     pub fn open(path: &Path, revision: &str, threads: usize) -> Result<ProcessBackend, String> {
-        let py = is_python(path);
+        let py = is_script(path);
         let exe = if py {
-            std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?
+            // Absolute, but not canonical: Windows' `\\?\C:\...` form is
+            // one Node.js cannot open as its main module.
+            if !path.is_file() {
+                return Err(format!("{}: no such script", path.display()));
+            }
+            std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
         } else {
             versioned_copy(path)?
         };
@@ -239,6 +268,11 @@ impl ProcessBackend {
     }
 
     fn command(&self) -> Command {
+        if is_javascript(&self.exe) {
+            let mut cmd = Command::new(nodejs());
+            cmd.arg(&self.exe);
+            return cmd;
+        }
         if !is_python(&self.exe) {
             return Command::new(&self.exe);
         }
@@ -674,6 +708,8 @@ mod tests {
     #[test]
     fn a_py_artefact_is_a_python_worker_run_by_the_named_interpreter() {
         assert!(is_python(Path::new("set/nodes.py")) && !is_python(Path::new("set/bin/kernels")));
+        assert!(is_javascript(Path::new("set/src/nodes.ts")) && is_javascript(Path::new("set/nodes.mjs")));
+        assert!(is_script(Path::new("set/nodes.py")) && !is_script(Path::new("set/bin/kernels.exe")));
         set_python(PathBuf::from("/opt/python/bin/python3"), Some("/a:/b".into()));
         let (exe, path) = python();
         assert_eq!(exe, PathBuf::from("/opt/python/bin/python3"));
