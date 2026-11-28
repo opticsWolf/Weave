@@ -8826,6 +8826,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-dev"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "weave-contracts",
+ "weave-lint",
+ "weave-lint-rust",
+ "weave-plugin",
+ "weave-provider",
+]
+
+[[package]]
 name = "weave-gpui"
 version = "0.1.0"
 dependencies = [

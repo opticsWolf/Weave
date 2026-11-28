@@ -58,6 +58,11 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     ("WL211", Severity::Info, "a kind declares no examples, so nothing of it ran"),
     ("WL212", Severity::Error, "a dynamic node's facts or structure hook failed or returned an invalid shape"),
     ("WL213", Severity::Error, "a node's lifecycle or action hook failed"),
+    // `prove` (a candidate set against a reference) and `bench`.
+    ("WL214", Severity::Error, "the candidate's output differs from the reference's on a case"),
+    ("WL215", Severity::Error, "a case computes on one side and fails on the other"),
+    ("WL216", Severity::Warning, "a candidate kind has no counterpart in the reference, or no case to compare"),
+    ("WL217", Severity::Info, "what a kind's example costs over repeated runs"),
 ];
 
 /// The harness's budgets.
@@ -93,7 +98,7 @@ impl Default for Options {
     }
 }
 
-fn finding(rule: &str, plugin: &str, kind: &str, location: &str, message: String) -> Finding {
+pub(crate) fn finding(rule: &str, plugin: &str, kind: &str, location: &str, message: String) -> Finding {
     let severity = RULES.iter().find(|r| r.0 == rule).map(|r| r.1).unwrap_or(Severity::Error);
     Finding {
         rule: rule.into(),
@@ -143,7 +148,7 @@ impl Host for HarnessHost {
     }
 }
 
-enum Ran {
+pub(crate) enum Ran {
     Done(Result<Vec<(String, Value)>, String>, Duration, Vec<(String, Value)>),
     /// Still running at the deadline (the thread is left to finish).
     Overran,
@@ -151,7 +156,7 @@ enum Ran {
 
 /// One evaluation on a thread of its own, waited for up to *limit*. With
 /// *cancel_at*, the host reports a cancellation from then on.
-fn run_once(
+pub(crate) fn run_once(
     backend: &Arc<dyn Backend>,
     kind: &str,
     inputs: &[(String, Value)],
@@ -187,7 +192,7 @@ fn run_once(
 }
 
 /// An example's input values, by the declaration's ports.
-fn example_inputs(decl: &Declaration, example: &Json) -> Vec<(String, Value)> {
+pub(crate) fn example_inputs(decl: &Declaration, example: &Json) -> Vec<(String, Value)> {
     decl.inputs
         .iter()
         .map(|p| {
@@ -218,7 +223,7 @@ fn type_ok(datatype: &str, v: &Value) -> bool {
 }
 
 /// Numbers, arrays and lists as flat numbers, for comparing.
-fn numbers(v: &Value) -> Option<(Vec<usize>, Vec<f64>)> {
+pub(crate) fn numbers(v: &Value) -> Option<(Vec<usize>, Vec<f64>)> {
     match v {
         Value::Float(f) => Some((vec![], vec![*f])),
         Value::Int(i) => Some((vec![], vec![*i as f64])),
@@ -233,7 +238,7 @@ fn numbers(v: &Value) -> Option<(Vec<usize>, Vec<f64>)> {
 
 /// How far apart two values are (`None`: not comparable as numbers, and
 /// unequal).
-fn distance(a: &Value, b: &Value) -> Option<f64> {
+pub(crate) fn distance(a: &Value, b: &Value) -> Option<f64> {
     match (numbers(a), numbers(b)) {
         (Some((sa, va)), Some((sb, vb))) => {
             let shape_ok = sa == sb || (sa.iter().product::<usize>() == sb.iter().product::<usize>() && va.len() == vb.len());
@@ -252,7 +257,7 @@ fn distance(a: &Value, b: &Value) -> Option<f64> {
     }
 }
 
-fn short(v: &Value) -> String {
+pub(crate) fn short(v: &Value) -> String {
     let t = v.to_json().to_string();
     if t.len() > 80 {
         format!("{}...", &t[..77])
@@ -295,6 +300,20 @@ fn structure_key_values(decl: &Declaration, example: Option<&Json>) -> Vec<(Stri
         .collect()
 }
 
+/// The shape a dynamic kind takes for *example*'s structure keys (`None`
+/// for a static kind, or when its hooks fail: the caller falls back).
+pub(crate) fn shaped_for(backend: &Arc<dyn Backend>, decl: &Declaration, example: &Json) -> Option<Declaration> {
+    if !(backend.supports_hooks() && decl.structure.dynamic) {
+        return None;
+    }
+    let key_vals = structure_key_values(decl, Some(example));
+    backend
+        .facts(&decl.kind, key_vals, None)
+        .ok()
+        .and_then(|f| backend.structure(&decl.kind, &f, None).ok())
+        .and_then(|s| crate::kernel::splice_structure(decl, &s).ok())
+}
+
 /// Run the conformance checks on every kind *backend* provides.
 pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool, opts: &Options) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -334,16 +353,7 @@ pub fn conform_backend(backend: Arc<dyn Backend>, plugin: &str, sandboxed: bool,
         for (n, example) in decl.examples.iter().enumerate() {
             let at = format!("examples[{n}]");
             let tolerance = example["tolerance"].as_f64().unwrap_or(opts.tolerance);
-            let ex_shaped = if backend.supports_hooks() && decl.structure.dynamic {
-                let key_vals = structure_key_values(&decl, Some(example));
-                backend
-                    .facts(kind, key_vals, None)
-                    .ok()
-                    .and_then(|f| backend.structure(kind, &f, None).ok())
-                    .and_then(|s| crate::kernel::splice_structure(&decl, &s).ok())
-            } else {
-                None
-            };
+            let ex_shaped = shaped_for(&backend, &decl, example);
             let active_decl = ex_shaped.as_ref().or(default_shaped.as_ref()).unwrap_or(&decl);
             let inputs = example_inputs(active_decl, example);
             let params = example["params"].as_object().cloned().unwrap_or_default();
@@ -490,16 +500,26 @@ impl WithSeverity for Finding {
     }
 }
 
-/// Tier 2 for one component of the set in *set_dir* (every WASM, library
-/// and process component when *component* is `None`).
-pub fn conform_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Options, policy: weave_contracts::Policy)
-    -> Result<Vec<Finding>, String> {
+/// One served component of a set, started by [`open_set`].
+pub struct Opened {
+    pub component: Component,
+    pub backend: Arc<dyn Backend>,
+    /// A WASM component's count of refused network uses (`None`: the
+    /// component is not sandboxed).
+    pub refused_net: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+/// Read the set in *set_dir* and start its WASM, library and process
+/// components (only *component* when given), a WASM one under *opts*'
+/// budgets. An unreadable manifest, no such component, or one that does
+/// not start is an error.
+pub fn open_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Options, policy: weave_contracts::Policy)
+    -> Result<(weave_plugin::Manifest, Vec<Opened>), String> {
     let text = std::fs::read_to_string(set_dir.join(weave_plugin::FILE_NAME)).map_err(|e| format!("{}: {e}", set_dir.display()))?;
     let (manifest, findings) = weave_plugin::parse(&text, policy);
     let manifest = manifest.ok_or_else(|| {
         findings.iter().map(|f| format!("{} {}", f.rule, f.message)).collect::<Vec<_>>().join("; ")
     })?;
-    let mut out = Vec::new();
     let chosen: Vec<&Component> = manifest
         .components
         .iter()
@@ -509,6 +529,7 @@ pub fn conform_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Op
         return Err(format!("{} has no WASM, library or process component{}", manifest.id,
                            component.map(|c| format!(" {c}")).unwrap_or_default()));
     }
+    let mut opened = Vec::new();
     for c in chosen {
         let place = crate::Place {
             set_dir: set_dir.to_path_buf(),
@@ -516,7 +537,7 @@ pub fn conform_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Op
             capabilities: manifest.capabilities.clone(),
             project: None,
         };
-        let (backend, refused): (Arc<dyn Backend>, Option<Arc<std::sync::atomic::AtomicUsize>>) = match c.provider {
+        let (backend, refused_net): (Arc<dyn Backend>, Option<Arc<std::sync::atomic::AtomicUsize>>) = match c.provider {
             #[cfg(feature = "wasm")]
             ProviderKind::Wasm => {
                 let path = set_dir.join(c.path.as_deref().unwrap_or(""));
@@ -528,6 +549,18 @@ pub fn conform_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Op
             }
             _ => (crate::open(&place, c, weave_core::budget::total())?, None),
         };
+        opened.push(Opened { component: c.clone(), backend, refused_net });
+    }
+    Ok((manifest, opened))
+}
+
+/// Tier 2 for one component of the set in *set_dir* (every WASM, library
+/// and process component when *component* is `None`).
+pub fn conform_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Options, policy: weave_contracts::Policy)
+    -> Result<Vec<Finding>, String> {
+    let (manifest, opened) = open_set(set_dir, component, opts, policy)?;
+    let mut out = Vec::new();
+    for Opened { component: c, backend, refused_net: refused } in opened {
         let mut found = conform_backend(backend, &manifest.id, refused.is_some(), opts);
         if let Some(r) = refused {
             let n = r.load(Ordering::Relaxed);

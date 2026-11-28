@@ -31,6 +31,7 @@ pub mod kernel;
 pub mod library;
 pub mod net;
 pub mod process;
+pub mod prove;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
