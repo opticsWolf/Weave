@@ -1,0 +1,84 @@
+{
+ "capabilities": [],
+ "controls": [
+  {
+   "datatype": "string",
+   "debounce_ms": 300,
+   "default": "",
+   "description": "The function component to call (a weave:fn@1.0 WASM component).",
+   "filters": ["WASM components (*.wasm)", "All Files (*)"],
+   "history": 12,
+   "kind": "path",
+   "label": "Component",
+   "mode": "file",
+   "name": "component",
+   "persisted": true,
+   "placeholder": "",
+   "role": "BIDIRECTIONAL"
+  },
+  {
+   "datatype": "string",
+   "debounce_ms": 600,
+   "default": "",
+   "description": "The function to call, by name. Empty: the component's first function. Its functions are listed under Functions.",
+   "kind": "text",
+   "label": "Function",
+   "name": "function",
+   "persisted": true,
+   "placeholder": "first function",
+   "role": "BIDIRECTIONAL"
+  },
+  {
+   "datatype": "string",
+   "default": "",
+   "description": "",
+   "kind": "display",
+   "label": "Functions",
+   "muted": true,
+   "name": "functions",
+   "persisted": false,
+   "role": "DISPLAY"
+  },
+  {
+   "datatype": "string",
+   "default": "Pick a component.",
+   "description": "",
+   "kind": "display",
+   "label": "Info",
+   "muted": true,
+   "name": "status",
+   "persisted": false,
+   "role": "DISPLAY"
+  }
+ ],
+ "examples": [],
+ "execution": "threaded",
+ "format": "weave-declaration-1",
+ "inputs": [
+  {"datatype": "filepath", "description": "", "name": "component"},
+  {"datatype": "string", "description": "", "name": "function"},
+  {"datatype": "dict", "description": "The function's arguments (a dict, or JSON text).", "name": "args"}
+ ],
+ "kind": "WasmFunctionNode",
+ "language": "rust",
+ "meta": {
+  "class": "WASM",
+  "description": "Calls one function of a weave:fn@1.0 WASM component with the args dict and puts its JSON answer on result. Every call runs in a fresh sandboxed instance: no files, no network, no environment, 64 MiB of memory and a 30 s time limit.",
+  "icon": "code",
+  "name": "WASM Function",
+  "subclass": "Function",
+  "supersedes": [],
+  "tags": ["wasm", "function", "component", "tool", "sandbox", "weave:fn"],
+  "title": "WASM Function",
+  "version": null
+ },
+ "module": "weave_provider.function",
+ "native_kernel": "WasmFunctionNode",
+ "outputs": [
+  {"datatype": "any", "description": "", "name": "result"}
+ ],
+ "provider": "native",
+ "source": "native",
+ "state": {"api": 1, "signature": ""},
+ "structure": {"dynamic": false, "keys": []}
+}

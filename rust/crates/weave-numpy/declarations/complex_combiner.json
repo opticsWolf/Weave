@@ -1,0 +1,142 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "truncate",
+    "description": "",
+    "kind": "choice",
+    "label": "Mismatch",
+    "name": "mismatch_mode",
+    "option_pairs": [
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Truncate",
+      "value": "truncate"
+     },
+     {
+      "label": "Continue",
+      "value": "continue"
+     },
+     {
+      "label": "Fill",
+      "value": "fill"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Real Fallback",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "real",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Imag Fallback",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "imag",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "real"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "imag"
+   }
+  ],
+  "kind": "NumpyComplexCombinerNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Combines real and imaginary inputs into a complex128 ndarray",
+   "icon": "grid-dots",
+   "name": "Complex Combiner",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "complex",
+    "combiner",
+    "array",
+    "real",
+    "imaginary",
+    "generator",
+    "primitive"
+   ],
+   "title": "Complex Combiner",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.complex_combiner",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "array"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:8693e1e45051ca0b3f0b8c5ed2100a1eeb03e08bdf0e5ad4705ad15936f8a3d8"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

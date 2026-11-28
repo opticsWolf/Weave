@@ -8,6 +8,8 @@
 //! * `weave-node`: what a kernel is. In-process providers (native kernels
 //!   compiled in, Python's `PyKernel`) bind it through the `Kernel` trait of
 //!   `weave-core`; components bind the WIT world in `contracts/weave-node/`.
+//! * `weave-fn`: a function component (`WasmFunctionNode`, Silk's
+//!   `ToolLoader`): the WIT world in `contracts/weave-fn/`.
 //! * `weave-control`: the control API (`weave-control` crate), with the
 //!   method table frozen as `methods.json`.
 //! * `weave-ops`: the op schema documents and clients exchange.
@@ -208,6 +210,18 @@ pub const TABLE: &[Revision] = &[
         frozen: Some("0d4f372b9b159b5573b796462d8ba7315a5b4f2750cf7cb84b395ec523e798fa"),
         summary: "1.2, plus: named/typed displays, labeled progress, mid-compute streams, pulses, \
                   and dynamic structure / action / finished lifecycle hooks across Component, Library, and Process.",
+    },
+    Revision {
+        contract: "weave-fn",
+        major: 1,
+        minor: 0,
+        status: Status::Stable,
+        binders: &[Binder::Component],
+        files: files!("weave-fn/1.0": "fn.wit"),
+        frozen: Some("6ce41a0ed550a47bfe4e3e0cb20ac13da3c6d724209031f7067df97fbcc4e540"),
+        summary: "A function component (WasmFunctionNode, Silk's ToolLoader): it lists its functions \
+                  (name, description, argument and answer schemas, side effects) and is called by name \
+                  with JSON arguments; a fresh sandboxed instance per call.",
     },
     Revision {
         contract: "weave-control",

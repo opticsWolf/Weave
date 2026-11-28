@@ -1,0 +1,22 @@
+[package]
+name = "weave-polars"
+description = "Weave's Polars suite as native kernels: the V6 weave.plugins.polars nodes (Excel Reader, Excel Writer, Polars Table), same class names and saved state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-core = { path = "../../crates/weave-core" }
+weave-stdlib = { path = "../../crates/weave-stdlib" }
+indexmap.workspace = true
+serde_json.workspace = true
+# Reading workbooks: calamine, the reader behind V6's fastexcel engine.
+calamine = "0.38.0"
+# Writing xlsx: rust_xlsxwriter, the library V6's rustpy-xlsxwriter binds.
+rust_xlsxwriter = "0.99.0"
+
+[dev-dependencies]
+indexmap.workspace = true
+weave-lint = { path = "../../crates/weave-lint" }

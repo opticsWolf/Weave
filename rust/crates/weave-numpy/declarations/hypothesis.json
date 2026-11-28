@@ -1,0 +1,371 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "C"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "D"
+   }
+  ],
+  "kind": "NumpyANOVANode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Analyzes variance across up to 4 groups",
+   "icon": "a-b",
+   "name": "One-Way ANOVA",
+   "subclass": "Hypothesis Testing",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "anova",
+    "variance",
+    "f-test"
+   ],
+   "title": "One-Way ANOVA",
+   "version": 2
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "statistic"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "p_value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 2,
+   "signature": "sha256:44c798da5cfbbacab5a4309cfe3b181c733d35ad7d28565a8143373cd100ee9e"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Shapiro-Wilk",
+    "description": "",
+    "kind": "choice",
+    "label": "Test",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Shapiro-Wilk",
+      "value": "Shapiro-Wilk"
+     },
+     {
+      "label": "D'Agostino's K-squared",
+      "value": "D'Agostino's K-squared"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyNormalityTestNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Shapiro-Wilk and D'Agostino's K-squared normality tests",
+   "icon": "a-b",
+   "name": "Normality Test",
+   "subclass": "Hypothesis Testing",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "normality",
+    "shapiro",
+    "d'agostino"
+   ],
+   "title": "Normality Test",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "statistic"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "p_value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:8808dd2a34ae292d9c67aeacd280f683ad6a10b81008607ec5cb75fd3faeaae7"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Independent 2-Sample T-Test",
+    "description": "",
+    "kind": "choice",
+    "label": "Test Type",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "1-Sample T-Test",
+      "value": "1-Sample T-Test"
+     },
+     {
+      "label": "Independent 2-Sample T-Test",
+      "value": "Independent 2-Sample T-Test"
+     },
+     {
+      "label": "Paired (Related) 2-Sample T-Test",
+      "value": "Paired (Related) 2-Sample T-Test"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Pop. Mean",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "popmean",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "1-Sample T-Test"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "True (Standard t-test)",
+    "description": "",
+    "kind": "choice",
+    "label": "Equal Var",
+    "name": "equal_var",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "True (Standard t-test)",
+      "value": "True (Standard t-test)"
+     },
+     {
+      "label": "False (Welch's t-test)",
+      "value": "False (Welch's t-test)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "Independent 2-Sample T-Test"
+     ]
+    }
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   }
+  ],
+  "kind": "NumpyTTestNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "1-Sample, Independent 2-Sample, and Paired T-Tests",
+   "icon": "a-b",
+   "name": "T-Test",
+   "subclass": "Hypothesis Testing",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "t-test",
+    "statistics",
+    "p-value",
+    "significance"
+   ],
+   "title": "T-Test",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.hypothesis",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "statistic"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "p_value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:4fc90f7a74f15225c380b5125c69d8ea84a6ef501740dcc2429474a11bf9435e"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ }
+]

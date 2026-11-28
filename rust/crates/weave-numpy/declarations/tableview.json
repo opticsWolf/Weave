@@ -1,0 +1,63 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns": [],
+    "datatype": "string",
+    "default": [],
+    "description": "",
+    "format": "table",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "table_data",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyTableViewNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Basic spreadsheet-style view of a NumPy array",
+   "icon": "table",
+   "name": "Table View",
+   "subclass": "Display",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "display",
+    "table",
+    "view",
+    "matrix",
+    "spreadsheet"
+   ],
+   "title": "Table View",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.tableview",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:a0a9a1bc9922558b149d67cdd8090bb273748e37bcfb72387d1f98af959b772a"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

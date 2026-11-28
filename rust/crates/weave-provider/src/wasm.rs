@@ -279,6 +279,39 @@ impl GuestState {
     fn host(&mut self) -> Option<&mut dyn Host> {
         self.host.as_mut().map(|h| unsafe { &mut *h.0 })
     }
+
+    /// The store data of an instance in *sandbox* with *memory* bytes of
+    /// linear memory, and no host (a function component's,
+    /// [`crate::function`]). Refused network uses count in *attempts*.
+    pub(crate) fn sandboxed(
+        sandbox: &Sandbox,
+        memory: usize,
+        attempts: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Result<GuestState, String> {
+        let (wasi, net) = sandbox.wasi(attempts)?;
+        Ok(GuestState {
+            table: ResourceTable::new(),
+            wasi,
+            limits: StoreLimitsBuilder::new().memory_size(memory).trap_on_grow_failure(true).build(),
+            host: None,
+            net,
+        })
+    }
+
+    pub(crate) fn store_limits(&mut self) -> &mut StoreLimits {
+        &mut self.limits
+    }
+}
+
+/// A linker with WASI 0.2 and Weave's own name lookup (the `net` grant,
+/// by host name): what every component links against before its world.
+pub(crate) fn wasi_linker(engine: &Engine) -> Result<Linker<GuestState>, String> {
+    let mut linker: Linker<GuestState> = Linker::new(engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("{e:#}"))?;
+    linker.allow_shadowing(true);
+    ipnl::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s).map_err(|e| format!("{e:#}"))?;
+    linker.allow_shadowing(false);
+    Ok(linker)
 }
 
 impl WasiView for GuestState {
@@ -506,7 +539,7 @@ fn compile_cache_dir_from(
     base.join("weave").join("wasmtime")
 }
 
-fn engine(fuel: bool) -> &'static Engine {
+pub(crate) fn engine(fuel: bool) -> &'static Engine {
     static PLAIN: OnceLock<Engine> = OnceLock::new();
     static FUELLED: OnceLock<Engine> = OnceLock::new();
     let cell = if fuel { &FUELLED } else { &PLAIN };
@@ -607,13 +640,8 @@ impl WasmBackend {
             }
             _ => {}
         }
-        let mut linker: Linker<GuestState> = Linker::new(engine);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| format!("{e:#}"))?;
         // Weave answers name lookups itself (the `net` grant, by host name).
-        linker.allow_shadowing(true);
-        ipnl::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
-            .map_err(|e| format!("{e:#}"))?;
-        linker.allow_shadowing(false);
+        let mut linker = wasi_linker(engine)?;
         let pre = match wanted.minor {
             0 => {
                 v10::Node::add_to_linker::<_, wasmtime::component::HasSelf<_>>(&mut linker, |s| s)
@@ -748,7 +776,7 @@ impl WasmBackend {
         idle.last().and_then(|i| i.store.get_fuel().ok()).map(|left| budget.saturating_sub(left))
     }
 
-    fn trap_text(e: &wasmtime::Error) -> String {
+    pub(crate) fn trap_text(e: &wasmtime::Error) -> String {
         let text = format!("{e:#}");
         if text.contains("cancelled") {
             "cancelled".to_string()

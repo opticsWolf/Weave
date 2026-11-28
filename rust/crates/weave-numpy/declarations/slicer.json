@@ -1,0 +1,72 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyArraySlicerNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Slices an n-dimensional array, adjusting limits automatically",
+   "icon": "slice",
+   "name": "Array Slicer",
+   "subclass": "Array Ops",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "slice",
+    "index",
+    "array",
+    "crop",
+    "multidimensional"
+   ],
+   "title": "Array Slicer",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.slicer",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0948cdb59e2fa148d314ad2702edb4e94f54642a00b763e5f2a37ddcc6e8980e"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ }
+]

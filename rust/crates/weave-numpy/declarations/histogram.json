@@ -1,0 +1,360 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Auto Rule",
+    "description": "",
+    "kind": "choice",
+    "label": "Bin Mode",
+    "name": "bin_mode",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Auto Rule",
+      "value": "Auto Rule"
+     },
+     {
+      "label": "Fixed Count",
+      "value": "Fixed Count"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "",
+    "kind": "choice",
+    "label": "Rule",
+    "name": "bin_rule",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "label": "fd (Freedman-Diaconis)",
+      "value": "fd (Freedman-Diaconis)"
+     },
+     {
+      "label": "doane",
+      "value": "doane"
+     },
+     {
+      "label": "scott",
+      "value": "scott"
+     },
+     {
+      "label": "stone",
+      "value": "stone"
+     },
+     {
+      "label": "rice",
+      "value": "rice"
+     },
+     {
+      "label": "sturges",
+      "value": "sturges"
+     },
+     {
+      "label": "sqrt",
+      "value": "sqrt"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "Auto Rule"
+     ]
+    }
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 10,
+    "description": "",
+    "kind": "int",
+    "label": "Count",
+    "maximum": 1000000,
+    "minimum": 1,
+    "name": "bin_count",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "bin_mode",
+     "values": [
+      "Fixed Count"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Data Extents (Auto)",
+    "description": "",
+    "kind": "choice",
+    "label": "Range Limit",
+    "name": "use_range",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Data Extents (Auto)",
+      "value": "Data Extents (Auto)"
+     },
+     {
+      "label": "Custom Range",
+      "value": "Custom Range"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Min",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "range_min",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "use_range",
+     "values": [
+      "Custom Range"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Max",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "range_max",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "use_range",
+     "values": [
+      "Custom Range"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyHistogramNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Computes data distributions, returning counts and bin edges",
+   "icon": "chart-histogram",
+   "name": "Histogram",
+   "subclass": "Distributions",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "histogram",
+    "bins",
+    "distribution",
+    "frequencies"
+   ],
+   "title": "Histogram",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.histogram",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "counts"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "bin_edges"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bee565fe6ea561c7fbaeb3705b163284a7c3bf90982e3ff9639747ccd38b0095"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Flattened Array",
+    "description": "",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "axis_mode",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Flattened Array",
+      "value": "Flattened Array"
+     },
+     {
+      "label": "Specific Axis",
+      "value": "Specific Axis"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyUniqueNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Extracts unique elements/sub-arrays, generating counts and inverse indices",
+   "icon": "chart-histogram",
+   "name": "Unique / Counts",
+   "subclass": "Distributions",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "unique",
+    "counts",
+    "frequencies",
+    "set"
+   ],
+   "title": "Unique / Counts",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.histogram",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "values"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "counts"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "inverse_indices"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:f421a3bc7d2902a336b5929753c07db6de14a72d653aedf1e3efadebb8775d8d"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ }
+]

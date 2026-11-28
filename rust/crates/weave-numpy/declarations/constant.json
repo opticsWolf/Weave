@@ -1,0 +1,347 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "pi",
+    "description": "",
+    "kind": "choice",
+    "label": "Constant",
+    "name": "constant",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "π",
+      "value": "pi"
+     },
+     {
+      "label": "τ  (2π)",
+      "value": "tau"
+     },
+     {
+      "label": "e",
+      "value": "e"
+     },
+     {
+      "label": "φ  (golden ratio)",
+      "value": "phi"
+     },
+     {
+      "label": "√2",
+      "value": "sqrt2"
+     },
+     {
+      "label": "√3",
+      "value": "sqrt3"
+     },
+     {
+      "label": "√5",
+      "value": "sqrt5"
+     },
+     {
+      "label": "ln 2",
+      "value": "ln2"
+     },
+     {
+      "label": "ln 10",
+      "value": "ln10"
+     },
+     {
+      "label": "log₂ e",
+      "value": "log2e"
+     },
+     {
+      "label": "log₁₀ e",
+      "value": "log10e"
+     },
+     {
+      "label": "γ  (Euler–Mascheroni)",
+      "value": "euler_gamma"
+     },
+     {
+      "label": "ζ(2)  (π²/6)",
+      "value": "zeta2"
+     },
+     {
+      "label": "ζ(3)  (Apéry)",
+      "value": "zeta3"
+     },
+     {
+      "label": "G  (Catalan)",
+      "value": "catalan"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "MathConstantNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Emits a fundamental mathematical constant (π, e, φ, √2, γ, …)",
+   "icon": "math-pi",
+   "name": "Math Constant",
+   "subclass": "Constant",
+   "supersedes": [],
+   "tags": [
+    "constant",
+    "math",
+    "pi",
+    "tau",
+    "euler",
+    "golden ratio",
+    "sqrt2",
+    "phi",
+    "log",
+    "zeta",
+    "catalan",
+    "primitive"
+   ],
+   "title": "Math Constant",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.constant",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:b7a22118197ff8d70d3c0bb5bb4bea306f8c2ef4641f1f319c34421c301409ab"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "c",
+    "description": "",
+    "kind": "choice",
+    "label": "Constant",
+    "name": "constant",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "c  — Speed of light",
+      "value": "c"
+     },
+     {
+      "label": "e  — Electron charge",
+      "value": "e_charge"
+     },
+     {
+      "label": "ε₀ — Vacuum permittivity",
+      "value": "eps0"
+     },
+     {
+      "label": "μ₀ — Vacuum permeability",
+      "value": "mu0"
+     },
+     {
+      "label": "α  — Fine-structure constant",
+      "value": "alpha"
+     },
+     {
+      "label": "h  — Planck constant",
+      "value": "h"
+     },
+     {
+      "label": "ħ  — Reduced Planck",
+      "value": "hbar"
+     },
+     {
+      "label": "m_e — Electron mass",
+      "value": "m_e"
+     },
+     {
+      "label": "m_p — Proton mass",
+      "value": "m_p"
+     },
+     {
+      "label": "m_n — Neutron mass",
+      "value": "m_n"
+     },
+     {
+      "label": "a₀ — Bohr radius",
+      "value": "a0"
+     },
+     {
+      "label": "R∞ — Rydberg constant",
+      "value": "rydberg"
+     },
+     {
+      "label": "k_B — Boltzmann constant",
+      "value": "k_B"
+     },
+     {
+      "label": "N_A — Avogadro constant",
+      "value": "N_A"
+     },
+     {
+      "label": "R  — Gas constant",
+      "value": "R_gas"
+     },
+     {
+      "label": "F  — Faraday constant",
+      "value": "faraday"
+     },
+     {
+      "label": "σ  — Stefan-Boltzmann",
+      "value": "sigma_sb"
+     },
+     {
+      "label": "G  — Gravitational constant",
+      "value": "G"
+     },
+     {
+      "label": "g  — Standard gravity",
+      "value": "g_std"
+     },
+     {
+      "label": "u  — Atomic mass unit",
+      "value": "amu"
+     },
+     {
+      "label": "atm — Standard atmosphere",
+      "value": "atm"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [],
+  "kind": "ScientificConstantNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Emits a physical/scientific constant in SI units (c, h, k_B, N_A, G, e, …)",
+   "icon": "alphabet-greek",
+   "name": "Scientific Constant",
+   "subclass": "Constant",
+   "supersedes": [],
+   "tags": [
+    "constant",
+    "physics",
+    "science",
+    "si",
+    "planck",
+    "boltzmann",
+    "avogadro",
+    "speed of light",
+    "electron",
+    "gravity",
+    "primitive"
+   ],
+   "title": "Scientific Constant",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.constant",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:b7a22118197ff8d70d3c0bb5bb4bea306f8c2ef4641f1f319c34421c301409ab"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

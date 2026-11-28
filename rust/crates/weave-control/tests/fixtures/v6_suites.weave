@@ -1,0 +1,3965 @@
+{
+  "format": "weave-document-1",
+  "meta": {
+    "version": "4.3"
+  },
+  "canvas": {},
+  "panels": {
+    "dynamic": [],
+    "static": []
+  },
+  "groups": [],
+  "nodes": [
+    {
+      "id": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
+      "class": "NumpyArithmeticNode",
+      "suite": "weave.plugins.numpy.nodes.arithmetic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
+        "title": "Numpy Arithmetic",
+        "width": 436.0,
+        "height": 270.0,
+        "pos": [
+          0.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Multiply (A * B)",
+          "dtype": "Auto",
+          "B": 2.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
+        "class": "NumpyArithmeticNode",
+        "title": "Numpy Arithmetic",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            0.0
+          ],
+          "size": [
+            436.0,
+            270.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Multiply (A * B)",
+          "dtype": "Auto",
+          "B": 2.0
+        }
+      }
+    },
+    {
+      "id": "6be0d568-dfef-4c60-a4f0-59a55e9d2bf4",
+      "class": "NumpyArrayNode",
+      "suite": "weave.plugins.numpy.nodes.array",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "6be0d568-dfef-4c60-a4f0-59a55e9d2bf4",
+        "title": "Numpy Array",
+        "width": 304.0,
+        "height": 305.0,
+        "pos": [
+          320.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "dims",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "dim_0",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "dims": 1,
+          "fill_type": "zeros",
+          "fill_value": 0.0,
+          "dtype": "float64",
+          "dim_0": 3
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "dims": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "6be0d568-dfef-4c60-a4f0-59a55e9d2bf4",
+        "class": "NumpyArrayNode",
+        "title": "Numpy Array",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            0.0
+          ],
+          "size": [
+            304.0,
+            305.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "dims",
+            "Int"
+          ],
+          [
+            "dim_0",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "dims": 1,
+          "fill_type": "zeros",
+          "fill_value": 0.0,
+          "dtype": "float64",
+          "dim_0": 3
+        },
+        "facts": {
+          "dims": 1
+        }
+      }
+    },
+    {
+      "id": "3a955d63-cc39-4ca2-95de-71a34b29a6bb",
+      "class": "NumpyArrayOpsNode",
+      "suite": "weave.plugins.numpy.nodes.array_ops",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "3a955d63-cc39-4ca2-95de-71a34b29a6bb",
+        "title": "Numpy Array Ops",
+        "width": 388.0,
+        "height": 181.0,
+        "pos": [
+          640.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Sort (axis=-1)",
+          "dtype": "Auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "3a955d63-cc39-4ca2-95de-71a34b29a6bb",
+        "class": "NumpyArrayOpsNode",
+        "title": "Numpy Array Ops",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            0.0
+          ],
+          "size": [
+            388.0,
+            181.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Sort (axis=-1)",
+          "dtype": "Auto"
+        }
+      }
+    },
+    {
+      "id": "8c494e95-3eb2-419a-bd93-e13efea86b77",
+      "class": "NumpyComplexCombinerNode",
+      "suite": "weave.plugins.numpy.nodes.complex_combiner",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "8c494e95-3eb2-419a-bd93-e13efea86b77",
+        "title": "Complex Combiner",
+        "width": 454.0,
+        "height": 271.0,
+        "pos": [
+          960.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "real",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "imag",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "mismatch_mode": "truncate",
+          "real": 0.0,
+          "imag": 0.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "8c494e95-3eb2-419a-bd93-e13efea86b77",
+        "class": "NumpyComplexCombinerNode",
+        "title": "Complex Combiner",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            0.0
+          ],
+          "size": [
+            454.0,
+            271.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "real",
+            "NdArray"
+          ],
+          [
+            "imag",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "mismatch_mode": "truncate",
+          "real": 0.0,
+          "imag": 0.0
+        }
+      }
+    },
+    {
+      "id": "f0d31779-78b9-4ded-b6ad-2ac19c2c1a1a",
+      "class": "MathConstantNode",
+      "suite": "weave.plugins.numpy.nodes.constant",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "f0d31779-78b9-4ded-b6ad-2ac19c2c1a1a",
+        "title": "Math Constant",
+        "width": 424.0,
+        "height": 169.0,
+        "pos": [
+          1280.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "value",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "constant": "pi"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "f0d31779-78b9-4ded-b6ad-2ac19c2c1a1a",
+        "class": "MathConstantNode",
+        "title": "Math Constant",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            0.0
+          ],
+          "size": [
+            424.0,
+            169.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "value",
+            "Float"
+          ]
+        ],
+        "params": {
+          "constant": "pi"
+        }
+      }
+    },
+    {
+      "id": "9a4cb1ae-d70a-41f2-b143-e740983e4964",
+      "class": "ScientificConstantNode",
+      "suite": "weave.plugins.numpy.nodes.constant",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "9a4cb1ae-d70a-41f2-b143-e740983e4964",
+        "title": "Scientific Constant",
+        "width": 508.0,
+        "height": 169.0,
+        "pos": [
+          1600.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "value",
+            "datatype": "float",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "constant": "c"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "9a4cb1ae-d70a-41f2-b143-e740983e4964",
+        "class": "ScientificConstantNode",
+        "title": "Scientific Constant",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            0.0
+          ],
+          "size": [
+            508.0,
+            169.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [],
+        "outputs": [
+          [
+            "value",
+            "Float"
+          ]
+        ],
+        "params": {
+          "constant": "c"
+        }
+      }
+    },
+    {
+      "id": "15800981-f564-4305-a860-0d5a63d0dba1",
+      "class": "NumpyCorrelationNode",
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "15800981-f564-4305-a860-0d5a63d0dba1",
+        "title": "Correlation",
+        "width": 448.0,
+        "height": 189.0,
+        "pos": [
+          1920.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "statistic",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "p_value",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Pearson (1D Pairwise)"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "15800981-f564-4305-a860-0d5a63d0dba1",
+        "class": "NumpyCorrelationNode",
+        "title": "Correlation",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            0.0
+          ],
+          "size": [
+            448.0,
+            189.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "statistic",
+            "NdArray"
+          ],
+          [
+            "p_value",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Pearson (1D Pairwise)"
+        }
+      }
+    },
+    {
+      "id": "8abf15b3-81b9-445a-8df4-d821d5f14fd3",
+      "class": "NumpyCovarianceNode",
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "8abf15b3-81b9-445a-8df4-d821d5f14fd3",
+        "title": "Covariance Matrix",
+        "width": 580.0,
+        "height": 215.0,
+        "pos": [
+          2240.0,
+          0.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "covariance",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "rowvar": "True (Rows are variables)",
+          "bias": "Sample (N-1)"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "8abf15b3-81b9-445a-8df4-d821d5f14fd3",
+        "class": "NumpyCovarianceNode",
+        "title": "Covariance Matrix",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            0.0
+          ],
+          "size": [
+            580.0,
+            215.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "covariance",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "rowvar": "True (Rows are variables)",
+          "bias": "Sample (N-1)"
+        }
+      }
+    },
+    {
+      "id": "79e46610-149f-4293-9628-bb10ce241c06",
+      "class": "NumpyCrossCorrelationNode",
+      "suite": "weave.plugins.numpy.nodes.correlation",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "79e46610-149f-4293-9628-bb10ce241c06",
+        "title": "Cross-Correlation",
+        "width": 328.1333333333333,
+        "height": 215.0,
+        "pos": [
+          0.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "correlation",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "lags",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "mode": "full",
+          "method": "auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "79e46610-149f-4293-9628-bb10ce241c06",
+        "class": "NumpyCrossCorrelationNode",
+        "title": "Cross-Correlation",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            260.0
+          ],
+          "size": [
+            328.1333333333333,
+            215.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "correlation",
+            "NdArray"
+          ],
+          [
+            "lags",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "mode": "full",
+          "method": "auto"
+        }
+      }
+    },
+    {
+      "id": "a97a8c12-f9cc-4f47-ab5d-6f67b4afa5f8",
+      "class": "NumpyHistogramNode",
+      "suite": "weave.plugins.numpy.nodes.histogram",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "a97a8c12-f9cc-4f47-ab5d-6f67b4afa5f8",
+        "title": "Histogram",
+        "width": 472.0,
+        "height": 255.0,
+        "pos": [
+          320.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "counts",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "bin_edges",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "bin_mode": "Auto Rule",
+          "bin_rule": "auto",
+          "bin_count": 10,
+          "use_range": "Data Extents (Auto)",
+          "range_min": 0.0,
+          "range_max": 1.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "a97a8c12-f9cc-4f47-ab5d-6f67b4afa5f8",
+        "class": "NumpyHistogramNode",
+        "title": "Histogram",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            260.0
+          ],
+          "size": [
+            472.0,
+            255.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "counts",
+            "NdArray"
+          ],
+          [
+            "bin_edges",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "bin_mode": "Auto Rule",
+          "bin_rule": "auto",
+          "bin_count": 10,
+          "use_range": "Data Extents (Auto)",
+          "range_min": 0.0,
+          "range_max": 1.0
+        }
+      }
+    },
+    {
+      "id": "9656ff41-c67d-4bb2-b10f-46aeeb2a8c9d",
+      "class": "NumpyUniqueNode",
+      "suite": "weave.plugins.numpy.nodes.histogram",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "9656ff41-c67d-4bb2-b10f-46aeeb2a8c9d",
+        "title": "Unique / Counts",
+        "width": 362.0,
+        "height": 223.0,
+        "pos": [
+          640.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "values",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "counts",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "inverse_indices",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "axis_mode": "Flattened Array",
+          "axis": 0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "9656ff41-c67d-4bb2-b10f-46aeeb2a8c9d",
+        "class": "NumpyUniqueNode",
+        "title": "Unique / Counts",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            260.0
+          ],
+          "size": [
+            362.0,
+            223.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "values",
+            "NdArray"
+          ],
+          [
+            "counts",
+            "NdArray"
+          ],
+          [
+            "inverse_indices",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "axis_mode": "Flattened Array",
+          "axis": 0
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "89cc7d71-84bd-443c-b29b-b2c92f8518e9",
+      "class": "NumpyANOVANode",
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "version": 2,
+      "state_api": 2,
+      "state": {
+        "id": "89cc7d71-84bd-443c-b29b-b2c92f8518e9",
+        "title": "One-Way ANOVA",
+        "width": 298.0,
+        "height": 258.0,
+        "pos": [
+          960.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "C",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "D",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "statistic",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "p_value",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "axis": -1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "89cc7d71-84bd-443c-b29b-b2c92f8518e9",
+        "class": "NumpyANOVANode",
+        "title": "One-Way ANOVA",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            260.0
+          ],
+          "size": [
+            298.0,
+            258.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ],
+          [
+            "C",
+            "NdArray"
+          ],
+          [
+            "D",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "statistic",
+            "NdArray"
+          ],
+          [
+            "p_value",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "axis": -1
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "b319c3bc-2aa9-43c1-9419-3a1b744f74a4",
+      "class": "NumpyNormalityTestNode",
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "b319c3bc-2aa9-43c1-9419-3a1b744f74a4",
+        "title": "Normality Test",
+        "width": 388.0,
+        "height": 203.0,
+        "pos": [
+          1280.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "statistic",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "p_value",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Shapiro-Wilk",
+          "axis": -1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "b319c3bc-2aa9-43c1-9419-3a1b744f74a4",
+        "class": "NumpyNormalityTestNode",
+        "title": "Normality Test",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            260.0
+          ],
+          "size": [
+            388.0,
+            203.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "statistic",
+            "NdArray"
+          ],
+          [
+            "p_value",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Shapiro-Wilk",
+          "axis": -1
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "804ceb2d-8bf7-44d5-884c-80dea3c6326d",
+      "class": "NumpyTTestNode",
+      "suite": "weave.plugins.numpy.nodes.hypothesis",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "804ceb2d-8bf7-44d5-884c-80dea3c6326d",
+        "title": "T-Test",
+        "width": 652.0,
+        "height": 270.0,
+        "pos": [
+          1600.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "statistic",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "p_value",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Independent 2-Sample T-Test",
+          "popmean": 0.0,
+          "equal_var": "True (Standard t-test)",
+          "axis": -1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "804ceb2d-8bf7-44d5-884c-80dea3c6326d",
+        "class": "NumpyTTestNode",
+        "title": "T-Test",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            260.0
+          ],
+          "size": [
+            652.0,
+            270.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "statistic",
+            "NdArray"
+          ],
+          [
+            "p_value",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Independent 2-Sample T-Test",
+          "popmean": 0.0,
+          "equal_var": "True (Standard t-test)",
+          "axis": -1
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "a46d57f6-b8a8-4d69-b4ee-a021890e8fc5",
+      "class": "NumpyLinalgNode",
+      "suite": "weave.plugins.numpy.nodes.linalg",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "a46d57f6-b8a8-4d69-b4ee-a021890e8fc5",
+        "title": "Numpy Linear Algebra",
+        "width": 460.0,
+        "height": 215.0,
+        "pos": [
+          1920.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Dot Product",
+          "dtype": "Auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "a46d57f6-b8a8-4d69-b4ee-a021890e8fc5",
+        "class": "NumpyLinalgNode",
+        "title": "Numpy Linear Algebra",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            260.0
+          ],
+          "size": [
+            460.0,
+            215.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Dot Product",
+          "dtype": "Auto"
+        }
+      }
+    },
+    {
+      "id": "101d2b48-c9b8-4eb6-aac5-1cfca31550a8",
+      "class": "ListToArrayNode",
+      "suite": "weave.plugins.numpy.nodes.list_to_array",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "101d2b48-c9b8-4eb6-aac5-1cfca31550a8",
+        "title": "List to Array",
+        "width": 276.1333333333333,
+        "height": 155.0,
+        "pos": [
+          2240.0,
+          260.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "list",
+            "datatype": "list",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "dtype": "auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "101d2b48-c9b8-4eb6-aac5-1cfca31550a8",
+        "class": "ListToArrayNode",
+        "title": "List to Array",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            260.0
+          ],
+          "size": [
+            276.1333333333333,
+            155.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "list",
+            "List"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "dtype": "auto"
+        }
+      }
+    },
+    {
+      "id": "e45e288c-ac8a-4adb-a1be-8838317e94a7",
+      "class": "NumpyLogicNode",
+      "suite": "weave.plugins.numpy.nodes.logic",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "e45e288c-ac8a-4adb-a1be-8838317e94a7",
+        "title": "Numpy Logic & Compare",
+        "width": 484.0,
+        "height": 256.0,
+        "pos": [
+          0.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "B",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Equal (A == B)",
+          "dtype": "Auto",
+          "B": 1.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "e45e288c-ac8a-4adb-a1be-8838317e94a7",
+        "class": "NumpyLogicNode",
+        "title": "Numpy Logic & Compare",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            520.0
+          ],
+          "size": [
+            484.0,
+            256.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ],
+          [
+            "B",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Equal (A == B)",
+          "dtype": "Auto",
+          "B": 1.0
+        }
+      }
+    },
+    {
+      "id": "31d95830-d81c-42c4-b8e4-b181d9ea3ef5",
+      "class": "NumpyIQRFilterNode",
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "31d95830-d81c-42c4-b8e4-b181d9ea3ef5",
+        "title": "IQR Clipper",
+        "width": 544.0,
+        "height": 257.0,
+        "pos": [
+          320.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "filtered",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "outlier_mask",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "action": "Mask (Insert NaNs)",
+          "axis": -1,
+          "multiplier": 1.5
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "31d95830-d81c-42c4-b8e4-b181d9ea3ef5",
+        "class": "NumpyIQRFilterNode",
+        "title": "IQR Clipper",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            520.0
+          ],
+          "size": [
+            544.0,
+            257.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "filtered",
+            "NdArray"
+          ],
+          [
+            "outlier_mask",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "action": "Mask (Insert NaNs)",
+          "axis": -1,
+          "multiplier": 1.5
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "e922ed16-6617-40b4-9a64-ebeb104cb066",
+      "class": "NumpyNaNHandlerNode",
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "e922ed16-6617-40b4-9a64-ebeb104cb066",
+        "title": "NaN / Inf Handler",
+        "width": 616.0,
+        "height": 256.0,
+        "pos": [
+          640.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "cleaned",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "mask",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "target": "NaN Only",
+          "strategy": "Mean",
+          "fill_value": 0.0,
+          "axis": -1
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "e922ed16-6617-40b4-9a64-ebeb104cb066",
+        "class": "NumpyNaNHandlerNode",
+        "title": "NaN / Inf Handler",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            520.0
+          ],
+          "size": [
+            616.0,
+            256.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "cleaned",
+            "NdArray"
+          ],
+          [
+            "mask",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "target": "NaN Only",
+          "strategy": "Mean",
+          "fill_value": 0.0,
+          "axis": -1
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "c300e2e9-237c-4d4a-a965-250931007bb3",
+      "class": "NumpyZScoreFilterNode",
+      "suite": "weave.plugins.numpy.nodes.outlier",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c300e2e9-237c-4d4a-a965-250931007bb3",
+        "title": "Z-Score Filter",
+        "width": 544.0,
+        "height": 257.0,
+        "pos": [
+          960.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "filtered",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "outlier_mask",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "action": "Mask (Insert NaNs)",
+          "axis": -1,
+          "threshold": 3.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "c300e2e9-237c-4d4a-a965-250931007bb3",
+        "class": "NumpyZScoreFilterNode",
+        "title": "Z-Score Filter",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            520.0
+          ],
+          "size": [
+            544.0,
+            257.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "filtered",
+            "NdArray"
+          ],
+          [
+            "outlier_mask",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "action": "Mask (Insert NaNs)",
+          "axis": -1,
+          "threshold": 3.0
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "c043cfde-cfce-4b4a-b737-f7722494d189",
+      "class": "NumpyRange1DNode",
+      "suite": "weave.plugins.numpy.nodes.range",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c043cfde-cfce-4b4a-b737-f7722494d189",
+        "title": "Numpy Range 1D",
+        "width": 310.0,
+        "height": 386.0,
+        "pos": [
+          1280.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "start",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "stop",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "step",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "num",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "mode": "arange",
+          "dtype": "float64",
+          "start": 0.0,
+          "stop": 5.0,
+          "step": 1.0,
+          "num": 50
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "c043cfde-cfce-4b4a-b737-f7722494d189",
+        "class": "NumpyRange1DNode",
+        "title": "Numpy Range 1D",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            520.0
+          ],
+          "size": [
+            310.0,
+            386.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "start",
+            "Float"
+          ],
+          [
+            "stop",
+            "Float"
+          ],
+          [
+            "step",
+            "Float"
+          ],
+          [
+            "num",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "mode": "arange",
+          "dtype": "float64",
+          "start": 0.0,
+          "stop": 5.0,
+          "step": 1.0,
+          "num": 50
+        }
+      }
+    },
+    {
+      "id": "26c222df-88bb-49b3-bc69-eac12a8666b4",
+      "class": "NumpyRange2DNode",
+      "suite": "weave.plugins.numpy.nodes.range",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "26c222df-88bb-49b3-bc69-eac12a8666b4",
+        "title": "Numpy Range 2D",
+        "width": 334.0,
+        "height": 685.0,
+        "pos": [
+          1600.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "start_0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "stop_0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "step_0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "num_0",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "start_1",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "stop_1",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "step_1",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "num_1",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "mode": "arange",
+          "result_mode": "meshgrid_x",
+          "dtype": "float64",
+          "start_0": 0.0,
+          "stop_0": 10.0,
+          "step_0": 1.0,
+          "num_0": 50,
+          "start_1": 0.0,
+          "stop_1": 10.0,
+          "step_1": 1.0,
+          "num_1": 50
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "26c222df-88bb-49b3-bc69-eac12a8666b4",
+        "class": "NumpyRange2DNode",
+        "title": "Numpy Range 2D",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            520.0
+          ],
+          "size": [
+            334.0,
+            685.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "start_0",
+            "Float"
+          ],
+          [
+            "stop_0",
+            "Float"
+          ],
+          [
+            "step_0",
+            "Float"
+          ],
+          [
+            "num_0",
+            "Int"
+          ],
+          [
+            "start_1",
+            "Float"
+          ],
+          [
+            "stop_1",
+            "Float"
+          ],
+          [
+            "step_1",
+            "Float"
+          ],
+          [
+            "num_1",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "mode": "arange",
+          "result_mode": "meshgrid_x",
+          "dtype": "float64",
+          "start_0": 0.0,
+          "stop_0": 10.0,
+          "step_0": 1.0,
+          "num_0": 50,
+          "start_1": 0.0,
+          "stop_1": 10.0,
+          "step_1": 1.0,
+          "num_1": 50
+        }
+      }
+    },
+    {
+      "id": "568deac5-fcf2-43eb-b5b5-a0533340f83c",
+      "class": "NumpyRangeNDNode",
+      "suite": "weave.plugins.numpy.nodes.range_nd",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "568deac5-fcf2-43eb-b5b5-a0533340f83c",
+        "title": "Range ND",
+        "width": 382.0,
+        "height": 513.0,
+        "pos": [
+          1920.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "dims",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "Start 0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "Stop 0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "Step 0",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "Num 0",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "array",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "dims": 1,
+          "gen_mode": "arange",
+          "result_mode": "shape_fill",
+          "fill_type": "zeros",
+          "fill_value": 0.0,
+          "dtype": "float64",
+          "Start 0": 0.0,
+          "Stop 0": 10.0,
+          "Step 0": 1.0,
+          "Num 0": 10
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "dims": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "568deac5-fcf2-43eb-b5b5-a0533340f83c",
+        "class": "NumpyRangeNDNode",
+        "title": "Range ND",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            520.0
+          ],
+          "size": [
+            382.0,
+            513.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "dims",
+            "Int"
+          ],
+          [
+            "Start 0",
+            "Float"
+          ],
+          [
+            "Stop 0",
+            "Float"
+          ],
+          [
+            "Step 0",
+            "Float"
+          ],
+          [
+            "Num 0",
+            "Int"
+          ]
+        ],
+        "outputs": [
+          [
+            "array",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "dims": 1,
+          "gen_mode": "arange",
+          "result_mode": "shape_fill",
+          "fill_type": "zeros",
+          "fill_value": 0.0,
+          "dtype": "float64",
+          "Start 0": 0.0,
+          "Stop 0": 10.0,
+          "Step 0": 1.0,
+          "Num 0": 10
+        },
+        "facts": {
+          "dims": 1
+        }
+      }
+    },
+    {
+      "id": "19520231-0a2c-47c6-9f82-419801e1af42",
+      "class": "NumpyReductionNode",
+      "suite": "weave.plugins.numpy.nodes.reduction",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "19520231-0a2c-47c6-9f82-419801e1af42",
+        "title": "Numpy Reductions",
+        "width": 376.0,
+        "height": 195.0,
+        "pos": [
+          2240.0,
+          520.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Max",
+          "dtype": "Auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "19520231-0a2c-47c6-9f82-419801e1af42",
+        "class": "NumpyReductionNode",
+        "title": "Numpy Reductions",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            520.0
+          ],
+          "size": [
+            376.0,
+            195.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Max",
+          "dtype": "Auto"
+        }
+      }
+    },
+    {
+      "id": "9e2ad3d9-e828-4427-9f96-5e59e6f450cc",
+      "class": "NumpyMovingAverageNode",
+      "suite": "weave.plugins.numpy.nodes.rolling",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "9e2ad3d9-e828-4427-9f96-5e59e6f450cc",
+        "title": "Moving Average",
+        "width": 520.0,
+        "height": 249.0,
+        "pos": [
+          0.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "SMA (Simple)",
+          "axis": -1,
+          "window": 3,
+          "padding": "Valid (Shrinks Array)"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "9e2ad3d9-e828-4427-9f96-5e59e6f450cc",
+        "class": "NumpyMovingAverageNode",
+        "title": "Moving Average",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            780.0
+          ],
+          "size": [
+            520.0,
+            249.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "SMA (Simple)",
+          "axis": -1,
+          "window": 3,
+          "padding": "Valid (Shrinks Array)"
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "1e24628b-52cd-4d9b-ad66-382fa6a26ca7",
+      "class": "NumpyRollingAggregationNode",
+      "suite": "weave.plugins.numpy.nodes.rolling",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "1e24628b-52cd-4d9b-ad66-382fa6a26ca7",
+        "title": "Rolling Aggregation",
+        "width": 520.0,
+        "height": 249.0,
+        "pos": [
+          320.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Sum",
+          "axis": -1,
+          "window": 3,
+          "padding": "Valid (Shrinks Array)"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "1e24628b-52cd-4d9b-ad66-382fa6a26ca7",
+        "class": "NumpyRollingAggregationNode",
+        "title": "Rolling Aggregation",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            780.0
+          ],
+          "size": [
+            520.0,
+            249.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Sum",
+          "axis": -1,
+          "window": 3,
+          "padding": "Valid (Shrinks Array)"
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "ebd72962-971f-459f-9205-232db03e39a9",
+      "class": "NumpySignalGenerator2DNode",
+      "suite": "weave.plugins.numpy.nodes.signal_generator",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "ebd72962-971f-459f-9205-232db03e39a9",
+        "title": "Signal Generator 2D",
+        "width": 556.0,
+        "height": 765.0,
+        "pos": [
+          640.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "n_signals",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "n_samples",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "phase_shift_row",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "sample_rate",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "frequency",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "amplitude",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "offset",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "phase",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "duty_cycle",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "width",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "f_end",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "time",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "signal",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "signal_type": "sine",
+          "dtype": "float64",
+          "n_signals": 8,
+          "phase_shift_row": 0.0,
+          "n_samples": 1000,
+          "sample_rate": 1000.0,
+          "amplitude": 1.0,
+          "offset": 0.0,
+          "frequency": 1.0,
+          "phase": 0.0,
+          "duty_cycle": 0.5,
+          "width": 0.1,
+          "f_end": 100.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "ebd72962-971f-459f-9205-232db03e39a9",
+        "class": "NumpySignalGenerator2DNode",
+        "title": "Signal Generator 2D",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            780.0
+          ],
+          "size": [
+            556.0,
+            765.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "n_signals",
+            "Int"
+          ],
+          [
+            "n_samples",
+            "Int"
+          ],
+          [
+            "phase_shift_row",
+            "Float"
+          ],
+          [
+            "sample_rate",
+            "Float"
+          ],
+          [
+            "frequency",
+            "Float"
+          ],
+          [
+            "amplitude",
+            "Float"
+          ],
+          [
+            "offset",
+            "Float"
+          ],
+          [
+            "phase",
+            "Float"
+          ],
+          [
+            "duty_cycle",
+            "Float"
+          ],
+          [
+            "width",
+            "Float"
+          ],
+          [
+            "f_end",
+            "Float"
+          ]
+        ],
+        "outputs": [
+          [
+            "time",
+            "NdArray"
+          ],
+          [
+            "signal",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "signal_type": "sine",
+          "dtype": "float64",
+          "n_signals": 8,
+          "phase_shift_row": 0.0,
+          "n_samples": 1000,
+          "sample_rate": 1000.0,
+          "amplitude": 1.0,
+          "offset": 0.0,
+          "frequency": 1.0,
+          "phase": 0.0,
+          "duty_cycle": 0.5,
+          "width": 0.1,
+          "f_end": 100.0
+        }
+      }
+    },
+    {
+      "id": "716f0cd0-8ad3-4300-987a-bce750304e46",
+      "class": "NumpySignalGeneratorNode",
+      "suite": "weave.plugins.numpy.nodes.signal_generator",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "716f0cd0-8ad3-4300-987a-bce750304e46",
+        "title": "Signal Generator",
+        "width": 436.0,
+        "height": 670.0,
+        "pos": [
+          960.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "n_samples",
+            "datatype": "int",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "sample_rate",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "frequency",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "amplitude",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "offset",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "phase",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "duty_cycle",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "width",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "f_end",
+            "datatype": "float",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "time",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "signal",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "signal_type": "square",
+          "dtype": "float64",
+          "n_samples": 64,
+          "sample_rate": 1000.0,
+          "amplitude": 1.0,
+          "offset": 0.0,
+          "frequency": 1.0,
+          "phase": 0.0,
+          "duty_cycle": 0.5,
+          "width": 0.1,
+          "f_end": 100.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "716f0cd0-8ad3-4300-987a-bce750304e46",
+        "class": "NumpySignalGeneratorNode",
+        "title": "Signal Generator",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            780.0
+          ],
+          "size": [
+            436.0,
+            670.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "n_samples",
+            "Int"
+          ],
+          [
+            "sample_rate",
+            "Float"
+          ],
+          [
+            "frequency",
+            "Float"
+          ],
+          [
+            "amplitude",
+            "Float"
+          ],
+          [
+            "offset",
+            "Float"
+          ],
+          [
+            "phase",
+            "Float"
+          ],
+          [
+            "duty_cycle",
+            "Float"
+          ],
+          [
+            "width",
+            "Float"
+          ],
+          [
+            "f_end",
+            "Float"
+          ]
+        ],
+        "outputs": [
+          [
+            "time",
+            "NdArray"
+          ],
+          [
+            "signal",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "signal_type": "square",
+          "dtype": "float64",
+          "n_samples": 64,
+          "sample_rate": 1000.0,
+          "amplitude": 1.0,
+          "offset": 0.0,
+          "frequency": 1.0,
+          "phase": 0.0,
+          "duty_cycle": 0.5,
+          "width": 0.1,
+          "f_end": 100.0
+        }
+      }
+    },
+    {
+      "id": "76edb8be-83a5-4870-91b5-e57a6493b4aa",
+      "class": "NumpyArraySlicerNode",
+      "suite": "weave.plugins.numpy.nodes.slicer",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "76edb8be-83a5-4870-91b5-e57a6493b4aa",
+        "title": "Array Slicer",
+        "width": 290.0,
+        "height": 115.0,
+        "pos": [
+          1280.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "shape": []
+          }
+        }
+      },
+      "document": {
+        "uid": "76edb8be-83a5-4870-91b5-e57a6493b4aa",
+        "class": "NumpyArraySlicerNode",
+        "title": "Array Slicer",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1280.0,
+            780.0
+          ],
+          "size": [
+            290.0,
+            115.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {},
+        "facts": {
+          "shape": []
+        }
+      }
+    },
+    {
+      "id": "17d2921f-3f50-4c36-a7a2-d83f02007ac3",
+      "class": "NumpyAdvancedStatisticsNode",
+      "suite": "weave.plugins.numpy.nodes.statistics",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "17d2921f-3f50-4c36-a7a2-d83f02007ac3",
+        "title": "Advanced Statistics",
+        "width": 484.0,
+        "height": 243.0,
+        "pos": [
+          1600.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Mean",
+          "ignore_nan": true,
+          "axis": -1,
+          "keepdims": "False",
+          "percentile": 50.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        },
+        "structure": {
+          "facts": {
+            "ndim": 1
+          }
+        }
+      },
+      "document": {
+        "uid": "17d2921f-3f50-4c36-a7a2-d83f02007ac3",
+        "class": "NumpyAdvancedStatisticsNode",
+        "title": "Advanced Statistics",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1600.0,
+            780.0
+          ],
+          "size": [
+            484.0,
+            243.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Mean",
+          "ignore_nan": true,
+          "axis": -1,
+          "keepdims": "False",
+          "percentile": 50.0
+        },
+        "facts": {
+          "ndim": 1
+        }
+      }
+    },
+    {
+      "id": "323ed006-811a-4ac3-9825-8fbc8bd60634",
+      "class": "NumpyBasicStatisticsNode",
+      "suite": "weave.plugins.numpy.nodes.statistics",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "323ed006-811a-4ac3-9825-8fbc8bd60634",
+        "title": "Basic Statistics",
+        "width": 316.0,
+        "height": 218.0,
+        "pos": [
+          1920.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Mean",
+          "ignore_nan": true,
+          "percentile": 50.0
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "323ed006-811a-4ac3-9825-8fbc8bd60634",
+        "class": "NumpyBasicStatisticsNode",
+        "title": "Basic Statistics",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            1920.0,
+            780.0
+          ],
+          "size": [
+            316.0,
+            218.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Mean",
+          "ignore_nan": true,
+          "percentile": 50.0
+        }
+      }
+    },
+    {
+      "id": "c7121e49-d834-45c1-8d10-5605d1a73930",
+      "class": "NumpyTableViewNode",
+      "suite": "weave.plugins.numpy.nodes.tableview",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "c7121e49-d834-45c1-8d10-5605d1a73930",
+        "title": "Table View",
+        "width": 237.13333333333333,
+        "height": 253.0,
+        "pos": [
+          2240.0,
+          780.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "c7121e49-d834-45c1-8d10-5605d1a73930",
+        "class": "NumpyTableViewNode",
+        "title": "Table View",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            2240.0,
+            780.0
+          ],
+          "size": [
+            237.13333333333333,
+            253.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [],
+        "params": {}
+      }
+    },
+    {
+      "id": "510fc817-6684-40b1-910d-008f86fe1d7b",
+      "class": "NumpyUnaryMathNode",
+      "suite": "weave.plugins.numpy.nodes.unary_math",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "510fc817-6684-40b1-910d-008f86fe1d7b",
+        "title": "Numpy Unary Math",
+        "width": 376.0,
+        "height": 181.0,
+        "pos": [
+          0.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "A",
+            "datatype": "ndarray",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "result",
+            "datatype": "ndarray",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "op": "Sin",
+          "dtype": "Auto"
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "510fc817-6684-40b1-910d-008f86fe1d7b",
+        "class": "NumpyUnaryMathNode",
+        "title": "Numpy Unary Math",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            0.0,
+            1040.0
+          ],
+          "size": [
+            376.0,
+            181.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "A",
+            "NdArray"
+          ]
+        ],
+        "outputs": [
+          [
+            "result",
+            "NdArray"
+          ]
+        ],
+        "params": {
+          "op": "Sin",
+          "dtype": "Auto"
+        }
+      }
+    },
+    {
+      "id": "e7d0bb66-f329-4519-9651-5ba634b448f8",
+      "class": "PolarsExcelReaderNode",
+      "suite": "weave.plugins.polars.nodes.excel",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "e7d0bb66-f329-4519-9651-5ba634b448f8",
+        "title": "Excel Reader",
+        "width": 330.0,
+        "height": 224.0,
+        "pos": [
+          320.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "path",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "sheet",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "table",
+            "datatype": "dataframe",
+            "is_output": true,
+            "description": ""
+          },
+          {
+            "name": "sheets",
+            "datatype": "list",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "path": "",
+          "sheet": "",
+          "has_header": false
+        },
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "e7d0bb66-f329-4519-9651-5ba634b448f8",
+        "class": "PolarsExcelReaderNode",
+        "title": "Excel Reader",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            320.0,
+            1040.0
+          ],
+          "size": [
+            330.0,
+            224.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "path",
+            "FilePath"
+          ],
+          [
+            "sheet",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "table",
+            "DataFrame"
+          ],
+          [
+            "sheets",
+            "List"
+          ]
+        ],
+        "params": {
+          "path": "",
+          "sheet": "",
+          "has_header": false
+        }
+      }
+    },
+    {
+      "id": "205395c5-c364-4dd2-957c-069eb221694f",
+      "class": "PolarsExcelWriterNode",
+      "suite": "weave.plugins.polars.nodes.excel",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "205395c5-c364-4dd2-957c-069eb221694f",
+        "title": "Excel Writer",
+        "width": 352.0,
+        "height": 312.0,
+        "pos": [
+          640.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "table",
+            "datatype": "dataframe",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "target",
+            "datatype": "filepath",
+            "is_output": false,
+            "description": ""
+          },
+          {
+            "name": "sheet",
+            "datatype": "string",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "path",
+            "datatype": "filepath",
+            "is_output": true,
+            "description": ""
+          }
+        ],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 1,
+        "widget_data": {
+          "target": "",
+          "sheet": "Results",
+          "writer": "auto",
+          "autofit": false
+        },
+        "dataflow": {
+          "manual_mode": true,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "205395c5-c364-4dd2-957c-069eb221694f",
+        "class": "PolarsExcelWriterNode",
+        "title": "Excel Writer",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            640.0,
+            1040.0
+          ],
+          "size": [
+            352.0,
+            312.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "table",
+            "DataFrame"
+          ],
+          [
+            "target",
+            "FilePath"
+          ],
+          [
+            "sheet",
+            "String"
+          ]
+        ],
+        "outputs": [
+          [
+            "path",
+            "FilePath"
+          ]
+        ],
+        "params": {
+          "target": "",
+          "sheet": "Results",
+          "writer": "auto",
+          "autofit": false,
+          "btn_save": "Save"
+        }
+      }
+    },
+    {
+      "id": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
+      "class": "PolarsTableViewNode",
+      "suite": "weave.plugins.polars.nodes.tableview",
+      "version": 1,
+      "state_api": 1,
+      "state": {
+        "id": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
+        "title": "Polars Table",
+        "width": 263.1333333333333,
+        "height": 269.0,
+        "pos": [
+          960.0,
+          1040.0
+        ],
+        "colors": {
+          "header_bg": null,
+          "header_color_index": null,
+          "body_bg": null,
+          "header_outline": null,
+          "body_outline": null
+        },
+        "inputs": [
+          {
+            "name": "table",
+            "datatype": "dataframe",
+            "is_output": false,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "minimized": false,
+        "node_state": 0,
+        "vertical_size_policy": 0,
+        "widget_data": {},
+        "dataflow": {
+          "manual_mode": false,
+          "disabled_behavior": "USE_NONE",
+          "port_defaults": {}
+        }
+      },
+      "document": {
+        "uid": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
+        "class": "PolarsTableViewNode",
+        "title": "Polars Table",
+        "state": "NORMAL",
+        "recorded": true,
+        "meta": {
+          "pos": [
+            960.0,
+            1040.0
+          ],
+          "size": [
+            263.1333333333333,
+            269.0
+          ],
+          "minimized": false,
+          "color": null
+        },
+        "inputs": [
+          [
+            "table",
+            "DataFrame"
+          ]
+        ],
+        "outputs": [],
+        "params": {}
+      }
+    }
+  ],
+  "connections": [
+    {
+      "source_node_id": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
+      "target_node_id": "19520231-0a2c-47c6-9f82-419801e1af42",
+      "source_port_name": "result",
+      "target_port_name": "A",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "716f0cd0-8ad3-4300-987a-bce750304e46",
+      "target_node_id": "70733e7b-aea4-4f20-9e1c-0b9f7fc78041",
+      "source_port_name": "signal",
+      "target_port_name": "A",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "c043cfde-cfce-4b4a-b737-f7722494d189",
+      "target_node_id": "323ed006-811a-4ac3-9825-8fbc8bd60634",
+      "source_port_name": "array",
+      "target_port_name": "A",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "c043cfde-cfce-4b4a-b737-f7722494d189",
+      "target_node_id": "c7121e49-d834-45c1-8d10-5605d1a73930",
+      "source_port_name": "array",
+      "target_port_name": "A",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "e7d0bb66-f329-4519-9651-5ba634b448f8",
+      "target_node_id": "19d8330a-f282-4aed-9f8a-eaf2091acb7f",
+      "source_port_name": "table",
+      "target_port_name": "table",
+      "type": "NodeTrace"
+    },
+    {
+      "source_node_id": "e7d0bb66-f329-4519-9651-5ba634b448f8",
+      "target_node_id": "205395c5-c364-4dd2-957c-069eb221694f",
+      "source_port_name": "table",
+      "target_port_name": "table",
+      "type": "NodeTrace"
+    }
+  ]
+}

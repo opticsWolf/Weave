@@ -1,0 +1,17 @@
+[package]
+name = "fn-guest"
+version = "0.1.0"
+edition = "2021"
+
+# A weave-fn 1.0 function component for the provider tests, built for
+# wasm32-wasip2 (`tests/function.rs` stages it under target/p4-guests with
+# the workspace's Cargo.lock and the contract's WIT in `wit/`).
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.46"
+serde_json = "1"
+
+[workspace]

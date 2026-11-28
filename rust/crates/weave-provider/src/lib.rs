@@ -34,6 +34,8 @@ pub mod process;
 pub mod prove;
 #[cfg(feature = "wasm")]
 pub mod wasm;
+#[cfg(feature = "wasm")]
+pub mod function;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

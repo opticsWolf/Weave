@@ -1951,6 +1951,39 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
 }
 
 #[gpui_kit::test]
+fn v6_sessions_of_the_library_and_the_suites_open_drawn_and_round_trip(cx: &mut TestAppContext) {
+    let dir = scratch_dir("v6");
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
+    let mut s = open(cx, Box::new(Local::native()));
+    for name in ["weave-stdlib/tests/fixtures/v6_library.weave", "weave-control/tests/fixtures/v6_suites.weave"] {
+        let file = crates.join(name);
+        let name = file.file_name().unwrap().to_str().unwrap();
+        s.view.update(&mut s.vcx, |w, cx| w.open_path(&file, cx)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        refresh(&mut s);
+        let uids: Vec<String> = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes.keys().cloned().collect());
+        assert!(!uids.is_empty(), "{name}");
+        for uid in &uids {
+            assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{name}: {uid} is a ghost");
+        }
+        let copy = dir.join(name);
+        s.view.update(&mut s.vcx, |w, cx| w.save_to(&copy, cx)).unwrap();
+        let first = std::fs::read_to_string(&copy).unwrap();
+        s.view.update(&mut s.vcx, |w, cx| w.open_path(&copy, cx)).unwrap();
+        refresh(&mut s);
+        assert_eq!(node_count(&mut s), uids.len(), "{name}");
+        s.view.update(&mut s.vcx, |w, cx| w.save_to(&copy, cx)).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), first, "{name}: byte-stable");
+    }
+    // The Polars and function nodes are placed and drawn with their forms.
+    for kind in ["PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"] {
+        let uid = add(&mut s, kind, [40.0, 600.0], json!({}));
+        assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(&uid)), "{kind}");
+        assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{kind} drawn");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui_kit::test]
 fn unsaved_changes_are_asked_about_before_new_and_before_the_window_closes(cx: &mut TestAppContext) {
     let dir = scratch_dir("ask");
     let mut s = open(cx, Box::new(Local::native()));

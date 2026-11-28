@@ -1,0 +1,380 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Pearson (1D Pairwise)",
+    "description": "",
+    "kind": "choice",
+    "label": "Method",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Pearson (1D Pairwise)",
+      "value": "Pearson (1D Pairwise)"
+     },
+     {
+      "label": "Spearman (1D Pairwise)",
+      "value": "Spearman (1D Pairwise)"
+     },
+     {
+      "label": "Kendall Tau (1D Pairwise)",
+      "value": "Kendall Tau (1D Pairwise)"
+     },
+     {
+      "label": "Pearson Matrix (2D)",
+      "value": "Pearson Matrix (2D)"
+     },
+     {
+      "label": "Spearman Matrix (2D)",
+      "value": "Spearman Matrix (2D)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   }
+  ],
+  "kind": "NumpyCorrelationNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Pearson, Spearman, and Kendall Tau correlation with p-values",
+   "icon": "chart-covariate",
+   "name": "Correlation",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "statistics",
+    "correlation",
+    "pearson",
+    "spearman"
+   ],
+   "title": "Correlation",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.correlation",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "statistic"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "p_value"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:fb756fa1bda9a988064b6c33eae2dcac774b36266e2dd40dec4f79849c72c5a0"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "True (Rows are variables)",
+    "description": "",
+    "kind": "choice",
+    "label": "Rowvar",
+    "name": "rowvar",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "True (Rows are variables)",
+      "value": "True (Rows are variables)"
+     },
+     {
+      "label": "False (Columns are variables)",
+      "value": "False (Columns are variables)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Sample (N-1)",
+    "description": "",
+    "kind": "choice",
+    "label": "Normalization",
+    "name": "bias",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Sample (N-1)",
+      "value": "Sample (N-1)"
+     },
+     {
+      "label": "Population (N)",
+      "value": "Population (N)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   }
+  ],
+  "kind": "NumpyCovarianceNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Computes the covariance matrix with bias and rowvar controls",
+   "icon": "chart-covariate",
+   "name": "Covariance Matrix",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "statistics",
+    "covariance",
+    "matrix",
+    "variance"
+   ],
+   "title": "Covariance Matrix",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.correlation",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "covariance"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:3bd94dd84e0df9ba3e6cb37f8237a095057a4764a69b7528371ba92292e30745"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "full",
+    "description": "",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "full",
+      "value": "full"
+     },
+     {
+      "label": "valid",
+      "value": "valid"
+     },
+     {
+      "label": "same",
+      "value": "same"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "",
+    "kind": "choice",
+    "label": "Method",
+    "name": "method",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "label": "fft",
+      "value": "fft"
+     },
+     {
+      "label": "direct",
+      "value": "direct"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   }
+  ],
+  "kind": "NumpyCrossCorrelationNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Signal cross-correlation of two sequences with computed lags",
+   "icon": "chart-covariate",
+   "name": "Cross-Correlation",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "signal",
+    "cross-correlation",
+    "lags",
+    "time-series"
+   ],
+   "title": "Cross-Correlation",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.correlation",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "correlation"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "lags"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:b68b953ac6f0534c317bd1918a3bab3aa18d3dadf4b6a269a07a8ef30db71f79"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

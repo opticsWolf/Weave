@@ -1,0 +1,181 @@
+[
+ {
+  "sheet": "",
+  "has_header": true,
+  "columns": [
+   "n",
+   "x",
+   "name",
+   "flag",
+   "mixed",
+   "__UNNAMED__5",
+   "n_1",
+   "when",
+   "blank",
+   "day",
+   "whole"
+  ],
+  "dtypes": [
+   "Int64",
+   "Float64",
+   "String",
+   "Boolean",
+   "String",
+   "Int64",
+   "Int64",
+   "Datetime(time_unit='ms', time_zone=None)",
+   "String",
+   "Date",
+   "Int64"
+  ],
+  "cells": [
+   [
+    "1",
+    "1.5",
+    "a",
+    "True",
+    "1",
+    "7",
+    "10",
+    "2024-01-02 03:04:05",
+    null,
+    "2024-05-06",
+    "2"
+   ],
+   [
+    "2",
+    null,
+    "b",
+    "False",
+    "two",
+    "8",
+    "11",
+    "2024-02-03 00:00:00.250000",
+    null,
+    "2024-05-07",
+    null
+   ],
+   [
+    "3",
+    "2.25",
+    null,
+    "True",
+    "3.5",
+    "9",
+    "12",
+    null,
+    null,
+    null,
+    "-4"
+   ]
+  ]
+ },
+ {
+  "sheet": "Data",
+  "has_header": false,
+  "columns": [
+   "column_1",
+   "column_2",
+   "column_3",
+   "column_4",
+   "column_5",
+   "column_6",
+   "column_7",
+   "column_8",
+   "column_9",
+   "column_10",
+   "column_11",
+   "column_12"
+  ],
+  "dtypes": [
+   "String",
+   "String",
+   "String",
+   "String",
+   "String",
+   "Int64",
+   "String",
+   "String",
+   "String",
+   "String",
+   "String",
+   "String"
+  ],
+  "cells": [
+   [
+    "n",
+    "x",
+    "name",
+    "flag",
+    "mixed",
+    null,
+    "n",
+    "when",
+    "blank",
+    "day",
+    null,
+    "whole"
+   ],
+   [
+    "1",
+    "1.5",
+    "a",
+    "true",
+    "1",
+    "7",
+    "10",
+    "2024-01-02 03:04:05",
+    null,
+    "2024-05-06 00:00:00",
+    null,
+    "2"
+   ],
+   [
+    "2",
+    null,
+    "b",
+    "false",
+    "two",
+    "8",
+    "11",
+    "2024-02-03 00:00:00.250",
+    null,
+    "2024-05-07 00:00:00",
+    null,
+    null
+   ],
+   [
+    "3",
+    "2.25",
+    null,
+    "true",
+    "3.5",
+    "9",
+    "12",
+    null,
+    null,
+    null,
+    null,
+    "-4"
+   ]
+  ]
+ },
+ {
+  "sheet": "Second",
+  "has_header": true,
+  "columns": [
+   "only"
+  ],
+  "dtypes": [
+   "Int64"
+  ],
+  "cells": [
+   [
+    "42"
+   ],
+   [
+    "1234567"
+   ]
+  ]
+ }
+]

@@ -14,7 +14,9 @@ crate-type = ["cdylib"]
 [dependencies]
 weave-core = { path = "../weave-core" }
 weave-lint = { path = "../weave-lint" }
-weave-control = { path = "../weave-control" }
+# The standard library only: weave_rs serves the Python session, whose
+# NumPy and Polars nodes are V6's own.
+weave-control = { path = "../weave-control", default-features = false, features = ["stdlib"] }
 weave-contracts = { path = "../weave-contracts" }
 weave-plugin = { path = "../weave-plugin" }
 weave-provider = { path = "../weave-provider", default-features = false }

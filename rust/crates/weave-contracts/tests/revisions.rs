@@ -46,6 +46,18 @@ fn every_revision_of_the_kernel_contract_is_a_wit_package() {
 }
 
 #[test]
+fn the_function_contract_is_a_wit_package() {
+    for rev in revisions("weave-fn") {
+        let (resolve, id) = package(rev);
+        assert_eq!(resolve.packages[id].name.to_string(), format!("weave:fn@{}.{}.0", rev.major, rev.minor));
+        let world = resolve.select_world(&[id], Some("tool-component")).expect("the tool-component world");
+        let exports: Vec<String> =
+            resolve.worlds[world].exports.keys().map(|k| resolve.name_world_key(k)).collect();
+        assert_eq!(exports, ["list-functions", "call"]);
+    }
+}
+
+#[test]
 fn the_plugin_schema_is_json() {
     for rev in revisions("weave-plugin") {
         let schema: serde_json::Value = serde_json::from_str(rev.file("manifest.schema.json").unwrap()).unwrap();
@@ -75,7 +87,13 @@ fn a_stable_revision_binds_and_others_say_why_not() {
 
 fn package(rev: &weave_contracts::Revision) -> (wit_parser::Resolve, wit_parser::PackageId) {
     let mut resolve = wit_parser::Resolve::default();
-    let dir = std::env::temp_dir().join(format!("weave-wit-pkg-{}-{}-{}", rev.major, rev.minor, std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "weave-wit-pkg-{}-{}-{}-{}",
+        rev.contract,
+        rev.major,
+        rev.minor,
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     for f in rev.files.iter().filter(|f| f.name.ends_with(".wit")) {

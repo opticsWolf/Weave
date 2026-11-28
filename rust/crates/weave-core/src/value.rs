@@ -31,6 +31,25 @@ pub trait Opaque: Send + Sync + fmt::Debug {
     fn to_native(&self) -> Option<Value> {
         None
     }
+    /// The value as a table read cell by cell (a native DataFrame), so a
+    /// table display can show it a window at a time without knowing its
+    /// type. Must not call into a host: it is read while the graph is held.
+    fn as_table(&self) -> Option<&dyn Table> {
+        None
+    }
+}
+
+/// A table a value holds: named, typed columns of equal length, read
+/// one cell at a time ([`Opaque::as_table`]).
+pub trait Table {
+    /// The number of rows.
+    fn rows(&self) -> usize;
+    /// The column names, in order.
+    fn columns(&self) -> Vec<String>;
+    /// Each column's type, as its library names it (`"Int64"`).
+    fn dtypes(&self) -> Vec<String>;
+    /// The cell at *row*, *col* as the table view shows it.
+    fn cell_text(&self, row: usize, col: usize) -> String;
 }
 
 /// A value on a wire, in a cache or in a parameter.

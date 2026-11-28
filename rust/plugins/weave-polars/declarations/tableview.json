@@ -1,0 +1,75 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "columns": [],
+    "datatype": "string",
+    "default": [],
+    "description": "",
+    "format": "table",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "table_data",
+    "persisted": false,
+    "role": "DISPLAY"
+   },
+   {
+    "datatype": "string",
+    "default": "empty",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "shape",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "dataframe",
+    "description": "",
+    "name": "table"
+   }
+  ],
+  "kind": "PolarsTableViewNode",
+  "language": "python",
+  "meta": {
+   "class": "Polars",
+   "description": "Basic spreadsheet-style view of a Polars DataFrame — lazy cells, no upfront materialization. A Dict, List, JSON or NdArray upstream is converted by the wire.",
+   "icon": "table",
+   "name": "Polars Table",
+   "subclass": "Display",
+   "supersedes": [],
+   "tags": [
+    "display",
+    "table",
+    "view",
+    "polars",
+    "dataframe",
+    "data",
+    "grid"
+   ],
+   "title": "Polars Table",
+   "version": null
+  },
+  "module": "weave.plugins.polars.nodes.tableview",
+  "native_kernel": null,
+  "outputs": [],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:bb6d052ae8bc2c163a95a9a4e5c36c85cba33ddd593a525ac7328d1d8ed0b28b"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

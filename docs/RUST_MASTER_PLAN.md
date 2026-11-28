@@ -414,7 +414,37 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
          - `GenericDisplayNode`'s `on_stream` preview, which has no Rust hook yet.
        - **Differs from V6:** `MarkdownDisplayNode`'s HTML comes from the `markdown` crate, not V6's own converter, so it can differ in detail.
   2. **Phase 2b — `plugins/weave-numpy` (33 nodes) & `plugins/weave-polars` (3 nodes):** Port the NumPy and Polars suites natively to Rust (`weave-array` + `ndarray` + `realfft` + `statrs`, and `polars` + `calamine` + `rust_xlsxwriter` with native `$table` windowing in `weave-control`).
+     - **Status: done.**
+       - **The port.** All 33 NumPy nodes live in `crates/weave-numpy`, and all 3 Polars nodes in `plugins/weave-polars`. They keep V6's class names and saved state, checked against `node_state_manifest.json`. Parity tests compare them with V6 output.
+       - **Linked in.** `weave-control`'s default features `numpy` and `polars` add them to `host_catalog()`, so `weave-gpui`, `weave-view` (`local`) and `weave-dev` get them. `weave_rs` keeps only `stdlib`, because the Python session runs V6's own suites.
+       - **The proof.** `weave-control/tests/v6_suites.rs` loads a session V6 saved (`tests/fixtures/v6_suites.weave`, one of every NumPy and Polars node, wired and edited, written by `make_v6_suites_session.py`). It checks:
+         - there are no stand-ins, and every wire holds;
+         - the edits evaluate;
+         - every node's document part matches V6's;
+         - save, load, save gives the same bytes.
+
+         The `weave-gpui` shell test opens this session and `v6_library.weave` with no ghosts, and round-trips both byte-stable.
+       - **Native tables.** A DataFrame is a native `Frame`, exposed through the core's `Table` hook (`Opaque::as_table`). `weave-control` windows it for `$table` / `node.table` without a polars dependency.
+       - **Differs from the plan:**
+         - There is no Rust `polars` crate. `calamine` reads, following fastexcel's and `read_excel`'s rules: header names, a single type per column (mixed columns become strings), dropping empty columns and rows, whole floats becoming Int64, and all-midnight datetimes becoming Date. Parity is checked against a workbook and frame that V6 polars made.
+         - `rust_xlsxwriter` writes for every `writer` choice, and the status says so. V6's polars reads its files back with the same types and values.
+         - `weave-numpy` sits in `crates/`, not `plugins/`.
   3. **Phase 2c — `weave:fn@1.0` WASM Function Runner (`M6` Core):** Ship `WasmFunctionNode` and `weave:fn@1.0` host support in `weave-provider` (shared with Silk's `ToolLoader`).
+     - **Status: done.**
+       - **The contract.** `weave-contracts/contracts/weave-fn/1.0/fn.wit` is a frozen Stable revision. World `tool-component` exports `list-functions` and `call(name, args-json) -> result<string, string>`.
+         - The `fn-decl` record sits in the world, not in an interface: wasmtime's `bindgen!` rejects `fn`, a Rust keyword, as a module name.
+         - The world declares no WASI imports. WASI 0.2 comes from the host's linker, as it does for `weave-node`.
+       - **The host.** `weave_provider::function::FunctionComponent` (feature `wasm`) gives every call:
+         - a fresh store and instance;
+         - WASI with no environment variables, no network unless the `Sandbox` grants hosts, and only the directories it grants;
+         - a 64 MiB memory cap and a 30 s wall-clock budget, both from `FnLimits`;
+         - epoch interruption, which also honours a cancel flag.
+       - **The node.** `WasmFunctionNode` (class `WASM`; inputs component, function, args; output result).
+         - It loads a component through a cache keyed by path, modification time and size.
+         - It lists the functions, marking side effects, and calls the chosen one (by default the first) with `args` given as a dict or as JSON text.
+         - The node has an empty sandbox. Functions with side effects still run automatically, like any node.
+         - `weave-control`'s default `wasm-fn` feature links it into the hosts.
+       - **The proof.** `weave-provider/tests/function.rs` builds a Rust guest for `wasm32-wasip2` and checks: listing and calls, a fresh instance per call, no environment and no files, a granted directory, the memory and time caps, cancellation, and the node itself.
 - **Done when:**
   - Standalone `weave-gpui.exe` (with **no Python installed and no `--legacy` flag**) opens with the full ~38-node standard library (+ 33 NumPy + 3 Polars + Veil nodes), loads existing V6 `.weave` graphs from `tests/`, evaluates them natively on `rayon`, and round-trips saved sessions cleanly.
 

@@ -1,0 +1,596 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "arange",
+    "description": "",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "option_pairs": [
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Arange",
+      "value": "arange"
+     },
+     {
+      "label": "Linspace",
+      "value": "linspace"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "float64",
+    "description": "",
+    "kind": "choice",
+    "label": "Dtype",
+    "name": "dtype",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "float64",
+      "value": "float64"
+     },
+     {
+      "label": "float32",
+      "value": "float32"
+     },
+     {
+      "label": "int64",
+      "value": "int64"
+     },
+     {
+      "label": "int32",
+      "value": "int32"
+     },
+     {
+      "label": "complex128",
+      "value": "complex128"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Start",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "start",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 10.0,
+    "description": "",
+    "kind": "float",
+    "label": "Stop",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "stop",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Step",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "step",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "arange"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 50,
+    "description": "",
+    "kind": "int",
+    "label": "Num",
+    "maximum": 1000000,
+    "minimum": 2,
+    "name": "num",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "linspace"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "start"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "stop"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "step"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "num"
+   }
+  ],
+  "kind": "NumpyRange1DNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Generates 1D numpy arrays using arange or linspace.",
+   "icon": "grid-dots",
+   "name": "Numpy Range 1D",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "array",
+    "1d",
+    "range"
+   ],
+   "title": "Numpy Range 1D",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.range",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "array"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:2b0513b22da155db20649cefeb9e121c4858c2185ed784b86c1a7d4eaf53ec07"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "arange",
+    "description": "",
+    "kind": "choice",
+    "label": "Mode",
+    "name": "mode",
+    "option_pairs": [
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Arange",
+      "value": "arange"
+     },
+     {
+      "label": "Linspace",
+      "value": "linspace"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "meshgrid_x",
+    "description": "",
+    "kind": "choice",
+    "label": "Result",
+    "name": "result_mode",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Meshgrid X",
+      "value": "meshgrid_x"
+     },
+     {
+      "label": "Meshgrid Y",
+      "value": "meshgrid_y"
+     },
+     {
+      "label": "Meshgrid Stack",
+      "value": "meshgrid_stack"
+     },
+     {
+      "label": "Outer Product",
+      "value": "outer"
+     },
+     {
+      "label": "Column Stack",
+      "value": "column_stack"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "float64",
+    "description": "",
+    "kind": "choice",
+    "label": "Dtype",
+    "name": "dtype",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "float64",
+      "value": "float64"
+     },
+     {
+      "label": "float32",
+      "value": "float32"
+     },
+     {
+      "label": "int64",
+      "value": "int64"
+     },
+     {
+      "label": "int32",
+      "value": "int32"
+     },
+     {
+      "label": "complex128",
+      "value": "complex128"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "heading",
+    "text": "Axis 0"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Start 0",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "start_0",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 10.0,
+    "description": "",
+    "kind": "float",
+    "label": "Stop 0",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "stop_0",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Step 0",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "step_0",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "arange"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 50,
+    "description": "",
+    "kind": "int",
+    "label": "Num 0",
+    "maximum": 1000000,
+    "minimum": 2,
+    "name": "num_0",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "linspace"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "heading",
+    "text": "Axis 1"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Start 1",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "start_1",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 10.0,
+    "description": "",
+    "kind": "float",
+    "label": "Stop 1",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "stop_1",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Step 1",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "step_1",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "arange"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 50,
+    "description": "",
+    "kind": "int",
+    "label": "Num 1",
+    "maximum": 1000000,
+    "minimum": 2,
+    "name": "num_1",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "mode",
+     "values": [
+      "linspace"
+     ]
+    },
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "start_0"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "stop_0"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "step_0"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "num_0"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "start_1"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "stop_1"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "step_1"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "num_1"
+   }
+  ],
+  "kind": "NumpyRange2DNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Generates 2D arrays via meshgrid, outer product, or column stack.",
+   "icon": "grid-dots",
+   "name": "Numpy Range 2D",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "array",
+    "2d",
+    "range"
+   ],
+   "title": "Numpy Range 2D",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.range",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "array"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:6f1d1bfc82ef53498db05e192e7692b1132bf1c0a0e2fec30f8fc15cbbcf6ee5"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

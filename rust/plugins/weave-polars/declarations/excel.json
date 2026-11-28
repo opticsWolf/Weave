@@ -1,0 +1,280 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "The workbook to read.",
+    "filters": [
+     "Workbooks (*.xlsx *.xlsm *.xls *.xlsb *.ods)",
+     "All Files (*)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "file",
+    "name": "path",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 600,
+    "default": "",
+    "description": "The sheet to read, by name. Empty: the first sheet. The workbook's sheets are on the sheets output and in Info.",
+    "kind": "text",
+    "label": "Sheet",
+    "name": "sheet",
+    "persisted": true,
+    "placeholder": "first sheet",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "",
+    "kind": "bool",
+    "label": null,
+    "name": "has_header",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "First row is the header"
+   },
+   {
+    "datatype": "string",
+    "default": "Pick a workbook.",
+    "description": "",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "path"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "sheet"
+   }
+  ],
+  "kind": "PolarsExcelReaderNode",
+  "language": "python",
+  "meta": {
+   "class": "Polars",
+   "description": "Reads one sheet of an xlsx, xlsm, xls, xlsb or ods workbook into a DataFrame (fastexcel), and lists the workbook's sheets.",
+   "icon": "file-import",
+   "name": "Excel Reader",
+   "subclass": "IO",
+   "supersedes": [],
+   "tags": [
+    "polars",
+    "dataframe",
+    "excel",
+    "xlsx",
+    "ods",
+    "read",
+    "import",
+    "io"
+   ],
+   "title": "Excel Reader",
+   "version": 1
+  },
+  "module": "weave.plugins.polars.nodes.excel",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "dataframe",
+    "description": "",
+    "name": "table"
+   },
+   {
+    "datatype": "list",
+    "description": "",
+    "name": "sheets"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:d38981e07480b49d008cf55c8bb24596ff87c522c4a1faf8821cf2d902e45d9e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 300,
+    "default": "",
+    "description": "Where the workbook is saved (.xlsx).",
+    "filters": [
+     "Excel Workbook (*.xlsx)"
+    ],
+    "history": 12,
+    "kind": "path",
+    "label": "File",
+    "mode": "save_file",
+    "name": "target",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 600,
+    "default": "Sheet1",
+    "description": "The sheet's name (31 characters, no []:*?/\\).",
+    "kind": "text",
+    "label": "Sheet",
+    "name": "sheet",
+    "persisted": true,
+    "placeholder": "",
+    "role": "BIDIRECTIONAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "auto",
+    "description": "auto: rustpy-xlsxwriter (Rust, about ten times faster) when installed, else xlsxwriter through polars' write_excel.",
+    "kind": "choice",
+    "label": "Writer",
+    "name": "writer",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "auto",
+      "value": "auto"
+     },
+     {
+      "label": "rustpy-xlsxwriter",
+      "value": "rustpy-xlsxwriter"
+     },
+     {
+      "label": "xlsxwriter",
+      "value": "xlsxwriter"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": false,
+    "description": "Size columns to their contents; slower on big frames.",
+    "kind": "bool",
+    "label": null,
+    "name": "autofit",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Fit column widths"
+   },
+   {
+    "datatype": "any",
+    "description": "",
+    "enabled": true,
+    "kind": "action",
+    "label": "Save",
+    "name": "btn_save",
+    "on_click": "save",
+    "persisted": false,
+    "role": "ACTION"
+   },
+   {
+    "datatype": "string",
+    "default": "Wire a DataFrame, pick a file, press Save.",
+    "description": "",
+    "kind": "display",
+    "label": "Info",
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded_manual",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "dataframe",
+    "description": "",
+    "name": "table"
+   },
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "target"
+   },
+   {
+    "datatype": "string",
+    "description": "",
+    "name": "sheet"
+   }
+  ],
+  "kind": "PolarsExcelWriterNode",
+  "language": "python",
+  "meta": {
+   "class": "Polars",
+   "description": "Saves a DataFrame as an xlsx workbook on Save -- rustpy-xlsxwriter (Rust) by default, polars' xlsxwriter path as the fallback.",
+   "icon": "file-export",
+   "name": "Excel Writer",
+   "subclass": "IO",
+   "supersedes": [],
+   "tags": [
+    "polars",
+    "dataframe",
+    "excel",
+    "xlsx",
+    "write",
+    "save",
+    "export",
+    "io"
+   ],
+   "title": "Excel Writer",
+   "version": 1
+  },
+  "module": "weave.plugins.polars.nodes.excel",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "filepath",
+    "description": "",
+    "name": "path"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:0e6efc22c855727fa27afec38bce6754c9e52f685fe4dd81490455015da5a6a5"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

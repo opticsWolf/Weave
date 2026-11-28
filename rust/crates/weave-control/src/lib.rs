@@ -807,6 +807,10 @@ fn node_detail(
     let mut displays = Map::new();
     for (k, v) in eng.displays(id)? {
         let shown = match (arrays.as_deref_mut(), table::table_array(v)) {
+            // A native table (a DataFrame): by its size, read here.
+            (Some(_), None) if table::native_table(v).is_some() => {
+                table::table_summary(table::native_table(v).expect("checked"))
+            }
             (Some(set_aside), Some((a, columns))) => {
                 set_aside.push((k.clone(), v.clone()));
                 table::summary(a, &columns)
@@ -1391,6 +1395,9 @@ impl Control {
                     .map(|(_, c)| c)
                     .unwrap_or_default();
                 let (row, col) = (row.unwrap_or(0), col.unwrap_or(0));
+                if let Some(t) = table::native_table(&shown) {
+                    return Ok(table::table_window(t, row, rows, col, cols));
+                }
                 let native = table::with_native_rows(&shown);
                 Ok(match table::table_array(native.as_ref().unwrap_or(&shown)) {
                     Some((a, given)) => table::array_window(a, &given, &declared, row, rows, col, cols),

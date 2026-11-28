@@ -1,0 +1,946 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "sine",
+    "description": "",
+    "kind": "choice",
+    "label": "Signal",
+    "name": "signal_type",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Sine",
+      "value": "sine"
+     },
+     {
+      "label": "Cosine",
+      "value": "cosine"
+     },
+     {
+      "label": "Square",
+      "value": "square"
+     },
+     {
+      "label": "Sawtooth (rising)",
+      "value": "sawtooth_rise"
+     },
+     {
+      "label": "Sawtooth (falling)",
+      "value": "sawtooth_fall"
+     },
+     {
+      "label": "Triangle",
+      "value": "triangle"
+     },
+     {
+      "label": "Pulse / PWM",
+      "value": "pulse"
+     },
+     {
+      "label": "Step (Heaviside)",
+      "value": "step"
+     },
+     {
+      "label": "Ramp (linear)",
+      "value": "ramp"
+     },
+     {
+      "label": "Exponential Rise",
+      "value": "exp_rise"
+     },
+     {
+      "label": "Exponential Decay",
+      "value": "exp_decay"
+     },
+     {
+      "label": "Gaussian Envelope",
+      "value": "gaussian"
+     },
+     {
+      "label": "Sinc",
+      "value": "sinc"
+     },
+     {
+      "label": "Chirp (linear)",
+      "value": "chirp_linear"
+     },
+     {
+      "label": "Chirp (exponential)",
+      "value": "chirp_exp"
+     },
+     {
+      "label": "White (uniform)",
+      "value": "noise_uniform"
+     },
+     {
+      "label": "White (normal)",
+      "value": "noise_normal"
+     },
+     {
+      "label": "Pink (~1/f)",
+      "value": "noise_pink"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "float64",
+    "description": "",
+    "kind": "choice",
+    "label": "Dtype",
+    "name": "dtype",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "float64",
+      "value": "float64"
+     },
+     {
+      "label": "float32",
+      "value": "float32"
+     },
+     {
+      "label": "complex128",
+      "value": "complex128"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 8,
+    "description": "",
+    "kind": "int",
+    "label": "N Signals (Rows)",
+    "maximum": 1024,
+    "minimum": 1,
+    "name": "n_signals",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Phase Shift/Row (rad)",
+    "maximum": 6.283185307179586,
+    "minimum": -6.283185307179586,
+    "name": "phase_shift_row",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "sine",
+      "cosine",
+      "square",
+      "sawtooth_rise",
+      "sawtooth_fall",
+      "triangle",
+      "pulse",
+      "step",
+      "gaussian",
+      "sinc",
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1000,
+    "description": "",
+    "kind": "int",
+    "label": "N Samples (Cols)",
+    "maximum": 1000000,
+    "minimum": 2,
+    "name": "n_samples",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1000.0,
+    "description": "",
+    "kind": "float",
+    "label": "Sample Rate",
+    "maximum": 1000000000.0,
+    "minimum": 0.001,
+    "name": "sample_rate",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Amplitude",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "amplitude",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Offset",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "offset",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Freq (Hz)",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "frequency",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "sine",
+      "cosine",
+      "square",
+      "sawtooth_rise",
+      "sawtooth_fall",
+      "triangle",
+      "pulse",
+      "gaussian",
+      "sinc",
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 5,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Base Phase (rad)",
+    "maximum": 6.283185307179586,
+    "minimum": -6.283185307179586,
+    "name": "phase",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "sine",
+      "cosine",
+      "square",
+      "sawtooth_rise",
+      "sawtooth_fall",
+      "triangle",
+      "pulse",
+      "step",
+      "gaussian",
+      "sinc",
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.5,
+    "description": "",
+    "kind": "float",
+    "label": "Duty Cycle",
+    "maximum": 0.999,
+    "minimum": 0.001,
+    "name": "duty_cycle",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "square",
+      "pulse"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.1,
+    "description": "",
+    "kind": "float",
+    "label": "Width (0-1)",
+    "maximum": 1.0,
+    "minimum": 1e-06,
+    "name": "width",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "exp_rise",
+      "exp_decay",
+      "gaussian",
+      "sinc"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 100.0,
+    "description": "",
+    "kind": "float",
+    "label": "End Freq",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "f_end",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "n_signals"
+   },
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "n_samples"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "phase_shift_row"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "sample_rate"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "frequency"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "amplitude"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "offset"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "phase"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "duty_cycle"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "width"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "f_end"
+   }
+  ],
+  "kind": "NumpySignalGenerator2DNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Generates a stack of phase-shifted sampled waveforms as a 2-D array",
+   "icon": "wave-sine",
+   "name": "Signal Generator 2D",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [],
+   "title": "Signal Generator 2D",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.signal_generator",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "time"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "signal"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:baceb80bd820ae3f6471852f32e67034737e2e6de2f4c2ba2b050046caec414e"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "sine",
+    "description": "",
+    "kind": "choice",
+    "label": "Signal",
+    "name": "signal_type",
+    "option_pairs": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "options": [
+     {
+      "label": "Sine",
+      "value": "sine"
+     },
+     {
+      "label": "Cosine",
+      "value": "cosine"
+     },
+     {
+      "label": "Square",
+      "value": "square"
+     },
+     {
+      "label": "Sawtooth (rising)",
+      "value": "sawtooth_rise"
+     },
+     {
+      "label": "Sawtooth (falling)",
+      "value": "sawtooth_fall"
+     },
+     {
+      "label": "Triangle",
+      "value": "triangle"
+     },
+     {
+      "label": "Pulse / PWM",
+      "value": "pulse"
+     },
+     {
+      "label": "Step (Heaviside)",
+      "value": "step"
+     },
+     {
+      "label": "Ramp (linear)",
+      "value": "ramp"
+     },
+     {
+      "label": "Exponential Rise",
+      "value": "exp_rise"
+     },
+     {
+      "label": "Exponential Decay",
+      "value": "exp_decay"
+     },
+     {
+      "label": "Gaussian Envelope",
+      "value": "gaussian"
+     },
+     {
+      "label": "Sinc",
+      "value": "sinc"
+     },
+     {
+      "label": "Chirp (linear)",
+      "value": "chirp_linear"
+     },
+     {
+      "label": "Chirp (exponential)",
+      "value": "chirp_exp"
+     },
+     {
+      "label": "White (uniform)",
+      "value": "noise_uniform"
+     },
+     {
+      "label": "White (normal)",
+      "value": "noise_normal"
+     },
+     {
+      "label": "Pink (~1/f)",
+      "value": "noise_pink"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "float64",
+    "description": "",
+    "kind": "choice",
+    "label": "Dtype",
+    "name": "dtype",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "float64",
+      "value": "float64"
+     },
+     {
+      "label": "float32",
+      "value": "float32"
+     },
+     {
+      "label": "complex128",
+      "value": "complex128"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 1000,
+    "description": "",
+    "kind": "int",
+    "label": "N Samples",
+    "maximum": 1000000,
+    "minimum": 2,
+    "name": "n_samples",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1000.0,
+    "description": "",
+    "kind": "float",
+    "label": "Sample Rate",
+    "maximum": 1000000000.0,
+    "minimum": 0.001,
+    "name": "sample_rate",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Amplitude",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "amplitude",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Offset",
+    "maximum": 1000000000.0,
+    "minimum": -1000000000.0,
+    "name": "offset",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 1.0,
+    "description": "",
+    "kind": "float",
+    "label": "Freq (Hz)",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "frequency",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "sine",
+      "cosine",
+      "square",
+      "sawtooth_rise",
+      "sawtooth_fall",
+      "triangle",
+      "pulse",
+      "gaussian",
+      "sinc",
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 5,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Phase (rad)",
+    "maximum": 6.283185307179586,
+    "minimum": -6.283185307179586,
+    "name": "phase",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "sine",
+      "cosine",
+      "square",
+      "sawtooth_rise",
+      "sawtooth_fall",
+      "triangle",
+      "pulse",
+      "step",
+      "gaussian",
+      "sinc",
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 0.5,
+    "description": "",
+    "kind": "float",
+    "label": "Duty Cycle",
+    "maximum": 0.999,
+    "minimum": 0.001,
+    "name": "duty_cycle",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "square",
+      "pulse"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 6,
+    "default": 0.1,
+    "description": "",
+    "kind": "float",
+    "label": "Width (0-1)",
+    "maximum": 1.0,
+    "minimum": 1e-06,
+    "name": "width",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "exp_rise",
+      "exp_decay",
+      "gaussian",
+      "sinc"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 4,
+    "default": 100.0,
+    "description": "",
+    "kind": "float",
+    "label": "End Freq",
+    "maximum": 1000000000.0,
+    "minimum": 1e-09,
+    "name": "f_end",
+    "persisted": true,
+    "role": "BIDIRECTIONAL",
+    "show_when": {
+     "control": "signal_type",
+     "values": [
+      "chirp_linear",
+      "chirp_exp"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "int",
+    "description": "",
+    "name": "n_samples"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "sample_rate"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "frequency"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "amplitude"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "offset"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "phase"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "duty_cycle"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "width"
+   },
+   {
+    "datatype": "float",
+    "description": "",
+    "name": "f_end"
+   }
+  ],
+  "kind": "NumpySignalGeneratorNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Generates a sampled 1-D waveform (sine, square, saw, noise)",
+   "icon": "wave-sine",
+   "name": "Signal Generator 1D",
+   "subclass": "Generator",
+   "supersedes": [],
+   "tags": [],
+   "title": "Signal Generator",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.signal_generator",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "time"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "signal"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:9706a2cda91494ff28e623003cb6b30df524c5fa5cbe77cfc0711b0f0be89975"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

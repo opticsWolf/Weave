@@ -1,0 +1,424 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Mask (Insert NaNs)",
+    "description": "",
+    "kind": "choice",
+    "label": "Action",
+    "name": "action",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Mask (Insert NaNs)",
+      "value": "Mask (Insert NaNs)"
+     },
+     {
+      "label": "Clip (Limit to Bounds)",
+      "value": "Clip (Limit to Bounds)"
+     },
+     {
+      "label": "Remove (Flattens Array)",
+      "value": "Remove (Flattens Array)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 1.5,
+    "description": "",
+    "kind": "float",
+    "label": "IQR Multiplier",
+    "maximum": 100.0,
+    "minimum": 0.0,
+    "name": "multiplier",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 0.5,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyIQRFilterNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Masks or clips robust outliers using the IQR percentile method",
+   "icon": "chart-covariate",
+   "name": "IQR Clipper",
+   "subclass": "Data Cleaning",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "iqr",
+    "outlier",
+    "clean",
+    "filter",
+    "percentile"
+   ],
+   "title": "IQR Clipper",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.outlier",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "filtered"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "outlier_mask"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:afb33d0e1dc7625b32754ed5bdb0fe7e85e518af7884a33e3104e32c3a021a19"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "NaN Only",
+    "description": "",
+    "kind": "choice",
+    "label": "Target",
+    "name": "target",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "NaN Only",
+      "value": "NaN Only"
+     },
+     {
+      "label": "Inf Only",
+      "value": "Inf Only"
+     },
+     {
+      "label": "NaN or Inf",
+      "value": "NaN or Inf"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Mean",
+    "description": "",
+    "kind": "choice",
+    "label": "Strategy",
+    "name": "strategy",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Mean",
+      "value": "Mean"
+     },
+     {
+      "label": "Median",
+      "value": "Median"
+     },
+     {
+      "label": "Fixed Scalar",
+      "value": "Fixed Scalar"
+     },
+     {
+      "label": "Drop (Flattens Array)",
+      "value": "Drop (Flattens Array)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 0.0,
+    "description": "",
+    "kind": "float",
+    "label": "Fill Value",
+    "maximum": 1000000000000.0,
+    "minimum": -1000000000000.0,
+    "name": "fill_value",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "strategy",
+     "values": [
+      "Fixed Scalar"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyNaNHandlerNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Replaces NaNs or Infs with statistically calculated substitutes",
+   "icon": "chart-covariate",
+   "name": "NaN / Inf Handler",
+   "subclass": "Data Cleaning",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "nan",
+    "inf",
+    "clean",
+    "filter",
+    "impute"
+   ],
+   "title": "NaN / Inf Handler",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.outlier",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "cleaned"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "mask"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:e83b496642089882f787ca0147142141883060313afe3fd5d666a377ce2a4837"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Mask (Insert NaNs)",
+    "description": "",
+    "kind": "choice",
+    "label": "Action",
+    "name": "action",
+    "option_pairs": [
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Mask (Insert NaNs)",
+      "value": "Mask (Insert NaNs)"
+     },
+     {
+      "label": "Clip (Limit to Bounds)",
+      "value": "Clip (Limit to Bounds)"
+     },
+     {
+      "label": "Remove (Flattens Array)",
+      "value": "Remove (Flattens Array)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 3.0,
+    "description": "",
+    "kind": "float",
+    "label": "Z-Threshold",
+    "maximum": 100.0,
+    "minimum": 0.1,
+    "name": "threshold",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 0.5,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyZScoreFilterNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Masks, clips, or removes outliers beyond a Z-score threshold",
+   "icon": "chart-covariate",
+   "name": "Z-Score Filter",
+   "subclass": "Data Cleaning",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "z-score",
+    "outlier",
+    "clean",
+    "filter",
+    "std"
+   ],
+   "title": "Z-Score Filter",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.outlier",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "filtered"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "outlier_mask"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:f4af1d6a3640b85c638bf49bf500da4dbc37bb4b17508358e34157185618de5d"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ }
+]

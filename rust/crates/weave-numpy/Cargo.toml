@@ -1,0 +1,26 @@
+[package]
+name = "weave-numpy"
+description = "Weave's NumPy suite as native kernels: the V6 weave.plugins.numpy nodes, same class names and saved state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+weave-array = { path = "../weave-array" }
+weave-stdlib = { path = "../weave-stdlib" }
+indexmap.workspace = true
+serde_json.workspace = true
+num-complex = "0.4.6"
+# The distributions behind the statistics nodes (t, F, chi-squared, normal).
+statrs = { version = "0.18.0", default-features = false }
+# The random fills and noise signals (V6 compares them on shape and dtype).
+rand = "0.9.5"
+rand_distr = "0.5.1"
+# The pink-noise signal (white noise shaped in its spectrum).
+realfft = "3.5.0"
+
+[dev-dependencies]
+weave-lint = { path = "../weave-lint" }

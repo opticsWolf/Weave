@@ -8,10 +8,16 @@ authors.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["stdlib"]
+default = ["stdlib", "numpy", "polars", "wasm-fn"]
 # The native sessions' catalog holds the standard library (weave-stdlib's
 # V6 weave.library nodes); without it, only the core's kernels.
 stdlib = ["dep:weave-stdlib"]
+# ... and the NumPy suite (weave-numpy: V6's weave.plugins.numpy nodes),
+numpy = ["stdlib", "dep:weave-numpy"]
+# ... the Polars suite (weave-polars: Excel Reader, Excel Writer, Table View),
+polars = ["stdlib", "dep:weave-polars"]
+# ... and the WASM Function node (weave-fn 1.0 components, on wasmtime).
+wasm-fn = ["dep:weave-provider", "weave-provider/wasm"]
 # NativeSession::with_plugins: plugin sets in a Rust-only Weave (native
 # libraries and child processes; WASM components with plugins-wasm).
 plugins = ["dep:weave-plugin", "dep:weave-provider"]
@@ -21,6 +27,8 @@ plugins-wasm = ["plugins", "weave-provider/wasm"]
 weave-core = { path = "../weave-core" }
 weave-contracts = { path = "../weave-contracts" }
 weave-stdlib = { path = "../weave-stdlib", optional = true }
+weave-numpy = { path = "../weave-numpy", optional = true }
+weave-polars = { path = "../../plugins/weave-polars", optional = true }
 weave-plugin = { path = "../weave-plugin", optional = true }
 weave-provider = { path = "../weave-provider", optional = true, default-features = false }
 indexmap.workspace = true
@@ -32,3 +40,6 @@ path = "src/bin/weave-control.rs"
 
 [dev-dependencies]
 sha2.workspace = true
+weave-numpy = { path = "../weave-numpy" }
+weave-polars = { path = "../../plugins/weave-polars" }
+weave-stdlib = { path = "../weave-stdlib" }

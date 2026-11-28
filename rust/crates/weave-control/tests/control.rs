@@ -1459,3 +1459,32 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
     settle(&mut c, &mut s);
     assert_eq!(ok(&mut c, &mut s, "node.describe", json!({"uid": running}))["state"], "NORMAL");
 }
+
+#[test]
+fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
+    let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
+    let kinds = ok(&mut c, &mut s, "graph.kinds", json!({}));
+    let kinds: Vec<&str> = kinds["kinds"].as_array().unwrap().iter().filter_map(|d| d["kind"].as_str()).collect();
+    let numpy = weave_numpy::entries().len();
+    assert_eq!(numpy, 33);
+    for kind in ["NumpyArithmeticNode", "PolarsExcelReaderNode", "PolarsExcelWriterNode", "PolarsTableViewNode", "WasmFunctionNode"] {
+        assert!(kinds.contains(&kind), "{kind} missing");
+    }
+    for e in weave_numpy::entries() {
+        assert!(kinds.contains(&e.kind), "{} missing", e.kind);
+    }
+
+    // A graph of them evaluates and saves, and the session reloads byte-stable.
+    let mut uids = Vec::new();
+    for (i, kind) in ["NumpyArithmeticNode", "PolarsTableViewNode", "WasmFunctionNode"].iter().enumerate() {
+        let added = ok(&mut c, &mut s, "node.add", json!({"kind": kind, "pos": [i as f64 * 200.0, 0]}));
+        uids.push(added["uid"].as_str().unwrap().to_string());
+    }
+    ok(&mut c, &mut s, "graph.evaluate", json!({}));
+    let text = ok(&mut c, &mut s, "session.save", json!({}))["text"].as_str().unwrap().to_string();
+    let (mut c2, mut s2) = (Control::new(), NativeSession::with_catalog());
+    let loaded = ok(&mut c2, &mut s2, "session.load", json!({"text": text}));
+    assert_eq!(loaded["dropped_wires"], json!([]));
+    assert_eq!(ok(&mut c2, &mut s2, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(ok(&mut c2, &mut s2, "session.save", json!({}))["text"].as_str().unwrap(), text, "byte-stable");
+}

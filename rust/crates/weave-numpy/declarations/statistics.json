@@ -1,0 +1,360 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Mean",
+    "description": "",
+    "kind": "choice",
+    "label": "Op",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Mean",
+      "value": "Mean"
+     },
+     {
+      "label": "Median",
+      "value": "Median"
+     },
+     {
+      "label": "Variance",
+      "value": "Variance"
+     },
+     {
+      "label": "Standard Deviation",
+      "value": "Standard Deviation"
+     },
+     {
+      "label": "Min",
+      "value": "Min"
+     },
+     {
+      "label": "Max",
+      "value": "Max"
+     },
+     {
+      "label": "Sum",
+      "value": "Sum"
+     },
+     {
+      "label": "Product",
+      "value": "Product"
+     },
+     {
+      "label": "Percentile",
+      "value": "Percentile"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "",
+    "kind": "bool",
+    "label": null,
+    "name": "ignore_nan",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore NaNs"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "False",
+    "description": "",
+    "kind": "choice",
+    "label": "Keep Dims",
+    "name": "keepdims",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "False",
+      "value": "False"
+     },
+     {
+      "label": "True",
+      "value": "True"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 50.0,
+    "description": "",
+    "kind": "float",
+    "label": "Percentile",
+    "maximum": 100.0,
+    "minimum": 0.0,
+    "name": "percentile",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "Percentile"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "--",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyAdvancedStatisticsNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Evaluates metrics along a specific axis with NaN safety toggles.",
+   "icon": "chart-covariate",
+   "name": "Advanced Statistics",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "statistics",
+    "axis",
+    "nan",
+    "dimension"
+   ],
+   "title": "Advanced Statistics",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.statistics",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:87a5dbb39a062b70648127ca2dcc82dd814caf947796ed232b1dae286f49d7e8"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Mean",
+    "description": "",
+    "kind": "choice",
+    "label": "Op",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Mean",
+      "value": "Mean"
+     },
+     {
+      "label": "Median",
+      "value": "Median"
+     },
+     {
+      "label": "Variance",
+      "value": "Variance"
+     },
+     {
+      "label": "Standard Deviation",
+      "value": "Standard Deviation"
+     },
+     {
+      "label": "Min",
+      "value": "Min"
+     },
+     {
+      "label": "Max",
+      "value": "Max"
+     },
+     {
+      "label": "Sum",
+      "value": "Sum"
+     },
+     {
+      "label": "Product",
+      "value": "Product"
+     },
+     {
+      "label": "Percentile",
+      "value": "Percentile"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "bool",
+    "debounce_ms": 0,
+    "default": true,
+    "description": "",
+    "kind": "bool",
+    "label": null,
+    "name": "ignore_nan",
+    "persisted": true,
+    "role": "INTERNAL",
+    "text": "Ignore NaNs"
+   },
+   {
+    "datatype": "float",
+    "debounce_ms": 0,
+    "decimals": 2,
+    "default": 50.0,
+    "description": "",
+    "kind": "float",
+    "label": "Percentile",
+    "maximum": 100.0,
+    "minimum": 0.0,
+    "name": "percentile",
+    "persisted": true,
+    "role": "INTERNAL",
+    "show_when": {
+     "control": "op",
+     "values": [
+      "Percentile"
+     ]
+    },
+    "step": 1.0,
+    "suffix": ""
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "--",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyBasicStatisticsNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Evaluates basic statistical metrics over the entire flattened array.",
+   "icon": "chart-covariate",
+   "name": "Basic Statistics",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "statistics",
+    "mean",
+    "median",
+    "nan"
+   ],
+   "title": "Basic Statistics",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.statistics",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:64e80479b26d689f0d47f3190fb78e8d16901b4aff8e56e97501758d129b9131"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

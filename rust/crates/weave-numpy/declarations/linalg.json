@@ -1,0 +1,160 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Dot Product",
+    "description": "",
+    "kind": "choice",
+    "label": "Op",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Dot Product",
+      "value": "Dot Product"
+     },
+     {
+      "label": "Matrix Multiply (A @ B)",
+      "value": "Matrix Multiply (A @ B)"
+     },
+     {
+      "label": "Outer Product",
+      "value": "Outer Product"
+     },
+     {
+      "label": "Cross Product",
+      "value": "Cross Product"
+     },
+     {
+      "label": "Tensordot (axes=1)",
+      "value": "Tensordot (axes=1)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Auto",
+    "description": "",
+    "kind": "choice",
+    "label": "Out Dtype",
+    "name": "dtype",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Auto",
+      "value": "Auto"
+     },
+     {
+      "label": "float64",
+      "value": "float64"
+     },
+     {
+      "label": "float32",
+      "value": "float32"
+     },
+     {
+      "label": "int64",
+      "value": "int64"
+     },
+     {
+      "label": "int32",
+      "value": "int32"
+     },
+     {
+      "label": "complex128",
+      "value": "complex128"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   },
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "B"
+   }
+  ],
+  "kind": "NumpyLinalgNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Dot, Matmul, and Cross products on NumPy arrays",
+   "icon": "circle-x",
+   "name": "Linear Algebra",
+   "subclass": "Math",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "linalg",
+    "matrix",
+    "dot",
+    "matmul",
+    "array"
+   ],
+   "title": "Numpy Linear Algebra",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.linalg",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:729827810e332ea0cc72a59bdc7bfa5c841a13baafe27fc7e77e98a3377f5a07"
+  },
+  "structure": {
+   "dynamic": false,
+   "keys": []
+  }
+ }
+]

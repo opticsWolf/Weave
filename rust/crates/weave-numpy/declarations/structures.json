@@ -1,0 +1,6778 @@
+{
+ "NumpyANOVANode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyAdvancedStatisticsNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyArrayNode": [
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 1
+   }
+  },
+  {
+   "facts": {
+    "dims": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_2"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 3
+   }
+  },
+  {
+   "facts": {
+    "dims": 8
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 3",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 4",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 5",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 6",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 7",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_2"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_3"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_4"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_5"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_6"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_7"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 8
+   }
+  },
+  {
+   "facts": {
+    "dims": 8
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 3",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 4",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 5",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 6",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 7",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_2"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_3"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_4"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_5"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_6"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_7"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 99
+   }
+  },
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 0
+   }
+  },
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": "x"
+   }
+  },
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0",
+      "maximum": 9999,
+      "minimum": 1,
+      "name": "dim_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "dim_0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": null
+   }
+  }
+ ],
+ "NumpyArraySlicerNode": [
+  {
+   "facts": {
+    "shape": []
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "shape": []
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "shape": [
+     3
+    ]
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 0 Mode",
+      "name": "mode_0",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Index",
+      "maximum": 2,
+      "minimum": -3,
+      "name": "idx_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Start",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "start_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Stop",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "stop_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Step",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "step_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "shape": [
+     2,
+     3
+    ]
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 0 Mode",
+      "name": "mode_0",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Index",
+      "maximum": 1,
+      "minimum": -2,
+      "name": "idx_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Start",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "start_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 2,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Stop",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "stop_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Step",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "step_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 1 Mode",
+      "name": "mode_1",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Index",
+      "maximum": 2,
+      "minimum": -3,
+      "name": "idx_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Start",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "start_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Stop",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "stop_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Step",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "step_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "shape": [
+     2,
+     3,
+     4
+    ]
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 0 Mode",
+      "name": "mode_0",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Index",
+      "maximum": 1,
+      "minimum": -2,
+      "name": "idx_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Start",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "start_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 2,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Stop",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "stop_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Step",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "step_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 1 Mode",
+      "name": "mode_1",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Index",
+      "maximum": 2,
+      "minimum": -3,
+      "name": "idx_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Start",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "start_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 3,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Stop",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "stop_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Step",
+      "maximum": 3,
+      "minimum": -3,
+      "name": "step_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 2 Mode",
+      "name": "mode_2",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2 Index",
+      "maximum": 3,
+      "minimum": -4,
+      "name": "idx_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_2",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2 Start",
+      "maximum": 4,
+      "minimum": -4,
+      "name": "start_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_2",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 4,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2 Stop",
+      "maximum": 4,
+      "minimum": -4,
+      "name": "stop_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_2",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 2 Step",
+      "maximum": 4,
+      "minimum": -4,
+      "name": "step_2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_2",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "shape": [
+     2,
+     2
+    ]
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 0 Mode",
+      "name": "mode_0",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Index",
+      "maximum": 1,
+      "minimum": -2,
+      "name": "idx_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Start",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "start_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 2,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Stop",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "stop_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 0 Step",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "step_0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_0",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "string",
+      "debounce_ms": 0,
+      "default": "All (:)",
+      "description": "",
+      "kind": "choice",
+      "label": "Dim 1 Mode",
+      "name": "mode_1",
+      "option_pairs": [
+       false,
+       false,
+       false
+      ],
+      "options": [
+       {
+        "label": "All (:)",
+        "value": "All (:)"
+       },
+       {
+        "label": "Index",
+        "value": "Index"
+       },
+       {
+        "label": "Slice",
+        "value": "Slice"
+       }
+      ],
+      "persisted": true,
+      "role": "INTERNAL"
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Index",
+      "maximum": 1,
+      "minimum": -2,
+      "name": "idx_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Index"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Start",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "start_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 2,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Stop",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "stop_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 1,
+      "description": "",
+      "kind": "int",
+      "label": "Dim 1 Step",
+      "maximum": 2,
+      "minimum": -2,
+      "name": "step_1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "mode_1",
+       "values": [
+        "Slice"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "shape": []
+   },
+   "structure": {
+    "controls": [],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7
+   }
+  }
+ ],
+ "NumpyIQRFilterNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyMovingAverageNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyNaNHandlerNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Compute Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyNormalityTestNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "op",
+       "values": [
+        "D'Agostino's K-squared"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyRangeNDNode": [
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 1
+   }
+  },
+  {
+   "facts": {
+    "dims": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 1",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 1",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 1"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 2
+   }
+  },
+  {
+   "facts": {
+    "dims": 8
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 1",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 1",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 2",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 2",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 3",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 3",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 3",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 3",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 4",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 4",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 4",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 4",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 5",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 5",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 5",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 5",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 6",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 6",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 6",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 6",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 7",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 7",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 7",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 7",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 2"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 3"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 4"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 5"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 6"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 7"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 7"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 7"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 7"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 8
+   }
+  },
+  {
+   "facts": {
+    "dims": 8
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 1",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 1",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 1",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 1",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 2",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 2",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 2",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 2",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 3",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 3",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 3",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 3",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 3",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 4",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 4",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 4",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 4",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 4",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 5",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 5",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 5",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 5",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 5",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 6",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 6",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 6",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 6",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 6",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     },
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 7",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 7",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 7",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 7",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 7",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 1"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 1"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 2"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 2"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 3"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 3"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 4"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 4"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 5"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 5"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 6"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 6"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 7"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 7"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 7"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 7"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": 99
+   }
+  },
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": "x"
+   }
+  },
+  {
+   "facts": {
+    "dims": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "kind": "separator"
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 0.0,
+      "description": "",
+      "kind": "float",
+      "label": "Start 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Start 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 10.0,
+      "description": "",
+      "kind": "float",
+      "label": "Stop 0",
+      "maximum": 1000000000.0,
+      "minimum": -1000000000.0,
+      "name": "Stop 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "float",
+      "debounce_ms": 0,
+      "decimals": 2,
+      "default": 1.0,
+      "description": "",
+      "kind": "float",
+      "label": "Step 0",
+      "maximum": 1000000000.0,
+      "minimum": 1e-09,
+      "name": "Step 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "arange"
+       ]
+      },
+      "step": 1.0,
+      "suffix": ""
+     },
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 10,
+      "description": "",
+      "kind": "int",
+      "label": "Num 0",
+      "maximum": 9999,
+      "minimum": 2,
+      "name": "Num 0",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "gen_mode",
+       "values": [
+        "linspace"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Start 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Stop 0"
+     },
+     {
+      "datatype": "float",
+      "description": "",
+      "name": "Step 0"
+     },
+     {
+      "datatype": "int",
+      "description": "",
+      "name": "Num 0"
+     }
+    ],
+    "outputs": []
+   },
+   "values": {
+    "dims": null
+   }
+  }
+ ],
+ "NumpyRollingAggregationNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyTTestNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyUniqueNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 0,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 0,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 0,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 1,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 2,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 1,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": 0,
+      "description": "",
+      "kind": "int",
+      "label": "Axis",
+      "maximum": 0,
+      "minimum": 0,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "show_when": {
+       "control": "axis_mode",
+       "values": [
+        "Specific Axis"
+       ]
+      },
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ],
+ "NumpyZScoreFilterNode": [
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": null
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       2.5
+      ],
+      "dtype": "float64",
+      "shape": []
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       3,
+       -2,
+       7
+      ],
+      "dtype": "int64",
+      "shape": [
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -1.5,
+       0.0,
+       2.25,
+       3.0,
+       -4.0,
+       0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 3
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 2,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": {
+     "__array__": {
+      "data": [
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5,
+       0.5,
+       1.5,
+       2.5,
+       3.5,
+       -2.5,
+       -1.5,
+       -0.5
+      ],
+      "dtype": "float64",
+      "shape": [
+       2,
+       3,
+       4
+      ]
+     }
+    }
+   }
+  },
+  {
+   "facts": {
+    "ndim": 2
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 1,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": [
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   }
+  },
+  {
+   "facts": {
+    "ndim": 1
+   },
+   "structure": {
+    "controls": [
+     {
+      "datatype": "int",
+      "debounce_ms": 0,
+      "default": -1,
+      "description": "",
+      "kind": "int",
+      "label": "Axis (-1 = flat)",
+      "maximum": 0,
+      "minimum": -1,
+      "name": "axis",
+      "persisted": true,
+      "role": "INTERNAL",
+      "step": 1,
+      "suffix": ""
+     }
+    ],
+    "inputs": [],
+    "outputs": []
+   },
+   "values": {
+    "A": 7.5
+   }
+  }
+ ]
+}

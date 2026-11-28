@@ -20,7 +20,7 @@
 use serde_json::{json, Value as J};
 use weave_core::array::Array;
 use std::sync::Arc;
-use weave_core::value::{Opaque, Value};
+use weave_core::value::{Opaque, Table, Value};
 
 /// The array a table display holds, and the column names the value gives
 /// with it (`{"columns": [...], "rows": <array>}`).
@@ -92,6 +92,37 @@ pub fn summary(a: &Array, columns: &[String]) -> J {
     let (rows, cols) = a.grid();
     json!({"$table": {"rows": rows, "cols": cols, "shape": a.shape(), "dtype": a.dtype().name(),
                       "columns": columns}})
+}
+
+/// The native table (a DataFrame) a table display holds, if it holds one.
+/// Asks nothing of a host, so it is safe while the graph is held.
+pub fn native_table(v: &Value) -> Option<&dyn Table> {
+    match v {
+        Value::Opaque(o) => o.as_table(),
+        _ => None,
+    }
+}
+
+/// What `node.describe` says of a table display holding a native table:
+/// as [`summary`], with `"dtype": "DataFrame"` and each column's type
+/// under `"dtypes"`.
+pub fn table_summary(t: &dyn Table) -> J {
+    let (rows, columns) = (t.rows(), t.columns());
+    json!({"$table": {"rows": rows, "cols": columns.len(), "shape": [rows, columns.len()],
+                      "dtype": "DataFrame", "dtypes": t.dtypes(), "columns": columns}})
+}
+
+/// As [`array_window`], over a native table: its own column names head
+/// the columns.
+pub fn table_window(t: &dyn Table, row: usize, rows: Option<usize>, col: usize, cols: Option<usize>) -> J {
+    let names = t.columns();
+    let (n_rows, n_cols) = (t.rows(), names.len());
+    let (r0, c0) = (row.min(n_rows), col.min(n_cols));
+    let r1 = rows.map_or(n_rows, |n| r0.saturating_add(n).min(n_rows));
+    let c1 = cols.map_or(n_cols, |n| c0.saturating_add(n).min(n_cols));
+    let cells: Vec<J> =
+        (r0..r1).map(|r| J::Array((c0..c1).map(|c| J::String(t.cell_text(r, c))).collect())).collect();
+    json!({"rows": n_rows, "cols": n_cols, "row": r0, "column": c0, "columns": names[c0..c1], "cells": cells})
 }
 
 /// One header: the value's name, else the declared one, else the index.
@@ -239,6 +270,49 @@ mod tests {
         let other = Value::Opaque(Arc::new(Host("DataFrame", Some(Value::Int(1)))));
         assert!(with_native_rows(&other).is_none(), "only an ndarray is read");
         assert!(!may_hold_host_array(&Value::Int(1)));
+    }
+
+    /// A native table: `rows` rows of `"r,c"` under columns `a`, `b`, `c`.
+    #[derive(Debug)]
+    struct Grid(usize);
+    impl Table for Grid {
+        fn rows(&self) -> usize {
+            self.0
+        }
+        fn columns(&self) -> Vec<String> {
+            vec!["a".into(), "b".into(), "c".into()]
+        }
+        fn dtypes(&self) -> Vec<String> {
+            vec!["Int64".into(); 3]
+        }
+        fn cell_text(&self, row: usize, col: usize) -> String {
+            format!("{row},{col}")
+        }
+    }
+    impl weave_core::value::Opaque for Grid {
+        fn type_name(&self) -> String {
+            "DataFrame".into()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_table(&self) -> Option<&dyn Table> {
+            Some(self)
+        }
+    }
+
+    #[test]
+    fn a_native_table_is_described_by_its_size_and_read_by_window() {
+        let v = Value::Opaque(Arc::new(Grid(1000)));
+        let t = native_table(&v).expect("a native table");
+        let s = table_summary(t);
+        assert_eq!(s["$table"]["rows"], json!(1000));
+        assert_eq!(s["$table"]["cols"], json!(3));
+        assert_eq!(s["$table"]["columns"], json!(["a", "b", "c"]));
+        let w = table_window(t, 998, Some(5), 1, Some(1));
+        assert_eq!(w["cells"], json!([["998,1"], ["999,1"]]));
+        assert_eq!((w["row"].clone(), w["column"].clone(), w["columns"].clone()), (json!(998), json!(1), json!(["b"])));
+        assert!(native_table(&Value::Opaque(Arc::new(Host("ndarray", None)))).is_none());
     }
 
     #[test]

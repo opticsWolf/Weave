@@ -32,13 +32,26 @@ pub struct NativeSession {
     plugins: Option<crate::native_plugins::Plugins>,
 }
 
-/// The kernels compiled into this host: the core's, and the standard
-/// library's with the `stdlib` feature (on by default).
+/// The kernels compiled into this host: the core's, the standard
+/// library's with the `stdlib` feature, the NumPy and Polars suites with
+/// `numpy` and `polars`, and the WASM Function node with `wasm-fn` (all on
+/// by default).
 pub fn host_catalog() -> Catalog {
     #[cfg(feature = "stdlib")]
-    return weave_stdlib::catalog();
+    #[allow(unused_mut)]
+    let mut catalog = weave_stdlib::catalog();
     #[cfg(not(feature = "stdlib"))]
-    return Catalog::builtin();
+    #[allow(unused_mut)]
+    let mut catalog = Catalog::builtin();
+    #[cfg(feature = "numpy")]
+    weave_numpy::register(&mut catalog);
+    #[cfg(feature = "polars")]
+    weave_polars::register(&mut catalog);
+    #[cfg(feature = "wasm-fn")]
+    for e in weave_provider::function::entries() {
+        catalog.add(e);
+    }
+    catalog
 }
 
 impl NativeSession {

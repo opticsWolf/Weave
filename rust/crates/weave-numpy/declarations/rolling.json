@@ -1,0 +1,304 @@
+[
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "SMA (Simple)",
+    "description": "",
+    "kind": "choice",
+    "label": "Method",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "SMA (Simple)",
+      "value": "SMA (Simple)"
+     },
+     {
+      "label": "EMA (Exponential)",
+      "value": "EMA (Exponential)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 3,
+    "description": "",
+    "kind": "int",
+    "label": "Window Size",
+    "maximum": 1000000,
+    "minimum": 1,
+    "name": "window",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Valid (Shrinks Array)",
+    "description": "",
+    "kind": "choice",
+    "label": "Padding",
+    "name": "padding",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Valid (Shrinks Array)",
+      "value": "Valid (Shrinks Array)"
+     },
+     {
+      "label": "Same (Pads with NaNs)",
+      "value": "Same (Pads with NaNs)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyMovingAverageNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Computes Simple (SMA) and Exponential (EMA) moving averages",
+   "icon": "chart-line",
+   "name": "Moving Average",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "scipy",
+    "rolling",
+    "window",
+    "sma",
+    "ema",
+    "average"
+   ],
+   "title": "Moving Average",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.rolling",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:71c8b28b374ad92d0f5c0acf1d75c1df72bcddd290731dddb07c43853a39ab65"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ },
+ {
+  "capabilities": [],
+  "controls": [
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Sum",
+    "description": "",
+    "kind": "choice",
+    "label": "Metric",
+    "name": "op",
+    "option_pairs": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Sum",
+      "value": "Sum"
+     },
+     {
+      "label": "Min",
+      "value": "Min"
+     },
+     {
+      "label": "Max",
+      "value": "Max"
+     },
+     {
+      "label": "Median",
+      "value": "Median"
+     },
+     {
+      "label": "Variance",
+      "value": "Variance"
+     },
+     {
+      "label": "Standard Deviation",
+      "value": "Standard Deviation"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "kind": "dynamic"
+   },
+   {
+    "datatype": "int",
+    "debounce_ms": 0,
+    "default": 3,
+    "description": "",
+    "kind": "int",
+    "label": "Window Size",
+    "maximum": 1000000,
+    "minimum": 1,
+    "name": "window",
+    "persisted": true,
+    "role": "INTERNAL",
+    "step": 1,
+    "suffix": ""
+   },
+   {
+    "datatype": "string",
+    "debounce_ms": 0,
+    "default": "Valid (Shrinks Array)",
+    "description": "",
+    "kind": "choice",
+    "label": "Padding",
+    "name": "padding",
+    "option_pairs": [
+     false,
+     false
+    ],
+    "options": [
+     {
+      "label": "Valid (Shrinks Array)",
+      "value": "Valid (Shrinks Array)"
+     },
+     {
+      "label": "Same (Pads with NaNs)",
+      "value": "Same (Pads with NaNs)"
+     }
+    ],
+    "persisted": true,
+    "role": "INTERNAL"
+   },
+   {
+    "kind": "separator"
+   },
+   {
+    "datatype": "string",
+    "default": "Idle",
+    "description": "",
+    "kind": "display",
+    "label": null,
+    "muted": true,
+    "name": "status",
+    "persisted": false,
+    "role": "DISPLAY"
+   }
+  ],
+  "examples": [],
+  "execution": "threaded",
+  "format": "weave-declaration-1",
+  "inputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "A"
+   }
+  ],
+  "kind": "NumpyRollingAggregationNode",
+  "language": "python",
+  "meta": {
+   "class": "NumPy",
+   "description": "Computes rolling Var, Std, Min, Max, Median, and Sum",
+   "icon": "chart-line",
+   "name": "Rolling Aggregation",
+   "subclass": "Statistics",
+   "supersedes": [],
+   "tags": [
+    "numpy",
+    "rolling",
+    "window",
+    "statistics",
+    "variance"
+   ],
+   "title": "Rolling Aggregation",
+   "version": null
+  },
+  "module": "weave.plugins.numpy.nodes.rolling",
+  "native_kernel": null,
+  "outputs": [
+   {
+    "datatype": "ndarray",
+    "description": "",
+    "name": "result"
+   }
+  ],
+  "provider": "python",
+  "source": "definition",
+  "state": {
+   "api": 1,
+   "signature": "sha256:71c8b28b374ad92d0f5c0acf1d75c1df72bcddd290731dddb07c43853a39ab65"
+  },
+  "structure": {
+   "dynamic": true,
+   "keys": [
+    "A"
+   ]
+  }
+ }
+]
