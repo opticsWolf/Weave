@@ -51,7 +51,7 @@ pub mod ops;
 pub mod server;
 pub mod table;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{json, Map, Value as J};
 use weave_core::document::{DocError, Document, Group, NodeSnapshot, Op};
@@ -642,6 +642,32 @@ impl Pending {
 
 fn pair_json(p: (f64, f64)) -> J {
     json!([p.0, p.1])
+}
+
+/// Mark each named row of a `node.form` with `"visible"`, by the `show_when`
+/// rule as Qt's `WidgetCore._apply_visibility_rules` applies it: a row with
+/// a rule is shown only while its trigger holds one of the row's values.
+/// The trigger's value is the node's current one, else the trigger row's
+/// default; a row whose trigger has neither stays shown.
+fn mark_visible(controls: &mut J, values: &Map<String, J>) {
+    let Some(rows) = controls.as_array_mut() else { return };
+    let defaults: BTreeMap<String, J> = rows
+        .iter()
+        .filter_map(|r| Some((r.get("name")?.as_str()?.to_string(), r.get("default")?.clone())))
+        .collect();
+    for row in rows.iter_mut() {
+        if row.get("name").and_then(J::as_str).is_none() {
+            continue;
+        }
+        let mut visible = true;
+        if let (Some(trigger), Some(vals)) = (row["show_when"]["control"].as_str(), row["show_when"]["values"].as_array())
+        {
+            if let Some(current) = values.get(trigger).or_else(|| defaults.get(trigger)) {
+                visible = vals.contains(current);
+            }
+        }
+        row["visible"] = json!(visible);
+    }
 }
 
 /// Under the draft, a node that failed in the background says it waits
@@ -1277,6 +1303,8 @@ impl Control {
                         }
                     }
                 }
+                let mut controls = controls;
+                mark_visible(&mut controls, &values);
                 let mut out = json!({"uid": uid, "kind": kind, "controls": controls,
                                      "values": values, "enabled": enabled, "dynamic": dynamic});
                 pending.resolve(&mut out, s);
@@ -2016,6 +2044,43 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn show_when_rows_follow_their_trigger_as_qt_does() {
+        let form = |op: Option<&str>| {
+            let mut rows = json!([
+                {"name": "op", "kind": "choice", "default": "scale"},
+                {"name": "slider", "show_when": {"control": "op", "values": ["scale"]}},
+                {"name": "offset", "show_when": {"control": "op", "values": ["add", "sub"]}},
+                {"name": "free"},
+                {"name": "orphan", "show_when": {"control": "missing", "values": [1]}},
+                {"kind": "separator"},
+            ]);
+            let mut values = Map::new();
+            if let Some(op) = op {
+                values.insert("op".into(), json!(op));
+            }
+            mark_visible(&mut rows, &values);
+            rows
+        };
+        let shown = |rows: &J, name: &str| {
+            rows.as_array().unwrap().iter().find(|r| r["name"] == name).unwrap()["visible"].as_bool().unwrap()
+        };
+        let scale = form(Some("scale"));
+        assert!(shown(&scale, "slider") && !shown(&scale, "offset"));
+        let add = form(Some("add"));
+        assert!(!shown(&add, "slider") && shown(&add, "offset"));
+        // A value no rule names still hides every row whose list lacks it.
+        let other = form(Some("mul"));
+        assert!(!shown(&other, "slider") && !shown(&other, "offset"));
+        // No value yet: the trigger's default decides.
+        let fresh = form(None);
+        assert!(shown(&fresh, "slider") && !shown(&fresh, "offset"));
+        // Rows without a rule, or whose trigger is unknown, stay shown;
+        // layout rows get no flag.
+        assert!(shown(&other, "free") && shown(&other, "orphan") && shown(&other, "op"));
+        assert!(other[5].get("visible").is_none());
+    }
 
     #[test]
     fn builtin_namespace_check_covers_contracts_and_transports() {
