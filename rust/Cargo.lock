@@ -8829,8 +8829,10 @@ dependencies = [
 name = "weave-dev"
 version = "0.1.0"
 dependencies = [
+ "find-msvc-tools",
  "serde_json",
  "weave-contracts",
+ "weave-control",
  "weave-lint",
  "weave-lint-rust",
  "weave-plugin",

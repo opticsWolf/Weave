@@ -355,13 +355,13 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 ### 6.3 `crates/weave-dev` CLI, Multi-Language SDKs (`M5`) & Graph Compiler (`M7`)
 
 1. **`crates/weave-dev` (Phase 1):** Native Rust CLI replacing `weave/sdk/rust.py` and `python -m weave.sdk`:
-   - `weave-dev scaffold <lang> <dir>` (`rust`, `c`, `cpp`, `ts`, `python`)
-   - `weave-dev build <dir> [--target wasm|library|process]`
-   - `weave-dev check <dir>` (runs Tier-1 `weave-lint` + Tier-3 `weave-lint-rust` / `clang-tidy` / `tsc`)
+   - `weave-dev scaffold <lang> <dir>` (`rust`, `c`, `cpp`, `ts`, `python`). C/C++ implement `weave_node.h` as a native library; TypeScript (`src/weave_node.ts` + `src/nodes.ts`) and Python (`NodeDef`) are process nodes run from source (`node` ≥ 23.6 strips the types; `WEAVE_NODEJS` names it)
+   - `weave-dev build <dir> [--target wasm|library|process]` (cargo for Rust; MSVC `cl` via the registry, or `$CC`/`cc`, for C/C++; nothing to build for TS/Python)
+   - `weave-dev check <dir>` (runs Tier-1 `weave-lint` + Tier-3 `weave-lint-rust` / `clang-tidy` / `tsc` / `weave.sdk.lint`, plus WL530/WL531 for TS and WL541 for C/C++ standard-output writes; a missing tool is an info note)
    - `weave-dev conform <set_dir>` (Tier-2 `weave-provider::conform`)
    - `weave-dev prove <candidate> --against <reference>` & `weave-dev bench <set_dir>`
    - `weave-dev compile <graph.weave> --target exe|lib|node|wasm` (`M7`)
-   - `weave-dev serve [--headless | --mcp]`
+   - `weave-dev serve [<set_dir>...] [--headless | --mcp] [--tcp ADDR]` (a headless Weave with the developer's sets loaded, serving the control API or MCP)
 2. **Native Graph Compiler (`M7`, Phase 5/6):** Because `weave-stdlib`, `veil-kernels`, `weave-numpy`, `weave-polars`, and `silk-nodes` are all **native Rust crates**, `weave-dev compile graph.weave --target exe|lib|node|wasm` links the graph's kernels directly with LTO + `rayon` branch parallelism — no embedded CPython needed!
 
 ---

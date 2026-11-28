@@ -12,6 +12,8 @@
 //! weave-dev prove <candidate_set> --against <reference_set> [--variants N] [--tolerance X]
 //!                 [--time-ms MS] [--json] [--drafts]
 //! weave-dev bench <set_dir> [--runs N] [--time-ms MS] [--json] [--drafts]
+//! weave-dev serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE]
+//!                 [--project DIR] [--grant-new]
 //! ```
 //!
 //! Exit status: 0 with no error finding, 1 with one (or a failed build),
@@ -21,7 +23,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use weave_dev::{build, check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
+use weave_control::native::NativeSession;
+use weave_control::server::{Protocol, Server};
+use weave_control::{Control, Session};
+use weave_dev::{build_any, check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
 use weave_lint::Finding;
 use weave_provider::conform::{conform_set, lines, Options};
 use weave_provider::prove::{bench_set, prove_sets, ProveOptions};
@@ -29,11 +34,13 @@ use weave_provider::prove::{bench_set, prove_sets, ProveOptions};
 const USAGE: &str = "usage: weave-dev <command> ...
 
   scaffold <lang> <dir> [--kind NAME] [--sdk DIR] [--force]
-      write a kernel crate to start from (lang: rust)
+      write a node set to start from (lang: rust, c, cpp, ts, python)
   build <dir> [--target library|process|wasm] [--release] [--target-dir DIR]
-      build it; the artefact goes where the set manifest names it
+      build it (cargo, or the C compiler); the artefact goes where the set
+      manifest names it. TypeScript and Python run from source: nothing to build
   check <dir> [--plugin ID] [--clippy] [--target-dir DIR] [--json] [--drafts]
-      lint the manifest, the built declarations (tier 1) and the source (tier 3)
+      lint the manifest, the built declarations (tier 1) and the source (tier 3:
+      Weave's rules, plus clippy, clang-tidy, tsc or Ruff when installed)
   conform <set_dir>... [--component ID] [--runs N] [--tolerance X] [--time-ms MS]
                        [--memory-mb MB] [--fuel N|none] [--json] [--drafts]
       run the built set's examples in the harness (tier 2)
@@ -41,6 +48,9 @@ const USAGE: &str = "usage: weave-dev <command> ...
       hold a candidate to a reference over its examples and scaled variants
   bench <set_dir> [--runs N] [--time-ms MS] [--json]
       time each kind's examples
+  serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE] [--project DIR] [--grant-new]
+      a headless Weave with the sets loaded (default .), serving the control API
+      (JSON-RPC, or MCP) on stdio or TCP
 
 exit: 0 clean, 1 an error finding or a failed build, 2 a usage error or unreadable input";
 
@@ -135,8 +145,11 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
             let target_dir = args.value("--target-dir")?.map(PathBuf::from);
             let rest = args.rest()?;
             let [dir] = rest.as_slice() else { return Err(Usage("build takes <dir>".into())) };
-            match build(&PathBuf::from(dir), target, release, target_dir.as_deref()) {
+            match build_any(&PathBuf::from(dir), target, release, target_dir.as_deref()) {
                 Ok(built) => {
+                    if built.from_source {
+                        eprintln!("nothing to build: Weave runs the script itself");
+                    }
                     println!("{}", built.artefact.display());
                     if let Some(p) = built.placed {
                         eprintln!("copied to {}", p.display());
@@ -217,12 +230,72 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
             report(&found, json, 2);
             Ok(!has_errors(&found))
         }
+        "serve" => {
+            let protocol = match (args.flag("--headless"), args.flag("--mcp")) {
+                (true, true) => return Err(Usage("--headless and --mcp: one or the other".into())),
+                (_, true) => Protocol::Mcp,
+                _ => Protocol::Control,
+            };
+            let tcp = args.value("--tcp")?;
+            let session_file = args.value("--session")?;
+            let project = args.value("--project")?.map(PathBuf::from);
+            let grant_new = args.flag("--grant-new");
+            let mut sets: Vec<PathBuf> = args.rest()?.into_iter().map(PathBuf::from).collect();
+            if sets.is_empty() {
+                sets.push(PathBuf::from("."));
+            }
+            serve(sets, protocol, tcp, session_file, project, grant_new)?;
+            Ok(true)
+        }
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             Ok(true)
         }
         other => Err(Usage(format!("no command {other:?}"))),
     }
+}
+
+/// Serve Weave's control API (JSON-RPC, or MCP) over the native catalog
+/// and the developer's sets, loaded at the start: a headless Weave to
+/// drive the set under development from a script, a test or an agent.
+fn serve(
+    sets: Vec<PathBuf>,
+    protocol: Protocol,
+    tcp: Option<String>,
+    session_file: Option<String>,
+    project: Option<PathBuf>,
+    grant_new: bool,
+) -> Result<(), Usage> {
+    for set in &sets {
+        if !set.is_dir() {
+            return Err(Usage(format!("{}: not a folder", set.display())));
+        }
+    }
+    let grants = project.as_ref().map(|p| p.join(".weave").join("grants.json"));
+    let mut session = NativeSession::with_plugins(sets, grants.as_deref(), grant_new, project)?;
+    // Standard output is the protocol's from here on: reports go to stderr.
+    match session.plugins_load(None) {
+        Ok(report) => eprintln!("weave-dev serve: loaded {report}"),
+        Err(e) => return Err(Usage(format!("plugins.load: {}", e.message))),
+    }
+    if let Some(path) = session_file {
+        let text = std::fs::read_to_string(&path).map_err(|e| Usage(format!("{path}: {e}")))?;
+        session.load(&text).map_err(|e| Usage(format!("{path}: {}", e.message)))?;
+    }
+    // The plugin methods are weave-control 1.1-draft.
+    let mut control = Control::new().with_drafts(true);
+    let mut server = Server::new();
+    match tcp {
+        Some(addr) => {
+            let local = server.listen_tcp(&addr, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
+            eprintln!("weave-dev serve: listening on {local}");
+        }
+        None => {
+            server.attach_stdio(protocol);
+        }
+    }
+    server.serve(&mut control, &mut session, None);
+    Ok(())
 }
 
 fn main() -> ExitCode {

@@ -9,11 +9,16 @@ rust-version.workspace = true
 
 [dependencies]
 weave-contracts = { path = "../weave-contracts" }
+weave-control = { path = "../weave-control", features = ["plugins-wasm"] }
 weave-lint = { path = "../weave-lint" }
 weave-lint-rust = { path = "../weave-lint-rust" }
 weave-plugin = { path = "../weave-plugin" }
 weave-provider = { path = "../weave-provider" }
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# MSVC's cl.exe through the registry, for C and C++ sets.
+find-msvc-tools = "0.1"
 
 [[bin]]
 name = "weave-dev"

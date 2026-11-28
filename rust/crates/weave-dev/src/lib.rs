@@ -4,11 +4,13 @@
 //! `weave-dev`: the node developer's loop with no Python on the machine
 //! (RUST_MASTER_PLAN §6.3; it replaces `weave/sdk/rust.py`).
 //!
-//! * [`scaffold`] writes a kernel crate to start from;
-//! * [`build`] runs cargo for a native library, a child process or a WASM
-//!   component, and puts the artefact where the set's manifest names it;
+//! * [`scaffold`] writes a node set to start from: a Rust kernel crate, or
+//!   (in [`lang`]) a C or C++ library, a TypeScript or a Python process;
+//! * [`build_any`] runs cargo for a native library, a child process or a
+//!   WASM component (or the C compiler for C and C++), and puts the
+//!   artefact where the set's manifest names it;
 //! * [`check`] lints without running: the manifest (WL3xx), the declarations
-//!   of what is built (tier 1) and the crate's source (tier 3);
+//!   of what is built (tier 1) and the source (tier 3);
 //! * `conform`, `prove` and `bench` run what is built (tier 2,
 //!   `weave_provider::conform` and `weave_provider::prove`).
 
@@ -18,6 +20,9 @@ use std::process::{Command, Stdio};
 use serde_json::Value as Json;
 use weave_lint::{Finding, Severity};
 use weave_plugin::ProviderKind;
+
+pub mod lang;
+pub use lang::Lang;
 
 /// The `weave-node` SDK this binary was built beside, for a scaffolded
 /// crate's path dependency (`WEAVE_NODE_SDK` overrides it).
@@ -199,15 +204,14 @@ const CONTRACT: &str = "weave-node 1.3";
 /// lock file. An existing `src/lib.rs` or manifest is kept unless *force*
 /// (the kernel is the author's from the first edit on).
 pub fn scaffold(lang: &str, dest: &Path, kind: Option<&str>, sdk: &Path, force: bool) -> Result<Scaffolded, String> {
-    match lang {
-        "rust" => {}
-        "c" | "cpp" | "ts" | "python" => {
-            return Err(format!("scaffold {lang}: not written yet; only rust scaffolds for now"))
-        }
-        other => return Err(format!("scaffold: no language {other:?} (rust, c, cpp, ts, python)")),
-    }
+    let Some(lang) = Lang::parse(lang) else {
+        return Err(format!("scaffold: no language {lang:?} (rust, c, cpp, ts, python)"));
+    };
     let name = crate_name(dest);
     let kind = kind.map(str::to_string).unwrap_or_else(|| struct_name(&name));
+    if lang != Lang::Rust {
+        return lang::scaffold(lang, dest, &name, &kind, force);
+    }
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     std::fs::create_dir_all(dest.join("src").join("bin")).map_err(|e| io(dest, e))?;
     let mut written = Vec::new();
@@ -265,6 +269,25 @@ pub struct Built {
     pub artefact: PathBuf,
     /// Where it was copied for the set's manifest, if the manifest names it.
     pub placed: Option<PathBuf>,
+    /// The set runs from source (a script): nothing was built.
+    pub from_source: bool,
+}
+
+/// Build the set in *dir* in whatever language it is written: cargo for
+/// Rust (*target* says what), the C compiler for C and C++ (always a
+/// library), nothing for a TypeScript or Python script.
+pub fn build_any(dir: &Path, target: Target, release: bool, target_dir: Option<&Path>) -> Result<Built, String> {
+    match Lang::detect(dir) {
+        Some(Lang::Rust) => build(dir, target, release, target_dir),
+        Some(l @ (Lang::C | Lang::Cpp)) => {
+            if target != Target::Library {
+                return Err(format!("a {l:?} set builds a native library only (--target library)"));
+            }
+            lang::build_c(dir, l == Lang::Cpp, release, target_dir)
+        }
+        Some(Lang::Ts | Lang::Python) => lang::build_script(dir),
+        None => Err(format!("{}: no Cargo.toml, no C/C++ sources under src/ and no script in its manifest", dir.display())),
+    }
 }
 
 fn package_name(crate_dir: &Path) -> Result<String, String> {
@@ -341,7 +364,7 @@ pub fn build(crate_dir: &Path, target: Target, release: bool, target_dir: Option
     }
     let artefact = artefact.ok_or_else(|| format!("cargo built {name} but named no {target:?} artefact"))?;
     let placed = place(crate_dir, target, &artefact)?;
-    Ok(Built { artefact, placed })
+    Ok(Built { artefact, placed, from_source: false })
 }
 
 /// Copy *artefact* to the path a component of the set manifest in
@@ -453,6 +476,8 @@ pub fn check(dir: &Path, opts: &CheckOptions) -> Result<Vec<Finding>, String> {
             message: f.message,
             fix: f.fix,
         }));
+    } else if let Some(lang) = Lang::detect(dir) {
+        out.extend(lang::check(dir, lang, &plugin));
     }
     Ok(out)
 }
@@ -490,6 +515,10 @@ mod tests {
         scaffold("rust", &dest, None, &sdk_dir(), false).unwrap();
         assert_eq!(std::fs::read_to_string(dest.join("src/lib.rs")).unwrap(), "// mine\n");
         assert!(scaffold("cobol", &dest, None, &sdk_dir(), false).is_err());
+        let ts = dest.with_file_name("demo_ts");
+        let made = scaffold("ts", &ts, None, &sdk_dir(), false).unwrap();
+        assert_eq!(made.kind, "DemoTs");
+        assert!(ts.join("src/weave_node.ts").is_file() && ts.join("package.json").is_file());
         let _ = std::fs::remove_dir_all(dest.parent().unwrap());
     }
 
