@@ -24,7 +24,10 @@
 //!   * `WL515` (warning): unseeded randomness or the wall clock
 //!     (`rand::random`, `thread_rng`, `SystemTime::now`): two runs differ;
 //!   * `WL516` (info): `unwrap`/`expect` -- a panic is caught at the
-//!     boundary, but `?` gives the person a message.
+//!     boundary, but `?` gives the person a message;
+//!   * `WL517` (warning, the lifecycle hooks only): a blocking wait
+//!     (`thread::sleep`, `block_on`) -- the host calls a hook on its own
+//!     thread and waits for it.
 //! * **Clippy's findings** ([`clippy`]), through `cargo clippy
 //!   --message-format=json`: each `clippy::<lint>` (and rustc's own
 //!   warnings) as `clippy:<lint>`, an error where Clippy says error.
@@ -49,6 +52,7 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("WL514", "warning", "compute reads or writes module-level mutable state"),
     ("WL515", "warning", "unseeded randomness or the wall clock in compute"),
     ("WL516", "info", "unwrap/expect in compute"),
+    ("WL517", "warning", "a blocking wait in a lifecycle hook, which runs on the host's thread"),
 ];
 
 /// One finding.
@@ -135,6 +139,8 @@ struct ComputeVisitor<'a> {
     plugin: &'a str,
     kind: String,
     statics: &'a Statics,
+    /// Checking a lifecycle hook (not compute): the host waits on it.
+    hook: bool,
     out: Vec<Finding>,
 }
 
@@ -155,6 +161,10 @@ impl ComputeVisitor<'_> {
     fn check_path(&mut self, p: &syn::Path, span: proc_macro2::Span, called: bool) {
         let text = path_text(p);
         if called {
+            if self.hook && ["thread::sleep", "time::sleep", "block_on"].iter().any(|t| ends_with(&text, t)) {
+                self.push("WL517", "warning", span, format!("compute blocks in {text}(): the host waits on it"),
+                          "do the waiting in compute, or answer at once and let the next run pick it up");
+            }
             if ["thread::spawn", "thread::scope"].iter().any(|t| ends_with(&text, t)) || ends_with(&text, "Builder::new")
                 && text.contains("thread")
             {
@@ -258,9 +268,17 @@ pub fn lint_source(source: &str, path: &str, plugin: &str) -> Vec<Finding> {
     for item in &file.items {
         let syn::Item::Impl(imp) = item else { continue };
         let Some((_, trait_path, _)) = &imp.trait_ else { continue };
-        if !ends_with(&path_text(trait_path), "Compute") {
+        let trait_name = path_text(trait_path);
+        // `compute` of `impl Compute`, and the lifecycle hooks of
+        // `impl DynamicNode` / `impl Node`: the host calls the hooks on its
+        // own thread, so they keep compute's rules.
+        let checked: &[&str] = if ends_with(&trait_name, "Compute") {
+            &["compute"]
+        } else if ends_with(&trait_name, "DynamicNode") || ends_with(&trait_name, "Node") {
+            HOOKS
+        } else {
             continue;
-        }
+        };
         let ty = match &*imp.self_ty {
             syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
             _ => String::new(),
@@ -268,16 +286,30 @@ pub fn lint_source(source: &str, path: &str, plugin: &str) -> Vec<Finding> {
         let kind = kinds.get(&ty).cloned().unwrap_or(ty);
         for it in &imp.items {
             if let syn::ImplItem::Fn(f) = it {
-                if f.sig.ident == "compute" {
-                    let mut v = ComputeVisitor { path, plugin, kind: kind.clone(), statics: &st, out: Vec::new() };
-                    v.visit_block(&f.block);
-                    out.extend(v.out);
+                let name = f.sig.ident.to_string();
+                if !checked.contains(&name.as_str()) {
+                    continue;
                 }
+                let mut v = ComputeVisitor { path, plugin, kind: kind.clone(), statics: &st, hook: name != "compute", out: Vec::new() };
+                v.visit_block(&f.block);
+                if name != "compute" {
+                    let place = format!("the {name} hook");
+                    for finding in &mut v.out {
+                        finding.message = finding.message.replace("in compute", &format!("in {place}"));
+                        if let Some(rest) = finding.message.strip_prefix("compute ") {
+                            finding.message = format!("{place} {rest}");
+                        }
+                    }
+                }
+                out.extend(v.out);
             }
         }
     }
     out
 }
+
+/// The lifecycle hooks a node may implement besides `compute`.
+const HOOKS: &[&str] = &["facts", "structure", "on_action", "on_finished"];
 
 /// Every `.rs` file under *dir* (its `src`, when it has one).
 pub fn sources(dir: &Path) -> Vec<PathBuf> {
@@ -404,6 +436,49 @@ pub fn helper() { println!("not compute: fine"); }
         assert_eq!(found.iter().filter(|f| f.rule == "WL514").count(), 2, "static mut and a locked static");
         let p = found.iter().find(|f| f.rule == "WL511").unwrap();
         assert_eq!(p.location, "bad.rs:12:9");
+    }
+
+    #[test]
+    fn the_lifecycle_hooks_keep_computes_rules() {
+        let src = r#"
+#[derive(Default, Node)]
+#[node(kind = "Hooked")]
+pub struct Hooked { #[input] x: f64 }
+impl DynamicNode for Hooked {
+    fn structure(&self, _facts: &Json) -> Result<Structure, String> {
+        println!("to stdout");
+        Ok(Structure::default())
+    }
+}
+impl Node for Hooked {
+    fn on_action(&mut self, _a: &str, _ui: &mut NodeUi) -> Result<(), String> {
+        std::thread::spawn(|| {});
+        Ok(())
+    }
+    fn not_a_hook(&self) { println!("fine"); }
+}"#;
+        let found = lint_source(src, "hooks.rs", "");
+        let rules: Vec<&str> = found.iter().map(|f| f.rule.as_str()).collect();
+        assert_eq!(rules, ["WL511", "WL512"], "{found:#?}");
+        assert_eq!(found[0].message, "println! in the structure hook writes to standard output");
+        assert_eq!(found[1].message, "the on_action hook starts a thread (std::thread::spawn)");
+        assert!(found.iter().all(|f| f.kind.as_deref() == Some("Hooked")));
+    }
+
+    #[test]
+    fn a_sleep_is_wl517_in_a_hook_and_fine_in_compute() {
+        let src = r#"
+struct Waits;
+impl DynamicNode for Waits {
+    fn on_finished(&mut self) { std::thread::sleep(std::time::Duration::from_secs(1)); }
+}
+impl Compute for Waits {
+    fn compute(&mut self, ctx: &mut Ctx) -> Result<(), String> { std::thread::sleep(D); Ok(()) }
+}"#;
+        let found = lint_source(src, "waits.rs", "");
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].rule, "WL517");
+        assert_eq!(found[0].message, "the on_finished hook blocks in std::thread::sleep(): the host waits on it");
     }
 
     #[test]

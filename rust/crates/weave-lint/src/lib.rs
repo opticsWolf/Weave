@@ -313,7 +313,9 @@ fn controls(cx: &mut Ctx<'_>) {
         choice(cx, i, c);
         default_type(cx, i, c);
         if c.kind == "path" && !PATH_MODES.contains(&c.mode.as_deref().unwrap_or("file")) {
-            cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {:?}", c.mode.as_deref().unwrap_or("")));
+            let mode = c.mode.as_deref().unwrap_or("");
+            cx.add("WL128", Severity::Error, &loc, format!("unknown path mode {mode:?}: a path takes {}", PATH_MODES.join(", ")));
+            cx.fix(format!("one of {}", PATH_MODES.join(", ")));
         }
         if let Some(n) = c.history {
             if c.kind != "path" {
@@ -323,8 +325,9 @@ fn controls(cx: &mut Ctx<'_>) {
             }
         }
         if c.kind == "list" && c.mode.as_deref().is_some_and(|m| !LIST_MODES.contains(&m)) {
-            cx.add("WL128", Severity::Error, &loc, format!("unknown list mode {:?}", c.mode.as_deref().unwrap_or("")));
-            cx.fix(format!("one of {}", PATH_MODES.join(", ")));
+            let mode = c.mode.as_deref().unwrap_or("");
+            cx.add("WL128", Severity::Error, &loc, format!("unknown list mode {mode:?}: a list takes {}", LIST_MODES.join(", ")));
+            cx.fix(format!("one of {}", LIST_MODES.join(", ")));
         }
         if c.kind == "display" && !DISPLAY_FORMATS.contains(&c.format.as_deref().unwrap_or("plain")) {
             let format = c.format.as_deref().unwrap_or("");
