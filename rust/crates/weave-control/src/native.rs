@@ -58,9 +58,15 @@ impl NativeSession {
         }
     }
 
-    /// Register a custom `<prefix>.*` JSON-RPC namespace handler on this session.
-    pub fn register_namespace(&mut self, prefix: &str, handler: NamespaceHandler) -> Result<(), RpcError> {
-        self.namespaces.register(prefix, handler)
+    /// Register a custom `<prefix>.*` JSON-RPC namespace handler on this
+    /// session. *handler* is any `Fn(sub_method, params)`; through
+    /// `dyn Session`, [`Session::register_namespace`] takes a shared
+    /// [`NamespaceHandler`] instead.
+    pub fn register_namespace<F>(&mut self, prefix: &str, handler: F) -> Result<(), RpcError>
+    where
+        F: Fn(&str, &J) -> Result<J, RpcError> + Send + Sync + 'static,
+    {
+        self.namespaces.register(prefix, Arc::new(handler) as NamespaceHandler)
     }
 
     /// Over the native catalog, with a plugin host: *roots* are the folders

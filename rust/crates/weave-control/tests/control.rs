@@ -1255,15 +1255,15 @@ fn custom_namespace_dispatches_single_and_multidot_methods_across_transports() {
     let mut s = NativeSession::with_catalog();
     s.register_namespace(
         "silk",
-        Arc::new(|method, params| match method {
+        |method, params| match method {
             "run_action" => Ok(json!({"ok": true, "method": method, "params": params})),
             "decisions.list" => Ok(json!({"decisions": ["d1", "d2"], "filter": params.get("filter")})),
             "decisions.answer" => Ok(json!({"answered": params["id"], "choice": params["choice"]})),
             other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("unknown silk method {other}"))),
-        }),
+        },
     )
     .unwrap();
-    s.register_namespace("alpha", Arc::new(|m, _| Ok(json!({"alpha": m})))).unwrap();
+    s.register_namespace("alpha", |m, _| Ok(json!({"alpha": m}))).unwrap();
 
     // Works with drafts=false and drafts=true.
     for drafts in [false, true] {
@@ -1321,7 +1321,7 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
         "weave", "graph", "node", "history", "events", "ops", "wire", "param", "port", "group",
         "session", "plugins", "document", "types", "fs", "notifications",
     ] {
-        let err = s.register_namespace(builtin, Arc::new(|_, _| Ok(json!({})))).unwrap_err();
+        let err = s.register_namespace(builtin, |_, _| Ok(json!({}))).unwrap_err();
         assert_eq!(err.code, RpcError::REFUSED, "built-in {builtin} must be refused");
     }
     // Built-in methods continue to work.
@@ -1329,7 +1329,7 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
 
     // Invalid prefixes.
     for bad in ["", "silk.sub", ".silk", "silk.", "1bad", "-bad", "Silk", "a b", "a/b"] {
-        let err = s.register_namespace(bad, Arc::new(|_, _| Ok(json!({})))).unwrap_err();
+        let err = s.register_namespace(bad, |_, _| Ok(json!({}))).unwrap_err();
         assert_eq!(err.code, RpcError::INVALID_PARAMS, "invalid prefix {bad:?}");
     }
 
@@ -1338,7 +1338,7 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
     let seen_orig = seen.clone();
     s.register_namespace(
         "silk",
-        Arc::new(move |sub, _| {
+        move |sub, _| {
             seen_orig.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             match sub {
                 "bad_params" => Err(RpcError::params("missing field")),
@@ -1346,10 +1346,10 @@ fn custom_namespace_guards_reject_builtins_duplicates_invalid_and_propagate_erro
                 "node_err" => Err(RpcError::new(RpcError::NODE, "boom").with_data(json!({"detail": 42}))),
                 _ => Ok(json!({"original": true})),
             }
-        }),
+        },
     )
     .unwrap();
-    let dup = s.register_namespace("silk", Arc::new(|_, _| Ok(json!({"replacement": true})))).unwrap_err();
+    let dup = s.register_namespace("silk", |_, _| Ok(json!({"replacement": true}))).unwrap_err();
     assert_eq!(dup.code, RpcError::REFUSED);
     assert_eq!(ok(&mut c, &mut s, "silk.ping", json!({})), json!({"original": true}));
 
@@ -1380,7 +1380,7 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
         let mut s = NativeSession::with_catalog();
         s.register_namespace(
             "silk",
-            Arc::new(|method, params| Ok(json!({"submethod": method, "params": params}))),
+            |method, params| Ok(json!({"submethod": method, "params": params})),
         )
         .unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1413,7 +1413,7 @@ fn custom_namespace_works_over_server_pipe_and_nonblocking_during_flight_compute
 
     // 2. Non-blocking during active Flight background compute & does not clear failed node wait state.
     let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
-    s.register_namespace("silk", Arc::new(|m, p| Ok(json!({"m": m, "p": p})))).unwrap();
+    s.register_namespace("silk", |m, p| Ok(json!({"m": m, "p": p}))).unwrap();
 
     let failing = ok(
         &mut c,
