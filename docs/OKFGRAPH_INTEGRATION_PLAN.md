@@ -396,6 +396,18 @@ Silk wires OKFgraph to an embedder it already runs, so a model is loaded once:
 and lane C (against llama-server with a small GGUF) on copies of one bundle and checks the
 pins and, for A vs. B, `abs = 0`.
 
+**Status (2026-11-29): the settings file and the schema are done** on okfgraph `dev_0.17.0`.
+The lane parity, the `/health` lane report, the typed `space_mismatch` and the external API
+document are still open. As built:
+- `--settings FILE|-` is a global flag, so it works for every verb and for `okf-mcp`, not only
+  `serve`. Precedence is `okfgraph.toml` < env < file < flags. An unknown key is
+  `CONFIG_INVALID` with `fields.setting`, and `$schema` is allowed.
+- `okf settings --schema` (a Rust-only verb) and `okfgraph::meta::settings::schema()` give JSON
+  Schema 2020-12 with `$id` `urn:okfgraph:settings:1`. Each property has
+  `x-okf: {section, env, flag, mcp, show_when?}`, and `show_when` is `{setting: [values]}`
+  (all of them must hold). The rules cover the external embed, image and rerank lanes.
+- `okf settings` alone prints the merged settings.
+
 ### OKF-9 (P1) — The SQLite producer stays, behind its feature
 
 The SQLite producer is a real feature (`okf produce --from sqlite`, delta-aware `sync` with

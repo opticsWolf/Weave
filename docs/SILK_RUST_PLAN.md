@@ -229,8 +229,9 @@ same branch: typed op contract `okf-ops/1`, `OkfClient::call`, contract check on
 recorded fixtures in `tests/contract/okf-ops-1/` that `silk-okf` will run too. OKF-4 is done
 too: typed jobs (`submit_job`, `job`, `cancel_job`, `jobs`). So are the OKF-6 basics:
 `--port 0`, an atomic versioned discovery record, exit code 3 plus a JSON stderr line when
-locked, and shutdown that cancels jobs. Still to come for
-0.17: OKF-2 (embroider `registry` feature) and OKF-8
+locked, and shutdown that cancels jobs. OKF-8's settings file (`--settings`) and its
+schema (`okf settings --schema`, `meta::settings::schema()`) are done; its lane parity work is
+not. Still to come for 0.17: OKF-2 (embroider `registry` feature) and the rest of OKF-8
 (settings file and schema). `vendored-okf-meta` stays the fallback only
 if the release slips.
 
