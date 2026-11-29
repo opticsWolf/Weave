@@ -1,4 +1,4 @@
 [submodule "weave/plugins/silk"]
 	path = weave/plugins/silk
 	url = https://github.com/opticsWolf/Silk.git
-	branch = dev
+	branch = dev_rustify

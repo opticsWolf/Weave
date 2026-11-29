@@ -16,5 +16,6 @@ markdown = "1.0.0"
 serde_json.workspace = true
 
 [dev-dependencies]
+weave-contracts = { path = "../weave-contracts" }
 weave-lint = { path = "../weave-lint" }
 weave-array = { path = "../weave-array" }

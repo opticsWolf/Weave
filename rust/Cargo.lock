@@ -9128,6 +9128,7 @@ dependencies = [
  "markdown",
  "serde_json",
  "weave-array",
+ "weave-contracts",
  "weave-core",
  "weave-lint",
 ]

@@ -553,7 +553,7 @@ wires that Rust gives a real type. The master plan's §5.1 table has 7 rows; thi
 | `silk_toolset` | — | `ToolSetSpec { recipe, selection: BTreeSet<ToolId>, grants: Option<FileGrants>, floor: ApprovalFloor, hooks: Vec<HookSpec>, wasm: Vec<WasmToolPin>, mcp: Option<McpBundle>, plan: Option<PlanRef> }` | rebuilt per run | "Derived by recipe rebuild, not view-wrap" is now natural: a spec is always rebuilt |
 | `silk_role` | — | `RoleSpec { name, instructions, toolset: ToolSetSpec, gen: GenParams, hooks, max_rounds, output_schema, limits: UsageLimitsSpec, reflection }` | — | `Role.max_rounds` override kept |
 | `silk_workers` | — | `WorkersSpec(Vec<WorkerSpec { name, description, role: RoleSpec, model: ModelHandle }>)` | — | Chain of Worker nodes, accumulated in order |
-| `agent_message` | — | `AgentMessage { from: AgentId, to: Option<AgentId>, run_id, text, attachments, meta }` | — | Pure data |
+| `agent_message` | 141 | `AgentMessage { id, correlation_id, parent_id, sender, recipient ("*" = broadcast), kind, content, artifacts, ts }` | — | Pure data; Python's `messaging.py` shape, kept for V6 wires (M-S0) |
 | `file_permissions` | — | `FileGrants { roots, entries: Vec<(PathBuf, Grant)> }`, `Grant = Blocked\|Read\|ReadWrite` | `silk-sandbox` | Validated at the port (D17); label `<Permissions: N paths>` |
 | `dirpath_list` | — | `Vec<PathBuf>` | — | Sandbox roots |
 | `toolchains` | — | `Vec<ToolchainSpec>` | `silk-tools::toolchain` | Version-probed when the Toolchain node evaluates |
@@ -823,7 +823,10 @@ One `#[serde(tag = "type")]` enum in `silk-wire`, with type strings identical to
 vocabulary (`error`, `usage_limit`, `reflection`, `compaction`, `final_result`). Rust adds
 `prefix.changed` and `cost.update` (D90).
 
-The envelope is `{type, ts, run_id, seq, agent: {uid, name, depth}}`. `seq` is per run and
+The envelope is Python's, flat: `{type, ts, <event fields>, run_id, seq, agent, agent_id,
+worker?}`, with the envelope applied last so an event cannot overwrite its run's identity.
+*(M-S0: this replaces the nested `agent: {uid, name, depth}` first planned, so V6 logs parse
+unchanged; a depth field can be added later as an optional key.)* `seq` is per run and
 gap-free, so a consumer can detect a drop. Unknown types pass through (a monitor that does
 not know a type still logs it).
 
@@ -1929,6 +1932,23 @@ same row group can run in parallel sessions because they touch different crates.
 | **M-S3** (1 w) ∥ M-S2 | `silk-sandbox` + Tier 1 file/search/plan/context tools + toolchain engine + WASM ToolLoader | sandbox escape suite green; a `weave:fn` component runs as a tool and as a Weave node |
 | **M-S4** (0.5 w) | `WeaveControlClient`, graph-authoring and suite tools, node-dev tools over `weave-dev` | contract test against a real `weave-control` session |
 | **M-S5** (0.5 w) | `silk-acp` + `silk-cli run` / `acp` | Zed (or the ACP reference client) runs a session, a permission prompt, a cancel and a `session/load` replay |
+
+**M-S0 status (2026-11-29).** Done on Silk `dev_rustify`:
+- the Cargo workspace next to the Python package, with `rustfmt.toml` copied from Weave;
+- `silk-wire`: the 22 port types and their colours, ids, the 24 event types and the flat wire
+  envelope, `Outcome`, `AgentMessage`, `ToolCall`/`ToolResult`; tests check the vocabulary
+  against `stream_events.py` and `silk_ports.py`;
+- `contracts/` with byte copies of `weave-fn 1.0` and `weave-declaration 1.0-draft`, each
+  held to its SHA-256, and compared with Weave's files when a Weave checkout is next door;
+- `deny.toml` bans `ort`, `lbug`, `pyo3`, `rusqlite` and `libsqlite3-sys` (R5);
+- `cargo xtask pins` checks the same bans and the shared pins against Weave's lock;
+- CI in `.github/workflows/rust.yml`;
+- the okfgraph request is written down in `OKFGRAPH_INTEGRATION_PLAN.md`.
+
+On Weave's side, `weave-contracts` gained the `weave-declaration 1.0-draft` schema, and a
+`weave-stdlib` test holds the schema to `weave_core::declaration`.
+
+There is no `rust-toolchain.toml`, because Weave has none to match.
 
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,

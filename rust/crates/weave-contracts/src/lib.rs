@@ -14,6 +14,8 @@
 //!   method table frozen as `methods.json`.
 //! * `weave-ops`: the op schema documents and clients exchange.
 //! * `weave-plugin`: the `weave-plugin.toml` format.
+//! * `weave-declaration`: a node declaration (`weave-declaration-1`) as a
+//!   JSON Schema, for producers outside this workspace (Silk).
 //!
 //! Each contract has numbered revisions, and the host binds every revision
 //! it supports at once, so a plugin built against an older one keeps
@@ -84,6 +86,8 @@ pub enum Binder {
     Ops,
     /// `weave_plugin::Manifest`: the manifest reader.
     Manifest,
+    /// `weave_core::declaration::Declaration`: the declaration reader.
+    Declaration,
 }
 
 impl Binder {
@@ -96,6 +100,7 @@ impl Binder {
             Binder::Control => "control",
             Binder::Ops => "ops",
             Binder::Manifest => "manifest",
+            Binder::Declaration => "declaration",
         }
     }
 }
@@ -274,6 +279,18 @@ pub const TABLE: &[Revision] = &[
         frozen: Some("45f0ade0c9148d003d1a5dd21af43b4f8222913594faf1b48f59c792fd044f2a"),
         summary: "1.0, plus: [plugin] publisher, so a set's full id is publisher/id; the publisher weave is \
                   reserved for sets shipped with Weave.",
+    },
+    Revision {
+        contract: "weave-declaration",
+        major: 1,
+        minor: 0,
+        status: Status::Draft,
+        binders: &[Binder::Declaration],
+        files: files!("weave-declaration/1.0-draft": "declaration.schema.json"),
+        frozen: None,
+        summary: "A node declaration (format weave-declaration-1) as a JSON Schema: ports, control schema, \
+                  execution, structure, metadata, capabilities, examples and state version. Silk vendors it \
+                  to check its node kinds.",
     },
 ];
 

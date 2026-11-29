@@ -66,6 +66,18 @@ fn the_plugin_schema_is_json() {
 }
 
 #[test]
+fn the_declaration_schema_is_json() {
+    let revs: Vec<_> = revisions("weave-declaration").collect();
+    assert!(!revs.is_empty());
+    for rev in revs {
+        let text = rev.file("declaration.schema.json").unwrap();
+        let schema: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(schema["$id"], rev.name());
+        assert_eq!(schema["properties"]["format"]["const"], format!("weave-declaration-{}", rev.major));
+    }
+}
+
+#[test]
 fn a_stable_revision_binds_and_others_say_why_not() {
     let strict = Policy::default();
     let bound = bind_str("weave-node 1.0", strict).unwrap();
