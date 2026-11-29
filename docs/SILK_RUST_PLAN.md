@@ -1950,6 +1950,28 @@ On Weave's side, `weave-contracts` gained the `weave-declaration 1.0-draft` sche
 
 There is no `rust-toolchain.toml`, because Weave has none to match.
 
+**M-S1 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+- `silk-core`: the `AgentEngine` and `ToolRegistry` traits, `AgentLoop` with `RunOutcome`,
+  `RunControl`, the `DecisionScope` (D36: no answerer means deny), 16 hooks (G22 binding),
+  `UsageLimits` (nested, with refunds), reflection, output validation, compaction (Python's
+  policy; file lists, the ingest round and the spill archive are not ported yet), the prefix
+  guard, model-error classes with retry and fallback, `ToolBox`/`ToolSet`/`RoleSpec`/capabilities;
+  `fake::FakeEngine` and `fake::FakeTools`;
+- `silk-wire` gained the typed `StreamEvent`;
+- `tests/invariants.rs`: 26 tests for I1 (a property test over 300 random ToolBox batches,
+  plus a broken registry), I2 on 10 exit paths, I3, I4, I9 (fuzzed cuts plus a loop
+  compaction), I11, G13, G22, D35/D36 and the event order;
+- `tests/parity.rs`: **22 scenarios** recorded from Python's `AgentLoop` by
+  `tests/parity/record.py` match, after normalising ids, timings and the events and fields only
+  Rust adds. These are not yet covered: compaction, interrupt, force stop, approval, sign-off,
+  delegation, relay and fallback.
+
+Deliberate differences from Python: `run.result` also closes a run that ended on a model error
+or invalid output; an output-validation retry spends a round; the loop emits `model.request`,
+`model.response`, `tool.denied` and `run.finished`; `usage_limit` carries the cap and usage
+figures; input tokens count toward a whole-run cap, as the cap's docstring says (Python's
+engines never record them).
+
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
 **and** 40/40 parity scenarios match, **and** the R4 decision is recorded.
