@@ -231,8 +231,9 @@ too: typed jobs (`submit_job`, `job`, `cancel_job`, `jobs`). So are the OKF-6 ba
 `--port 0`, an atomic versioned discovery record, exit code 3 plus a JSON stderr line when
 locked, and shutdown that cancels jobs. OKF-8's settings file (`--settings`) and its
 schema (`okf settings --schema`, `meta::settings::schema()`) are done, and so are the `/health`
-`pins` report, typed pin refusals (`db_pin`/`engine_pin`) and the external API document. Still
-to come for 0.17: OKF-2 (embroider `registry` feature). OKF-8's lane A/B/C parity test waits
+`pins` report, typed pin refusals (`db_pin`/`engine_pin`) and the external API document. OKF-2
+is done: embroider 0.16.0 (published) has a `registry` feature, and `okfgraph::meta::models`
+lists models from it without ORT. OKF-8's lane A/B/C parity test waits
 for a `silk-onnx-serve` build and llama-server. `vendored-okf-meta` stays the fallback only
 if the release slips.
 

@@ -189,6 +189,20 @@ This replaces every table listed in §2.3.
 and a test compares them with `embroider`'s full registry (run in the default build), so the
 two cannot drift.
 
+**Status (2026-11-29): done.** embroider 0.16.0 (tagged on `main`, published to crates.io
+and PyPI) has `registry` and a default `runtime` feature. okfgraph `dev_0.17.0` depends on
+`embroider =0.16.0` from crates.io. As built, compared with the sketch above:
+- `meta::models`: `embed_models()`, `vision_models()`, `rerank_models()` (each returns a
+  `Vec`, builtins only), `embed_model(id)`, `external_families()` / `external_family(id)`,
+  `family_ladder(id)` and `DIM_RANGE = (32, 1024)`. Widths are `usize`, as in embroider.
+- `precisions` lists the measured tiers (`fp32` always, then `fp16`, `int8`, `q8`); `auto`
+  is a request, not a tier. A test checks that each listed tier is the one embroider loads.
+- Builtin models carry no family, pooling or prefixes in embroider, so those fields exist
+  only on `ExternalFamily` (today `nomic-v1.5`, now the one table the external lane reads).
+  Per-lane precision and counter choices stay in the settings schema's `enum`s (OKF-8).
+- `client` now links embroider (registry only). `check_client_tree.py` bans `ort`,
+  `tokenizers`, `hf-hub` and `ndarray` instead of embroider.
+
 ### OKF-3 (P0) — A typed, versioned op contract
 
 Today ops take and return `serde_json::Map`. Silk needs to call them safely and to know when
