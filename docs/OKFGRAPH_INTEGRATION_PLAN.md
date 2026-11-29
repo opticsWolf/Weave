@@ -1,0 +1,442 @@
+# OKFgraph in Weave and Silk — Integration Requirements
+
+*Companion to [`SILK_RUST_PLAN.md`](SILK_RUST_PLAN.md) §12 and R4, and to
+[`RUST_MASTER_PLAN.md`](RUST_MASTER_PLAN.md) §5.4. Written 2026-11-29 against OKFgraph
+`0.16.1` (`dev_0.16.1` @ `38f8253`), embroider `0.15.1`, and Python Silk `dev` @ `2cfce43`.*
+
+This document lists what Weave and Silk need **from OKFgraph** (and, for one item, from
+embroider), why, and how we will know each item is done. It is written so it can be copied
+into the OKFgraph repository as a work list. Every item has an id (`OKF-n`), a priority, and
+an acceptance check.
+
+- **P0**: blocks Silk milestone M-S8 (OKF in Rust Silk, Phase 4).
+- **P1**: needed before Silk v0.2.0 ships in Weave (Phase 5).
+- **P2**: makes the integration better; can follow later.
+
+---
+
+## 1. How Weave uses OKFgraph
+
+```text
+weave-gpui.exe ──(links)── silk-okf ──(links, client only)── okfgraph [features = "client"]
+     │                         │
+     │                         └── HTTP /ops, /jobs, /health ──► okf serve  (one per .okfgraph/okfgraph.db)
+     │                                                              ├─ LadybugDB (lbug), exclusive lock
+     │                                                              ├─ embroider + ORT   (lane A)
+     │                                                              ├─ bobine (pdf)       (lane A)
+     │                                                              └─ external embedder  (lanes B / C)
+     │                                                                    ├─ silk-onnx-serve  (lane B)
+     │                                                                    └─ llama-server     (lane C)
+     ├── okf CLI, okf-mcp in an IDE ──────────────────────────────► the same okf serve
+```
+
+- **Inside `weave-gpui.exe`** we want only the light part of OKFgraph: settings and their
+  validation, model and space-pin metadata, the op request/response types, and an HTTP
+  client.
+- **Everything heavy stays in `okf serve`**, a separate process: LadybugDB, ONNX Runtime,
+  bobine, and the SQLite producer. That is a standing rule for Weave (master plan §8 rule 3:
+  heavy C++ runtimes live in sidecars). It also follows from LadybugDB's exclusive file
+  lock: only one process may open a graph database, so the CLI, `okf-mcp`, and every Weave
+  window must share one daemon per database.
+- Silk talks to the daemon through the `/ops/*` and `/jobs/*` HTTP API, **not** through MCP.
+  MCP stays the interface for external IDEs (`okf-mcp`, or `/mcp` on `okf serve`).
+
+---
+
+## 2. What OKFgraph 0.16.1 looks like today
+
+### 2.1 Dependencies that matter
+
+| Dependency | Optional? | Used by | Problem for Weave |
+|---|---|---|---|
+| `lbug =0.22.1` (LadybugDB, C++) | **no** | `store`, `ops`, `ingest`, `export`, `purge`, `detach`, `converters`, `image_ingest` | links a C++ database into the GUI even if Weave never opens a graph itself |
+| `rusqlite 0.41` (`bundled`) → `libsqlite3-sys 0.39.1` | **no** | only `producers.rs` (the SQLite *source* producer: `okf produce --from sqlite`, `Router::produce`, `Router::sync`) | a **second statically linked SQLite** next to macrame's libsql inside `weave-gpui.exe` (symbol clash or two SQLite runtimes) |
+| `embroider =0.15.1` + `ort =2.0.0-rc.13` | yes (`embed`, **on by default**) | `embed`, `ingest`, `image_ingest`, `converters` | ORT must never load in `weave-gpui.exe` |
+| `bobine =0.10.0` | yes (`pdf`) | `pdf.rs` | heavy; daemon only |
+| `reqwest 0.12` (`blocking`) | yes (`external`) | `embed/external.rs`, `server/client.rs` | the **blocking** client panics if called inside a tokio runtime, which is where Silk runs |
+| `mordant`, `toml`, `serde`, `time`, `sha2`, `uuid`, `url`, `glob`, `fd-lock`, `base64` | no | settings, markdown, utilities | fine |
+| `rmcp =3.11.0` | yes (`mcp`) | `mcp`, `okf-mcp` | Silk uses the same exact pin |
+
+The rusqlite finding comes from the dependency trace in the request that started this
+document: `cargo tree -i rusqlite` shows it as a direct dependency of `okfgraph` only, and
+`producers.rs` is its only user in production code (`read_schema`, `observe`, `run`).
+
+### 2.2 What is already there and useful
+
+- `server::client::{discover, discovery_file, OpHttpClient}`: discovery checks `/health`
+  for the *same* database before it trusts a record, which also covers a reused pid.
+- Server routes: `GET /health` (`db_path`, `created`, `pid`, `ops`, `lanes`), `GET /ops`,
+  `POST /ops/{op}`, `GET|POST /jobs`, `POST|GET /jobs/{id}`, `POST /jobs/{id}/cancel`,
+  and `/mcp` with the `mcp` feature.
+- `ops::Router::call(op, params)` with about 30 named ops.
+- `settings` (55 settings in `table.rs`, with env-var and flag names, defaults and
+  `checks()`), `DIM_LADDER`, `DEVICES`, `PRECISIONS`, `DEFAULT_MODEL_ID`,
+  `DEFAULT_RERANK_MODEL_ID`, `GRAPH_HOME`, `DEFAULT_DB_PATH`.
+- External embedding lane: `backend`, `endpoint_url`, `api_key_env`, `embed_identity`
+  (`auto` reads the server's identity), `embed_counter` (`server-tokenize`, `gguf-meta`,
+  `declared`, `heuristic`), and the same for rerank and image models.
+- Space pins: `check_pins`, `check_engine_pins`, and a 7-field space string (`space_fields`).
+
+### 2.3 What Python Silk duplicates today, and should not have to
+
+`functions/okf_graph.py` and `okf_wiring.py` copy OKFgraph knowledge into Silk:
+`KNOWN_MODELS`, `KNOWN_RERANK_MODELS`, `MODEL_PRECISIONS`, `VISION_MODELS`,
+`VISION_MAX_DIM`, `MODEL_LADDERS`, `RERANK_MODEL_MAX_TOKENS`, `RERANK_MAX_TOKENS`,
+`RERANK_COUNTS`, `POOLINGS`, `FAMILY_PREFIXES`, `FAMILY_LADDERS`, `DIM_RANGE`,
+`LADDER_DIMS`, `DEVICES`, the precision lists, `GRAPH_DIR`, `DEFAULT_DB_NAME`, plus
+`embed_prefixes.py` and `knowledge_kinds.py`, and timeouts for start, stop, calls and
+re-embedding. It also launches `okf` with `subprocess.Popen` and its own flags.
+
+In Rust, all of that should come from OKFgraph (and embroider), so there is one source of
+truth. That is the point of most items below.
+
+---
+
+## 3. Requirements
+
+### OKF-1 (P0) — A client-only build: split the features
+
+Build `okfgraph` with **no LadybugDB, no SQLite, no ORT, no bobine** and still get
+settings, metadata, op types and the client.
+
+Proposed features (names are a suggestion):
+
+```toml
+[features]
+default = ["store", "embed", "external", "vision", "producer-sqlite"]   # same as today for CLI users
+meta            = []                                   # settings, model/space metadata, op types, errors
+client          = ["meta", "dep:reqwest"]              # async HTTP client + discovery (OKF-4)
+client-blocking = ["client", "reqwest/blocking"]       # today's OpHttpClient, for the CLI and Python bindings
+store           = ["meta", "dep:lbug"]                 # the graph database and everything that opens it
+producer-sqlite = ["store", "dep:rusqlite"]            # okf produce --from sqlite, Router::sync("sqlite")
+embed           = ["store", "dep:embroider", "dep:ort"]
+external        = ["store", "dep:reqwest"]
+vision          = ["embed", "dep:image"]
+pdf             = ["store", "dep:bobine"]
+server          = ["store", "dep:axum", "dep:tokio"]
+cli             = ["store", "dep:clap", "dep:tokio"]
+mcp             = ["server", "cli", "external", "dep:rmcp"]
+```
+
+Where today's modules would land:
+
+| Feature | Modules |
+|---|---|
+| `meta` | `error`, `settings`, `model`, `markdown` (mordant), `search` (ranking helpers), `roots`, `util`, `pycompat`, the op request/response types (new, OKF-3), space-pin parsing (from `embed/mod.rs`: `space_fields`, `check_pins` without an engine) |
+| `client` | `server/client.rs` (made async, OKF-4), discovery |
+| `store` | `store`, `ops` (the `Router`), `ingest`, `export`, `purge`, `detach`, `converters`, `image_ingest`, `diagnostics` |
+| `producer-sqlite` | `producers` (the only `rusqlite` user) |
+| `embed` / `external` / `vision` | `embed/mod.rs` engines, `embed/external.rs` |
+
+Two code moves make this work:
+
+1. **Space-pin logic** that only parses and compares strings moves out of `embed/mod.rs`
+   into `meta` (`okfgraph::meta::space`). `check_engine_pins`, which needs a live engine,
+   stays under `embed`/`external`.
+2. **`producers.rs`** becomes a feature-gated module. `Router::produce` and `Router::sync`
+   answer `feature_disabled { feature: "producer-sqlite", fix: "build okf with --features
+   producer-sqlite" }` when it is off, instead of failing to compile.
+
+Default features stay as they are, so `cargo install okfgraph` and today's CLI users see no
+change.
+
+**Acceptance.**
+- `cargo tree -p okfgraph --no-default-features --features client -e normal` contains none
+  of `lbug`, `rusqlite`, `libsqlite3-sys`, `ort`, `embroider`, `bobine`, `image`, `axum`.
+- `cargo build --no-default-features --features client` passes in CI on Windows MSVC, Linux
+  and macOS.
+- The default build's tests are unchanged.
+- `bindings/python` still builds and passes its tests.
+
+### OKF-2 (P0) — Model metadata without ONNX Runtime (needs embroider)
+
+Silk's nodes must list models, precisions, dimension ladders, vision partners and rerank
+limits **before any daemon runs**, offline, from the GUI process. In Rust that data lives in
+`embroider::acquire` (`builtin_models`, `lookup_model`, `ModelSpec`, `TaskSpec`, the
+`*_MODEL` constants). But `embroider` 0.15.1 makes `ort`, `tokenizers`, `hf-hub` and
+`ndarray` required, so reading the registry links ONNX Runtime.
+
+**Requirement on embroider (0.16):** a `registry` feature with the model and task registry
+and no ORT, tokenizers, hf-hub or ndarray. The inference parts move behind a default
+`runtime` feature. *(Decided 2026-11-29: a feature, not a separate `embroider-registry`
+crate.)* `okfgraph`'s `meta` feature depends on
+`embroider = { default-features = false, features = ["registry"] }`.
+
+**Requirement on OKFgraph:** `okfgraph::meta::models` re-exports what Silk needs, so Silk
+does not depend on embroider directly:
+
+```rust
+pub struct EmbedModelInfo { pub id: &'static str, pub family: &'static str, pub native_dim: u32,
+    pub ladder: &'static [u32], pub precisions: &'static [&'static str], pub max_tokens: u32,
+    pub pooling: Pooling, pub prefixes: Option<Prefixes>, pub vision_partner: Option<&'static str> }
+pub struct RerankModelInfo { pub id: &'static str, pub max_tokens: u32, pub precisions: &'static [&'static str], pub counts: &'static [&'static str] }
+pub fn embed_models() -> &'static [EmbedModelInfo];
+pub fn rerank_models() -> &'static [RerankModelInfo];
+pub fn vision_models() -> &'static [VisionModelInfo];
+pub fn family_ladder(family: &str) -> Option<&'static [u32]>;
+pub const DIM_RANGE: (u32, u32) = (32, 1024);
+```
+
+This replaces every table listed in §2.3.
+
+**Acceptance.** `okfgraph --no-default-features --features meta` exposes those functions,
+and a test compares them with `embroider`'s full registry (run in the default build), so the
+two cannot drift.
+
+### OKF-3 (P0) — A typed, versioned op contract
+
+Today ops take and return `serde_json::Map`. Silk needs to call them safely and to know when
+the daemon it found speaks a different version.
+
+- **Typed params and results** for each op in `okfgraph::meta::ops` (`Serialize +
+  Deserialize`), shared by the server and the client. Example: `SearchParams { query,
+  top_k, filters, rerank, include_body }` → `SearchResult { hits: Vec<Hit> }`.
+- **One envelope**, documented: `{ ok: bool, op, data?, error?: { kind, message, fix?,
+  details? } }`. `kind` is a stable, closed set: `not_found`, `invalid_params`,
+  `space_mismatch`, `locked`, `busy` (a write or a re-embed is in progress),
+  `feature_disabled`, `cancelled`, `io`, `internal`. **`fix`** is a sentence a person
+  can act on (this is Silk's "errors carry the fix" rule; the model sees it too).
+- **A contract version** in `/health`: `contract: "okf-ops/1"`, plus `version` (the crate
+  version) and `features` (which of `embed`, `pdf`, `producer-sqlite`, `vision` the daemon
+  was built with). Compatibility rule: a client accepts a daemon with the same contract
+  major. New ops and new optional fields are minor changes.
+- **The op list** from `GET /ops` gains each op's kind (`read` / `write`) and whether it is a
+  job (OKF-5), so Silk can assign a tool floor (read-only vs. mutating) without a table of
+  its own.
+
+**Acceptance.** A contract test in OKFgraph serializes every op's params and results to JSON
+fixtures in `tests/contract/okf-ops-1/`. Silk runs the same fixtures against its client.
+Changing a fixture without bumping the contract fails CI.
+
+### OKF-4 (P0) — An async client
+
+`OpHttpClient` uses `reqwest::blocking`. Calling it inside a tokio runtime (where all of Silk
+runs) panics, and wrapping every call in `spawn_blocking` hides real errors.
+
+```rust
+pub struct OkfClient { /* reqwest::Client, base url, token (OKF-7) */ }
+impl OkfClient {
+    pub async fn connect(db_path: &Path, timeout: Duration) -> Result<Option<Self>>;   // discover + health + contract check
+    pub fn at(url: Url, token: Option<String>) -> Self;
+    pub async fn health(&self) -> Result<Health>;
+    pub async fn call<P: Op>(&self, params: &P) -> Result<P::Output>;                  // typed (OKF-3)
+    pub async fn call_raw(&self, op: &str, params: Value) -> Result<Value>;
+    pub async fn submit_job<P: Op>(&self, params: &P) -> Result<JobId>;
+    pub async fn job(&self, id: &JobId) -> Result<JobStatus>;
+    pub fn job_events(&self, id: &JobId) -> impl Stream<Item = Result<JobEvent>>;      // OKF-5
+    pub async fn cancel_job(&self, id: &JobId) -> Result<()>;
+}
+```
+
+The blocking client stays under `client-blocking` for the CLI and the Python bindings
+(`bindings/python`), which OKFgraph keeps as thin wrappers.
+Discovery itself (`discover`) is also offered as `async`.
+
+**Acceptance.** A tokio test calls every op type through `OkfClient` against a test server,
+with no `spawn_blocking`.
+
+### OKF-5 (P1) — Long operations as jobs, with live progress and cancel
+
+`import_files`, `reembed`, `reindex`, `sync`, `produce`, `import_bundle` and
+`export_bundle` can take minutes to hours. The jobs API exists; Silk needs it complete:
+
+- every long op can be submitted as a job (`POST /jobs` with `{op, params}`);
+- `JobStatus { id, op, state: queued|running|done|failed|cancelled, progress: { fraction,
+  done, total, message }, started_at, result?, error? }`;
+- **live progress**: `GET /jobs/{id}/events` as Server-Sent Events (progress lines, then a
+  final `done` / `failed` / `cancelled`). Silk's Knowledge Graph node shows it as a progress
+  bar without polling;
+- **cancel** is documented: what is kept (finished batches committed, the rest not), and the
+  graph is left consistent (no half-written concept). `reembed` already has
+  `try_claim_reembed` and a cancel path, which is the model to follow;
+- a running write job makes other write ops answer `busy` (with the job id) instead of
+  waiting silently on the lock.
+
+**Acceptance.** A test starts a large import, reads at least three progress events, cancels,
+and checks `lint` reports a consistent graph.
+
+### OKF-6 (P0 for the basics, P1 for leases) — Daemon lifecycle you can rely on
+
+Silk's `OkfDaemonManager` finds or starts one daemon per database, and must never kill a
+daemon someone else is using.
+
+**P0 basics:**
+- `okf serve --db <path> --port 0` picks a free port and writes the real url to the
+  discovery file.
+- The discovery file is written **atomically** (write to a temp name, then rename) and
+  **only after** the database is open and the lock is held, so "file exists" means "ready".
+  It is removed on clean exit.
+- Its format is documented and versioned: `{ format: 1, url, pid, db_path (canonical),
+  started_at, version, contract, token_file? }`.
+- If another process holds the LadybugDB lock, `okf serve` exits with a stable exit code and
+  one JSON line on stderr: `{ kind: "locked", holder_pid?, fix }`. The manager can then
+  discover the holder instead of retrying.
+- A flag for spawned children that must not open a console window on Windows is not needed
+  in OKFgraph (the parent passes `CREATE_NO_WINDOW`), but `okf serve` must not need a TTY.
+- Graceful shutdown on `POST /admin/shutdown` (token-protected, OKF-7) as well as on
+  Ctrl+C / SIGTERM, finishing or cancelling running jobs first.
+
+**P1 leases** (so a shared daemon stops when nobody needs it, and never while someone does;
+*decided 2026-11-29: leases, not idle exit alone*). The CLI and `okf-mcp` take a lease too
+while they are connected:
+- `POST /leases { client: "weave-gpui", pid }` → `{ lease_id, ttl }`; `POST
+  /leases/{id}/renew`; `DELETE /leases/{id}`.
+- `okf serve --idle-exit <seconds>`: exit when there is no lease, no running job, and no
+  request for that long. Off by default (CLI users keep today's behaviour). Silk starts its
+  daemons with it, so a daemon Silk started goes away after Weave closes, while a daemon a
+  person started by hand, or one an IDE's `okf-mcp` holds a lease on, keeps running.
+- `/health` reports `leases` (count) and `jobs` (running count).
+
+**Acceptance.** Start a daemon from Silk, attach the `okf` CLI and an `okf-mcp` client,
+close Weave: the daemon stays. Close the others: it exits after the idle time.
+
+### OKF-7 (P1) — Local access control
+
+`okf serve` exposes destructive ops (`delete`, `purge_deleted`, `import_files` with a path)
+on a TCP port. Any local process, including a web page in a browser that can reach
+`127.0.0.1`, could call them.
+
+- Bind `127.0.0.1` by default (and refuse a non-loopback bind without an explicit
+  `--allow-remote`).
+- **A bearer token, on by default** *(decided 2026-11-29)*, generated at start, written to a
+  token file next to the discovery file with user-only permissions (ACL on Windows), and
+  required on every route except `GET /health`. The discovery file names the token file; it
+  does not contain the token. `okf serve --no-auth` turns it off for local scripting; the
+  daemon then says so in `/health` (`auth: false`) and on stderr at start. Scripts that call
+  the HTTP API today read the token file (documented in the release notes as a breaking
+  change for 0.18).
+- Reject requests whose `Host` header is not loopback (DNS-rebinding guard), and send no
+  CORS headers.
+
+**Acceptance.** A request without the token gets 401. A request with a foreign `Host` gets
+421. The CLI, `okf-mcp`, and Silk all find the token through the discovery file.
+
+### OKF-8 (P0) — Lane B and C: a stable external-embedder contract
+
+Silk wires OKFgraph to an embedder it already runs, so a model is loaded once:
+`silk-onnx-serve` (lane B, embroider over HTTP) or `llama-server` (lane C, GGUF).
+
+- **Settings by file, not by 55 flags:** `okf serve --settings <file.json>` (or `-` for
+  stdin), with the same names as `settings/table.rs`. An unknown key is an error.
+- **Settings schema:** `okf settings --schema` (and `okfgraph::meta::settings::schema()`)
+  as JSON Schema, with each setting's type, default, allowed values, env and flag name, and
+  `show_when`-style dependencies (for example `endpoint_url` only when `backend =
+  external`). Silk builds the Knowledge Graph node's form from it, so new settings appear
+  without a Silk release.
+- **Lane B parity:** with `backend = external`, `embed_identity = auto`, and
+  `endpoint_url` pointing at `silk-onnx-serve`, the vectors equal in-process embroider's
+  (`abs = 0`), and the space pin is identical. This holds only if both sides link the
+  *same* embroider version, so the two pin `embroider` in lockstep (OKF-11).
+- **Lane C pins:** the GGUF space pin format `gguf/<stem>+p<6hex>` is documented, with
+  how `<6hex>` is computed (which header fields go into the hash), and is kept stable across
+  releases. `embed_counter = server-tokenize` uses `POST /tokenize` on llama-server.
+- **What `/health` reports per lane:** `lanes: { embed: { backend, model_id, space_pin,
+  dim, counter }, rerank: {...}, image: {...} }`. It must show the pin the database holds
+  and the pin the engine would produce, so a mismatch is visible before any op fails.
+- **A mismatch is refused, loudly:** `space_mismatch { db_pin, engine_pin, fix: "re-embed
+  with … or switch back to …" }`. A re-embed is the only way to change the space (OKF-5
+  job).
+- **The external API OKFgraph expects** is written down: the routes (`/v1/embeddings`,
+  `/v1/images/embeddings`, `/v1/rerank`, `/tokenize`, `/v1/models`), the request and
+  response shapes, and how `embed_identity = auto` reads `/v1/models`. Silk builds
+  `silk-onnx-serve` to that document.
+
+**Acceptance.** An integration test runs lane A, lane B (against a `silk-onnx-serve` build)
+and lane C (against llama-server with a small GGUF) on copies of one bundle and checks the
+pins and, for A vs. B, `abs = 0`.
+
+### OKF-9 (P1) — The SQLite producer stays, behind its feature
+
+The SQLite producer is a real feature (`okf produce --from sqlite`, delta-aware `sync` with
+a content-hash cursor). It must keep working in the CLI and the daemon. It only has to be
+**out of the client build** (OKF-1).
+
+- `producer-sqlite` is in the default features.
+- `okf serve` built with it answers `produce` and `sync` for `sqlite` as today. A daemon
+  built without it lists `producer-sqlite` as missing in `/health.features`, and the op
+  answers `feature_disabled` with the fix.
+- Silk exposes produce/sync to the model only if the daemon reports the feature.
+- RUSTSEC tracking (`0374fb67` cleared RUSTSEC-2026-0459) stays in `deny.toml`.
+
+**Acceptance.** `okf produce --from sqlite` passes its tests in the default build. A client
+build has no `rusqlite` (OKF-1).
+
+### OKF-10 (P1) — Release binaries Weave can ship
+
+Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar.
+
+- GitHub release assets per platform: `okf` + `okf-mcp`, built with `server, cli, mcp,
+  embed, vision, pdf, producer-sqlite`, for Windows x64, Linux x64, macOS arm64.
+- ORT is loaded dynamically (`load-dynamic`, as embroider does), so one build serves CPU,
+  CUDA and DirectML; the assets say which ORT version they expect.
+- `okf --version --json` → `{ version, contract, features, ort, lbug }`. Silk checks it
+  before it uses a binary it found on `PATH`.
+- SHA-256 sums published with each release (Silk verifies a downloaded binary, and the
+  download itself stays a user action).
+
+**Acceptance.** Silk's integration CI downloads the tagged release asset, checks the sum and
+`--version --json`, and runs the lane tests against it.
+
+### OKF-11 (P1) — Versioning and pins
+
+- Semver on the crate; the op contract (`okf-ops/N`) versions separately (OKF-3).
+- MSRV 1.88 (same as macrame and Silk).
+- Exact pins that must match Silk's, checked by a script in Silk's CI: `rmcp =3.11.0`,
+  `embroider =0.15.x` (lockstep with `silk-onnx-serve`, for lane B parity), `mordant 0.11`,
+  `bobine 0.10`.
+- A pin bump in OKFgraph that touches one of these is announced in `CHANGELOG.md` under a
+  "Pins" heading, so Silk bumps in the same release cycle.
+
+### OKF-12 (P2) — Things that would make Silk's tools better
+
+- `search` returns, per hit, the score parts (vector, keyword, recency, rerank), so Silk can
+  explain a result to the model and the person.
+- `traverse` with a depth limit and an edge-type filter, returning a small subgraph (nodes +
+  edges) that Silk can draw.
+- `changes_since { cursor }`: concepts changed since a cursor, so Silk's memory and recall
+  can follow the graph without re-reading it.
+- A dry-run flag on `delete`, `purge_deleted`, `supersede`, `import_files`, returning what
+  would change. Silk shows it in the approval strip before a person allows the call.
+- `okf serve --read-only` for a daemon that refuses all write ops (an agent that should
+  only read a shared graph).
+
+---
+
+## 4. What Weave and Silk build on their side
+
+| Piece | Where | Uses |
+|---|---|---|
+| `silk-okf::OkfDaemonManager` | Silk | OKF-1, -4, -6, -7, -10: find or start one daemon per canonical db path; leases; health watch; restart on crash |
+| `silk-okf::lanes` | Silk | OKF-2, -8: build the settings file for lane A/B/C from what the node has wired; show the pins |
+| Knowledge Graph node (`silk.knowledge_graph`) | Silk | form from the settings schema (OKF-8), lane and pin display, *Re-embed* with progress and cancel (OKF-5) |
+| OKF tools (`okf_search`, `okf_read`, `okf_traverse`, `okf_update`, `okf_supersede`, `okf_delete`) | Silk | typed ops (OKF-3); floor from the op kind; dry-run preview where available (OKF-12) |
+| `silk-onnx-serve` | Silk | built to OKF-8's external API document |
+| Installer | Weave | OKF-10 release assets |
+
+Weave itself (outside Silk) does not link OKFgraph. Knowledge graphs reach the canvas only
+through Silk's nodes.
+
+---
+
+## 5. Order of work
+
+| Step | OKFgraph | embroider | Silk |
+|---|---|---|---|
+| 1 | OKF-1 feature split, OKF-3 typed ops + envelope + contract version, OKF-4 async client, OKF-6 basics, OKF-8 settings file + schema → **release 0.17.0** | `registry` feature → **0.16.0** | M-S0: depend on `okfgraph 0.17` with `client`; until then, `vendored-okf-meta` |
+| 2 | OKF-8 lane documents and pin docs, OKF-9 producer behind its feature | — | M-S8: daemon manager, lanes, node, tools; lane A/B/C integration tests |
+| 3 | OKF-5 job events, OKF-6 leases + idle exit, OKF-7 token → **0.18.0** | — | before Silk v0.2.0 (Phase 5) |
+| 4 | OKF-10 release binaries, OKF-11 pin script | — | Phase 6 installer |
+| 5 | OKF-12 | — | M-S10 and later |
+
+---
+
+## 6. Decisions
+
+All questions are settled (2026-11-29):
+- The feature names **`meta` / `client` / `store` / `producer-sqlite`** stand as proposed (OKF-1).
+- **OKFgraph keeps thin Python wrappers.** `bindings/python` stays on `client-blocking`
+  and is not retired with Python Silk: it may have other users, and it does not get in
+  Weave's way. The feature split must keep it building.
+- The model registry is an embroider **`registry` feature**, not a separate crate (OKF-2).
+- The OKF-7 **token is on by default**; `--no-auth` opts out (OKF-7).
+- The daemon gets **leases** plus `--idle-exit`, not idle exit alone (OKF-6).
