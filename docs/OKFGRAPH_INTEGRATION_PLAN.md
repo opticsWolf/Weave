@@ -148,6 +148,12 @@ change.
 - The default build's tests are unchanged.
 - `bindings/python` still builds and passes its tests.
 
+**Status (2026-11-29): done** on okfgraph `dev_0.17.0`. As built, `embed` and `external`
+stay independent of `store` (they compile on their own). `cli` and `server` imply `store`
+plus `client-blocking`. The new code is `FEATURE_DISABLED`, with `fields.feature` and a
+`remedy`. `scripts/check_client_tree.py` runs the `cargo tree` check in CI for `client`
+and for meta only. The space-pin move (item 1) waits for OKF-2.
+
 ### OKF-2 (P0) — Model metadata without ONNX Runtime (needs embroider)
 
 Silk's nodes must list models, precisions, dimension ladders, vision partners and rerank
@@ -207,6 +213,30 @@ the daemon it found speaks a different version.
 **Acceptance.** A contract test in OKFgraph serializes every op's params and results to JSON
 fixtures in `tests/contract/okf-ops-1/`. Silk runs the same fixtures against its client.
 Changing a fixture without bumping the contract fails CI.
+
+**Status (2026-11-29): done** on okfgraph `dev_0.17.0`, with these decisions:
+- **Params** are typed for all 32 served ops (`okfgraph::meta::contract`, the trait `Op`).
+  **Outputs** are typed where the shape is fixed: `SearchHit`, `Concept`, `EmbedResult`,
+  `UpdateResult`, `DeleteResult` and others. `read`, `ingest`, `doctor`, `diff`, `lanes`,
+  `pin_info` and a few more stay `Value`, because their shape depends on the params. Every
+  type has a flattened `rest` map, so a field the contract does not type is kept, not
+  dropped. `search` returns a list of hits, as it does today, not `{hits}`.
+- **Envelope.** The wire stays Python 0.15's `{code, message, fields, remedy}`, because the
+  parity matrix compares envelopes key by key. `remedy` is the *fix* and `fields` the
+  *details*. The *kind* is `ErrorCategory`, a closed function of the code, read with
+  `OkfError::category()`. The plan's set grew by `unavailable` (no ORT, lane down,
+  `CONTRACT_MISMATCH`), `refused` (detached, purge guard) and `outcome` (doctor/lint/diff
+  findings).
+- **`/health`** has `contract: "okf-ops/1"`, `version`, `features` and `op_catalog` (kind
+  and job flag per op). `GET /ops` stays a list of names, for 0.15 clients.
+- **`OkfClient::connect`** returns `CONTRACT_MISMATCH` for an owner with another major or
+  with no contract (0.16), instead of `None`, because that owner still holds the lock.
+- **Fixtures** are real calls recorded from the parity runner, up to four per op,
+  `<root>`-relative and with embeddings shortened. `scripts/check_contract_fixtures.py`
+  fails a PR that changes or deletes a fixture of the current major. Silk copies
+  `tests/contract/okf-ops-1/` and runs the same round-trip.
+- The server still parses its params from the JSON map, not from the typed structs. The
+  round-trip of the recorded calls is what keeps the two in step.
 
 ### OKF-4 (P0) — An async client
 

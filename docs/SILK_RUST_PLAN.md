@@ -224,9 +224,11 @@ vendored. OKF-1 is implemented on okfgraph branch `dev_0.17.0`: features `meta`,
 (async `OkfClient` + discovery), `client-blocking`, `store`, `producer-sqlite`; `cli`/`server`
 imply `store` + `client-blocking`; a disabled feature answers the new closed-set code
 `FEATURE_DISABLED`. `scripts/check_client_tree.py` (in CI) proves the `client` and meta-only
-builds link no lbug, SQLite, ORT, embroider, bobine, image codecs or axum. Still to come for
-0.17: OKF-2 (embroider `registry` feature), OKF-3 (typed op contract), OKF-4 (typed calls and
-jobs), OKF-6 and OKF-8 (settings file and schema). `vendored-okf-meta` stays the fallback only
+builds link no lbug, SQLite, ORT, embroider, bobine, image codecs or axum. OKF-3 is done on the
+same branch: typed op contract `okf-ops/1`, `OkfClient::call`, contract check on `connect`, and
+recorded fixtures in `tests/contract/okf-ops-1/` that `silk-okf` will run too. Still to come for
+0.17: OKF-2 (embroider `registry` feature), the rest of OKF-4 (typed jobs), OKF-6 and OKF-8
+(settings file and schema). `vendored-okf-meta` stays the fallback only
 if the release slips.
 
 ### R5 — Two SQLite copies in one binary
