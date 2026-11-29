@@ -230,9 +230,10 @@ recorded fixtures in `tests/contract/okf-ops-1/` that `silk-okf` will run too. O
 too: typed jobs (`submit_job`, `job`, `cancel_job`, `jobs`). So are the OKF-6 basics:
 `--port 0`, an atomic versioned discovery record, exit code 3 plus a JSON stderr line when
 locked, and shutdown that cancels jobs. OKF-8's settings file (`--settings`) and its
-schema (`okf settings --schema`, `meta::settings::schema()`) are done; its lane parity work is
-not. Still to come for 0.17: OKF-2 (embroider `registry` feature) and the rest of OKF-8
-(settings file and schema). `vendored-okf-meta` stays the fallback only
+schema (`okf settings --schema`, `meta::settings::schema()`) are done, and so are the `/health`
+`pins` report, typed pin refusals (`db_pin`/`engine_pin`) and the external API document. Still
+to come for 0.17: OKF-2 (embroider `registry` feature). OKF-8's lane A/B/C parity test waits
+for a `silk-onnx-serve` build and llama-server. `vendored-okf-meta` stays the fallback only
 if the release slips.
 
 ### R5 — Two SQLite copies in one binary

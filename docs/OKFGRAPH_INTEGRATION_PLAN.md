@@ -396,9 +396,22 @@ Silk wires OKFgraph to an embedder it already runs, so a model is loaded once:
 and lane C (against llama-server with a small GGUF) on copies of one bundle and checks the
 pins and, for A vs. B, `abs = 0`.
 
-**Status (2026-11-29): the settings file and the schema are done** on okfgraph `dev_0.17.0`.
-The lane parity, the `/health` lane report, the typed `space_mismatch` and the external API
-document are still open. As built:
+**Status (2026-11-29): everything but the lane parity test and the lane C pin is done** on
+okfgraph `dev_0.17.0`. The A/B/C parity test needs a `silk-onnx-serve` build and llama-server,
+so it waits for those. The lane C pin `gguf/<stem>+p<6hex>` does not exist yet: a host with no
+`/v1/models` identity (llama-server) gets no space pin, only model id and width, so a
+different GGUF under the same name is not caught. It is a design item (which header fields
+to hash), not a document to write. As built:
+- `/health` keeps `lanes` as it is (a parity op that must match Python 0.15) and adds `pins`:
+  per lane (`embed`, `image`) `{db_pin, engine_pin, engine_loaded, match}`, plus `empty`.
+  `engine_pin` is `null` until an engine loads; reading `/health` never loads one. Typed as
+  `contract::PinReport` / `LanePin`.
+- Pin refusals (`SPACE_PIN_MISMATCH`, `PRECISION_PIN_MISMATCH`, `MODEL_PIN_MISMATCH`,
+  `DIM_MISMATCH`) are category `space_mismatch` and carry `fields.{lane, db_pin, engine_pin}`
+  (plus `differs` for a space). The remedy says "switch back to … or re-embed into … with okf
+  reembed"; a new `embedding_dim` needs a new graph, since reembed cannot change the width.
+- `docs/external-api.md` in okfgraph is the external API document (routes, shapes, auth,
+  `/v1/models` identity, `/tokenize`, the TEI rerank fallback).
 - `--settings FILE|-` is a global flag, so it works for every verb and for `okf-mcp`, not only
   `serve`. Precedence is `okfgraph.toml` < env < file < flags. An unknown key is
   `CONFIG_INVALID` with `fields.setting`, and `$schema` is allowed.
