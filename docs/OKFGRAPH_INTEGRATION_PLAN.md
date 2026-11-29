@@ -314,6 +314,19 @@ daemon someone else is using.
 - Graceful shutdown on `POST /admin/shutdown` (token-protected, OKF-7) as well as on
   Ctrl+C / SIGTERM, finishing or cancelling running jobs first.
 
+**Status of the basics (2026-11-29): done** on okfgraph `dev_0.17.0`, except
+`POST /admin/shutdown`, which waits for OKF-7's token. As built:
+- `--port N` means `127.0.0.1:N` (and conflicts with `--listen`). `--listen 127.0.0.1:0` works too.
+- The record has `started_at` in Unix seconds. `db_path` is canonical and has no Windows `\\?\`
+  prefix. `token_file` comes with OKF-7.
+- Exit code **3** means locked. The stderr line is `{kind: "locked", code, db_path, holder_pid,
+  holder_url, fix}`, with the `holder_*` fields taken from the holder's record.
+- lbug's "Could not set lock" is now `DB_LOCKED`, not `INTERNAL`.
+- On Windows, shutdown also listens for Ctrl+Break, console close and system shutdown.
+  Running jobs are cancelled and given up to 60 s to stop.
+- A two-process test (`tests/serve_lifecycle.rs`) covers `--port 0`, the locked refusal, and a
+  killed owner's stale record being replaced.
+
 **P1 leases** (so a shared daemon stops when nobody needs it, and never while someone does;
 *decided 2026-11-29: leases, not idle exit alone*). The CLI and `okf-mcp` take a lease too
 while they are connected:
