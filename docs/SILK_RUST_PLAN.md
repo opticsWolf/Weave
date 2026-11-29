@@ -1950,7 +1950,7 @@ On Weave's side, `weave-contracts` gained the `weave-declaration 1.0-draft` sche
 
 There is no `rust-toolchain.toml`, because Weave has none to match.
 
-**M-S1 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+**M-S1 status (2026-11-29).** Gate met on Silk `dev_rustify` (Silk ebfc317):
 - `silk-core`: the `AgentEngine` and `ToolRegistry` traits, `AgentLoop` with `RunOutcome`,
   `RunControl`, the `DecisionScope` (D36: no answerer means deny), 16 hooks (G22 binding),
   `UsageLimits` (nested, with refunds), reflection, output validation, compaction (Python's
@@ -1971,6 +1971,30 @@ or invalid output; an output-validation retry spends a round; the loop emits `mo
 `model.response`, `tool.denied` and `run.finished`; `usage_limit` carries the cap and usage
 figures; input tokens count toward a whole-run cap, as the cap's docstring says (Python's
 engines never record them).
+
+**M-S2 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+- `silk-ledger` on `macrame-db` 0.22, the crate Python's `macrame` binds, so the files are the
+  same: the `LedgerRegistry` (one shared handle per file, kind and schema stamps, `InUse` on a
+  shared close), `TaskLedger` (every op with Python's error strings; read, check and assert
+  under one per-file decision lock), `HistoryLedger` with keyword recall, `CostLedger`, the
+  run `EventSink` with redaction, the `SpillWriter` with its sweep, and `TranscriptLedger`
+  (append with blobs over 4 KiB, build_context, compact, rewind, fork, redact);
+- `tests/python.rs`: ledgers written by Python Silk (`tests/python/record.py`) open in Rust
+  with the same plan (now and as of a checkpoint), log, run, turns, compactions, traversals,
+  recall and spend, and Rust keeps writing them. The ignored test writes ledgers the other
+  way; Python reads them and adds to them;
+- `tests/stress.rs`: 8 threads on one file: one winner of a contested claim, 40 concurrent
+  adds with unique ids and a contiguous log, 8 runs in one history;
+- `tests/transcript.rs`: the `build_context == history` property over random append,
+  compact, rewind and fork sequences, with as-of checkpoints.
+
+Deliberate differences from §7, all to stay readable by Python: the cost ledger stays
+Python's `~/.weave/silk/spend.jsonl`, not `cost:` concepts; the event sink keeps Python's
+retention (50 runs, 20 000 lines a file) and names files in UTC; spills keep Python's flat
+`.silk/spill/<stamp>-<slug>-NN[-label].md`; the task file is `ledger.macrame`. Recall is the
+keyword arm only (the vector arm is Phase 4). A compaction is an entry on the path (T11 §5.2;
+§5.4 contradicts it). Redact cannot drop the blob, since `macrame` has no blob delete.
+`export_detached` and `purge` are not ported.
 
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
