@@ -219,6 +219,16 @@ tables behind a `vendored-okf-meta` feature. The parity test from R4b keeps that
 *(R4b: a test spawns the real `okf model-info --json` and compares it against the compiled
 tables.)*
 
+**Status (2026-11-29).** Decided: the split is made upstream in OKFgraph first, not
+vendored. OKF-1 is implemented on okfgraph branch `dev_0.17.0`: features `meta`, `client`
+(async `OkfClient` + discovery), `client-blocking`, `store`, `producer-sqlite`; `cli`/`server`
+imply `store` + `client-blocking`; a disabled feature answers the new closed-set code
+`FEATURE_DISABLED`. `scripts/check_client_tree.py` (in CI) proves the `client` and meta-only
+builds link no lbug, SQLite, ORT, embroider, bobine, image codecs or axum. Still to come for
+0.17: OKF-2 (embroider `registry` feature), OKF-3 (typed op contract), OKF-4 (typed calls and
+jobs), OKF-6 and OKF-8 (settings file and schema). `vendored-okf-meta` stays the fallback only
+if the release slips.
+
 ### R5 — Two SQLite copies in one binary
 
 `macrame` uses **libsql 0.10**, which bundles libsql's SQLite fork. The master plan's
@@ -2143,6 +2153,35 @@ Deliberate differences:
 - A session's history is written to the transcript when each run ends. ACP runs have no
   compactor yet, so the history only grows.
 
+**Parity status (2026-11-29).** 42 of 42 recorded scenarios match (`silk-core/tests/parity`),
+and the test's gate is now 40. The 20 new scenarios cover:
+- force and soft stops before the first request;
+- interrupt, steer plus interrupt merged into one turn, and a queued message;
+- fallback models: on a terminal error, after exhausted retries, mid tool run, at the end of
+  the chain, and not after deltas;
+- streams that fail mid-answer, report an error, are truncated, or finish on `length` with
+  no compactor;
+- an overflow with no compactor, and an unpriceable cost cap;
+- compaction (the real compactor on both sides, with a scripted summary) by pressure, by an
+  overflow, and by an early `length` finish, plus the once-per-run overflow rule.
+
+Fixed on the way, so that Rust sends the model what Python sends:
+- Tool-result turns and the compaction transcript use Python's `json.dumps` output
+  (`calling::py_dumps`). The transcript is ASCII-escaped, as Python's is.
+- A custom summarizer's request is counted in `prefill_tokens` as Python counts it.
+
+One deliberate difference, recorded on its scenario: a force stop that is already standing
+when an answer ends gives `stopped`. Python reports the cut answer as `completed`, which G13
+rules out.
+
+Not in the suite, unlike §19.3's list:
+- Approval allow, deny and timeout happen inside the toolbox. Python's loop sees only the
+  results, so the loop streams cannot show them. silk-core's invariant tests cover them
+  (`d36_allow_deny_and_timeout`, new).
+- Sign-off park has no counterpart in Python's `AgentLoop`.
+- Delegation and relay need the multi-agent layer (§6.11), which is not ported yet. Their
+  scenarios come with it.
+
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
 **and** 40/40 parity scenarios match, **and** the R4 decision is recorded.
@@ -2199,7 +2238,7 @@ Deliberate differences:
 ## 22. Open questions
 
 1. ~~R5 outcome~~ — decided: macrame only (R5).
-2. **okfgraph 0.17 feature split.** Fine to make this upstream change in OKFgraph first?
+2. ~~okfgraph 0.17 feature split~~ — decided 2026-11-29: upstream in OKFgraph first (R4).
 3. **Fixtures.** May `silk_test_v01.json` / `silk_test_v02.json` be copied into
    `Silk/fixtures/v6/` (after a secret and path scan)?
 4. ~~Agent kernel shape~~ — decided: detached runs (§15.3, §17.3); an upstream edit never
