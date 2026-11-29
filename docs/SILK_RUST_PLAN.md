@@ -2058,6 +2058,50 @@ Deliberate differences:
 - A function is `ReadOnly` only when it declares no side effects and every preopen is
   read-only.
 
+**M-S4 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+- `silk-tools::weave` is the `WeaveControlClient`:
+  - JSON-RPC over a spawned child's stdio, TCP, or an in-memory closure for tests;
+  - the handshake asks for revision 1.0, and `has` reads the methods the server lists;
+  - an edit runs inside a `history.begin`/`history.end` macro when the server offers one;
+- `silk-tools::graph` holds the ten graph-authoring tools. They port `graph_author.py`,
+  `control_seam.py` and `tools/graph_authoring.py`, with Python's texts:
+  - the placement whitelist, which starts empty and only narrows;
+  - access levels, settability (value settings only), strict coercion;
+  - the self-modification walk that protects the agent node's whole upstream;
+- `silk-tools::suites` holds `list_suites`, `load_suite`, `reload_suite` and
+  `request_relaunch`. A load pins the set on success;
+- `silk-tools::node_dev` holds the ten `node_dev_*` tools over the `weave-dev` CLI. They cover
+  declare, reference, scaffold, write, build, prove (check plus conform), load, bench, promote
+  and status. A kind is loaded only after a proven build, and promote moves it out of the
+  scratch set;
+- `tests/control_contract.rs` runs against a real `weave-dev serve --headless` session and
+  skips when `weave-dev` is not built. It covers:
+  - an agent that builds, evaluates and reads a graph, undoes two edits, removes its own
+    node, and is refused when it removes the user's;
+  - the whitelist, access and settability rules against Weave's real rows, and the refusal
+    to wire into or evaluate the agent node and its upstream;
+  - the suite tools listing and refusing;
+  - node-dev end to end: declare, a stub build, the unproven refusal, a broken build's
+    compiler errors, a real build, prove, load, place the new kind and compute with it, a
+    reload in place, bench, promote, and load the promoted set;
+- `tests/graph_policy.rs` covers the rules without a Weave.
+
+Deliberate differences:
+- Agent edits are labelled by their history macro ("Agent: place K"), not by an `origin`
+  field, which weave-control does not have.
+- Access comes only from the run's `RunScope`. Control has no per-node marks.
+- `disconnect_ports` and `remove_node` are `Mutating`, so they are asked about under the
+  standard ask policy, not always.
+- Node-dev builds WASM only. A declaration's examples, checked by `weave-dev conform`, are the
+  oracle; there is no Python reference implementation.
+- §9.7's `weave-dev reference`, `new` and `test` do not exist. The tools use `scaffold`,
+  `check` plus `conform`, and `bench`.
+- Scratch kinds are components of one `scratch_wasm` set, rewritten on each change.
+- The relaunch queue lives in Silk. It is forwarded to `app.request_relaunch` when Weave
+  offers that method, which it does not yet.
+- `weave-dev scaffold` writes a `\\?\` SDK path that cargo cannot parse; Silk strips the
+  prefix before passing the path.
+
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
 **and** 40/40 parity scenarios match, **and** the R4 decision is recorded.
