@@ -2058,7 +2058,7 @@ Deliberate differences:
 - A function is `ReadOnly` only when it declares no side effects and every preopen is
   read-only.
 
-**M-S4 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+**M-S4 status (2026-11-29).** Gate met on Silk `dev_rustify` (`c655506`):
 - `silk-tools::weave` is the `WeaveControlClient`:
   - JSON-RPC over a spawned child's stdio, TCP, or an in-memory closure for tests;
   - the handshake asks for revision 1.0, and `has` reads the methods the server lists;
@@ -2101,6 +2101,47 @@ Deliberate differences:
   offers that method, which it does not yet.
 - `weave-dev scaffold` writes a `\\?\` SDK path that cargo cannot parse; Silk strips the
   prefix before passing the path.
+
+**M-S5 status (2026-11-29).** Gate met on Silk `dev_rustify` (`012af3d`):
+- `silk-acp` serves ACP v1 on `agent-client-protocol` 5.6.1 (pinned exactly):
+  - `initialize` offers `loadSession` and text and resource-link prompts;
+  - `session/new` opens a transcript conversation in `<cwd>/.silk/transcript.macrame`, and
+    gives the run the file tools and `ripgrep_search` over a sandbox of `cwd` (read/write,
+    with `.silk` blocked);
+  - `session/prompt` is one `AgentLoop` run. Deltas become `agent_message_chunk`, a tool call
+    becomes `tool_call`, and its result a `tool_call_update` that carries a diff for a file
+    write (read through the sandbox before and after);
+  - permissions go to the client as `session/request_permission` with the options
+    `allow_once`, `allow_run`, `allow_always` and `reject`. No answer, a cancel or an error is
+    a deny (D36). "Always" grants last as long as the process;
+  - `session/cancel` is a force stop, and the prompt ends `cancelled`. The partial answer
+    stays in the history and the transcript;
+  - `session/load` replays `build_context` as updates, and the run goes on from it;
+- `bins/silk-cli`:
+  - `silk-cli acp` serves ACP on stdio;
+  - `silk-cli run` streams one run to the terminal and asks approvals there. Ctrl+C once is a
+    soft stop, twice a force stop;
+- `tests/acp.rs` drives the real `silk-cli acp` process with the SDK's own client. It covers
+  a permission prompt answered allow once, the diff, a cancel mid-answer, and a second process
+  that loads the session, checks the replay, runs on from it with a permission rejected, and
+  is refused an unknown session.
+
+Deliberate differences:
+- There is no model client yet (M-S6). Both commands take `--script`, a JSON file of answers
+  for silk-core's `FakeEngine`, and refuse to start without one.
+- `silk-acp` sits on silk-core, silk-ledger, silk-sandbox and silk-tools directly;
+  `silk-runtime` comes later.
+- The gate is the ACP reference client. A by-eye pass in Zed waits for a real model.
+- Not served yet:
+  - `fs/*` and `terminal/*` through the client;
+  - MCP servers from `session/new`, which are ignored (M-S8);
+  - images, since there is no vision model;
+  - `plan` updates, since no plan tools are in an ACP session;
+  - `~/.weave/silk/acp.toml`: flags only for now.
+- `silk-core`'s `DecisionRequest` gained `call_id`, because an ACP permission request names
+  the call it is about.
+- A session's history is written to the transcript when each run ends. ACP runs have no
+  compactor yet, so the history only grows.
 
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
