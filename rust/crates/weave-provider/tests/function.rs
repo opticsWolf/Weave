@@ -183,3 +183,66 @@ fn the_node_declaration_is_whole() {
         d.controls.iter().filter(|c| c.persisted == Some(true)).filter_map(|c| c.name.as_deref()).collect();
     assert_eq!(persisted, ["component", "function"]);
 }
+
+/// Silk's ToolLoader fixture (the Silk submodule's
+/// `crates/silk-tools/tests/fixtures/fn-guest`, with its own lock), built
+/// against Weave's copy of the contract; `None` without the submodule or
+/// the target.
+fn silk_component() -> Option<PathBuf> {
+    static P: OnceLock<Option<PathBuf>> = OnceLock::new();
+    P.get_or_init(|| {
+        let src = workspace().join("../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest");
+        if !src.join("Cargo.lock").is_file() {
+            eprintln!("skipped: the Silk submodule is not checked out");
+            return None;
+        }
+        let dst = guest_target().join("silk-fn-crate");
+        std::fs::create_dir_all(dst.join("src")).unwrap();
+        std::fs::create_dir_all(dst.join("wit")).unwrap();
+        for f in ["Cargo.toml", "Cargo.lock", "src/lib.rs"] {
+            std::fs::copy(src.join(f), dst.join(f)).unwrap();
+        }
+        std::fs::copy(
+            workspace().join("crates/weave-contracts/contracts/weave-fn/1.0/fn.wit"),
+            dst.join("wit/fn.wit"),
+        )
+        .unwrap();
+        let target = guest_target().join("silk");
+        let out = Command::new(env!("CARGO"))
+            .args(["build", "--offline", "--release", "--target", "wasm32-wasip2", "--manifest-path"])
+            .arg(dst.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            if err.contains("may not be installed") {
+                return None;
+            }
+            panic!("cargo build Silk's fn-guest:\n{err}");
+        }
+        Some(target.join("wasm32-wasip2/release/fn_guest.wasm"))
+    })
+    .clone()
+}
+
+/// The M-S3 gate's Weave half: the component Silk loads as tools is a
+/// Weave node too, under one contract.
+#[test]
+fn silks_tool_component_runs_as_a_weave_node() {
+    let Some(path) = silk_component() else { return };
+    let path = Value::str(path.to_string_lossy());
+    let mut args = indexmap::IndexMap::new();
+    args.insert("a".to_string(), Value::Int(40));
+    args.insert("b".to_string(), Value::Int(2));
+    let (result, displays) = run_node(&[("component", path.clone()), ("args", Value::map(args))]);
+    assert_eq!(result.unwrap()["result"].to_json().unwrap(), serde_json::json!({"sum": 42.0}));
+    let listing = shown(&displays, "functions");
+    assert!(listing.contains("read: reads a file") && listing.contains("write (side effects): writes a file"), "{listing}");
+
+    // Weave's node grants no files and no environment.
+    let (result, _) = run_node(&[("component", path.clone()), ("function", Value::str("env"))]);
+    assert_eq!(result.unwrap()["result"].to_json().unwrap(), serde_json::json!({"vars": 0}));
+    let (result, _) = run_node(&[("component", path), ("function", Value::str("net"))]);
+    assert!(result.unwrap_err().starts_with("no network"));
+}

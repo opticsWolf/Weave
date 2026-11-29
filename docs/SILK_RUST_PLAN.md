@@ -1996,6 +1996,68 @@ keyword arm only (the vector arm is Phase 4). A compaction is an entry on the pa
 §5.4 contradicts it). Redact cannot drop the blob, since `macrame` has no blob delete.
 `export_detached` and `purge` are not ported.
 
+**M-S3 status (2026-11-29).** Gate met on Silk `dev_rustify` (not yet committed):
+- `silk-sandbox` has these parts:
+  - grants and rules (blocked, read, read+write; the narrowest rule wins);
+  - `resolve` with Python's error strings and a Windows spelling check that refuses devices,
+    alternate data streams, trailing dots or spaces, and verbatim and UNC paths;
+  - handle-checked opens: every opened file or directory must have the final path that was
+    checked (`GetFinalPathNameByHandleW`, `/proc/self/fd`), and a file with a second hard link
+    is refused. This closes the gap between the check and the open;
+  - atomic writes;
+  - `PathLocks`: per-path write locks, plus an exclusive root gate for tools that write files;
+  - `PinStore`, which reads and writes Python's `suite_pins.json`;
+  - scrubbed child processes: an allow-listed environment with secret-shaped names dropped,
+    killed as a tree through a Job Object or process group, with output caps;
+  - `reach`: the sandbox as uniform WASI preopens;
+- `tests/escape.rs` covers 11 escapes, all refused:
+  - `..` paths and absolute paths;
+  - case variants of a blocked directory;
+  - Windows spellings;
+  - an 8.3 name of a blocked directory;
+  - junctions out of the root and into a blocked directory;
+  - a symlink (skipped without the privilege);
+  - a hard link to an outside file;
+  - a directory swapped for a junction between check and open, for both reads and writes;
+  - a parent directory made through a junction;
+  - a child process that should see no secrets;
+- `silk-tools` has the tools themselves:
+  - the 16 file tools and `ripgrep_search`, built on ripgrep's own crates (`ignore`,
+    `grep-searcher`) and in-process, so `engine_available` is always true;
+  - the 9 plan tools, `compact_context` and `recall`;
+  - the toolchain engine, with Python's spec packs, `_2` names, `Floor::Process` and a force
+    stop that kills the tree;
+  - the WASM ToolLoader;
+- the ToolLoader works like this:
+  - it loads only a component a person pinned. The bytes it checks against the pin are the
+    bytes it compiles, read once;
+  - `approve` is the approval surface's call, and no tool makes it;
+  - each call gets a fresh store with no environment, no network (sockets and name lookup off),
+    only the sandbox's directories, 64 MiB of memory and a time budget. A force stop ends the
+    call;
+- `tests/wasm.rs` builds `fixtures/fn-guest` (wasm32-wasip2, offline, with its own lock) and
+  runs it as tools;
+- the Weave half of the gate: Weave's `weave-provider/tests/function.rs` gained
+  `silks_tool_component_runs_as_a_weave_node`, which builds the same fixture against Weave's
+  copy of the contract and runs it through the `WasmFunctionNode`;
+- Silk's lock is pinned to Weave's wasmtime 49.0.3 (`cargo xtask pins` ok).
+
+Deliberate differences:
+- The sandbox has no "disabled" switch (D18).
+- `Floor::Load` is always asked about and never granted.
+- Walks never follow links. A child that is a link is listed only if its target is visible.
+- Moving or deleting a directory needs every rule beneath it to be writable.
+- `move_file` needs a writable source.
+- `edit_file` keeps CRLF line endings.
+- Paths shown to the model use forward slashes.
+- Recall merges hits across roots by ascending BM25.
+- A toolchain child gets the scrubbed environment plus the toolchain's own variables. Python
+  gave it all of `os.environ`.
+- A directory with a narrower rule inside it is split into its uniform child directories as
+  preopens, so files directly in it are not visible to a component.
+- A function is `ReadOnly` only when it declares no side effects and every preopen is
+  read-only.
+
 **Phase 3 done when** (master plan, plus): `cargo test` in Silk passes the unit, property,
 8-thread `macrame` stress, sandbox escape and `silk-cli acp` replay suites with zero Python,
 **and** 40/40 parity scenarios match, **and** the R4 decision is recorded.
