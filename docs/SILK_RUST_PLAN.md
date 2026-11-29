@@ -226,8 +226,9 @@ imply `store` + `client-blocking`; a disabled feature answers the new closed-set
 `FEATURE_DISABLED`. `scripts/check_client_tree.py` (in CI) proves the `client` and meta-only
 builds link no lbug, SQLite, ORT, embroider, bobine, image codecs or axum. OKF-3 is done on the
 same branch: typed op contract `okf-ops/1`, `OkfClient::call`, contract check on `connect`, and
-recorded fixtures in `tests/contract/okf-ops-1/` that `silk-okf` will run too. Still to come for
-0.17: OKF-2 (embroider `registry` feature), the rest of OKF-4 (typed jobs), OKF-6 and OKF-8
+recorded fixtures in `tests/contract/okf-ops-1/` that `silk-okf` will run too. OKF-4 is done
+too: typed jobs (`submit_job`, `job`, `cancel_job`, `jobs`). Still to come for
+0.17: OKF-2 (embroider `registry` feature), OKF-6 and OKF-8
 (settings file and schema). `vendored-okf-meta` stays the fallback only
 if the release slips.
 

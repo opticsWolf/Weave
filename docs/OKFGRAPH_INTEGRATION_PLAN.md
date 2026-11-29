@@ -265,6 +265,14 @@ Discovery itself (`discover`) is also offered as `async`.
 **Acceptance.** A tokio test calls every op type through `OkfClient` against a test server,
 with no `spawn_blocking`.
 
+**Status (2026-11-29): done** on okfgraph `dev_0.17.0` (except `job_events`, which is OKF-5).
+As built: `at(url)` takes a string and has no token yet (OKF-7). `submit_job` takes only a
+`JobOp` (today `reembed`) and returns a `JobTicket {job, status, op}`. `cancel_job` returns
+the `JobStatus` the server reports, usually `cancelling`. `jobs()` lists them all. A job's
+typed result is `JobStatus::output::<P>()` and its typed error is `failure()`. There is no
+`wait_job`: the `client` feature has no tokio, so callers poll `job()` with their own
+runtime's sleep. A tokio test against a live server covers the typed ops and a reembed job.
+
 ### OKF-5 (P1) — Long operations as jobs, with live progress and cancel
 
 `import_files`, `reembed`, `reindex`, `sync`, `produce`, `import_bundle` and
