@@ -46,14 +46,16 @@ subprocess = ["setproctitle"] # names worker processes
 # Silk's knowledge and document features (ONNX unification plan, S6).
 # Silk names the packages; their floors are Weave's to set. Each runs in
 # its own process (okf serve, embroider.serve, a bobine child), never in
-# Weave's. okfgraph 0.15.0: external text/rerank/image lanes on an
-# embroider host, the int8 precision pin and the image fusion pin that
-# Silk's EmbeddingGemma 2 int8 rows need. embroider 0.15.1:
-# `python -m embroider.serve`, describe(), the EG2 int8 artifacts and the
-# fused vision identity (okfgraph 0.15.0's own floor). bobine 0.9.1:
-# DEVICES/PRECISIONS and the warm converter.
-knowledge-cpu = ["okfgraph[cpu]>=0.15.0", "embroider>=0.15.1"]
-knowledge-gpu = ["okfgraph[gpu]>=0.15.0", "embroider>=0.15.1"]
+# Weave's. okfgraph 0.17.0: the Rust core (since 0.16) with external
+# text/rerank/image lanes on an embroider host, the int8 precision and
+# image fusion pins Silk's EmbeddingGemma 2 int8 rows need, declared-host
+# spaces kept apart from embroider ones, and ladybug 0.23 storage (a
+# graph's first open upgrades it one way; 0.15 cannot reopen it).
+# embroider 0.15.1: `python -m embroider.serve`, describe(), the EG2 int8
+# artifacts and the fused vision identity (0.16.0 gives the same vectors).
+# bobine 0.9.1: DEVICES/PRECISIONS and the warm converter.
+knowledge-cpu = ["okfgraph[cpu]>=0.17.0", "embroider>=0.15.1"]
+knowledge-gpu = ["okfgraph[gpu]>=0.17.0", "embroider>=0.15.1"]
 documents = ["bobine>=0.9.1"]
 # Silk's bitemporal task ledger (spec D62-D66); in Weave's process, unlike
 # the three above. macrame 0.22: ledger.py's one-open-interval writes
