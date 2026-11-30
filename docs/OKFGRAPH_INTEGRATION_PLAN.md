@@ -539,7 +539,7 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 - Semver on the crate; the op contract (`okf-ops/N`) versions separately (OKF-3).
 - MSRV 1.88 (same as macrame and Silk).
 - Exact pins that must match Silk's, checked by a script in Silk's CI: `rmcp =3.11.0`,
-  `embroider =0.15.x` (lockstep with `silk-onnx-serve`, for lane B parity), `mordant 0.11`,
+  `embroider =0.16.0` (lockstep with `silk-onnx-serve`, for lane B parity), `mordant 0.11`,
   `bobine 0.10`.
 - A pin bump in OKFgraph that touches one of these is announced in `CHANGELOG.md` under a
   "Pins" heading, so Silk bumps in the same release cycle.
@@ -570,6 +570,9 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 | `silk-onnx-serve` | Silk | built to OKF-8's external API document |
 | Installer | Weave | OKF-10 release assets |
 
+Silk links `okfgraph 0.18` with the `client` feature: a 0.17-era client sends no token, and a
+0.18 daemon answers 401 on every route but `/health`.
+
 Weave itself (outside Silk) does not link OKFgraph. Knowledge graphs reach the canvas only
 through Silk's nodes.
 
@@ -579,7 +582,7 @@ through Silk's nodes.
 
 | Step | OKFgraph | embroider | Silk |
 |---|---|---|---|
-| 1 | OKF-1 feature split, OKF-3 typed ops + envelope + contract version, OKF-4 async client, OKF-6 basics, OKF-8 settings file + schema → **release 0.17.0** | `registry` feature → **0.16.0** | M-S0: depend on `okfgraph 0.17` with `client`; until then, `vendored-okf-meta` |
+| 1 | OKF-1 feature split, OKF-3 typed ops + envelope + contract version, OKF-4 async client, OKF-6 basics, OKF-8 settings file + schema → **release 0.17.0** | `registry` feature → **0.16.0** | M-S0: `okfgraph 0.17.0` with `client` (shipped), then **0.18.0** once released — a 0.17 client sends no token and a 0.18 daemon answers 401; `vendored-okf-meta` no longer needed |
 | 2 | OKF-8 lane documents and pin docs, OKF-9 producer behind its feature | — | M-S8: daemon manager, lanes, node, tools; lane A/B/C integration tests |
 | 3 | OKF-5 job events, OKF-6 leases + idle exit, OKF-7 token → **0.18.0** | — | before Silk v0.2.0 (Phase 5) |
 | 4 | OKF-10 release binaries, OKF-11 pin script | — | Phase 6 installer |

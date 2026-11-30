@@ -213,11 +213,8 @@ store           = ["meta", "dep:lbug"]       # LadybugDB: only okf serve / CLI
 producer-sqlite = ["store", "dep:rusqlite"]  # okf produce --from sqlite, sync
 ```
 
-`silk-okf` depends on `okfgraph = { version = "0.17", default-features = false, features = ["client"] }`.
-Until 0.17 ships, `silk-okf` vendors the ~300 lines of `server/client.rs` and the model
-tables behind a `vendored-okf-meta` feature. The parity test from R4b keeps that copy honest.
-*(R4b: a test spawns the real `okf model-info --json` and compares it against the compiled
-tables.)*
+`silk-okf` depends on `okfgraph = { version = "0.18", default-features = false, features = ["client"] }`.
+The vendored fallback is no longer needed: OKF-1 to OKF-4 shipped in 0.17.0.
 
 **Status (2026-11-29).** Decided: the split is made upstream in OKFgraph first, not
 vendored. OKF-1 is implemented on okfgraph branch `dev_0.17.0`: features `meta`, `client`
@@ -233,9 +230,11 @@ locked, and shutdown that cancels jobs. OKF-8's settings file (`--settings`) and
 schema (`okf settings --schema`, `meta::settings::schema()`) are done, and so are the `/health`
 `pins` report, typed pin refusals (`db_pin`/`engine_pin`) and the external API document. OKF-2
 is done: embroider 0.16.0 (published) has a `registry` feature, and `okfgraph::meta::models`
-lists models from it without ORT. OKF-8's lane A/B/C parity test waits
-for a `silk-onnx-serve` build and llama-server. `vendored-okf-meta` stays the fallback only
-if the release slips.
+lists models from it without ORT. OKF-8's lane A/B/C parity test passed (okfgraph
+`tests/lane_parity.rs`): lane B ran against `python -m embroider.serve` 0.16.0 and lane A
+versus lane B gave `abs = 0`; lane C ran on llama-server b10715 with a jina-v5-text-nano
+GGUF. Re-run it against a real `silk-onnx-serve` once one exists. 0.18.0 (OKF-5 jobs, OKF-6
+leases, OKF-7 token, OKF-9) is done on `dev_0.17.0` but not yet released.
 
 ### R5 — Two SQLite copies in one binary
 
@@ -408,7 +407,7 @@ tracing      = "0.1"
 reqwest      = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 eventsource-stream = "0.2"
 macrame-db   = "0.22"            # lib name `macrame`; floor 0.22 as Python Silk's pyproject
-okfgraph     = { version = "0.17", default-features = false, features = ["client"] }   # R4
+okfgraph     = { version = "0.18", default-features = false, features = ["client"] }   # R4; 0.17 client sends no token, a 0.18 daemon answers 401
 rmcp         = { version = "=3.11.0", features = ["client", "transport-child-process", "transport-streamable-http-client"] }  # same pin as okfgraph
 agent-client-protocol = "*"      # pinned exactly at Phase 3 start
 wasmtime     = { version = "<same as Weave rust/Cargo.toml>" }   # one wasmtime in weave-gpui.exe
@@ -426,7 +425,7 @@ gpui-kit     = "=0.8.0"          # = Weave's pin (version-pin invariant §3.1)
 lace-gpui    = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12", features = ["gpui-kit"] }
 lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12" }
 mordant      = { version = "0.11", default-features = false, features = ["std", "html-entities", "footnotes", "math", "emoji"] }
-embroider    = "0.15"            # silk-onnx-serve only
+embroider    = "=0.16.0"         # silk-onnx-serve only; okfgraph pins =0.16.0, and lane B abs=0 parity needs both on the same embroider
 bobine       = "0.10"            # silk-onnx-serve only
 axum         = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
 ```
@@ -445,7 +444,7 @@ axum         = { version = "0.8", default-features = false, features = ["json", 
 | `silk-tools` | `wasm` (default) | WASM `ToolLoader` (wasmtime) |
 | `silk-tools` | `web-inproc` | gossamer library tools instead of MCP (R7) |
 | `silk-models` | `local` (default) | `llama-server` pool, `gguf_meta`, HF cache |
-| `silk-okf` | `vendored-okf-meta` | stop-gap until okfgraph 0.17 (R4) |
+| `silk-okf` | `vendored-okf-meta` | removed: no longer needed, OKF-1 to OKF-4 shipped in okfgraph 0.17.0 (R4) |
 | `silk-runtime` | `acp` | pulls in `silk-acp` |
 | `silk-gpui` | `gpui-fast` | forwards to `gpui-kit/gpui-fast`, as `weave-gpui` does |
 
@@ -1434,34 +1433,58 @@ tables become `okfgraph::meta`.
 
 ### 12.1 What links in-process
 
-Only `okfgraph` with `features = ["client"]` (R4): model ladders, `KNOWN_MODELS`,
-`VISION_MODELS`, `space_id()`, pin checks, settings types, `OpHttpClient` and `discover()`.
-**No LadybugDB, no ORT.**
+Only `okfgraph` with `features = ["client"]` (R4): the async `okfgraph::client::OkfClient`,
+model tables, pin checks and settings types. **No LadybugDB, no ORT.**
+
+- `OkfClient::connect(db, timeout)` discovers the daemon, checks `/health`, checks the
+  `okf-ops/1` contract major, and reads the bearer token through the discovery record.
+- Model tables come from `okfgraph::meta::models`: `embed_models`, `vision_models`,
+  `rerank_models`, `family_ladder` and `DIM_RANGE`. That replaces `KNOWN_MODELS`,
+  `VISION_MODELS` and the model ladders.
+- Typed op params live in `okfgraph::meta::contract` (the trait `Op`).
 
 ### 12.2 `OkfDaemonManager`
 
 - Key = the canonical `.okfgraph/okfgraph.db` path.
-- `ensure(db)` calls `okfgraph::server::client::discover(db, 300ms)`, which reads the
-  discovery file in `.okfgraph/`. If a live daemon answers `/health`, it is used, whoever
-  started it (CLI, `okf-mcp`, another Weave window). Otherwise the manager spawns
-  `okf serve --db <db> --port 0 [lane args]` and waits for the discovery file.
-- A daemon Silk started is stopped on shutdown **only if no other client is attached**. If
-  `/health` reports other sessions, it is left running (it is shared by design).
-- **Which `okf`:** `SILK_OKF`, then `~/.weave/silk/bin/okf[.exe]`, then `PATH`. The version
-  must satisfy `okfgraph`'s compatible range (`major.minor` equal to the linked meta crate).
+- `ensure(db)` calls `OkfClient::connect(db, 300ms)`. It reads the discovery record
+  `<db>.serve.json` next to the db. If a live daemon answers `/health`, it is used, whoever
+  started it (CLI, `okf-mcp`, another Weave window). The record is format 1: `url`, `pid`,
+  the canonical `db_path`, `started_at`, `version`, `contract`, `auth` and `token_file`. The
+  token itself is in `<db>.serve.token`.
+- `connect` answers `CONTRACT_MISMATCH`, not `None`, for a daemon with another contract
+  major, because that daemon still holds the lock.
+- Otherwise the manager spawns
+  `okf serve --db <db> --port 0 --idle-exit <secs> --settings <file>`. Exit code 3 plus one
+  JSON line on stderr (`{kind: "locked", code, db_path, holder_pid, holder_url, fix}`) means
+  another process holds the lock: the manager connects to the holder instead of retrying.
+- **Stopping is by leases.** Silk takes a lease (`POST /leases`), renews it every ttl/3
+  (ttl 60 s) and releases it (`DELETE /leases/{id}`) on shutdown. It starts its daemons with
+  `--idle-exit`, so a daemon exits by itself when no lease, no running job and no request
+  remain. Silk never kills a daemon. `/health` reports `leases`, `jobs`, `idle_exit` and
+  `auth`. `POST /admin/shutdown` (token) exists, but Silk does not need it for a normal
+  shutdown.
+- **Which `okf`:** `SILK_OKF`, then `~/.weave/silk/bin/okf[.exe]`, then `PATH`. Accept a
+  daemon or binary whose `contract` major matches (`okf-ops/1`). Read it from `/health`, and
+  from `okf --version --json` once OKF-10 lands.
 
 ### 12.3 The three lanes
 
-| Lane | When | `okf serve` args | Space pin |
+Lane config goes through a settings file: `okf serve --settings <file.json>`. The names are
+okfgraph's settings names, and the schema comes from `okfgraph::meta::settings::schema()`.
+The columns below are settings, not per-lane CLI flags.
+
+| Lane | When | Settings | Space pin |
 |---|---|---|---|
 | **A — unwired** | Knowledge Graph node has no embedder wired | none (built-in embroider `embeddinggemma` + optional vision, warm bobine) | from okfgraph's own table |
-| **B — shared ONNX** | an `onnx_embedder` wired; the same model also used by Memory / Classifier | `--embed-backend external --embed-url <silk-onnx-serve>/v1 --embed-identity auto` | verified via `GET /v1/models`; `abs=0` vector parity with in-process embroider (a test) |
-| **C — GGUF** | an Embedder Loader (GGUF) wired | `--embed-backend external --embed-url <llama-server>/v1 --server-tokenize` | `gguf/<stem>+p<6hex>` (deterministic, from the GGUF header hash) |
+| **B — shared ONNX** | an `onnx_embedder` wired; the same model also used by Memory / Classifier | `backend = external`, `endpoint_url = <silk-onnx-serve>/v1`, `embed_identity = auto` | verified via `GET /v1/models`; `abs = 0` vector parity with in-process embroider (a test) |
+| **C — GGUF** | an Embedder Loader (GGUF) wired | `backend = external`, `endpoint_url = <llama-server>/v1`, `embed_counter = server-tokenize` | `gguf/<stem>+p<6hex>:<dim>`, built from llama-server's `GET /v1/models` (`data[].meta`), not from the GGUF file header |
 
-Rerankers follow the same lanes (`--rerank-backend`). A **lane change** on an existing DB
-with a different space pin is refused by `okf` with a fix-carrying error ("re-embed or pick
-the model with pin …"). The node surfaces it and offers a *Re-embed* action, which calls
-the `reembed` op with progress and is cancellable.
+Rerankers follow the same lanes (`rerank_*` settings). A **lane change** on an existing DB
+with a different space pin is refused as category `space_mismatch`, with
+`fields.{lane, db_pin, engine_pin}`. `/health.pins` shows `db_pin` against `engine_pin` per
+lane before any op fails. The node surfaces the refusal and offers a *Re-embed* action: a
+job (`POST /jobs/reembed`) with SSE progress at `GET /jobs/{id}/events` and cancel. While a
+job runs, writes answer 409 `JOB_IN_PROGRESS`.
 
 ### 12.4 Ops used
 
@@ -1469,7 +1492,8 @@ the `reembed` op with progress and is cancellable.
 `supersede`, `delete`, `recover_deleted`, `purge_deleted`, `reembed`, `reindex`, `diff`,
 `lint`, `export_bundle`, `export_concept`, `list_images`, `get_image`, `list_broken_links`,
 `repair_links`, `sync`, `produce`. Typed request and response structs live in
-`okfgraph::client` (0.17), or vendored until then. Each op is one `POST /ops/<op>`.
+`okfgraph::meta::contract` (0.17+). Each op is one `POST /ops/<op>`. Silk runs okfgraph's
+recorded fixtures `tests/contract/okf-ops-1/` too.
 
 ---
 
@@ -1944,7 +1968,7 @@ same row group can run in parallel sessions because they touch different crates.
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S0** (2 d) | Workspace, `silk-wire`, CI, `deny.toml`, pin xtask, vendored WIT and schema; `deny.toml` bans a second SQLite (R5); request the okfgraph 0.17 feature split (R4); **check how `Flight` handles long jobs (§15.3)** | `cargo deny` passes; pins match Weave; the Weave seam for detached runs is specified |
+| **M-S0** (2 d) | Workspace, `silk-wire`, CI, `deny.toml`, pin xtask, vendored WIT and schema; `deny.toml` bans a second SQLite (R5); okfgraph `client` feature (R4, shipped in 0.17.0); **check how `Flight` handles long jobs (§15.3)** | `cargo deny` passes; pins match Weave; the Weave seam for detached runs is specified |
 | **M-S1** (1.5 w) | `silk-core`: traits, loop, `RunOutcome`, RunControl, decisions, hooks, limits, reflection, validation, compaction, prefix guard, ToolBox/ToolSet/Role/capabilities; `FakeEngine`/`FakeTools` | §19.1 invariant suite green; 20 of the 40 parity scenarios |
 | **M-S2** (1 w) ∥ M-S3 | `silk-ledger`: registry, TaskLedger, HistoryLedger, recall, CostLedger, EventSink, SpillStore, TranscriptLedger (append, build, rewind, fork) | opens Python-written ledgers; **8-thread stress** test; `build_context == history` property |
 | **M-S3** (1 w) ∥ M-S2 | `silk-sandbox` + Tier 1 file/search/plan/context tools + toolchain engine + WASM ToolLoader | sandbox escape suite green; a `weave:fn` component runs as a tool and as a Weave node |
@@ -2229,7 +2253,7 @@ Not in the suite, unlike §19.3's list:
 | # | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|---|
 | 1 | A second SQLite (rusqlite) enters the binary next to libsql (R5) | low | high (link failure or subtle corruption) | no `SqliteTaskStore`; `deny.toml` bans `rusqlite` in `silk-*` |
-| 2 | okfgraph upstream split slips (R4) | low (same owner) | medium | `vendored-okf-meta` stop-gap |
+| 2 | okfgraph upstream split slips (R4) | **mitigated** | medium | the split shipped in okfgraph 0.17.0; `vendored-okf-meta` is not needed |
 | 3 | Two `wasmtime` / `gpui-kit` / `tokio` versions in `weave-gpui.exe` | medium | medium (size, type mismatches across crates) | pin xtask in both CIs; bump in lockstep |
 | 4 | Streaming deltas flood `Flight` / the UI | medium | medium | coalescing at ≤ 30 Hz; throughput test |
 | 5 | `Flight` does not forward `Stream` frames downstream mid-run | unknown | high for ChatDisplay / HookMonitor | check in M-S0; finish in Weave before M-S9c |
