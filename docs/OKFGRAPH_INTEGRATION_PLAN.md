@@ -307,6 +307,28 @@ runtime's sleep. A tokio test against a live server covers the typed ops and a r
 **Acceptance.** A test starts a large import, reads at least three progress events, cancels,
 and checks `lint` reports a consistent graph.
 
+**Status (2026-11-30): done in okfgraph (unreleased, `dev_0.17.0`, for 0.18.0).** As built:
+- `JOB_OPS` is all seven ops; `POST /jobs/{op}` as before (no `{op, params}` body change).
+  One job at a time. A second job, or a write over `POST /ops/{op}`, answers 409
+  `JOB_IN_PROGRESS` with `fields.job` (`REEMBED_IN_PROGRESS` while a reembed runs, as in
+  0.17). Reads keep working. The busy check covers `/ops` only; `/mcp` tools still wait on the
+  owner lock.
+- The view keeps 0.17's flat fields (`status`, `phase`, `done`, `total`) and adds `progress
+  {fraction, done, total, message}` and `cancellable`. The status field is `status`, not
+  `state`.
+- `GET /jobs/{id}/events` polls every 100 ms and sends `progress` on each change, then the
+  final event. `OkfClient::job_events` returns `JobEvents` with an async `next()`, not a
+  `Stream` (no stream runtime in the client).
+- Cancel: `reembed` and `import_files` stop at the next batch. `import_files` runs 16 files
+  per batch, each committed; a cancel rebuilds the indexes and reports `imported {files,
+  total}` and `resumable: true`; rerunning the import finishes it. The other job ops can be
+  cancelled only while queued.
+- Tests: a lib test cancels a 64-file import after two batches (progress 0/16/32), checks
+  doctor counts 32 concepts, then reruns to 64; another streams a 64-file import job over
+  HTTP to `done`, with writes busy meanwhile. The acceptance's "three progress events, then
+  cancel" is split across the two (with a fast stub embedder the HTTP stream may coalesce
+  steps), and doctor's concept count stands in for `lint`.
+
 ### OKF-6 (P0 for the basics, P1 for leases) — Daemon lifecycle you can rely on
 
 Silk's `OkfDaemonManager` finds or starts one daemon per database, and must never kill a
@@ -355,6 +377,15 @@ while they are connected:
 **Acceptance.** Start a daemon from Silk, attach the `okf` CLI and an `okf-mcp` client,
 close Weave: the daemon stays. Close the others: it exits after the idle time.
 
+**Status of leases (2026-11-30): done in okfgraph (unreleased, for 0.18.0), Silk side not
+checked.** `ttl` is 60 s. `okf` (while it borrows an owner) and `okf-mcp --connect` (for the
+whole session) hold a lease; the blocking client's `OpHttpClient::lease` renews every ttl/3
+and releases on drop. `--idle-exit` ignores `GET /health`, so a manager polling it does not
+keep an owner alive. `POST /admin/shutdown` (token-protected) is in, too. `/health` also
+reports `idle_exit` and `auth`. Lib tests: a lease keeps an `--idle-exit` owner up and its
+release lets it exit; admin shutdown refuses no token and stops the owner. The three-client
+acceptance runs once Silk's manager exists.
+
 ### OKF-7 (P1) — Local access control
 
 `okf serve` exposes destructive ops (`delete`, `purge_deleted`, `import_files` with a path)
@@ -375,6 +406,17 @@ on a TCP port. Any local process, including a web page in a browser that can rea
 
 **Acceptance.** A request without the token gets 401. A request with a foreign `Host` gets
 421. The CLI, `okf-mcp`, and Silk all find the token through the discovery file.
+
+**Status (2026-11-30): done in okfgraph (unreleased, the 0.18.0 break), Silk side not
+checked.** The token is 64 hex characters in `<db>.serve.token`: mode 0600 on Unix; on Windows
+`icacls /inheritance:r /grant:r <user>:F` runs before the token is written. The record gains
+`auth` and `token_file`. 401 is `AUTH_REQUIRED` with `WWW-Authenticate: Bearer`; 421 is
+`HOST_REFUSED`; `--allow-remote` drops both the bind refusal and the `Host` check. `/mcp`
+needs the token too. Clients: `OkfClient::connect` and `blocking::connect` read the token
+through the record (Silk gets it for free by connecting this way), `with_token` otherwise,
+`OKFGRAPH_TOKEN` as the fallback; Python `OKFClient(..., token=)`, `token_for`, `connect`.
+Lib tests cover 401, 421 and the open `/health`; the parity smokes (`check_client`,
+`check_jobs`, `check_mcp_connect`, `check_mcp_http`) pass with the token.
 
 ### OKF-8 (P0) — Lane B and C: a stable external-embedder contract
 
