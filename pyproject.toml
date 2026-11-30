@@ -51,11 +51,14 @@ subprocess = ["setproctitle"] # names worker processes
 # image fusion pins Silk's EmbeddingGemma 2 int8 rows need, declared-host
 # spaces kept apart from embroider ones, and ladybug 0.23 storage (a
 # graph's first open upgrades it one way; 0.15 cannot reopen it).
+# okfgraph 0.18.0: okf serve wants the bearer token from <db>.serve.token
+# (okfgraph.connect reads it; a 0.17 client gets 401), long ops as jobs,
+# leases with --idle-exit, and the GGUF space pin.
 # embroider 0.15.1: `python -m embroider.serve`, describe(), the EG2 int8
 # artifacts and the fused vision identity (0.16.0 gives the same vectors).
 # bobine 0.9.1: DEVICES/PRECISIONS and the warm converter.
-knowledge-cpu = ["okfgraph[cpu]>=0.17.0", "embroider>=0.15.1"]
-knowledge-gpu = ["okfgraph[gpu]>=0.17.0", "embroider>=0.15.1"]
+knowledge-cpu = ["okfgraph[cpu]>=0.18.0", "embroider>=0.15.1"]
+knowledge-gpu = ["okfgraph[gpu]>=0.18.0", "embroider>=0.15.1"]
 documents = ["bobine>=0.9.1"]
 # Silk's bitemporal task ledger (spec D62-D66); in Weave's process, unlike
 # the three above. macrame 0.22: ledger.py's one-open-interval writes
