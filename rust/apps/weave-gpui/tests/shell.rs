@@ -356,6 +356,7 @@ fn a_markdown_field_renders_and_edits_its_source_on_a_click(cx: &mut TestAppCont
     let (view_, m_) = (s.view.clone(), m.clone());
     let source = s.vcx.update(|window, cx| view_.read(cx).markdown_source(&m_, "op", "node", window, cx));
     assert_eq!(source, Some(("Multiply (A * B)".to_string(), true)), "typed, with the keyboard");
+    assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "sent while typing");
     click(&mut s, format!("header:{m}"));
     refresh(&mut s);
     assert_eq!(param(&mut s, &m, "op"), json!("Multiply (A * B)"), "committed on leaving it");
@@ -400,6 +401,7 @@ fn a_code_field_edits_in_an_editor_and_a_code_display_is_read_only(cx: &mut Test
     let (view_, m_) = (s.view.clone(), m.clone());
     let text = s.vcx.update(|window, cx| view_.read(cx).code_text(&m_, "op", "node", window, cx));
     assert_eq!(text, Some(("fn main() {}".to_string(), true)), "typed, with the keyboard");
+    assert_eq!(param(&mut s, &m, "op"), json!("fn main() {}"), "sent while typing");
     click(&mut s, format!("header:{m}"));
     refresh(&mut s);
     assert_eq!(param(&mut s, &m, "op"), json!("fn main() {}"), "committed on leaving it");
@@ -625,6 +627,66 @@ fn a_permission_tree_lists_through_the_host_and_cycles_a_paths_mode(cx: &mut Tes
     let inner = rows(&mut s, Some(sub));
     assert_eq!(inner.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["inner.txt"]);
     assert_eq!(check(&mut s, inner[0].0), Some(CheckState::Checked));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[gpui_kit::test]
+fn a_permission_tree_opens_and_closes_its_folders_in_every_place_it_shows(cx: &mut TestAppContext) {
+    let tmp = std::env::temp_dir().join(format!("weave-gpui-permsync-{}", std::process::id()));
+    let root = tmp.join("root");
+    std::fs::create_dir_all(root.join("sub").join("deep")).unwrap();
+    std::fs::write(root.join("sub").join("deep").join("leaf.txt"), "x").unwrap();
+    let r = root.to_string_lossy().replace('\\', "/");
+
+    let mut s = open(cx, Box::new(scoped::local()));
+    let m = add(&mut s, scoped::KIND, [40.0, 40.0], json!({"root": r}));
+    call(&mut s, "graph.evaluate", json!({}));
+    refresh(&mut s);
+    let node = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", "node")).expect("the node's tree");
+    let first = |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, parent: Option<usize>| {
+        s.vcx.update(|_, cx| md.read(cx).children(parent).first().copied())
+    };
+    let open = |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, id: usize, on: bool| {
+        s.vcx.update(|_, cx| {
+            md.update(cx, |m, cx| {
+                m.set_expanded(id, on);
+                cx.notify();
+            })
+        });
+        s.vcx.run_until_parked();
+    };
+    let is_open = |s: &mut Shell, md: &gpui_kit::Entity<lace_widgets::views::ItemModel>, id: usize| {
+        s.vcx.update(|_, cx| md.read(cx).node(id).is_some_and(|n| n.expanded))
+    };
+    // Opened two levels deep on the node, before the inspector shows it.
+    let top = first(&mut s, &node, None).unwrap();
+    let sub = first(&mut s, &node, Some(top)).unwrap();
+    open(&mut s, &node, sub, true);
+    let deep = first(&mut s, &node, Some(sub)).unwrap();
+    open(&mut s, &node, deep, true);
+
+    click(&mut s, format!("header:{m}"));
+    refresh(&mut s);
+    let place = s
+        .view
+        .read_with(&s.vcx, |w, _| w.item_places(&m, "modes"))
+        .into_iter()
+        .find(|p| p != "node")
+        .expect("the inspector shows the tree too");
+    let panel = s.view.read_with(&s.vcx, |w, _| w.item_model(&m, "modes", &place)).unwrap();
+    let ptop = first(&mut s, &panel, None).unwrap();
+    let psub = first(&mut s, &panel, Some(ptop)).unwrap();
+    let pdeep = first(&mut s, &panel, Some(psub)).unwrap();
+    assert!(is_open(&mut s, &panel, psub) && is_open(&mut s, &panel, pdeep), "built open as the node shows it");
+    let leaf = s.vcx.update(|_, cx| panel.read(cx).children(Some(pdeep)).iter().map(|&c| panel.read(cx).cells(c)[0].display(None).to_string()).collect::<Vec<_>>());
+    assert_eq!(leaf, ["leaf.txt"], "and listed");
+
+    // Closed in the panel: closed on the node; opened again: open there.
+    open(&mut s, &panel, psub, false);
+    assert!(!is_open(&mut s, &node, sub), "closing follows");
+    assert!(is_open(&mut s, &node, deep), "what was open below stays open");
+    open(&mut s, &panel, psub, true);
+    assert!(is_open(&mut s, &node, sub), "opening follows");
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
@@ -1386,13 +1448,43 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     let group = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned());
     let g = group(&mut s).expect("grouped")["uuid"].as_str().unwrap().to_string();
 
+    let tab = |s: &mut Shell, i: usize| {
+        s.view.update(&mut s.vcx, |w, cx| w.set_group_tab(i, cx));
+        s.vcx.run_until_parked();
+    };
+
+    // The header's button opens it on Ports: hide one port, label another;
+    // Layout: captions on (a group starts without). OK sends it as one step.
+    assert_eq!(group(&mut s).unwrap()["captions"], json!(false), "no captions by default");
+    assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_none(), "no captions drawn");
+    click(&mut s, format!("group-configure:{g}"));
+    assert!(s.vcx.debug_bounds("group-tab:ports").is_some(), "it opens on Ports");
+    let ports = s.view.read_with(&s.vcx, |w, _| w.configuring_group().and_then(|d| d.spec.as_ref()).map(|p| p.ports.len()));
+    assert!(ports.unwrap_or(0) >= 2, "the members' open ports are exposed: {ports:?}");
+    click(&mut s, "group-port:0:visible".into());
+    type_into(&mut s, "group-port:1:label".into(), "Gain");
+    tab(&mut s, 1);
+    assert!(s.vcx.debug_bounds("group-tab:layout").is_some());
+    click(&mut s, "group:captions".into());
+    click(&mut s, "group:ok".into());
+    let now = group(&mut s).unwrap();
+    assert_eq!(now["ports"][0]["visible"], json!(false), "{now}");
+    assert_eq!(now["ports"][1]["label"], json!("Gain"));
+    assert_eq!(now["captions"], json!(true));
+    assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_some(), "captions drawn");
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert_eq!(group(&mut s).unwrap()["captions"], json!(false), "one undo step");
+
     // From a member's menu: rename it and give one member back.
-    let header = center(&mut s, format!("header:{a}"));
-    right_click(&mut s, header);
+    // (its pane's corner, clear of its form)
+    let pane = s.vcx.debug_bounds(leak(format!("pane:{a}"))).expect("a pane");
+    right_click(&mut s, gpui_kit::point(pane.origin.x + gpui_kit::px(2.0), pane.origin.y + gpui_kit::px(2.0)));
     click(&mut s, "menu:configure-group".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_some());
     assert_eq!(s.view.read_with(&s.vcx, |w, _| w.configuring_group().map(|d| d.members.len())), Some(3));
     type_into(&mut s, "group:title".into(), "Pair");
+    tab(&mut s, weave_gpui::group_dialog::MEMBERS_TAB);
     click(&mut s, "group-member:2:toggle".into());
     click(&mut s, "group:ok".into());
     assert!(s.vcx.debug_bounds("group-dialog").is_none(), "OK closes it");
@@ -1400,7 +1492,10 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert_eq!(now["uuid"], json!(g));
     assert_eq!(now["title"], "Pair");
     assert_eq!(now["members"], json!([a, b]), "{c} went back to the canvas");
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.layout.groups.len()), 1);
+    assert!(now["layout"].to_string().contains(&a) && !now["layout"].to_string().contains(&c), "its pane went too");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.layout.group_boxes.len()), 1);
+    assert!(s.vcx.debug_bounds(leak(format!("pane:{c}"))).is_none(), "{c} is a node again");
+    assert!(s.vcx.debug_bounds(leak(format!("node:{c}"))).is_some());
 
     // One undo step brings the group back as it was.
     s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
@@ -1408,13 +1503,13 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
     assert_eq!(group(&mut s).unwrap()["members"], json!([a, b, c]));
 
     // Fewer than two members is refused (the dialog stays); Ungroup dissolves.
-    // (from the group's frame, just off a member's edge: the members' menu)
-    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
-    let zoom = s.view.read_with(&s.vcx, |w, _| w.canvas.viewport.zoom) as f32;
-    let frame = gpui_kit::point(node.left() - gpui_kit::px(6.0 * zoom), node.top() + gpui_kit::px(20.0));
-    right_click(&mut s, frame);
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 3, "the frame selects its members");
+    // (from the group's own header: the members' menu)
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    let title = center(&mut s, format!("group-title:{g}"));
+    right_click(&mut s, title);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.selection.len()), 3, "the header selects its members");
     click(&mut s, "menu:configure-group".into());
+    tab(&mut s, weave_gpui::group_dialog::MEMBERS_TAB);
     click(&mut s, "group-member:0:toggle".into());
     click(&mut s, "group-member:1:toggle".into());
     click(&mut s, "group:ok".into());
@@ -1427,6 +1522,70 @@ fn configure_group_renames_it_gives_members_back_and_ungroups(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn a_groups_splitter_drags_and_restacks_when_cramped(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [360.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.select_all();
+        w.run_action(weave_view::actions::GROUP, cx);
+    });
+    refresh(&mut s);
+    let g = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups[0]["uuid"].as_str().unwrap().to_string());
+    let gutter = |s: &mut Shell| {
+        s.view.read_with(&s.vcx, |w, _| {
+            let gb = w.canvas.layout.group(&g).unwrap();
+            (gb.gutters[0].horizontal, gb.gutters[0].restacked)
+        })
+    };
+    assert_eq!(gutter(&mut s), (true, false), "side by side, as they stood");
+    let narrow = |s: &mut Shell, size: (f64, f64)| {
+        s.view.update(&mut s.vcx, |w, _| {
+            let gb = w.canvas.layout.group(&g).unwrap();
+            let mut spec = gb.spec.clone();
+            spec.pos = (gb.rect.x, gb.rect.y);
+            spec.size = size;
+            w.canvas.replace_group(spec.to_json(), "Resize group").unwrap();
+        });
+        refresh(s);
+    };
+    // Wider than its panes need, so they have room to share.
+    narrow(&mut s, (900.0, 0.0));
+    let width = |s: &mut Shell, u: &str| s.vcx.debug_bounds(leak(format!("pane:{u}"))).unwrap().size.width;
+    let (wa, wb) = (width(&mut s, &a), width(&mut s, &b));
+
+    // Its handle drags: one pane grows by what the other gives, one step.
+    let handle = center(&mut s, format!("gutter:{g}:0"));
+    drag(&mut s, handle, gutpoint(handle, 40.0, 0.0));
+    refresh(&mut s);
+    let (na, nb) = (width(&mut s, &a), width(&mut s, &b));
+    assert!(na > wa + gpui_kit::px(30.0), "{wa:?} -> {na:?}");
+    assert!(((na + nb) - (wa + wb)).abs() < gpui_kit::px(1.5), "they share the same room");
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert!((width(&mut s, &a) - wa).abs() < gpui_kit::px(1.5), "one undo step");
+
+    // Made as narrow as it goes, the panes stack, and the group grows
+    // taller for them; given the room back, they stand side by side again.
+    narrow(&mut s, (0.0, 0.0));
+    let tall = s.view.read_with(&s.vcx, |w, _| w.canvas.layout.group(&g).unwrap().rect.h);
+    narrow(&mut s, (1.0, 1.0));
+    assert_eq!(gutter(&mut s), (false, true), "cramped: restacked");
+    let (pa, pb) = (
+        s.vcx.debug_bounds(leak(format!("pane:{a}"))).unwrap(),
+        s.vcx.debug_bounds(leak(format!("pane:{b}"))).unwrap(),
+    );
+    assert!(pb.top() >= pa.bottom(), "{b} under {a}");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.canvas.layout.group(&g).unwrap().rect.h) > tall);
+    narrow(&mut s, (0.0, 0.0));
+    assert_eq!(gutter(&mut s), (true, false));
+}
+
+fn gutpoint(p: gpui_kit::Point<gpui_kit::Pixels>, dx: f32, dy: f32) -> gpui_kit::Point<gpui_kit::Pixels> {
+    gpui_kit::point(p.x + gpui_kit::px(dx), p.y + gpui_kit::px(dy))
+}
+
+#[gpui_kit::test]
 fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     cx.update(weave_gpui::bind_keys);
@@ -1434,17 +1593,29 @@ fn right_click_menus_search_place_duplicate_and_disconnect(cx: &mut TestAppConte
     let kind = s.view.update(&mut s.vcx, |w, _| w.canvas.graph.nodes[&a].kind.clone());
     let nodes = |s: &mut Shell| s.view.update(&mut s.vcx, |w, _| w.canvas.graph.order.len());
 
-    // The empty canvas: its commands; typing searches every kind, and
-    // Enter places the best match where the menu opened.
+    // The empty canvas: its commands, Browse Nodes, and the search field
+    // at the bottom; typing lists results under it, and Enter places the
+    // best match where the menu opened.
     let node = center(&mut s, format!("node:{a}"));
     let empty = gpui_kit::point(node.x + gpui_kit::px(400.0), node.y + gpui_kit::px(200.0));
     right_click(&mut s, empty);
     assert!(s.vcx.debug_bounds("menu").is_some(), "a right-click opens the canvas menu");
+    let menu_w = s.vcx.debug_bounds("menu").unwrap().size.width;
+    let top = s.vcx.debug_bounds("menu").unwrap().top();
+    assert!((f32::from(top) - f32::from(empty.y)).abs() < 2.0, "it opens at the click: {top:?} vs {:?}", empty.y);
     assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some());
+    assert!(s.vcx.debug_bounds("menu:browse").is_some(), "Browse Nodes");
+    let search = s.vcx.debug_bounds("menu:search").expect("the search field");
+    let select_all = s.vcx.debug_bounds("menu:weave.canvas.select-all").unwrap();
+    assert!(search.top() > select_all.bottom(), "the search sits under the commands");
     s.vcx.simulate_input("arith");
     s.vcx.run_until_parked();
-    assert!(s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).is_some(), "the search lists the kind");
-    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_none(), "and only results");
+    let result = s.vcx.debug_bounds(leak(format!("menu:place:{kind}"))).expect("the search lists the kind");
+    assert!(result.top() >= search.bottom(), "under the search field");
+    assert!(s.vcx.debug_bounds("menu:weave.canvas.select-all").is_some(), "the commands stay");
+    assert_eq!(s.vcx.debug_bounds("menu").unwrap().size.width, menu_w, "one width, with results or without");
+    let best = s.view.read_with(&s.vcx, |w, _| w.menu_current()).unwrap_or_default();
+    assert!(best.starts_with("menu:place:"), "the best result is current, not a command: {best}");
     s.vcx.simulate_keystrokes("enter");
     assert_eq!(nodes(&mut s), 2, "Enter places it");
     assert!(s.vcx.debug_bounds("menu").is_none(), "and closes the menu");
@@ -1569,6 +1740,40 @@ fn the_minimap_pans_hides_and_moves_to_another_corner(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn node_rows_follow_the_font_size_and_a_table_takes_a_taller_node(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let m = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    redeclare_op(
+        &mut s,
+        &m,
+        json!({"kind": "number"}),
+        Some(json!({"kind": "display", "name": "grid", "role": "DISPLAY", "format": "table",
+                    "columns": ["a"], "default": []})),
+    );
+    let m = s.view.read_with(&s.vcx, |w, _| w.canvas.graph.order.last().cloned()).unwrap();
+    let bounds = |s: &mut Shell, sel: String| s.vcx.debug_bounds(leak(sel)).expect("drawn");
+    let row = bounds(&mut s, format!("node-field:{m}:op"));
+    let table = bounds(&mut s, format!("node-field:{m}:grid:items"));
+
+    // The central font size grows the node's rows (and its text) with it.
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.5, cx));
+    refresh(&mut s);
+    let big = bounds(&mut s, format!("node-field:{m}:op"));
+    assert!((f32::from(big.size.height) - 1.5 * f32::from(row.size.height)).abs() < 1.0, "{big:?} vs {row:?}");
+    s.view.update(&mut s.vcx, |w, cx| w.set_font_scale(1.0, cx));
+    refresh(&mut s);
+
+    // Dragged taller by its grip, the node gives the room to its table.
+    let grip = center(&mut s, format!("grip:{m}"));
+    drag(&mut s, grip, gpui_kit::point(grip.x, grip.y + gpui_kit::px(120.0)));
+    refresh(&mut s);
+    let tall = bounds(&mut s, format!("node-field:{m}:grid:items"));
+    let grown = f32::from(tall.size.height) - f32::from(table.size.height);
+    assert!(grown > 100.0, "the table grew with the node: {table:?} -> {tall:?}");
+    assert_eq!(tall.size.width, table.size.width, "as wide as before");
+}
+
+#[gpui_kit::test]
 fn a_node_resizes_by_its_grip_and_renames_in_place(cx: &mut TestAppContext) {
     let mut s = open(cx, Box::new(Local::native()));
     cx.update(weave_gpui::bind_keys);
@@ -1667,6 +1872,11 @@ fn the_view_menu_switches_grid_and_wires_and_ctrl_right_double_click_frames(cx: 
     right_click(&mut s, empty);
     // Styles ▸ Grid Style ▸, each submenu opened by a click on its item.
     click(&mut s, "menu:styles".into());
+    // A submenu opens level with its item, as QMenu's does, not a row
+    // lower.
+    let (styles, themes) = (s.vcx.debug_bounds("menu:styles").unwrap(), s.vcx.debug_bounds("menu:themes").unwrap());
+    assert!(themes.left() >= styles.right() - gpui_kit::px(2.0), "beside its item");
+    assert!((themes.top() - styles.top()).abs() < gpui_kit::px(4.0), "level with it: {themes:?} by {styles:?}");
     click(&mut s, "menu:grid-style".into());
     assert!(s.vcx.debug_bounds("menu:grid:lines-accent").is_some(), "the grid styles are open");
     click(&mut s, "menu:grid:lines-accent".into());
@@ -2735,5 +2945,336 @@ fn mixed_display_and_progress_kernel_rerun_updates_form_in_window(cx: &mut TestA
         w.canvas.form(&uid).unwrap().get("progress").unwrap().value.as_i64().unwrap()
     });
     assert_eq!(run3_form, 0, "Run 3 explicit ctx.display(0.0) must win over stale progress=100");
+}
+
+/// V6's group header and what goes with it: the state slider sets every
+/// member, the minimize circle steps full, ports collapsed, minimized and
+/// back; the menu offers Group only with more than the one group, set off
+/// from Delete; the inspector shows the group, and it mirrors to a panel.
+#[gpui_kit::test]
+fn a_groups_header_menu_inspector_and_mirror(cx: &mut TestAppContext) {
+    use weave_view::panels::mirror_key;
+    let mut s = open(cx, Box::new(Local::native()));
+    cx.update(weave_gpui::bind_keys);
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    let loose = add(&mut s, "weave.math.arithmetic", [900.0, 600.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.selection.clear();
+        w.canvas.selection.insert(a.clone());
+        w.canvas.selection.insert(b.clone());
+        w.run_action(weave_view::actions::GROUP, cx);
+    });
+    refresh(&mut s);
+    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+    let g = spec(&mut s)["uuid"].as_str().unwrap().to_string();
+    let state = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].state.clone());
+
+    // No captions, so no pane lines; the header has its three controls.
+    assert!(s.vcx.debug_bounds(leak(format!("caption:{a}"))).is_none());
+    for c in ["group-configure", "state", "minimize"] {
+        assert!(s.vcx.debug_bounds(leak(format!("{c}:{g}"))).is_some(), "{c} in the header");
+    }
+
+    // The slider: every member on, one step.
+    click(&mut s, format!("state:{g}"));
+    assert_eq!((state(&mut s, &a), state(&mut s, &b)), ("PASSTHROUGH".into(), "PASSTHROUGH".into()));
+    click(&mut s, format!("state:{g}"));
+    assert_eq!(state(&mut s, &b), "DISABLED");
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert_eq!((state(&mut s, &a), state(&mut s, &b)), ("PASSTHROUGH".into(), "PASSTHROUGH".into()), "one undo step");
+    click(&mut s, format!("state:{g}"));
+    click(&mut s, format!("state:{g}"));
+    assert_eq!(state(&mut s, &a), "NORMAL", "and round again");
+
+    // Minimize: ports collapsed (half filled), minimized, full.
+    click(&mut s, format!("minimize:{g}"));
+    assert_eq!(spec(&mut s)["ports_collapsed"], json!(true));
+    assert_eq!(spec(&mut s)["minimized"], json!(false));
+    assert!(s.vcx.debug_bounds(leak(format!("minimize-half:{g}"))).is_some(), "half in the minimized colour");
+    assert!(s.vcx.debug_bounds(leak(format!("pane:{a}"))).is_some(), "the body still shows");
+    click(&mut s, format!("minimize:{g}"));
+    assert_eq!(spec(&mut s)["minimized"], json!(true));
+    assert!(s.vcx.debug_bounds(leak(format!("pane:{a}"))).is_none(), "minimized: no panes");
+    click(&mut s, format!("minimize:{g}"));
+    let now = spec(&mut s);
+    assert_eq!((now["minimized"].clone(), now.get("ports_collapsed").cloned()), (json!(false), None), "full again: {now}");
+
+    // The group alone: no Group in its menu; Ungroup set off from Delete.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    let title = center(&mut s, format!("group-title:{g}"));
+    right_click(&mut s, title);
+    assert!(s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_none(), "nothing to group with");
+    let rows: Vec<String> = s.view.read_with(&s.vcx, |w, _| {
+        w.menu_rows(w.menu.as_ref().expect("a menu"))
+            .iter()
+            .map(|r| r.entry().map_or_else(|| "separator".to_string(), |e| e.selector.clone()))
+            .collect()
+    });
+    let delete = rows.iter().position(|r| r == &format!("menu:{}", weave_view::actions::DELETE)).unwrap();
+    assert_eq!(rows[delete + 1], "separator", "{rows:?}");
+    assert!(s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::UNGROUP))).is_some());
+
+    // ...and the inspector shows the group: its title, its members' forms.
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+    let title_text = s.view.read_with(&s.vcx, |w, _| w.panel_target(weave_gpui::dock::FIRST_INSPECTOR));
+    assert_eq!(title_text.as_deref(), Some(g.as_str()));
+    assert!(s.vcx.debug_bounds(leak(format!("group-pane:{a}"))).is_some(), "{a}'s form in the inspector");
+    assert!(s.vcx.debug_bounds(leak(format!("{a}/field:B"))).is_some());
+    // The lock keeps it on the group.
+    click(&mut s, "pin".into());
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(format!("group-pane:{b}"))).is_some(), "locked: still the group");
+    click(&mut s, "pin".into());
+
+    // With a loose node too, Group is offered.
+    s.view.update(&mut s.vcx, |w, _| {
+        w.canvas.selection.extend([a.clone(), b.clone(), loose.clone()]);
+    });
+    let title = center(&mut s, format!("group-title:{g}"));
+    right_click(&mut s, title);
+    assert!(s.vcx.debug_bounds(leak(format!("menu:{}", weave_view::actions::GROUP))).is_some(), "a group and a node");
+    s.vcx.simulate_keystrokes("escape");
+    s.vcx.run_until_parked();
+
+    // Mirror Group in Panel.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    let title = center(&mut s, format!("group-title:{g}"));
+    right_click(&mut s, title);
+    click(&mut s, "menu:mirror".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&g)), "the group's own panel");
+    let pane = format!("{}/group-pane:{a}", mirror_key(&g));
+    assert!(s.vcx.debug_bounds(leak(pane)).is_some(), "the mirror shows the group");
+}
+
+/// A group takes the members' majority colour (the first's on a tie) and
+/// its own Set Header Color without touching theirs; a failed member tints
+/// it and puts the error under it while its slider still cycles; a double-
+/// click on its title edits it, on the bare header does nothing; the
+/// inspector shows a node's state.
+#[gpui_kit::test]
+fn a_groups_colour_error_title_and_panel_state(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    let c = add(&mut s, "weave.math.arithmetic", [320.0, 40.0], json!({}));
+    let d = add(&mut s, "weave.math.arithmetic", [900.0, 600.0], json!({}));
+    let paint = |s: &mut Shell, us: &[&String], color: i64| {
+        s.view.update(&mut s.vcx, |w, _| {
+            w.canvas.selection.clear();
+            w.canvas.selection.extend(us.iter().map(|u| (*u).clone()));
+            w.canvas.set_color(Some(color)).unwrap();
+        });
+    };
+    let color = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].color);
+    let group_of = |s: &mut Shell, us: &[&String]| {
+        s.view.update(&mut s.vcx, |w, cx| {
+            w.canvas.selection.clear();
+            w.canvas.selection.extend(us.iter().map(|u| (*u).clone()));
+            w.run_action(weave_view::actions::GROUP, cx);
+        });
+        refresh(s);
+    };
+    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+
+    // Majority: two of 2 and one 5 make a group of 2.
+    paint(&mut s, &[&a, &b], 2);
+    paint(&mut s, &[&c], 5);
+    group_of(&mut s, &[&a, &b, &c]);
+    assert_eq!(spec(&mut s)["header_color_index"], json!(2), "the majority");
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    // A tie: the first node's (graph order).
+    paint(&mut s, &[&a], 7);
+    group_of(&mut s, &[&a, &c]);
+    assert_eq!(spec(&mut s)["header_color_index"], json!(7), "a tie takes the first");
+    let g = spec(&mut s)["uuid"].as_str().unwrap().to_string();
+
+    // Set Header Color on the group: its header, not its members'.
+    paint(&mut s, &[&a, &c], 4);
+    refresh(&mut s);
+    assert_eq!(spec(&mut s)["header_color_index"], json!(4));
+    assert_eq!((color(&mut s, &a), color(&mut s, &c)), (Some(7), Some(5)), "the members keep theirs");
+    assert_eq!(spec(&mut s)["uuid"], json!(g), "the same group");
+
+    // A failed member: the error under the group; the slider still cycles.
+    assert!(s.vcx.debug_bounds(leak(format!("error:{g}"))).is_none());
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.graph.nodes.get_mut(&a).unwrap().error = Some("boom".into());
+        cx.notify();
+    });
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("error:{g}"))).is_some(), "the error under the group");
+    let failure = s.view.read_with(&s.vcx, |w, _| w.canvas.group_error(&g)).unwrap();
+    assert!(failure.0.ends_with(": boom"), "{failure:?}");
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)), Some("NORMAL".into()));
+    click(&mut s, format!("state:{g}"));
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.canvas.group_state(&g)), Some("PASSTHROUGH".into()), "it still cycles");
+
+    // The inspector shows the selected node's state under its title.
+    s.view.update(&mut s.vcx, |w, _| {
+        w.canvas.selection.clear();
+        w.canvas.selection.insert(d.clone());
+    });
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds("panel-state").is_some(), "the state under the title");
+
+    // A double-click on the bare header does nothing...
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    refresh(&mut s);
+    let title = s.vcx.debug_bounds(leak(format!("group-title:{g}"))).unwrap();
+    // (left of the diamond, past the short title's text)
+    let diamond = s.vcx.debug_bounds(leak(format!("group-configure:{g}"))).unwrap();
+    let bare = gpui_kit::point(diamond.origin.x - gpui_kit::px(8.0), title.origin.y + title.size.height / 2.0);
+    assert!(bare.x > title.origin.x + gpui_kit::px(150.0), "clear of the title's text");
+    double_click(&mut s, bare, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("group-dialog").is_none(), "no dialog");
+    assert!(s.view.read_with(&s.vcx, |w, _| w.editing_title().is_none()), "no field");
+    // ...on its title, it edits it; Enter renames the group.
+    let title = center(&mut s, format!("group-title:{g}"));
+    double_click(&mut s, title, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("title-edit:{g}"))).is_some(), "the field is open");
+    assert!(s.vcx.debug_bounds("group-dialog").is_none());
+    s.vcx.simulate_input("Pair");
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    assert_eq!(spec(&mut s)["title"], json!("Pair"));
+    assert_eq!(spec(&mut s)["header_color_index"], json!(4), "the rest kept");
+}
+
+/// A member's caption: its menu's Set Header Color colours the member
+/// (without captions, the group); a double-click renames it there; the
+/// dialog's Members tab renames members; panels take the header colour
+/// as their accent only when the Themes menu's toggle is on.
+#[gpui_kit::test]
+fn a_groups_members_colour_rename_and_panel_accent(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let a = add(&mut s, "weave.math.arithmetic", [40.0, 40.0], json!({}));
+    let b = add(&mut s, "weave.math.arithmetic", [40.0, 260.0], json!({}));
+    s.view.update(&mut s.vcx, |w, cx| {
+        w.canvas.selection.clear();
+        w.canvas.selection.extend([a.clone(), b.clone()]);
+        w.run_action(weave_view::actions::GROUP, cx);
+    });
+    refresh(&mut s);
+    let spec = |s: &mut Shell| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.groups.first().cloned().unwrap());
+    let g = spec(&mut s)["uuid"].as_str().unwrap().to_string();
+    let color = |s: &mut Shell, u: &str| s.view.read_with(&s.vcx, |w, _| w.canvas.graph.nodes[u].color);
+    let paint = |s: &mut Shell, at: gpui_kit::Point<gpui_kit::Pixels>, i: usize| {
+        right_click(s, at);
+        click(s, "menu:colors".into());
+        click(s, format!("menu:color:{i}"));
+        refresh(s);
+    };
+    let pane_corner = |s: &mut Shell, u: &str| {
+        let pane = s.vcx.debug_bounds(leak(format!("pane:{u}"))).expect("a pane");
+        gpui_kit::point(pane.origin.x + gpui_kit::px(2.0), pane.origin.y + pane.size.height - gpui_kit::px(2.0))
+    };
+
+    // No captions: a member's menu colours the group.
+    let at = pane_corner(&mut s, &a);
+    paint(&mut s, at, 3);
+    assert_eq!(spec(&mut s)["header_color_index"], json!(3));
+    assert_eq!(color(&mut s, &a), None, "the member keeps its own");
+
+    // Captions on: its caption, or its body, colours the member alone.
+    s.view.update(&mut s.vcx, |w, _| {
+        let mut sp = w.canvas.layout.group(&g).unwrap().spec.clone();
+        sp.captions = true;
+        w.canvas.replace_group(sp.to_json(), "Captions").unwrap();
+    });
+    refresh(&mut s);
+    let cap = center(&mut s, format!("caption:{a}"));
+    paint(&mut s, cap, 5);
+    assert_eq!(color(&mut s, &a), Some(5), "the caption's member");
+    assert_eq!(spec(&mut s)["header_color_index"], json!(3), "the group keeps its own");
+    let at = pane_corner(&mut s, &b);
+    paint(&mut s, at, 6);
+    assert_eq!((color(&mut s, &a), color(&mut s, &b)), (Some(5), Some(6)), "the body's member, alone");
+    // The group's own header still colours the group.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    let head = center(&mut s, format!("group-title:{g}"));
+    paint(&mut s, head, 1);
+    assert_eq!(spec(&mut s)["header_color_index"], json!(1));
+    assert_eq!(color(&mut s, &a), Some(5));
+
+    // A double-click on a member's caption renames that member.
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    refresh(&mut s);
+    let title = center(&mut s, format!("title:{a}"));
+    double_click(&mut s, title, Modifiers::none());
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds(leak(format!("title-edit:{a}"))).is_some(), "the field in the caption");
+    s.vcx.simulate_input("Left");
+    s.vcx.simulate_keystrokes("enter");
+    s.vcx.run_until_parked();
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": a}))["title"], json!("Left"));
+    assert!(spec(&mut s)["captions"] == json!(true), "still a group with captions");
+
+    // The dialog's Members tab renames members, with the group, one step.
+    click(&mut s, format!("group-configure:{g}"));
+    s.view.update(&mut s.vcx, |w, cx| w.set_group_tab(weave_gpui::group_dialog::MEMBERS_TAB, cx));
+    s.vcx.run_until_parked();
+    assert!(s.vcx.debug_bounds("group-member:1:title").is_some(), "a title field per member");
+    type_into(&mut s, "group-member:1:title".into(), "Right");
+    type_into(&mut s, "group:title".into(), "Pair");
+    click(&mut s, "group:ok".into());
+    assert_eq!(call(&mut s, "node.describe", json!({"uid": b}))["title"], json!("Right"));
+    assert_eq!(spec(&mut s)["title"], json!("Pair"));
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert_ne!(call(&mut s, "node.describe", json!({"uid": b}))["title"], json!("Right"), "one undo step");
+    assert_ne!(spec(&mut s)["title"], json!("Pair"));
+
+    // Panel accents: off by default; the Themes menu turns them on.
+    assert!(!s.view.read_with(&s.vcx, |w, _| w.panel_accent), "off by default");
+    let node = s.vcx.debug_bounds(leak(format!("node:{a}"))).unwrap();
+    let empty = gpui_kit::point(node.origin.x + gpui_kit::px(700.0), node.origin.y + gpui_kit::px(500.0));
+    right_click(&mut s, empty);
+    click(&mut s, "menu:styles".into());
+    click(&mut s, "menu:themes".into());
+    click(&mut s, "menu:panel-accent".into());
+    assert!(s.view.read_with(&s.vcx, |w, _| w.panel_accent), "on");
+    s.view.update(&mut s.vcx, |w, _| {
+        w.canvas.selection.clear();
+        w.canvas.selection.insert(a.clone());
+    });
+    refresh(&mut s);
+    let drawn = s.vcx.debug_bounds("field:B").is_some() || s.vcx.debug_bounds(leak(format!("{a}/field:B"))).is_some();
+    assert!(drawn, "the form still draws, accented");
+}
+
+/// A text box updates its node while it is typed in (Qt's `textChanged`),
+/// not only on Enter or leaving it; one run of typing is one undo step.
+#[gpui_kit::test]
+fn a_text_box_updates_live_while_typed_in(cx: &mut TestAppContext) {
+    let mut s = open(cx, Box::new(Local::native()));
+    let kind = s
+        .view
+        .read_with(&s.vcx, |w, _| w.canvas.kinds.keys().find(|k| k.ends_with("StringInputNode")).cloned())
+        .expect("a string value kind");
+    let a = add(&mut s, &kind, [40.0, 40.0], json!({}));
+    s.view.update(&mut s.vcx, |w, _| {
+        w.canvas.selection.clear();
+        w.canvas.selection.insert(a.clone());
+    });
+    refresh(&mut s);
+    let input = format!("node-field:{a}:internal_text:input");
+    assert!(s.vcx.debug_bounds(leak(input.clone())).is_some(), "a text box on the node");
+    click(&mut s, input);
+    s.vcx.simulate_input("hel");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &a, "internal_text"), json!("hel"), "sent while typing");
+    s.vcx.simulate_input("lo");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &a, "internal_text"), json!("hello"));
+    s.view.update(&mut s.vcx, |w, cx| w.run_action(weave_view::actions::UNDO, cx));
+    refresh(&mut s);
+    assert_eq!(param(&mut s, &a, "internal_text"), json!(""), "one undo step");
 }
 

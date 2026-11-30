@@ -3,7 +3,9 @@
 
 //! The canvas's menus, as the Qt canvas has them: a right-click on the
 //! empty canvas (File, Layouts and Styles submenus, the canvas commands,
-//! and a search over every kind), on a node or the selection (duplicate,
+//! Browse Nodes by class and subclass, and at the bottom a search over
+//! every kind, its results growing the menu downward), on a node or the
+//! selection (duplicate,
 //! delete, group, header colour, ...), on a port (disconnect it, add a node
 //! that takes it), on a wire (delete it) or on a form field, and the menu a
 //! wire let go over nothing opens (the kinds that take it, searchable).
@@ -21,7 +23,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{div, prelude::*, px, AnyElement, Context, MouseButton, SharedString, Window};
+use gpui_kit::{div, prelude::*, px, AnyElement, Context, Entity, MouseButton, SharedString, Window};
 use lace_widgets::controls::{Activation, LineEdit, Menu, MenuAction, MenuEntry, MenuNav, Slider};
 use lace_widgets::ActiveStyle as _;
 use weave_view::field_menu::{self, FieldCommand};
@@ -118,8 +120,12 @@ pub enum MenuItem {
     Theme(String),
     /// Ask for a theme file and load it.
     LoadTheme,
+    /// Draw panels' widgets in their node's header colour, or not.
+    PanelAccent,
     /// Open the target node's group's Configure Group dialog.
     ConfigureGroup,
+    /// Minimize the group the node is in to its header, or open it.
+    MinimizeGroup,
     /// Give the selection this header colour (`None`: the theme's own).
     Color(Option<i64>),
     /// A new inspector, following the selection.
@@ -192,6 +198,8 @@ pub struct Entry {
     pub checked: Option<bool>,
     /// A colour swatch in the icon column (Set Header Color).
     pub swatch: Option<gpui_kit::Hsla>,
+    /// A node icon's stem (a kind's `meta.icon`) in the icon column.
+    pub node_icon: Option<String>,
 }
 
 impl Entry {
@@ -204,7 +212,13 @@ impl Entry {
             icon: None,
             checked: None,
             swatch: None,
+            node_icon: None,
         }
+    }
+
+    fn node_icon(mut self, stem: Option<String>) -> Self {
+        self.node_icon = stem;
+        self
     }
 
     fn hint(mut self, hint: impl Into<String>) -> Self {
@@ -253,6 +267,9 @@ pub enum Row {
     Section(String),
     /// The font size slider (a `QWidgetAction`), at this central scale.
     FontSize(f32),
+    /// The search field (Qt's `SearchMenuController` bar, a
+    /// `QWidgetAction`), its results listed under it; the menu's selector.
+    Search(String),
 }
 
 impl Row {
@@ -311,14 +328,16 @@ fn flatten<'a>(rows: &'a [Row], out: &mut Vec<&'a Entry>) {
     }
 }
 
-/// *rows* as Lace's menu entries, icons looked up in the registered sets.
-fn lace_entries(rows: &[Row], cx: &Context<WeaveWindow>) -> Vec<MenuEntry> {
+/// *rows* as Lace's menu entries, icons looked up in the registered sets;
+/// *input* is the search field's state.
+fn lace_entries(rows: &[Row], input: Option<&Entity<InputState>>, cx: &Context<WeaveWindow>) -> Vec<MenuEntry> {
     let border = cx.theme().border;
     rows.iter()
         .map(|row| match row {
             Row::Separator => MenuEntry::Separator,
             Row::Section(t) => MenuEntry::section(t.clone()),
             Row::FontSize(scale) => font_size_row(*scale, cx.entity().downgrade()),
+            Row::Search(selector) => search_row(selector.clone(), input.cloned()),
             Row::Item(e) | Row::Sub(e, _) => {
                 let mut a = MenuAction::new(e.label.clone()).disabled(!e.item.is_enabled()).selector(e.selector.clone());
                 if !e.hint.is_empty() {
@@ -330,14 +349,20 @@ fn lace_entries(rows: &[Row], cx: &Context<WeaveWindow>) -> Vec<MenuEntry> {
                 if let Some(stem) = e.icon {
                     a = a.icon_named(stem, cx);
                 }
+                if let Some(svg) = e.node_icon.as_deref().and_then(|s| crate::icons::header_icon(s, 400)) {
+                    // Tinted like the item's text, as Qt's `for_menu` tints
+                    // to the body text colour.
+                    a = a.icon(Rc::new(move |c: gpui_kit::Hsla| {
+                        gpui_kit::svg().data(&svg).size(px(lace_widgets::icons::SIZE)).text_color(c).into_any_element()
+                    }));
+                }
                 if let Some(c) = e.swatch {
-
                     a = a.icon(Rc::new(move |_: gpui_kit::Hsla| {
                         div().size(px(12.0)).rounded_sm().bg(c).border_1().border_color(border).into_any_element()
                     }));
                 }
                 match row {
-                    Row::Sub(_, rows) => MenuEntry::submenu(a, lace_entries(rows, cx)),
+                    Row::Sub(_, rows) => MenuEntry::submenu(a, lace_entries(rows, input, cx)),
                     _ => MenuEntry::action(a),
                 }
             }
@@ -376,6 +401,25 @@ fn font_size_row(scale: f32, handle: gpui_kit::WeakEntity<WeaveWindow>) -> MenuE
                 ),
             )
             .child(div().flex_none().w(px(style.font_size * 3.0)).text_right().text_color(muted).child(format!("{pct}%")))
+            .into_any_element()
+    })
+}
+
+/// The search field's row: the field across the menu, the keyboard's from
+/// the moment the menu opens (Up, Down and Enter still move through the
+/// menu and pick from it).
+fn search_row(selector: String, input: Option<Entity<InputState>>) -> MenuEntry {
+    MenuEntry::widget(0.0, move |_, _| {
+        let Some(input) = input.as_ref() else { return div().into_any_element() };
+        div()
+            .px(px(4.0))
+            .py(px(2.0))
+            .child(
+                div()
+                    .h(gpui_kit::rems(1.5))
+                    .debug_selector(sel(format!("{selector}:search")))
+                    .child(LineEdit::new(SharedString::from(format!("{selector}:search:edit")), input).fill()),
+            )
             .into_any_element()
     })
 }
@@ -419,7 +463,18 @@ impl CanvasMenu {
 }
 
 /// The room (pixels) a menu needs right of and below where it opens.
-const MENU_ROOM: (f64, f64) = (260.0, 500.0);
+const MENU_ROOM: (f64, f64) = (340.0, 500.0);
+
+/// The canvas menu's (and a dropped wire's) width, px: one width however
+/// its results come and go.
+const SEARCH_MENU_WIDTH: f32 = 330.0;
+
+/// The least height (pixels) the canvas menu keeps below its top: it opens
+/// at the click and scrolls, lifted only when the click leaves less.
+const CANVAS_MENU_MIN: f64 = 200.0;
+
+/// How many search results the canvas menu lists under its commands.
+const INLINE_RESULTS: usize = 12;
 
 /// The tallest a menu's own list grows before it scrolls, px.
 const MENU_LIST: f32 = 440.0;
@@ -547,6 +602,12 @@ impl WeaveWindow {
         }
         themes.push(Row::Separator);
         themes.push(Entry::new("Load Theme from File…", MenuItem::LoadTheme, "menu:load-theme").icon("open").row());
+        themes.push(Row::Separator);
+        themes.push(
+            Entry::new("Header Colour Accents in Panels", MenuItem::PanelAccent, "menu:panel-accent")
+                .checked(self.panel_accent)
+                .row(),
+        );
         let grid = GridType::ALL
             .into_iter()
             .map(|g| Entry::new(g.label(), MenuItem::Grid(g), format!("menu:grid:{}", g.name())).checked(c.grid_type == g).row())
@@ -633,12 +694,75 @@ impl WeaveWindow {
         out
     }
 
+    /// Qt's Browse Nodes: a submenu per class, its kinds without a
+    /// subclass first, then a submenu per subclass; kinds without a class
+    /// under Other. Each places its kind where the menu opened.
+    fn browse_rows(&self) -> Vec<Row> {
+        use std::collections::BTreeMap;
+        let mut tree: BTreeMap<String, BTreeMap<String, Vec<(String, String)>>> = BTreeMap::new();
+        for (kind, d) in &self.canvas.kinds {
+            let part = |k: &str| d["meta"][k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+            let class = part("class").unwrap_or_else(|| "Other".into());
+            let sub = part("subclass").unwrap_or_default();
+            tree.entry(class).or_default().entry(sub).or_default().push((weave_view::kind_label(kind, Some(d)), kind.clone()));
+        }
+        let place = |(label, kind): (String, String)| {
+            Entry::new(label, MenuItem::Place(kind.clone()), format!("menu:browse:place:{kind}"))
+                .node_icon(self.kind_icon(&kind, &["icon"]))
+                .row()
+        };
+        // A class's (subclass's) icon, as Qt's `_populate_browse_menu`
+        // picks it: the first of its kinds naming one, else the first
+        // kind's own icon.
+        let pick = |kinds: &[&(String, String)], keys: &[&[&str]]| {
+            keys.iter().find_map(|keys| kinds.iter().find_map(|(_, k)| self.kind_icon(k, keys)))
+        };
+        tree.into_iter()
+            .map(|(class, mut subs)| {
+                for kinds in subs.values_mut() {
+                    kinds.sort();
+                }
+                let all: Vec<&(String, String)> = subs.values().flatten().collect();
+                let class_icon = pick(&all, &[&["class_icon"], &["icon"]]);
+                let mut rows = Vec::new();
+                if let Some(direct) = subs.remove("") {
+                    rows.extend(direct.into_iter().map(place));
+                    rows.push(Row::Separator);
+                }
+                for (sub, kinds) in subs {
+                    let refs: Vec<&(String, String)> = kinds.iter().collect();
+                    let icon = pick(&refs, &[&["subclass_icon"], &["class_icon"], &["icon"]]);
+                    rows.push(
+                        submenu(&sub, &format!("menu:browse:{class}:{sub}"))
+                            .node_icon(icon)
+                            .sub(kinds.into_iter().map(place).collect()),
+                    );
+                }
+                submenu(&class, &format!("menu:browse:{class}")).node_icon(class_icon).sub(rows)
+            })
+            .collect()
+    }
+
+    /// The first of *keys* that kind *kind*'s meta names an icon under,
+    /// when Weave has that icon.
+    pub(crate) fn kind_icon(&self, kind: &str, keys: &[&str]) -> Option<String> {
+        let meta = &self.canvas.kinds.get(kind)?["meta"];
+        keys.iter()
+            .filter_map(|k| meta[*k].as_str().filter(|s| !s.is_empty()))
+            .find(|s| crate::icons::header_icon(s, 400).is_some())
+            .map(str::to_string)
+    }
+
     /// The rows of *menu*: its entries, submenus, separators and sections.
     pub fn menu_rows(&self, menu: &CanvasMenu) -> Vec<Row> {
         let c = &self.canvas;
         let label = |kind: &str| weave_view::kind_label(kind, c.kinds.get(kind));
         let rows = match &menu.target {
-            MenuTarget::Canvas if menu.query.trim().is_empty() => {
+            // Qt's background menu: the commands, Browse Nodes (every kind
+            // by class and subclass), then the search field, its results
+            // added under it so the menu grows downward, as Qt's
+            // `SearchMenuController` inserts them.
+            MenuTarget::Canvas => {
                 let view = vec![
                     self.command(actions::FIT, 0).row(),
                     self.command(actions::RESET_ZOOM, 0).row(),
@@ -646,7 +770,7 @@ impl WeaveWindow {
                     Row::Separator,
                     Entry { label: "Snap to Grid".into(), ..self.command(actions::GRID_SNAP, 0) }.checked(c.grid_snap).row(),
                 ];
-                vec![
+                let mut out = vec![
                     submenu("File", "menu:file").icon("file").sub(self.file_rows()),
                     Row::Separator,
                     self.command(actions::PASTE, 0).row(),
@@ -661,17 +785,33 @@ impl WeaveWindow {
                     Row::Separator,
                     submenu("Layouts", "menu:layouts").icon("layout").sub(self.layouts_rows()),
                     submenu("Styles", "menu:styles").icon("themes").sub(self.styles_rows()),
-                ]
+                    Row::Separator,
+                    submenu("Browse Nodes", "menu:browse").icon("list-tree").sub(self.browse_rows()),
+                    Row::Separator,
+                    Row::Search("menu".into()),
+                ];
+                if !menu.query.trim().is_empty() {
+                    let found: Vec<Row> = c
+                        .search_kinds(&menu.query)
+                        .into_iter()
+                        .take(INLINE_RESULTS)
+                        .map(|k| {
+                            let place = weave_view::search::category(c.kinds.get(&k));
+                            Entry::new(label(&k), MenuItem::Place(k.clone()), format!("menu:place:{k}"))
+                                .hint(place)
+                                .node_icon(self.kind_icon(&k, &["icon"]))
+                                .row()
+                        })
+                        .collect();
+                    if found.is_empty() {
+                        out.push(
+                            Entry::new("No nodes found", MenuItem::Disabled(Box::new(MenuItem::Submenu)), "menu:no-results").row(),
+                        );
+                    }
+                    out.extend(found);
+                }
+                out
             }
-            MenuTarget::Canvas => c
-                .search_kinds(&menu.query)
-                .into_iter()
-                .take(RESULTS)
-                .map(|k| {
-                    let place = weave_view::search::category(c.kinds.get(&k));
-                    Entry::new(label(&k), MenuItem::Place(k.clone()), format!("menu:place:{k}")).hint(place).row()
-                })
-                .collect(),
             MenuTarget::Node(uid) => {
                 // Qt's node menu, in its order.
                 let count = c.selection.len().max(1);
@@ -686,23 +826,44 @@ impl WeaveWindow {
                     self.command(actions::COPY, count).row(),
                     self.command(actions::DELETE, count).row(),
                 ];
+                // The group commands, set off from Delete. "Group" only
+                // where there is more than the one group to put together:
+                // another group, or a node of none.
+                let mut group_rows = Vec::new();
                 if c.group_of(uid).is_some() {
-                    out.push(Entry::new("Configure Group…", MenuItem::ConfigureGroup, "menu:configure-group").icon("adjustments").row());
+                    group_rows.push(Entry::new("Configure Group…", MenuItem::ConfigureGroup, "menu:configure-group").icon("adjustments").row());
                 }
-                if count >= 2 {
-                    out.push(self.command(actions::GROUP, count).row());
+                if let Some(g) = c.layout.group_of(uid) {
+                    let (label, icon) = if g.minimized { ("Expand Group", "layout-2") } else { ("Minimize Group", "layout-off") };
+                    group_rows.push(Entry::new(label, MenuItem::MinimizeGroup, "menu:minimize-group").icon(icon).row());
+                }
+                if count >= 2 && self.selection_units() >= 2 {
+                    group_rows.push(self.command(actions::GROUP, count).row());
                 }
                 if grouped {
-                    out.push(self.command(actions::UNGROUP, count).row());
+                    group_rows.push(self.command(actions::UNGROUP, count).row());
+                }
+                if !group_rows.is_empty() {
+                    out.push(Row::Separator);
+                    out.extend(group_rows);
                 }
                 out.extend([Row::Separator, self.command(actions::UNDO, 0).row(), self.command(actions::REDO, 0).row(), Row::Separator]);
-                // Qt's "Mirror to Panel": the node's own panel.
-                if c.selection.len() <= 1 {
-                    if self.panels.has_mirror(uid) {
-                        out.push(Entry::new("Show Node Panel", MenuItem::Mirror, "menu:mirror").icon("eye").row());
-                        out.push(Entry::new("Close Node Panel", MenuItem::CloseMirror, "menu:close-mirror").icon("remove-mirror").row());
+                // Qt's "Mirror to Panel": the node's own panel, or the
+                // group's when the selection is just that group.
+                let lone_group = self.selected_group();
+                if c.selection.len() <= 1 || lone_group.is_some() {
+                    let (what, target) = match &lone_group {
+                        Some(g) => ("Group", g.clone()),
+                        None => ("Node", uid.clone()),
+                    };
+                    if self.panels.has_mirror(&target) {
+                        out.push(Entry::new(format!("Show {what} Panel"), MenuItem::Mirror, "menu:mirror").icon("eye").row());
+                        out.push(
+                            Entry::new(format!("Close {what} Panel"), MenuItem::CloseMirror, "menu:close-mirror").icon("remove-mirror").row(),
+                        );
                     } else {
-                        out.push(Entry::new("Mirror in Panel", MenuItem::Mirror, "menu:mirror").icon("add-mirror").row());
+                        let label = if lone_group.is_some() { "Mirror Group in Panel" } else { "Mirror in Panel" };
+                        out.push(Entry::new(label, MenuItem::Mirror, "menu:mirror").icon("add-mirror").row());
                     }
                 }
                 out.push(Row::Separator);
@@ -737,7 +898,9 @@ impl WeaveWindow {
                 .take(RESULTS)
                 .map(|(k, their)| {
                     let text = format!("{} ({their})", label(&k));
-                    Entry::new(text, MenuItem::PlaceConnected { kind: k.clone(), port: their }, format!("catalog:{k}")).row()
+                    Entry::new(text, MenuItem::PlaceConnected { kind: k.clone(), port: their }, format!("catalog:{k}"))
+                        .node_icon(self.kind_icon(&k, &["icon"]))
+                        .row()
                 })
                 .collect(),
         };
@@ -866,11 +1029,24 @@ impl WeaveWindow {
 
     /// Make the open menu's first entry that can run current, its
     /// submenus closed.
+    /// A query typed into the canvas menu makes its best result current,
+    /// so Enter places it.
     fn menu_first(&mut self, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.as_ref() else { return };
-        let entries = lace_entries(&self.menu_rows(menu), cx);
+        let rows = self.menu_rows(menu);
+        let entries = lace_entries(&rows, self.menu_input.as_ref(), cx);
+        let mut nav = MenuNav::first(&entries);
+        if !menu.query.trim().is_empty() {
+            let result = rows
+                .iter()
+                .position(|r| matches!(r, Row::Search(_)))
+                .and_then(|s| (s + 1..rows.len()).find(|&i| matches!(&rows[i], Row::Item(e) if e.item.is_enabled())));
+            if let Some(i) = result {
+                nav.hover(&[i]);
+            }
+        }
         if let Some(m) = self.menu.as_mut() {
-            m.nav = MenuNav::first(&entries);
+            m.nav = nav;
         }
     }
 
@@ -886,7 +1062,7 @@ impl WeaveWindow {
     /// Update the open menu's place with *f*, given its entries.
     fn menu_nav<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut MenuNav, &[MenuEntry]) -> R) -> Option<R> {
         let menu = self.menu.as_ref()?;
-        let entries = lace_entries(&self.menu_rows(menu), cx);
+        let entries = lace_entries(&self.menu_rows(menu), self.menu_input.as_ref(), cx);
         let out = f(&mut self.menu.as_mut()?.nav, &entries);
         cx.notify();
         Some(out)
@@ -1013,12 +1189,14 @@ impl WeaveWindow {
             }
             MenuItem::Mirror => {
                 if let MenuTarget::Node(uid) = &menu.target {
-                    self.mirror_node(uid, cx);
+                    let target = self.selected_group().unwrap_or_else(|| uid.clone());
+                    self.mirror_node(&target, cx);
                 }
             }
             MenuItem::CloseMirror => {
                 if let MenuTarget::Node(uid) = &menu.target {
-                    self.close_panel(&weave_view::panels::mirror_key(uid), cx);
+                    let target = self.selected_group().unwrap_or_else(|| uid.clone());
+                    self.close_panel(&weave_view::panels::mirror_key(&target), cx);
                 }
             }
             MenuItem::ApplyLayout(i) => {
@@ -1043,6 +1221,15 @@ impl WeaveWindow {
                 }
                 return;
             }
+            MenuItem::MinimizeGroup => {
+                if let MenuTarget::Node(uid) = &menu.target {
+                    let group = self.canvas.layout.group_of(uid).map(|g| g.uid.clone());
+                    if let Some(group) = group {
+                        let r = self.canvas.toggle_group_minimized(&group);
+                        self.report(r);
+                    }
+                }
+            }
             MenuItem::Field(command) => {
                 if let MenuTarget::Field { node, field, .. } = &menu.target {
                     self.field_command(node, field, &command, cx);
@@ -1050,7 +1237,12 @@ impl WeaveWindow {
             }
             MenuItem::Theme(name) => self.choose_theme(&name, cx),
             MenuItem::Color(c) => {
-                let r = self.canvas.set_color(c);
+                // A member's caption when it was right-clicked showing one;
+                // else the selection (a group: its own header).
+                let r = match self.color_member.take().filter(|_| matches!(menu.target, MenuTarget::Node(_))) {
+                    Some(m) => self.canvas.set_node_color(&m, c),
+                    None => self.canvas.set_color(c),
+                };
                 self.report(r);
             }
             MenuItem::LoadTheme => {
@@ -1076,6 +1268,10 @@ impl WeaveWindow {
             }
             MenuItem::Grid(g) => {
                 self.canvas.grid_type = g;
+                self.save_settings();
+            }
+            MenuItem::PanelAccent => {
+                self.panel_accent = !self.panel_accent;
                 self.save_settings();
             }
             MenuItem::Wires(w) => {
@@ -1114,7 +1310,7 @@ impl WeaveWindow {
         let menu = self.menu.as_ref()?;
         self.ensure_lace(cx);
         let rows = self.menu_rows(menu);
-        let entries = lace_entries(&rows, cx);
+        let entries = lace_entries(&rows, self.menu_input.as_ref(), cx);
         let s = self.canvas.viewport.to_screen(menu.at);
         let empty = match menu.target {
             MenuTarget::Drop { .. } if menu.query.is_empty() => "Nothing takes this wire",
@@ -1123,11 +1319,19 @@ impl WeaveWindow {
         let screen = self.screen();
         let handle = cx.entity().downgrade();
         let (hover, click) = (handle.clone(), handle);
+        let canvas_menu = matches!(menu.target, MenuTarget::Canvas);
         let mut lace = Menu::new(SharedString::from(format!("weave-menu-{}", menu.serial)), entries, menu.nav.clone())
             .empty_text(empty)
-            .min_width(if menu.searchable() { 220.0 } else { 160.0 })
-            // Scrolls past MENU_LIST, or past what a short canvas has room for.
-            .max_height((screen.h as f32 - 72.0).clamp(96.0, MENU_LIST))
+            .min_width(160.0)
+            // Scrolls past MENU_LIST, or past what a short canvas has room
+            // for; the canvas menu, its search at the bottom, as tall as
+            // the canvas lets it grow.
+            .max_height(if canvas_menu {
+                let top = s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0);
+                ((screen.h - top) as f32 - 8.0).max(96.0)
+            } else {
+                (screen.h as f32 - 72.0).clamp(96.0, MENU_LIST)
+            })
             .on_hover(move |path, _, cx| {
                 let path = path.to_vec();
                 let _ = hover.update(cx, |w, cx| w.menu_hover(path, cx));
@@ -1139,7 +1343,13 @@ impl WeaveWindow {
         if matches!(menu.target, MenuTarget::Drop { .. }) {
             lace = lace.title("Add and connect");
         }
-        if let Some(input) = self.menu_input.clone().filter(|_| menu.searchable()) {
+        // The menu itself one width, its submenus their own.
+        if menu.searchable() {
+            lace = lace.width(SEARCH_MENU_WIDTH);
+        }
+        // A dropped wire's catalog keeps its search on top, over the list
+        // it filters; the canvas menu's is a row of its own at the bottom.
+        if let Some(input) = self.menu_input.clone().filter(|_| menu.searchable() && !canvas_menu) {
             lace = lace.header(
                 div()
                     .h(gpui_kit::rems(1.5))
@@ -1158,7 +1368,12 @@ impl WeaveWindow {
             // Below where it opened, else above; on a canvas too short for
             // either (a panel docked under it), as high as it goes.
             .map(|d| {
-                if s.y + MENU_ROOM.1 <= screen.h {
+                if canvas_menu {
+                    // At the click, results growing it downward; what
+                    // does not fit below scrolls. Only a click in the
+                    // last CANVAS_MENU_MIN px lifts it.
+                    d.top(px(s.y.min(screen.h - CANVAS_MENU_MIN).max(0.0) as f32))
+                } else if s.y + MENU_ROOM.1 <= screen.h {
                     d.top(px(s.y as f32))
                 } else if s.y >= MENU_ROOM.1 {
                     d.bottom(px((screen.h - s.y) as f32))

@@ -187,6 +187,8 @@ pub struct NodeTheme {
     pub hover_glow: Rgba,
     pub minimize_normal: Rgba,
     pub minimize_hover: Rgba,
+    /// The minimize circle of a minimized node (half of it, ports collapsed).
+    pub minimize_minimized: Rgba,
     pub header_bottom_line_shift: i32,
     /// Header colours by palette index; the first is a node's own.
     pub headers: Vec<Rgba>,
@@ -311,6 +313,7 @@ impl NodeTheme {
             hover_glow: with_alpha(p.text, 200),
             minimize_normal: with_alpha(p.text, 192),
             minimize_hover: with_alpha(p.text, 230),
+            minimize_minimized: with_alpha(p.text, 160),
             header_bottom_line_shift: if p.is_light { -30 } else { 40 },
             headers,
             grip,

@@ -241,6 +241,76 @@ pub struct NodeBox {
     /// Its ports meet at the header's ends (minimized, or its ports
     /// collapsed): drawn as the summary ports, which take no wire.
     pub summary: bool,
+    /// A group member drawn as a pane of group *uid*: `rect` is the pane,
+    /// `header` its caption (no height without captions), and it has no
+    /// ports of its own (the group's alias ports stand for them).
+    pub pane: Option<String>,
+    /// A group's own box (`uid` is the group's): its index in
+    /// [`Layout::group_boxes`]. Its ports are its members' exposed ports.
+    pub group: Option<usize>,
+}
+
+/// How far a group's inner outline sits inside its edge (world units).
+pub const GROUP_OUTLINE_GAP: f64 = 3.0;
+
+/// A group drawn as one node over its members' panes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupBox {
+    pub uid: String,
+    pub title: String,
+    pub color: Option<i64>,
+    /// Its members, in the spec's order; the first is the lead, whose place
+    /// less its offset is the group's.
+    pub members: Vec<String>,
+    pub rect: Rect,
+    pub header: Rect,
+    /// What each alias port is called ("Member · port" unless renamed), in
+    /// the order of the group box's ports.
+    pub labels: Vec<String>,
+    /// Each member's pane, by member (none when minimized).
+    pub panes: Vec<(String, Rect)>,
+    pub gutters: Vec<crate::group::Gutter>,
+    /// The size it takes with every split its own way, each pane at its
+    /// least (a new group's, one whose spec has no size).
+    pub natural: (f64, f64),
+    pub minimized: bool,
+    /// Its port rows folded into the header (the minimize cycle's middle).
+    pub ports_collapsed: bool,
+    pub captions: bool,
+    pub spec: crate::group::GroupSpec,
+    /// Each pane's least (w, h), by member.
+    pub leaves: Vec<(String, (f64, f64))>,
+    /// What the box adds round its body: (across, down).
+    pub chrome: (f64, f64),
+    /// The narrowest it goes: its panes all stacked.
+    pub least_width: f64,
+}
+
+impl GroupBox {
+    /// The least size it resizes to at width *w*: no narrower than
+    /// [`least_width`](Self::least_width), and as tall as its panes need
+    /// there, each split standing whichever way takes the least height
+    /// (Weave's restacking splitter).
+    pub fn least_at(&self, w: f64) -> (f64, f64) {
+        let w = w.max(self.least_width);
+        if self.minimized {
+            return (w, self.header.h);
+        }
+        let leaf = |u: &str| self.leaves.iter().find(|l| l.0 == u).map_or((0.0, 0.0), |l| l.1);
+        let body = crate::group::height(&self.spec.layout, w - self.chrome.0, &leaf, crate::group::Fit::Least);
+        (w, self.chrome.1 + body)
+    }
+
+    /// The handle under world point *p* (*slack* more round it), by index.
+    pub fn gutter_at(&self, p: Point, slack: f64) -> Option<usize> {
+        if self.minimized {
+            return None;
+        }
+        self.gutters.iter().position(|g| {
+            let r = g.rect;
+            p.x >= r.x - slack && p.x <= r.x + r.w + slack && p.y >= r.y - slack && p.y <= r.y + r.h + slack
+        })
+    }
 }
 
 /// A wire: a cubic Bézier (from, two controls, to), or an orthogonal
@@ -431,8 +501,10 @@ pub enum Hit {
 pub struct Layout {
     pub boxes: Vec<NodeBox>,
     pub wires: Vec<WireCurve>,
-    /// Each group's frame (uid, rect).
+    /// Each group's frame (uid, rect): a group drawn as a node is not one.
     pub groups: Vec<(String, Rect)>,
+    /// The groups drawn as nodes ([`NodeBox::group`] indexes this).
+    pub group_boxes: Vec<GroupBox>,
 }
 
 /// How tall a form row is drawn in a node's body.
@@ -519,7 +591,101 @@ pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
             at: spot(i, node.outputs.len(), true),
         });
     }
-    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized, summary }
+    NodeBox { uid: node.uid.clone(), rect, header, ports, minimized: node.minimized, summary, pane: None, group: None }
+}
+
+/// The least width of a member's pane.
+pub const PANE_MIN_WIDTH: f64 = 120.0;
+
+/// Group *spec* laid out as one node over its members' panes, the members
+/// as *graph* holds them, with its alias ports (each a member's port):
+/// `None` when one of them is not there.
+pub fn group_box(spec: &crate::group::GroupSpec, graph: &GraphModel, m: &Metrics) -> Option<(GroupBox, Vec<PortSpot>)> {
+    use crate::group::{height, least_width, natural, place, Fit};
+    let lead = graph.nodes.get(spec.members.first()?)?;
+    if spec.members.iter().any(|u| !graph.nodes.contains_key(u)) {
+        return None;
+    }
+    let (ox, oy) = spec.offset(&lead.uid).unwrap_or((lead.pos.0 - spec.pos.0, lead.pos.1 - spec.pos.1));
+    let (x, y) = (lead.pos.0 - ox, lead.pos.1 - oy);
+    let caption = if spec.captions { m.header } else { 0.0 };
+    let leaf = |u: &str| {
+        let n = &graph.nodes[u];
+        (n.form_width.max(PANE_MIN_WIDTH), caption + 2.0 * m.body_padding + n.form_height)
+    };
+    let (ins, outs) = (spec.side(false), spec.side(true));
+    // Ports collapsed (the minimize cycle's middle stage): no port rows,
+    // the ports meet at the header's ends.
+    let folded = spec.minimized || spec.ports_collapsed;
+    let rows = if spec.ports_collapsed { 0.0 } else { ins.len().max(outs.len()) as f64 };
+    let ports_h = if rows > 0.0 { m.body_padding + rows * m.port_row } else { 0.0 };
+    // Panes with a line round them (captions on) sit as far inside the
+    // group's inner outline as that sits inside its edge; without, the
+    // body's padding.
+    let pad = if spec.captions { 2.0 * GROUP_OUTLINE_GAP } else { m.body_padding };
+    let chrome = (2.0 * pad, m.header + ports_h + 2.0 * pad);
+    let body = natural(&spec.layout, &leaf);
+    let natural_size = ((body.0 + chrome.0).max(m.node_width), chrome.1 + body.1);
+    // The body adapts to the room it has (Weave's restacking splitters):
+    // a group resized narrower than its panes stand side by side stacks
+    // them, one too short for them stacked lays them side by side. It goes
+    // as narrow as one column of them, and as short as they then allow.
+    let least_width = (least_width(&spec.layout, &leaf) + chrome.0).max(m.node_width);
+    let (w, h) = if spec.minimized {
+        (spec.size.0.max(m.node_width), m.header)
+    } else {
+        let w = if spec.size.0 > 0.0 { spec.size.0.max(least_width) } else { natural_size.0 };
+        let at = |fit| chrome.1 + height(&spec.layout, w - chrome.0, &leaf, fit);
+        let h = if spec.size.1 > 0.0 { spec.size.1.max(at(Fit::Least)) } else { at(Fit::Preferred) };
+        (w, h)
+    };
+    let rect = Rect::new(x, y, w, h);
+    let header = Rect::new(x, y, w, m.header);
+    let title_of = |u: &str| graph.nodes.get(u).map_or(u.to_string(), |n| n.title.clone());
+    let (mut ports, mut labels) = (Vec::new(), Vec::new());
+    for (side, output) in [(&ins, false), (&outs, true)] {
+        for (i, e) in side.iter().enumerate() {
+            let py = if folded {
+                y + m.header / 2.0
+            } else {
+                y + m.header + m.body_padding + m.port_row * (i as f64 + 0.5)
+            };
+            ports.push(PortSpot { node: e.member.clone(), name: e.port.clone(), output, at: Point::new(if output { x + w } else { x }, py) });
+            labels.push(e.label.clone().unwrap_or_else(|| format!("{} · {}", title_of(&e.member), e.port)));
+        }
+    }
+    let (mut panes, mut gutters) = (Vec::new(), Vec::new());
+    if !spec.minimized {
+        let top = y + m.header + ports_h + pad;
+        let inner = Rect::new(x + pad, top, w - 2.0 * pad, (y + h - pad - top).max(0.0));
+        // Restacked splits turn back only with room to spare: what stood
+        // restacked last time is read, what stands so now is kept.
+        let before = graph.restacked.borrow().clone();
+        let held = |path: &[usize]| before.contains(&(spec.uid.clone(), path.to_vec()));
+        place(&spec.layout, inner, &leaf, &held, &mut Vec::new(), &mut panes, &mut gutters);
+        let mut memory = graph.restacked.borrow_mut();
+        memory.retain(|(g, _)| *g != spec.uid);
+        memory.extend(gutters.iter().filter(|g| g.restacked).map(|g| (spec.uid.clone(), g.path.clone())));
+    }
+    Some((GroupBox {
+        uid: spec.uid.clone(),
+        title: spec.title.clone(),
+        color: spec.color,
+        members: spec.members.clone(),
+        rect,
+        header,
+        labels,
+        panes,
+        gutters,
+        natural: natural_size,
+        minimized: spec.minimized,
+        ports_collapsed: spec.ports_collapsed,
+        captions: spec.captions,
+        spec: spec.clone(),
+        leaves: spec.members.iter().map(|u| (u.clone(), leaf(u))).collect(),
+        chrome,
+        least_width,
+    }, ports))
 }
 
 impl Layout {
@@ -529,18 +695,81 @@ impl Layout {
 
     /// The graph laid out with wires in *style*.
     pub fn styled(graph: &GraphModel, m: &Metrics, style: WireStyle) -> Layout {
-        let boxes: Vec<NodeBox> = graph.ordered().map(|n| node_box(n, m)).collect();
+        // Groups with a layout are drawn as nodes over their members'
+        // panes; the rest (a native host's bare record) as frames.
+        let mut group_boxes: Vec<(GroupBox, Vec<PortSpot>)> = graph
+            .groups
+            .iter()
+            .filter_map(crate::group::GroupSpec::parse)
+            .filter_map(|s| group_box(&s, graph, m))
+            .collect();
+        // A node is in one group's panes at most (the first that has it).
+        let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+        group_boxes.retain(|(g, _)| {
+            let free = g.members.iter().all(|u| !taken.contains(u));
+            if free {
+                taken.extend(g.members.iter().cloned());
+            }
+            free
+        });
+        let mut owner: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (i, (g, _)) in group_boxes.iter().enumerate() {
+            for u in &g.members {
+                owner.insert(u.clone(), i);
+            }
+        }
+        let mut boxes: Vec<NodeBox> = Vec::new();
+        let mut placed = vec![false; group_boxes.len()];
+        for n in graph.ordered() {
+            let Some(&gi) = owner.get(n.uid.as_str()) else {
+                boxes.push(node_box(n, m));
+                continue;
+            };
+            // The group's box where its first member comes in paint
+            // order, its panes on it.
+            if std::mem::replace(&mut placed[gi], true) {
+                continue;
+            }
+            let (g, ports) = &group_boxes[gi];
+            boxes.push(NodeBox {
+                uid: g.uid.clone(),
+                rect: g.rect,
+                header: g.header,
+                ports: ports.clone(),
+                minimized: g.minimized,
+                summary: g.minimized || g.ports_collapsed,
+                pane: None,
+                group: Some(gi),
+            });
+            for (u, r) in &g.panes {
+                let caption = if g.captions { m.header.min(r.h) } else { 0.0 };
+                boxes.push(NodeBox {
+                    uid: u.clone(),
+                    rect: *r,
+                    header: Rect::new(r.x, r.y, r.w, caption),
+                    ports: Vec::new(),
+                    minimized: false,
+                    summary: false,
+                    pane: Some(g.uid.clone()),
+                    group: None,
+                });
+            }
+        }
+        let group_boxes: Vec<GroupBox> = group_boxes.into_iter().map(|(g, _)| g).collect();
+        // The box a node's wires end on: its own, or its group's.
+        let outer = |uid: &str| match owner.get(uid) {
+            Some(&gi) => boxes.iter().position(|b| b.group == Some(gi)),
+            None => boxes.iter().position(|b| b.uid == uid && b.pane.is_none()),
+        };
         let find = |uid: &str, name: &str, output: bool| {
-            boxes
-                .iter()
-                .find(|b| b.uid == uid)
-                .and_then(|b| b.ports.iter().find(|p| p.name == name && p.output == output))
-                .map(|p| p.at)
+            boxes[outer(uid)?].ports.iter().find(|p| p.node == uid && p.name == name && p.output == output).map(|p| p.at)
         };
         // Where a wire whose port has gone ends: the node's edge (right for
-        // an output, left for an input) beside its header.
+        // an output, left for an input) beside its header; a group's
+        // hidden port's, its group's.
         let stub = |uid: &str, output: bool| {
-            boxes.iter().find(|b| b.uid == uid).map(|b| {
+            outer(uid).map(|i| {
+                let b = &boxes[i];
                 Point::new(if output { b.rect.x + b.rect.w } else { b.rect.x }, b.header.y + b.header.h / 2.0)
             })
         };
@@ -548,8 +777,16 @@ impl Layout {
             .wires
             .iter()
             .filter_map(|w| {
+                // A wire between two members of one group is inside it.
+                if let (Some(a), Some(b)) = (owner.get(w.src.as_str()), owner.get(w.dst.as_str())) {
+                    if a == b {
+                        return None;
+                    }
+                }
                 let (from, to) = (find(&w.src, &w.output, true), find(&w.dst, &w.input, false));
-                let dangling = from.is_none() || to.is_none();
+                // A minimized group's ports meet at its header: not gone.
+                let folded = |u: &str| owner.get(u).is_some_and(|&gi| group_boxes[gi].minimized);
+                let dangling = (from.is_none() && !folded(&w.src)) || (to.is_none() && !folded(&w.dst));
                 let from = from.or_else(|| stub(&w.src, true))?;
                 let to = to.or_else(|| stub(&w.dst, false))?;
                 let mut c = WireCurve::curve(w.clone(), from, to);
@@ -564,8 +801,10 @@ impl Layout {
             }
         }
         if style == WireStyle::Orthogonal && !wires.is_empty() {
-            let index = |uid: &str| boxes.iter().position(|b| b.uid == uid);
-            let rects: Vec<Rect> = boxes.iter().map(|b| b.rect).collect();
+            // A group's panes lie inside its box: the box is the obstacle.
+            let solid: Vec<usize> = (0..boxes.len()).filter(|&i| boxes[i].pane.is_none()).collect();
+            let index = |uid: &str| outer(uid).and_then(|i| solid.iter().position(|&s| s == i));
+            let rects: Vec<Rect> = solid.iter().map(|&i| boxes[i].rect).collect();
             let ends: Vec<_> = wires
                 .iter()
                 .map(|w| (w.points[0], w.points[3], index(&w.wire.src), index(&w.wire.dst)))
@@ -579,6 +818,9 @@ impl Layout {
             .iter()
             .filter_map(|g| {
                 let uid = g["uuid"].as_str()?.to_string();
+                if group_boxes.iter().any(|b| b.uid == uid) {
+                    return None;
+                }
                 let placed = || {
                     let (x, y) = (g["pos"][0].as_f64()?, g["pos"][1].as_f64()?);
                     let (w, h) = (g["size"][0].as_f64()?, g["size"][1].as_f64()?);
@@ -598,7 +840,25 @@ impl Layout {
                 Some((uid, placed().or_else(around)?))
             })
             .collect();
-        Layout { boxes, wires, groups }
+        Layout { boxes, wires, groups, group_boxes }
+    }
+
+    /// The group node *uid* is drawn in (as a pane, or minimized away).
+    pub fn group_of(&self, uid: &str) -> Option<&GroupBox> {
+        self.group_boxes.iter().find(|g| g.members.iter().any(|m| m == uid))
+    }
+
+    /// The group drawn as a node with uid *uid*.
+    pub fn group(&self, uid: &str) -> Option<&GroupBox> {
+        self.group_boxes.iter().find(|g| g.uid == uid)
+    }
+
+    /// The box node *uid* moves with: its group's, or its own.
+    pub fn outer(&self, uid: &str) -> Option<&NodeBox> {
+        match self.group_of(uid) {
+            Some(g) => self.boxes.iter().find(|b| b.uid == g.uid && b.group.is_some()),
+            None => self.node(uid),
+        }
     }
 
     /// What lies within *view* (a world rect, the screen through the
@@ -645,7 +905,13 @@ impl Layout {
             }
         }
         if let Some(b) = self.boxes.iter().rev().find(|b| b.rect.contains(p)) {
-            return Hit::Node { uid: b.uid.clone(), header: b.header.contains(p) };
+            // A group's own box is its lead member's, to select and drag
+            // (the selection takes the rest of the group with it).
+            let uid = match b.group {
+                Some(gi) => self.group_boxes[gi].members[0].clone(),
+                None => b.uid.clone(),
+            };
+            return Hit::Node { uid, header: b.header.contains(p) };
         }
         let slop2 = (m.wire_slop / zoom).powi(2);
         for w in self.wires.iter().rev() {
@@ -661,12 +927,35 @@ impl Layout {
     }
 
     /// The nodes a rubber band (world rect) touches.
+    /// A group the band touches gives all its members.
     pub fn select(&self, band: Rect) -> Vec<String> {
-        self.boxes.iter().filter(|b| b.rect.intersects(&band)).map(|b| b.uid.clone()).collect()
+        let mut out: Vec<String> = Vec::new();
+        for b in self.boxes.iter().filter(|b| b.pane.is_none() && b.rect.intersects(&band)) {
+            match b.group {
+                Some(gi) => out.extend(self.group_boxes[gi].members.iter().cloned()),
+                None => out.push(b.uid.clone()),
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|u| seen.insert(u.clone()));
+        out
     }
 
+    /// *uids* with every group a member of which is in them: what a
+    /// selection holds, so a group moves, copies and goes as one.
+    pub fn whole_groups(&self, uids: impl IntoIterator<Item = String>) -> std::collections::BTreeSet<String> {
+        let mut out: std::collections::BTreeSet<String> = uids.into_iter().collect();
+        for g in &self.group_boxes {
+            if g.members.iter().any(|m| out.contains(m)) {
+                out.extend(g.members.iter().cloned());
+            }
+        }
+        out
+    }
+
+    /// Node *uid*'s box (a group member's pane); not a group's own box.
     pub fn node(&self, uid: &str) -> Option<&NodeBox> {
-        self.boxes.iter().find(|b| b.uid == uid)
+        self.boxes.iter().find(|b| b.uid == uid && b.group.is_none())
     }
 }
 

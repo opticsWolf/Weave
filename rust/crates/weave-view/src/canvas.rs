@@ -75,6 +75,15 @@ pub enum Gesture {
         start: Point,
         from: (f64, f64),
     },
+    /// Dragging the handle between two of group *group*'s panes: the
+    /// handle as it stood when pressed, and where the pointer was (world).
+    Gutter {
+        group: String,
+        gutter: crate::group::Gutter,
+        start: Point,
+        /// The group's layout then, to send nothing for a click.
+        before: J,
+    },
 }
 
 /// What a gesture did when it ended.
@@ -155,6 +164,8 @@ pub const WIRE_SNAP_PX: f64 = 20.0;
 /// A resize grip is never narrower to hit than this many screen pixels
 /// either side of its path (Qt's `MIN_SCREEN_PAD`).
 pub const GRIP_MIN_SCREEN_PAD: f64 = 6.0;
+/// Room, screen px, round a group's splitter handle that still takes it.
+pub const GUTTER_SLACK_SCREEN: f64 = 2.0;
 /// How far (world) past its node's corner a grip may reach, to look for
 /// one near a press (Qt's `_node_with_handle_at` reach).
 const GRIP_REACH: f64 = 40.0;
@@ -169,6 +180,10 @@ pub const DUPLICATE_OFFSET: f64 = 20.0;
 pub struct Copied {
     pub nodes: Vec<J>,
     pub wires: Vec<(usize, String, usize, String)>,
+    /// The copied nodes' uids, in the order of `nodes`.
+    pub uids: Vec<String>,
+    /// The specs of the groups all of whose members were copied.
+    pub groups: Vec<J>,
 }
 
 /// The layout while the pointer moves: in wire *style*, the router's
@@ -526,7 +541,18 @@ impl<C: Client> CanvasView<C> {
             .filter_map(|w| Some((index(&w.src)?, w.output.clone(), index(&w.dst)?, w.input.clone())))
             .collect();
         let n = nodes.len();
-        self.copied = Some(Copied { nodes, wires });
+        let groups = self
+            .graph
+            .groups
+            .iter()
+            .filter(|g| {
+                g["members"].as_array().is_some_and(|m| {
+                    !m.is_empty() && m.iter().all(|u| u.as_str().is_some_and(|u| uids.iter().any(|x| x == u)))
+                })
+            })
+            .cloned()
+            .collect();
+        self.copied = Some(Copied { nodes, wires, uids, groups });
         Ok(n)
     }
 
@@ -548,6 +574,30 @@ impl<C: Client> CanvasView<C> {
         }
         for (a, out, b, input) in &c.wires {
             ops.push(json!({"op": "connect", "src": uids[*a], "output": out, "dst": uids[*b], "input": input}));
+        }
+        // A copied group comes over its new members.
+        let to = |u: &str| c.uids.iter().position(|x| x == u).map_or(u.to_string(), |i| uids[i].clone());
+        for g in &c.groups {
+            let spec = match crate::group::GroupSpec::parse(g) {
+                Some(s) => {
+                    let mut s = s.renamed(&new_uid(), &to);
+                    if let (Some(lead), Some(i)) = (s.members.first(), s.members.first().and_then(|l| uids.iter().position(|x| x == l))) {
+                        let n = &c.nodes[i];
+                        let o = s.offset(lead).unwrap_or_default();
+                        s.pos = (at.x + n["offset"][0].as_f64().unwrap_or(0.0) - o.0, at.y + n["offset"][1].as_f64().unwrap_or(0.0) - o.1);
+                    }
+                    s.to_json()
+                }
+                None => {
+                    let mut s = g.clone();
+                    s["uuid"] = json!(new_uid());
+                    s["members"] = J::Array(
+                        g["members"].as_array().into_iter().flatten().filter_map(J::as_str).map(|u| json!(to(u))).collect(),
+                    );
+                    s
+                }
+            };
+            ops.push(json!({"op": "add_group", "spec": spec}));
         }
         self.client.call("graph.apply", json!({"label": "Paste", "ops": ops}))?;
         self.sync()?;
@@ -721,15 +771,177 @@ impl<C: Client> CanvasView<C> {
         out
     }
 
-    /// Group the selected nodes (two or more): one `group.create`.
+    /// Group the selected nodes (two or more) as one node over their
+    /// panes (V6's view group): the spec laid out from where they are, its
+    /// ports those not wired among them, in one `graph.apply` that first
+    /// dissolves any group a selected node was in.
     pub fn group_selected(&mut self) -> Result<Option<String>, ViewError> {
-        let uids: Vec<&String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).collect();
+        use crate::group::{build_spec, Bounds, Member};
+        let uids: Vec<String> = self.graph.order.iter().filter(|u| self.selection.contains(*u)).cloned().collect();
         if uids.len() < 2 {
             return Ok(None);
         }
-        let uid = self.client.call("group.create", json!({"uids": uids}))?["uid"].as_str().map(str::to_string);
+        let members: Vec<Member> = uids
+            .iter()
+            .filter_map(|u| {
+                let n = self.graph.nodes.get(u)?;
+                let r = self.layout.node(u).map_or(Rect::new(n.pos.0, n.pos.1, self.metrics.node_width, self.metrics.header), |b| {
+                    // A pane's place is its group's: its own is where it was.
+                    if b.pane.is_some() { Rect::new(n.pos.0, n.pos.1, b.rect.w, b.rect.h) } else { b.rect }
+                });
+                let ports = n.inputs.iter().map(|p| (p.name.clone(), false)).chain(n.outputs.iter().map(|p| (p.name.clone(), true)));
+                Some(Member {
+                    uid: u.clone(),
+                    bounds: Bounds { x: r.x, y: r.y, w: r.w, h: r.h },
+                    title: n.title.clone(),
+                    ports: ports.collect(),
+                })
+            })
+            .collect();
+        let wires: Vec<crate::group::Wire> =
+            self.graph.wires.iter().map(|w| (w.src.clone(), w.output.clone(), w.dst.clone(), w.input.clone())).collect();
+        let uid = new_uid();
+        // The header colour most of them have; where none has more than
+        // another, the first's (in the canvas's order).
+        let colors: Vec<Option<i64>> = uids.iter().map(|u| self.graph.nodes.get(u).and_then(|n| n.color)).collect();
+        let count = |c: &Option<i64>| colors.iter().filter(|x| *x == c).count();
+        let top = colors.iter().map(count).max().unwrap_or(0);
+        let color = if colors.iter().filter(|c| count(c) == top).collect::<BTreeSet<_>>().len() == 1 {
+            colors.iter().find(|c| count(c) == top).copied().flatten()
+        } else {
+            colors.first().copied().flatten()
+        };
+        let spec = match build_spec(&uid, &members, &wires, color) {
+            Ok(s) => s,
+            // Overlapping nodes have no guillotine layout: stack them,
+            // keeping where each was.
+            Err(_) => {
+                let stacked: Vec<Member> = members
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| Member { bounds: Bounds { x: 0.0, y: i as f64 * 1e4, ..m.bounds }, ..m.clone() })
+                    .collect();
+                let mut s = build_spec(&uid, &stacked, &wires, color).map_err(|e| ViewError::new(-32602, e))?;
+                let (left, top) = members.iter().fold((f64::MAX, f64::MAX), |c, m| (c.0.min(m.bounds.x), c.1.min(m.bounds.y)));
+                let mut offsets = serde_json::Map::new();
+                for m in &members {
+                    offsets.insert(m.uid.clone(), json!([m.bounds.x - left, m.bounds.y - top]));
+                }
+                s["offsets"] = J::Object(offsets);
+                s["pos"] = json!([left, top]);
+                s["size"] = json!([0.0, 0.0]);
+                s
+            }
+        };
+        let mut ops: Vec<J> = self
+            .graph
+            .groups
+            .iter()
+            .filter(|g| g["members"].as_array().is_some_and(|m| m.iter().any(|u| u.as_str().is_some_and(|u| uids.iter().any(|x| x == u)))))
+            .filter_map(|g| Some(json!({"op": "remove_group", "uid": g["uuid"].as_str()?})))
+            .collect();
+        ops.push(json!({"op": "add_group", "spec": spec}));
+        self.client.call("graph.apply", json!({"label": format!("Group {} nodes", uids.len()), "ops": ops}))?;
         self.sync()?;
-        Ok(uid)
+        Ok(Some(uid))
+    }
+
+    /// Put *spec* in place of group `spec["uuid"]`'s (one undo step,
+    /// *label*): its ports, layout, title, size or minimized changed.
+    pub fn replace_group(&mut self, spec: J, label: &str) -> Result<(), ViewError> {
+        self.replace_group_and(Some(spec), Vec::new(), label)
+    }
+
+    /// [`replace_group`](Self::replace_group) (when *spec* is given) and
+    /// graph ops *more* (a member's `set_title`, say), in one step.
+    pub fn replace_group_and(&mut self, spec: Option<J>, more: Vec<J>, label: &str) -> Result<(), ViewError> {
+        let mut ops = more;
+        if let Some(spec) = spec {
+            let uid = spec["uuid"].as_str().unwrap_or_default().to_string();
+            ops.push(json!({"op": "remove_group", "uid": uid}));
+            ops.push(json!({"op": "add_group", "spec": spec}));
+        }
+        if ops.is_empty() {
+            return Ok(());
+        }
+        self.client.call("graph.apply", json!({"label": label, "ops": ops}))?;
+        self.sync()?;
+        Ok(())
+    }
+
+    /// Minimize group *uid* to its header, or open it again.
+    pub fn toggle_group_minimized(&mut self, uid: &str) -> Result<bool, ViewError> {
+        let Some(g) = self.layout.group(uid) else { return Ok(false) };
+        let mut spec = g.spec.clone();
+        spec.minimized = !spec.minimized;
+        spec.pos = (g.rect.x, g.rect.y);
+        let label = if spec.minimized { "Minimize group" } else { "Expand group" };
+        self.replace_group(spec.to_json(), label)?;
+        Ok(true)
+    }
+
+    /// Group *uid*'s minimize button (V6's `_step_minimize`): full, then
+    /// its ports collapsed, then minimized, then full again; with *shift*
+    /// only the ports fold or unfold (a minimized group opens with them
+    /// folded). One undo step.
+    pub fn step_group_minimize(&mut self, uid: &str, shift: bool) -> Result<bool, ViewError> {
+        let Some(g) = self.layout.group(uid) else { return Ok(false) };
+        let mut spec = g.spec.clone();
+        let (minimized, collapsed, label) = match (spec.minimized, spec.ports_collapsed, shift) {
+            (true, _, false) => (false, false, "Expand group"),
+            (true, _, true) => (false, true, "Collapse group ports"),
+            (false, c, true) => (false, !c, if c { "Expand group ports" } else { "Collapse group ports" }),
+            (false, false, false) => (false, true, "Collapse group ports"),
+            (false, true, false) => (true, true, "Minimize group"),
+        };
+        spec.minimized = minimized;
+        spec.ports_collapsed = collapsed;
+        spec.pos = (g.rect.x, g.rect.y);
+        self.replace_group(spec.to_json(), label)?;
+        Ok(true)
+    }
+
+    /// The state group *uid* shows (V6's `derived_state`): its members'
+    /// worst, `DISABLED` over `PASSTHROUGH` over `NORMAL`. A failed member
+    /// does not change it (the failure is shown apart, as a node's is).
+    pub fn group_state(&self, uid: &str) -> Option<String> {
+        let g = self.layout.group(uid)?;
+        let rank = |s: &str| ["NORMAL", "PASSTHROUGH", "DISABLED"].iter().position(|x| *x == s).unwrap_or(0);
+        g.members
+            .iter()
+            .filter_map(|u| self.graph.nodes.get(u))
+            .map(|n| if rank(&n.state) == 0 { "NORMAL" } else { n.state.as_str() })
+            .max_by_key(|s| rank(s))
+            .map(str::to_string)
+    }
+
+    /// Group *uid*'s failure: each failed member's error, "Member: error",
+    /// a line each; and whether one of them waits for an edit.
+    pub fn group_error(&self, uid: &str) -> Option<(String, bool)> {
+        let g = self.layout.group(uid)?;
+        let failed: Vec<_> = g.members.iter().filter_map(|u| self.graph.nodes.get(u)).filter(|n| n.error.is_some()).collect();
+        if failed.is_empty() {
+            return None;
+        }
+        let text = failed.iter().map(|n| format!("{}: {}", n.title, n.error.as_deref().unwrap_or_default())).collect::<Vec<_>>().join("\n");
+        Some((text, failed.iter().any(|n| n.waiting)))
+    }
+
+    /// Group *uid*'s state slider: every member to the state after the
+    /// group's (NORMAL, PASSTHROUGH, DISABLED, round again), in one
+    /// `graph.apply`; failed members too.
+    pub fn cycle_group_state(&mut self, uid: &str) -> Result<bool, ViewError> {
+        let Some(now) = self.group_state(uid) else { return Ok(false) };
+        let next = match now.as_str() {
+            "NORMAL" => "PASSTHROUGH",
+            "PASSTHROUGH" => "DISABLED",
+            _ => "NORMAL",
+        };
+        let members = self.layout.group(uid).map(|g| g.members.clone()).unwrap_or_default();
+        let ops: Vec<J> = members.iter().map(|u| json!({"op": "set_state", "uid": u, "state": next})).collect();
+        self.client.call("graph.apply", json!({"label": "Set group state", "ops": ops}))?;
+        self.sync()?;
+        Ok(true)
     }
 
     /// The spec of the group node *uid* is in, if any.
@@ -822,10 +1034,36 @@ impl<C: Client> CanvasView<C> {
         self.center_on(world, screen);
     }
 
+    /// Give node *uid* alone header colour *color*, a group member too
+    /// (its caption's colour), in one step.
+    pub fn set_node_color(&mut self, uid: &str, color: Option<i64>) -> Result<(), ViewError> {
+        self.client.call(
+            "graph.apply",
+            json!({"label": "Change header color", "ops": [{"op": "set_color", "uid": uid, "color": color}]}),
+        )?;
+        self.sync().map(|_| ())
+    }
+
     /// Give the selection's headers palette colour *color* (`None`: the
     /// theme's own), in one step (Qt's "Set Header Color").
+    /// A group takes the colour on its own header; its members keep theirs.
     pub fn set_color(&mut self, color: Option<i64>) -> Result<(), ViewError> {
-        let ops: Vec<J> = self.selection.iter().map(|u| json!({"op": "set_color", "uid": u, "color": color})).collect();
+        let mut ops: Vec<J> = Vec::new();
+        let mut groups: BTreeSet<String> = BTreeSet::new();
+        for u in &self.selection {
+            match self.layout.group_of(u) {
+                Some(g) => {
+                    if groups.insert(g.uid.clone()) {
+                        let mut spec = g.spec.clone();
+                        spec.color = color;
+                        spec.pos = (g.rect.x, g.rect.y);
+                        ops.push(json!({"op": "remove_group", "uid": g.uid}));
+                        ops.push(json!({"op": "add_group", "spec": spec.to_json()}));
+                    }
+                }
+                None => ops.push(json!({"op": "set_color", "uid": u, "color": color})),
+            }
+        }
         if ops.is_empty() {
             return Ok(());
         }
@@ -963,9 +1201,23 @@ impl<C: Client> CanvasView<C> {
         let world = self.viewport.to_world(screen);
         let grip = if button == Button::Left { self.grip_at(screen) } else { None };
         if let Some(uid) = grip {
-            let from = self.layout.node(&uid).map_or((0.0, 0.0), |b| (b.rect.w, b.rect.h));
-            self.selection = BTreeSet::from([uid.clone()]);
+            let from = match self.layout.group(&uid) {
+                Some(g) => (g.rect.w, g.rect.h),
+                None => self.layout.node(&uid).map_or((0.0, 0.0), |b| (b.rect.w, b.rect.h)),
+            };
+            self.selection = match self.layout.group(&uid) {
+                Some(g) => g.members.iter().cloned().collect(),
+                None => BTreeSet::from([uid.clone()]),
+            };
             self.gesture = Gesture::Resize { uid, start: world, from };
+            self.generation += 1;
+            return;
+        }
+        if let Some((group, i)) = self.gutter_at(screen).filter(|_| button == Button::Left) {
+            let g = self.layout.group(&group).expect("a gutter's group");
+            self.selection = g.members.iter().cloned().collect();
+            let (gutter, before) = (g.gutters[i].clone(), g.spec.layout.to_json());
+            self.gesture = Gesture::Gutter { group, gutter, start: world, before };
             self.generation += 1;
             return;
         }
@@ -982,13 +1234,23 @@ impl<C: Client> CanvasView<C> {
                 Gesture::Wire { node, port: name, output, to: world, detached: None }
             }
             (Button::Left, Hit::Node { uid, .. }) => {
+                // A group is selected, moved and toggled as one.
+                let unit: Vec<String> = match self.layout.group_of(&uid) {
+                    Some(g) => g.members.clone(),
+                    None => vec![uid.clone()],
+                };
                 if mods.shift || mods.control {
-                    if !self.selection.remove(&uid) {
-                        self.selection.insert(uid.clone());
+                    if self.selection.contains(&uid) {
+                        for u in &unit {
+                            self.selection.remove(u);
+                        }
+                    } else {
+                        self.selection.extend(unit);
                     }
                 } else if !self.selection.contains(&uid) {
-                    self.selection = BTreeSet::from([uid.clone()]);
+                    self.selection = unit.into_iter().collect();
                 }
+                self.selection = self.layout.whole_groups(std::mem::take(&mut self.selection));
                 let from = self
                     .selection
                     .iter()
@@ -1017,15 +1279,24 @@ impl<C: Client> CanvasView<C> {
                 let (mut dx, mut dy) = (world.x - start.x, world.y - start.y);
                 self.guides.clear();
                 if self.snap {
-                    if let (Some(&(ax, ay)), Some(b)) = (from.get(anchor.as_str()), self.layout.node(anchor)) {
-                        let (w, h) = (b.rect.w, b.rect.h);
+                    let now = self.graph.nodes.get(anchor.as_str()).map(|n| n.pos);
+                    if let (Some(&(ax, ay)), Some(b), Some(now)) = (from.get(anchor.as_str()), self.layout.outer(anchor), now) {
                         let tol = SNAP_PX / self.viewport.zoom;
-                        let others: Vec<Rect> =
-                            self.layout.boxes.iter().filter(|o| !from.contains_key(&o.uid)).map(|o| o.rect).collect();
+                        // Not what moves: the dragged nodes, their groups
+                        // and the panes in any group.
+                        let layout = &self.layout;
+                        let others: Vec<Rect> = layout
+                            .boxes
+                            .iter()
+                            .filter(|o| o.pane.is_none() && !from.contains_key(&o.uid))
+                            .filter(|o| o.group.is_none_or(|gi| !layout.group_boxes[gi].members.iter().any(|m| from.contains_key(m))))
+                            .map(|o| o.rect)
+                            .collect();
                         let lines = |r: &Rect, vertical: bool| {
                             if vertical { [r.x, r.x + r.w / 2.0, r.x + r.w] } else { [r.y, r.y + r.h / 2.0, r.y + r.h] }
                         };
-                        let mine = Rect::new(ax + dx, ay + dy, w, h);
+                        // The anchor's box (its group's) where this move puts it.
+                        let mine = Rect::new(b.rect.x + ax + dx - now.0, b.rect.y + ay + dy - now.1, b.rect.w, b.rect.h);
                         for vertical in [true, false] {
                             let mut best: Option<(f64, f64)> = None; // (shift, line)
                             for o in &others {
@@ -1057,19 +1328,36 @@ impl<C: Client> CanvasView<C> {
                 let (held_x, held_y) =
                     (self.guides.iter().any(|g| g.vertical), self.guides.iter().any(|g| !g.vertical));
                 let grid = self.grid;
-                for (uid, (x, y)) in from.iter() {
-                    if let Some(n) = self.graph.nodes.get_mut(uid) {
-                        let (mut nx, mut ny) = (x + dx, y + dy);
+                // A group's members keep their places in it: they move by
+                // what the grid makes of the group's corner.
+                let corner = |uid: &str| -> Option<(f64, f64, f64, f64)> {
+                    let g = self.layout.group_of(uid)?;
+                    let lead = g.members.first()?;
+                    let &(lx, ly) = from.get(lead)?;
+                    let n = self.graph.nodes.get(lead)?;
+                    // The group's corner less the lead's place.
+                    Some((lx, ly, g.rect.x - n.pos.0, g.rect.y - n.pos.1))
+                };
+                let shifts: Vec<(String, (f64, f64))> = from
+                    .iter()
+                    .map(|(uid, &(x, y))| {
+                        let (bx, by, cx, cy) = corner(uid).unwrap_or((x, y, 0.0, 0.0));
+                        let (mut nx, mut ny) = (bx + dx, by + dy);
                         if on_grid {
-                            let (sx, sy) = crate::grid::snap((nx, ny), grid);
+                            let (sx, sy) = crate::grid::snap((nx + cx, ny + cy), grid);
                             if !held_x {
-                                nx = sx;
+                                nx = sx - cx;
                             }
                             if !held_y {
-                                ny = sy;
+                                ny = sy - cy;
                             }
                         }
-                        n.pos = (nx, ny);
+                        (uid.clone(), (x + nx - bx, y + ny - by))
+                    })
+                    .collect();
+                for (uid, pos) in shifts {
+                    if let Some(n) = self.graph.nodes.get_mut(&uid) {
+                        n.pos = pos;
                     }
                 }
                 // Curves while dragging: routing every move would lag.
@@ -1089,9 +1377,18 @@ impl<C: Client> CanvasView<C> {
             Gesture::Resize { uid, start, from } => {
                 let (w, h) = (from.0 + world.x - start.x, from.1 + world.y - start.y);
                 let uid = uid.clone();
-                let least = self.least_size(&uid);
+                // A group's least height follows its width (its panes
+                // restack): the width first, then the height there.
+                let least = match self.layout.group(&uid) {
+                    Some(g) => g.least_at(w),
+                    None => self.least_size(&uid),
+                };
+                let size = (w.max(least.0).round(), h.max(least.1).round());
                 if let Some(n) = self.graph.nodes.get_mut(&uid) {
-                    n.size = Some((w.max(least.0).round(), h.max(least.1).round()));
+                    n.size = Some(size);
+                } else if let Some(g) = self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(uid.as_str())) {
+                    // A group's size is its spec's (sent when let go).
+                    g["size"] = json!([size.0, size.1]);
                 }
                 self.layout = quick_layout(&self.graph, &self.metrics, self.wire_style);
             }
@@ -1099,8 +1396,35 @@ impl<C: Client> CanvasView<C> {
                 self.viewport.pan_by(screen.x - last.x, screen.y - last.y);
                 *last = screen;
             }
+            Gesture::Gutter { group, gutter, start, .. } => {
+                let by = if gutter.horizontal { world.x - start.x } else { world.y - start.y };
+                let sizes = gutter.dragged(by);
+                let path = gutter.path.clone();
+                if let Some(g) = self.graph.groups.iter_mut().find(|g| g["uuid"].as_str() == Some(group.as_str())) {
+                    // The spec's layout as shown (sent when let go).
+                    let mut at = &mut g["layout"];
+                    for i in path {
+                        at = &mut at["children"][i];
+                    }
+                    if at.get("children").is_some() {
+                        at["sizes"] = json!(sizes);
+                    }
+                }
+                self.layout = quick_layout(&self.graph, &self.metrics, self.wire_style);
+            }
         }
         self.generation += 1;
+    }
+
+    /// The handle between two of a group's panes under *screen*, as (the
+    /// group, its index in [`GroupBox::gutters`](crate::GroupBox)): the
+    /// front-most group's, a few screen px round it.
+    pub fn gutter_at(&self, screen: Point) -> Option<(String, usize)> {
+        let p = self.viewport.to_world(screen);
+        let slack = GUTTER_SLACK_SCREEN / self.viewport.zoom;
+        let front = self.layout.boxes.iter().rev().filter(|b| b.pane.is_none()).find(|b| b.rect.contains(p))?;
+        let g = self.layout.group(&front.uid)?;
+        g.gutter_at(p, slack).map(|i| (g.uid.clone(), i))
     }
 
     /// The node whose resize grip is under *screen*: along its whole path
@@ -1111,12 +1435,15 @@ impl<C: Client> CanvasView<C> {
         let p = self.viewport.to_world(screen);
         let grip = self.metrics.grip;
         let pad = grip.pad.max(GRIP_MIN_SCREEN_PAD / self.viewport.zoom);
-        let front = self.layout.boxes.iter().rev().find(|b| b.rect.contains(p)).map(|b| b.uid.as_str());
+        // A group's panes are part of it: its grip is the group's.
+        let front =
+            self.layout.boxes.iter().rev().filter(|b| b.pane.is_none()).find(|b| b.rect.contains(p)).map(|b| b.uid.as_str());
         let reach = GRIP_REACH + pad;
         self.layout
             .boxes
             .iter()
             .rev()
+            .filter(|b| b.pane.is_none() && !b.minimized)
             .filter(|b| front.is_none_or(|f| f == b.uid))
             .filter(|b| !self.graph.nodes.get(&b.uid).is_some_and(|n| n.minimized))
             .find(|b| {
@@ -1131,6 +1458,9 @@ impl<C: Client> CanvasView<C> {
     /// The least size node *uid* resizes to: [`MIN_NODE_WIDTH`], and the
     /// height its ports and form take.
     pub fn least_size(&self, uid: &str) -> (f64, f64) {
+        if let Some(g) = self.layout.group(uid) {
+            return g.least_at(g.least_width);
+        }
         let Some(n) = self.graph.nodes.get(uid) else { return (MIN_NODE_WIDTH, self.metrics.header) };
         let natural = crate::geometry::node_box(&NodeView { size: None, minimized: false, ..n.clone() }, &self.metrics);
         (MIN_NODE_WIDTH.max(n.form_width), natural.rect.h)
@@ -1168,6 +1498,34 @@ impl<C: Client> CanvasView<C> {
         let mut changed = false;
         let result = match gesture {
             // Where the drag left them: on the grid already when it snaps.
+            // A group among them: its spec's place moves too, in the same
+            // step (what V6 reads it from).
+            Gesture::Drag { from, moved: true, .. } if from.keys().any(|u| self.layout.group_of(u).is_some()) => {
+                let mut ops: Vec<J> = from
+                    .keys()
+                    .filter_map(|u| {
+                        let n = self.graph.nodes.get(u)?;
+                        Some(json!({"op": "set_meta", "uid": u, "pos": [n.pos.0, n.pos.1],
+                                    "size": n.size.map(|s| json!([s.0, s.1])), "minimized": n.minimized,
+                                    "ports_collapsed": n.ports_collapsed}))
+                    })
+                    .collect();
+                let mut moved_groups = BTreeSet::new();
+                for u in from.keys() {
+                    if let Some(g) = self.layout.group_of(u) {
+                        if moved_groups.insert(g.uid.clone()) {
+                            let mut spec = g.spec.clone();
+                            spec.pos = (g.rect.x, g.rect.y);
+                            ops.push(json!({"op": "remove_group", "uid": g.uid}));
+                            ops.push(json!({"op": "add_group", "spec": spec.to_json()}));
+                        }
+                    }
+                }
+                match self.client.call("graph.apply", json!({"label": "Move nodes", "ops": ops})) {
+                    Ok(_) => Ok(Outcome::Moved(from.into_keys().collect())),
+                    Err(e) => Err(e),
+                }
+            }
             Gesture::Drag { from, moved: true, .. } => {
                 let moves: serde_json::Map<String, J> = from
                     .keys()
@@ -1236,6 +1594,28 @@ impl<C: Client> CanvasView<C> {
                         }
                     }
                     (None, None) => Ok(Outcome::None),
+                }
+            }
+            Gesture::Gutter { group, before, .. } => match self.layout.group(&group) {
+                Some(g) if g.spec.layout.to_json() != before => {
+                    let mut spec = g.spec.clone();
+                    spec.pos = (g.rect.x, g.rect.y);
+                    spec.size = (g.rect.w, g.rect.h);
+                    let ops = json!([{"op": "remove_group", "uid": group}, {"op": "add_group", "spec": spec.to_json()}]);
+                    self.client.call("graph.apply", json!({"label": "Resize panes", "ops": ops})).map(|_| Outcome::Resized(group))
+                }
+                _ => Ok(Outcome::None),
+            },
+            Gesture::Resize { uid, from, .. } if self.layout.group(&uid).is_some() => {
+                let g = self.layout.group(&uid).expect("a group");
+                if (g.rect.w, g.rect.h) == from {
+                    Ok(Outcome::None)
+                } else {
+                    let mut spec = g.spec.clone();
+                    spec.pos = (g.rect.x, g.rect.y);
+                    spec.size = (g.rect.w, g.rect.h);
+                    let ops = json!([{"op": "remove_group", "uid": uid}, {"op": "add_group", "spec": spec.to_json()}]);
+                    self.client.call("graph.apply", json!({"label": "Resize group", "ops": ops})).map(|_| Outcome::Resized(uid))
                 }
             }
             Gesture::Resize { uid, from, .. } => match self.graph.nodes.get(&uid).and_then(|n| n.size) {
@@ -1347,8 +1727,16 @@ impl<C: Client> CanvasView<C> {
         let Gesture::Wire { node, port, output, to, .. } = &self.gesture else {
             return None;
         };
-        let at = self.layout.node(node)?.ports.iter().find(|p| &p.name == port && p.output == *output)?.at;
-        let (from, end) = if *output { (at, *to) } else { (*to, at) };
+        self.loose_wire(node, port, *output, *to)
+    }
+
+    /// A wire from port (*node*, *port*, *output*) to the world point *to*,
+    /// drawn as [`pending_wire`](Self::pending_wire) draws one: what a
+    /// shell keeps showing while the menu a dropped wire opened is up.
+    pub fn loose_wire(&self, node: &str, port: &str, output: bool, to: Point) -> Option<Vec<Point>> {
+        let at = self.layout.node(node)?.ports.iter().find(|p| p.name == port && p.output == output)?.at;
+        let (from, end) = if output { (at, to) } else { (to, at) };
+        let output = &output;
         Some(match self.wire_style {
             WireStyle::Straight => crate::geometry::straight(from, end),
             WireStyle::Angular => crate::geometry::angular(from, end),

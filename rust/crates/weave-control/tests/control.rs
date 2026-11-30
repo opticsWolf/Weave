@@ -1474,6 +1474,20 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
         assert!(kinds.contains(&e.kind), "{} missing", e.kind);
     }
 
+    // A dynamic node describes the rows its shape has now, not the marker.
+    let (mut c3, mut s3) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let arr = ok(&mut c3, &mut s3, "node.add", json!({"kind": "NumpyArrayNode", "params": {"dims": 2}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let rows = ok(&mut c3, &mut s3, "node.describe", json!({"uid": arr}))["controls"].clone();
+    let names: Vec<&str> = rows.as_array().unwrap().iter().filter_map(|r| r["name"].as_str()).collect();
+    assert!(names.contains(&"dim_0") && names.contains(&"dim_1") && !names.contains(&"dim_2"), "{names:?}");
+    assert!(rows.as_array().unwrap().iter().all(|r| r["kind"] != "dynamic"));
+    let multi = ok(&mut c3, &mut s3, "node.add", json!({"kind": "MultiIntOutputNode"}))["uid"].as_str().unwrap().to_string();
+    let rows = ok(&mut c3, &mut s3, "node.describe", json!({"uid": multi}))["controls"].clone();
+    assert!(rows.as_array().unwrap().iter().all(|r| r["kind"] != "dynamic"), "the standard library's too");
+
     // A graph of them evaluates and saves, and the session reloads byte-stable.
     let mut uids = Vec::new();
     for (i, kind) in ["NumpyArithmeticNode", "PolarsTableViewNode", "WasmFunctionNode"].iter().enumerate() {

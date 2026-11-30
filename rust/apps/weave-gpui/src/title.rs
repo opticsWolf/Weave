@@ -30,10 +30,13 @@ pub struct TitleEdit {
 }
 
 impl WeaveWindow {
-    /// Open the title field on node *uid*.
+    /// Open the title field on node (or group) *uid*.
     pub fn edit_title(&mut self, uid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(node) = self.canvas.graph.nodes.get(uid) else { return };
-        let title = node.title.clone();
+        let title = match (self.canvas.graph.nodes.get(uid), self.canvas.layout.group(uid)) {
+            (Some(n), _) => n.title.clone(),
+            (None, Some(g)) => g.title.clone(),
+            _ => return,
+        };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
         let sub = cx.subscribe_in(&input, window, |this, _state, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_title(window, cx),
@@ -51,12 +54,25 @@ impl WeaveWindow {
     pub fn commit_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = self.title_edit.take() else { return };
         let text = edit.input.read(cx).value().trim().to_string();
-        let old = self.canvas.graph.nodes.get(&edit.uid).map(|n| n.title.clone());
+        let group = self.canvas.layout.group(&edit.uid).filter(|_| !self.canvas.graph.nodes.contains_key(&edit.uid)).cloned();
+        let old = match &group {
+            Some(g) => Some(g.title.clone()),
+            None => self.canvas.graph.nodes.get(&edit.uid).map(|n| n.title.clone()),
+        };
         if !text.is_empty() && old.as_deref() != Some(text.as_str()) {
-            let r = self.canvas.client.call("node.rename", json!({"uid": edit.uid, "title": text}));
-            self.report(r);
-            let r = self.canvas.sync();
-            self.report(r);
+            if let Some(g) = group {
+                // A group: its spec with the new title, one undo step.
+                let mut spec = g.spec.clone();
+                spec.title = text;
+                spec.pos = (g.rect.x, g.rect.y);
+                let r = self.canvas.replace_group(spec.to_json(), "Rename group");
+                self.report(r);
+            } else {
+                let r = self.canvas.client.call("node.rename", json!({"uid": edit.uid, "title": text}));
+                self.report(r);
+                let r = self.canvas.sync();
+                self.report(r);
+            }
         }
         self.focus_canvas(window, cx);
         cx.notify();

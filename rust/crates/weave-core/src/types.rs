@@ -177,6 +177,19 @@ const HOST: &[(TypeId, TypeId)] = &[
     (145, 30),
 ];
 
+/// A number as `np.asarray` makes it: a 0-d array of its dtype (int64,
+/// float64), so a native host feeds a scalar to an array port.
+fn scalar_to_array(v: &Value) -> Result<Value, String> {
+    use crate::array::Array;
+    let a = match v {
+        Value::Int(i) => Array::from_vec(vec![*i], Vec::new()),
+        Value::Float(f) => Array::from_vec(vec![*f], Vec::new()),
+        Value::Bool(b) => Array::from_vec(vec![*b], Vec::new()),
+        other => return Err(format!("cannot make an array of '{}'", other.kind())),
+    };
+    a.map(|a| Value::Array(std::sync::Arc::new(a))).map_err(|e| e.to_string())
+}
+
 fn to_float(v: &Value) -> Result<Value, String> {
     v.as_f64()
         .map(Value::Float)
@@ -227,6 +240,9 @@ impl TypeRegistry {
         reg.casts.insert((20, 11), Cast::Native(to_float));
         reg.casts.insert((20, 12), Cast::Native(bool_to_int));
         reg.casts.insert((20, 30), Cast::Native(bool_to_str));
+        // Python's `np.asarray` for a float or an int, done here.
+        reg.casts.insert((11, 80), Cast::Native(scalar_to_array));
+        reg.casts.insert((12, 80), Cast::Native(scalar_to_array));
         reg
     }
 
@@ -294,6 +310,16 @@ impl TypeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_becomes_a_0d_array_natively() {
+        let r = TypeRegistry::builtin();
+        let (int, nd) = (r.resolve("Int"), r.resolve("NdArray"));
+        let Some(Conversion::Cast(Cast::Native(f))) = r.conversion(int, nd) else { panic!("native") };
+        let Value::Array(a) = f(&Value::Int(7)).unwrap() else { panic!("an array") };
+        assert_eq!((a.shape().len(), a.len()), (0, 1));
+        assert_eq!(a.to_f64(), vec![7.0]);
+    }
 
     #[test]
     fn rules_in_python_order() {

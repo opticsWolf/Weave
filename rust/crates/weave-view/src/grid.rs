@@ -26,6 +26,9 @@ pub const SPACING: f64 = 20.0;
 /// Past this many lines (lines: across plus down) or dots (across times
 /// down) the grid is not drawn (Qt's `max_visible_grid_lines`).
 pub const MAX_ELEMENTS: usize = 5000;
+/// The same for dots: each is one small quad on the GPU, so a full-HD
+/// canvas keeps every dot down to about 50 % zoom.
+pub const MAX_DOTS: usize = 24_000;
 
 /// Pen widths, world units (Qt's `grid_line_width`, ...).
 pub const LINE_WIDTH: f64 = 0.75;
@@ -85,16 +88,30 @@ pub fn lines(view: Rect, spacing: f64, style: GridType) -> (Vec<(f64, bool)>, Ve
     if style == GridType::None || spacing <= 0.0 {
         return (Vec::new(), Vec::new());
     }
-    let steps = |from: f64, len: f64| {
-        let (first, last) = ((from / spacing).floor() as i64, ((from + len) / spacing).ceil() as i64);
-        (first..=last).map(|i| (i as f64 * spacing, style.accents() && i.rem_euclid(ACCENT_INTERVAL) == 0)).collect::<Vec<_>>()
-    };
-    let (xs, ys) = (steps(view.x, view.w), steps(view.y, view.h));
-    let count = if style.dots() { xs.len() * ys.len() } else { xs.len() + ys.len() };
-    if count > MAX_ELEMENTS {
-        return (Vec::new(), Vec::new());
+    // Too dense at every step, the grid thins to every fifth (then every
+    // 25th) line, the accents, so zooming out keeps a grid that stays put
+    // rather than one that vanishes at once.
+    let cap = if style.dots() { MAX_DOTS } else { MAX_ELEMENTS };
+    let mut stride = 1i64;
+    while stride <= ACCENT_INTERVAL * ACCENT_INTERVAL {
+        let steps = |from: f64, len: f64| {
+            let s = spacing * stride as f64;
+            let (first, last) = ((from / s).floor() as i64, ((from + len) / s).ceil() as i64);
+            (first..=last)
+                .map(|i| {
+                    let i = i * stride;
+                    (i as f64 * spacing, style.accents() && i.rem_euclid(ACCENT_INTERVAL) == 0)
+                })
+                .collect::<Vec<_>>()
+        };
+        let (xs, ys) = (steps(view.x, view.w), steps(view.y, view.h));
+        let count = if style.dots() { xs.len() * ys.len() } else { xs.len() + ys.len() };
+        if count <= cap {
+            return (xs, ys);
+        }
+        stride *= ACCENT_INTERVAL;
     }
-    (xs, ys)
+    (Vec::new(), Vec::new())
 }
 
 /// *p* moved to the nearest grid point (Qt's `snap_to_grid`).
@@ -122,10 +139,16 @@ mod tests {
     }
 
     #[test]
-    fn a_grid_too_dense_to_see_is_not_drawn() {
+    fn a_grid_too_dense_thins_to_its_accents() {
         let wide = Rect::new(0.0, 0.0, 3000.0, 2000.0);
-        assert!(lines(wide, 20.0, GridType::Dots).0.is_empty(), "151 x 101 dots");
+        let (xs, ys) = lines(wide, 20.0, GridType::Dots);
+        assert_eq!((xs.len(), ys.len()), (151, 101), "15251 dots, all drawn");
+        let wider = Rect::new(0.0, 0.0, 9000.0, 6000.0);
+        let (xs, _) = lines(wider, 20.0, GridType::DotsAccent);
+        assert!(xs.iter().all(|&(x, accent)| accent && (x / 100.0).fract() == 0.0), "every fifth, the accents");
+        assert_eq!(xs.len(), 91);
         assert!(!lines(wide, 20.0, GridType::Lines).0.is_empty(), "252 lines");
+        assert!(lines(Rect::new(0.0, 0.0, 1e7, 1e7), 20.0, GridType::Dots).0.is_empty(), "past every stride: none");
     }
 
     #[test]

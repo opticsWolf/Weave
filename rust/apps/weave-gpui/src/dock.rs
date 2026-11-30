@@ -411,8 +411,9 @@ impl WeaveWindow {
     /// ones not in it join the right dock.
     pub(crate) fn sync_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let area = self.ensure_dock(window, cx);
-        let nodes = &self.canvas.graph.nodes;
-        self.panels.retain_nodes(|u| nodes.contains_key(u));
+        // Mirrors and pins of nodes and groups that have gone close.
+        let (nodes, layout) = (&self.canvas.graph.nodes, &self.canvas.layout);
+        self.panels.retain_nodes(|u| nodes.contains_key(u) || layout.group(u).is_some());
         if let Some(dock) = self.pending_layout.take() {
             self.arrange_dock(&area, dock, window, cx);
         }
@@ -625,12 +626,52 @@ impl WeaveWindow {
         key
     }
 
-    /// Node *uid*'s mirror: shown, or made.
+    /// Node (or group) *uid*'s mirror: shown, or made.
     pub fn mirror_node(&mut self, uid: &str, cx: &mut Context<Self>) -> String {
-        let title = self.canvas.graph.nodes.get(uid).map_or_else(|| uid.to_string(), |n| n.title.clone());
+        let title = match (self.canvas.graph.nodes.get(uid), self.canvas.layout.group(uid)) {
+            (Some(n), _) => n.title.clone(),
+            (None, Some(g)) => g.title.clone(),
+            _ => uid.to_string(),
+        };
         let (key, _) = self.panels.mirror(uid, &title);
         cx.notify();
         key
+    }
+
+    /// The group the selection is, when it is exactly one group's
+    /// members and nothing more.
+    pub fn selected_group(&self) -> Option<String> {
+        let sel = &self.canvas.selection;
+        let first = sel.iter().next()?;
+        let g = self.canvas.layout.group_of(first)?;
+        (g.members.len() == sel.len() && g.members.iter().all(|u| sel.contains(u))).then(|| g.uid.clone())
+    }
+
+    /// How many things the selection is: each group it touches once, each
+    /// node in no group once.
+    pub fn selection_units(&self) -> usize {
+        let mut groups = std::collections::BTreeSet::new();
+        let mut loose = 0;
+        for u in &self.canvas.selection {
+            match self.canvas.layout.group_of(u) {
+                Some(g) => {
+                    groups.insert(g.uid.clone());
+                }
+                None => loose += 1,
+            }
+        }
+        groups.len() + loose
+    }
+
+    /// What inspector *key* shows for the selection: its pin or mirror,
+    /// the one node selected, or the group the selection is.
+    pub fn panel_target(&self, key: &str) -> Option<String> {
+        let p = self.panels.get(key)?;
+        let selection: Vec<String> = self.canvas.selection.iter().cloned().collect();
+        p.shows(&selection).map(String::from).or_else(|| match &p.kind {
+            PanelKind::Inspector { pinned: None } => self.selected_group(),
+            _ => None,
+        })
     }
 
     pub fn close_panel(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -640,10 +681,9 @@ impl WeaveWindow {
 
     /// Pin inspector *key* to the node it shows, or unpin it.
     pub fn toggle_pin(&mut self, key: &str, cx: &mut Context<Self>) {
-        let selection: Vec<String> = self.canvas.selection.iter().cloned().collect();
         let Some(p) = self.panels.get(key) else { return };
         let pin = match &p.kind {
-            PanelKind::Inspector { pinned: None } => p.shows(&selection).map(String::from),
+            PanelKind::Inspector { pinned: None } => self.panel_target(key),
             _ => None,
         };
         self.panels.pin(key, pin);

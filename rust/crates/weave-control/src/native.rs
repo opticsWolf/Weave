@@ -54,6 +54,29 @@ pub fn host_catalog() -> Catalog {
     catalog
 }
 
+/// The rows of dynamic kind *kind* for *facts*, from the compiled-in suite
+/// that owns it; `None` for a kind none owns or that is not dynamic.
+#[allow(unused_variables)]
+pub fn native_controls(kind: &str, facts: &J) -> Option<Vec<J>> {
+    #[cfg(feature = "stdlib")]
+    {
+        let dynamic = |d: &Declaration| d.controls.iter().any(|c| c.kind == "dynamic");
+        let spliced = |decl: &Declaration, structure: J| {
+            weave_stdlib::splice(decl, &structure).ok().map(|d| d.controls.iter().filter_map(|c| serde_json::to_value(c).ok()).collect())
+        };
+        #[cfg(feature = "numpy")]
+        if weave_numpy::kinds().contains(&kind) {
+            let decl = weave_numpy::declaration(kind);
+            return if dynamic(&decl) { spliced(&decl, weave_numpy::structure(kind, facts)) } else { None };
+        }
+        if weave_stdlib::kinds().contains(&kind) {
+            let decl = weave_stdlib::declaration(kind);
+            return if dynamic(&decl) { spliced(&decl, weave_stdlib::structure(kind, facts)) } else { None };
+        }
+    }
+    None
+}
+
 impl NativeSession {
     /// Over the native catalog ([`host_catalog`]).
     pub fn with_catalog() -> Self {
@@ -139,6 +162,13 @@ impl Session for NativeSession {
             out.extend(p.declarations());
         }
         Ok(out)
+    }
+
+    /// A dynamic node's rows for its *facts*: its kind's declaration with
+    /// the structure its facts give spliced in at the `dynamic` marker (the
+    /// standard library's and the NumPy suite's dynamic kinds).
+    fn controls(&mut self, kind: &str, facts: &J) -> Result<Option<Vec<J>>, RpcError> {
+        Ok(native_controls(kind, facts))
     }
 
     #[cfg(feature = "plugins")]

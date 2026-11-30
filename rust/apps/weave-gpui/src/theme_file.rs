@@ -122,6 +122,7 @@ pub fn apply(theme: &mut NodeTheme, data: &J) {
         "hover_glow_color" => theme.hover_glow,
         "minimize_btn_normal_color" => theme.minimize_normal,
         "minimize_btn_hover_color" => theme.minimize_hover,
+        "minimize_btn_minimized_color" => theme.minimize_minimized,
         "resize_handle_color" => theme.grip,
         "resize_handle_hover_color" => theme.grip_hover,
     );

@@ -236,6 +236,11 @@ pub struct GraphModel {
     pub dirty: bool,
     /// How many times the model was read back (whole graph, one node).
     pub reads: (usize, usize),
+    /// The group splits standing restacked, as (group, split path): the
+    /// layout's memory, so a split turns back only with
+    /// [`RESTACK_HYSTERESIS`](crate::group::RESTACK_HYSTERESIS) to spare
+    /// (Weave's `WeaveSplitter`). The view's own; never sent.
+    pub restacked: std::cell::RefCell<std::collections::BTreeSet<(String, Vec<usize>)>>,
 }
 
 impl GraphModel {

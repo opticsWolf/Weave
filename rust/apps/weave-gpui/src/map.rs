@@ -88,6 +88,7 @@ impl WeaveWindow {
         if let Some(s) = saved["font_scale"].as_f64() {
             self.font_scale = s as f32;
         }
+        self.panel_accent = saved["panel_node_accent"].as_bool().unwrap_or(false);
         self.file.read_recent(&saved);
         // Layouts live in the graph file (`file.rs`), as the Qt app keeps
         // them; a settings file from before keeps its `layouts` unread.
@@ -107,6 +108,7 @@ impl WeaveWindow {
         saved["wire_style"] = json!(self.canvas.wire_style.name());
         saved["theme"] = json!(self.theme.name);
         saved["font_scale"] = json!(self.font_scale);
+        saved["panel_node_accent"] = json!(self.panel_accent);
         saved["theme_files"] = json!(self.theme_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>());
         saved["recent_files"] = self.file.recent_json();
         if let Some(dir) = path.parent() {

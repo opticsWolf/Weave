@@ -766,6 +766,68 @@ fn duplicate_group_ungroup_and_select_all_are_one_step_each() {
 }
 
 #[test]
+fn a_group_is_one_node_over_its_members_panes() {
+    let mut v = view();
+    let c = add(&mut v, "weave.core.constant", (0.0, 0.0), json!({"value": 1.0}));
+    let m = add(&mut v, "weave.math.arithmetic", (300.0, 0.0), json!({}));
+    let e = add(&mut v, "weave.core.constant", (0.0, 400.0), json!({"value": 2.0}));
+    for (src, dst, input) in [(&c, &m, "A"), (&e, &m, "B")] {
+        v.client.call("wire.connect", json!({"src": src, "output": "out", "dst": dst, "input": input, "check_types": false})).unwrap();
+    }
+    v.sync().unwrap();
+    v.selection = [c.clone(), m.clone()].into_iter().collect();
+    let g = v.group_selected().unwrap().expect("grouped");
+
+    // One group box, its members' panes on it and no boxes of their own.
+    let gb = v.layout.group(&g).expect("drawn as a node").clone();
+    assert_eq!(gb.panes.len(), 2);
+    assert!(gb.panes.iter().all(|(_, r)| r.x >= gb.rect.x && r.x + r.w <= gb.rect.x + gb.rect.w + 1e-9));
+    assert!(v.layout.boxes.iter().filter(|b| b.uid == c || b.uid == m).all(|b| b.pane.as_deref() == Some(g.as_str())));
+    // The wire inside is hidden; the one from outside ends on the
+    // group's alias port for m.B, labelled "member · port".
+    assert_eq!(v.layout.wires.len(), 1);
+    let w = &v.layout.wires[0];
+    assert_eq!((w.wire.src.as_str(), w.wire.input.as_str()), (e.as_str(), "B"));
+    assert_eq!(w.points[3].x, gb.rect.x, "it ends on the group's edge");
+    let gbox = v.layout.boxes.iter().find(|b| b.group.is_some()).unwrap();
+    let i = gbox.ports.iter().position(|p| p.node == m && p.name == "B" && !p.output).expect("an alias port");
+    assert!(gb.labels[i].ends_with(" · B"), "{:?}", gb.labels);
+    assert!(!gbox.ports.iter().any(|p| p.node == m && p.name == "A"), "a port wired inside is not exposed");
+
+    // Pressing the group selects all of it, and a drag moves it whole:
+    // one step, the spec's place with it.
+    v.selection.clear();
+    let (x0, y0) = (gb.rect.x + 30.0, gb.rect.y + 10.0);
+    let (pc, pm) = (v.graph.nodes[&c].pos, v.graph.nodes[&m].pos);
+    let depth = v.client.call("history.state", json!({})).unwrap()["undo_depth"].as_u64().unwrap();
+    v.pointer_down(at(&v, x0, y0), Button::Left, Modifiers::default());
+    assert_eq!(v.selection.len(), 2, "{:?}", v.selection);
+    v.pointer_move(at(&v, x0 + 100.0, y0 + 60.0));
+    assert!(matches!(v.pointer_up(at(&v, x0 + 100.0, y0 + 60.0)), Outcome::Moved(_)));
+    assert_eq!(v.graph.nodes[&c].pos, (pc.0 + 100.0, pc.1 + 60.0));
+    assert_eq!(v.graph.nodes[&m].pos, (pm.0 + 100.0, pm.1 + 60.0));
+    assert_eq!(v.layout.group(&g).unwrap().rect.x, gb.rect.x + 100.0);
+    assert_eq!(v.graph.groups[0]["pos"][0].as_f64(), Some(gb.rect.x + 100.0));
+    let state = v.client.call("history.state", json!({})).unwrap();
+    assert_eq!(state["undo_depth"].as_u64().unwrap(), depth + 1, "one step");
+
+    // Minimized: its header alone, the outside wire at its header.
+    assert!(v.toggle_group_minimized(&g).unwrap());
+    let small = v.layout.group(&g).unwrap();
+    assert!(small.minimized && small.panes.is_empty());
+    assert_eq!(small.rect.h, v.metrics.header);
+    assert!(!v.layout.wires[0].dangling);
+    assert!(v.toggle_group_minimized(&g).unwrap());
+
+    // A duplicate is a second group over the copies.
+    let new = v.duplicate().unwrap();
+    assert_eq!(new.len(), 2);
+    assert_eq!(v.graph.groups.len(), 2);
+    assert_eq!(v.layout.group_boxes.len(), 2);
+    assert!(v.layout.group_boxes.iter().any(|b| b.members.iter().all(|u| new.contains(u))));
+}
+
+#[test]
 fn reset_zoom_centres_the_content_and_focus_frames_the_selection() {
     let mut v = view();
     v.viewport = Viewport { pan: Point::new(30.0, -10.0), zoom: 2.5 };
