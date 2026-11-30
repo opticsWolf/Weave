@@ -100,8 +100,10 @@ Read the plan's §5 phase table and the OKF-5/6/7 status blocks first. Then read
 - **Never commit:**
   - okfgraph `docs/plan-agentic-graphrag-lessons.md`;
   - in Weave: `silk_test_v0*.json`, `test_v01.json`, `.okfgraph/`,
-    `docs/AGENT_PROTOCOLS_ACP_AHP_REVIEW.md`, `docs/RUST_CORE_AND_GPUI_REVIEW.md`, and the
-    user's uncommitted Rust changes under `rust/` (including `rust/Cargo.lock`).
+    `docs/AGENT_PROTOCOLS_ACP_AHP_REVIEW.md`, `docs/RUST_CORE_AND_GPUI_REVIEW.md`;
+  - Silk's `tests/conftest.py` (an older local edit, not from this work).
+- Before excluding "someone else's" changes, check who made them (file times, transcripts).
+  The GPUI work in `1a25671` sat uncommitted for days because it was wrongly marked that way.
 - Never `cargo update` Weave's `Cargo.lock`. Don't kill the user's processes. Don't spawn
   agents unless asked.
 - The bobine checkout to use is `D:\User\Documents\Rust\bobine`; the `Python\bobine` one is
