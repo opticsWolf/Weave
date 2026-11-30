@@ -467,6 +467,15 @@ a content-hash cursor). It must keep working in the CLI and the daemon. It only 
 **Acceptance.** `okf produce --from sqlite` passes its tests in the default build. A client
 build has no `rusqlite` (OKF-1).
 
+**Status (2026-11-30): done in okfgraph (unreleased, `dev_0.17.0`), Silk side not checked.**
+`producer-sqlite` is a default feature; `cargo deny` runs in CI with `ignore = []`; a
+build without the feature answers `FEATURE_DISABLED` (unit test). `/health.features` shows
+the feature by its absence, not as a "missing" entry. Checking this found that
+`okf produce --sync` had always failed with `MISSING_PARAM` (the `--from` value never
+reached `producer`). That is fixed, and a lib test now covers produce, an unchanged-cursor
+sync and a changed source in CI's `store,producer-sqlite` build. The client tree check
+still finds no `rusqlite`.
+
 ### OKF-10 (P1) — Release binaries Weave can ship
 
 Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar.
