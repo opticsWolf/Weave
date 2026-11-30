@@ -1,40 +1,46 @@
 # Handover: okfgraph integration (OKF items)
 
-Written 2026-11-30. For the next agent picking up the okfgraph-for-Silk work.
+Written 2026-11-30, updated after the 0.18.0 release the same day. For the next agent picking
+up the okfgraph-for-Silk work.
 
 ## Where things are
 
 | What | Path | Branch | Last commit |
 |---|---|---|---|
-| okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0` | `3747a38` OKF-5..7 |
-| Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | `676ace5` plan status |
+| okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0` = `main` | `5cfe781`, tag `v0.18.0` |
+| Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | the floor commit `95ab3bf` (made on the Orca branch `opticsWolf/Weave`; bring it over) |
+| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `3b243e5` Phase 3 gate (M-S0..M-S5 done) |
 | The plan (source of truth) | `Weave/docs/OKFGRAPH_INTEGRATION_PLAN.md` | | one `**Status**` block per OKF item |
 
-Read the plan's §5 phase table and the OKF-5/6/7 status blocks first. Then read okfgraph's
-`CHANGELOG.md` `[Unreleased]` section and `docs/quickref.md` "Serve and clients".
+Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.0.md` and
+`docs/quickref.md` "Serve and clients". Silk's side is `SILK_RUST_PLAN.md` §12 and §20.
 
 ## State
 
-- **Done and released in 0.17.0:** OKF-1, OKF-2 (embroider 0.16.0), OKF-3, OKF-4, the OKF-6
-  basics, and OKF-8.
-- **Done on `dev_0.17.0` but not released:** the OKF-8 GGUF pin, OKF-9 (the SQLite producer),
-  OKF-5 (jobs + SSE), OKF-6 (leases, `--idle-exit`, `POST /admin/shutdown`), and OKF-7 (the
-  bearer token). OKF-7 is a **breaking** change, so these ship as **0.18.0**.
+- **Released in 0.17.0:** OKF-1, OKF-2 (embroider 0.16.0), OKF-3, OKF-4, the OKF-6 basics, and
+  OKF-8.
+- **Released in 0.18.0 (2026-11-30):** the OKF-8 GGUF pin, OKF-9 (the SQLite producer), OKF-5
+  (jobs + SSE), OKF-6 (leases, `--idle-exit`, `POST /admin/shutdown`), and OKF-7 (the bearer
+  token, a **breaking** change). On PyPI (three abi3 wheels), crates.io and a GitHub release.
+  Weave's `knowledge-cpu` / `knowledge-gpu` floor is `okfgraph>=0.18.0`.
+- **Not run for 0.18.0:** the release gate's manual GPU parity matrix (also skipped for 0.17.0).
 - **Not started:** OKF-10 (release binaries), OKF-11 (the pin script), OKF-12.
 - **Silk side not checked** for OKF-6, 7 and 9. That needs Silk's daemon manager (M-S8).
 
 ## Likely next steps
 
-1. **Release okfgraph 0.18.0.**
-   - Bump `version` in `Cargo.toml` (and anything that echoes it, e.g. the
-     `python/okfgraph/__init__.py` docstring).
-   - Move `[Unreleased]` to `[0.18.0]` in the CHANGELOG.
-   - Write `docs/release-notes-0.18.0.md`, modelled on 0.17.0's, and lead with the token break.
-   - Release rule: **fast-forward `main` to the release commit, then put an annotated tag on
-     main's HEAD**.
-2. **Raise Weave's floor.** In `Weave/pyproject.toml` (`knowledge-cpu` / `knowledge-gpu`), set
-   `okfgraph>=0.18.0`. Weave owns the dependency floors, so never set them in Silk or Veil.
-3. Then do OKF-10 and OKF-11 (phase 4 in the plan).
+1. **okfgraph OKF-10** (phase 4 in the plan): `okf` + `okf-mcp` release assets for Windows x64,
+   Linux x64 and macOS arm64 with SHA-256 sums; `okf --version --json` →
+   `{version, contract, features, ort, lbug}`. Extend `.github/workflows/release.yml`.
+2. **okfgraph OKF-11**: the pin script in Silk's CI (`rmcp =3.11.0`, `embroider =0.16.0`,
+   `mordant 0.11`, `bobine 0.10`) and a "Pins" heading in okfgraph's CHANGELOG.
+3. **Silk Phase 4**: M-S6 (`silk-models`) and M-S7 (`silk-onnx-serve`) in parallel, then M-S8
+   (`silk-okf` + `silk-mcp`). M-S8 is where OKF-6/7/9 get their Silk-side checks, and lane B
+   parity is re-run against a real `silk-onnx-serve`.
+
+Release rule for later releases: **fast-forward `main` to the release commit, push it, wait for
+CI (it runs only on `main`), then put an annotated tag on main's HEAD**. The tag push publishes.
+Hard-coded version checks live in `parity/tools/check_wheel.py` and `check_facade.py`.
 
 ## OKF-5..7 as built (key facts)
 

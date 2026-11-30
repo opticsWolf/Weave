@@ -234,7 +234,7 @@ lists models from it without ORT. OKF-8's lane A/B/C parity test passed (okfgrap
 `tests/lane_parity.rs`): lane B ran against `python -m embroider.serve` 0.16.0 and lane A
 versus lane B gave `abs = 0`; lane C ran on llama-server b10715 with a jina-v5-text-nano
 GGUF. Re-run it against a real `silk-onnx-serve` once one exists. 0.18.0 (OKF-5 jobs, OKF-6
-leases, OKF-7 token, OKF-9) is done on `dev_0.17.0` but not yet released.
+leases, OKF-7 token, OKF-9) was released on 2026-11-30.
 
 ### R5 — Two SQLite copies in one binary
 
