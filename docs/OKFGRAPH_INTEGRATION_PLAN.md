@@ -410,9 +410,20 @@ Silk wires OKFgraph to an embedder it already runs, so a model is loaded once:
 and lane C (against llama-server with a small GGUF) on copies of one bundle and checks the
 pins and, for A vs. B, `abs = 0`.
 
-**Status (2026-11-29): everything but the lane parity test and the lane C pin is done** on
-okfgraph `dev_0.17.0`. The A/B/C parity test needs a `silk-onnx-serve` build and llama-server,
-so it waits for those. The lane C pin `gguf/<stem>+p<6hex>` does not exist yet: a host with no
+**Status (2026-11-30): everything but the lane C pin is done**, released in okfgraph 0.17.0.
+The A/B/C parity test is okfgraph's `tests/lane_parity.rs` (ignored by default; it takes the
+host URLs from `OKF_LANE_B_URL` / `OKF_LANE_C_*`). It passes:
+- Lane B ran against `python -m embroider.serve` (embroider 0.16.0, the version okfgraph links),
+  which speaks the same identity contract `silk-onnx-serve` must. A and B pin one space and
+  store identical vectors (42 rows, max |A − B| = 0; CPU, fp32, 512 dims).
+- Lane C ran on llama-server b10715 with a jina-embeddings-v5-text-nano GGUF converted locally;
+  that build cannot convert EmbeddingGemma 2 (b11361+ can). It pins
+  `declared/jina-v5-text-nano@…:768`.
+- An embroider graph refuses the declared host (`SPACE_PIN_MISMATCH`, `differs: "host"`); the
+  declared graph is refused by an embroider host (width guard at 512 vs 768).
+- Re-run it against a real `silk-onnx-serve` build once one exists.
+
+The lane C pin `gguf/<stem>+p<6hex>` does not exist yet: a host with no
 `/v1/models` identity (llama-server) gets no space pin, only model id and width, so a
 different GGUF under the same name is not caught. It is a design item (which header fields
 to hash), not a document to write. As built:
