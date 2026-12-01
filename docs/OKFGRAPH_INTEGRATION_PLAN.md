@@ -464,7 +464,15 @@ host URLs from `OKF_LANE_B_URL` / `OKF_LANE_C_*`). It passes:
   (`declared/jina-v5-text-nano@…:768`) is accepted and upgraded on its next write.
 - An embroider graph refuses the GGUF host (`SPACE_PIN_MISMATCH`, `differs: "host"`); the
   GGUF graph is refused by an embroider host (width guard at 512 vs 768).
-- Re-run it against a real `silk-onnx-serve` build once one exists.
+- **Re-run on 2026-12-01 against Silk's Rust `silk-onnx-serve`** (release build, Silk
+  `035a52b`; okfgraph 0.18.1; embroider 0.16.1, ort 2.0.0-rc.13, ONNX Runtime 1.31.1;
+  `--model google/embeddinggemma-2 --device cpu --precision fp32 --dim 512`): it passes. A and B
+  pin one space
+  (`embroider/google/embeddinggemma-2@daa72c5…:fp32:512:8192:text_embed:v1`) and store
+  identical vectors (42 rows, max |A − B| = 0), and a lane-A graph searches through the lane-B
+  host. With lane B pointed at a closed port, the import is refused (`CONFIG_INVALID`), so
+  nothing falls back to in-process silently. The pin carries `max_length`, so a lane-B host
+  must keep the same flags to stay comparable.
 
 The lane C pin is `gguf/<stem>+p<6hex>:<dim>` (the plan's format plus the width, as the other
 spaces carry it). It is built from what llama-server reports at `GET /v1/models`
@@ -534,14 +542,19 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 **Acceptance.** Silk's integration CI downloads the tagged release asset, checks the sum and
 `--version --json`, and runs the lane tests against it.
 
-**Status (2026-12-01): released in okfgraph 0.18.1.** The GitHub release `v0.18.1` carries
+**Status (2026-12-01): done, released in okfgraph 0.18.1.** The GitHub release `v0.18.1` carries
 `okfgraph-0.18.1-<target-triple>` archives for `x86_64-pc-windows-msvc` (zip),
 `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin` (tar.gz), each with `okf`, `okf-mcp`, the
 `okfgraph_pdf` plugin, the licences and a README, plus a `.sha256` per archive and one
 `SHA256SUMS`. They expect ONNX Runtime 1.31.1 (any 1.27+ loads). `okf --version --json` ships
-too, and Silk's `silk-okf::binary` checks it. Not done yet: the acceptance above, a Silk CI job
-that downloads the asset; today Silk's live gate (`tests/okf_gate.rs`) runs locally against a
-built `okf`.
+too, and Silk's `silk-okf::binary` checks it. The acceptance runs in Silk's CI (`rust.yml`,
+job `okf-live`, from Silk `465e3b3`): it downloads the Linux archive and `SHA256SUMS` of the
+release `OKFGRAPH_REF` names, checks the sum, checks `okf --version --json` (the tag's version,
+`okf-ops/1`, the `embed` feature), checks that version equals the `okfgraph` crate Silk links
+(so `OKFGRAPH_REF` and that crate version move together), and runs `silk-okf`'s live gate
+(`tests/okf_gate.rs`, 5 tests) against the binary. The gate runs no embed op, so the job
+installs no ONNX Runtime. Green on its first run; the same gate also passes on Windows against
+the Windows archive.
 
 ### OKF-11 (P1) — Versioning and pins
 

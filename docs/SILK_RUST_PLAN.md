@@ -233,7 +233,8 @@ is done: embroider 0.16.0 (published) has a `registry` feature, and `okfgraph::m
 lists models from it without ORT. OKF-8's lane A/B/C parity test passed (okfgraph
 `tests/lane_parity.rs`): lane B ran against `python -m embroider.serve` 0.16.0 and lane A
 versus lane B gave `abs = 0`; lane C ran on llama-server b10715 with a jina-v5-text-nano
-GGUF. Re-run it against a real `silk-onnx-serve` once one exists. 0.18.0 (OKF-5 jobs, OKF-6
+GGUF. On 2026-12-01 lane B was re-run against Silk's Rust `silk-onnx-serve` (okfgraph 0.18.1,
+embroider 0.16.1): same space pin, `abs = 0` over 42 rows. 0.18.0 (OKF-5 jobs, OKF-6
 leases, OKF-7 token, OKF-9) was released on 2026-11-30.
 
 ### R5 — Two SQLite copies in one binary
@@ -1465,7 +1466,8 @@ model tables, pin checks and settings types. **No LadybugDB, no ORT.**
   shutdown.
 - **Which `okf`:** `SILK_OKF`, then `~/.weave/silk/bin/okf[.exe]`, then `PATH`. Accept a
   daemon or binary whose `contract` major matches (`okf-ops/1`). Read it from `/health`, and
-  from `okf --version --json` once OKF-10 lands.
+  from `okf --version --json` (OKF-10, okfgraph 0.18.1). Silk's CI job `okf-live` runs the live
+  gate against the release archive.
 
 ### 12.3 The three lanes
 

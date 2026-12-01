@@ -10,7 +10,7 @@ the next agent picking up the okfgraph-for-Silk work.
 |---|---|---|---|
 | okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0` = `main` | `1cbae81`, tag `v0.18.1` |
 | Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | floor `okfgraph>=0.18.0` (0.18.1 changes nothing on the Python side) |
-| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `035a52b`: M-S6, M-S7 and M-S8's `silk-okf` + `silk-mcp`; Weave's submodule points at it |
+| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `465e3b3`: M-S6, M-S7, M-S8's `silk-okf` + `silk-mcp`, and the `okf-live` CI job; Weave's submodule points at it |
 | The plan (source of truth) | `Weave/docs/OKFGRAPH_INTEGRATION_PLAN.md` | | one `**Status**` block per OKF item |
 
 Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.0.md` and
@@ -37,8 +37,11 @@ Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.
   (`tests/okf_gate.rs`, `#[ignore]`d; `SILK_OKF=<okf.exe> cargo test -p silk-okf -- --ignored
   --test-threads=1`) passed against a local `okf` 0.18.1: release check, discovery of a daemon
   someone else started, a job streaming to done, lane settings reaching the daemon, and the
-  manager holding a lease (OKF-5, -6, -7 through discovery and the token). Not checked from Silk
-  yet: OKF-9 (the SQLite producer), and lane B parity against a running `silk-onnx-serve`.
+  manager holding a lease (OKF-5, -6, -7 through discovery and the token). Since Silk
+  `465e3b3` it also runs in Silk's CI (job `okf-live`) against the downloaded v0.18.1 Linux
+  archive, after checking its sum and `--version --json`: OKF-10's acceptance, green. Lane B
+  parity against the Rust `silk-onnx-serve` passed on 2026-12-01 (same pin, 42 rows,
+  max |A − B| = 0). Not checked from Silk yet: OKF-9 (the SQLite producer).
 - **Silk foundations (2026-12-01):** the credential resolver lives in `silk-core::secrets`
   (`silk-mcp` no longer depends on `silk-models`); `silk-mcp` uses rmcp's own Streamable HTTP
   client (rmcp's default client: same-origin 307/308 redirects only, so a credential header never
@@ -48,11 +51,10 @@ Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.
 
 ## Likely next steps
 
-1. **Lane B parity** against a running `silk-onnx-serve` (needs ORT ≥ 1.27).
-2. **A Silk CI job for OKF-10's acceptance**: download the tagged okfgraph asset, check its sum
-   and `--version --json`, and run `silk-okf`'s live gate against it.
-3. **M-S9a–d** up to Silk v0.2.0; the release gate's manual GPU parity matrix (skipped for
-   0.17.0, 0.18.0 and 0.18.1).
+1. **M-S9a–d** up to Silk v0.2.0, starting with the `silk-runtime` crate (`SILK_RUST_PLAN.md`
+   §4), which M-S9a's `SilkCx` needs.
+2. The release gate's manual GPU parity matrix (skipped for 0.17.0, 0.18.0 and 0.18.1).
+3. Check OKF-9 (the SQLite producer) from Silk.
 
 Release rule for later releases: **fast-forward `main` to the release commit, push it, wait for
 CI (it runs only on `main`), then put an annotated tag on main's HEAD**. The tag push publishes.
