@@ -2384,7 +2384,7 @@ Sizes are Python lines. *K* = keep (port as is), *C* = change, *D* = drop.
 | `signoff.py` | 93 | `silk-core::signoff` | K | |
 | `protocols.py` | 86 | `silk-core::{engine, registry}` traits | K | |
 | `usage.py` | 67 | `silk-core::limits` | K | |
-| `credentials.py` | 66 | `silk-runtime::secrets` | K | D22 |
+| `credentials.py` | 66 | `silk-core::secrets` (not `silk-runtime`: `silk-models` and `silk-mcp` both resolve credentials, and `silk-runtime` sits above them) | K | D22 |
 | `llama_server.py` | 50 | — | D | native llama-server |
 | `knowledge_kinds.py` | 40 | `okfgraph::meta` | D | |
 | `port_text.py` | 33 | `silk-nodes::labels` | K | |

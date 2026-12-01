@@ -534,6 +534,15 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 **Acceptance.** Silk's integration CI downloads the tagged release asset, checks the sum and
 `--version --json`, and runs the lane tests against it.
 
+**Status (2026-12-01): released in okfgraph 0.18.1.** The GitHub release `v0.18.1` carries
+`okfgraph-0.18.1-<target-triple>` archives for `x86_64-pc-windows-msvc` (zip),
+`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin` (tar.gz), each with `okf`, `okf-mcp`, the
+`okfgraph_pdf` plugin, the licences and a README, plus a `.sha256` per archive and one
+`SHA256SUMS`. They expect ONNX Runtime 1.31.1 (any 1.27+ loads). `okf --version --json` ships
+too, and Silk's `silk-okf::binary` checks it. Not done yet: the acceptance above, a Silk CI job
+that downloads the asset; today Silk's live gate (`tests/okf_gate.rs`) runs locally against a
+built `okf`.
+
 ### OKF-11 (P1) — Versioning and pins
 
 - Semver on the crate; the op contract (`okf-ops/N`) versions separately (OKF-3).
@@ -543,15 +552,16 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 - A pin bump in OKFgraph that touches one of these is announced in `CHANGELOG.md` under a
   "Pins" heading, so Silk bumps in the same release cycle.
 
-**Status (2026-12-01): built.** Silk `a3af3a5`: `cargo xtask pins --okfgraph <Cargo.toml|lock>`
-compares the six crates (`OKFGRAPH_SHARED` in `xtask/src/main.rs`), and the `pins (okfgraph)`
-step in Silk's `rust.yml` runs it against okfgraph's `Cargo.toml` at `OKFGRAPH_REF` (`v0.18.0`).
-okfgraph `e4bde4b` (`dev_0.17.0`): the `### Pins` heading under `[Unreleased]` and a paragraph in
-`docs/release-gate.md`. One real mismatch today: okfgraph 0.18.0 pins `embroider =0.16.0`, Silk
-`=0.16.1` (the release with `ort`'s exact pin); `ort =2.0.0-rc.13`, `bobine` 0.10.1 and `image`
-0.25.10 match; Silk does not link `mordant` (okfgraph `=0.11.0`) or `rmcp` (`=3.11.0`) yet — it
-must pin those exactly when `silk-mcp` / `silk-okf` land. The CI step is `continue-on-error`
-until okfgraph moves to embroider 0.16.1; then it gates.
+**Status (2026-12-01): done, gating.** Silk: `cargo xtask pins --okfgraph <Cargo.toml|lock>`
+compares the six crates (`OKFGRAPH_SHARED` in `xtask/src/main.rs`); it reads both the
+checked-out manifest and the `[dependencies.<name>]` shape crates.io ships. The
+`pins (okfgraph)` step in Silk's `rust.yml` runs it against okfgraph's `Cargo.toml` at
+`OKFGRAPH_REF` = `v0.18.1` and **gates** (Silk `035a52b`). okfgraph 0.18.1 carries the
+`### Pins` heading in its CHANGELOG and a paragraph in `docs/release-gate.md`. All six match:
+`embroider =0.16.1`, `ort =2.0.0-rc.13`, `bobine =0.10.1`, `mordant =0.11.0`, `rmcp =3.11.0`,
+`image =0.25.10`. One build of Silk now resolves one reqwest (0.13.5), one embroider and one
+ort. Because a lock cannot see features, the walk cuts the one edge `okfgraph -> embroider`
+(silk-okf takes embroider's `registry` feature only) and prints why on every run.
 
 ### OKF-12 (P2) — Things that would make Silk's tools better
 
@@ -579,8 +589,9 @@ until okfgraph moves to embroider 0.16.1; then it gates.
 | `silk-onnx-serve` | Silk | built to OKF-8's external API document |
 | Installer | Weave | OKF-10 release assets |
 
-Silk links `okfgraph 0.18` with the `client` feature: a 0.17-era client sends no token, and a
-0.18 daemon answers 401 on every route but `/health`.
+Silk links `okfgraph 0.18.1` with the `client` feature: a 0.17-era client sends no token, and a
+0.18 daemon answers 401 on every route but `/health`. 0.18.1 is the release whose `embroider`,
+`ort` and `reqwest` match Silk's, so the two never resolve a second copy.
 
 Weave itself (outside Silk) does not link OKFgraph. Knowledge graphs reach the canvas only
 through Silk's nodes.
@@ -594,7 +605,7 @@ through Silk's nodes.
 | 1 | OKF-1 feature split, OKF-3 typed ops + envelope + contract version, OKF-4 async client, OKF-6 basics, OKF-8 settings file + schema → **release 0.17.0** | `registry` feature → **0.16.0** | M-S0: `okfgraph` with `client`, now **0.18** (a 0.17 client sends no token and a 0.18 daemon answers 401); `vendored-okf-meta` not needed |
 | 2 | OKF-8 lane documents and pin docs, OKF-9 producer behind its feature | — | M-S8: daemon manager, lanes, node, tools; lane A/B/C integration tests |
 | 3 | OKF-5 job events, OKF-6 leases + idle exit, OKF-7 token → **0.18.0 (released 2026-11-30)** | — | before Silk v0.2.0 (Phase 5) |
-| 4 | OKF-10 release binaries, OKF-11 pin script | — | Phase 6 installer |
+| 4 | OKF-10 release binaries, OKF-11 pin script, embroider =0.16.1, reqwest 0.13 → **0.18.1 (released 2026-12-01)** | `ort` pinned exactly → **0.16.1** | `silk-okf` on 0.18.1, pin check gating; Phase 6 installer |
 | 5 | OKF-12 | — | M-S10 and later |
 
 ---
