@@ -538,11 +538,20 @@ Weave's installer (master plan Phase 6, M8) bundles `okf` as an optional sidecar
 
 - Semver on the crate; the op contract (`okf-ops/N`) versions separately (OKF-3).
 - MSRV 1.88 (same as macrame and Silk).
-- Exact pins that must match Silk's, checked by a script in Silk's CI: `rmcp =3.11.0`,
-  `embroider =0.16.0` (lockstep with `silk-onnx-serve`, for lane B parity), `mordant 0.11`,
-  `bobine 0.10`.
+- Exact pins that must match Silk's, checked by a script in Silk's CI: `embroider` (lockstep
+  with `silk-onnx-serve`, for lane B parity), `ort`, `bobine`, `mordant`, `rmcp` and `image`.
 - A pin bump in OKFgraph that touches one of these is announced in `CHANGELOG.md` under a
   "Pins" heading, so Silk bumps in the same release cycle.
+
+**Status (2026-12-01): built.** Silk `a3af3a5`: `cargo xtask pins --okfgraph <Cargo.toml|lock>`
+compares the six crates (`OKFGRAPH_SHARED` in `xtask/src/main.rs`), and the `pins (okfgraph)`
+step in Silk's `rust.yml` runs it against okfgraph's `Cargo.toml` at `OKFGRAPH_REF` (`v0.18.0`).
+okfgraph `e4bde4b` (`dev_0.17.0`): the `### Pins` heading under `[Unreleased]` and a paragraph in
+`docs/release-gate.md`. One real mismatch today: okfgraph 0.18.0 pins `embroider =0.16.0`, Silk
+`=0.16.1` (the release with `ort`'s exact pin); `ort =2.0.0-rc.13`, `bobine` 0.10.1 and `image`
+0.25.10 match; Silk does not link `mordant` (okfgraph `=0.11.0`) or `rmcp` (`=3.11.0`) yet — it
+must pin those exactly when `silk-mcp` / `silk-okf` land. The CI step is `continue-on-error`
+until okfgraph moves to embroider 0.16.1; then it gates.
 
 ### OKF-12 (P2) — Things that would make Silk's tools better
 
