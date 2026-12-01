@@ -1,15 +1,17 @@
 # Handover: okfgraph integration (OKF items)
 
-Written 2026-11-30, updated after the 0.18.0 release the same day. For the next agent picking
-up the okfgraph-for-Silk work.
+Written 2026-11-30, updated after the 0.18.0 release the same day, and again on 2026-12-01
+(OKF-10 built, M-S6/M-S7 done, M-S8 started). For the next agent picking up the
+okfgraph-for-Silk work.
 
 ## Where things are
 
 | What | Path | Branch | Last commit |
 |---|---|---|---|
-| okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0` = `main` | `5cfe781`, tag `v0.18.0` |
-| Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | the floor commit `95ab3bf` (made on the Orca branch `opticsWolf/Weave`; bring it over) |
-| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `3b243e5` Phase 3 gate (M-S0..M-S5 done) |
+| okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0`, 4 commits ahead of `main` (OKF-10) | `main` = `5cfe781`, tag `v0.18.0`; `dev_0.17.0` = `67fe742` |
+| Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | floor `okfgraph>=0.18.0` brought over from the Orca branch (`b9d6fb2`) |
+| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `5db880c` (M-S6 `silk-models` + M-S7 `silk-onnx-serve` done, with review fixes); Weave's submodule points at it |
+| Silk M-S8 work | `D:\User\Documents\Python\silk-worktrees\ms8-okf`, `...\ms8-mcp` | `ms8_okf`, `ms8_mcp` (git worktrees of Silk) | in progress, not pushed |
 | The plan (source of truth) | `Weave/docs/OKFGRAPH_INTEGRATION_PLAN.md` | | one `**Status**` block per OKF item |
 
 Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.0.md` and
@@ -24,19 +26,29 @@ Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.
   token, a **breaking** change). On PyPI (three abi3 wheels), crates.io and a GitHub release.
   Weave's `knowledge-cpu` / `knowledge-gpu` floor is `okfgraph>=0.18.0`.
 - **Not run for 0.18.0:** the release gate's manual GPU parity matrix (also skipped for 0.17.0).
-- **Not started:** OKF-10 (release binaries), OKF-11 (the pin script), OKF-12.
-- **Silk side not checked** for OKF-6, 7 and 9. That needs Silk's daemon manager (M-S8).
+- **OKF-10 built, not released** (`dev_0.17.0`): `okf --version --json` and standalone
+  `okf`/`okf-mcp` archives for Windows x64, Linux x64 and macOS arm64 with one SHA256SUMS.
+  `release.yml` has a `workflow_dispatch` that builds and smokes them without publishing; its
+  first run (46638230805, 2026-12-01) was green after two macOS fixes (the bundled OpenSSL
+  dylibs' own install names, `install_name_tool -id`). The archives reach users with the next
+  tagged release. `libokfgraph_pdf.dylib` still carries the CI build directory as its ID
+  (harmless: the core loads it by path).
+- **In progress:** OKF-11 (the pin check in Silk's CI). **Not started:** OKF-12.
+- **Silk side not checked** for OKF-6, 7 and 9. That needs Silk's daemon manager (M-S8, in
+  progress).
+- **Dependencies around it (2026-12-01):** embroider 0.16.1 (exact `ort` pin; Silk pins
+  `embroider =0.16.1`), bobine 0.10.2 (the same `ort` fix), macrame-db 0.22.1 (libsql with
+  `core` alone, which took eight advisories out of Silk's lock).
 
 ## Likely next steps
 
-1. **okfgraph OKF-10** (phase 4 in the plan): `okf` + `okf-mcp` release assets for Windows x64,
-   Linux x64 and macOS arm64 with SHA-256 sums; `okf --version --json` →
-   `{version, contract, features, ort, lbug}`. Extend `.github/workflows/release.yml`.
-2. **okfgraph OKF-11**: the pin script in Silk's CI (`rmcp =3.11.0`, `embroider =0.16.0`,
+1. **okfgraph OKF-11**: the pin check in Silk's CI (`rmcp =3.11.0`, `embroider =0.16.1`,
    `mordant 0.11`, `bobine 0.10`) and a "Pins" heading in okfgraph's CHANGELOG.
-3. **Silk Phase 4**: M-S6 (`silk-models`) and M-S7 (`silk-onnx-serve`) in parallel, then M-S8
-   (`silk-okf` + `silk-mcp`). M-S8 is where OKF-6/7/9 get their Silk-side checks, and lane B
-   parity is re-run against a real `silk-onnx-serve`.
+2. **Release okfgraph with OKF-10** (0.18.1 or 0.19.0, by the release rule below) so the
+   binaries are attached; ask the owner first.
+3. **Silk M-S8** (`silk-okf` + `silk-mcp`, being built in the worktrees above). M-S8 is where
+   OKF-6/7/9 get their Silk-side checks, and lane B parity is re-run against a real
+   `silk-onnx-serve`. Then M-S9a–d up to Silk v0.2.0.
 
 Release rule for later releases: **fast-forward `main` to the release commit, push it, wait for
 CI (it runs only on `main`), then put an annotated tag on main's HEAD**. The tag push publishes.
