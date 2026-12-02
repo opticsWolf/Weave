@@ -10,7 +10,7 @@ the next agent picking up the okfgraph-for-Silk work.
 |---|---|---|---|
 | okfgraph (Rust core + Python wheel) | `D:\User\Documents\Rust\OKFGraph` | `dev_0.17.0` = `main` | `1cbae81`, tag `v0.18.1` |
 | Weave (plan + dependency floors) | `D:\User\Documents\Python\Weave` | `dev_rustify` | floor `okfgraph>=0.18.0` (0.18.1 changes nothing on the Python side) |
-| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `465e3b3`: M-S6, M-S7, M-S8's `silk-okf` + `silk-mcp`, and the `okf-live` CI job; Weave's submodule points at it |
+| Silk (Rust port) | `Weave/weave/plugins/silk` | `dev_rustify` | `c4112c7`: M-S6, M-S7, M-S8's `silk-okf` + `silk-mcp`, the `okf-live` CI job, `silk-runtime`, and the 2026-12-02 review fixes (lease drop, stale-record start); Weave's submodule points at it |
 | The plan (source of truth) | `Weave/docs/OKFGRAPH_INTEGRATION_PLAN.md` | | one `**Status**` block per OKF item |
 
 Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.0.md` and
@@ -51,8 +51,8 @@ Read the plan's §5 phase table first, then okfgraph's `docs/release-notes-0.18.
 
 ## Likely next steps
 
-1. **M-S9a–d** up to Silk v0.2.0, starting with the `silk-runtime` crate (`SILK_RUST_PLAN.md`
-   §4), which M-S9a's `SilkCx` needs.
+1. **M-S9a–d** up to Silk v0.2.0. The `silk-runtime` crate (`SILK_RUST_PLAN.md` §4.1) is
+   done, so M-S9a's `silk-nodes` is next.
 2. The release gate's manual GPU parity matrix (skipped for 0.17.0, 0.18.0 and 0.18.1).
 3. Check OKF-9 (the SQLite producer) from Silk.
 

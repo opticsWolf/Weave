@@ -446,8 +446,12 @@ axum         = { version = "0.8", default-features = false, features = ["json", 
 | `silk-tools` | `web-inproc` | gossamer library tools instead of MCP (R7) |
 | `silk-models` | `local` (default) | `llama-server` pool, `gguf_meta`, HF cache |
 | `silk-okf` | `vendored-okf-meta` | removed: no longer needed, OKF-1 to OKF-4 shipped in okfgraph 0.17.0 (R4) |
-| `silk-runtime` | `acp` | pulls in `silk-acp` |
 | `silk-gpui` | `gpui-fast` | forwards to `gpui-kit/gpui-fast`, as `weave-gpui` does |
+
+`silk-runtime` has no `acp` feature: `silk-acp` depends on `silk-runtime` (§3.2), so a feature
+pulling `silk-acp` into it would be a cycle. `silk-cli` depends on both, which is what gives
+one binary with `silk-cli acp`, and `silk-nodes` holds the runtime without linking an ACP
+server.
 
 ---
 
@@ -485,6 +489,32 @@ It cancels every run with a force stop, then denies every open decision (D36/D38
 closes MCP sessions, then stops sidecars (Job Objects make this certain even after a crash,
 §11), then flushes the ledgers. Each step has a time bound (2 s for MCP, 5 s for sidecars),
 then moves on.
+
+**As built (Silk `c4112c7`, 2026-12-02).** `crates/silk-runtime` holds the existing managers
+(`ModelRegistry` with `LlamaPoolManager`, `OkfDaemonManager`, `McpSupervisor`,
+`LedgerRegistry`, `GrantStore`, `WeaveControlClient`, secrets as `Arc<dyn SecretResolver>`)
+and adds `RunRegistry`, `DecisionRegistry` and `ToolCatalog` (lifted out of `silk-acp`);
+`silk-acp` and `silk-cli` run on it. Differences from the struct above:
+- **`onnx` is not built yet.** `OnnxSidecarManager` waits on four decisions: the refcount key,
+  which process a graph's device policy selects, where the `silk-onnx-serve` executable is
+  found, and how a process is stopped. It has no consumer before M-S10's `onnx_embedder`.
+- **`sink` is a factory** (`SilkRuntime::run_sink()`): `RunSink` writes one file per run, so
+  one shared sink would mix runs. **`pins`** is read through the catalog's `PinStore`, so
+  there is one pins file. **`grants`** is in memory; D35's `grants.json` is not written yet.
+  **`shutdown`** is the run registry's closing flag (no `tokio-util`).
+- **Runs.** `runs.start(spec)` returns a `RunRegistration`; its `spawn(lp, input)` gives the
+  loop the registry's own `RunControl`, so a stop or the teardown always reaches it. Dropping
+  the registration unregisters the run. `start` refuses a live id (`AlreadyRunning`) and
+  anything once the teardown has begun (`ShuttingDown`).
+- **Decisions.** The registry is an `Answerer`; a ticket whose run stopped withdraws its
+  question (a deny), and the inbox lists questions in the order asked.
+- **Tools.** `silk-tools` caches a `CompiledComponent` per (name, digest) and binds the
+  preopens per sandbox on each load, with the pin and quarantine checked every time.
+- **Shutdown** runs the five steps with bounds (runs 2 s, decisions 1 s, MCP 2 s, sidecars
+  5 s, ledgers 5 s) and returns a `ShutdownReport`; a second call returns the first report.
+  `shutdown_blocking()` serves Weave's window close. `status()` is a serde snapshot of every
+  manager for `silk.runtime.status`.
+- **Pins.** `cargo xtask pins` checks §3.3 invariant 2 for `silk-runtime` by name.
 
 ### 4.2 Actors
 
@@ -2234,7 +2264,7 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations | each kind loads its V6 fixture; validators |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `c4112c7`) | each kind loads its V6 fixture; validators |
 | **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |
