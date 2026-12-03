@@ -490,18 +490,95 @@ closes MCP sessions, then stops sidecars (Job Objects make this certain even aft
 §11), then flushes the ledgers. Each step has a time bound (2 s for MCP, 5 s for sidecars),
 then moves on.
 
-**As built (Silk `c4112c7`, 2026-12-02).** `crates/silk-runtime` holds the existing managers
+**As built (Silk `c4112c7`, 2026-12-02; onnx sidecars, durable grants and their review fixes `ed7453d`, 2026-12-03).**
+`crates/silk-runtime` holds the existing managers
 (`ModelRegistry` with `LlamaPoolManager`, `OkfDaemonManager`, `McpSupervisor`,
 `LedgerRegistry`, `GrantStore`, `WeaveControlClient`, secrets as `Arc<dyn SecretResolver>`)
-and adds `RunRegistry`, `DecisionRegistry` and `ToolCatalog` (lifted out of `silk-acp`);
-`silk-acp` and `silk-cli` run on it. Differences from the struct above:
-- **`onnx` is not built yet.** `OnnxSidecarManager` waits on four decisions: the refcount key,
-  which process a graph's device policy selects, where the `silk-onnx-serve` executable is
-  found, and how a process is stopped. It has no consumer before M-S10's `onnx_embedder`.
+and adds `OnnxSidecarManager`, `RunRegistry`, `DecisionRegistry` and `ToolCatalog` (lifted
+out of `silk-acp`); `silk-acp` and `silk-cli` run on it. Differences from the struct above:
+- **`onnx` is built** (`silk-runtime::onnx`), on the four decisions the earlier note listed
+  as open:
+  - *the refcount key* is the device the host **resolved** — `cpu`, `cuda` or `dml`, never
+    `auto`. The first `OnnxDevicePolicy::Auto` starts a host with `--device auto`, reads
+    `"device"` from `GET /health`, caches it in a `OnceLock<OnnxDevice>` and files the
+    process under that device; every later `auto` request and every explicit
+    `Cpu`/`Cuda`/`Dml` one shares it. The cold `auto` resolution is serialized
+    (`Inner::cold_auto`), so racing `auto` requests start one host, not two. A host is filed
+    under the device it reports (`Incoming::device()`), never under the device the caller asked
+    for, so a CPU host cannot take the CUDA slot. A `/health` answer with an unknown `device`
+    is refused rather than read as CPU;
+  - *where the executable is* is in this order: `OnnxConfig::exe` (a test's), else
+    `SILK_ONNX_SERVE` (a variable pointing at nothing is an error, not a fall-through),
+    else `<exe_dir>/`, `<exe_dir>/sidecars/` and — for a `cargo test` binary in `deps` —
+    `<exe_dir>/../`, else `<root>/bin/`, else `PATH`;
+  - *which build* is pinned twice: `<bin> --version` must report `embroider 0.16.1`
+    (`EXPECTED_EMBROIDER_VERSION`) before a process is bound, and its `/health` must agree
+    afterwards, because a host on another embroider serves other vectors and every `space`
+    a graph pinned would be a lie;
+  - *how it starts* is `Starting` claimed under the slot lock and run outside it, so
+    `status()` and the teardown never wait behind a start (up to `START_TIMEOUT`, 60 s).
+    Other callers wait on the slot's `changed` watch. A ticket stops a late start from
+    adopting a slot someone else took over. A start fails as soon as its child exits
+    (`try_wait` in `wait_health`), and a `--version` probe that exits non-zero is an error.
+    The child's stdout is drained after the `{url, pid}` line. A `Ready` slot checks
+    `try_wait()` before it hands out a lease, so a crashed host is replaced rather than
+    served;
+  - *how it stops* is `Ready -> Draining` under the slot lock (a caller that arrives then
+    waits and starts fresh). Then come `POST /admin/shutdown` with a per-host bearer token
+    (`--token-stdin`, 64 hex characters, never logged and never in a status row) and the
+    host's stdin closed, then `child.wait()`, then the Job Object / process group and a
+    reaped kill. All of this runs inside one budget: the courtesy call gets
+    `min(1 s, budget/2)`, and a 250 ms reserve is always left for the kill. Once
+    `shutdown()` starts, the manager is closing: new leases answer `ShuttingDown`, a start
+    in flight kills its child, and `kill_all()` kills and reaps whatever the bound cut
+    short, so nothing is left in `Draining`. Leases (`ensure_model`, `ensure_converter`) refcount the process;
+    `release()` unloads the pin and the last lease arms `onnx_idle` (600 s), which the
+    manager owns because hosts are started with `--idle 0`. A lease dropped without
+    `release()` still gives its pin back: `Drop` spawns the same release on the runtime's
+    handle. `ensure_model` answers `endpoint = {url}/views/{handle_id}/v1`, which is
+    okfgraph lane B's `endpoint_url`. Handle ids are `view-{n}`, never `v{n}`:
+    okfgraph's `ExternalReranker` strips `/v1` repeatedly (`trim_end_matches`), so
+    `.../views/v1/v1` would have lost the handle.
+  - The host is the two-tier pool `Engine` (`model_id, revision, precision, max_length`) +
+    `View` (`+ dim`), so views of one model at different widths share one session. One
+    lock (`Loaded`) holds both maps and both refcounts, so a pin, a new view and a retire
+    are each one decision, and an engine is removed only by `Arc::ptr_eq`. An `embedder` and
+    its `vision` partner are two models, so they share the **process**, not a session. Each
+    takes its own lease and handle: `image_endpoint_url = {url}/views/<vision_handle>/v1`.
+    A handle's `/v1/models` lists exactly its own row, because okfgraph's clients read row
+    0 only. The child is in a Job Object on Windows (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
+    so a Silk that crashes does not leave VRAM held) and in a process group on Unix. On
+    every OS it also stops itself when its stdin reaches EOF: the manager keeps the
+    `--token-stdin` pipe open for the child's whole life. This replaced
+    `PR_SET_PDEATHSIG`, which on Linux follows the spawning OS thread, not the process.
+    `kill_on_drop` covers a start that unwinds before the announcement.
 - **`sink` is a factory** (`SilkRuntime::run_sink()`): `RunSink` writes one file per run, so
   one shared sink would mix runs. **`pins`** is read through the catalog's `PinStore`, so
-  there is one pins file. **`grants`** is in memory; D35's `grants.json` is not written yet.
-  **`shutdown`** is the run registry's closing flag (no `tokio-util`).
+  there is one pins file. **`shutdown`** is the run registry's closing flag (no
+  `tokio-util`).
+- **`grants` is durable** (`RuntimeConfig::grants()`): `~/.weave/silk/grants.json`
+  (`RuntimeConfig::grants_file`), Python's file byte for byte, through
+  `silk_sandbox::open_grant_store_at` — an advisory `grants.json.lock` around a
+  same-directory temp-file rename, and an `mtime + len` cache that reloads when another
+  writer (the UI, Python Silk) moves the file. The cache remembers a stamp only after a read
+  that worked, and trusts it only once it is 2 s old, so neither a torn read nor a
+  same-length edit in one tick can stick. A `version > 1` is read as empty and never
+  downgraded. A non-integer `version` or a non-list `grants` counts as corrupt. A corrupt
+  file is kept as `grants.json.corrupt.<secs>-<seq>`, and only when a write replaces it.
+  Keys fold case on Windows, while the file keeps the canonical spelling. `Floor::Load` is refused in
+  `GrantStore::covers_scoped` as well as at the ask (defence in depth, D77), so a grant typed
+  into the file by hand still prompts. Grants are keyed by
+  `silk_sandbox::project_key` (the resolved project root, D10), which
+  `SilkRuntime::toolbox` binds with `ToolBox::with_project` — and the same call adds
+  `config.root` to the sandbox's protected directories, so no tool can write the gate that
+  guards it (D34). The same goes for `grants_file`, `pins_file` and `secrets_file` (and the
+  grants lock) when they are configured outside the root (`RuntimeConfig::state_paths`). A
+  subtree that contains a protected directory cannot be moved or deleted, so moving `~/.weave`
+  cannot carry the state directory out of its protection. A `RunRegistration` holds a
+  `silk_core::toolbox::RunGrantGuard`, and `RunRegistry::unregister` clears the run's grants
+  under the registry lock, so `AllowRun` dies with the run whether it ends, errors, cancels
+  or is simply dropped. A registration whose entry is already gone disarms its guard, so a
+  late drop cannot clear the grants of a successor that reuses the id.
 - **Runs.** `runs.start(spec)` returns a `RunRegistration`; its `spawn(lp, input)` gives the
   loop the registry's own `RunControl`, so a stop or the teardown always reaches it. Dropping
   the registration unregisters the run. `start` refuses a live id (`AlreadyRunning`) and
@@ -512,8 +589,12 @@ and adds `RunRegistry`, `DecisionRegistry` and `ToolCatalog` (lifted out of `sil
   preopens per sandbox on each load, with the pin and quarantine checked every time.
 - **Shutdown** runs the five steps with bounds (runs 2 s, decisions 1 s, MCP 2 s, sidecars
   5 s, ledgers 5 s) and returns a `ShutdownReport`; a second call returns the first report.
-  `shutdown_blocking()` serves Weave's window close. `status()` is a serde snapshot of every
-  manager for `silk.runtime.status`.
+  `shutdown_blocking()` serves Weave's window close. The sidecar step stops the llama pools,
+  the `silk-onnx-serve` hosts and the `okf` leases **concurrently** (`tokio::join!`) inside
+  its bound, and its detail names each count (`"0 llama pool(s) stopped; 1 onnx sidecar(s)
+  stopped; …"`). `status()` is a serde snapshot of every manager for
+  `silk.runtime.status`, including one `OnnxRow` per host and, under `grants`, the file
+  plus every `Grant` record (project-scoped) beside the tool names it always carried.
 - **Pins.** `cargo xtask pins` checks §3.3 invariant 2 for `silk-runtime` by name.
 
 ### 4.2 Actors
@@ -1422,7 +1503,12 @@ an optional download in the installer, per backend (CUDA 12 / Vulkan / CPU), pla
 ### 11.2 `silk-onnx-serve` (new binary, ~2–2.5k lines)
 
 ```text
-silk-onnx-serve --host 127.0.0.1 --port 0 --models-dir <cache> [--device cuda|dml|cpu] [--idle 600]
+silk-onnx-serve [--listen 127.0.0.1:0 | --host <h> --port <p>] [--cache-dir <hub cache>]
+                [--model <id>]... [--device auto|cpu|cuda] [--precision auto|fp32|fp16|int8|q8]
+                [--revision <rev>] [--dim <n>] [--max-length <n>] [--idle 600] [--token-stdin]
+  (as built; `--models-dir` is an alias of `--cache-dir`; Silk's manager starts hosts with
+   `--idle 0 --token-stdin`; the routes below are the original sketch, `main.rs --help` and
+   the crate README list the built ones, including `/views/{handle_id}/…`)
   GET  /health                      → {ok, ort_version, providers, loaded:[…]}
   GET  /v1/models                   → embroider ids + space pins (for okf "embed_identity=auto")
   POST /v1/embeddings               → OpenAI shape; model = embroider id
@@ -2264,7 +2350,7 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `c4112c7`) | each kind loads its V6 fixture; validators |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `ed7453d`) | each kind loads its V6 fixture; validators |
 | **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |
@@ -2303,8 +2389,9 @@ Not in the suite, unlike §19.3's list:
 
 1. ~~R5 outcome~~ — decided: macrame only (R5).
 2. ~~okfgraph 0.17 feature split~~ — decided 2026-11-29: upstream in OKFgraph first (R4).
-3. **Fixtures.** May `silk_test_v01.json` / `silk_test_v02.json` be copied into
-   `Silk/fixtures/v6/` (after a secret and path scan)?
+3. ~~Fixtures~~ — decided and done (2026-12-02): `silk_test_v01.json`,
+   `silk_test_v02.json` and their `README.md` are scrubbed (no secrets, no
+   absolute paths) and live in `weave/plugins/silk/fixtures/v6/`.
 4. ~~Agent kernel shape~~ — decided: detached runs (§15.3, §17.3); an upstream edit never
    cancels a run, it only marks the node *inputs changed* (decided 2026-11-29). Runs are
    cancelled only on purpose (§6.4.1).
