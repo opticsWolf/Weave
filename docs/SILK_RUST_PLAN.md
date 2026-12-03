@@ -490,7 +490,7 @@ closes MCP sessions, then stops sidecars (Job Objects make this certain even aft
 §11), then flushes the ledgers. Each step has a time bound (2 s for MCP, 5 s for sidecars),
 then moves on.
 
-**As built (Silk `c4112c7`, 2026-12-02; onnx sidecars, durable grants and their review fixes `c38cf3c`, 2026-12-03).**
+**As built (Silk `c4112c7`, 2026-12-02; onnx sidecars, durable grants and their review fixes `2878ccd`, 2026-12-03).**
 `crates/silk-runtime` holds the existing managers
 (`ModelRegistry` with `LlamaPoolManager`, `OkfDaemonManager`, `McpSupervisor`,
 `LedgerRegistry`, `GrantStore`, `WeaveControlClient`, secrets as `Arc<dyn SecretResolver>`)
@@ -596,6 +596,23 @@ out of `silk-acp`); `silk-acp` and `silk-cli` run on it. Differences from the st
   `silk.runtime.status`, including one `OnnxRow` per host and, under `grants`, the file
   plus every `Grant` record (project-scoped) beside the tool names it always carried.
 - **Pins.** `cargo xtask pins` checks §3.3 invariant 2 for `silk-runtime` by name.
+- **Open items and known limits** (from the 2026-12-03 review; come back here before they
+  matter):
+  - *Vision partner space vs. a pinned `max_length`.* A vision handle's
+    `text_partner_space` uses the partner's **registry** token ceiling, not the
+    `max_length` of the text lease its vectors are compared with: one view cannot see
+    another lease. Silk opens both leases from the same defaults, so they differ only when
+    a caller pins both with an explicit `max_length`. Then okfgraph's image pin would name
+    a space the text host does not serve. The fix would be for `/admin/load` on a vision
+    slot to take the partner's `max_length`. See the comment in
+    `bins/silk-onnx-serve/src/identity.rs` (`text_partner_space`).
+  - *okfgraph's `/v1` trim.* This needs nothing on Silk's side: handles are `view-{n}`. The
+    okfgraph one-line fix is filed under OKF-8 in `OKFGRAPH_INTEGRATION_PLAN.md`.
+  - *No Linux check on a dev machine.* There is no C cross toolchain here, so Linux is
+    first checked in CI. The 2026-12-03 fixes needed two CI rounds, both for test-only Unix
+    issues (shell quoting, exit-status wording, zombies; a Windows-only path prefix).
+  - *Closed:* M7's last window (a lease retaken while `release()` runs) is gone. `store`
+    reads `stop` under the slot lock and hands back what it refuses (Silk `8cbc497`).
 
 ### 4.2 Actors
 
@@ -2350,7 +2367,7 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `c38cf3c`) | each kind loads its V6 fixture; validators |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`) | each kind loads its V6 fixture; validators |
 | **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |

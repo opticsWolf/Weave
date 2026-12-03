@@ -501,6 +501,15 @@ collide. As built:
   (all of them must hold). The rules cover the external embed, image and rerank lanes.
 - `okf settings` alone prints the merged settings.
 
+**Follow-up (open, P2, found 2026-12-03).** `ExternalReranker::open` (`src/embed/external.rs`
+~1188) builds its base with `.trim_end_matches("/v1")`, which strips **repeatedly**. So an
+endpoint whose last path segment before `/v1` is itself `v1` loses both segments.
+`silk-onnx-serve` once named its first handle `v1` (`…/views/v1/v1` became `…/views`, and
+rerank and tokenize returned 404). Silk now names handles `view-{n}`, so Silk needs no okfgraph
+change. The okfgraph fix is one line: `strip_suffix("/v1")`, as `ExternalEmbedder::tokenize_url`
+already does, plus a test with a `…/v1/v1` endpoint. Silk keeps `view-` in any case, for
+okfgraph releases before that fix.
+
 ### OKF-9 (P1) — The SQLite producer stays, behind its feature
 
 The SQLite producer is a real feature (`okf produce --from sqlite`, delta-aware `sync` with
