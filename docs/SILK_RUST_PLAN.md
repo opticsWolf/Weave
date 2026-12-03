@@ -490,7 +490,7 @@ closes MCP sessions, then stops sidecars (Job Objects make this certain even aft
 §11), then flushes the ledgers. Each step has a time bound (2 s for MCP, 5 s for sidecars),
 then moves on.
 
-**As built (Silk `c4112c7`, 2026-12-02; onnx sidecars, durable grants and their review fixes `ed7453d`, 2026-12-03).**
+**As built (Silk `c4112c7`, 2026-12-02; onnx sidecars, durable grants and their review fixes `c38cf3c`, 2026-12-03).**
 `crates/silk-runtime` holds the existing managers
 (`ModelRegistry` with `LlamaPoolManager`, `OkfDaemonManager`, `McpSupervisor`,
 `LedgerRegistry`, `GrantStore`, `WeaveControlClient`, secrets as `Arc<dyn SecretResolver>`)
@@ -2350,7 +2350,7 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `ed7453d`) | each kind loads its V6 fixture; validators |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `c38cf3c`) | each kind loads its V6 fixture; validators |
 | **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |
