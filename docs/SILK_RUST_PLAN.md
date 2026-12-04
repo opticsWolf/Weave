@@ -1929,26 +1929,48 @@ checklist. Corrections and open items:
     `gguf_pool::eject` implemented across all 10 affected kernels. `silk.ensemble` and
     `silk.inference_settings` are reclassified as **Form C** (leaving only their 3
     `PresetBarWidget`/`BandsTableWidget` controls for M-S9b).
-- **Remaining items for M-S9b/c:**
-  1. **Knowledge graph Lanes B & C + custom `executable`:** Resolve wired ONNX/GGUF host
-     URLs via `SilkCx::runtime()` (`runtime.onnx.ensure_model` / `runtime.models.pools()`)
-     and support `DaemonOptions::exe` or remove custom binary override.
-  2. **Missing calls:**
-     - `POST /v1/convert` client and cache listing against `silk-onnx-serve` for the
-       document/Excel/JATS converters and converter-settings Check action.
-     - `silk.hf_download` Hub transfer behind §10.4's confirmation.
-  3. **Weave-side prerequisites (§17.3) & `SilkKernel::shape()`:** Detached runs in
-     `weave-core` + `weave-control` (`KernelOutput::Detached`, `LiveEffect::Complete`,
-     `Kernel::cancel_detached`) and `SilkKernel::shape()` mapped 1-to-1 to
-     `weave_core::node::Hooks` for `silk.model_fallback` and dynamic-port nodes.
-  4. **Form C controls (`silk.ensemble`, `silk.inference_settings`):** `x-silk.preset`
-     and `x-silk.bands` in `silk-gpui`.
-  5. **`PoolStatus` `Serialize` & live `cx.wait` tests:** Derive `Serialize` on
-     `PoolStatus` (or `silk_wire::PoolInfo`) and add tempdir `TaskLedger` + mock MCP
-     tests.
-  6. **Note on `inference_settings` sampler:** `ModelHandle` describes a model, not
-     sampling parameters; `gen_params` rides `silk.inference_settings`' own port rather
-     than riding `model_handle`.
+- **M-S9b completed (2026-12-04, Weave `ba40c37`, Silk `bef6450`):**
+  1. **Weave detached runs (§15.3 / §17.3, Weave `ba40c37`):** `weave-core` and
+     `weave-control` gained `KernelOutput::Detached { token }`, `LiveEffect::Complete` /
+     `DetachedOutcome`, `Context::live_handle() -> Option<LiveHandle>`,
+     `Kernel::cancel_detached`, `Engine::{is_detached, detached, inputs_changed,
+     finish_detached, cancel_detached, cancel_all_detached, predecessors}`, and
+     `Flight` / `Control` detached handling (`node.describe` carries `detached` &
+     `inputs_changed`, `graph.start` carries `detached`, 205 tests passing).
+  2. **Silk real services & `SilkKernel::shape()` (Silk `e4234c8`):** `SilkShape` /
+     `PortShape` + `SilkKernel::shape()` wired on `silk.model_fallback`; KG Lanes B
+     (shared ONNX lease pinning with release on unwire/lane switch) & C (GGUF pool);
+     `OnnxConverterLease` `POST /v1/convert` + `GET /v1/models` wired across the
+     document/Excel/JATS converters & settings Check; `silk.hf_download` preview/armed
+     Hub transfer; `PoolState`/`PoolStatus`/`AffinityReport` `Serialize`; live `cx.wait`
+     tempdir `TaskLedger` & MCP tests.
+  3. **All 7 Form C kinds + 0 `widget_class` (Silk `90a7b2a`):** `silk.toolbox`,
+     `silk.toolset`, `silk.role`, `silk.toolchain`, `silk.model`, `silk.classifier`, and
+     `silk.mcp_aggregator` landed, plus `silk.ensemble` & `silk.inference_settings`
+     upgraded to `x-silk.preset` / `x-silk.bands` (0 `"widget_class"` across all
+     declarations).
+  4. **`crates/silk-gpui` (§16, Silk `bc8abb8`):** Pure GPUI/Lace front end over
+     `SilkUiBackend` + `FakeBackend`: `AgentBodyView`, `RunQueueView`, `DecisionStrip`,
+     `StopEscalation`, `PromptComposer`, all six `x-silk.*` controls (`tool_tree`,
+     `hooks`, `preset`, `toolchains`, `bands`, `model_picker`), `DecisionInboxDock`,
+     `GrantManagerDock`, `NodeWhitelist`, and `AgentAccessMenu` (26 GPUI `TestAppContext`
+     view & control tests passing; `gpui-kit = "=0.8.0"` pinned to match Weave).
+  5. **Detached-run seam + final 3 Form R kinds (Silk `07a17bc` + `bef6450`):**
+     `ComputeOutcome::{Done, Detached}`, `DetachedOutcome`, `DetachedLive`,
+     `compute_or_detach`, `cancel_detached`, `on_pulse`, and `RecordingDetachedLive` in
+     `silk-nodes`; `silk.agent`, `silk.orchestrator` (roster + `list_workers` /
+     `delegate` / `delegate_parallel` + `RunControl::child` + shared `UsageLimits` +
+     `max_depth` 1..=8 & cycle guard), and `silk.prompt` (`chat` exec pulse protocol,
+     8 s press-twice stop, 50-entry history). **`PENDING = &[]`** — all **38/38** Silk
+     kinds (28 D + 7 C + 3 R = 40/40 V6 classes) registered; **1,367 passed / 0 failed**
+     across the full Silk workspace, `clippy --workspace --all-targets -- -D warnings`
+     clean, and `cargo xtask pins --weave` ok.
+- **Remaining items for M-S9c/d:**
+  1. Custom `okf` `executable` override (`DaemonOptions::exe` handover) if still desired.
+  2. `weave-silk` integration crate (§17.1), `silk.*` control namespace, and `weave-gpui
+     --features silk` shell tests (M-S9c).
+  3. **v7 Silk cleanup** (M-S9d): Silk-scoped V6 guard, remove V6 Silk migrations/fixtures,
+     add native v7 Silk fixtures, tag Silk v0.2.0, live by-eye pass.
 
 ---
 
@@ -2453,7 +2475,7 @@ Not in the suite, unlike §19.3's list:
 | M | Content | Gate |
 |---|---|---|
 | **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`; hardened in **M-S9a.1**, Silk `5b0d930`): canonical `ModelHandle`, `embedder_model` port #23, `events` sinks, Lane A `ensure_with`, `silk_okf::models` dedup, `--flash-attn on`, hardened `SilkCx::wait`, and all 40 standard widget controls converted to native kinds (`silk.ensemble` & `silk.inference_settings` reclassified Form C); `PENDING` = the 10 R/C classes (§15.4) | each kind loads its V6 fixture; validators; 562 tests green |
-| **M-S9b** (1 w) | Agent / Orchestrator / Prompt & remaining 7 R/C kernels; `silk-gpui` views + docks with `FakeBackend`; Weave §17.3 detached runs + `SilkKernel::shape()`; KG Lanes B/C; `/v1/convert` + HF download; `x-silk.preset` / `x-silk.bands`; `PoolStatus` `Serialize` + live ledger/MCP tests | view tests green |
+| **M-S9b** (1 w) | **Done** (Weave `ba40c37`, Silk `bef6450`): Weave §17.3 detached runs (`weave-core`/`weave-control`); `SilkKernel::shape()`, KG Lanes B/C, `/v1/convert` + HF download, `PoolStatus` `Serialize`, live ledger/MCP tests; all 7 Form C kinds + `x-silk.preset`/`x-silk.bands`; `crates/silk-gpui` §16 views, controls & docks (`FakeBackend`); detached-run/pulse seam + final 3 Form R kinds (`silk.agent`, `silk.orchestrator`, `silk.prompt`); `PENDING = &[]` (38/38 kinds, 40/40 V6 classes, 0 `widget_class`) | 205 Weave detached/engine/control tests green; 1,367 Silk workspace tests (incl. 26 `silk-gpui` view/control tests & 666 `silk-nodes` tests) green; `clippy --workspace -D warnings` & `xtask pins --weave` ok |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | **v7 Silk cleanup** (Silk-scoped V6 guard, remove V6 Silk migrations/scaffolding, add native v7 Silk fixtures); tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **Native v7 Silk graphs build, run, save, and reopen** in `weave-gpui.exe` with no Python installed (V6 Silk nodes cleanly rejected with explicit error; V6 stdlib/NumPy/Polars/Veil unaffected); multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev` |
 
