@@ -1864,6 +1864,74 @@ For each event of the run:
 - **Resident**: the node's kernel lives across evaluations (the transcript conv id, the
   engine and its pool session). `get_state` saves `{conv_id, history_fallback, …}`.
 
+### 15.4 What M-S9a found (2026-12-03)
+
+`crates/silk-nodes` holds the seam (§15.2), the registry, the §5.3 validators, the
+schema copy and the V6 fixture harness. It also holds the 28 form-D kinds. Each kind is
+held to its V6 class by `every_kind_mirrors_its_v6_class`, and every deliberate
+difference is a `PARITY_EXCEPTIONS` row that states its reason. `PENDING` is the 10 R/C
+classes (§15.1 rows 1, 2, 4, 6–9, 18, 32, 36). The crate's README is the "add a kind"
+checklist. Corrections and open items:
+
+- **§15.2 as built:**
+  - `declaration()` and `migrate_state` are associated functions, which a
+    `dyn SilkKernel` cannot call, so `KindEntry` carries the text and a
+    `fn(u32, Value) -> Value`.
+  - `SilkCx::detached` lets a kind that needs no resource run without a runtime.
+  - `SilkCx::wait(what, timeout, future)` is the one bridge from a sync `compute` to the
+    async runtime: it spawns, then waits on a channel with a bound, so it is safe on any
+    thread. No kernel calls `block_on`.
+  - `LiveSink::progress` takes `f64`; `weave_core::Context::progress` takes an `i32`, so
+    the adapter rounds.
+- **§15.1's In → Out column is shorthand.** The V6 references in
+  `crates/silk-nodes/reference/v6/declarations/` are the truth, and the parity test
+  enforces them. Rows that are wrong:
+  - Row 3 (Worker) leaves out `toolset`, `description` and `budget`.
+  - Row 11 (Task Hub) is `roots, event, refresh → plans_json, pending`.
+  - Row 12 (Plan Viewer) has four inputs and three outputs.
+  - Row 12's "sign-off `Action`s" no longer exist: D31–D33 removed parked sign-off, so
+    the viewer has only Refresh.
+- **§5 wire shapes:**
+  - **`PlanRef` on the wire** is Python's `{root, db_path, plan_id, label}`, not
+    §5.1's `{ledger, plan_id}`.
+  - **§5.3's `model_handle` example is wrong.** The validator checks `backend` plus
+    `model` or `pool`, as Python did; there is no `route` at the top level.
+- **Open, decide before M-S9b/c:**
+  1. **Model handles.** A serialised `silk_models::ModelHandle` (`{route: {...}, alias,
+     capabilities, ...}`) fails the `model_handle` validator, which follows Python's wire
+     form. The kinds emit the wire form. Either `silk-models` grows the wire form, or
+     `weave-silk` converts. Until one does, an Agent cannot run on a handle a loader
+     emits.
+  2. **The event port type.** V6 types every event port `dict`, and parity holds the
+     four event sinks to that; `silk-wire` has a real `events` type. Either the sinks
+     move to `events`, as four `inputs` exceptions, or the Agent publishes `dict`.
+     Otherwise this surfaces as a type mismatch at connect time.
+  3. **The schema rejects all 40 V6 declarations.** Python writes `role: INPUT`/`OUTPUT`
+     and `label: null`, and `weave-declaration-1` allows neither. Silk's own declarations
+     conform (they use `BIDIRECTIONAL` and omit `label`). Either the schema admits
+     Python's forms, or Python's exporter changes.
+  4. **The knowledge graph's lane handover.** The node serves only lane A on the default
+     bundle (`OkfDaemonManager::ensure`). Lane B, lane C or a custom bundle root is
+     refused (`LANE_HANDOVER`) until the run layer supplies the hosts' addresses for
+     `ensure_with`.
+  5. **Missing calls.**
+     - The document, Excel and JATS converters and the converter-settings Check action
+       need a `POST /v1/convert` client, and a cache listing, against silk-onnx-serve.
+       `ensure_converter` only leases the host.
+     - `silk.hf_download` needs the Hub transfer, behind §10.4's confirmation.
+     - Each of these returns a pinned `NodeError` that names the call.
+  6. **Python's `supports_tools` migration step can't be ported.** The api-1 → 2 rewrite
+     of `SilkModelEndpointNode` and the OpenCode pair read Python's `EndpointSettings`,
+     which Rust does not have, and the catalogue keeps no tool-calling answer (§10.5).
+     The saved value is kept.
+  7. **`PoolStatus` is not `Serialize`.** `pool_info` is spelled by hand in
+     `kinds/gguf_pool.rs` (`started_info` and `lazy_pool_info`, one key set). Either a
+     `Serialize` derive or a `PoolInfo` descriptor in `silk-wire` would remove the
+     hand-spelling.
+  8. **No live test of the plan read or the MCP connect.** They go through `cx.wait`,
+     and their bounds and detached sentences are tested, but no test runs them against a
+     live ledger or MCP server.
+
 ---
 
 ## 16. `silk-gpui`
@@ -2367,7 +2435,7 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`) | each kind loads its V6 fixture; validators |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`): all 28 D kinds, 40 V6 references and fixtures, `PENDING` = the 10 R/C classes; findings and open items in §15.4 | each kind loads its V6 fixture; validators |
 | **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
 | **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |
