@@ -1965,11 +1965,28 @@ checklist. Corrections and open items:
      kinds (28 D + 7 C + 3 R = 40/40 V6 classes) registered; **1,367 passed / 0 failed**
      across the full Silk workspace, `clippy --workspace --all-targets -- -D warnings`
      clean, and `cargo xtask pins --weave` ok.
-- **Remaining items for M-S9c/d:**
+- **M-S9c completed (2026-12-04, Weave `48105ff` + `3e974cc` + `2749070`):**
+  1. **Weave core & control seams (`48105ff`):** `Hooks::wants_pulse`/`on_pulse`,
+     `Hooks::wants_stream`/`on_stream` + `UiEffect::Stream` (live mid-run downstream
+     forwarding with 8-hop cycle guard), `Catalog` `meta.supersedes` lookup;
+     `weave-control 1.1-draft` methods `node.state`, `view.select`, `view.focus`,
+     `app.request_relaunch` (D79), optional `origin` undo-label prefixing on `graph.apply`,
+     and blessed `1.1-draft/methods.json` (with frozen `1.0` untouched).
+  2. **`crates/weave-silk` (`3e974cc` + `2749070`):** Single acyclic crate (`kinds`, `live`
+     with ≤ 30 Hz `CoalescingDetachedLive` + 10k-delta throughput test, `runtime` +
+     `native_session`/`native_plugins_session` + `shutdown_attached`, `control` `silk.*`
+     namespace over `Arc<SilkRuntime>` actors, optional `gpui` feature with cached
+     `HostSilkBackend` + `register_extensions` for all 3 bodies, 6 `x-silk.*` controls,
+     and 2 docks). Headless `weave-silk` links **0** GPUI/Lace crates.
+  3. **`weave-view` + `weave-gpui --features silk` (`2749070`):** `weave-view` stays
+     Silk-free (`Local::with_session` + `Stale` view/relaunch events); `weave-gpui` adds
+     opt-in `silk = ["dep:weave-silk", "weave-silk/gpui"]` (`default_extensions`,
+     `silk_client`, `SharedClient` avoiding render re-entrancy, `view.select`/`view.focus`,
+     D79 `app.request_relaunch` banner, clean runtime shutdown on close, and
+     `tests/silk_shell.rs`). Default `weave-gpui` links **0** `silk-*` crates.
+- **Remaining items for M-S9d:**
   1. Custom `okf` `executable` override (`DaemonOptions::exe` handover) if still desired.
-  2. `weave-silk` integration crate (§17.1), `silk.*` control namespace, and `weave-gpui
-     --features silk` shell tests (M-S9c).
-  3. **v7 Silk cleanup** (M-S9d): Silk-scoped V6 guard, remove V6 Silk migrations/fixtures,
+  2. **v7 Silk cleanup** (M-S9d): Silk-scoped V6 guard, remove V6 Silk migrations/fixtures,
      add native v7 Silk fixtures, tag Silk v0.2.0, live by-eye pass.
 
 ---
@@ -2476,7 +2493,7 @@ Not in the suite, unlike §19.3's list:
 |---|---|---|
 | **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`; hardened in **M-S9a.1**, Silk `5b0d930`): canonical `ModelHandle`, `embedder_model` port #23, `events` sinks, Lane A `ensure_with`, `silk_okf::models` dedup, `--flash-attn on`, hardened `SilkCx::wait`, and all 40 standard widget controls converted to native kinds (`silk.ensemble` & `silk.inference_settings` reclassified Form C); `PENDING` = the 10 R/C classes (§15.4) | each kind loads its V6 fixture; validators; 562 tests green |
 | **M-S9b** (1 w) | **Done** (Weave `ba40c37`, Silk `bef6450`): Weave §17.3 detached runs (`weave-core`/`weave-control`); `SilkKernel::shape()`, KG Lanes B/C, `/v1/convert` + HF download, `PoolStatus` `Serialize`, live ledger/MCP tests; all 7 Form C kinds + `x-silk.preset`/`x-silk.bands`; `crates/silk-gpui` §16 views, controls & docks (`FakeBackend`); detached-run/pulse seam + final 3 Form R kinds (`silk.agent`, `silk.orchestrator`, `silk.prompt`); `PENDING = &[]` (38/38 kinds, 40/40 V6 classes, 0 `widget_class`) | 205 Weave detached/engine/control tests green; 1,367 Silk workspace tests (incl. 26 `silk-gpui` view/control tests & 666 `silk-nodes` tests) green; `clippy --workspace -D warnings` & `xtask pins --weave` ok |
-| **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
+| **M-S9c** (0.5–1 w) | **Done** (Weave `2749070`): Weave §17.2/§17.3 seams (`Hooks::on_pulse`/`on_stream`, `Catalog` `supersedes`, `node.state`, `view.select`, `view.focus`, `app.request_relaunch`, `graph.apply` `origin`); `crates/weave-silk` (38 kinds, 23 types, 30 Hz `CoalescingDetachedLive`, `silk.*` control namespace, optional `gpui` feature with `HostSilkBackend` + `register_extensions`); `weave-view` (`Local::with_session`, Silk-free) + `weave-gpui --features silk` (D79 relaunch banner, `SharedClient`, clean shutdown, `tests/silk_shell.rs`) | Default `weave-gpui` (0 Silk crates) & headless `weave-silk` (0 GPUI crates) verified; 225 `weave-core`/`control`/`contracts` + 44 `weave-view` + 46 `weave-silk` (incl. 10k-delta throughput & `live_wiring`) + 65 plain `shell` + 65+5 `silk_shell` tests green; `cargo xtask pins --weave` ok |
 | **M-S9d** (0.5 w) | **v7 Silk cleanup** (Silk-scoped V6 guard, remove V6 Silk migrations/scaffolding, add native v7 Silk fixtures); tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **Native v7 Silk graphs build, run, save, and reopen** in `weave-gpui.exe` with no Python installed (V6 Silk nodes cleanly rejected with explicit error; V6 stdlib/NumPy/Polars/Veil unaffected); multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev` |
 
 ### After Phase 5
