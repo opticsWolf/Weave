@@ -35,6 +35,17 @@
 //! `Entity<T>` belongs to the `App` that made it — a `Send` bound on this crate's
 //! registries would be a promise no GPUI host can keep.
 //!
+//! **The window drawing it is part of the key** ([`view_key`]). Two windows of
+//! one `App` may show the same document — the same node uids — and an entity
+//! cached per uid alone would be one window's view, backed by one window's host,
+//! drawn in both: its `notify` would repaint the *other* window, which would
+//! notify again, and the pair would never settle. That is a repaint loop at full
+//! CPU in a live shell, and a `run_until_parked` that never returns in a test.
+//!
+//! A control is also only *told* what changed: `set_value` and `set_catalog` both
+//! notify, so a control handed the same value every frame is a repaint loop on
+//! its own ([`value_changed`], [`catalog_changed`]).
+//!
 //! The [`HostSilkBackend`] each view reads through is kept **with** it, under the
 //! same key ([`backend_for`]). A view holds the backend it was made with, so the
 //! `refresh` a renderer calls each frame must fill *that* one's snapshot: a fresh
@@ -405,6 +416,50 @@ thread_local! {
     /// view holds the one it was built with, so a frame's `refresh` must land on
     /// this one and not on a throwaway.
     static BACKENDS: RefCell<BTreeMap<String, Rc<HostSilkBackend>>> = const { RefCell::new(BTreeMap::new()) };
+    /// The value each cached control was last handed, under the control's key:
+    /// a frame that changes nothing calls nothing ([`value_changed`]).
+    static APPLIED: RefCell<BTreeMap<String, J>> = const { RefCell::new(BTreeMap::new()) };
+    /// The same, for a tool tree's catalog ([`catalog_changed`]).
+    static APPLIED_CATALOGS: RefCell<BTreeMap<String, ToolCatalogView>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The key a view is cached under: the window drawing it, then its own key
+/// (this module's note on identity).
+///
+/// Two windows of one `App` showing the same document name the same nodes, so a
+/// key of the uid alone would hand the second window the first one's view and
+/// backend — one window's view repainted by the other's frames, forever.
+fn view_key(window: &Window, key: &str) -> String {
+    format!("{}.{key}", window.window_handle().window_id().as_u64())
+}
+
+/// Whether *value* differs from the one the control cached under *key* was last
+/// handed, recording it either way.
+///
+/// `true` is "tell the view": `set_value` notifies, and a control notified every
+/// frame it is drawn is a repaint loop.
+fn value_changed(key: &str, value: &J) -> bool {
+    APPLIED.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if map.get(key) == Some(value) {
+            return false;
+        }
+        map.insert(key.to_string(), value.clone());
+        true
+    })
+}
+
+/// [`value_changed`] for a tool tree's catalog: `set_catalog` notifies too.
+fn catalog_changed(key: &str, catalog: &ToolCatalogView) -> bool {
+    APPLIED_CATALOGS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if map.get(key) == Some(catalog) {
+            return false;
+        }
+        map.insert(key.to_string(), catalog.clone());
+        true
+    })
 }
 
 /// The backend cached under *key*, or the one *make* builds: one per body, per
@@ -445,12 +500,17 @@ pub fn clear_cached_views() {
     clear(&INBOXES);
     clear(&GRANTS);
     BACKENDS.with(|cell| cell.borrow_mut().clear());
+    APPLIED.with(|cell| cell.borrow_mut().clear());
+    APPLIED_CATALOGS.with(|cell| cell.borrow_mut().clear());
 }
 
 /// How many views a host has cached (a test checks that clearing emptied them).
 #[cfg(test)]
 fn cached_views() -> usize {
     fn len<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>) -> usize {
+        slot.with(|cell| cell.borrow().len())
+    }
+    fn len_plain<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>) -> usize {
         slot.with(|cell| cell.borrow().len())
     }
     len(&AGENTS)
@@ -463,6 +523,8 @@ fn cached_views() -> usize {
         + len(&MODEL_VIEWS)
         + len(&INBOXES)
         + len(&GRANTS)
+        + len_plain(&APPLIED)
+        + len_plain(&APPLIED_CATALOGS)
 }
 
 /// The entity cached under *key*, or the one *make* builds: a body keeps its
@@ -472,14 +534,25 @@ fn cached<T: 'static>(
     key: &str,
     make: impl FnOnce() -> Entity<T>,
 ) -> Entity<T> {
+    cached_fresh(slot, key, make).0
+}
+
+/// [`cached`], saying whether it had to build the entity: one just built holds
+/// what it was handed, so a control need not be told its own first value (and
+/// must not be — the telling notifies, and a notify during a draw never parks).
+fn cached_fresh<T: 'static>(
+    slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>,
+    key: &str,
+    make: impl FnOnce() -> Entity<T>,
+) -> (Entity<T>, bool) {
     slot.with(|cell| {
         let mut map = cell.borrow_mut();
         if let Some(entity) = map.get(key) {
-            return entity.clone();
+            return (entity.clone(), false);
         }
         let entity = make();
         map.insert(key.to_string(), entity.clone());
-        entity
+        (entity, true)
     })
 }
 
@@ -556,22 +629,26 @@ impl BodyRenderer for SilkBodyRenderer {
         self.placement
     }
 
-    fn build(&self, ctx: &BodyCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+    fn build(&self, ctx: &BodyCtx, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
         let uid = ctx.node.uid.clone();
+        // Per window and node: two windows showing the same document show two
+        // transcripts of the same node, each reading its own window's session
+        // (this module's note on identity).
+        let key = view_key(window, &uid);
         // The backend the cached body already holds, so this frame's `refresh`
         // is the snapshot the body reads (see this module's note on identity).
-        let backend = backend_for(&format!("body:{uid}"), || HostSilkBackend::shared(ctx.host(), cx));
+        let backend = backend_for(&format!("body:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(Some(&uid), cx);
         if self.node_kind == PROMPT {
-            let composer = cached(&PROMPTS, &uid, || {
+            let composer = cached(&PROMPTS, &key, || {
                 let backend = backend.clone();
                 let uid = uid.clone();
                 cx.new(|cx| PromptComposer::new(backend, uid, cx))
             });
             return composer.into_any_element();
         }
-        let body: Entity<AgentBodyView> = cached(&AGENTS, &uid, || {
+        let body: Entity<AgentBodyView> = cached(&AGENTS, &key, || {
             let backend = backend.clone();
             let uid = uid.clone();
             cx.new(|cx| AgentBodyView::new(backend, uid, cx))
@@ -599,11 +676,11 @@ impl ControlRenderer for SilkControlRenderer {
         self.kind
     }
 
-    fn build(&self, ctx: &FieldCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+    fn build(&self, ctx: &FieldCtx, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
-        let key = control_key(ctx);
-        // Per node and field, as the view itself is cached: the tool tree a
-        // person opened is the one whose snapshot this frame refills.
+        // Per window, node and field, as the view itself is cached: the tool
+        // tree a person opened is the one whose snapshot this frame refills.
+        let key = view_key(window, &control_key(ctx));
         let backend = backend_for(&format!("control:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(Some(&ctx.uid), cx);
         let value = ctx.value().clone();
@@ -611,53 +688,89 @@ impl ControlRenderer for SilkControlRenderer {
         match self.kind {
             TOOL_TREE => {
                 let catalog = backend.tool_catalog_now(&ctx.uid, cx);
-                let tree = cached(&TOOL_TREES, &key, || {
+                let (tree, built) = cached_fresh(&TOOL_TREES, &key, || {
                     let (value, on_change, catalog) = (value.clone(), on_change.clone(), catalog.clone());
                     cx.new(|cx| ToolTree::new(catalog, value, on_change, cx))
                 });
-                // A catalog another window loaded since the last frame is the
-                // one the tree shows.
-                tree.update(cx, |tree, cx| tree.set_catalog(catalog, cx));
+                // A frame that changes neither the value nor the catalog says
+                // nothing: one just built already holds both, and every telling
+                // notifies (`set_catalog` and `set_value`), which during a draw
+                // is a repaint loop.
+                if built {
+                    catalog_changed(&key, &catalog);
+                    value_changed(&key, &value);
+                } else {
+                    // A catalog another window loaded since the last frame is
+                    // the one the tree shows.
+                    if catalog_changed(&key, &catalog) {
+                        tree.update(cx, |tree, cx| tree.set_catalog(catalog, cx));
+                    }
+                    if value_changed(&key, &value) {
+                        tree.update(cx, |tree, cx| tree.set_value(value, cx));
+                    }
+                }
                 tree.into_any_element()
             }
             HOOKS => {
                 let hooks = backend.hook_catalog_now(cx);
-                let popover = cached(&HOOKS_LIST, &key, || {
+                let (popover, built) = cached_fresh(&HOOKS_LIST, &key, || {
                     let (value, on_change, hooks) = (value.clone(), on_change.clone(), hooks.clone());
                     cx.new(|cx| HookPopover::new(hooks, value, on_change, cx))
                 });
+                if built {
+                    value_changed(&key, &value);
+                } else if value_changed(&key, &value) {
+                    popover.update(cx, |popover, cx| popover.set_value(value, cx));
+                }
                 popover.into_any_element()
             }
             PRESET => {
                 let names = presets(ctx);
-                let bar = cached(&PRESETS, &key, || {
+                let (bar, built) = cached_fresh(&PRESETS, &key, || {
                     let (value, on_change, names) = (value.clone(), on_change.clone(), names.clone());
                     cx.new(|cx| PresetBar::new(names, value, on_change, cx))
                 });
+                if built {
+                    value_changed(&key, &value);
+                } else if value_changed(&key, &value) {
+                    bar.update(cx, |bar, cx| bar.set_value(value, cx));
+                }
                 bar.into_any_element()
             }
             TOOLCHAINS => {
-                let list = cached(&TOOLCHAIN_VIEWS, &key, || {
+                let (list, built) = cached_fresh(&TOOLCHAIN_VIEWS, &key, || {
                     let (value, on_change) = (value.clone(), on_change.clone());
                     cx.new(|cx| ToolchainList::new(value, on_change, cx))
                 });
-                list.update(cx, |list, cx| list.set_value(value, cx));
+                if built {
+                    value_changed(&key, &value);
+                } else if value_changed(&key, &value) {
+                    list.update(cx, |list, cx| list.set_value(value, cx));
+                }
                 list.into_any_element()
             }
             BANDS => {
-                let table = cached(&BAND_VIEWS, &key, || {
+                let (table, built) = cached_fresh(&BAND_VIEWS, &key, || {
                     let (value, on_change) = (value.clone(), on_change.clone());
                     cx.new(|cx| BandsTable::new(value, on_change, cx))
                 });
-                table.update(cx, |table, cx| table.set_value(value, cx));
+                if built {
+                    value_changed(&key, &value);
+                } else if value_changed(&key, &value) {
+                    table.update(cx, |table, cx| table.set_value(value, cx));
+                }
                 table.into_any_element()
             }
             MODELS => {
-                let picker = cached(&MODEL_VIEWS, &key, || {
+                let (picker, built) = cached_fresh(&MODEL_VIEWS, &key, || {
                     let (value, on_change) = (value.clone(), on_change.clone());
                     cx.new(|cx| ModelPicker::new(Vec::new(), value, on_change, cx))
                 });
-                picker.update(cx, |picker, cx| picker.set_value(value, cx));
+                if built {
+                    value_changed(&key, &value);
+                } else if value_changed(&key, &value) {
+                    picker.update(cx, |picker, cx| picker.set_value(value, cx));
+                }
                 picker.into_any_element()
             }
             other => {
@@ -708,10 +821,12 @@ impl DockExtension for SilkDockExtension {
         self.id == DECISION_INBOX
     }
 
-    fn build(&self, ctx: &DockCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
+    fn build(&self, ctx: &DockCtx, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
-        let key = ctx.id.clone();
-        // A dock's entity is cached per id, so its backend is too: a decision
+        // Per window and dock id: two windows are two inboxes, each reading its
+        // own window's session.
+        let key = view_key(window, &ctx.id);
+        // A dock's entity is cached per key, so its backend is too: a decision
         // that arrives after the first frame reaches the dock that shows it.
         let backend = backend_for(&format!("dock:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(None, cx);
@@ -763,5 +878,33 @@ mod tests {
         BACKENDS.with(|cell| assert!(cell.borrow().is_empty(), "the backends go with the views"));
         clear_cached_views();
         assert_eq!(cached_views(), 0);
+    }
+
+    #[test]
+    fn a_control_is_told_only_what_changed() {
+        // The frame that builds a control records what it was handed; the frames
+        // after it say nothing until the value differs. `set_value` and
+        // `set_catalog` notify, and a control notified every frame it is drawn is
+        // a repaint loop.
+        clear_cached_views();
+        let key = "7.node\u{0}enabled_tools";
+        let value = json!({"enabled": ["read_file"], "search": ""});
+        assert!(value_changed(key, &value), "the first value is a change");
+        assert!(!value_changed(key, &value), "the same value is not told again");
+        assert!(!value_changed(key, &value.clone()), "nor is a copy of it");
+        let wider = json!({"enabled": ["read_file", "write_file"], "search": ""});
+        assert!(value_changed(key, &wider), "a new value is");
+        assert!(!value_changed(key, &wider), "and is not told twice");
+        assert!(value_changed("7.node\u{0}bands", &wider), "another field is another control");
+        assert!(value_changed("8.node\u{0}enabled_tools", &value), "another window is another control");
+
+        let catalog = ToolCatalogView::default();
+        assert!(catalog_changed(key, &catalog), "the first catalog is a change");
+        assert!(!catalog_changed(key, &catalog), "the same catalog is not told again");
+        assert!(!catalog_changed(key, &ToolCatalogView::default()), "equal is not a change");
+
+        clear_cached_views();
+        assert_eq!(cached_views(), 0, "clearing forgets what was told");
+        assert!(value_changed(key, &value), "so the next frame tells it again");
     }
 }

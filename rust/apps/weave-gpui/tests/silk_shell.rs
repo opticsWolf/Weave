@@ -436,45 +436,15 @@ fn v7_silk_fixtures_open_draw_and_round_trip(cx: &mut TestAppContext) {
         let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
         let mut s = open_silk(cx, &silk);
 
-        // The session opens with nothing on the floor: no ghost standing in for
-        // a class the catalog does not have, and no wire the engine refused.
+        // The session opens with nothing on the floor, and every node of it draws.
         let loaded = call(&mut s, "session.load", json!({ "text": text }));
-        let nodes = loaded["nodes"].as_array().expect("a node list").clone();
-        assert!(!nodes.is_empty(), "{name}: the fixture holds nodes");
-        assert_eq!(loaded["dropped_wires"], json!([]), "{name}: no dropped wire");
-        for node in &nodes {
-            assert_eq!(node["placeholder"], json!(false), "{name}: {} is a placeholder", node["uid"]);
-        }
-
-        fit(&mut s);
-        for node in &nodes {
-            let uid = node["uid"].as_str().expect("a uid");
-            let kind = node["kind"].as_str().expect("a kind");
-            assert!(
-                s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
-                "{name}: {uid} ({kind}) is drawn"
-            );
-            assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{name}: {uid} is a ghost");
-            // ... and every `x-silk.*` row this kind has is its own control, not
-            // the opaque fallback shell.
-            for (field, widget) in silk_controls(kind) {
-                let fallback = format!("node-field:{uid}:{field}:opaque");
-                assert!(
-                    s.vcx.debug_bounds(leak(fallback.clone())).is_none(),
-                    "{name}: {uid}.{field} ({widget}) fell back to {fallback}"
-                );
-            }
-        }
-        // The bodies and the registered controls draw where the fixture has them.
-        for body in bodies {
-            assert!(s.vcx.debug_bounds(body).is_some(), "{name}: {body} is drawn");
-        }
-        for control in controls {
-            assert!(s.vcx.debug_bounds(control).is_some(), "{name}: {control} is drawn");
-        }
+        drawn_by(&mut s, name, &loaded, bodies, controls);
         let opened = call(&mut s, "graph.describe", json!({}));
         let before = (nodes_of(&opened), wires_of(&opened));
-        let values: Vec<(String, J)> = nodes
+        assert!(!before.1.is_empty(), "{name}: the fixture wires its nodes");
+        let values: Vec<(String, J)> = loaded["nodes"]
+            .as_array()
+            .expect("a node list")
             .iter()
             .map(|node| {
                 let uid = node["uid"].as_str().expect("a uid").to_string();
@@ -482,28 +452,143 @@ fn v7_silk_fixtures_open_draw_and_round_trip(cx: &mut TestAppContext) {
                 (uid, params)
             })
             .collect();
-        assert!(!before.1.is_empty(), "{name}: the fixture wires its nodes");
 
-        // Saved, opened by a window of its own, drawn again: the same graph.
+        // Saved, opened by a window of its own, and drawn again — the reopened
+        // document is a document, not a list of ghosts: every node, every body
+        // and every control draws here too, with no hang in the sync that reads
+        // it back (M-S9d Wave 2b).
         let saved = call(&mut s, "session.save", json!({}))["text"].as_str().expect("a session").to_string();
-        // The file is closed before it is opened again, as a person does: one
-        // window holds one session at a time here.
+        // The file is closed before it is opened again, as a person does.
         drop(s);
         let mut fresh = open_silk(cx, &silk);
         let reopened = call(&mut fresh, "session.load", json!({ "text": saved }));
-        assert_eq!(reopened["dropped_wires"], json!([]), "{name}: no dropped wire on the way back");
-        assert!(
-            reopened["nodes"].as_array().expect("nodes").iter().all(|node| node["placeholder"] == json!(false)),
-            "{name}: no placeholder on the way back"
-        );
+        drawn_by(&mut fresh, name, &reopened, bodies, controls);
         // The reopened session holds the same graph: the same nodes, kind for
         // kind, the same wires port for port, and every saved value as it was.
         assert_eq!(nodes_of(&reopened), before.0, "{name}: the same nodes, kind for kind");
         let again = call(&mut fresh, "graph.describe", json!({}));
         assert_eq!(wires_of(&again), before.1, "{name}: the same wires, port for port");
         for (uid, params) in values {
+            // Each read here is a frame of its own: the values the window shows
+            // are the values it re-read, not a snapshot from before the redraw.
             assert_eq!(params_of(&mut fresh, &uid), params, "{name}: {uid}'s saved values");
+            assert!(
+                fresh.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
+                "{name}: {uid} is still drawn after the reads"
+            );
         }
+    }
+}
+
+/// Two windows of one `App`, the same document — the same node uids, the same
+/// `x-silk.*` rows — each drawing from its own session, and never the other's
+/// views (M-S9d Wave 2b).
+///
+/// The Silk view caches are thread-locals keyed by what they draw (a body by its
+/// node, a control by its node and field, a dock by its id). A key of the uid
+/// alone is *two windows' one view*: drawing it in the second window notifies the
+/// first, which draws and notifies the second back — a repaint loop that never
+/// parks, and one window's edits reaching the other's session. The key carries
+/// the window id for that reason ([`weave_silk::gpui::register_extensions`]'s
+/// renderers), and this test is what holds it: both fits return, both windows
+/// draw every node, and an edit in one window is not in the other.
+#[gpui_kit::test]
+fn two_windows_of_the_same_document_keep_their_own_views(cx: &mut TestAppContext) {
+    let silk = Silk::new("two-windows");
+    let name = "toolbox_role_agent";
+    let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+    let bodies = ["silk.agent_body"];
+    let controls = [
+        "silk.control.tool_tree",
+        "silk.control.hook_popover",
+        "silk.control.toolchain_list",
+        "silk.control.preset_bar",
+    ];
+
+    // The first window opens the document and draws it.
+    let mut a = open_silk(cx, &silk);
+    let first = call(&mut a, "session.load", json!({ "text": text }));
+    drawn_by(&mut a, name, &first, &bodies, &controls);
+    let uids: Vec<String> = first["nodes"]
+        .as_array()
+        .expect("a node list")
+        .iter()
+        .map(|node| node["uid"].as_str().expect("a uid").to_string())
+        .collect();
+
+    // A second window opens the same document: the same uids, its own session
+    // (and this one clears the caches the first window's views live in).
+    let mut b = open_silk(cx, &silk);
+    let second = call(&mut b, "session.load", json!({ "text": text }));
+    drawn_by(&mut b, name, &second, &bodies, &controls);
+
+    // The first window draws again, from views rebuilt after that clear, and
+    // neither window's fit has hung on the other's repaints.
+    drawn_by(&mut a, name, &first, &bodies, &controls);
+    for uid in &uids {
+        for (shell, which) in [(&mut a, "a"), (&mut b, "b")] {
+            assert!(
+                shell.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
+                "{uid} is drawn in window {which}"
+            );
+            assert!(
+                !shell.view.read_with(&shell.vcx, |w, _| w.canvas.is_ghost(uid)),
+                "{uid} is a ghost in window {which}"
+            );
+        }
+    }
+
+    // Each window's views read its own session: a node added in one is not in the
+    // other, and only the window that added it draws it.
+    let added = call(&mut a, "node.add", json!({ "kind": "silk.chat_display", "pos": [40.0, 900.0] }))["uid"]
+        .as_str()
+        .expect("a uid")
+        .to_string();
+    fit(&mut a);
+    fit(&mut b);
+    let counts = |s: &mut Shell| call(s, "graph.describe", json!({}))["nodes"].as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(counts(&mut a), uids.len() + 1, "the node is in the window that added it");
+    assert_eq!(counts(&mut b), uids.len(), "and not in the other window's session");
+    assert!(a.vcx.debug_bounds(leak(format!("node:{added}"))).is_some(), "window a draws it");
+    assert!(b.vcx.debug_bounds(leak(format!("node:{added}"))).is_none(), "window b does not");
+
+    // And the nodes both windows hold are still drawn, each with its own values.
+    for uid in &uids {
+        assert!(a.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{uid} still drawn in a");
+        assert!(b.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{uid} still drawn in b");
+    }
+}
+
+/// What a `session.load` answer must be, and what the window that loaded it must
+/// draw: no placeholder, no dropped wire, every node, every `x-silk.*` row as its
+/// own control (never the `:opaque` fallback shell), and the fixture's Form R
+/// bodies and Form C controls.
+fn drawn_by(s: &mut Shell, name: &str, loaded: &J, bodies: &[&str], controls: &[&str]) {
+    let nodes = loaded["nodes"].as_array().expect("a node list").clone();
+    assert!(!nodes.is_empty(), "{name}: the fixture holds nodes");
+    assert_eq!(loaded["dropped_wires"], json!([]), "{name}: no dropped wire");
+    for node in &nodes {
+        assert_eq!(node["placeholder"], json!(false), "{name}: {} is a placeholder", node["uid"]);
+    }
+    fit(s);
+    for node in &nodes {
+        let uid = node["uid"].as_str().expect("a uid");
+        let kind = node["kind"].as_str().expect("a kind");
+        assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{name}: {uid} ({kind}) is drawn");
+        assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{name}: {uid} is a ghost");
+        for (field, widget) in silk_controls(kind) {
+            let fallback = format!("node-field:{uid}:{field}:opaque");
+            assert!(
+                s.vcx.debug_bounds(leak(fallback.clone())).is_none(),
+                "{name}: {uid}.{field} ({widget}) fell back to {fallback}"
+            );
+        }
+    }
+    for body in bodies {
+        assert!(s.vcx.debug_bounds(leak(body.to_string())).is_some(), "{name}: {body} is drawn");
+    }
+    for control in controls {
+        assert!(s.vcx.debug_bounds(leak(control.to_string())).is_some(), "{name}: {control} is drawn");
     }
 }
 
