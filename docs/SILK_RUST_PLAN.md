@@ -1891,46 +1891,64 @@ checklist. Corrections and open items:
   - Row 12 (Plan Viewer) has four inputs and three outputs.
   - Row 12's "sign-off `Action`s" no longer exist: D31–D33 removed parked sign-off, so
     the viewer has only Refresh.
-- **§5 wire shapes:**
+- **§5 wire shapes (locked in M-S9a.1, 2026-12-04):**
   - **`PlanRef` on the wire** is Python's `{root, db_path, plan_id, label}`, not
     §5.1's `{ledger, plan_id}`.
-  - **§5.3's `model_handle` example is wrong.** The validator checks `backend` plus
-    `model` or `pool`, as Python did; there is no `route` at the top level.
-- **Open, decide before M-S9b/c:**
-  1. **Model handles.** A serialised `silk_models::ModelHandle` (`{route: {...}, alias,
-     capabilities, ...}`) fails the `model_handle` validator, which follows Python's wire
-     form. The kinds emit the wire form. Either `silk-models` grows the wire form, or
-     `weave-silk` converts. Until one does, an Agent cannot run on a handle a loader
-     emits.
-  2. **The event port type.** V6 types every event port `dict`, and parity holds the
-     four event sinks to that; `silk-wire` has a real `events` type. Either the sinks
-     move to `events`, as four `inputs` exceptions, or the Agent publishes `dict`.
-     Otherwise this surfaces as a type mismatch at connect time.
-  3. **The schema rejects all 40 V6 declarations.** Python writes `role: INPUT`/`OUTPUT`
-     and `label: null`, and `weave-declaration-1` allows neither. Silk's own declarations
-     conform (they use `BIDIRECTIONAL` and omit `label`). Either the schema admits
-     Python's forms, or Python's exporter changes.
-  4. **The knowledge graph's lane handover.** The node serves only lane A on the default
-     bundle (`OkfDaemonManager::ensure`). Lane B, lane C or a custom bundle root is
-     refused (`LANE_HANDOVER`) until the run layer supplies the hosts' addresses for
-     `ensure_with`.
-  5. **Missing calls.**
-     - The document, Excel and JATS converters and the converter-settings Check action
-       need a `POST /v1/convert` client, and a cache listing, against silk-onnx-serve.
-       `ensure_converter` only leases the host.
-     - `silk.hf_download` needs the Hub transfer, behind §10.4's confirmation.
-     - Each of these returns a pinned `NodeError` that names the call.
-  6. **Python's `supports_tools` migration step can't be ported.** The api-1 → 2 rewrite
-     of `SilkModelEndpointNode` and the OpenCode pair read Python's `EndpointSettings`,
-     which Rust does not have, and the catalogue keeps no tool-calling answer (§10.5).
-     The saved value is kept.
-  7. **`PoolStatus` is not `Serialize`.** `pool_info` is spelled by hand in
-     `kinds/gguf_pool.rs` (`started_info` and `lazy_pool_info`, one key set). Either a
-     `Serialize` derive or a `PoolInfo` descriptor in `silk-wire` would remove the
-     hand-spelling.
-  8. **No live test of the plan read or the MCP connect.** They go through `cx.wait`,
-     and their bounds and detached sentences are tested, but no test runs them against a
-     live ledger or MCP server.
+  - **Chat vs. Embedder wire split (Option A, locked):** `model_handle` is now strictly
+    `silk_models::ModelHandle` (`{route, alias, capabilities, context_len, pricing,
+    successor}`), validated by serde deserialization + `is_wired()`. Because
+    `ModelRoute::Chain(Vec<ModelHandle>)` cannot be internally tagged by serde, chains
+    are emitted as linked `ModelHandle::successor` links (which `flatten()` reads back
+    as the same ordered list). Embedding loaders (`silk.onnx_loader` embedding role,
+    `silk.embedder_loader`) and `silk.knowledge_graph.embedder` now use the dedicated
+    port type **`embedder_model`** (port #23 in `silk-wire`, no colour).
+  - **Event ports (locked):** The four event sinks (`silk.chat_display`,
+    `silk.hook_monitor`, `silk.plan_viewer`, `silk.task_hub`) now declare `events`
+    instead of `dict`.
+  - **Declaration schema (locked):** `weave-declaration-1` stays strict
+    (`BIDIRECTIONAL`, `label` omitted when absent). V6 reference files remain historical
+    snapshots.
+- **M-S9a.1 hardening (2026-12-04, Silk `5b0d930`):**
+  - **Knowledge Graph Lane A:** `silk-okf` re-exports `okfgraph::meta::models`;
+    `silk-nodes` links `silk-okf` and `tokio` (zero new transitive deps).
+    `silk.knowledge_graph` builds a validated `LaneConfig` and calls
+    `OkfDaemonManager::ensure_with` for all Lane A configs (`model_id`, `dim`, `device`,
+    `precision`, `bundle_root`), and refuses Lanes B/C, wired reranker/image hosts, and
+    custom `executable` overrides before touching the runtime.
+  - **`onnx_roles.rs` dedup:** Embedding, rerank, and vision tables come from
+    `silk_okf::models` (keeping Silk's default-first order and `DECIDE_MODELS`); `"int8"`
+    removed from `IMAGE_PRECISIONS`.
+  - **`silk.gguf_loader`:** Emits `["--flash-attn", "on"]` for `llama-server` b11361+.
+  - **`SilkCx::wait`:** Guards `block_in_place` by `RuntimeFlavor::MultiThread`, aborts
+    the spawned `JoinHandle` on timeout, and distinguishes `Disconnected` (panicked task)
+    from `Timeout`.
+  - **Native GPUI controls:** All 40 standard `"kind": "widget"` controls across 16
+    declarations converted (`SyncButton` ×15 → `action`, `PathHistoryPicker` ×12 &
+    `PathPickerWidget` ×6 → `path`, `QSlider` ×6 → `int`, `_SharedCombo` ×1 → `choice`),
+    with `btn_*` dropped from the four affected `migrate/*.rs` tables and `on_action` +
+    `gguf_pool::eject` implemented across all 10 affected kernels. `silk.ensemble` and
+    `silk.inference_settings` are reclassified as **Form C** (leaving only their 3
+    `PresetBarWidget`/`BandsTableWidget` controls for M-S9b).
+- **Remaining items for M-S9b/c:**
+  1. **Knowledge graph Lanes B & C + custom `executable`:** Resolve wired ONNX/GGUF host
+     URLs via `SilkCx::runtime()` (`runtime.onnx.ensure_model` / `runtime.models.pools()`)
+     and support `DaemonOptions::exe` or remove custom binary override.
+  2. **Missing calls:**
+     - `POST /v1/convert` client and cache listing against `silk-onnx-serve` for the
+       document/Excel/JATS converters and converter-settings Check action.
+     - `silk.hf_download` Hub transfer behind §10.4's confirmation.
+  3. **Weave-side prerequisites (§17.3) & `SilkKernel::shape()`:** Detached runs in
+     `weave-core` + `weave-control` (`KernelOutput::Detached`, `LiveEffect::Complete`,
+     `Kernel::cancel_detached`) and `SilkKernel::shape()` mapped 1-to-1 to
+     `weave_core::node::Hooks` for `silk.model_fallback` and dynamic-port nodes.
+  4. **Form C controls (`silk.ensemble`, `silk.inference_settings`):** `x-silk.preset`
+     and `x-silk.bands` in `silk-gpui`.
+  5. **`PoolStatus` `Serialize` & live `cx.wait` tests:** Derive `Serialize` on
+     `PoolStatus` (or `silk_wire::PoolInfo`) and add tempdir `TaskLedger` + mock MCP
+     tests.
+  6. **Note on `inference_settings` sampler:** `ModelHandle` describes a model, not
+     sampling parameters; `gen_params` rides `silk.inference_settings`' own port rather
+     than riding `model_handle`.
 
 ---
 
@@ -2067,26 +2085,25 @@ gate passes on the user's own V6 graphs (§20).
 
 ---
 
-## 18. V6 migration
+## 18. V6 migration → v7 Silk Cut Policy (Amended 2026-12-04)
 
+**Policy amendment (2026-12-04):** Rust Silk makes a clean **v7 break** for Silk graphs (while `weave-stdlib`, `weave-numpy`, `weave-polars`, and Veil retain full V6 compatibility). During M-S9a/M-S9b, V6 fixtures, `supersedes`, and `silk-nodes/src/migrate/*.rs` remain active strictly as a **temporary porting checklist** so no node control or behaviour is overlooked. Once all 38 Silk kinds are built and verified in GPUI (post-M-S9b/c), a dedicated **v7 Silk cleanup pass** adds a Silk-scoped version guard that cleanly rejects V6 Silk nodes/graphs with an explicit message, removes `src/migrate/*.rs`, the exported Python references, `tests/v6_fixtures.rs`, and `PARITY_EXCEPTIONS`, and replaces them with compact Rust-native v7 Silk integration fixtures.
+
+While the temporary V6 porting harness is active through M-S9b:
 - **Node class → kind**: through `supersedes` (§15.1). The two deprecated ONNX classes map
   to `silk.onnx_loader` with `role` set by `migrate_state`.
 - **Saved state** (`state` in the V6 file: `widget_data`, `node_state`, kind-specific keys
   such as `silk_agent.history` or `seen_tools`): each kind's `migrate_state(version, s)`
   maps V6 `widget_data` names to declaration control names. A table per kind sits in
   `silk-nodes/src/migrate/<kind>.rs`, with a test per kind over a fixture.
-- **Agent history**: V6 `silk_agent.history` is imported as a new transcript conversation
-  (when the ledger is on) or kept as the fallback history.
-- **Port types**: V6 connection type names are unchanged (`model_handle`, …).
-  `gguf_model` was renamed to `model_handle` on 2026-09-18; it is accepted as an alias.
+- **Port types**: `declaration::port_violations` accepts the two v7 narrowings
+  (`dict` → `events`, `model_handle` → `embedder_model`) plus `gguf_model` → `model_handle`.
 - **Ledger files**: Python-written `tasks.macrame` and `history.macrame` open as they are
   (§7.2). Python `.silk/tasks.db` (SQLite store) is converted once with
   `silk-cli migrate tasks` (R5).
 - **Secrets**: unchanged (`~/.weave/silk/secrets.json`, names in graphs).
-- **Fixtures**: `silk_test_v01.json`, `silk_test_v02.json` (in the Weave root, never
-  committed there) are copied, with the user's OK, into `Silk/fixtures/v6/` as the first
-  migration fixtures, after a scan for secrets and paths. Plus one fixture per kind,
-  generated from Python Silk by a one-off script under `--legacy`.
+- **Fixtures**: `fixtures/v6/` holds the scrubbed V6 sessions and per-kind fixtures until
+  replaced by v7 fixtures in the cleanup pass.
 
 ---
 
@@ -2435,10 +2452,10 @@ Not in the suite, unlike §19.3's list:
 
 | M | Content | Gate |
 |---|---|---|
-| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`): all 28 D kinds, 40 V6 references and fixtures, `PENDING` = the 10 R/C classes; findings and open items in §15.4 | each kind loads its V6 fixture; validators |
-| **M-S9b** (1 w) | Agent / Orchestrator / Prompt kernels; `silk-gpui` views + docks with `FakeBackend` | view tests green |
+| **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`; hardened in **M-S9a.1**, Silk `5b0d930`): canonical `ModelHandle`, `embedder_model` port #23, `events` sinks, Lane A `ensure_with`, `silk_okf::models` dedup, `--flash-attn on`, hardened `SilkCx::wait`, and all 40 standard widget controls converted to native kinds (`silk.ensemble` & `silk.inference_settings` reclassified Form C); `PENDING` = the 10 R/C classes (§15.4) | each kind loads its V6 fixture; validators; 562 tests green |
+| **M-S9b** (1 w) | Agent / Orchestrator / Prompt & remaining 7 R/C kernels; `silk-gpui` views + docks with `FakeBackend`; Weave §17.3 detached runs + `SilkKernel::shape()`; KG Lanes B/C; `/v1/convert` + HF download; `x-silk.preset` / `x-silk.bands`; `PoolStatus` `Serialize` + live ledger/MCP tests | view tests green |
 | **M-S9c** (0.5–1 w) | Weave: `weave-silk`, control namespace, new control methods (§17.3), `--features silk` | Weave's shell tests + new Silk shell tests green; streaming throughput test |
-| **M-S9d** (0.5 w) | Tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **The user's own V6 Silk graphs open and run** in `weave-gpui.exe` with no Python installed; multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev`; save and reopen |
+| **M-S9d** (0.5 w) | **v7 Silk cleanup** (Silk-scoped V6 guard, remove V6 Silk migrations/scaffolding, add native v7 Silk fixtures); tag **Silk v0.2.0**; Weave pins it; live by-eye pass | **Native v7 Silk graphs build, run, save, and reopen** in `weave-gpui.exe` with no Python installed (V6 Silk nodes cleanly rejected with explicit error; V6 stdlib/NumPy/Polars/Veil unaffected); multi-agent run streams; approvals via strip and dock; a WASM tool authored and hot-loaded via `weave-dev` |
 
 ### After Phase 5
 
