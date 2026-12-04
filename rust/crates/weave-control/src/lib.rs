@@ -702,11 +702,17 @@ fn node_summary(eng: &Engine, doc: &Document, id: NodeId) -> Result<J, RpcError>
         "uid": uid,
         "kind": eng.class_name(id)?,
         "title": eng.title(id)?,
-        // A job out (`graph.start`) shows as computing, as a Qt worker does.
+        // A job out (`graph.start`) shows as computing, as a Qt worker does;
+        // so does a run computing elsewhere (`KernelOutput::Detached`).
         "state": match eng.state(id)? {
             NodeState::Normal if eng.is_computing(id)? => NodeState::Computing.name(),
             state => state.name(),
         },
+        // Computing elsewhere, so no compute thread is held; and *inputs
+        // changed* when an edit came in while it runs (the node offers
+        // *stop and re-run*, the run is not cancelled).
+        "detached": eng.is_detached(id)?,
+        "inputs_changed": eng.inputs_changed(id)?,
         "dirty": eng.is_dirty(id)?,
         "pos": pair_json(meta.pos),
         "size": meta.size.map(pair_json),
@@ -869,6 +875,9 @@ pub struct Control {
     pub drafts: bool,
     /// Evaluation in the background (`graph.start`).
     flight: flight::Flight,
+    /// How long a blocking evaluation waits for a detached run above the
+    /// node it asks for (`flight::DETACHED_WAIT` unless set).
+    detached_wait: std::time::Duration,
 }
 
 impl Default for Control {
@@ -885,12 +894,94 @@ impl Control {
             log_limit: 10_000,
             drafts: weave_contracts::Policy::from_env().drafts,
             flight: flight::Flight::default(),
+            detached_wait: flight::DETACHED_WAIT,
         }
     }
 
     /// Whether `graph.start` has jobs computing now.
     pub fn evaluating(&self) -> bool {
         self.flight.busy()
+    }
+
+    /// The uids whose kernel runs elsewhere now (`KernelOutput::Detached`):
+    /// they hold no compute thread and no evaluation waits for them.
+    pub fn detached(&self) -> Vec<String> {
+        self.flight.detached_running()
+    }
+
+    /// How long a blocking evaluation waits for the detached runs above the
+    /// node it asks for before it names them and refuses (see
+    /// [`Control::await_detached`]).
+    pub fn with_detached_wait(mut self, wait: std::time::Duration) -> Self {
+        self.detached_wait = wait;
+        self
+    }
+
+    /// Wait, at most `detached_wait`, for the runs computing elsewhere above
+    /// the nodes in *uids* (`None`: every detached run) to end. A blocking
+    /// evaluation of a node downstream of one would otherwise read inputs
+    /// that are not settled yet; when they outlast the wait, the error names
+    /// them, so the caller can stop a run instead of waiting for it.
+    fn await_detached(
+        &mut self,
+        s: &mut dyn Session,
+        uids: Option<&[String]>,
+        method: &str,
+    ) -> Result<(), RpcError> {
+        if !s.runs_jobs() {
+            // A host that evaluates by itself owns its own waiting.
+            return Ok(());
+        }
+        let deadline = std::time::Instant::now() + self.detached_wait;
+        loop {
+            let mut blockers = Vec::new();
+            if let Some(uids) = uids {
+                let flight = &self.flight;
+                s.graph(&mut |eng, doc| {
+                    for uid in uids {
+                        let id = doc.resolve(eng, uid)?;
+                        blockers.extend(flight.detached_above(eng, id));
+                    }
+                    Ok(())
+                })?;
+            } else {
+                blockers = self.flight.detached_running();
+            }
+            if blockers.is_empty() {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                blockers.sort();
+                blockers.dedup();
+                return Err(RpcError::new(
+                    RpcError::REFUSED,
+                    format!(
+                        "{method}: the detached run of {} is still going; wait for it, or stop it, and try \
+                         again",
+                        blockers.join(", ")
+                    ),
+                ));
+            }
+            // Drain what the runs sent and apply their endings; the
+            // blocking call itself decides what runs (a tick here would
+            // start jobs it then has to wait for).
+            self.drain_output(s)?;
+            s.pause();
+        }
+    }
+
+    /// Drain the live frames of the jobs and runs out and apply their
+    /// endings, starting nothing.
+    fn drain_output(&mut self, s: &mut dyn Session) -> Result<(), RpcError> {
+        let mut drained = Vec::new();
+        let flight = &mut self.flight;
+        s.graph(&mut |eng, _doc| {
+            drained = flight.collect_with_live(eng).1;
+            Ok(())
+        })?;
+        self.log_live_updates(s, &drained);
+        self.collect_events(s);
+        Ok(())
     }
 
     /// Log an event of the control's own (not the engine's).
@@ -946,9 +1037,10 @@ impl Control {
 
     /// Advance active background jobs by draining live updates and finishing
     /// completed jobs. Returns `true` if any live update, start, or finish
-    /// occurred.
+    /// occurred. A detached run keeps the flight ticking while it lasts: its
+    /// live frames and its ending arrive on the same channel.
     pub fn tick(&mut self, s: &mut dyn Session) -> bool {
-        if !self.flight.busy() {
+        if !self.flight.busy() && self.flight.detached_running().is_empty() {
             return false;
         }
         let mut step = flight::Step::default();
@@ -1096,6 +1188,15 @@ impl Control {
         if method != "events.take" {
             self.collect_events(s);
         }
+        // An edit may stop a detached run (disabling, deleting, or stopping
+        // its node): what is reported running afterwards is what runs.
+        if self.specs().iter().any(|m| m.name == method && !m.read_only) {
+            let flight = &mut self.flight;
+            let _ = s.graph(&mut |eng, _doc| {
+                flight.forget_stopped(eng);
+                Ok(())
+            });
+        }
         result
     }
 
@@ -1122,6 +1223,22 @@ impl Control {
             "graph.evaluate" | "node.request" | "node.trigger" | "node.press" | "session.load" | "session.clear"
         ) {
             self.land(s)?;
+            // ... and, before reading a node's inputs, for the runs computing
+            // elsewhere above it: a detached run's outputs are not there yet.
+            // `Some(None)` waits for every run out (`graph.evaluate` of
+            // everything, whose downstream nodes have no inputs yet); `None`
+            // waits for nothing (a load replaces the graph).
+            let waiting: Option<Option<Vec<String>>> = match method {
+                "graph.evaluate" => Some(match p.get("roots") {
+                    None | Some(J::Null) => None,
+                    Some(_) => Some(uid_list_key(&p, "roots")?),
+                }),
+                "node.request" | "node.trigger" | "node.press" => Some(Some(vec![p.str("uid")?])),
+                _ => None,
+            };
+            if let Some(waiting) = waiting {
+                self.await_detached(s, waiting.as_deref(), method)?;
+            }
         }
         if matches!(method, "session.load" | "session.clear") {
             self.flight.reset();

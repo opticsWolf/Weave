@@ -1,0 +1,530 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Detached runs in the background scheduler (M-S9b, `SILK_RUST_PLAN.md`
+//! §15.3 / §17.3): a kernel hands its work to a run elsewhere and returns
+//! `KernelOutput::Detached`, so no compute-pool thread is held while it
+//! waits, the pool stays free for other nodes, the run's live frames and its
+//! ending reach `Flight`, an ending from a run the node no longer owns is
+//! dropped, and an upstream edit marks the node *inputs changed* instead of
+//! cancelling the run.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value as J};
+
+use weave_control::flight::Flight;
+use weave_control::native::NativeSession;
+use weave_control::{Control, RpcError, Session};
+use weave_core::declaration::Declaration;
+use weave_core::document::NodeFactory;
+use weave_core::engine::Engine;
+use weave_core::node::{
+    Context, DetachedOutcome, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, Role,
+};
+use weave_core::value::{Value, ValueMap};
+
+// ── a kind that runs elsewhere ───────────────────────────────────────
+
+/// What one detached node recorded: the tokens it was cancelled with, and
+/// how often it computed.
+#[derive(Clone, Default)]
+struct Record {
+    computed: Arc<AtomicUsize>,
+    cancelled: Arc<Mutex<Vec<String>>>,
+}
+
+/// `compute` starts a thread and returns at once; the thread shows `steps`
+/// frames and ends the run with the `tag`'s output. With no live channel (a
+/// blocking evaluation) it computes in line, as such a kernel must.
+#[derive(Clone)]
+struct Detacher {
+    steps: usize,
+    step_for: Duration,
+    record: Record,
+    state: Value,
+}
+
+impl Detacher {
+    fn new(steps: usize, step_for: Duration) -> (Self, Record) {
+        let record = Record::default();
+        (Detacher { steps, step_for, record: record.clone(), state: Value::None }, record)
+    }
+
+    fn tag(inputs: &ValueMap) -> String {
+        inputs.get("tag").and_then(Value::as_str).unwrap_or("run").to_string()
+    }
+}
+
+impl Kernel for Detacher {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        self.record.computed.fetch_add(1, Ordering::SeqCst);
+        let tag = Self::tag(inputs);
+        let Some(handle) = ctx.live_handle() else {
+            return Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(tag))])));
+        };
+        let (steps, step_for) = (self.steps, self.step_for);
+        let thread_tag = tag.clone();
+        std::thread::spawn(move || {
+            let tag = thread_tag;
+            for step in 0..steps {
+                std::thread::sleep(step_for);
+                handle.progress(((((step + 1) * 100) / steps.max(1)) as i32).min(99));
+                handle.display("status_text", Value::str(format!("{tag}:{step}")));
+                handle.stream("tokens", Value::str(format!("{tag}:{step}")));
+            }
+            handle.finish(DetachedOutcome::Complete {
+                outputs: ValueMap::from([("out".to_string(), Value::str(format!("{tag}-out")))]),
+                pulses: Vec::new(),
+                displays: vec![("status_text".to_string(), Value::str(format!("{tag}:done")))],
+                state: Some(Value::str(format!("{tag}-state"))),
+            });
+        });
+        Ok(KernelOutput::Detached { token: format!("token-{tag}") })
+    }
+
+    fn get_state(&self) -> Value {
+        self.state.clone()
+    }
+
+    fn set_state(&mut self, state: &Value) {
+        self.state = state.clone();
+    }
+
+    fn cancel_detached(&mut self, token: &str) {
+        self.record.cancelled.lock().unwrap().push(token.to_string());
+    }
+}
+
+fn detacher_spec(manual: bool) -> NodeSpec {
+    NodeSpec::new("Detacher")
+        .output("out", "string")
+        .param("tag", Role::Internal, Value::str("run"))
+        .param("status_text", Role::Display, Value::str("Idle"))
+        .manual(manual)
+}
+
+/// The node below a detached one: `out = "{in}+"`, counting its runs.
+fn doubler_spec() -> NodeSpec {
+    NodeSpec::new("Doubler").input("in", "string").output("out", "string")
+}
+
+/// A factory serving `Detacher` and `Doubler`, one `Record` per detacher.
+struct Factory {
+    steps: usize,
+    step_for: Duration,
+    runs: Arc<AtomicUsize>,
+    records: Arc<Mutex<Vec<Record>>>,
+}
+
+impl Factory {
+    fn new(steps: usize, step_for: Duration) -> Self {
+        Factory { steps, step_for, runs: Arc::default(), records: Arc::default() }
+    }
+
+    fn detacher(&self) -> (NodeSpec, Box<dyn Kernel>) {
+        let (kernel, record) = Detacher::new(self.steps, self.step_for);
+        self.records.lock().unwrap().push(record);
+        (detacher_spec(false), Box::new(kernel) as Box<dyn Kernel>)
+    }
+
+    fn doubler(&self) -> (NodeSpec, Box<dyn Kernel>) {
+        let runs = self.runs.clone();
+        let kernel = FnKernel(move |i: &ValueMap, _: &mut Context| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            let text = i.get("in").and_then(Value::as_str).unwrap_or_default().to_string();
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(format!("{text}+")))])))
+        });
+        (doubler_spec(), Box::new(kernel))
+    }
+}
+
+impl NodeFactory for Factory {
+    fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+        match class_name {
+            "Detacher" => Some(self.detacher()),
+            "Doubler" => Some(self.doubler()),
+            _ => None,
+        }
+    }
+}
+
+fn declarations() -> Vec<Declaration> {
+    vec![
+        Declaration::from_spec("Detacher", &detacher_spec(false)),
+        Declaration::from_spec("Doubler", &doubler_spec()),
+    ]
+}
+
+fn ok(c: &mut Control, s: &mut dyn Session, method: &str, params: J) -> J {
+    c.call(s, method, &params).unwrap_or_else(|e| panic!("{method} failed: {e}"))
+}
+
+fn call(c: &mut Control, s: &mut dyn Session, method: &str, params: J) -> Result<J, RpcError> {
+    c.call(s, method, &params)
+}
+
+/// Poll *cond* (ticking the scheduler on every turn: it drains live frames
+/// and applies run endings) until it holds, or panic after five seconds.
+fn until(s: &mut dyn Session, c: &mut Control, mut cond: impl FnMut(&mut Control, &mut dyn Session) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if cond(c, s) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the condition never held");
+        c.tick(s);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+// ── Flight: the pool is free while a run is out elsewhere ────────────
+
+#[test]
+fn a_detached_job_leaves_the_pool_free_while_another_node_computes_and_finishes() {
+    let mut eng = Engine::new();
+    let (det, _) = Detacher::new(6, Duration::from_millis(50));
+    let d = eng.add_node(&detacher_spec(false), Box::new(det));
+    let slow = NodeSpec::new("Slow").output("out", "string");
+    let s = eng.add_node(
+        &slow,
+        Box::new(FnKernel(|_: &ValueMap, _: &mut Context| {
+            std::thread::sleep(Duration::from_millis(120));
+            Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("slow"))])))
+        })),
+    );
+    let (duid, suid) = (eng.uid(d).unwrap().to_string(), eng.uid(s).unwrap().to_string());
+
+    let mut flight = Flight::default();
+    let first = flight.step(&mut eng);
+    assert_eq!(first.started.len(), 2, "both independent nodes start: {first:?}");
+    assert!(flight.busy(), "the pool holds both jobs");
+
+    // The detaching job came back at once: it is no longer a pool job.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !eng.is_detached(d).unwrap() {
+        assert!(Instant::now() < deadline, "the node never detached");
+        flight.step(&mut eng);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(flight.is_detached(d), "the run is the flight's, elsewhere");
+    assert_eq!(flight.detached_running(), [duid.clone()]);
+    assert!(!flight.running().contains(&duid), "it holds no compute thread: {:?}", flight.running());
+    assert_eq!(flight.detached_token(d), Some("token-run"));
+    assert!(flight.busy(), "the other node's job is still out");
+    assert!(eng.is_computing(s).unwrap());
+
+    // The pool drains: the slow node finished, the run elsewhere did not.
+    while flight.busy() {
+        assert!(Instant::now() < deadline, "the pool never drained");
+        flight.step(&mut eng);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(eng.cached(s, "out").unwrap(), Value::str("slow"), "the pool ran the other node");
+    assert!(flight.is_detached(d), "the detached run is unaffected");
+    assert_eq!(eng.cached(d, "out").unwrap(), Value::None, "and has no outputs yet");
+    assert!(!flight.busy(), "computing elsewhere is not computing here");
+    let _ = suid;
+}
+
+// ── Flight: live frames and the ending of a detached run ─────────────
+
+#[test]
+fn flight_drains_display_progress_and_stream_frames_from_a_detached_run() {
+    let mut eng = Engine::new();
+    let (det, _) = Detacher::new(6, Duration::from_millis(3));
+    let d = eng.add_node(&detacher_spec(false), Box::new(det));
+    let uid = eng.uid(d).unwrap().to_string();
+
+    let mut flight = Flight::default();
+    flight.step(&mut eng);
+    let mut live = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while eng.cached(d, "out").unwrap() == Value::None {
+        assert!(Instant::now() < deadline, "the run never ended");
+        live.extend(flight.step(&mut eng).live);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let mine: Vec<_> = live.iter().filter(|u| u.uid == uid).collect();
+    assert!(!mine.is_empty(), "no live updates for the detached node: {live:?}");
+    assert!(mine.iter().all(|u| u.run_gen == 1), "every frame carries the run's generation: {mine:?}");
+    assert!(
+        mine.iter().any(|u| u.displays.get("status_text").and_then(Value::as_str).is_some()),
+        "a display from the detached thread: {mine:?}"
+    );
+    assert!(mine.iter().any(|u| u.progress.is_some()), "a progress from it: {mine:?}");
+    let streams: Vec<&(String, Value)> = mine.iter().flat_map(|u| u.streams.iter()).collect();
+    assert!(!streams.is_empty(), "a stream from it: {mine:?}");
+    assert!(streams.iter().all(|(port, _)| port == "tokens"), "{streams:?}");
+
+    // The ending arrived and was applied by the same ticks.
+    assert_eq!(eng.cached(d, "out").unwrap(), Value::str("run-out"));
+    assert_eq!(eng.displays(d).unwrap()["status_text"], Value::str("run:done"));
+    assert_eq!(eng.kernel_state(d).unwrap(), Value::str("run-state"));
+    assert!(!flight.is_detached(d), "the run is over");
+    assert!(!eng.is_detached(d).unwrap(), "and the node no longer reports it");
+    assert!(flight.detached_running().is_empty());
+}
+
+#[test]
+fn a_completion_wakes_the_downstream_node_on_the_next_step_and_clears_detached() {
+    let mut eng = Engine::new();
+    let (det, _) = Detacher::new(2, Duration::from_millis(2));
+    let d = eng.add_node(&detacher_spec(false), Box::new(det));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_for_kernel = runs.clone();
+    let kernel = FnKernel(move |i: &ValueMap, _: &mut Context| {
+        runs_for_kernel.fetch_add(1, Ordering::SeqCst);
+        let text = i.get("in").and_then(Value::as_str).unwrap_or_default().to_string();
+        Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(format!("{text}+")))])))
+    });
+    let below = eng.add_node(&doubler_spec(), Box::new(kernel));
+    eng.connect(d, "out", below, "in", false).unwrap();
+    let duid = eng.uid(d).unwrap().to_string();
+
+    let mut flight = Flight::default();
+    let first = flight.step(&mut eng);
+    assert_eq!(first.started, [duid.clone()], "only the detached node starts");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut steps = Vec::new();
+    while eng.cached(d, "out").unwrap() == Value::None {
+        assert!(Instant::now() < deadline, "the run never ended");
+        steps.push(flight.step(&mut eng));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let applied = steps
+        .iter()
+        .find(|s| s.finished.contains(&duid))
+        .unwrap_or_else(|| panic!("the ending was never reported: {steps:?}"));
+    assert!(!applied.started.contains(&duid), "the run is reported finished, not started again: {applied:?}");
+    assert!(!flight.is_detached(d));
+    assert!(!eng.is_computing(d).unwrap(), "no longer computing");
+
+    // The node below reads the run's outputs afterwards.
+    while flight.busy() || eng.cached(below, "out").unwrap() == Value::None {
+        assert!(Instant::now() < deadline, "the node below never ran");
+        flight.step(&mut eng);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(eng.cached(below, "out").unwrap(), Value::str("run-out+"));
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_completion_from_a_run_the_node_no_longer_owns_is_dropped() {
+    let mut eng = Engine::new();
+    let (det, record) = Detacher::new(2, Duration::from_millis(2));
+    let d = eng.add_node(&detacher_spec(true), Box::new(det));
+    let mut flight = Flight::default();
+    // A manual node runs once, on the tick its flight was asked for it.
+    flight.run(&mut eng, d);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !eng.is_detached(d).unwrap() {
+        assert!(Instant::now() < deadline, "the node never detached");
+        flight.step(&mut eng);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    // Stopped mid-run: the ending that still comes is this node's no more.
+    assert!(flight.cancel_detached(&mut eng, d));
+    assert_eq!(*record.cancelled.lock().unwrap(), ["token-run"], "the token reached the kernel");
+    assert!(!flight.is_detached(d));
+    assert!(flight.detached_running().is_empty());
+
+    let settle = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < settle {
+        flight.step(&mut eng);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(eng.cached(d, "out").unwrap(), Value::None, "the stale ending was applied");
+    assert!(eng.is_dirty(d).unwrap(), "the node still runs again when asked");
+    assert!(flight.detached_running().is_empty());
+    assert_eq!(record.computed.load(Ordering::SeqCst), 1, "the stopped run is not restarted");
+
+    // The live handle a kernel handed out, and the run's own token.
+    let every = eng.cancel_all_detached();
+    assert_eq!(every, 0, "nothing is out");
+}
+
+// ── the control API ─────────────────────────────────────────────────
+
+#[test]
+fn graph_start_reports_a_detached_run_and_an_unrelated_evaluation_never_waits_for_it() {
+    let factory = Arc::new(Factory::new(4, Duration::from_millis(60)));
+    let mut s = NativeSession::new(factory, declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "chat"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Doubler"}))["uid"].as_str().unwrap().to_string();
+
+    let started = ok(&mut c, &mut s, "graph.start", json!({}));
+    assert!(
+        started["started"].as_array().unwrap().contains(&json!(uid)),
+        "the detached node started: {started}"
+    );
+    assert!(started.get("detached").is_some(), "graph.start names what runs elsewhere: {started}");
+
+    until(&mut s, &mut c, |c, s| ok(c, s, "node.describe", json!({"uid": uid}))["detached"] == json!(true));
+    assert_eq!(c.detached(), [uid.clone()]);
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(described["state"], "COMPUTING", "a run elsewhere shows as busy");
+    assert_eq!(described["detached"], json!(true));
+    assert_eq!(described["inputs_changed"], json!(false));
+
+    // No background job is out, so a blocking evaluation of another node
+    // returns at once instead of waiting for the run.
+    assert!(!c.evaluating(), "a detached run holds no background job");
+    let t0 = Instant::now();
+    let evaluated = ok(&mut c, &mut s, "graph.evaluate", json!({"roots": [other]}));
+    assert!(t0.elapsed() < Duration::from_millis(80), "graph.evaluate waited on the detached run");
+    assert!(evaluated["errors"].as_array().unwrap().is_empty());
+
+    // The ending applies on a tick and the outputs arrive.
+    until(&mut s, &mut c, |c, s| ok(c, s, "node.describe", json!({"uid": uid}))["detached"] == json!(false));
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(described["state"], "NORMAL");
+    assert!(c.detached().is_empty());
+    let out = ok(&mut c, &mut s, "node.cached", json!({"uid": uid, "port": "out"}));
+    assert_eq!(out["value"], "chat-out");
+}
+
+#[test]
+fn requesting_a_node_below_a_detached_run_waits_for_it_or_names_it() {
+    // Ends within the wait: the blocking request reads the run's outputs.
+    let factory = Arc::new(Factory::new(1, Duration::from_millis(40)));
+    let mut s = NativeSession::new(factory, declarations());
+    let mut c = Control::new().with_drafts(true);
+    let up = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "chat"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let below =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Doubler"}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "wire.connect", json!({"src": up, "output": "out", "dst": below, "input": "in"}));
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    let waited = ok(&mut c, &mut s, "node.request", json!({"uid": below, "port": "out"}));
+    assert_eq!(waited["value"], "chat-out+", "the request waited for the run's outputs");
+    assert_eq!(waited["state"], "NORMAL");
+
+    // Outlasts the wait: the error names the run that blocks it.
+    let factory = Arc::new(Factory::new(4, Duration::from_millis(120)));
+    let mut s = NativeSession::new(factory, declarations());
+    let mut c = Control::new().with_drafts(true).with_detached_wait(Duration::from_millis(40));
+    let slow = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "long"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let below =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Doubler"}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "wire.connect", json!({"src": slow, "output": "out", "dst": below, "input": "in"}));
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    let t0 = Instant::now();
+    let refused = call(&mut c, &mut s, "node.request", json!({"uid": below, "port": "out"})).unwrap_err();
+    assert_eq!(refused.code, RpcError::REFUSED);
+    assert!(
+        refused.message.contains(&slow) && refused.message.contains("detached run"),
+        "the error names the blocking run: {}",
+        refused.message
+    );
+    assert!(t0.elapsed() < Duration::from_secs(2), "the wait is bounded");
+
+    // Evaluating everything waits for every run out, and names the one that
+    // did not finish: nothing below it can read an input that is not there.
+    let refused = call(&mut c, &mut s, "graph.evaluate", json!({})).unwrap_err();
+    assert_eq!(refused.code, RpcError::REFUSED);
+    assert!(refused.message.contains(&slow), "{}", refused.message);
+
+    // Stopping the run lets the request through.
+    ok(&mut c, &mut s, "node.set_state", json!({"uid": slow, "state": "DISABLED"}));
+    assert!(c.detached().is_empty(), "a disabled node's run is stopped");
+}
+
+#[test]
+fn disabling_or_deleting_a_detached_node_stops_its_run_by_token() {
+    let factory = Arc::new(Factory::new(4, Duration::from_millis(80)));
+    let mut s = NativeSession::new(factory.clone(), declarations());
+    let mut c = Control::new().with_drafts(true);
+    let first = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "one"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let second = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "two"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    until(&mut s, &mut c, |c, _| c.detached().len() == 2);
+
+    ok(&mut c, &mut s, "node.set_state", json!({"uid": first, "state": "DISABLED"}));
+    assert_eq!(c.detached(), [second.clone()], "the disabled node's run is stopped");
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": first}));
+    assert_eq!(described["detached"], json!(false));
+    assert_eq!(described["state"], "DISABLED");
+
+    ok(&mut c, &mut s, "node.remove", json!({"uids": [second]}));
+    assert!(c.detached().is_empty(), "the deleted node's run is stopped");
+    let records = factory.records.lock().unwrap();
+    let mut tokens: Vec<String> = records.iter().flat_map(|r| r.cancelled.lock().unwrap().clone()).collect();
+    tokens.sort();
+    assert_eq!(tokens, ["token-one", "token-two"], "each run's own token reached its kernel");
+}
+
+#[test]
+fn an_edit_while_a_run_is_out_marks_inputs_changed_and_leaves_the_run_alone() {
+    let factory = Arc::new(Factory::new(3, Duration::from_millis(40)));
+    let mut s = NativeSession::new(factory.clone(), declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "chat"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    until(&mut s, &mut c, |c, _| c.detached() == [uid.clone()]);
+
+    // An edit of the node itself: *inputs changed*, and the run goes on.
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "tag", "value": "edited"}));
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(described["inputs_changed"], json!(true));
+    assert_eq!(described["detached"], json!(true), "an edit never cancels a detached run");
+    assert_eq!(described["state"], "COMPUTING");
+    assert!(factory.records.lock().unwrap()[0].cancelled.lock().unwrap().is_empty());
+
+    // The run ends with what it started with, and the flag clears.
+    until(&mut s, &mut c, |c, _| c.detached().is_empty());
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": uid}));
+    assert_eq!(described["inputs_changed"], json!(false));
+    assert_eq!(described["displays"]["status_text"], "chat:done");
+    let out = ok(&mut c, &mut s, "node.cached", json!({"uid": uid, "port": "out"}));
+    assert_eq!(out["value"], "chat-out", "the run kept the tag it started with");
+
+    // The ending wins: the node is done, not left dirty for the edit (a
+    // person decides to re-run it, as the plan's *stop and re-run* says).
+    assert_eq!(described["dirty"], json!(false));
+    let started = ok(&mut c, &mut s, "graph.start", json!({}));
+    assert!(started["started"].as_array().unwrap().is_empty(), "nothing re-runs by itself: {started}");
+}
+
+#[test]
+fn a_kernel_that_detaches_nonetheless_computes_in_line_when_a_blocking_evaluation_asks_for_it() {
+    let mut eng = Engine::new();
+    let d = eng.add_node(&detacher_spec(false), Box::new(Detacher::new(2, Duration::from_millis(20)).0));
+    // No live channel: `evaluate` runs the kernel in line (a kernel that
+    // wants to run elsewhere returns its outputs then).
+    eng.evaluate(d).unwrap();
+    assert!(!eng.is_detached(d).unwrap());
+    assert_eq!(eng.cached(d, "out").unwrap(), Value::str("run"));
+    // The same through the API, as a blocking evaluation does it.
+    let mut s = NativeSession::new(Arc::new(Factory::new(2, Duration::from_millis(20))), declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher"}))["uid"].as_str().unwrap().to_string();
+    ok(&mut c, &mut s, "graph.evaluate", json!({"roots": [uid]}));
+    let out = ok(&mut c, &mut s, "node.cached", json!({"uid": uid, "port": "out"}));
+    assert_eq!(out["value"], "run", "a blocking evaluation needs no run elsewhere");
+}

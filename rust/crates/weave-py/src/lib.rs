@@ -108,6 +108,8 @@ fn run_kernel<'py>(py: Python<'py>, kind: &str, inputs: &Bound<'py, PyDict>) -> 
             m
         }
         KernelOutput::Nothing => ValueMap::new(),
+        // A run elsewhere has no outputs to hand back here.
+        KernelOutput::Detached { .. } => ValueMap::new(),
     };
     let dict = PyDict::new(py);
     for (k, v) in map {

@@ -22,6 +22,17 @@
 //! poll). The blocking evaluations (`graph.evaluate`, `node.request`,
 //! `node.trigger`, an action) and a load wait for the jobs out first
 //! ([`Flight::collect`] until it is idle).
+//!
+//! **Detached runs** (`SILK_RUST_PLAN.md` §15.3): a kernel may hand its work
+//! to a run elsewhere and return `KernelOutput::Detached { token }` at once.
+//! That job leaves `Flight::running` and moves to `Flight::detached`, so
+//! the compute pool is free and [`Flight::busy`] -- what `collect`,
+//! `graph.evaluate`, a button and a load wait on -- does not count it. The
+//! node still shows as computing, its downstream still wait, and its live
+//! frames (`display`, `progress`, `stream`) drain as a job's do. When the
+//! task sends the run's ending (`LiveEffect::Complete`), `Flight` applies it
+//! on its next tick (`Engine::finish_detached`), checked against `run_gen`,
+//! so an ending from a run the node no longer owns is dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -37,6 +48,21 @@ struct RunningJob {
     uid: String,
     run_gen: u64,
 }
+
+/// A run a node's kernel started elsewhere (`KernelOutput::Detached`) and
+/// that has not ended yet: no compute-pool job, so nothing here holds a
+/// thread while it waits.
+#[derive(Clone, Debug)]
+struct DetachedJob {
+    uid: String,
+    run_gen: u64,
+    token: String,
+}
+
+/// How long a blocking evaluation waits for the detached runs above the
+/// node it asks for before it names them and gives up (see
+/// `Flight::detached_above`).
+pub const DETACHED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Coalesced live updates drained from running jobs during one [`Flight`] tick.
 #[derive(Clone, Debug)]
@@ -56,6 +82,8 @@ pub struct Flight {
     live_rx: Receiver<LiveFrame>,
     /// Jobs computing now, by node.
     running: HashMap<NodeId, RunningJob>,
+    /// Runs computing elsewhere, by node: the pool is free while they last.
+    detached: HashMap<NodeId, DetachedJob>,
     /// Nodes whose last background run failed: not started again until an
     /// edit ([`Flight::edited`]).
     failed: HashSet<NodeId>,
@@ -74,6 +102,7 @@ impl Default for Flight {
             live_tx,
             live_rx,
             running: HashMap::new(),
+            detached: HashMap::new(),
             failed: HashSet::new(),
             forced: HashSet::new(),
         }
@@ -85,7 +114,8 @@ impl Default for Flight {
 pub struct Step {
     /// The uids whose jobs started.
     pub started: Vec<String>,
-    /// The uids whose jobs finished and were applied.
+    /// The uids whose jobs finished and were applied, and those whose
+    /// detached runs ended and were applied.
     pub finished: Vec<String>,
     /// Coalesced mid-compute updates drained before applying finished jobs.
     pub live: Vec<LiveUpdate>,
@@ -97,11 +127,71 @@ impl Flight {
         !self.running.is_empty()
     }
 
-    /// The uids computing now.
+    /// The uids computing now on the pool.
     pub fn running(&self) -> Vec<String> {
         let mut uids: Vec<String> = self.running.values().map(|r| r.uid.clone()).collect();
         uids.sort();
         uids
+    }
+
+    /// Whether the node's last job handed its work to a run elsewhere
+    /// (`KernelOutput::Detached`) that has not ended yet.
+    pub fn is_detached(&self, id: NodeId) -> bool {
+        self.detached.contains_key(&id)
+    }
+
+    /// The uids running detached now (they hold no compute thread).
+    pub fn detached_running(&self) -> Vec<String> {
+        let mut uids: Vec<String> = self.detached.values().map(|d| d.uid.clone()).collect();
+        uids.sort();
+        uids
+    }
+
+    /// The detached run's token, for a host that shows it or logs it.
+    pub fn detached_token(&self, id: NodeId) -> Option<&str> {
+        self.detached.get(&id).map(|d| d.token.as_str())
+    }
+
+    /// The detached runs a blocking evaluation of *id* must wait for: the
+    /// node's own run, if it has one, and every run above it (transitively),
+    /// because their outputs are not there yet. The uids come back so the
+    /// caller can name them when it gives up waiting.
+    pub fn detached_above(&self, eng: &Engine, id: NodeId) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let mut seen: HashSet<NodeId> = HashSet::new();
+        let mut stack: Vec<NodeId> = vec![id];
+        while let Some(node) = stack.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            if let Some(run) = self.detached.get(&node) {
+                names.push(run.uid.clone());
+            } else {
+                stack.extend(eng.predecessors(node));
+            }
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Stop the node's detached run (`Engine::cancel_detached`, which calls
+    /// the kernel's hook) and forget it here. `false` when none was out.
+    pub fn cancel_detached(&mut self, eng: &mut Engine, id: NodeId) -> bool {
+        let stopped = eng.cancel_detached(id).unwrap_or(false);
+        self.detached.remove(&id);
+        stopped
+    }
+
+    /// Stop every detached run; how many were stopped.
+    pub fn cancel_all_detached(&mut self, eng: &mut Engine) -> usize {
+        let ids: Vec<NodeId> = self.detached.keys().copied().collect();
+        let mut stopped = 0;
+        for id in ids {
+            stopped += usize::from(self.cancel_detached(eng, id));
+        }
+        // A run the engine owns but this flight lost track of goes too.
+        stopped + eng.cancel_all_detached()
     }
 
     /// Whether *id* failed in the background and waits for an edit (or a
@@ -152,12 +242,31 @@ impl Flight {
         out
     }
 
-    fn drain_live(&mut self, eng: &mut Engine) -> Vec<LiveUpdate> {
+    /// The run out for *id*, on the pool or elsewhere.
+    fn active(&self, id: NodeId) -> Option<(String, u64)> {
+        if let Some(run) = self.running.get(&id) {
+            return Some((run.uid.clone(), run.run_gen));
+        }
+        self.detached.get(&id).map(|run| (run.uid.clone(), run.run_gen))
+    }
+
+    /// Drain the live frames of the runs out -- pool jobs and detached runs
+    /// alike -- coalescing the displays, progress and streams per node. A
+    /// run's ending (`LiveEffect::Complete`) is handed back for
+    /// [`Flight::apply_completion`], applied after the finished jobs are in:
+    /// a run that ends before the job that detached it came back is still
+    /// applied in the same tick.
+    fn drain_live(&mut self, eng: &mut Engine) -> (Vec<LiveUpdate>, Vec<LiveFrame>) {
         let mut by_node: HashMap<NodeId, usize> = HashMap::new();
         let mut out: Vec<LiveUpdate> = Vec::new();
+        let mut endings: Vec<LiveFrame> = Vec::new();
         while let Ok(frame) = self.live_rx.try_recv() {
-            let Some(active) = self.running.get(&frame.node) else { continue };
-            if active.run_gen != frame.run_gen || eng.wants_rerun(frame.node).unwrap_or(true) {
+            let Some((uid, run_gen)) = self.active(frame.node) else { continue };
+            if run_gen != frame.run_gen || eng.wants_rerun(frame.node).unwrap_or(true) {
+                continue;
+            }
+            if matches!(frame.effect, LiveEffect::Complete(_)) {
+                endings.push(frame);
                 continue;
             }
             if !eng.apply_live(&frame).unwrap_or(false) {
@@ -169,8 +278,8 @@ impl Flight {
                     let i = out.len();
                     by_node.insert(frame.node, i);
                     out.push(LiveUpdate {
-                        uid: active.uid.clone(),
-                        run_gen: active.run_gen,
+                        uid,
+                        run_gen,
                         displays: IndexMap::new(),
                         progress: None,
                         streams: Vec::new(),
@@ -189,23 +298,46 @@ impl Flight {
                 LiveEffect::Stream { port, value } => {
                     entry.streams.push((port, value));
                 }
+                LiveEffect::Complete(_) => {}
             }
         }
-        out
+        (out, endings)
+    }
+
+    /// Apply a detached run's ending: `Engine::finish_detached` drops it when
+    /// the node no longer owns that `run_gen`, and takes the run's outputs,
+    /// pulses and state when it does. The uid comes back so the tick reports
+    /// the node as finished, which is what wakes its downstream.
+    fn apply_completion(&mut self, eng: &mut Engine, frame: LiveFrame) -> Option<String> {
+        let LiveEffect::Complete(outcome) = frame.effect else { return None };
+        let run = self.detached.get(&frame.node)?.clone();
+        eng.finish_detached(frame.node, frame.run_gen, *outcome).ok()?;
+        self.detached.remove(&frame.node);
+        if eng.state(frame.node).ok() == Some(NodeState::Error) {
+            self.failed.insert(frame.node);
+        }
+        Some(run.uid)
     }
 
     /// Collect finished jobs and drain live mid-compute updates while finished
     /// jobs are still registered in `self.running`, so trailing frames emitted
-    /// right before `job.run()` returned are never dropped.
+    /// right before `job.run()` returned are never dropped. A detached run's
+    /// ending is applied after the jobs are in, so an ending that arrived
+    /// before the job that started it never reads a run the node did not own
+    /// yet.
     pub fn collect_with_live(&mut self, eng: &mut Engine) -> (Vec<String>, Vec<LiveUpdate>) {
         let mut finished_jobs = Vec::new();
         while let Ok(job) = self.rx.try_recv() {
             finished_jobs.push(job);
         }
-        let live = self.drain_live(eng);
+        let (live, endings) = self.drain_live(eng);
         let mut finished = Vec::new();
         for job in finished_jobs {
             finished.extend(self.apply(eng, job));
+        }
+        self.forget_stopped(eng);
+        for frame in endings {
+            finished.extend(self.apply_completion(eng, frame));
         }
         (finished, live)
     }
@@ -224,6 +356,13 @@ impl Flight {
         *self = Flight::default();
     }
 
+    /// Forget the detached runs the engine no longer owns: a node disabled,
+    /// deleted or stopped by an edit started nothing this flight waits for,
+    /// and no ending is coming for it.
+    pub fn forget_stopped(&mut self, eng: &Engine) {
+        self.detached.retain(|&id, _| eng.is_detached(id).unwrap_or(false));
+    }
+
     fn apply(&mut self, eng: &mut Engine, job: Job) -> Option<String> {
         let id = job.node();
         let active = self.running.remove(&id)?;
@@ -231,6 +370,15 @@ impl Flight {
         // failure (a cancelled kernel's, say) is not one to remember.
         let stale = eng.wants_rerun(id).unwrap_or(false);
         eng.finish(job);
+        // The kernel handed its work to a run elsewhere: no job holds the
+        // node any more -- the pool is free -- but the node counts as
+        // computing until that run's ending arrives.
+        if let Some(run) = eng.detached(id).ok().flatten() {
+            let token = run.token.clone();
+            let run_gen = run.run_gen;
+            self.detached.insert(id, DetachedJob { uid: active.uid.clone(), run_gen, token });
+            return Some(active.uid);
+        }
         if !stale && eng.state(id).ok() == Some(NodeState::Error) {
             self.failed.insert(id);
         }
@@ -249,11 +397,12 @@ impl Flight {
                 && (self.forced.contains(&id)
                     || (!eng.is_manual(id).unwrap_or(true) && !self.failed.contains(&id)))
         };
-        // Everything below a node that is still to run, or running, waits.
+        // Everything below a node that is still to run, running, or running
+        // detached, waits: a detached run's outputs are not there yet.
         let mut waiting: HashSet<NodeId> = HashSet::new();
         let mut stack: Vec<NodeId> = Vec::new();
         for &id in &ids {
-            if to_run(id) || self.running.contains_key(&id) {
+            if to_run(id) || self.running.contains_key(&id) || self.detached.contains_key(&id) {
                 stack.extend(eng.successors(id));
             }
         }
@@ -273,5 +422,11 @@ impl Flight {
 
 /// `graph.start`'s answer.
 pub fn report(step: &Step, flight: &Flight) -> J {
-    json!({"started": step.started, "finished": step.finished, "running": flight.running()})
+    json!({
+        "started": step.started,
+        "finished": step.finished,
+        "running": flight.running(),
+        // Runs elsewhere: they hold no compute thread and no tick waits.
+        "detached": flight.detached_running(),
+    })
 }

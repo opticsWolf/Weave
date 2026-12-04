@@ -1070,3 +1070,299 @@ fn slow_task_emits_live_progress_and_status_text_mid_compute() {
     eng.finish(job);
     assert_eq!(eng.progress(n).unwrap(), 100);
 }
+
+// ── detached runs (M-S9b, SILK_RUST_PLAN.md §15.3 / §17.3) ───────────
+
+mod detached {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use weave_core::engine::{DetachedRun, Engine, NodeId};
+    use weave_core::node::{
+        Context, DetachedOutcome, FnKernel, Kernel, KernelError, KernelOutput, LiveEffect, LiveFrame,
+        NodeSpec, NodeState, Role,
+    };
+    use weave_core::value::{Value, ValueMap};
+
+    /// The tokens `Kernel::cancel_detached` was called with.
+    type Cancelled = Arc<Mutex<Vec<String>>>;
+
+    /// A kernel that hands its work to a thread and returns at once: the
+    /// thread shows `steps` frames, then ends the run with `tag` as its
+    /// output and `tag-state` as the kernel state it keeps. With no live sink
+    /// (a blocking evaluation) it computes in line.
+    struct Detacher {
+        tag: String,
+        steps: usize,
+        step_for: Duration,
+        state: Value,
+        runs: Arc<AtomicUsize>,
+        cancelled: Cancelled,
+    }
+
+    impl Detacher {
+        fn new(tag: &str, steps: usize) -> (Self, Cancelled) {
+            let cancelled: Cancelled = Arc::default();
+            let me = Detacher {
+                tag: tag.into(),
+                steps,
+                step_for: Duration::from_millis(2),
+                state: Value::str(format!("{tag}-state")),
+                runs: Arc::new(AtomicUsize::new(0)),
+                cancelled: cancelled.clone(),
+            };
+            (me, cancelled)
+        }
+    }
+
+    impl Kernel for Detacher {
+        fn compute(&mut self, _: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            let Some(handle) = ctx.live_handle() else {
+                // No live channel: nothing would ever end the run.
+                return Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(&self.tag))])));
+            };
+            let (tag, steps, step_for) = (self.tag.clone(), self.steps, self.step_for);
+            std::thread::spawn(move || {
+                for step in 0..steps {
+                    std::thread::sleep(step_for);
+                    handle.progress((((step + 1) * 100) / steps.max(1)) as i32);
+                    handle.display("status", Value::str(format!("{tag}:{step}")));
+                    handle.stream("tokens", Value::str(format!("{tag}:{step}")));
+                }
+                handle.finish(DetachedOutcome::Complete {
+                    outputs: ValueMap::from([("out".to_string(), Value::str(&tag))]),
+                    pulses: Vec::new(),
+                    displays: vec![("status".to_string(), Value::str(format!("{tag}:done")))],
+                    state: Some(Value::str(format!("{tag}-state"))),
+                });
+            });
+            Ok(KernelOutput::Detached { token: format!("run-{}", self.tag) })
+        }
+
+        fn get_state(&self) -> Value {
+            self.state.clone()
+        }
+
+        fn set_state(&mut self, state: &Value) {
+            self.state = state.clone();
+        }
+
+        fn cancel_detached(&mut self, token: &str) {
+            self.cancelled.lock().unwrap().push(token.to_string());
+        }
+    }
+
+    /// The node below a detached one: `out = in!`, counting its runs.
+    fn downstream(eng: &mut Engine, runs: Arc<AtomicUsize>) -> NodeId {
+        let spec = NodeSpec::new("Add").input("in", "string").output("out", "string");
+        eng.add_node(
+            &spec,
+            Box::new(FnKernel(move |i: &ValueMap, _: &mut Context| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                let text = i.get("in").and_then(Value::as_str).unwrap_or_default().to_string();
+                Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str(format!("{text}!")))])))
+            })),
+        )
+    }
+
+    /// Run the node's job to completion on this thread and apply it.
+    fn evaluate(eng: &mut Engine, id: NodeId, live: &std::sync::mpsc::Sender<LiveFrame>) {
+        let Some(mut job) = eng.prepare_live(id, live.clone()).unwrap() else { panic!("no job") };
+        job.run();
+        eng.finish(job);
+    }
+
+    #[test]
+    fn a_detached_kernel_keeps_the_node_busy_and_its_ending_fills_the_outputs() {
+        let mut eng = Engine::new();
+        let (kernel, _) = Detacher::new("chat", 3);
+        let runs = kernel.runs.clone();
+        let spec = NodeSpec::new("Detacher").output("out", "string").param(
+            "status",
+            Role::Display,
+            Value::str("Idle"),
+        );
+        let n = eng.add_node(&spec, Box::new(kernel));
+        let (tx, rx) = std::sync::mpsc::channel();
+
+        evaluate(&mut eng, n, &tx);
+
+        assert!(eng.is_detached(n).unwrap(), "the node runs elsewhere");
+        assert!(eng.is_computing(n).unwrap(), "and shows as computing");
+        assert_eq!(eng.state(n).unwrap(), NodeState::Normal);
+        assert!(eng.is_dirty(n).unwrap(), "its outputs are not there yet");
+        assert_eq!(eng.detached(n).unwrap().map(|r| r.token.as_str()), Some("run-chat"));
+        assert_eq!(eng.cached(n, "out").unwrap(), Value::None, "no output until the run ends");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        // Computed once: a second prepare while the run is out is refused.
+        assert!(eng.prepare_live(n, tx.clone()).unwrap().is_none());
+
+        // The frames the task sent carry the job's run_gen and apply.
+        let gen = eng.run_gen(n).unwrap();
+        let mut ending = None;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while ending.is_none() {
+            assert!(Instant::now() < deadline, "the run never ended");
+            let Ok(frame) = rx.recv_timeout(Duration::from_secs(10)) else { panic!("no frame") };
+            assert_eq!((frame.node, frame.run_gen), (n, gen));
+            match frame.effect {
+                LiveEffect::Complete(outcome) => ending = Some(*outcome),
+                _ => assert!(eng.apply_live(&frame).unwrap(), "an active detached run applies"),
+            }
+        }
+        assert_eq!(eng.progress(n).unwrap(), 100);
+        assert_eq!(eng.displays(n).unwrap()["status"], Value::str("chat:2"));
+        assert_eq!(eng.take_streams(n).unwrap().len(), 3);
+
+        let ending = ending.expect("the run ended");
+        assert!(eng.finish_detached(n, gen, ending).unwrap(), "the ending applies");
+        assert!(!eng.is_detached(n).unwrap());
+        assert!(!eng.is_computing(n).unwrap());
+        assert!(!eng.is_dirty(n).unwrap(), "done: the node is clean");
+        assert_eq!(eng.cached(n, "out").unwrap(), Value::str("chat"));
+        assert_eq!(eng.displays(n).unwrap()["status"], Value::str("chat:done"));
+        assert_eq!(eng.kernel_state(n).unwrap(), Value::str("chat-state"), "the run's state is kept");
+        // A second ending for the same generation has nothing to apply to.
+        assert!(!eng.finish_detached(n, gen, DetachedOutcome::done(ValueMap::new())).unwrap());
+    }
+
+    #[test]
+    fn a_stale_ending_is_dropped_and_a_stopped_run_stays_the_nodes_until_it_stops() {
+        let mut eng = Engine::new();
+        let (kernel, _) = Detacher::new("first", 1);
+        let spec = NodeSpec::new("Detacher").output("out", "string");
+        let n = eng.add_node(&spec, Box::new(kernel));
+        let (tx, rx) = std::sync::mpsc::channel();
+        evaluate(&mut eng, n, &tx);
+        let gen = eng.run_gen(n).unwrap();
+
+        // An ending from another generation of the node.
+        assert!(!eng.finish_detached(n, gen + 7, DetachedOutcome::done(ValueMap::new())).unwrap());
+        assert!(eng.is_detached(n).unwrap(), "the run out is still the node's");
+        assert_eq!(eng.cached(n, "out").unwrap(), Value::None);
+
+        // Stopped: the run is no longer the node's, and the ending the task
+        // still sends is dropped.
+        assert!(eng.cancel_detached(n).unwrap());
+        assert!(!eng.is_detached(n).unwrap());
+        assert!(!eng.is_computing(n).unwrap());
+        assert!(eng.is_dirty(n).unwrap(), "a stopped run leaves the node to run again");
+        let late = rx.iter().find(|f| matches!(f.effect, LiveEffect::Complete(_)));
+        let late = late.expect("the task still sends its ending");
+        let LiveEffect::Complete(outcome) = late.effect else { unreachable!() };
+        assert!(!eng.finish_detached(n, late.run_gen, *outcome).unwrap());
+        assert_eq!(eng.cached(n, "out").unwrap(), Value::None);
+        assert!(!eng.cancel_detached(n).unwrap(), "nothing left to stop");
+    }
+
+    #[test]
+    fn an_upstream_edit_marks_a_detached_node_inputs_changed_and_never_cancels_it() {
+        let mut eng = Engine::new();
+        let up = eng.add_node(
+            &NodeSpec::new("Src").output("out", "string").param("v", Role::Internal, Value::str("one")),
+            Box::new(FnKernel(|i: &ValueMap, _: &mut Context| {
+                Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), i["v"].clone())])))
+            })),
+        );
+        let (kernel, cancelled) = Detacher::new("chat", 1);
+        let spec = NodeSpec::new("Detacher").input("in", "string").output("out", "string");
+        let n = eng.add_node(&spec, Box::new(kernel));
+        eng.connect(up, "out", n, "in", false).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        evaluate(&mut eng, n, &tx);
+        assert!(eng.is_detached(n).unwrap());
+
+        // An upstream edit: *inputs changed*, and the run is left alone.
+        eng.set_param(up, "v", Value::str("two")).unwrap();
+        assert!(eng.inputs_changed(n).unwrap(), "the node shows inputs changed");
+        assert!(!eng.wants_rerun(n).unwrap(), "a detached run is never stale");
+        assert!(eng.is_detached(n).unwrap(), "the run goes on");
+        assert!(cancelled.lock().unwrap().is_empty(), "no cancel hook was called");
+
+        // The run's ending clears it.
+        let gen = eng.run_gen(n).unwrap();
+        assert!(eng.finish_detached(n, gen, DetachedOutcome::done(ValueMap::new())).unwrap());
+        assert!(!eng.inputs_changed(n).unwrap());
+    }
+
+    #[test]
+    fn disabling_deleting_or_stopping_a_detached_node_calls_the_cancel_hook_with_its_token() {
+        let mut eng = Engine::new();
+        let spec = NodeSpec::new("Detacher").output("out", "string");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (kernel, cancelled) = Detacher::new("a", 1);
+        let n = eng.add_node(&spec, Box::new(kernel));
+        evaluate(&mut eng, n, &tx);
+        assert!(eng.is_detached(n).unwrap());
+
+        eng.set_state(n, NodeState::Disabled).unwrap();
+        assert_eq!(*cancelled.lock().unwrap(), ["run-a"], "disable stops the run, by token");
+        assert!(!eng.is_detached(n).unwrap());
+
+        // Re-enabled and run again, then deleted.
+        eng.set_state(n, NodeState::Normal).unwrap();
+        evaluate(&mut eng, n, &tx);
+        assert!(eng.is_detached(n).unwrap());
+        eng.remove_node(n).unwrap();
+        assert_eq!(*cancelled.lock().unwrap(), ["run-a", "run-a"], "delete stops the run too");
+
+        // An explicit stop, and one sweep of every run.
+        let (kernel, cancelled_b) = Detacher::new("b", 1);
+        let m = eng.add_node(&spec, Box::new(kernel));
+        evaluate(&mut eng, m, &tx);
+        assert!(eng.cancel_detached(m).unwrap());
+        assert_eq!(*cancelled_b.lock().unwrap(), ["run-b"]);
+        let (kernel, cancelled_c) = Detacher::new("c", 1);
+        let p = eng.add_node(&spec, Box::new(kernel));
+        evaluate(&mut eng, p, &tx);
+        assert_eq!(eng.cancel_all_detached(), 1, "one run was out");
+        assert_eq!(*cancelled_c.lock().unwrap(), ["run-c"]);
+        assert_eq!(eng.cancel_all_detached(), 0);
+    }
+
+    #[test]
+    fn a_detached_runs_ending_fires_its_pulses_and_wakes_its_downstream() {
+        let mut eng = Engine::new();
+        let (kernel, _) = Detacher::new("chat", 1);
+        let spec = NodeSpec::new("Detacher").output("out", "string").output("done", "string").param(
+            "status",
+            Role::Display,
+            Value::str("Idle"),
+        );
+        let n = eng.add_node(&spec, Box::new(kernel));
+        let runs = Arc::new(AtomicUsize::new(0));
+        let below = downstream(&mut eng, runs.clone());
+        let woken = Arc::new(AtomicUsize::new(0));
+        let manual = eng.add_node(
+            &NodeSpec::new("Manual").input("in", "string").output("out", "string").manual(true),
+            Box::new(FnKernel({
+                let woken = woken.clone();
+                move |_: &ValueMap, _: &mut Context| {
+                    woken.fetch_add(1, Ordering::SeqCst);
+                    Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("pulsed"))])))
+                }
+            })),
+        );
+        eng.connect(n, "out", below, "in", false).unwrap();
+        eng.connect(n, "done", manual, "in", false).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        evaluate(&mut eng, n, &tx);
+        assert!(eng.is_dirty(below).unwrap());
+
+        let gen = eng.run_gen(n).unwrap();
+        let outcome = DetachedOutcome::Complete {
+            outputs: ValueMap::from([("out".to_string(), Value::str("hi"))]),
+            pulses: vec![("done".to_string(), Value::str("go"))],
+            displays: vec![("status".to_string(), Value::str("done"))],
+            state: None,
+        };
+        assert!(eng.finish_detached(n, gen, outcome).unwrap());
+        assert_eq!(woken.load(Ordering::SeqCst), 1, "the pulse ran the manual node wired to it");
+        assert_eq!(eng.cached(manual, "out").unwrap(), Value::str("pulsed"));
+        assert_eq!(eng.request(below, "out").unwrap(), Value::str("hi!"), "downstream reads the outputs");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert_eq!(DetachedRun { token: "t".into(), run_gen: 3 }.token, "t");
+    }
+}

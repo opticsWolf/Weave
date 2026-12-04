@@ -277,6 +277,12 @@ pub enum KernelOutput {
     Scalar(Value),
     /// `None`: no outputs.
     Nothing,
+    /// The kernel started work elsewhere and returns now: `token` names that
+    /// run, for [`Kernel::cancel_detached`]. The node stays busy -- the
+    /// compute pool is free -- until the task sends the run's ending
+    /// ([`DetachedOutcome`]) through the [`LiveHandle`] the kernel took from
+    /// its [`Context`].
+    Detached { token: String },
 }
 
 /// A failed computation: the message and, if the kernel has one, a
@@ -302,11 +308,45 @@ impl std::fmt::Display for KernelError {
 }
 
 /// An effect emitted mid-compute on [`Context`] when a live sink is attached.
+///
+/// The last effect of a detached run is [`LiveEffect::Complete`]: the run's
+/// [`DetachedOutcome`], which the engine applies as it applies a finished
+/// job, if the run is still the node's current one. Boxed, because an ending
+/// (outputs, pulses, displays and state) is far larger than a display.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LiveEffect {
     Display { name: String, value: Value },
     Progress { percent: i32 },
     Stream { port: String, value: Value },
+    Complete(Box<DetachedOutcome>),
+}
+
+/// How a detached run ended: what its task sends back over the live channel,
+/// and what `Engine::finish_detached` applies.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DetachedOutcome {
+    /// The run finished: its outputs, the pulses it fires, the displays it
+    /// leaves, and the kernel state to keep (as `logic_state`).
+    Complete {
+        outputs: ValueMap,
+        pulses: Vec<(String, Value)>,
+        displays: Vec<(String, Value)>,
+        state: Option<Value>,
+    },
+    /// The run raised: why, and the traceback if the kernel has one.
+    Failed { message: String, traceback: Option<String> },
+}
+
+impl DetachedOutcome {
+    /// The run finished with `outputs` and nothing else.
+    pub fn done(outputs: ValueMap) -> Self {
+        DetachedOutcome::Complete { outputs, pulses: Vec::new(), displays: Vec::new(), state: None }
+    }
+
+    /// The run raised `error`.
+    pub fn failed(error: &KernelError) -> Self {
+        DetachedOutcome::Failed { message: error.message.clone(), traceback: error.traceback.clone() }
+    }
 }
 
 /// One live effect tagged with the originating node and its monotonic `run_gen`.
@@ -315,6 +355,57 @@ pub struct LiveFrame {
     pub node: crate::engine::NodeId,
     pub run_gen: u64,
     pub effect: LiveEffect,
+}
+
+/// A cloneable handle to the node's live channel, tagged `(node, run_gen)`:
+/// what a kernel hands the task it started so the task's `display`,
+/// `progress` and `stream` frames, and finally the run's
+/// [`DetachedOutcome`], reach the engine the way a job's own effects do.
+#[derive(Clone, Debug)]
+pub struct LiveHandle {
+    pub node: crate::engine::NodeId,
+    pub run_gen: u64,
+    tx: std::sync::mpsc::Sender<LiveFrame>,
+}
+
+impl LiveHandle {
+    pub fn new(node: crate::engine::NodeId, run_gen: u64, tx: std::sync::mpsc::Sender<LiveFrame>) -> Self {
+        LiveHandle { node, run_gen, tx }
+    }
+
+    /// Whether the engine still listens (false once the channel is gone).
+    fn send(&self, effect: LiveEffect) -> bool {
+        self.tx.send(LiveFrame { node: self.node, run_gen: self.run_gen, effect }).is_ok()
+    }
+
+    pub fn display(&self, name: &str, value: impl Into<Value>) -> bool {
+        self.send(LiveEffect::Display { name: name.to_string(), value: value.into() })
+    }
+
+    pub fn progress(&self, percent: i32) -> bool {
+        self.send(LiveEffect::Progress { percent })
+    }
+
+    pub fn stream(&self, port: &str, value: Value) -> bool {
+        self.send(LiveEffect::Stream { port: port.to_string(), value })
+    }
+
+    /// Send the run's ending: what the engine applies in place of a job's
+    /// result. A frame for a run the node no longer owns is dropped.
+    pub fn finish(&self, outcome: DetachedOutcome) -> bool {
+        self.send(LiveEffect::Complete(Box::new(outcome)))
+    }
+
+    /// The run finished with these outputs.
+    pub fn complete(&self, outputs: ValueMap) -> bool {
+        self.finish(DetachedOutcome::done(outputs))
+    }
+
+    /// The run failed (`ctx.display` and `ctx.stream` first, if the task
+    /// showed anything before it raised).
+    pub fn fail(&self, error: &KernelError) -> bool {
+        self.finish(DetachedOutcome::failed(error))
+    }
 }
 
 /// The `ComputeContext` a kernel gets: everything it may touch from any
@@ -351,6 +442,15 @@ impl Context {
             return Err(effect);
         };
         tx.send(LiveFrame { node: *node, run_gen: *run_gen, effect }).map_err(|err| err.0.effect)
+    }
+    /// A cloneable handle tagged `(node, run_gen)` for the task a kernel
+    /// starts instead of computing in line (`KernelOutput::Detached`): the
+    /// task keeps sending displays, progress, streams and finally the run's
+    /// ending after `compute` returned. `None` when no live sink is
+    /// attached, so the kernel computes in line instead.
+    pub fn live_handle(&self) -> Option<LiveHandle> {
+        let (node, run_gen, tx) = self.live.as_ref()?;
+        Some(LiveHandle::new(*node, *run_gen, tx.clone()))
     }
     /// Show *value* on the display control *name* (`ctx.display`).
     pub fn display(&mut self, name: &str, value: impl Into<Value>) {
@@ -406,6 +506,13 @@ pub trait Kernel: Send {
         self.set_state(previous);
         Ok(())
     }
+
+    /// Stop the detached run `token` the kernel started
+    /// ([`KernelOutput::Detached`]): what disabling, deleting or explicitly
+    /// stopping the node calls. The default does nothing: a kernel whose run
+    /// cannot be stopped lets it end, and the engine drops its ending (the
+    /// node no longer owns that `run_gen`).
+    fn cancel_detached(&mut self, _token: &str) {}
 
     /// Whether a reload of its kind's plugin component swaps this kernel
     /// (P4): true for a component's kernel. A node of the same class name

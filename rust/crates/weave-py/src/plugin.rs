@@ -629,6 +629,10 @@ impl PyPluginKernel {
                 m
             }
             KernelOutput::Nothing => weave_core::value::ValueMap::new(),
+            // A run elsewhere has no outputs of its own: an embedded Python
+            // node computes in line, and a detached run's ending is the
+            // host's to apply.
+            KernelOutput::Detached { .. } => weave_core::value::ValueMap::new(),
         };
         let dict = pyo3::types::PyDict::new(py);
         for (k, v) in map {

@@ -40,8 +40,8 @@ use rayon::prelude::*;
 
 use crate::fence::{Fence, FenceToken};
 use crate::node::{
-    Context, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, LiveEffect, LiveFrame, NodeSpec,
-    NodeState, Role, Shape, Ui, UiEffect,
+    Context, DetachedOutcome, DisabledBehavior, Hooks, Kernel, KernelError, KernelOutput, LiveEffect,
+    LiveFrame, NodeSpec, NodeState, Role, Shape, Ui, UiEffect,
 };
 use crate::topo;
 use crate::types::{Cast, Conversion, TypeId, TypeRegistry, EXEC};
@@ -254,6 +254,13 @@ struct NodeData {
     /// Made dirty again while a job held it (an edit, a button, upstream):
     /// the job's result is already stale, so the node stays dirty.
     rerun: bool,
+    /// The run the node's kernel started elsewhere (`KernelOutput::Detached`)
+    /// and has not ended yet: its token and the generation that owns it.
+    /// The node counts as computing meanwhile, without holding a job.
+    detached: Option<DetachedRun>,
+    /// The node's inputs changed while it ran detached: shown as *inputs
+    /// changed*, never a reason to stop the run (`rerun` is a job's).
+    inputs_changed: bool,
     /// Monotonic counter incremented every time a job starts computing.
     run_gen: u64,
     /// The host computes the node outside any engine job (a Python
@@ -308,6 +315,15 @@ pub struct Job {
     result: Option<Result<KernelOutput, KernelError>>,
     /// How long the kernel's compute took, once it ran.
     elapsed: Option<std::time::Duration>,
+}
+
+/// The run a node's kernel started elsewhere (`KernelOutput::Detached`): the
+/// token that stops it ([`Kernel::cancel_detached`]) and the `run_gen` that
+/// owns it, so an ending from an older run is dropped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetachedRun {
+    pub token: String,
+    pub run_gen: u64,
 }
 
 /// A node's compute times: the last one and the run so far (the kernel's
@@ -567,6 +583,8 @@ impl Engine {
             dirty: true,
             computing: false,
             rerun: false,
+            detached: None,
+            inputs_changed: false,
             run_gen: 0,
             busy: false,
             timing: Timing::default(),
@@ -592,6 +610,9 @@ impl Engine {
     }
 
     pub fn remove_node(&mut self, id: NodeId) -> Result<(), EngineError> {
+        // The node is going: its detached run is stopped first, while the
+        // kernel that holds the token is still here.
+        let _ = self.cancel_detached(id);
         let inputs: Vec<String> = self.node(id)?.inputs.iter().map(|p| p.name.clone()).collect();
         for name in inputs {
             // The node is going: no reshape of it for a cut wire.
@@ -790,6 +811,23 @@ impl Engine {
                 for (dst, _) in &port.targets {
                     if seen.insert(*dst) {
                         out.push(*dst);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Distinct upstream nodes, in input order, whatever the wire carries
+    /// (an exec wire included: a pulse still comes from above).
+    pub fn predecessors(&self, id: NodeId) -> Vec<NodeId> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        if let Ok(node) = self.node(id) {
+            for port in &node.inputs {
+                if let Some((src, _)) = &port.source {
+                    if seen.insert(*src) {
+                        out.push(*src);
                     }
                 }
             }
@@ -1037,6 +1075,28 @@ impl Engine {
     pub fn wants_rerun(&self, id: NodeId) -> Result<bool, EngineError> {
         Ok(self.node(id)?.rerun)
     }
+    /// Whether the node's kernel started a run elsewhere
+    /// ([`KernelOutput::Detached`]) that has not ended yet. The node counts
+    /// as computing ([`Engine::is_computing`]) meanwhile, but holds no job.
+    ///
+    /// [`NodeState`] keeps its five states: a detached run is `NORMAL` and
+    /// computing, which `weave-control` serves as `COMPUTING` plus
+    /// `detached: true` (the plan's *Running (detached)*), so no host's
+    /// saved state or wire string changes.
+    pub fn is_detached(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.detached.is_some())
+    }
+    /// The detached run out now, with the token that stops it.
+    pub fn detached(&self, id: NodeId) -> Result<Option<&DetachedRun>, EngineError> {
+        Ok(self.node(id)?.detached.as_ref())
+    }
+    /// Whether the node's inputs changed while it ran detached: the run is
+    /// not stopped for it (as a job's would be, `rerun`), it is shown as
+    /// *inputs changed* and the node offers *stop and re-run*. Cleared when
+    /// the run ends or is stopped.
+    pub fn inputs_changed(&self, id: NodeId) -> Result<bool, EngineError> {
+        Ok(self.node(id)?.inputs_changed)
+    }
     /// Monotonic generation counter incremented each time a job starts for `id`.
     pub fn run_gen(&self, id: NodeId) -> Result<u64, EngineError> {
         Ok(self.node(id)?.run_gen)
@@ -1188,7 +1248,10 @@ impl Engine {
     /// A user state change (`NORMAL` / `PASSTHROUGH` / `DISABLED`).
     ///
     /// Disabling snapshots the valid cache as "last valid".  The node
-    /// and its downstream go dirty, since what they serve changes.
+    /// and its downstream go dirty, since what they serve changes. A
+    /// disabled node's detached run is stopped
+    /// ([`Kernel::cancel_detached`]): a node that serves nothing computes
+    /// nothing.
     pub fn set_state(&mut self, id: NodeId, state: NodeState) -> Result<(), EngineError> {
         if self.host_driven {
             // The host's own state change does the snapshot, the dirtying
@@ -1197,10 +1260,13 @@ impl Engine {
             self.emit(Event::State(id, state));
             return Ok(());
         }
-        let node = self.node_mut(id)?;
-        if node.state == state {
+        if self.state(id)? == state {
             return Ok(());
         }
+        if state == NodeState::Disabled {
+            self.cancel_detached(id)?;
+        }
+        let node = self.node_mut(id)?;
         if state == NodeState::Disabled {
             let snapshot: Vec<(String, Value)> = node
                 .cache
@@ -1859,6 +1925,46 @@ impl Engine {
         Ok(self.node(id)?.cancel.clone())
     }
 
+    /// Stop the node's detached run: [`Kernel::cancel_detached`] gets its
+    /// token, the node's cancel flag is raised for a task that polls it, and
+    /// the detached state goes (the run is no longer the node's current one,
+    /// so an ending that still arrives is dropped). The node stays dirty, so
+    /// it runs again when asked. `Ok(false)` when no run was out.
+    ///
+    /// Disabling and deleting a node call this too: their kernel does no
+    /// more work.
+    pub fn cancel_detached(&mut self, id: NodeId) -> Result<bool, EngineError> {
+        let Some(run) = self.node(id)?.detached.clone() else {
+            return Ok(false);
+        };
+        self.stop_detached(id, &run.token);
+        Ok(true)
+    }
+
+    /// [`Engine::cancel_detached`] on every node; how many runs it stopped.
+    pub fn cancel_all_detached(&mut self) -> usize {
+        let mut stopped = 0;
+        for id in self.node_ids() {
+            if self.cancel_detached(id).unwrap_or(false) {
+                stopped += 1;
+            }
+        }
+        stopped
+    }
+
+    fn stop_detached(&mut self, id: NodeId, token: &str) {
+        if let Some(kernel) = self.n_mut(id).kernel.as_mut() {
+            kernel.cancel_detached(token);
+        }
+        let node = self.n_mut(id);
+        node.detached = None;
+        node.computing = false;
+        node.inputs_changed = false;
+        node.rerun = false;
+        node.dirty = true;
+        node.cancel.store(true, Ordering::Relaxed);
+    }
+
     pub fn invalidate_cache(&mut self, id: NodeId, preserve_last_valid: bool) -> Result<(), EngineError> {
         let node = self.node_mut(id)?;
         if preserve_last_valid {
@@ -1885,7 +1991,11 @@ impl Engine {
         let host_driven = self.host_driven;
         let Some(Some(node)) = self.nodes.get_mut(id.0 as usize) else { return };
         if node.computing && !host_driven {
-            node.rerun = true;
+            if node.detached.is_some() {
+                node.inputs_changed = true;
+            } else {
+                node.rerun = true;
+            }
         }
         if node.dirty {
             return;
@@ -1907,7 +2017,11 @@ impl Engine {
                 let host_driven = self.host_driven;
                 let d = self.n_mut(downstream);
                 if d.computing && !host_driven {
-                    d.rerun = true;
+                    if d.detached.is_some() {
+                        d.inputs_changed = true;
+                    } else {
+                        d.rerun = true;
+                    }
                 }
                 if !d.dirty {
                     d.dirty = true;
@@ -2096,6 +2210,9 @@ impl Engine {
             LiveEffect::Stream { port, value } => {
                 self.n_mut(frame.node).streams.push((port.clone(), value.clone()));
             }
+            // A run's ending is not a live effect: it is applied by
+            // `Engine::finish_detached`, checked against `run_gen`.
+            LiveEffect::Complete(_) => return Ok(false),
         }
         Ok(true)
     }
@@ -2341,6 +2458,7 @@ impl Engine {
             }
             node.computing = true;
             node.rerun = false;
+            node.inputs_changed = false;
             node.run_gen = node.run_gen.wrapping_add(1);
             node.cancel.store(false, Ordering::Relaxed);
             node.run_gen
@@ -2413,6 +2531,20 @@ impl Engine {
         }
         for name in shown {
             self.emit(Event::Display(id, name));
+        }
+
+        // A kernel that handed its work to a run elsewhere: the node keeps
+        // computing (without a job) until the run's ending arrives
+        // ([`Engine::finish_detached`]), and serves the cache it has until
+        // then. An edit that came in mid-compute is *inputs changed*, not a
+        // reason to throw the run away.
+        if let Ok(KernelOutput::Detached { token }) = &result {
+            let node = self.n_mut(id);
+            node.detached = Some(DetachedRun { token: token.clone(), run_gen: job.run_gen });
+            node.inputs_changed |= std::mem::take(&mut node.rerun);
+            node.dirty = true;
+            node.last_error = None;
+            return;
         }
 
         let normalized = result.and_then(|out| normalize(out, &output_names));
@@ -2497,6 +2629,118 @@ impl Engine {
         } else {
             self.emit(Event::Failed(id));
         }
+    }
+
+    /// Apply a detached run's ending: the last step of a run the kernel
+    /// started elsewhere ([`KernelOutput::Detached`], [`crate::node::LiveHandle`]).
+    ///
+    /// `run_gen` must be the generation that owns the run out now. Anything
+    /// else -- the node was stopped, or ran again, since -- is stale: the
+    /// ending is dropped and `Ok(false)` says so. A matching ending applies
+    /// the outputs, the pulses, the displays and the state the run kept, and
+    /// leaves the node as [`Engine::finish`] leaves a successful job: no
+    /// longer computing, clean, no error, and its downstream dirty, so they
+    /// run on the next tick. A failed ending marks the node as a failed job
+    /// does and keeps it dirty.
+    pub fn finish_detached(
+        &mut self,
+        id: NodeId,
+        run_gen: u64,
+        outcome: DetachedOutcome,
+    ) -> Result<bool, EngineError> {
+        if !self.contains(id) {
+            return Ok(false);
+        }
+        match &self.n(id).detached {
+            Some(run) if run.run_gen == run_gen => {}
+            _ => return Ok(false),
+        }
+        let output_names: Vec<String> = self.n(id).outputs.iter().map(|p| p.name.clone()).collect();
+        // The run is over: it is no longer the node's current one, so a
+        // second ending for this generation (or a stop) finds nothing.
+        self.n_mut(id).detached = None;
+        self.n_mut(id).inputs_changed = false;
+
+        let (outputs, pulses, displays, state) = match outcome {
+            DetachedOutcome::Complete { outputs, pulses, displays, state } => {
+                (outputs, pulses, displays, state)
+            }
+            DetachedOutcome::Failed { message, traceback } => {
+                let node = self.n_mut(id);
+                for entry in node.cache.values_mut() {
+                    entry.valid = false;
+                }
+                node.last_error = Some(KernelError { message, traceback, payload: None });
+                node.state = NodeState::Error;
+                node.computing = false;
+                node.dirty = true;
+                self.emit(Event::Failed(id));
+                return Ok(true);
+            }
+        };
+
+        // The displays the run left, then its outputs, then the state it
+        // keeps, then the pulses: a node woken by a pulse reads the cache
+        // this run filled.
+        for (name, value) in displays {
+            self.n_mut(id).displays.insert(name.clone(), value);
+            self.emit(Event::Display(id, name));
+        }
+        let results = normalize(KernelOutput::Map(outputs), &output_names).unwrap_or_default();
+        {
+            let node = self.n_mut(id);
+            if node.state == NodeState::Error {
+                node.state = NodeState::Normal;
+            }
+            node.cache = results
+                .iter()
+                .map(|(k, v)| (k.clone(), CacheEntry { value: v.clone(), valid: true }))
+                .collect();
+            for (k, v) in results {
+                node.last_valid.insert(k, v);
+            }
+            node.last_error = None;
+            node.dirty = false;
+        }
+        if let Some(state) = state {
+            self.set_kernel_state(id, &state)?;
+        }
+        // `on_finished`, while the node still counts as computing (a nested
+        // `ui.execute()` is turned away, as in Python); a hook that raises
+        // fails the run, as it fails a job.
+        let node = self.n(id);
+        let hooks = node.hooks.clone().filter(|h| h.wants_finished());
+        let mut failed_hook = false;
+        if let Some(hooks) = hooks {
+            let mut ui = self.ui_for(id);
+            let error = hooks.on_finished(&mut ui).err();
+            let _ = self.apply_ui(id, ui.into_effects());
+            if let Some(error) = error {
+                if self.contains(id) {
+                    let node = self.n_mut(id);
+                    for entry in node.cache.values_mut() {
+                        entry.valid = false;
+                    }
+                    node.last_error = Some(error);
+                    node.state = NodeState::Error;
+                }
+                failed_hook = true;
+            }
+        }
+        if !self.contains(id) {
+            return Ok(true);
+        }
+        self.n_mut(id).computing = false;
+        for (port, _payload) in pulses {
+            self.pulse(id, &port)?;
+        }
+        if failed_hook {
+            self.emit(Event::Failed(id));
+        } else {
+            self.emit(Event::Evaluated(id));
+        }
+        self.mark_downstream_dirty(id);
+        Ok(true)
     }
 
     fn gather_inputs(
@@ -2700,5 +2944,8 @@ fn normalize(out: KernelOutput, outputs: &[String]) -> Result<ValueMap, KernelEr
             1 => Ok(ValueMap::from([(outputs[0].clone(), v)])),
             n => Err(KernelError::new(format!("Node returned scalar but has {n} outputs. Return a dict."))),
         },
+        // A run elsewhere has no outputs yet: `Engine::finish` keeps the
+        // node computing and applies the run's ending when it comes.
+        KernelOutput::Detached { .. } => Ok(ValueMap::new()),
     }
 }
