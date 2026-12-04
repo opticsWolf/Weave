@@ -22,7 +22,7 @@ use weave_core::declaration::Declaration;
 use weave_core::document::NodeFactory;
 use weave_core::engine::Engine;
 use weave_core::node::{
-    Context, DetachedOutcome, FnKernel, Kernel, KernelError, KernelOutput, NodeSpec, Role,
+    Context, DetachedOutcome, FnKernel, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, Role, Ui,
 };
 use weave_core::value::{Value, ValueMap};
 
@@ -101,6 +101,9 @@ impl Kernel for Detacher {
 fn detacher_spec(manual: bool) -> NodeSpec {
     NodeSpec::new("Detacher")
         .output("out", "string")
+        // What the run streams as it goes (`LiveHandle::stream`): a reader
+        // below it sees the chunks while the run is still out (§17.2).
+        .output("tokens", "string")
         .param("tag", Role::Internal, Value::str("run"))
         .param("status_text", Role::Display, Value::str("Idle"))
         .manual(manual)
@@ -109,6 +112,59 @@ fn detacher_spec(manual: bool) -> NodeSpec {
 /// The node below a detached one: `out = "{in}+"`, counting its runs.
 fn doubler_spec() -> NodeSpec {
     NodeSpec::new("Doubler").input("in", "string").output("out", "string")
+}
+
+/// A chat display: it reads the live chunks of the node above it and shows
+/// everything it has read so far.
+struct StreamSink(Arc<Mutex<String>>);
+struct StreamSinkHooks(Arc<Mutex<String>>);
+
+impl Kernel for StreamSink {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("read"))])))
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(StreamSinkHooks(self.0.clone())))
+    }
+}
+
+impl Hooks for StreamSinkHooks {
+    fn on_action(&self, _name: &str, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+    fn wants_stream(&self) -> bool {
+        true
+    }
+    fn on_stream(&self, _port: &str, value: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        let mut seen = self.0.lock().unwrap();
+        if let Some(text) = value.as_str() {
+            seen.push_str(text);
+        }
+        let shown = seen.clone();
+        drop(seen);
+        ui.display("text", Value::str(shown));
+        Ok(())
+    }
+}
+
+fn stream_sink_spec() -> NodeSpec {
+    let spec = NodeSpec::new("StreamSink").input("tokens", "string").output("out", "string");
+    spec.param("text", Role::Display, "")
+}
+
+/// A node whose compute always raises: a background run the flight stops
+/// retrying until an edit.
+struct Failer;
+
+impl Kernel for Failer {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Err(KernelError::new("the model refused"))
+    }
+}
+
+fn failer_spec() -> NodeSpec {
+    let spec = NodeSpec::new("Failer").input("in", "string").output("out", "string");
+    spec.param("status", Role::Display, "Idle")
 }
 
 /// A factory serving `Detacher` and `Doubler`, one `Record` per detacher.
@@ -146,6 +202,8 @@ impl NodeFactory for Factory {
         match class_name {
             "Detacher" => Some(self.detacher()),
             "Doubler" => Some(self.doubler()),
+            "StreamSink" => Some((stream_sink_spec(), Box::new(StreamSink(Arc::default())))),
+            "Failer" => Some((failer_spec(), Box::new(Failer))),
             _ => None,
         }
     }
@@ -155,6 +213,8 @@ fn declarations() -> Vec<Declaration> {
     vec![
         Declaration::from_spec("Detacher", &detacher_spec(false)),
         Declaration::from_spec("Doubler", &doubler_spec()),
+        Declaration::from_spec("StreamSink", &stream_sink_spec()),
+        Declaration::from_spec("Failer", &failer_spec()),
     ]
 }
 
@@ -527,4 +587,120 @@ fn a_kernel_that_detaches_nonetheless_computes_in_line_when_a_blocking_evaluatio
     ok(&mut c, &mut s, "graph.evaluate", json!({"roots": [uid]}));
     let out = ok(&mut c, &mut s, "node.cached", json!({"uid": uid, "port": "out"}));
     assert_eq!(out["value"], "run", "a blocking evaluation needs no run elsewhere");
+}
+
+// ── §17.3: node.state over a run out, an edit and a failure ──────────
+
+#[test]
+fn node_state_reports_a_run_out_elsewhere_an_edit_and_a_failure_waiting() {
+    let factory = Arc::new(Factory::new(6, Duration::from_millis(50)));
+    let mut s = NativeSession::new(factory, declarations());
+    let mut c = Control::new().with_drafts(true);
+    let uid = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "chat"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let fail = ok(&mut c, &mut s, "node.add", json!({"kind": "Failer"}))["uid"].as_str().unwrap().to_string();
+
+    // Nothing has run yet.
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": uid}));
+    assert_eq!(state["uid"], json!(uid));
+    assert_eq!(state["state"], "NORMAL");
+    assert_eq!(
+        (state["computing"].clone(), state["detached"].clone(), state["waiting"].clone()),
+        (json!(false), json!(false), json!(false))
+    );
+    assert_eq!(state["error"], J::Null);
+
+    // A run out: computing elsewhere, holding no compute thread, and what an
+    // agent waiting on this node is waiting for. The other node fails in the
+    // background: it does not run again by itself, so an agent waiting on it
+    // keeps waiting for an edit (checked first: any later edit lets it run
+    // again).
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    until(&mut s, &mut c, |c, s| ok(c, s, "node.state", json!({"uid": fail.clone()}))["error"] != J::Null);
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": fail}));
+    assert_eq!(state["state"], "ERROR");
+    assert_eq!((state["computing"].clone(), state["waiting"].clone()), (json!(false), json!(true)));
+    assert_eq!(state["error"]["message"], "the model refused");
+    assert_eq!(state["error"]["traceback"], J::Null);
+
+    until(&mut s, &mut c, |c, _| c.detached() == [uid.clone()]);
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": uid}));
+    assert_eq!(state["state"], "COMPUTING");
+    assert_eq!((state["computing"].clone(), state["detached"].clone()), (json!(true), json!(true)));
+    assert_eq!(state["waiting"], json!(true));
+    assert_eq!(state["error"], J::Null);
+
+    // An edit while it runs is *inputs changed*; the run is not cancelled.
+    ok(&mut c, &mut s, "param.set", json!({"uid": uid, "name": "tag", "value": "edited"}));
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": uid}));
+    assert_eq!((state["inputs_changed"].clone(), state["detached"].clone()), (json!(true), json!(true)));
+
+    // The detached run ends clean, and every flag settles.
+    until(&mut s, &mut c, |c, _| c.detached().is_empty());
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": uid}));
+    assert_eq!(state["state"], "NORMAL");
+    assert_eq!(
+        (
+            state["detached"].clone(),
+            state["inputs_changed"].clone(),
+            state["waiting"].clone(),
+            state["dirty"].clone()
+        ),
+        (json!(false), json!(false), json!(false), json!(false))
+    );
+    assert_eq!(state["error"], J::Null);
+}
+
+// ── §17.2: a live stream reaches a reader below, mid-run ─────────────
+
+#[test]
+fn flight_forwards_a_live_stream_to_a_downstream_reader_before_the_run_ends() {
+    let factory = Arc::new(Factory::new(8, Duration::from_millis(40)));
+    let mut s = NativeSession::new(factory, declarations());
+    let mut c = Control::new().with_drafts(true);
+    let up = ok(&mut c, &mut s, "node.add", json!({"kind": "Detacher", "params": {"tag": "chat"}}))["uid"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sink =
+        ok(&mut c, &mut s, "node.add", json!({"kind": "StreamSink"}))["uid"].as_str().unwrap().to_string();
+    ok(
+        &mut c,
+        &mut s,
+        "wire.connect",
+        json!({"src": up, "output": "tokens", "dst": sink, "input": "tokens"}),
+    );
+
+    ok(&mut c, &mut s, "graph.start", json!({}));
+    // The reader shows a chunk while the run that streams it is still out.
+    until(&mut s, &mut c, |c, s| {
+        ok(c, s, "node.describe", json!({"uid": sink.clone()}))["displays"]["text"] != json!("")
+    });
+    let described = ok(&mut c, &mut s, "node.describe", json!({"uid": up}));
+    assert_eq!(described["detached"], json!(true), "the reader read the stream mid-run");
+    let seen = ok(&mut c, &mut s, "node.describe", json!({"uid": sink}))["displays"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(seen.starts_with("chat:0"), "the first chunk reached the reader: {seen:?}");
+
+    // Every chunk follows as the run goes on, and the host was told each
+    // time the reader's display changed.
+    until(&mut s, &mut c, |c, _| c.detached().is_empty());
+    let all = ok(&mut c, &mut s, "node.describe", json!({"uid": sink}))["displays"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(all, (0..8).map(|step| format!("chat:{step}")).collect::<String>());
+    let events = ok(&mut c, &mut s, "events.take", json!({}));
+    assert!(
+        events["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "display" && e["uid"] == json!(sink)),
+        "the reader's display is an event the host reads: {events}"
+    );
 }

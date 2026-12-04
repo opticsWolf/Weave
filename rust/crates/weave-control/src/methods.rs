@@ -307,8 +307,10 @@ pub fn method_specs() -> Vec<MethodSpec> {
 pub const DRAFT: &str = "1.1-draft";
 
 /// The methods `weave-control 1.1-draft` adds: plugin sets loaded and
-/// reloaded through the API, ghosts bound, a node's form. Served only when
-/// drafts are (`WEAVE_CONTRACT_DRAFTS=1`, or [`crate::Control::with_drafts`]).
+/// reloaded through the API, ghosts bound, a node's form, a node's state for
+/// an agent waiting on it, the view's select and focus, and a relaunch a
+/// person answers. Served only when drafts are (`WEAVE_CONTRACT_DRAFTS=1`,
+/// or [`crate::Control::with_drafts`]).
 pub fn draft_method_specs() -> Vec<MethodSpec> {
     let m = |name, summary, read_only, fields: &[Field]| MethodSpec { name, summary, read_only, params: schema(fields) };
     vec![
@@ -493,6 +495,43 @@ pub fn draft_method_specs() -> Vec<MethodSpec> {
             false,
             &[("run", uids(), false, "nodes to run once now, manual ones too")],
         ),
+        m(
+            "node.state",
+            "A node's status in one cheap call, for an agent waiting on its own evaluation: `state` \
+           (NORMAL, PASSTHROUGH, DISABLED, COMPUTING or ERROR -- a job out or a run computing elsewhere \
+           reads COMPUTING), `dirty`, `computing`, `detached` (computing elsewhere, holding no compute \
+           thread), `inputs_changed` (edited while a detached run lasts), `waiting` (still busy, or failed \
+           and waiting for an edit before it runs again) and `error` (`null`, or the message and traceback \
+           of the last failure).",
+            true,
+            &[("uid", s(), true, "the node")],
+        ),
+        m(
+            "view.select",
+            "Select nodes in the shell's view (the canvas highlights them): the *show me* an agent asks \
+           for and what a decision inbox opens. Every uid must be a node of the document. Logs a \
+           `view.select` event; not an undo step and nothing runs. A host without a view logs it and shows \
+           it when one attaches.",
+            false,
+            &[("uids", uids(), true, "the nodes to select")],
+        ),
+        m(
+            "view.focus",
+            "Bring one node into view (the canvas centres it and selects it): the *show me this* of a \
+           decision or an error report. The uid must be a node of the document. Logs a `view.focus` event; \
+           not an undo step and nothing runs.",
+            false,
+            &[("uid", s(), true, "the node to show")],
+        ),
+        m(
+            "app.request_relaunch",
+            "Ask the person to restart Weave, saying why (\"an agent asks to restart Weave to load X\"): \
+           the shell shows a banner with Restart and Not now. Never restarts by itself (D79): the call \
+           only logs an `app.relaunch_requested` event and answers at once, so the person stays in \
+           control and nothing is lost mid-edit.",
+            false,
+            &[("reason", s(), true, "why a restart is asked for, in the person's words")],
+        ),
     ]
 }
 
@@ -542,6 +581,21 @@ pub fn draft_event_specs() -> Vec<EventSpec> {
                 "ordered stream chunks emitted since the last tick",
             ),
         ]),
+    }, EventSpec {
+        kind: "view.select",
+        summary: "`view.select` asked the shell's view to select these nodes. The view highlights them; \
+                  nothing in the document changed.",
+        payload: schema(&[("uids", uids(), true, "the nodes asked for")]),
+    }, EventSpec {
+        kind: "view.focus",
+        summary: "`view.focus` asked the shell's view to show this node (centred, selected). The view \
+                  brings it into sight; nothing in the document changed.",
+        payload: schema(&[("uid", s(), true, "the node asked for")]),
+    }, EventSpec {
+        kind: "app.relaunch_requested",
+        summary: "`app.request_relaunch` asked the person to restart Weave, saying why. The shell shows a \
+                  banner (Restart / Not now); nothing restarts by itself (D79).",
+        payload: schema(&[("reason", s(), true, "why a restart is asked for")]),
     }]
 }
 

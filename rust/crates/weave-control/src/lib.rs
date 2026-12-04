@@ -70,7 +70,8 @@ pub const REVISION: &str = "1.0";
 /// The draft revision a server also serves when drafts are on: 1.0 plus
 /// `plugins.list`, `plugins.load`, `plugins.reload`, `plugins.unload`, `plugins.pins`,
 /// `plugins.pin`, `plugins.unpin`, `document.reconcile`,
-/// `node.form`, `types.connects` and `node.timing`.
+/// `node.form`, `types.connects`, `node.timing`, `node.state`, `view.select`,
+/// `view.focus` and `app.request_relaunch`.
 pub const DRAFT_REVISION: &str = methods::DRAFT;
 /// The op schema's name.
 pub const OP_SCHEMA: &str = "weave-ops 1";
@@ -1280,6 +1281,75 @@ impl Control {
                 }
                 Ok(flight::report(&step, &self.flight))
             }
+
+            // ── a node's state, the view, a relaunch (1.1-draft) ─────
+            "node.state" => {
+                let uid = p.str("uid")?;
+                let mut out = J::Null;
+                let flight = &self.flight;
+                s.graph(&mut |eng, doc| {
+                    let id = doc.resolve(eng, &uid)?;
+                    let state = eng.state(id)?;
+                    let computing = eng.is_computing(id)?;
+                    // A job out, or a run computing elsewhere, is what an
+                    // agent waiting on this node is waiting for.
+                    let name = if state == NodeState::Normal && computing {
+                        NodeState::Computing.name()
+                    } else {
+                        state.name()
+                    };
+                    let error = match eng.last_error(id)? {
+                        Some(error) => json!({"message": &error.message, "traceback": &error.traceback}),
+                        None => J::Null,
+                    };
+                    out = json!({
+                        "uid": eng.uid(id)?,
+                        "state": name,
+                        "dirty": eng.is_dirty(id)?,
+                        "computing": computing,
+                        "detached": eng.is_detached(id)?,
+                        "inputs_changed": eng.inputs_changed(id)?,
+                        // Busy now, or failed in the background and waiting
+                        // for an edit before it runs again.
+                        "waiting": computing || flight.waits(id),
+                        "error": error,
+                    });
+                    Ok(())
+                })?;
+                Ok(out)
+            }
+            "view.select" => {
+                let uids = uid_list_key(&p, "uids")?;
+                s.graph(&mut |eng, doc| {
+                    for uid in &uids {
+                        doc.resolve(eng, uid)?;
+                    }
+                    Ok(())
+                })?;
+                self.log_event(json!({"kind": "view.select", "uids": uids}));
+                Ok(json!({"ok": true, "uids": uids}))
+            }
+            "view.focus" => {
+                let uid = p.str("uid")?;
+                s.graph(&mut |eng, doc| {
+                    doc.resolve(eng, &uid)?;
+                    Ok(())
+                })?;
+                self.log_event(json!({"kind": "view.focus", "uid": uid}));
+                Ok(json!({"ok": true, "uid": uid}))
+            }
+            "app.request_relaunch" => {
+                let reason = p.str("reason")?;
+                if reason.trim().is_empty() {
+                    return Err(RpcError::params(
+                        "app.request_relaunch: \"reason\" must say why a restart is asked for",
+                    ));
+                }
+                // Never restarts by itself (D79): the person answers the
+                // banner the shell shows for this event.
+                self.log_event(json!({"kind": "app.relaunch_requested", "reason": reason}));
+                Ok(json!({"ok": true, "requested": true, "reason": reason}))
+            }
             "weave.handshake" => {
                 if let Some(rev) = p.opt_str("revision")? {
                     let major = rev.split('.').next().unwrap_or("");
@@ -1548,7 +1618,22 @@ impl Control {
 
             // ── editing ──────────────────────────────────────────────
             "graph.apply" => {
-                let label = p.opt_str("label")?.unwrap_or_else(|| "Edit graph".into());
+                // `origin` says which agent drove the step (`"silk:run-1"`),
+                // so the undo menu reads "Undo Agent: place node" and a
+                // person tells its edits from their own (D79, §17.3).
+                let given = p.opt_str("label")?;
+                let origin = p.opt_str("origin")?.filter(|o| !o.trim().is_empty());
+                let agent = origin.as_deref().is_some_and(|o| o.starts_with("silk:"));
+                let blank = given.as_deref().is_none_or(|l| l.trim().is_empty());
+                let label = if agent {
+                    match &given {
+                        Some(label) if label.starts_with("Agent:") => label.clone(),
+                        Some(label) if !blank => format!("Agent: {label}"),
+                        _ => "Agent: edit".to_string(),
+                    }
+                } else {
+                    given.unwrap_or_else(|| "Edit graph".into())
+                };
                 let ops = match p.get("ops") {
                     Some(J::Array(items)) => items.iter().map(op_from_json).collect::<Result<Vec<_>, _>>()?,
                     _ => return Err(RpcError::params("graph.apply: \"ops\" must be a list of ops")),
@@ -1579,7 +1664,11 @@ impl Control {
                 };
                 let applied = ops.len();
                 s.edit(&label, kind, ops)?;
-                Ok(json!({"applied": applied, "created": created}))
+                let mut out = json!({"applied": applied, "created": created});
+                if let Some(origin) = &origin {
+                    out["origin"] = json!(origin);
+                }
+                Ok(out)
             }
             "node.add" => {
                 let kind = p.str("kind")?;

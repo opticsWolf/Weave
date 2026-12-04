@@ -1196,6 +1196,81 @@
         "required": [],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "node.state",
+      "summary": "A node's status in one cheap call, for an agent waiting on its own evaluation: `state` (NORMAL, PASSTHROUGH, DISABLED, COMPUTING or ERROR -- a job out or a run computing elsewhere reads COMPUTING), `dirty`, `computing`, `detached` (computing elsewhere, holding no compute thread), `inputs_changed` (edited while a detached run lasts), `waiting` (still busy, or failed and waiting for an edit before it runs again) and `error` (`null`, or the message and traceback of the last failure).",
+      "read_only": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "view.select",
+      "summary": "Select nodes in the shell's view (the canvas highlights them): the *show me* an agent asks for and what a decision inbox opens. Every uid must be a node of the document. Logs a `view.select` event; not an undo step and nothing runs. A host without a view logs it and shows it when one attaches.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the nodes to select"
+          }
+        },
+        "required": [
+          "uids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "view.focus",
+      "summary": "Bring one node into view (the canvas centres it and selects it): the *show me this* of a decision or an error report. The uid must be a node of the document. Logs a `view.focus` event; not an undo step and nothing runs.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node to show"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app.request_relaunch",
+      "summary": "Ask the person to restart Weave, saying why (\"an agent asks to restart Weave to load X\"): the shell shows a banner with Restart and Not now. Never restarts by itself (D79): the call only logs an `app.relaunch_requested` event and answers at once, so the person stays in control and nothing is lost mid-edit.",
+      "read_only": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "why a restart is asked for, in the person's words"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      }
     }
   ],
   "events": [
@@ -1248,6 +1323,60 @@
           "displays",
           "progress",
           "streams"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "view.select",
+      "summary": "`view.select` asked the shell's view to select these nodes. The view highlights them; nothing in the document changed.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "uids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "the nodes asked for"
+          }
+        },
+        "required": [
+          "uids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "view.focus",
+      "summary": "`view.focus` asked the shell's view to show this node (centred, selected). The view brings it into sight; nothing in the document changed.",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string",
+            "description": "the node asked for"
+          }
+        },
+        "required": [
+          "uid"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "app.relaunch_requested",
+      "summary": "`app.request_relaunch` asked the person to restart Weave, saying why. The shell shows a banner (Restart / Not now); nothing restarts by itself (D79).",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "why a restart is asked for"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "additionalProperties": false
       }

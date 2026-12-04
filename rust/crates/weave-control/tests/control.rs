@@ -1502,3 +1502,184 @@ fn the_native_host_offers_the_numpy_polars_and_function_nodes() {
     assert_eq!(ok(&mut c2, &mut s2, "graph.describe", json!({}))["nodes"].as_array().unwrap().len(), 3);
     assert_eq!(ok(&mut c2, &mut s2, "session.save", json!({}))["text"].as_str().unwrap(), text, "byte-stable");
 }
+
+// ── §17.3: node.state, the view's select/focus, a relaunch ask ──────
+
+#[test]
+fn node_state_reports_what_an_agent_waiting_on_a_node_needs() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (a, m) = build(&mut c, &mut s);
+    ok(&mut c, &mut s, "graph.evaluate", json!({}));
+
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": m}));
+    assert_eq!(
+        state,
+        json!({
+            "uid": m,
+            "state": "NORMAL",
+            "dirty": false,
+            "computing": false,
+            "detached": false,
+            "inputs_changed": false,
+            "waiting": false,
+            "error": null,
+        }),
+        "a node that computed is done"
+    );
+    // A constant upstream is as settled as the node it feeds.
+    assert_eq!(ok(&mut c, &mut s, "node.state", json!({"uid": a}))["state"], "NORMAL");
+
+    // An edit dirties it: not running, not computing, and not what an agent
+    // waiting on it has to wait for (a pull runs it).
+    ok(&mut c, &mut s, "param.set", json!({"uid": m, "name": "B", "value": 4.0}));
+    let state = ok(&mut c, &mut s, "node.state", json!({"uid": m}));
+    assert_eq!((state["dirty"].clone(), state["waiting"].clone()), (json!(true), json!(false)));
+    assert_eq!(state["error"], J::Null);
+
+    assert!(call(&mut c, &mut s, "node.state", json!({"uid": "nope"}))
+        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(call(&mut c, &mut s, "node.state", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+}
+
+/// The control log's events after `last`, each without its sequence number.
+fn since(c: &mut Control, s: &mut NativeSession, last: &J) -> Vec<J> {
+    let out = ok(c, s, "events.take", json!({"since": last}));
+    out["events"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut event| {
+            if let Some(obj) = event.as_object_mut() {
+                obj.remove("seq");
+            }
+            event
+        })
+        .collect()
+}
+
+/// The sequence number of the log's newest event.
+fn log_head(c: &mut Control, s: &mut NativeSession) -> J {
+    ok(c, s, "events.take", json!({}))["last"].clone()
+}
+
+#[test]
+fn view_select_and_view_focus_log_what_the_shell_shows() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (a, m) = build(&mut c, &mut s);
+    let head = log_head(&mut c, &mut s);
+    let undo_before = ok(&mut c, &mut s, "history.state", json!({}))["undo_depth"].clone();
+
+    let selected = ok(&mut c, &mut s, "view.select", json!({"uids": [a, m.clone()]}));
+    assert_eq!(selected, json!({"ok": true, "uids": [a, m.clone()]}));
+    let focused = ok(&mut c, &mut s, "view.focus", json!({"uid": m.clone()}));
+    assert_eq!(focused, json!({"ok": true, "uid": m.clone()}));
+
+    // The shell reads both off the event log, in the order they were asked.
+    assert_eq!(
+        since(&mut c, &mut s, &head),
+        vec![
+            json!({"kind": "view.select", "uids": [a, m.clone()]}),
+            json!({"kind": "view.focus", "uid": m.clone()}),
+        ],
+        "each ask is one control event and nothing ran"
+    );
+    assert_eq!(
+        ok(&mut c, &mut s, "history.state", json!({}))["undo_depth"],
+        undo_before,
+        "showing a node is not an undo step"
+    );
+
+    // A uid that names no node is refused, and nothing is logged.
+    let head = log_head(&mut c, &mut s);
+    assert!(call(&mut c, &mut s, "view.select", json!({"uids": [m.clone(), "nope"]}))
+        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(call(&mut c, &mut s, "view.focus", json!({"uid": "nope"}))
+        .is_err_and(|e| e.code == RpcError::DOCUMENT));
+    assert!(call(&mut c, &mut s, "view.focus", json!({})).is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(call(&mut c, &mut s, "view.select", json!({"uids": "nope"}))
+        .is_err_and(|e| e.code == RpcError::INVALID_PARAMS));
+    assert!(since(&mut c, &mut s, &head).is_empty(), "a refused ask logs nothing");
+}
+
+#[test]
+fn app_request_relaunch_asks_the_person_and_never_restarts_by_itself() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let (a, m) = build(&mut c, &mut s);
+    let head = log_head(&mut c, &mut s);
+
+    let asked =
+        ok(&mut c, &mut s, "app.request_relaunch", json!({"reason": "an agent asks to load silk-nodes v7"}));
+    assert_eq!(
+        asked,
+        json!({"ok": true, "requested": true, "reason": "an agent asks to load silk-nodes v7"})
+    );
+
+    // The shell reads the ask off the event log; nothing restarted, nothing
+    // was lost and nothing ran.
+    assert_eq!(
+        since(&mut c, &mut s, &head),
+        vec![json!({"kind": "app.relaunch_requested", "reason": "an agent asks to load silk-nodes v7"})],
+        "one banner ask and no restart"
+    );
+    let graph = ok(&mut c, &mut s, "graph.describe", json!({}));
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 2, "the graph is untouched");
+    assert_eq!(graph["wires"], json!([[a, "out", m, "A"]]));
+    assert_eq!(ok(&mut c, &mut s, "node.state", json!({"uid": m}))["state"], "NORMAL");
+
+    // A reason is required, and blank is not one.
+    let head = log_head(&mut c, &mut s);
+    for bad in [json!({}), json!({"reason": ""}), json!({"reason": "   "})] {
+        assert!(
+            call(&mut c, &mut s, "app.request_relaunch", bad.clone())
+                .is_err_and(|e| e.code == RpcError::INVALID_PARAMS),
+            "a blank reason is refused: {bad}"
+        );
+    }
+    assert!(since(&mut c, &mut s, &head).is_empty());
+}
+
+#[test]
+fn graph_apply_with_an_origin_labels_the_undo_step_for_the_agent() {
+    let (mut c, mut s) = (Control::new().with_drafts(true), NativeSession::with_catalog());
+    let add =
+        json!([{"op": "add_node", "uid": "n1", "kind": "weave.core.constant", "params": {"value": 2.0}}]);
+    let done = ok(
+        &mut c,
+        &mut s,
+        "graph.apply",
+        json!({"ops": add, "label": "place node", "origin": "silk:run-42"}),
+    );
+    assert_eq!(done["applied"], 1);
+    assert_eq!(done["origin"], "silk:run-42", "the origin comes back as it was given: {done}");
+    assert_eq!(
+        ok(&mut c, &mut s, "history.state", json!({}))["undo_label"],
+        "Agent: place node",
+        "the undo menu says who edited"
+    );
+
+    // A label that already names the agent is not prefixed twice.
+    let rename = json!([{"op": "set_title", "uid": "n1", "title": "Two"}]);
+    ok(
+        &mut c,
+        &mut s,
+        "graph.apply",
+        json!({"ops": rename, "label": "Agent: rename", "origin": "silk:run-42"}),
+    );
+    assert_eq!(ok(&mut c, &mut s, "history.state", json!({}))["undo_label"], "Agent: rename");
+
+    // No label at all: the step still says it was an agent's.
+    ok(&mut c, &mut s, "graph.apply", json!({"ops": rename, "origin": "silk:run-43"}));
+    assert_eq!(ok(&mut c, &mut s, "history.state", json!({}))["undo_label"], "Agent: edit");
+
+    // An origin that is not Silk's, an empty one, and none at all leave the
+    // label as the caller wrote it.
+    for (origin, label) in [(json!("app:menu"), "Tidy up"), (json!(""), "Tidy again")] {
+        ok(&mut c, &mut s, "graph.apply", json!({"ops": rename, "label": label, "origin": origin}));
+        let state = ok(&mut c, &mut s, "history.state", json!({}));
+        assert_eq!(state["undo_label"], label, "an origin of {origin} changed the label");
+    }
+    let plain = ok(&mut c, &mut s, "graph.apply", json!({"ops": rename, "label": "Mine"}));
+    assert_eq!(plain["origin"], J::Null, "no origin, none echoed: {plain}");
+    assert_eq!(ok(&mut c, &mut s, "history.state", json!({}))["undo_label"], "Mine");
+}

@@ -60,8 +60,18 @@ impl Catalog {
     }
 
     pub fn add(&mut self, entry: Entry) {
-        self.kind_of_class.insert(entry.spec.class_name.clone(), entry.kind.to_string());
-        self.by_kind.insert(entry.kind.to_string(), entry);
+        let kind = entry.kind.to_string();
+        // A kind that replaces old classes answers to their names too, so a
+        // graph saved by a version that used one loads as it (§15.1). A
+        // kind's own `class_name` always wins; of two kinds that supersede
+        // the same class, the first added keeps it.
+        for class in &entry.declaration.meta.supersedes {
+            if !class.is_empty() {
+                self.kind_of_class.entry(class.clone()).or_insert_with(|| kind.clone());
+            }
+        }
+        self.kind_of_class.insert(entry.spec.class_name.clone(), kind.clone());
+        self.by_kind.insert(kind, entry);
     }
 
     pub fn get(&self, kind: &str) -> Option<&Entry> {

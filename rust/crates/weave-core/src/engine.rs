@@ -50,6 +50,12 @@ use crate::value::{Value, ValueMap};
 /// The `(node, port)` at the other end of a wire.
 type Wire = (NodeId, String);
 
+/// How far a live stream chunk follows wires from one `on_stream` reader to
+/// the next before a cycle is left to settle: a reader's own `ui.stream`
+/// forwards once more, so a ring of stream readers stops rather than
+/// recursing until the stack ends.
+const STREAM_HOPS: usize = 8;
+
 /// A node's handle.  Never reused after removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeId(pub u32);
@@ -434,6 +440,9 @@ pub struct Engine {
     /// evaluates a dirty source, it serves the cache; and the host keeps
     /// the dirty flags (wiring does not dirty anything).
     host_driven: bool,
+    /// How many `on_stream` forwards are in flight (a wire cycle between
+    /// stream readers stops at [`STREAM_HOPS`] instead of recursing).
+    stream_hops: usize,
 }
 
 impl Default for Engine {
@@ -487,6 +496,7 @@ impl Engine {
             host_driven: false,
             fence: Fence::new(),
             held: HashSet::new(),
+            stream_hops: 0,
         }
     }
 
@@ -1464,7 +1474,11 @@ impl Engine {
                     }
                 }
                 UiEffect::Execute => self.wake(id)?,
-                UiEffect::Pulse(port, _payload) => self.pulse(id, &port)?,
+                UiEffect::Pulse(port, payload) => self.pulse_with(id, &port, &payload)?,
+                UiEffect::Stream(port, value) => {
+                    self.n_mut(id).streams.push((port.clone(), value.clone()));
+                    self.forward_stream(id, &port, &value);
+                }
             }
         }
         first_error.map_or(Ok(()), Err)
@@ -1475,22 +1489,63 @@ impl Engine {
     /// for `ui.execute()`; any other node is marked dirty. A port the node
     /// does not have pulses nothing.
     pub fn pulse(&mut self, id: NodeId, port: &str) -> Result<(), EngineError> {
-        let targets: Vec<NodeId> = match self.node(id)?.outputs.iter().find(|p| p.name == port) {
-            Some(p) => p.targets.iter().map(|(dst, _)| *dst).collect(),
+        self.pulse_with(id, port, &Value::None)
+    }
+
+    /// As [`Engine::pulse`], carrying `payload` to the nodes wired here that
+    /// read pulses ([`Hooks::on_pulse`]); a node without that hook takes
+    /// the default handling and never sees the payload.
+    pub fn pulse_with(&mut self, id: NodeId, port: &str, payload: &Value) -> Result<(), EngineError> {
+        let targets: Vec<(NodeId, String)> = match self.node(id)?.outputs.iter().find(|p| p.name == port) {
+            Some(p) => p.targets.clone(),
             None => return Ok(()),
         };
         let mut seen = HashSet::new();
-        for dst in targets {
-            if !seen.insert(dst) || !self.contains(dst) {
+        for (dst, in_port) in targets {
+            if !self.contains(dst) {
                 continue;
             }
-            if self.n(dst).manual {
-                self.wake(dst)?;
-            } else {
-                self.set_dirty(dst);
+            // A node that reads pulses decides for itself (a *stop* pulse
+            // must not start a run), so the default never runs it too.
+            let hooks = self.n(dst).hooks.clone().filter(|h| h.wants_pulse());
+            if let Some(hooks) = hooks {
+                let mut ui = self.ui_for(dst);
+                // A hook that raises leaves the pulse applied: a pulse is a
+                // wake-up, not a call whose result the upstream waits on.
+                let _ = hooks.on_pulse(&in_port, payload, &mut ui);
+                let _ = self.apply_ui(dst, ui.into_effects());
+            } else if seen.insert(dst) {
+                if self.n(dst).manual {
+                    self.wake(dst)?;
+                } else {
+                    self.set_dirty(dst);
+                }
             }
         }
         Ok(())
+    }
+
+    /// Forward a live chunk on `id`'s output `port` to the nodes wired to it
+    /// that read streams ([`Hooks::on_stream`], §17.2), applying what each
+    /// asks; their displays reach the host as the upstream's own do. Nodes
+    /// that do not read streams, and disabled ones, are left alone.
+    fn forward_stream(&mut self, id: NodeId, port: &str, value: &Value) {
+        if self.stream_hops >= STREAM_HOPS {
+            return;
+        }
+        self.stream_hops += 1;
+        for (dst, in_port) in self.targets_of(id, port).unwrap_or_default() {
+            if !self.contains(dst) || self.n(dst).state == NodeState::Disabled {
+                continue;
+            }
+            let hooks = self.n(dst).hooks.clone().filter(|h| h.wants_stream());
+            let Some(hooks) = hooks else { continue };
+            let mut ui = self.ui_for(dst);
+            // A hook that raises must not fail the run it was reading.
+            let _ = hooks.on_stream(&in_port, value, &mut ui);
+            let _ = self.apply_ui(dst, ui.into_effects());
+        }
+        self.stream_hops -= 1;
     }
 
     /// Run the node now (`ui.execute()`, a pulse at a manual node). A node
@@ -2209,6 +2264,10 @@ impl Engine {
             }
             LiveEffect::Stream { port, value } => {
                 self.n_mut(frame.node).streams.push((port.clone(), value.clone()));
+                // §17.2: a reader downstream (a chat display, a hook
+                // monitor) sees the chunk while this node is still
+                // computing, and its displays reach the host now.
+                self.forward_stream(frame.node, port, value);
             }
             // A run's ending is not a live effect: it is applied by
             // `Engine::finish_detached`, checked against `run_gen`.
@@ -2518,19 +2577,25 @@ impl Engine {
         // Effects the compute made happen whatever its outcome.
         let ctx = std::mem::take(&mut job.ctx);
         let mut shown = Vec::new();
+        let streams = ctx.streams;
         {
             let node = self.n_mut(id);
             for (name, value) in ctx.displays {
                 node.displays.insert(name.clone(), value);
                 shown.push(name);
             }
-            node.streams.extend(ctx.streams);
+            node.streams.extend(streams.iter().cloned());
             if let Some(p) = ctx.progress {
                 node.progress = p;
             }
         }
         for name in shown {
             self.emit(Event::Display(id, name));
+        }
+        // Chunks gathered while no live channel was attached reach the nodes
+        // that read streams, as the live ones did ([`Engine::forward_stream`]).
+        for (port, value) in streams {
+            self.forward_stream(id, &port, &value);
         }
 
         // A kernel that handed its work to a run elsewhere: the node keeps
@@ -2731,8 +2796,8 @@ impl Engine {
             return Ok(true);
         }
         self.n_mut(id).computing = false;
-        for (port, _payload) in pulses {
-            self.pulse(id, &port)?;
+        for (port, payload) in pulses {
+            self.pulse_with(id, &port, &payload)?;
         }
         if failed_hook {
             self.emit(Event::Failed(id));

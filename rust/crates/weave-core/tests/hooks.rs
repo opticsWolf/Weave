@@ -9,9 +9,13 @@
 use std::sync::{Arc, Mutex};
 
 use weave_core::bindings::{BindingError, BindingEvent, Bindings, SurfaceKind};
+use weave_core::declaration::Declaration;
 use weave_core::document::{Document, NodeFactory};
 use weave_core::engine::{Engine, EngineError, Event, NodeId};
-use weave_core::node::{Context, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, Role, Ui};
+use weave_core::kernels::{Catalog, Entry, Make};
+use weave_core::node::{
+    Context, FnKernel, Hooks, Kernel, KernelError, KernelOutput, NodeSpec, NodeState, Role, Ui,
+};
 use weave_core::value::{Value, ValueMap};
 
 /// What a countdown keeps between its buttons and its compute.
@@ -368,4 +372,241 @@ fn a_host_driven_engine_hands_a_pulsed_manual_node_to_its_host() {
     eng.press(saver, "save").unwrap();
     assert_eq!(*runs.lock().unwrap(), 0);
     assert!(eng.take_events().contains(&Event::Execute(manual)));
+}
+
+// ── exec pulses read by hooks (M-S9c: `silk.prompt` -> `silk.agent`) ──
+
+/// What a pulse reader was given, and how often it ran.
+#[derive(Default)]
+struct PulseLog {
+    pulses: Vec<(String, Value)>,
+    runs: usize,
+}
+
+/// The far end of two exec wires: a `message` on `run` starts it, a
+/// `clear` on `stop` does not.
+struct PulseReader(Arc<Mutex<PulseLog>>);
+struct PulseReaderHooks(Arc<Mutex<PulseLog>>);
+
+impl Kernel for PulseReader {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        self.0.lock().unwrap().runs += 1;
+        Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::Float(1.0))])))
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(PulseReaderHooks(self.0.clone())))
+    }
+}
+
+impl Hooks for PulseReaderHooks {
+    fn on_action(&self, _name: &str, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+    fn wants_pulse(&self) -> bool {
+        true
+    }
+    fn on_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        self.0.lock().unwrap().pulses.push((port.to_string(), payload.clone()));
+        if port == "run" && payload.as_str() == Some("message") {
+            ui.execute();
+        }
+        Ok(())
+    }
+}
+
+/// A prompt box: `send` pulses `chat` with a message, `cancel` pulses
+/// `stop` with a clear, as the Python node does.
+struct Prompt;
+struct PromptHooks;
+
+impl Kernel for Prompt {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Nothing)
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(PromptHooks))
+    }
+}
+
+impl Hooks for PromptHooks {
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        match name {
+            "send" => ui.pulse("chat", Value::str("message")),
+            "cancel" => ui.pulse("stop", Value::str("clear")),
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+fn prompt_spec() -> NodeSpec {
+    NodeSpec::new("Prompt")
+        .output("chat", "exec")
+        .output("stop", "exec")
+        .action("send", "Send", true)
+        .action("cancel", "Cancel", true)
+}
+
+fn pulse_reader_spec() -> NodeSpec {
+    NodeSpec::new("PulseReader")
+        .input("run", "exec")
+        .input("stop", "exec")
+        .output("out", "float")
+        .manual(true)
+}
+
+#[test]
+fn a_pulse_carries_its_payload_and_input_port_to_a_downstream_on_pulse() {
+    let mut eng = Engine::new();
+    let prompt = eng.add_node(&prompt_spec(), Box::new(Prompt));
+    let log = Arc::new(Mutex::new(PulseLog::default()));
+    let reader = eng.add_node(&pulse_reader_spec(), Box::new(PulseReader(log.clone())));
+    eng.connect(prompt, "chat", reader, "run", true).unwrap();
+    eng.connect(prompt, "stop", reader, "stop", true).unwrap();
+
+    eng.press(prompt, "send").unwrap();
+    assert_eq!(log.lock().unwrap().runs, 1, "a message pulse starts the agent");
+    assert_eq!(
+        log.lock().unwrap().pulses,
+        vec![("run".to_string(), Value::str("message"))],
+        "the hook reads the input port and the payload"
+    );
+
+    // A clear pulse asks for nothing, and because the reader handles its
+    // own pulses the default handling (dirty it, or run a manual node)
+    // never runs as well.
+    eng.press(prompt, "cancel").unwrap();
+    assert_eq!(log.lock().unwrap().runs, 1, "a clear pulse starts nothing");
+    assert!(!eng.is_dirty(reader).unwrap(), "the reader decides for itself");
+    assert_eq!(log.lock().unwrap().pulses.last().cloned(), Some(("stop".to_string(), Value::str("clear"))));
+}
+
+#[test]
+fn a_pulse_at_a_node_without_a_pulse_hook_keeps_the_default_handling() {
+    // The payload a pulse carries never reaches a node that does not read
+    // pulses: it is woken exactly as it was before pulses carried one.
+    let mut eng = Engine::new();
+    let prompt = eng.add_node(&prompt_spec(), Box::new(Prompt));
+    let runs = Arc::new(Mutex::new(0));
+    let probe = eng.add_node(
+        &NodeSpec::new("Probe").input("go", "exec").output("out", "float").manual(true),
+        Box::new(Probe(runs.clone())),
+    );
+    eng.connect(prompt, "chat", probe, "go", true).unwrap();
+    eng.press(prompt, "send").unwrap();
+    assert_eq!(*runs.lock().unwrap(), 1);
+}
+
+// ── live streams read downstream mid-run (§17.2) ─────────────────────
+
+/// What a stream reader received, in order.
+#[derive(Default)]
+struct StreamLog {
+    ports: Vec<String>,
+    chunks: Vec<Value>,
+}
+
+struct StreamReader(Arc<Mutex<StreamLog>>);
+struct StreamReaderHooks(Arc<Mutex<StreamLog>>);
+
+impl Kernel for StreamReader {
+    fn compute(&mut self, _inputs: &ValueMap, _ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        Ok(KernelOutput::Map(ValueMap::from([("out".to_string(), Value::str("done"))])))
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(StreamReaderHooks(self.0.clone())))
+    }
+}
+
+impl Hooks for StreamReaderHooks {
+    fn on_action(&self, _name: &str, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+    fn wants_stream(&self) -> bool {
+        true
+    }
+    fn on_stream(&self, port: &str, value: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        let mut log = self.0.lock().unwrap();
+        log.ports.push(port.to_string());
+        log.chunks.push(value.clone());
+        let text: String = log.chunks.iter().filter_map(Value::as_str).collect::<Vec<_>>().concat();
+        ui.display("text", Value::str(text));
+        Ok(())
+    }
+}
+
+/// A node that streams two chunks as it computes, then ends.
+struct Streamer;
+
+impl Kernel for Streamer {
+    fn compute(&mut self, _inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        for chunk in ["Hel", "lo"] {
+            ctx.stream("tokens", Value::str(chunk));
+        }
+        Ok(KernelOutput::Map(ValueMap::from([("tokens".to_string(), Value::str("Hello"))])))
+    }
+}
+
+fn stream_reader_spec() -> NodeSpec {
+    let spec = NodeSpec::new("StreamReader").input("chunk", "string").output("out", "string");
+    spec.param("text", Role::Display, "")
+}
+
+#[test]
+fn a_live_stream_reaches_a_downstream_reader_while_the_run_goes_on() {
+    let mut eng = Engine::new();
+    let up = eng.add_node(&NodeSpec::new("Streamer").output("tokens", "string"), Box::new(Streamer));
+    let log = Arc::new(Mutex::new(StreamLog::default()));
+    let down = eng.add_node(&stream_reader_spec(), Box::new(StreamReader(log.clone())));
+    let off_log = Arc::new(Mutex::new(StreamLog::default()));
+    let off = eng.add_node(&stream_reader_spec(), Box::new(StreamReader(off_log.clone())));
+    eng.connect(up, "tokens", down, "chunk", true).unwrap();
+    eng.connect(up, "tokens", off, "chunk", true).unwrap();
+    eng.set_state(off, NodeState::Disabled).unwrap();
+    eng.record_events(true);
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut job = eng.prepare_live(up, tx).unwrap().expect("a job");
+    job.run();
+    eng.take_events();
+    while let Ok(frame) = rx.try_recv() {
+        assert!(eng.apply_live(&frame).unwrap(), "a live frame mid-run: {frame:?}");
+    }
+
+    // The upstream is not finished yet: its reader already shows both
+    // chunks, and the host was told its display changed.
+    assert!(eng.is_computing(up).unwrap(), "the upstream is still computing");
+    assert_eq!(log.lock().unwrap().ports, vec!["chunk".to_string(), "chunk".to_string()]);
+    assert_eq!(eng.displays(down).unwrap()["text"], Value::str("Hello"), "the reader shows the stream");
+    assert!(
+        eng.take_events().contains(&Event::Display(down, "text".to_string())),
+        "the downstream display is an engine event the host reads"
+    );
+    assert!(off_log.lock().unwrap().chunks.is_empty(), "a disabled node reads nothing");
+
+    eng.finish(job);
+    assert_eq!(eng.cached(up, "tokens").unwrap(), Value::str("Hello"));
+    assert_eq!(eng.displays(down).unwrap()["text"], Value::str("Hello"), "the reading stands after the run");
+}
+
+// ── a kind answers to the classes it supersedes (§15.1) ──────────────
+
+#[test]
+fn a_kind_answers_to_the_class_names_it_supersedes() {
+    let spec = NodeSpec::new("SilkAgentNode").output("out", "string");
+    let mut decl = Declaration::from_spec("SilkAgentNode", &spec);
+    decl.kind = "silk.agent".to_string();
+    decl.meta.supersedes = vec!["SilkAgentNode".to_string(), String::new()];
+    let make: Make = || Box::new(FnKernel(|_: &ValueMap, _: &mut Context| Ok(KernelOutput::Nothing)));
+    let mut catalog = Catalog::default();
+    catalog.add(Entry::new("silk.agent", decl, make));
+
+    assert_eq!(catalog.for_class("silk.agent").map(|e| e.kind), Some("silk.agent"));
+    assert_eq!(
+        catalog.for_class("SilkAgentNode").map(|e| e.kind),
+        Some("silk.agent"),
+        "a class it supersedes loads as it"
+    );
+    assert!(catalog.for_class("SilkAgentNodeV2").is_none(), "an unknown class still resolves to nothing");
+    assert!(catalog.for_class("").is_none(), "an empty supersedes entry claims nothing");
 }

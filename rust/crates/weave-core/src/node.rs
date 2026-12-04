@@ -548,9 +548,15 @@ pub enum UiEffect {
     /// `ui.set_busy(busy)`: the activity indicator.
     Busy(bool),
     /// `ui.pulse(port, payload)`: fire output `port`'s pulse at the nodes
-    /// wired to it (`BaseControlNode.pulse`). The payload is kept for the
-    /// host; the engine's kernels have no `on_pulse` to read it.
+    /// wired to it (`BaseControlNode.pulse`). A node wired to it whose
+    /// [`Hooks::wants_pulse`] is true reads the payload in its
+    /// [`Hooks::on_pulse`]; any other node takes the default handling.
     Pulse(String, Value),
+    /// `ui.stream(port, value)`: a live chunk on output `port`, forwarded
+    /// to the nodes wired to it whose [`Hooks::wants_stream`] is true, and
+    /// kept on the node for its host ([`Context::stream`] does the same
+    /// mid-compute).
+    Stream(String, Value),
 }
 
 /// The `NodeUI` a hook gets: what the node shows when the hook starts,
@@ -605,6 +611,9 @@ impl Ui {
     pub fn pulse(&mut self, port: &str, payload: Value) {
         self.effects.push(UiEffect::Pulse(port.into(), payload));
     }
+    pub fn stream(&mut self, port: &str, value: Value) {
+        self.effects.push(UiEffect::Stream(port.into(), value));
+    }
     pub fn effects(&self) -> &[UiEffect] {
         &self.effects
     }
@@ -630,6 +639,39 @@ pub trait Hooks: Send + Sync {
     /// [`Ui`] after every evaluation of a node that has none).
     fn wants_finished(&self) -> bool {
         false
+    }
+
+    /// Whether [`Hooks::on_pulse`] handles incoming exec pulses on this node:
+    /// an exec wire arrives, the hook decides whether that runs the node
+    /// (`ui.execute()`) instead of the default -- a manual node runs, any
+    /// other is only marked dirty.
+    fn wants_pulse(&self) -> bool {
+        false
+    }
+
+    /// An exec pulse arrived on input port `port` with `payload` (the value
+    /// the upstream node's `ui.pulse` carried). Runs when a node wired here
+    /// pulses, if [`Hooks::wants_pulse`]; what it asks of `ui` is applied as
+    /// a button's is, so a *stop* or *clear* pulse need not start a run and
+    /// a message pulse may (`ui.execute()`).
+    fn on_pulse(&self, _port: &str, _payload: &Value, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+
+    /// Whether [`Hooks::on_stream`] reads live stream chunks from the nodes
+    /// wired into this one (a chat display, a hook monitor: `SILK_RUST_PLAN`
+    /// §17.2). A node without it keeps the default: the upstream's chunks
+    /// land in its own stream list and nowhere else.
+    fn wants_stream(&self) -> bool {
+        false
+    }
+
+    /// A live stream chunk arrived on input port `port` while the node
+    /// upstream is still computing: what [`Hooks::on_stream`] shows
+    /// (`ui.display`) reaches the host mid-run, as the upstream's own
+    /// displays do.
+    fn on_stream(&self, _port: &str, _value: &Value, _ui: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
     }
 
     /// A dynamic node's facts (`NodeDef.facts`): what its shape depends on,
