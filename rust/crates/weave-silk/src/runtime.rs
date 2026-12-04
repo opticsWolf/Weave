@@ -53,7 +53,10 @@ pub fn detach() {
 
 // ── sessions: Silk inside `weave-control` ────────────────────────────────
 
-/// Register Silk's 38 kinds on *catalog*, with the runtime their kernels reach.
+/// Register Silk's 38 kinds on *catalog*, with the runtime their kernels reach,
+/// and refuse Silk's 40 V6 class names on it (§18, M-S9d: v7 does not migrate
+/// them, so a session that holds one names it and its replacement instead of
+/// loading it).
 ///
 /// [`crate::kinds::register_catalog`] under the name a session builder reads
 /// best; *runtime* also becomes the process's runtime, which is what the
@@ -66,6 +69,10 @@ pub fn attach_to_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
 /// ([`host_catalog`](weave_control::native::host_catalog)) plus Silk's 38 kinds,
 /// Silk's 23 port types on its engine, and the `silk.*` namespace on its control
 /// API.
+///
+/// The catalog also refuses Silk's 40 V6 class names, so a V6 Silk session is
+/// refused as a whole here while every other V6 graph — the stdlib's, NumPy's,
+/// Polars's, Veil's — loads exactly as it does in a session without Silk.
 ///
 /// This is what a front end's in-process session runs on (`weave-view`'s
 /// `Local::native()` with the `silk` feature), and what a shell's tests build
@@ -84,8 +91,8 @@ pub fn native_session(runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcErr
 }
 
 /// Finish a session whose catalog already carries Silk's kinds
-/// ([`attach_to_catalog`]): the port types a V6 wire's datatype resolves to, and
-/// the `silk.*` namespace.
+/// ([`attach_to_catalog`]): the port types a saved wire's datatype resolves to,
+/// and the `silk.*` namespace.
 ///
 /// Split out because a session built by `weave-control` itself — a plugin host's
 /// (`NativeSession::with_plugins_and`) — is finished here rather than rebuilt.

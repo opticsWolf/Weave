@@ -323,3 +323,311 @@ fn a_saved_silk_node_reopens_without_its_extensions(cx: &mut TestAppContext) {
     assert!(plain.vcx.debug_bounds(leak(fallback.clone())).is_some(), "{fallback}: the fallback row");
     assert_eq!(param(&mut plain, &uid, "enabled_tools"), value, "the saved value survives");
 }
+
+// ── §18 / §20 M-S9d: the v7 fixtures, the V6 guard, and approvals ─────────
+
+/// A file under the Weave worktree's root (`rust/apps/weave-gpui`'s third
+/// parent): Silk's fixtures and the crates' V6 fixtures both live there.
+fn repo_file(rel: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(rel)
+}
+
+/// A fixture's text, read whole.
+fn fixture(rel: &str) -> String {
+    let path = repo_file(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Take the session into the canvas and bring the whole graph into view, as
+/// `Fit` does: a fixture lays its nodes out on a canvas wider than a test
+/// window.
+fn fit(s: &mut Shell) {
+    refresh(s);
+    s.view.update(&mut s.vcx, |w, cx| w.fit(cx));
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+}
+
+/// Sleep past the dock's snapshot window and repaint: a question opened, or
+/// answered, on the runtime rather than through the window reaches the views the
+/// way one asked mid-run does — a re-read of the snapshot, which is at most
+/// 100 ms old by design.
+fn settle(s: &mut Shell) {
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    refresh(s);
+}
+
+/// Every node of a `session.load` or `graph.describe` answer: `(uid, kind)`.
+fn nodes_of(described: &J) -> Vec<(String, String)> {
+    described["nodes"]
+        .as_array()
+        .expect("a node list")
+        .iter()
+        .map(|node| {
+            (node["uid"].as_str().expect("a uid").to_string(), node["kind"].as_str().expect("a kind").to_string())
+        })
+        .collect()
+}
+
+/// Every wire, as a sorted list of `[src, output, dst, input]`.
+fn wires_of(described: &J) -> Vec<Vec<String>> {
+    let mut wires: Vec<Vec<String>> = described["wires"]
+        .as_array()
+        .expect("a wire list")
+        .iter()
+        .map(|wire| {
+            wire.as_array()
+                .expect("a wire")
+                .iter()
+                .map(|part| part.as_str().expect("a wire part").to_string())
+                .collect()
+        })
+        .collect();
+    wires.sort();
+    wires
+}
+
+/// Every parameter a node holds, as `node.describe` reads them.
+fn params_of(s: &mut Shell, uid: &str) -> J {
+    call(s, "node.describe", json!({ "uid": uid }))["params"].clone()
+}
+
+/// The `x-silk.*` control rows a kind declares, as `(field, widget kind)`.
+fn silk_controls(kind: &str) -> Vec<(String, String)> {
+    let declaration = weave_silk::declaration(kind).unwrap_or_else(|| panic!("{kind}: no declaration"));
+    declaration
+        .controls
+        .iter()
+        .filter(|control| control.kind.starts_with("x-silk."))
+        .filter_map(|control| Some((control.name.clone()?, control.kind.clone())))
+        .collect()
+}
+
+/// The four native v7 fixtures, and what each one draws beyond its nodes: its
+/// Form R bodies and the Form C controls its kinds carry (§15.1's rows).
+const V7_SHELLS: [(&str, &[&str], &[&str]); 4] = [
+    (
+        "prompt_agent_chat",
+        &["silk.agent_body", "silk.prompt_composer"],
+        &["silk.control.model_picker"],
+    ),
+    (
+        "toolbox_role_agent",
+        &["silk.agent_body"],
+        &[
+            "silk.control.tool_tree",
+            "silk.control.hook_popover",
+            "silk.control.toolchain_list",
+            "silk.control.preset_bar",
+        ],
+    ),
+    ("orchestrator_workers", &["silk.agent_body", "silk.prompt_composer"], &[]),
+    (
+        "classifier_kg_pipeline",
+        &[],
+        &["silk.control.preset_bar", "silk.control.bands_table"],
+    ),
+];
+
+#[gpui_kit::test]
+fn v7_silk_fixtures_open_draw_and_round_trip(cx: &mut TestAppContext) {
+    let silk = Silk::new("fixtures");
+    for (name, bodies, controls) in V7_SHELLS {
+        let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+        let mut s = open_silk(cx, &silk);
+
+        // The session opens with nothing on the floor: no ghost standing in for
+        // a class the catalog does not have, and no wire the engine refused.
+        let loaded = call(&mut s, "session.load", json!({ "text": text }));
+        let nodes = loaded["nodes"].as_array().expect("a node list").clone();
+        assert!(!nodes.is_empty(), "{name}: the fixture holds nodes");
+        assert_eq!(loaded["dropped_wires"], json!([]), "{name}: no dropped wire");
+        for node in &nodes {
+            assert_eq!(node["placeholder"], json!(false), "{name}: {} is a placeholder", node["uid"]);
+        }
+
+        fit(&mut s);
+        for node in &nodes {
+            let uid = node["uid"].as_str().expect("a uid");
+            let kind = node["kind"].as_str().expect("a kind");
+            assert!(
+                s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
+                "{name}: {uid} ({kind}) is drawn"
+            );
+            assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{name}: {uid} is a ghost");
+            // ... and every `x-silk.*` row this kind has is its own control, not
+            // the opaque fallback shell.
+            for (field, widget) in silk_controls(kind) {
+                let fallback = format!("node-field:{uid}:{field}:opaque");
+                assert!(
+                    s.vcx.debug_bounds(leak(fallback.clone())).is_none(),
+                    "{name}: {uid}.{field} ({widget}) fell back to {fallback}"
+                );
+            }
+        }
+        // The bodies and the registered controls draw where the fixture has them.
+        for body in bodies {
+            assert!(s.vcx.debug_bounds(body).is_some(), "{name}: {body} is drawn");
+        }
+        for control in controls {
+            assert!(s.vcx.debug_bounds(control).is_some(), "{name}: {control} is drawn");
+        }
+        let opened = call(&mut s, "graph.describe", json!({}));
+        let before = (nodes_of(&opened), wires_of(&opened));
+        let values: Vec<(String, J)> = nodes
+            .iter()
+            .map(|node| {
+                let uid = node["uid"].as_str().expect("a uid").to_string();
+                let params = params_of(&mut s, &uid);
+                (uid, params)
+            })
+            .collect();
+        assert!(!before.1.is_empty(), "{name}: the fixture wires its nodes");
+
+        // Saved, opened by a window of its own, drawn again: the same graph.
+        let saved = call(&mut s, "session.save", json!({}))["text"].as_str().expect("a session").to_string();
+        // The file is closed before it is opened again, as a person does: one
+        // window holds one session at a time here.
+        drop(s);
+        let mut fresh = open_silk(cx, &silk);
+        let reopened = call(&mut fresh, "session.load", json!({ "text": saved }));
+        assert_eq!(reopened["dropped_wires"], json!([]), "{name}: no dropped wire on the way back");
+        assert!(
+            reopened["nodes"].as_array().expect("nodes").iter().all(|node| node["placeholder"] == json!(false)),
+            "{name}: no placeholder on the way back"
+        );
+        // The reopened session holds the same graph: the same nodes, kind for
+        // kind, the same wires port for port, and every saved value as it was.
+        assert_eq!(nodes_of(&reopened), before.0, "{name}: the same nodes, kind for kind");
+        let again = call(&mut fresh, "graph.describe", json!({}));
+        assert_eq!(wires_of(&again), before.1, "{name}: the same wires, port for port");
+        for (uid, params) in values {
+            assert_eq!(params_of(&mut fresh, &uid), params, "{name}: {uid}'s saved values");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn v6_silk_session_is_rejected_while_v6_library_still_opens(cx: &mut TestAppContext) {
+    let silk = Silk::new("v6");
+    let mut s = open_silk(cx, &silk);
+    let agent = add(&mut s, "silk.agent", [40.0, 40.0], json!({}));
+    let constant = add(&mut s, "weave.core.constant", [420.0, 40.0], json!({}));
+    let before = call(&mut s, "graph.describe", json!({}));
+
+    // A V6 Silk session: two classes v7 does not migrate.
+    let legacy = json!({
+        "format": "weave-document-1",
+        "nodes": [
+            {"id": "v6-agent", "class": "SilkAgentNode",
+             "document": {"uid": "v6-agent", "class": "SilkAgentNode"}},
+            {"id": "v6-gguf", "class": "GGUFLNode",
+             "document": {"uid": "v6-gguf", "class": "GGUFLNode"}},
+        ],
+        "connections": [], "groups": [],
+    })
+    .to_string();
+    let refused = s
+        .view
+        .update(&mut s.vcx, |w, _| w.canvas.client.call("session.load", json!({ "text": legacy })))
+        .expect_err("a V6 Silk session is refused");
+    for needle in ["SilkAgentNode", "silk.agent", "GGUFLNode", "silk.gguf_loader", "--legacy"] {
+        assert!(refused.message.contains(needle), "{needle} is named: {}", refused.message);
+    }
+
+    // The canvas is exactly as it was, and both nodes are still drawn.
+    refresh(&mut s);
+    assert_eq!(call(&mut s, "graph.describe", json!({})), before, "a refused load touches nothing");
+    assert!(s.vcx.debug_bounds(leak(format!("node:{agent}"))).is_some(), "the agent is drawn");
+    assert!(s.vcx.debug_bounds(leak(format!("node:{constant}"))).is_some(), "the Constant is drawn");
+
+    // A V6 graph that is not Silk's opens in this same Silk-enabled window.
+    let library = fixture("rust/crates/weave-stdlib/tests/fixtures/v6_library.weave");
+    let loaded = call(&mut s, "session.load", json!({ "text": library }));
+    let nodes = loaded["nodes"].as_array().expect("a node list");
+    assert!(!nodes.is_empty(), "the library's session holds nodes");
+    for node in nodes {
+        assert_eq!(node["placeholder"], json!(false), "{} is a ghost", node["uid"]);
+        let kind = node["kind"].as_str().expect("a kind");
+        assert!(!kind.starts_with("silk."), "{kind} is not a Silk kind");
+    }
+    fit(&mut s);
+    for node in nodes {
+        let uid = node["uid"].as_str().expect("a uid");
+        assert!(s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{uid} is drawn");
+        assert!(!s.view.read_with(&s.vcx, |w, _| w.canvas.is_ghost(uid)), "{uid} is a ghost");
+    }
+}
+
+#[gpui_kit::test]
+fn approvals_work_across_agent_strip_and_decision_inbox_dock(cx: &mut TestAppContext) {
+    let silk = Silk::new("approvals");
+    let mut s = open_silk(cx, &silk);
+    let agent = add(&mut s, "silk.agent", [40.0, 40.0], json!({}));
+
+    // Two questions: one the agent above asks (its run is the node, so its body's
+    // strip shows it), one a worker's chain asks.
+    let decisions = silk.runtime();
+    let agent_ticket = decisions.decisions.open(DecisionRequest {
+        id: "d-agent".into(),
+        run_id: agent.clone(),
+        chain: vec![agent.clone()],
+        tool: "write_file".into(),
+        call_id: "call-1".into(),
+        args_preview: "path: notes.md".into(),
+        floor: Floor::Mutating,
+        reason: "writing notes.md outside the run's sandbox".into(),
+    });
+    let worker_ticket = decisions.decisions.open(DecisionRequest {
+        id: "d-worker".into(),
+        run_id: "run-9".into(),
+        chain: vec!["orchestrator".into(), "worker-2".into()],
+        tool: "run_command".into(),
+        call_id: "call-2".into(),
+        args_preview: "cargo test -p weave-core".into(),
+        floor: Floor::Mutating,
+        reason: "a worker asks for the shell".into(),
+    });
+    // The two questions reach the views the way ones asked mid-run do: the
+    // dock's snapshot is re-read on a write, or once it is 100 ms old.
+    settle(&mut s);
+
+    // Both rows are drawn, both questions are open, and the agent's strip shows
+    // the one that belongs to it.
+    assert!(s.vcx.debug_bounds("silk.decision_inbox").is_some(), "the inbox is drawn");
+    assert!(s.vcx.debug_bounds("silk.inbox.d-agent").is_some(), "the agent's row");
+    assert!(s.vcx.debug_bounds("silk.inbox.d-worker").is_some(), "the worker's row");
+    assert_eq!(call(&mut s, "silk.decisions.list", json!({})).as_array().map(Vec::len), Some(2));
+    assert!(s.vcx.debug_bounds("silk.decision_strip").is_some(), "the agent's strip is drawn");
+    assert!(s.vcx.debug_bounds("silk.decision.allow_once").is_some(), "with its answers");
+    assert!(s.vcx.debug_bounds("silk.decision.deny").is_some());
+
+    // One answer through `silk.decisions.answer`: its ticket resolves, its row
+    // goes, and the other question stands.
+    let answered = call(&mut s, "silk.decisions.answer", json!({"request_id": "d-worker", "decision": "allow_run"}));
+    assert_eq!(answered, json!({ "ok": true }));
+    assert_eq!(worker_ticket.answered(), Some(Decision::AllowRun), "the worker's ticket saw it");
+    assert_eq!(agent_ticket.answered(), None, "the agent's question is still open");
+    settle(&mut s);
+    assert!(s.vcx.debug_bounds("silk.inbox.d-worker").is_none(), "the answered row is gone");
+    assert!(s.vcx.debug_bounds("silk.inbox.d-agent").is_some(), "the open one is drawn");
+    let listed = call(&mut s, "silk.decisions.list", json!({}));
+    assert_eq!(listed.as_array().expect("a list").len(), 1, "{listed}");
+    assert_eq!(listed[0]["id"], "d-agent");
+
+    // The strip drew nothing while the worker's question was answered: the
+    // agent's own question is still on it, with its four answers.
+    assert!(s.vcx.debug_bounds("silk.decision_strip").is_some(), "the agent's strip is still drawn");
+    assert!(s.vcx.debug_bounds("silk.decision.allow_once").is_some(), "with the open question's answers");
+
+    // The last one, answered the same way, empties both views: the row goes and
+    // the strip keeps its frame with no question left to answer.
+    let answered = call(&mut s, "silk.decisions.answer", json!({"request_id": "d-agent", "decision": "allow_once"}));
+    assert_eq!(answered, json!({ "ok": true }));
+    assert_eq!(agent_ticket.answered(), Some(Decision::AllowOnce), "the agent's ticket saw it");
+    assert_eq!(call(&mut s, "silk.decisions.list", json!({})), json!([]), "nothing waits now");
+    settle(&mut s);
+    assert!(s.vcx.debug_bounds("silk.inbox.d-agent").is_none(), "the last row went");
+    assert!(s.vcx.debug_bounds("silk.decision_strip").is_some(), "the strip stays");
+    assert!(s.vcx.debug_bounds("silk.decision.allow_once").is_none(), "with nothing left to answer");
+}

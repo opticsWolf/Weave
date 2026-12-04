@@ -21,7 +21,8 @@
 //! * [`kinds`] — every Silk kind as a `weave_core::kernels::Entry`: its
 //!   declaration parsed, its kernel wrapped, its `facts`/`shape` hooks passed
 //!   through so a dynamic kind (`silk.model_fallback`) reshapes natively (§17.1
-//!   item 1).
+//!   item 1). The same registration refuses Silk's 40 V6 class names on the
+//!   catalog, with the v7 kind that replaces each (§18, M-S9d).
 //! * [`live`] — [`live::ContextLiveSink`] over `weave_core::Context` and
 //!   [`live::CoalescingDetachedLive`] over `LiveHandle`: a streaming agent's
 //!   50–200 deltas/s coalesced to ≤ 30 Hz per node, with the text exact
@@ -69,8 +70,8 @@ pub mod gpui;
 
 pub use control::{NAMESPACE, namespace_handler, register_namespace};
 pub use kinds::{
-    SILK_TYPE_BASE, SilkKernelAdapter, SilkKernelHooks, declaration, declarations, kind_for_class,
-    register_catalog, register_types,
+    SILK_TYPE_BASE, SilkKernelAdapter, SilkKernelHooks, declaration, declarations, is_legacy_v6_class,
+    legacy_v6_reason, legacy_v6_replacement, register_catalog, register_types,
 };
 pub use live::{COALESCE_WINDOW, CoalescingDetachedLive, ContextLiveSink, json_to_value, value_to_json};
 pub use runtime::{

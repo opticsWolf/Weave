@@ -77,10 +77,32 @@ pub fn declarations() -> Vec<Declaration> {
     silk_nodes::catalog().iter().map(parse_entry).collect()
 }
 
-/// The kind a V6 class name loads as (`silk_nodes::kind_for_class`), for the
-/// document loader Wave 2 wires: a saved `SilkTaskNode` is `silk.task`.
-pub fn kind_for_class(class: &str) -> Option<&'static str> {
-    silk_nodes::kind_for_class(class).map(|found| found.kind)
+/// Whether *class* is a V6 Silk class name, which v7 does not migrate
+/// (`silk_nodes::LEGACY_V6_CLASSES`): a saved `SilkTaskNode` is not a
+/// `silk.task`, it is a file to rebuild (§18, M-S9d).
+pub fn is_legacy_v6_class(class: &str) -> bool {
+    silk_nodes::is_legacy_v6_class(class)
+}
+
+/// The v7 kind that replaces the V6 Silk *class* (`Some("silk.task")` for
+/// `"SilkTaskNode"`), when *class* is one of Silk's 40 V6 classes.
+pub fn legacy_v6_replacement(class: &str) -> Option<&'static str> {
+    silk_nodes::legacy_v6_replacement(class)
+}
+
+/// Why a session holding *class* is refused, when it is a V6 Silk class: what
+/// a person reads in the load's error, with the v7 kind that replaces it and
+/// the one way to open the file as it is (`weave-gpui --legacy`, the Qt canvas
+/// host that still runs Python).
+///
+/// `None` for everything that is not one of Silk's 40 V6 classes, so every
+/// non-Silk class — and every v7 `silk.*` kind — loads exactly as it always did.
+pub fn legacy_v6_reason(class: &str) -> Option<String> {
+    let replacement = legacy_v6_replacement(class)?;
+    Some(format!(
+        "Rust Silk v7 does not migrate V6 Silk nodes; rebuild with {replacement:?} \
+         or open this file with `weave-gpui --legacy`"
+    ))
 }
 
 fn parse_declaration(entry: &silk_nodes::KindEntry) -> Result<Declaration, serde_json::Error> {
@@ -96,7 +118,8 @@ fn parse_entry(entry: &silk_nodes::KindEntry) -> Declaration {
 }
 
 /// Register Silk's 23 port types (`silk_wire::PORT_TYPES`), with the names
-/// Python's `silk_ports.py` registers, so a V6 graph's wires keep their type.
+/// Python's `silk_ports.py` registers, so a saved wire's datatype resolves to
+/// the port type it was written as.
 ///
 /// `TypeRegistry` carries types and casts, not canvas colours: a colour index is
 /// a front end's business and `silk-wire` keeps it for that.
@@ -114,6 +137,13 @@ pub fn register_types(types: &mut TypeRegistry) {
 /// engine's `NodeSpec` (ports, controls, manual execution, structure keys), so
 /// what a canvas shows and what the engine runs are the same data.
 ///
+/// Every V6 Silk class is then **refused** on the same catalog
+/// ([`Catalog::reject_class`]): v7 does not migrate them (§18, M-S9d), so a
+/// session holding one fails to load as a whole, naming the class and the kind
+/// that replaces it, instead of loading as a ghost placeholder or as an alias
+/// of a v7 kind. Nothing else is refused — a V6 stdlib, NumPy, Polars or Veil
+/// graph loads in this same session exactly as it always did.
+///
 /// *runtime* also becomes the process's runtime ([`crate::runtime::attach`]),
 /// which is what the constructors read.
 pub fn register_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
@@ -122,6 +152,14 @@ pub fn register_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
         let declaration = parse_entry(entry);
         let spec = spec_of(&declaration, entry);
         catalog.add(Entry { kind: entry.id, spec, declaration, make: MAKERS[index] });
+    }
+    // Silk's own 40 V6 class names, refused one by one with what to rebuild
+    // them as. `Catalog::reject_class` is named in full: `NodeFactory` is in
+    // scope here (the document's), whose one-argument `reject_class` would win
+    // the method call.
+    for legacy in silk_nodes::LEGACY_V6_CLASSES {
+        let reason = legacy_v6_reason(legacy.class).expect("in LEGACY_V6_CLASSES");
+        Catalog::reject_class(catalog, legacy.class, reason);
     }
 }
 
