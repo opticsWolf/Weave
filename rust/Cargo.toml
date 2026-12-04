@@ -14,6 +14,11 @@ members = [
   "crates/weave-plugin",
   "crates/weave-provider",
   "crates/weave-py",
+  # Silk's kinds, live effects, runtime and `silk.*` control namespace
+  # (SILK_RUST_PLAN §17.1). Left out of `default-members` below, so a headless
+  # CI host without the `weave/plugins/silk` submodule still builds the
+  # default set.
+  "crates/weave-silk",
   "crates/weave-stdlib",
   "crates/weave-view",
   "plugins/veil-kernels",

@@ -1,0 +1,595 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Every `silk-nodes` kind as a Weave kind (SILK_RUST_PLAN §17.1 item 1).
+//!
+//! `silk-nodes` describes its 38 kinds as data — a `weave-declaration-1` JSON
+//! string, a constructor, `facts`/`shape` hooks — and knows nothing about
+//! Weave. This module is the whole adapter:
+//!
+//! ```text
+//! silk_nodes::catalog() ─► KindEntry { id, declaration, make }
+//!      declaration ──► weave_core::declaration::Declaration  (parsed, not rebuilt)
+//!      make        ──► SilkKernelAdapter  (weave_core::Kernel)
+//!                        └─ SilkKernelHooks (weave_core::Hooks: on_action, facts, shape)
+//! ```
+//!
+//! ## Why the makers are indexed
+//!
+//! `weave_core::kernels::Make` is a bare `fn`, so a catalog entry's constructor
+//! cannot capture anything — not the runtime, and not which kind it builds.
+//! `MAKERS` therefore holds one instantiation of `fn make_indexed<const I>` per
+//! row of `silk_nodes::catalog()`, in order: a constructor reads the row it was
+//! compiled for, so no kind name is written twice and reordering Silk's table
+//! cannot desynchronise it. A test holds the table to `silk_nodes::KINDS.len()`.
+//!
+//! The runtime comes from [`crate::runtime::attached`], for the reason
+//! [`crate::runtime`] gives: one `Arc<SilkRuntime>` per process (§4.1).
+//!
+//! ## What a kind becomes
+//!
+//! * `compute` → `compute_or_detach`: a kind that answers in line is
+//!   `KernelOutput::Map`, one that hands its work to a run is
+//!   `KernelOutput::Detached { token }` (§15.3, §17.3).
+//! * `on_action` → [`Hooks::on_action`], with `ActionOutcome::Reevaluate` as
+//!   `ui.execute()`, and every display and pulse the action asked for forwarded
+//!   onto the `Ui`.
+//! * `facts`/`shape` → the hooks' own, so a dynamic kind reshapes natively: a
+//!   `silk.model_fallback` grows its `×N` members through [`Hooks`] like any
+//!   other dynamic node (R6).
+//! * `on_pulse` → [`SilkKernelHooks::dispatch_pulse`], which is the three-line
+//!   wiring `Hooks::on_pulse` needs once Wave 2 adds it.
+
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+
+use serde_json::Value as J;
+use silk_nodes::kernel::SilkShape;
+use silk_nodes::{LiveSink, SilkKernel};
+use silk_runtime::SilkRuntime;
+use weave_core::declaration::{ControlDecl, Declaration, LAYOUT_KINDS};
+use weave_core::kernels::{Catalog, Entry};
+use weave_core::node::{
+    Context, Hooks, Kernel, KernelError, KernelOutput, ParamSpec, PortSpec, Role, Shape, Ui,
+};
+use weave_core::types::{TypeId, TypeRegistry};
+use weave_core::value::{Value, ValueMap};
+
+use crate::live::{
+    CoalescingDetachedLive, ContextLiveSink, json_to_value, port_values, value_map, value_to_json,
+};
+use crate::runtime::attached;
+
+/// The first type id Silk's port types get: Python's `PortRegistry` reserves ids
+/// from 200 for custom types (§5.1), and the core's own stop at 145.
+pub const SILK_TYPE_BASE: TypeId = 200;
+
+/// One kind's declaration, parsed (`weave-declaration-1`).
+pub fn declaration(kind: &str) -> Option<Declaration> {
+    silk_nodes::kind(kind).and_then(|entry| parse_declaration(entry).ok())
+}
+
+/// Every kind's declaration, in `silk_nodes::catalog()` order.
+pub fn declarations() -> Vec<Declaration> {
+    silk_nodes::catalog().iter().map(parse_entry).collect()
+}
+
+/// The kind a V6 class name loads as (`silk_nodes::kind_for_class`), for the
+/// document loader Wave 2 wires: a saved `SilkTaskNode` is `silk.task`.
+pub fn kind_for_class(class: &str) -> Option<&'static str> {
+    silk_nodes::kind_for_class(class).map(|found| found.kind)
+}
+
+fn parse_declaration(entry: &silk_nodes::KindEntry) -> Result<Declaration, serde_json::Error> {
+    serde_json::from_str(entry.declaration)
+}
+
+/// A kind's declaration, with a failure that names the kind: Silk's own test
+/// suite holds every declaration to the schema, so this cannot fail in a build
+/// that passes, and a build that does not must say which kind it was.
+fn parse_entry(entry: &silk_nodes::KindEntry) -> Declaration {
+    parse_declaration(entry)
+        .unwrap_or_else(|error| panic!("{}: its declaration does not parse: {error}", entry.id))
+}
+
+/// Register Silk's 23 port types (`silk_wire::PORT_TYPES`), with the names
+/// Python's `silk_ports.py` registers, so a V6 graph's wires keep their type.
+///
+/// `TypeRegistry` carries types and casts, not canvas colours: a colour index is
+/// a front end's business and `silk-wire` keeps it for that.
+pub fn register_types(types: &mut TypeRegistry) {
+    for (index, port) in silk_wire::PORT_TYPES.iter().enumerate() {
+        // No parent: `model_handle` is not a `dict` to the canvas, and Python
+        // registers them with `base_type_id = -1` for the same reason.
+        types.register(SILK_TYPE_BASE + index as TypeId, port.name, -1);
+    }
+}
+
+/// Register all 38 kinds on *catalog*, with the runtime their kernels reach.
+///
+/// A kind's declaration is parsed, not rebuilt: `Declaration::to_spec` gives the
+/// engine's `NodeSpec` (ports, controls, manual execution, structure keys), so
+/// what a canvas shows and what the engine runs are the same data.
+///
+/// *runtime* also becomes the process's runtime ([`crate::runtime::attach`]),
+/// which is what the constructors read.
+pub fn register_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
+    crate::runtime::attach(&runtime);
+    for (index, entry) in silk_nodes::catalog().iter().enumerate() {
+        let declaration = parse_entry(entry);
+        let spec = spec_of(&declaration, entry);
+        catalog.add(Entry { kind: entry.id, spec, declaration, make: MAKERS[index] });
+    }
+}
+
+/// The engine's `NodeSpec` for a declaration, with the shape its kind starts
+/// from.
+///
+/// `Declaration::to_spec` is the core's own reading of a declaration, and it is
+/// what most kinds get. A **dynamic** kind needs two more steps, because what
+/// decides its shape is not a control:
+///
+/// * `weave_core`'s R6 consults a node's hooks only when it has structure keys
+///   (`Engine::reshape` builds facts from `effective_values`, which reads the
+///   keys), and `silk.model_fallback` is dynamic with no keys at all. So a
+///   dynamic kind with no keys is registered with its declared input ports as
+///   keys — the whole set the engine can watch — and its `facts`/`shape` hooks
+///   then run for it as for any other dynamic node.
+/// * A fresh node should also *start* with the shape its kind grows from, so the
+///   open slot a person wires exists before the first evaluation. The kind is
+///   asked for it here, through the same `shape` hook the engine will call.
+fn spec_of(declaration: &Declaration, entry: &silk_nodes::KindEntry) -> weave_core::node::NodeSpec {
+    let mut spec = declaration.to_spec();
+    if !declaration.structure.dynamic {
+        return spec;
+    }
+    if spec.structure_keys.is_empty() {
+        spec.structure_keys = declaration.inputs.iter().map(|port| port.name.clone()).collect();
+    }
+    let kernel = (entry.make)();
+    if let Some(shape) = kernel.shape(&serde_json::Value::Null) {
+        let shape = shape_from_silk(shape);
+        spec.inputs = shape.inputs;
+        spec.outputs = shape.outputs;
+        spec.params = shape.params;
+    }
+    spec
+}
+
+macro_rules! silk_makers {
+    ($($index:literal),* $(,)?) => {
+        /// One constructor per row of `silk_nodes::catalog()`, in order: each
+        /// instantiation binds its row at compile time, so no kind is named
+        /// twice (this module's note on the makers).
+        static MAKERS: [fn() -> Box<dyn Kernel>; silk_nodes::KINDS.len()] = [
+            $(make_indexed::<$index>),*
+        ];
+    };
+}
+
+silk_makers!(
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+    29, 30, 31, 32, 33, 34, 35, 36, 37,
+);
+
+/// The kernel for row `I` of `silk_nodes::catalog()`.
+fn make_indexed<const I: usize>() -> Box<dyn Kernel> {
+    let entry = &silk_nodes::catalog()[I];
+    Box::new(SilkKernelAdapter::new(entry.id, (entry.make)(), attached()))
+}
+
+/// A Silk kernel as a Weave one: `weave_core::Kernel` plus its hooks.
+///
+/// The kernel itself is behind one `Arc<Mutex<..>>` because the engine keeps two
+/// halves of a node: a `Kernel` a job may hold on a worker thread, and a `Hooks`
+/// that runs on the engine's thread — a button pressed *while* the node computes
+/// (a countdown's Pause) is one lock, not two kernels.
+pub struct SilkKernelAdapter {
+    /// The kind this adapter was built for (`"silk.task"`), shared with the
+    /// hooks.
+    kind: Arc<str>,
+    /// The Silk kernel, shared with [`SilkKernelAdapter::hooks`].
+    kernel: Arc<Mutex<Box<dyn SilkKernel>>>,
+    /// The process's runtime, when it had one: `None` computes without one, as
+    /// `SilkCx::detached` allows, so a kind with no resource needs no pool.
+    runtime: Option<Arc<SilkRuntime>>,
+    /// The node's uid (§5: runtime resources are keyed by it). Shared with the
+    /// hooks, so `dispatch_pulse` names the node the same way `compute` does.
+    node_uid: Arc<RwLock<String>>,
+    hooks: Arc<SilkKernelHooks>,
+}
+
+impl SilkKernelAdapter {
+    /// A new node's kernel for *kind*, over *kernel*.
+    pub fn new(kind: &str, kernel: Box<dyn SilkKernel>, runtime: Option<Arc<SilkRuntime>>) -> Self {
+        let kind: Arc<str> = Arc::from(kind);
+        let node_uid = Arc::new(RwLock::new(format!("{kind}:new")));
+        let kernel = Arc::new(Mutex::new(kernel));
+        let hooks = Arc::new(SilkKernelHooks {
+            kind: kind.clone(),
+            kernel: kernel.clone(),
+            runtime: runtime.clone(),
+            node_uid: node_uid.clone(),
+            pulses: Mutex::new(Vec::new()),
+        });
+        SilkKernelAdapter { kind, kernel, runtime, node_uid, hooks }
+    }
+
+    /// The kind this kernel computes.
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// Tell the kernel which node it is: what a document factory does when it
+    /// makes a node, so a run, a decision and a control call name the same node
+    /// the canvas does. A kernel never told says `"<kind>:new"`.
+    pub fn set_node_uid(&self, uid: &str) {
+        *self.node_uid.write().unwrap_or_else(|e| e.into_inner()) = uid.to_string();
+    }
+
+    /// The node's uid, as this kernel sees it.
+    pub fn node_uid(&self) -> String {
+        self.node_uid.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// This kernel's hooks: the same kernel, for the engine's main thread.
+    pub fn hooks(&self) -> Arc<SilkKernelHooks> {
+        self.hooks.clone()
+    }
+
+    fn lock_kernel(&self) -> MutexGuard<'_, Box<dyn SilkKernel>> {
+        self.kernel.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run *call* with a `SilkCx` over *sink*, with the runtime when there is
+    /// one.
+    fn with_cx<T>(
+        &self,
+        sink: &mut dyn LiveSink,
+        call: impl FnOnce(&mut dyn SilkKernel, &mut silk_nodes::SilkCx<'_>) -> T,
+    ) -> T {
+        let uid = self.node_uid();
+        let mut kernel = self.lock_kernel();
+        let kernel: &mut dyn SilkKernel = kernel.as_mut();
+        match &self.runtime {
+            Some(runtime) => {
+                let mut cx = silk_nodes::SilkCx::new(runtime, &uid, sink);
+                call(kernel, &mut cx)
+            }
+            // §5: a port value *names* the resource it wants, so a kind with
+            // none needs no runtime at all.
+            None => {
+                let mut cx = silk_nodes::SilkCx::detached(&uid, sink);
+                call(kernel, &mut cx)
+            }
+        }
+    }
+}
+
+impl Kernel for SilkKernelAdapter {
+    fn compute(&mut self, inputs: &ValueMap, ctx: &mut Context) -> Result<KernelOutput, KernelError> {
+        // Read the live handle *before* the context is borrowed mutably: a
+        // detached run forwards through it for as long as it lasts.
+        let live = ctx.live_handle();
+        let inputs = port_values(inputs);
+        let uid = self.node_uid();
+        let runtime = self.runtime.clone();
+        let mut sink = ContextLiveSink::new(ctx);
+        let outcome = {
+            let mut kernel = self.lock_kernel();
+            let kernel: &mut dyn SilkKernel = kernel.as_mut();
+            let cx = match &runtime {
+                Some(runtime) => silk_nodes::SilkCx::new(runtime, &uid, &mut sink),
+                // §5: a port value *names* the resource it wants, so a kind
+                // with none needs no runtime at all.
+                None => silk_nodes::SilkCx::detached(&uid, &mut sink),
+            };
+            let mut cx = match live {
+                Some(handle) => cx.with_detached_live(Arc::new(CoalescingDetachedLive::new(handle))),
+                None => cx,
+            };
+            kernel.compute_or_detach(&inputs, &mut cx)
+        };
+        // A pulse fired mid-compute has no `Context` to land on; it becomes the
+        // node's hooks' business, where a host fires it (see `live`'s note).
+        self.hooks.record_pulses(sink.take_pulses());
+        match outcome {
+            Ok(silk_nodes::ComputeOutcome::Done(outputs)) => Ok(KernelOutput::Map(value_map(&outputs))),
+            Ok(silk_nodes::ComputeOutcome::Detached { token }) => Ok(KernelOutput::Detached { token }),
+            Err(error) => Err(KernelError::new(error.message)),
+        }
+    }
+
+    fn get_state(&self) -> Value {
+        json_to_value(&self.lock_kernel().get_state())
+    }
+
+    fn set_state(&mut self, state: &Value) {
+        self.lock_kernel().set_state(&value_to_json(state));
+    }
+
+    /// Stop the run the kernel started (§15.3's cancel hook). The Silk call takes
+    /// a context, and a stop may still show something: its effects are dropped,
+    /// because the run is ending and the node no longer shows it.
+    fn cancel_detached(&mut self, token: &str) {
+        let mut sink = silk_nodes::sinks::RecordingSink::new();
+        self.with_cx(&mut sink, |kernel, cx| kernel.cancel_detached(token, cx));
+    }
+
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(self.hooks.clone())
+    }
+}
+
+/// A Silk kind's main-thread half: buttons, a dynamic node's shape, and the
+/// pulse seam Wave 2 wires.
+pub struct SilkKernelHooks {
+    kind: Arc<str>,
+    kernel: Arc<Mutex<Box<dyn SilkKernel>>>,
+    runtime: Option<Arc<SilkRuntime>>,
+    node_uid: Arc<RwLock<String>>,
+    /// Pulses an in-line compute fired, waiting for a host to fire them
+    /// ([`SilkKernelHooks::take_pulses`]).
+    pulses: Mutex<Vec<(String, Value)>>,
+}
+
+impl SilkKernelHooks {
+    /// The kind these hooks belong to.
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// The node's uid, as the kernel sees it.
+    pub fn node_uid(&self) -> String {
+        self.node_uid.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The pulses an evaluation fired: `(port, payload)`, in the order they
+    /// fired. The engine applies a *nested* run's pulses with its ending; an
+    /// in-line compute's have no context to land on, so a host takes them here
+    /// after the evaluation.
+    pub fn take_pulses(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *self.pulses.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The pulses waiting, without taking them.
+    pub fn pulses(&self) -> Vec<(String, Value)> {
+        self.pulses.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn record_pulses(&self, pulses: Vec<(String, J)>) {
+        if pulses.is_empty() {
+            return;
+        }
+        let mut held = self.pulses.lock().unwrap_or_else(|e| e.into_inner());
+        held.extend(pulses.into_iter().map(|(port, value)| (port, json_to_value(&value))));
+    }
+
+    fn lock_kernel(&self) -> MutexGuard<'_, Box<dyn SilkKernel>> {
+        self.kernel.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Run *call* with a `SilkCx` over *sink*, with the runtime when there is
+    /// one.
+    fn with_cx<T>(
+        &self,
+        sink: &mut dyn LiveSink,
+        call: impl FnOnce(&mut dyn SilkKernel, &mut silk_nodes::SilkCx<'_>) -> T,
+    ) -> T {
+        let uid = self.node_uid();
+        let mut kernel = self.lock_kernel();
+        let kernel: &mut dyn SilkKernel = kernel.as_mut();
+        match &self.runtime {
+            Some(runtime) => {
+                let mut cx = silk_nodes::SilkCx::new(runtime, &uid, sink);
+                call(kernel, &mut cx)
+            }
+            None => {
+                let mut cx = silk_nodes::SilkCx::detached(&uid, sink);
+                call(kernel, &mut cx)
+            }
+        }
+    }
+
+    /// An exec pulse arrived on *port*: the seam `Hooks::on_pulse` needs
+    /// (SILK_RUST_PLAN §17.3), ready for Wave 2's three-line wiring:
+    ///
+    /// ```ignore
+    /// fn on_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+    ///     self.dispatch_pulse(port, payload, ui)
+    /// }
+    /// ```
+    pub fn dispatch_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        let payload = value_to_json(payload);
+        let (outcome, pulses) = {
+            let mut sink = UiSink::new(&mut *ui);
+            let outcome = self.with_cx(&mut sink, |kernel, cx| kernel.on_pulse(port, &payload, cx));
+            (outcome, sink.into_pulses())
+        };
+        for (fired, value) in pulses {
+            ui.pulse(&fired, value);
+        }
+        match outcome {
+            Ok(silk_nodes::ActionOutcome::Continue) => Ok(()),
+            Ok(silk_nodes::ActionOutcome::Reevaluate) => {
+                ui.execute();
+                Ok(())
+            }
+            Err(error) => Err(self.failed(port, error)),
+        }
+    }
+
+    fn failed(&self, what: &str, error: silk_nodes::NodeError) -> KernelError {
+        KernelError::new(format!("{what} on {}: {}", self.kind, error.message))
+    }
+}
+
+impl Hooks for SilkKernelHooks {
+    /// A button: the kind's `on_action`, then `Reevaluate` as `ui.execute()`,
+    /// and every display and pulse the kind asked for onto the `Ui`.
+    fn on_action(&self, name: &str, ui: &mut Ui) -> Result<(), KernelError> {
+        let (outcome, pulses) = {
+            let mut sink = UiSink::new(&mut *ui);
+            let outcome = self.with_cx(&mut sink, |kernel, cx| kernel.on_action(name, cx));
+            (outcome, sink.into_pulses())
+        };
+        for (port, value) in pulses {
+            ui.pulse(&port, value);
+        }
+        match outcome {
+            Ok(silk_nodes::ActionOutcome::Continue) => Ok(()),
+            Ok(silk_nodes::ActionOutcome::Reevaluate) => {
+                ui.execute();
+                Ok(())
+            }
+            Err(error) => Err(self.failed(name, error)),
+        }
+    }
+
+    /// A dynamic node's facts, from the effective values of its structure keys:
+    /// the engine compares them, and only a change reshapes (R6).
+    fn facts(&self, values: &ValueMap) -> Result<Value, KernelError> {
+        let inputs = port_values(values);
+        match self.lock_kernel().facts(&inputs) {
+            Some(facts) => Ok(json_to_value(&facts)),
+            None => Err(KernelError::new(format!("{} has no dynamic shape", self.kind))),
+        }
+    }
+
+    /// The node's whole shape for *facts*: Silk's ports and control rows, as the
+    /// engine's `Shape`.
+    fn shape(&self, facts: &Value) -> Result<Shape, KernelError> {
+        match self.lock_kernel().shape(&value_to_json(facts)) {
+            Some(shape) => Ok(shape_from_silk(shape)),
+            None => Err(KernelError::new(format!("{} has no dynamic shape", self.kind))),
+        }
+    }
+}
+
+/// A Silk `SilkShape` as the engine's [`Shape`]: the ports one for one, and the
+/// control rows through the declaration's own reading, so a reshaped node has
+/// the controls its declaration gives it.
+pub fn shape_from_silk(shape: SilkShape) -> Shape {
+    let port = |port: silk_nodes::kernel::PortShape| PortSpec { name: port.name, datatype: port.datatype };
+    Shape {
+        inputs: shape.inputs.into_iter().map(port).collect(),
+        outputs: shape.outputs.into_iter().map(port).collect(),
+        params: shape
+            .controls
+            .iter()
+            .filter_map(|row| serde_json::from_value::<ControlDecl>(row.clone()).ok())
+            .filter_map(|row| param_from_control(&row))
+            .collect(),
+    }
+}
+
+/// One control row as a parameter: `Declaration::to_spec`'s rules, for the rows
+/// a dynamic shape splices in.
+fn param_from_control(control: &ControlDecl) -> Option<ParamSpec> {
+    if LAYOUT_KINDS.contains(&control.kind.as_str()) {
+        return None;
+    }
+    let name = control.name.clone()?;
+    let default = match control.kind.as_str() {
+        "choice" => match control.default.as_ref().filter(|default| !default.is_null()) {
+            Some(default) => Value::from_json(default),
+            None => control
+                .options
+                .as_deref()
+                .and_then(|options| options.first())
+                .map(|option| Value::from_json(&option.value))
+                .unwrap_or_default(),
+        },
+        _ => control.default.as_ref().map(Value::from_json).unwrap_or_default(),
+    };
+    let role = match control.kind.as_str() {
+        "action" => Role::Action,
+        "display" | "progress" => Role::Display,
+        _ => control.role.as_deref().and_then(Role::parse).unwrap_or(Role::Internal),
+    };
+    Some(ParamSpec {
+        name,
+        role,
+        persist: !matches!(role, Role::Display | Role::Action) && control.persisted != Some(false),
+        default,
+        enabled: control.enabled != Some(false),
+        history: control.history.and_then(|history| usize::try_from(history).ok()).unwrap_or(0),
+    })
+}
+
+/// `silk_nodes::LiveSink` over a [`Ui`]: what a button's handler shows.
+///
+/// A `Ui` has no stream, and progress is the bar a display row sets, so the two
+/// effects a hook may ask for that a form cannot show are dropped rather than
+/// invented: a run's stream belongs to the live channel, not to a button.
+struct UiSink<'a> {
+    ui: &'a mut Ui,
+    pulses: Vec<(String, Value)>,
+}
+
+impl<'a> UiSink<'a> {
+    fn new(ui: &'a mut Ui) -> Self {
+        UiSink { ui, pulses: Vec::new() }
+    }
+
+    fn into_pulses(self) -> Vec<(String, Value)> {
+        self.pulses
+    }
+}
+
+impl LiveSink for UiSink<'_> {
+    fn display(&mut self, name: &str, value: J) {
+        self.ui.display(name, json_to_value(&value));
+    }
+
+    fn stream(&mut self, _port: &str, _value: J) {}
+
+    fn progress(&mut self, _percent: f64, _message: Option<&str>) {}
+
+    fn pulse(&mut self, port: &str, value: J) {
+        self.pulses.push((port.to_string(), json_to_value(&value)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_silk_kind_parses_and_has_a_constructor() {
+        assert_eq!(MAKERS.len(), silk_nodes::catalog().len());
+        let parsed = declarations();
+        assert_eq!(parsed.len(), 38, "§15.1: 38 kinds");
+        for (declaration, entry) in parsed.iter().zip(silk_nodes::catalog()) {
+            assert_eq!(declaration.kind, entry.id);
+            assert_eq!(declaration.format, weave_core::declaration::FORMAT);
+            if let Err(errors) = declaration.validate() {
+                panic!("{}: {errors:?}", entry.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_maker_builds_a_kernel_for_its_row() {
+        // Which row a maker binds is a compile-time property of
+        // `make_indexed::<I>`; what a test can hold is that every row builds a
+        // kernel, and that it arrives with the hooks the engine's main thread
+        // needs (a button works while a job holds the kernel).
+        assert_eq!(MAKERS.len(), silk_nodes::catalog().len(), "one maker per kind");
+        for (index, entry) in silk_nodes::catalog().iter().enumerate() {
+            let kernel = (MAKERS[index])();
+            assert!(kernel.hooks().is_some(), "{}: a Silk kind has hooks", entry.id);
+            // The state a kind keeps is its own (a fresh `silk.agent` starts a
+            // conversation id); what crossing the boundary must not do is lose
+            // it, which `declarations.rs` checks against the kind's own answer.
+        }
+    }
+
+    #[test]
+    fn a_shape_reads_its_control_rows_as_parameters() {
+        let shape = silk_nodes::kinds::model_fallback::shape_for(1);
+        let shape = shape_from_silk(shape);
+        assert_eq!(shape.inputs.len(), 4, "primary, fallback and two grown members");
+        assert_eq!(shape.outputs.len(), 1, "the model the chain resolved");
+        assert!(!shape.params.is_empty(), "a shape keeps the declaration's controls");
+    }
+}

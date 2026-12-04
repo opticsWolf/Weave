@@ -1,0 +1,76 @@
+[package]
+name = "weave-silk"
+description = "Silk's 38 node kinds, live effects, its runtime and its `silk.*` control namespace, inside Weave (SILK_RUST_PLAN §17.1)."
+version.workspace = true
+# Silk's own workspace baseline: `silk-runtime`'s tree needs 1.88, and the
+# crates under `weave/plugins/silk` are edition 2024.
+edition = "2024"
+rust-version = "1.88"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[features]
+default = []
+# §17.1 item 4: `SilkUiBackend` over `ExtensionHost`, and silk-gpui's bodies,
+# controls and docks in Weave's `ExtensionRegistry`. Deliberately *not*
+# dependent on `weave-gpui`: this crate hands the registry its renderers, the
+# shell owns the window.
+#
+# `gpui-kit/test-support` is on with it because `tests/gpui_ext.rs` draws every
+# Silk extension under `gpui_kit::TestAppContext`, and that is the *same*
+# feature the gate (`cargo test -p weave-silk --features gpui`) and a shell's
+# production build use, so the tests run the code the app links. It adds GPUI's
+# test platform (a foreground executor and `TestAppContext`) and no behaviour a
+# window sees.
+gpui = [
+    "dep:silk-gpui",
+    "dep:weave-gpui-ext",
+    "dep:weave-view",
+    "dep:gpui-kit",
+    "dep:lace-widgets",
+    "gpui-kit?/test-support",
+]
+
+[dependencies]
+weave-core = { path = "../weave-core" }
+weave-control = { path = "../weave-control" }
+# §17.1: what crosses the boundary is JSON, and these are the crates that
+# speak it. `silk-nodes` and `silk-runtime` reach none of `ort`, `lbug`, `pyo3`,
+# `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.
+silk-wire = { path = "../../../weave/plugins/silk/crates/silk-wire" }
+silk-core = { path = "../../../weave/plugins/silk/crates/silk-core" }
+silk-ledger = { path = "../../../weave/plugins/silk/crates/silk-ledger" }
+silk-sandbox = { path = "../../../weave/plugins/silk/crates/silk-sandbox" }
+silk-models = { path = "../../../weave/plugins/silk/crates/silk-models" }
+silk-runtime = { path = "../../../weave/plugins/silk/crates/silk-runtime" }
+silk-nodes = { path = "../../../weave/plugins/silk/crates/silk-nodes" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The same pin as Silk's own workspace (`cargo xtask pins --weave` checks it):
+# rt for the one sync→async bridge a `silk.*` call makes, sync for the actors'
+# receivers, time for the bounded waits.
+tokio = { version = "1.53", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
+
+silk-gpui = { path = "../../../weave/plugins/silk/crates/silk-gpui", optional = true }
+weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
+weave-view = { path = "../weave-view", optional = true }
+# Exactly the versions `weave-gpui` links, so a window holds one copy of each.
+gpui-kit = { version = "=0.8.0", optional = true }
+lace-widgets = { git = "https://github.com/opticsWolf/Lace-gpui", tag = "v0.0.12", optional = true }
+
+# No `silk-gpui` and no `gpui-kit` here: a dev-dependency is built for *every*
+# test target, so naming them would drag GPUI into the headless
+# `cargo test -p weave-silk`, which is the whole reason this crate is out of
+# `default-members`. The `gpui` feature already carries what
+# `tests/gpui_ext.rs` needs.
+[dev-dependencies]
+weave-control = { path = "../weave-control" }
+weave-contracts = { path = "../weave-contracts" }
+sha2.workspace = true
+
+[[test]]
+name = "gpui_ext"
+path = "tests/gpui_ext.rs"
+required-features = ["gpui"]
