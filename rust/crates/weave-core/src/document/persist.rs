@@ -50,6 +50,11 @@
 //! came -- only the position (the user may move it) and the record (the
 //! host's, when a view has bound the node) are current -- so nothing of a
 //! node whose plugin is missing is lost. The history starts empty and clean.
+//!
+//! A class the factory *refuses* ([`super::NodeFactory::reject_class`], a
+//! retired legacy node class) is the other case: the session is refused as a
+//! whole, before a node is added, so nothing of it loads as a ghost or as the
+//! kind that would alias it.
 
 use serde_json::{json, Map, Value as J};
 
@@ -76,6 +81,10 @@ pub enum PersistError {
     Opaque(String, String),
     #[error("a node with uid {0:?} already exists")]
     Duplicate(String),
+    /// A class the factory refuses to build (a retired legacy V6 class): the
+    /// session is not loaded at all, rather than half loaded with ghosts.
+    #[error("{0}")]
+    UnsupportedLegacy(String),
     #[error(transparent)]
     Engine(#[from] EngineError),
 }
@@ -235,6 +244,30 @@ fn entry_of(entry: &J) -> Result<Entry<'_>, PersistError> {
     Ok(Entry { uid: uid.to_string(), class_name: class_name.to_string(), doc, record })
 }
 
+/// The load's refusal of retired classes, in file order: one class's reason,
+/// or every class with its own -- the classes that share a reason grouped, so
+/// the guidance is said once -- every class name quoted exactly once.
+fn unsupported_legacy(refused: &[(String, String)]) -> String {
+    if let [(class, reason)] = refused {
+        return format!("unsupported legacy node class {class:?}: {reason}");
+    }
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (class, reason) in refused {
+        match groups.iter_mut().find(|(r, _)| *r == reason.as_str()) {
+            Some((_, classes)) => classes.push(class.as_str()),
+            None => groups.push((reason.as_str(), vec![class.as_str()])),
+        }
+    }
+    let listed: Vec<String> = groups
+        .into_iter()
+        .map(|(reason, classes)| {
+            let names: Vec<String> = classes.iter().map(|c| format!("{c:?}")).collect();
+            format!("{}: {reason}", names.join(", "))
+        })
+        .collect();
+    format!("unsupported legacy node classes {}", listed.join("; "))
+}
+
 impl Document {
     /// The document as a session (see the module docs). `sections` is the
     /// host's own part: an object whose keys go at the top level (or null).
@@ -380,6 +413,20 @@ impl Document {
                 return Err(PersistError::Duplicate(e.uid));
             }
         }
+        // A class the factory refuses is refused here too: a session holding
+        // a retired one does not half load, and the engine keeps what it had.
+        let mut refused: Vec<(String, String)> = Vec::new();
+        for entry in entries {
+            let class_name = entry_of(entry)?.class_name.to_string();
+            if let Some(reason) = self.factory.reject_class(&class_name) {
+                if !refused.iter().any(|(class, _)| class == &class_name) {
+                    refused.push((class_name, reason));
+                }
+            }
+        }
+        if !refused.is_empty() {
+            return Err(PersistError::UnsupportedLegacy(unsupported_legacy(&refused)));
+        }
         let sections: Map<String, J> = session
             .as_object()
             .map(|o| {
@@ -444,12 +491,21 @@ impl Document {
     /// group -- with its values as they are now (saved, or edited since)
     /// and its record. The history is untouched, since the document holds
     /// what it held: the node only becomes computable. A placeholder whose
-    /// class is still missing stays a ghost and saves back as it came.
+    /// class is still missing stays a ghost and saves back as it came, and
+    /// so does one whose class the factory now refuses (a retired legacy
+    /// class), which [`Reconciled::failed`] reports with its reason.
     pub fn reconcile(&mut self, eng: &mut Engine) -> Result<Reconciled, PersistError> {
         let mut out = Reconciled::default();
         for uid in self.placeholders(eng) {
             let raw = self.placeholders[&uid].clone();
             let entry = entry_of(&raw)?;
+            // A class refused since the ghost was made stays a ghost: it is
+            // not bound, and the refusal is reported.
+            if let Some(reason) = self.factory.reject_class(&entry.class_name) {
+                let refused = [(entry.class_name.clone(), reason)];
+                out.failed.push(format!("{uid}: {}", unsupported_legacy(&refused)));
+                continue;
+            }
             let Some((mut spec, kernel)) = self.factory.make(&entry.class_name) else {
                 out.missing.push(uid);
                 continue;
@@ -819,6 +875,206 @@ mod tests {
             matches!(d.save(&eng, json!({"nodes": []})), Err(PersistError::Malformed(_))),
             "a reserved key"
         );
+    }
+
+    // ── retired legacy classes (M-S9d) ───────────────────────────────────
+
+    /// The builtin catalog, with each `(class, reason)` refused.
+    fn refusing(retired: &[(&str, &str)]) -> Catalog {
+        let mut catalog = Catalog::builtin();
+        for (class_name, reason) in retired {
+            Catalog::reject_class(&mut catalog, *class_name, *reason);
+        }
+        catalog
+    }
+
+    /// The session's *i*th node, now saved as *class_name*.
+    fn set_class(session: &mut J, i: usize, class_name: &str) {
+        session["nodes"][i]["class"] = json!(class_name);
+        session["nodes"][i]["document"]["class"] = json!(class_name);
+    }
+
+    #[test]
+    fn a_session_holding_a_retired_class_is_refused_before_anything_loads() {
+        let (mut eng, mut d) = doc();
+        let (_a, _m) = build(&mut eng, &mut d);
+        let plain = d.save(&eng, J::Null).unwrap();
+
+        // Alone, into an empty engine: no ghost, no node, and a reason.
+        let mut retired = plain.clone();
+        set_class(&mut retired, 1, "RetiredV6Node");
+        let catalog = refusing(&[("RetiredV6Node", "the V6 node has no v7 kind")]);
+        let (mut eng2, mut d2) = (Engine::new(), Document::new(Arc::new(catalog)));
+
+        let err = d2.load(&mut eng2, &retired).unwrap_err();
+        assert!(matches!(err, PersistError::UnsupportedLegacy(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "unsupported legacy node class \"RetiredV6Node\": the V6 node has no v7 kind"
+        );
+        assert!(eng2.node_ids().is_empty(), "no node of the refused session landed");
+        assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "no history, still clean");
+
+        // Mixed with the wanted V6 classes it saved: refused all the same,
+        // and the engine it was loading into keeps every node and its undo.
+        let mut mixed = plain.clone();
+        set_class(&mut mixed, 1, "RetiredV6Node");
+        let (mut eng3, mut d3) = (
+            Engine::new(),
+            Document::new(Arc::new(refusing(&[("RetiredV6Node", "the V6 node has no v7 kind")]))),
+        );
+        let (b, m) = build(&mut eng3, &mut d3);
+        // Let the open macro close, so the history really holds what it made.
+        for now in 0..6 {
+            d3.tick(&eng3, now);
+        }
+        assert!(d3.history().can_undo(), "the graph it holds has an undo");
+        let (nodes, depth) = (eng3.node_ids(), d3.history().undo_len());
+        let err = d3.load(&mut eng3, &mixed).unwrap_err();
+        assert!(err.to_string().starts_with("unsupported legacy node class \"RetiredV6Node\": "));
+        assert_eq!(eng3.node_ids(), nodes, "the engine is exactly as it was");
+        assert_eq!(d3.history().undo_len(), depth, "and so is its history");
+        assert!(d3.history().can_undo(), "the undo it had is still there");
+        assert!(d3.resolve(&eng3, &b).is_ok() && d3.resolve(&eng3, &m).is_ok());
+        assert_eq!(d3.save(&eng3, J::Null).unwrap()["nodes"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_session_with_several_retired_classes_names_every_one_once() {
+        let (mut eng, mut d) = doc();
+        build(&mut eng, &mut d);
+        let mut session = d.save(&eng, J::Null).unwrap();
+        set_class(&mut session, 0, "OldRetiredNode");
+        set_class(&mut session, 1, "OlderRetiredNode");
+
+        // One reason for both: the classes together, the reason once.
+        let catalog = refusing(&[
+            ("OldRetiredNode", "retired in v7: no kind replaces them"),
+            ("OlderRetiredNode", "retired in v7: no kind replaces them"),
+        ]);
+        let mut eng = Engine::new();
+        let mut d = Document::new(Arc::new(catalog));
+        let err = d.load(&mut eng, &session).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "unsupported legacy node classes \"OldRetiredNode\", \"OlderRetiredNode\": \
+             retired in v7: no kind replaces them"
+        );
+        assert!(eng.node_ids().is_empty());
+
+        // A reason each: every class beside its own, in file order.
+        let catalog = refusing(&[
+            ("OldRetiredNode", "its V6 kernel is gone"),
+            ("OlderRetiredNode", "its V6 view is gone"),
+        ]);
+        let mut eng = Engine::new();
+        let mut d = Document::new(Arc::new(catalog));
+        let reason = d.load(&mut eng, &session).unwrap_err().to_string();
+        assert_eq!(
+            reason,
+            "unsupported legacy node classes \"OldRetiredNode\": its V6 kernel is gone; \
+             \"OlderRetiredNode\": its V6 view is gone"
+        );
+        assert_eq!(reason.matches("\"OldRetiredNode\"").count(), 1, "once each: {reason}");
+        assert_eq!(reason.matches("\"OlderRetiredNode\"").count(), 1, "{reason}");
+    }
+
+    /// A kind of *class_name* that also replaces *supersedes*: one output,
+    /// nothing to compute.
+    fn entry(kind: &'static str, class_name: &str, supersedes: &[&str]) -> crate::kernels::Entry {
+        let spec = NodeSpec::new(class_name).output("out", "float");
+        let mut declaration = crate::declaration::Declaration::from_spec(kind, &spec);
+        declaration.meta.supersedes = supersedes.iter().map(|c| c.to_string()).collect();
+        let make: crate::kernels::Make =
+            || Box::new(crate::node::FnKernel(|_: &ValueMap, _: &mut Context| Ok(KernelOutput::Nothing)));
+        crate::kernels::Entry::new(kind, declaration, make)
+    }
+
+    #[test]
+    fn a_v6_session_of_wanted_classes_still_loads_and_round_trips() {
+        // A catalog that retires one class and aliases another: the classes
+        // the session holds are none of them.
+        let mut catalog = refusing(&[("RetiredV6Node", "retired in v7")]);
+        catalog.add(entry("weave.test.new_constant", "NewConstant", &["LegacyConstantNode"]));
+
+        let (mut eng, mut d) = (Engine::new(), Document::new(Arc::new(catalog.clone())));
+        let (a, m) = build(&mut eng, &mut d);
+        let mut session = d.save(&eng, J::Null).unwrap();
+        set_class(&mut session, 0, "LegacyConstantNode");
+        let text = to_text(&session);
+
+        let (mut eng2, mut d2) = (Engine::new(), Document::new(Arc::new(catalog.clone())));
+        let loaded = d2.load(&mut eng2, &serde_json::from_str(&text).unwrap()).unwrap();
+        assert!(loaded.nodes.iter().all(|n| !n.placeholder), "every class was wanted: {loaded:?}");
+        assert_eq!(loaded.nodes[0].class_name, "LegacyConstantNode", "the name it was saved as");
+        assert_eq!(loaded.nodes[1].class_name, "PythonArithmeticNode");
+        assert!(loaded.dropped_wires.is_empty(), "{:?}", loaded.dropped_wires);
+        assert!(d2.resolve(&eng2, &a).is_ok() && d2.resolve(&eng2, &m).is_ok());
+        assert!(!d2.history().can_undo() && !d2.history().is_dirty(), "a loaded session starts clean");
+
+        // The aliased class saves as the kind that replaced it, and from then
+        // on the session is byte-stable.
+        let replaced = d2.save(&eng2, J::Null).unwrap();
+        assert_eq!(replaced["nodes"][0]["class"], json!("NewConstant"));
+        assert_eq!(replaced["nodes"][1]["class"], json!("PythonArithmeticNode"));
+        let text = to_text(&replaced);
+        let (mut eng3, mut d3) = (Engine::new(), Document::new(Arc::new(catalog)));
+        d3.load(&mut eng3, &serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(to_text(&d3.save(&eng3, J::Null).unwrap()), text, "save, load, save");
+    }
+
+    /// A factory with one class, in two independent halves: a kind that
+    /// answers to the class once *builds* is set, and a refusal once
+    /// *retired* is. The ghost a load makes first meets the refusal, so
+    /// nothing but that can keep `reconcile` from binding it.
+    struct Retiring {
+        builds: std::sync::atomic::AtomicBool,
+        retired: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::document::NodeFactory for Retiring {
+        fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
+            let builds = class_name == "SlatedNode" && self.builds.load(std::sync::atomic::Ordering::SeqCst);
+            builds.then(|| {
+                let kernel = crate::node::FnKernel(|_: &ValueMap, _: &mut Context| Ok(KernelOutput::Nothing));
+                (NodeSpec::new("SlatedNode").output("out", "float"), Box::new(kernel) as Box<dyn Kernel>)
+            })
+        }
+
+        fn reject_class(&self, class_name: &str) -> Option<String> {
+            let retired =
+                class_name == "SlatedNode" && self.retired.load(std::sync::atomic::Ordering::SeqCst);
+            retired.then(|| "the Slated V6 node was retired in v7".to_string())
+        }
+    }
+
+    #[test]
+    fn reconcile_leaves_a_ghost_of_a_class_retired_since_it_loaded() {
+        let (mut eng, mut d) = doc();
+        build(&mut eng, &mut d);
+        let mut session = d.save(&eng, J::Null).unwrap();
+        set_class(&mut session, 1, "SlatedNode");
+        let uid = session["nodes"][1]["document"]["uid"].as_str().unwrap().to_string();
+
+        let factory = Arc::new(Retiring { builds: false.into(), retired: false.into() });
+        let (mut eng2, mut d2) = (Engine::new(), Document::new(factory.clone()));
+        let loaded = d2.load(&mut eng2, &serde_json::from_str(&to_text(&session)).unwrap()).unwrap();
+        assert!(loaded.nodes[1].placeholder, "nobody wanted the class yet");
+
+        // Its kind lands and the class is retired at once: the ghost stays a
+        // ghost, and says why.
+        factory.builds.store(true, std::sync::atomic::Ordering::SeqCst);
+        factory.retired.store(true, std::sync::atomic::Ordering::SeqCst);
+        let done = d2.reconcile(&mut eng2).unwrap();
+        assert!(done.bound.is_empty(), "nothing is bound: {done:?}");
+        assert_eq!(
+            done.failed,
+            vec![format!(
+                "{uid}: unsupported legacy node class \"SlatedNode\": the Slated V6 node was retired in v7"
+            )]
+        );
+        assert!(d2.placeholders(&eng2).contains(&uid), "it is still a ghost when it saves");
+        assert_eq!(to_text(&d2.save(&eng2, J::Null).unwrap()), to_text(&session), "still as it came");
     }
 
     #[test]

@@ -1683,3 +1683,50 @@ fn graph_apply_with_an_origin_labels_the_undo_step_for_the_agent() {
     assert_eq!(plain["origin"], J::Null, "no origin, none echoed: {plain}");
     assert_eq!(ok(&mut c, &mut s, "history.state", json!({}))["undo_label"], "Mine");
 }
+
+#[test]
+fn a_retired_legacy_class_in_a_session_is_refused_with_its_reason() {
+    use weave_control::native::host_catalog;
+    use weave_core::kernels::Catalog;
+
+    // The session a host saves with the classes it wants, one node of it a
+    // class this host's catalog retires.
+    let (mut c, mut s) = (Control::new(), NativeSession::with_catalog());
+    let (_a, _m) = build(&mut c, &mut s);
+    let text = ok(&mut c, &mut s, "session.save", json!({}))["text"].as_str().unwrap().to_string();
+    let mut session: J = serde_json::from_str(&text).unwrap();
+    session["nodes"][1]["class"] = json!("SilkAgentNode");
+    session["nodes"][1]["document"]["class"] = json!("SilkAgentNode");
+    let legacy = serde_json::to_string(&session).unwrap();
+
+    let mut catalog = host_catalog();
+    Catalog::reject_class(&mut catalog, "SilkAgentNode", "the Silk V6 node was retired in v7");
+    let declarations = catalog
+        .kinds()
+        .into_iter()
+        .map(|kind| catalog.get(kind).expect("listed").declaration.clone())
+        .collect();
+    let (mut c2, mut s2) = (Control::new(), NativeSession::new(Arc::new(catalog), declarations));
+
+    // A graph of its own, which the refused load must leave exactly as it is.
+    let (b, _) = build(&mut c2, &mut s2);
+    let nodes = ok(&mut c2, &mut s2, "graph.describe", json!({}))["nodes"].clone();
+    let depth = ok(&mut c2, &mut s2, "history.state", json!({}))["undo_depth"].clone();
+
+    let e = call(&mut c2, &mut s2, "session.load", json!({"text": legacy})).unwrap_err();
+    assert_eq!(e.code, RpcError::DOCUMENT, "{}", e.message);
+    assert_eq!(
+        e.message,
+        "unsupported legacy node class \"SilkAgentNode\": the Silk V6 node was retired in v7"
+    );
+    assert_eq!(
+        ok(&mut c2, &mut s2, "graph.describe", json!({}))["nodes"],
+        nodes,
+        "no node of the refused session landed, and none went"
+    );
+    assert_eq!(ok(&mut c2, &mut s2, "history.state", json!({}))["undo_depth"], depth, "no new step");
+    assert!(
+        ok(&mut c2, &mut s2, "node.describe", json!({"uid": b}))["kind"].is_string(),
+        "the node it had is still live"
+    );
+}

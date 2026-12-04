@@ -221,6 +221,14 @@ impl Op {
 /// Builds a node's spec and kernel from its saved class name.
 pub trait NodeFactory: Send + Sync {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)>;
+
+    /// Optional refusal for a retired class name (e.g. a legacy V6 node class
+    /// that is intentionally not migrated in v7). Returning `Some(reason)`
+    /// aborts `Document::load` and `Document::add_node` with an explicit error
+    /// instead of creating a ghost placeholder or silently aliasing it.
+    fn reject_class(&self, _class_name: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Several factories, asked in order: the first that builds a class
@@ -232,12 +240,20 @@ impl NodeFactory for Factories {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
         self.0.iter().find_map(|f| f.make(class_name))
     }
+
+    fn reject_class(&self, class_name: &str) -> Option<String> {
+        self.0.iter().find_map(|f| f.reject_class(class_name))
+    }
 }
 
 impl NodeFactory for Catalog {
     fn make(&self, class_name: &str) -> Option<(NodeSpec, Box<dyn Kernel>)> {
         let e = self.for_class(class_name).or_else(|| self.get(class_name))?;
         Some((e.spec.clone(), (e.make)()))
+    }
+
+    fn reject_class(&self, class_name: &str) -> Option<String> {
+        self.rejection(class_name).map(str::to_string)
     }
 }
 
@@ -249,6 +265,10 @@ pub enum DocError {
     Duplicate(String),
     #[error("no factory can build class {0:?}")]
     UnknownClass(String),
+    /// A retired class the factory refuses to build (a legacy V6 node class
+    /// its suite does not migrate): refused outright, never a ghost.
+    #[error("cannot create legacy class {class:?}: {reason}")]
+    RejectedClass { class: String, reason: String },
     #[error("a host op is applied by its host, not by the document")]
     HostOp,
     #[error("not a group: {0}")]
@@ -299,6 +319,15 @@ impl Document {
 
     pub fn history_mut(&mut self) -> &mut History<Op> {
         &mut self.history
+    }
+
+    /// The factory's refusal of `class_name`, if it refuses it: a retired
+    /// class never becomes a node, nor a ghost standing in for one.
+    fn refusal(&self, class_name: &str) -> Result<(), DocError> {
+        match self.factory.reject_class(class_name) {
+            Some(reason) => Err(DocError::RejectedClass { class: class_name.to_string(), reason }),
+            None => Ok(()),
+        }
     }
 
     // ── uids ─────────────────────────────────────────────────────
@@ -431,6 +460,9 @@ impl Document {
                 if self.resolve(eng, &snap.uid).is_ok() {
                     return Err(DocError::Duplicate(snap.uid.clone()));
                 }
+                // Before the factory is asked: a refused class is never
+                // built, whatever order the factories answer in.
+                self.refusal(&snap.class_name)?;
                 let (spec, kernel) = self
                     .factory
                     .make(&snap.class_name)
@@ -611,6 +643,7 @@ impl Document {
     /// saved class name or a native kind) at `pos`, with a new uid. Nothing
     /// is applied.
     pub fn new_node(&self, class_name: &str, pos: (f64, f64)) -> Result<NodeSnapshot, DocError> {
+        self.refusal(class_name)?;
         let (spec, _) =
             self.factory.make(class_name).ok_or_else(|| DocError::UnknownClass(class_name.to_string()))?;
         Ok(NodeSnapshot {
@@ -1339,5 +1372,57 @@ mod tests {
             Err(DocError::UnknownClass(_))
         ));
         assert!(!t.doc.history().in_macro());
+    }
+
+    /// The builtin catalog, with *class_name* refused.
+    fn refusing(class_name: &str, reason: &str) -> Arc<dyn NodeFactory> {
+        let mut catalog = Catalog::builtin();
+        Catalog::reject_class(&mut catalog, class_name, reason);
+        Arc::new(catalog)
+    }
+
+    #[test]
+    fn a_retired_class_is_refused_by_add_node_and_by_the_add_node_op() {
+        let (mut eng, mut doc) =
+            (Engine::new(), Document::new(refusing("RetiredV6Node", "retired in v7: no kind replaces it")));
+        let err = doc.add_node(&mut eng, "RetiredV6Node", (0.0, 0.0), 0).unwrap_err();
+        assert!(
+            matches!(&err, DocError::RejectedClass { class, reason }
+                if class == "RetiredV6Node" && reason.starts_with("retired in v7")),
+            "{err:?}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "cannot create legacy class \"RetiredV6Node\": retired in v7: no kind replaces it"
+        );
+        assert!(eng.node_ids().is_empty(), "the engine is untouched");
+        assert!(!doc.history().can_undo() && !doc.history().in_macro(), "no edit was opened");
+
+        // A snapshot of a retired class, handed straight to `apply`.
+        let mut snap = Document::new(Arc::new(Catalog::builtin())).new_node("Constant", (0.0, 0.0)).unwrap();
+        snap.class_name = "RetiredV6Node".into();
+        assert!(matches!(
+            doc.apply(&mut eng, &Op::AddNode(Box::new(snap))),
+            Err(DocError::RejectedClass { .. })
+        ));
+        assert!(eng.node_ids().is_empty());
+
+        // A class nobody refuses still goes in as it always did.
+        let fresh = doc.add_node(&mut eng, "Constant", (1.0, 2.0), 0).unwrap();
+        assert!(doc.resolve(&eng, &fresh).is_ok());
+    }
+
+    #[test]
+    fn a_refusal_stands_through_a_chain_of_factories() {
+        let factories = Factories(vec![
+            Arc::new(Catalog::builtin()),
+            refusing("RetiredV6Node", "retired in v7"),
+            Arc::new(Catalog::default()),
+        ]);
+        assert_eq!(factories.reject_class("RetiredV6Node"), Some("retired in v7".to_string()));
+        assert_eq!(factories.reject_class("Constant"), None, "what nobody refuses is not refused");
+        let doc = Document::new(Arc::new(factories));
+        assert!(matches!(doc.new_node("RetiredV6Node", (0.0, 0.0)), Err(DocError::RejectedClass { .. })));
+        assert!(doc.new_node("Constant", (0.0, 0.0)).is_ok());
     }
 }
