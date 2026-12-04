@@ -10025,6 +10025,7 @@ dependencies = [
  "weave-control",
  "weave-core",
  "weave-gpui-ext",
+ "weave-silk",
  "weave-view",
 ]
 

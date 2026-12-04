@@ -328,6 +328,24 @@ fn label_glyph(label: &str) -> Option<impl Fn(Hsla) -> AnyElement + 'static> {
     })
 }
 
+/// A Lace `PushButton` labelled *label*, under the debug selector *selector*
+/// (the button's own element id is `selector:button`), wired to *on* on the
+/// window *handle*: one of the relaunch banner's two answers (§17.3).
+fn banner_button(
+    selector: &str,
+    label: &str,
+    handle: gpui_kit::WeakEntity<WeaveWindow>,
+    on: fn(&mut WeaveWindow),
+) -> AnyElement {
+    let button = lace_button(format!("{selector}:button"), label).on_click(move |_, cx| {
+        let _ = handle.update(cx, |w, cx| {
+            on(w);
+            cx.notify();
+        });
+    });
+    div().debug_selector(sel(selector.to_string())).child(button).into_any_element()
+}
+
 /// Qt's `PortLabel` text: the port and its type.
 /// Qt's RoundCap/RoundJoin pen for a stroke *width* wide.
 fn round_stroke(width: f32) -> PathBuilder {
@@ -388,6 +406,63 @@ struct Fold {
 /// `Dummy` (`port_registry.py`), not one a port can have.
 const SUMMARY_PORT_TYPE: usize = 1;
 
+/// The extensions a window opens with: Silk's, in a build with `--features
+/// silk` (silk-gpui's three bodies, six `x-silk.*` controls and two docks), and
+/// none in a build without it.
+///
+/// `weave-gpui --features silk` passes this to [`WeaveWindow::with_extensions`];
+/// a build without the feature gets an empty registry, so no Silk crate is
+/// linked at all and every `x-silk.*` row keeps its opaque fallback.
+pub fn default_extensions() -> weave_gpui_ext::ExtensionRegistry {
+    #[allow(unused_mut)]
+    let mut registry = weave_gpui_ext::ExtensionRegistry::new();
+    #[cfg(feature = "silk")]
+    weave_silk::gpui::register_extensions(&mut registry);
+    registry
+}
+
+/// The process's Silk runtime (`~/.weave/silk`), built once and kept (§4.1):
+/// what [`silk_client`] builds the window's session over.
+///
+/// A test builds its own instead — `SilkHost::new(RuntimeConfig::at(dir)
+/// .environment_only())` — so it never reads the user's pools, grants or pins.
+#[cfg(feature = "silk")]
+pub fn silk_runtime() -> Result<std::sync::Arc<weave_silk::SilkRuntime>, String> {
+    weave_silk::runtime::process_host().map_err(|error| error.to_string())
+}
+
+/// The window's own client, with Silk in it (§17.1 item 1): `weave-view`'s
+/// [`weave_view::Local`] over a session that carries Silk's 38 kinds, its 23
+/// port types and the `silk.*` namespace — `weave_silk::native_session` — so
+/// `weave-view` itself links no Silk and the crates stay acyclic.
+///
+/// *runtime* is the caller's: a shell passes [`silk_runtime`], a test a
+/// temporary one it keeps alive for the session's lifetime.
+#[cfg(feature = "silk")]
+pub fn silk_client(runtime: std::sync::Arc<weave_silk::SilkRuntime>) -> Result<weave_view::Local, String> {
+    let session = weave_silk::native_session(runtime).map_err(|error| error.message)?;
+    Ok(weave_view::Local::with_session(Box::new(session)))
+}
+
+/// [`silk_client`] over the process's runtime: what `weave-gpui --features silk`
+/// opens when it serves its own document.
+#[cfg(feature = "silk")]
+pub fn silk_default_client() -> Result<weave_view::Local, String> {
+    silk_client(silk_runtime()?)
+}
+
+/// [`silk_client`] with a plugin host too: a plugin set's nodes and Silk's are
+/// nodes of one graph (both features on).
+#[cfg(all(feature = "silk", feature = "plugins"))]
+pub fn silk_client_with_plugins(
+    roots: Vec<std::path::PathBuf>,
+    project: Option<std::path::PathBuf>,
+    grant_new: bool,
+) -> Result<weave_view::Local, String> {
+    let session = weave_silk::native_plugins_session(roots, project, grant_new)?;
+    Ok(weave_view::Local::with_session(Box::new(session)))
+}
+
 /// What a summary port's tooltip says: the ports it stands for, one a
 /// line, wired ones marked.
 pub fn summary_tip(output: bool, ports: &[weave_view::graph::PortView]) -> String {
@@ -428,7 +503,7 @@ struct Stroke {
 
 /// A Weave window: toolbar, canvas, inspector.
 pub struct WeaveWindow {
-    pub canvas: CanvasView<Box<dyn Client>>,
+    pub canvas: CanvasView<SharedClient>,
     /// Where the canvas area was laid out (window pixels), for pointer input.
     pub area: Rc<Cell<Bounds<Pixels>>>,
     /// Smooth (trackpad) scrolling not yet a whole zoom notch, pixels.
@@ -534,6 +609,17 @@ pub struct WeaveWindow {
     layout_problem: Option<String>,
     /// The Configure Group dialog, while it is open.
     group_dialog: Option<group_dialog::GroupDialog>,
+    /// §17.3: why an agent asked for a restart (`app.request_relaunch`), shown
+    /// as a banner until a person answers it. Weave never restarts by itself
+    /// (D79).
+    pub(crate) relaunch_banner: Option<String>,
+    /// What the banner's Restart recorded, once a person pressed it: the reason
+    /// the agent gave. A launcher watches it; the window itself does not spawn
+    /// anything.
+    pub(crate) relaunch_intent: Option<String>,
+    /// The last extension control call's refusal, for the toolbar: written by
+    /// the host from inside a render, read by [`WeaveWindow::poll`].
+    ext_notice: Rc<std::cell::RefCell<Option<String>>>,
     /// The session file: where it is, Recent Files, the title shown.
     pub file: file::SessionFile,
 }
@@ -655,7 +741,7 @@ impl Opened {
 /// The folders under *parent* that *open* names, listed and opened, and
 /// theirs below them: a permission tree opened as another place shows it.
 fn open_saved(
-    canvas: &mut CanvasView<Box<dyn Client>>,
+    canvas: &mut CanvasView<SharedClient>,
     uid: &str,
     field: &str,
     m: &mut ItemModel,
@@ -743,8 +829,59 @@ fn input_text(f: &Field) -> String {
     }
 }
 
+/// The window's control client, shared with the extension host.
+///
+/// An extension draws **inside** the window's own render, while `WeaveWindow` is
+/// leased (`ExtPanel::render` calls back into it): a `call_control` from there
+/// cannot touch the window entity, so the host asks the document through this
+/// handle instead and leaves following it to the next [`WeaveWindow::poll`] (a
+/// live window's 25 ms frame) or the caller's own sync.
+#[derive(Clone)]
+pub struct SharedClient {
+    client: Rc<std::cell::RefCell<Box<dyn Client>>>,
+}
+
+impl SharedClient {
+    /// *client*, shared with the host of the window that draws from it.
+    pub fn new(client: Box<dyn Client>) -> Self {
+        SharedClient { client: Rc::new(std::cell::RefCell::new(client)) }
+    }
+
+    /// The handle itself, for a host.
+    pub fn shared(&self) -> Rc<std::cell::RefCell<Box<dyn Client>>> {
+        self.client.clone()
+    }
+
+    /// One control call: the trait's, named again here so a file that draws the
+    /// window need not import `weave_view::Client` to ask the document.
+    pub fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        self.client.borrow_mut().call(method, params)
+    }
+
+    /// The events a client pushed, as the trait reports them.
+    pub fn pushed(&mut self) -> Vec<J> {
+        self.client.borrow_mut().pushed()
+    }
+}
+
+impl Client for SharedClient {
+    fn call(&mut self, method: &str, params: J) -> Result<J, weave_view::ViewError> {
+        self.client.borrow_mut().call(method, params)
+    }
+
+    fn pushed(&mut self) -> Vec<J> {
+        self.client.borrow_mut().pushed()
+    }
+}
+
 struct WeaveHost {
     window: gpui_kit::WeakEntity<WeaveWindow>,
+    /// The window's client: control calls do not need the window entity (see
+    /// [`SharedClient`]).
+    client: Rc<std::cell::RefCell<Box<dyn Client>>>,
+    /// The last control call's refusal, for the toolbar: the window itself
+    /// cannot be written from inside its own render.
+    notice: Rc<std::cell::RefCell<Option<String>>>,
 }
 
 impl weave_gpui_ext::ExtensionHost for WeaveHost {
@@ -762,23 +899,13 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
         });
     }
 
-    fn call_control(&self, method: &str, params: J, cx: &mut App) -> Result<J, weave_view::ViewError> {
-        self.window
-            .update(cx, |w, cx| {
-                let r = w.canvas.client.call(method, params);
-                let ok = r.is_ok();
-                if let Err(e) = &r {
-                    w.status = Some(e.to_string());
-                } else {
-                    w.status = None;
-                    let _ = w.canvas.sync();
-                }
-                if ok || w.status.is_some() {
-                    cx.notify();
-                }
-                r
-            })
-            .unwrap_or_else(|_| Err(weave_view::ViewError::new(weave_view::ViewError::TRANSPORT, "window closed")))
+    /// One control call, answered by the shared client: safe from inside a
+    /// render, where the window entity is leased.
+    fn call_control(&self, method: &str, params: J, _cx: &mut App) -> Result<J, weave_view::ViewError> {
+        let r = self.client.borrow_mut().call(method, params);
+        let refused = r.as_ref().err().map(std::string::ToString::to_string);
+        *self.notice.borrow_mut() = refused;
+        r
     }
 
     fn set_status(&self, message: Option<String>, cx: &mut App) {
@@ -790,7 +917,7 @@ impl weave_gpui_ext::ExtensionHost for WeaveHost {
 }
 
 impl WeaveWindow {
-    pub fn new(mut canvas: CanvasView<Box<dyn Client>>) -> Self {
+    pub fn new(mut canvas: CanvasView<SharedClient>) -> Self {
         let theme = NodeTheme::by_name(DEFAULT_THEME).expect("a basic theme");
         canvas.set_metrics(metrics_for(&theme, 1.0));
         // Dropped nodes land on the grid, as Qt's `snapping_enabled`.
@@ -852,6 +979,9 @@ impl WeaveWindow {
             layout_names: Vec::new(),
             layout_problem: None,
             group_dialog: None,
+            relaunch_banner: None,
+            relaunch_intent: None,
+            ext_notice: Rc::new(std::cell::RefCell::new(None)),
             file: file::SessionFile::default(),
         }
     }
@@ -1018,8 +1148,9 @@ impl WeaveWindow {
     }
 
     /// Open what *client* serves.
+    /// A window over *client* (in process, or over the wire).
     pub fn open(client: Box<dyn Client>) -> Result<Self, weave_view::ViewError> {
-        Ok(Self::new(CanvasView::open(client)?))
+        Ok(Self::new(CanvasView::open(SharedClient::new(client))?))
     }
 
     pub fn with_extensions(mut self, extensions: weave_gpui_ext::ExtensionRegistry) -> Self {
@@ -1066,7 +1197,11 @@ impl WeaveWindow {
     }
 
     fn extension_host(&self, cx: &Context<Self>) -> Rc<dyn weave_gpui_ext::ExtensionHost> {
-        Rc::new(WeaveHost { window: cx.entity().downgrade() })
+        Rc::new(WeaveHost {
+            window: cx.entity().downgrade(),
+            client: self.canvas.client.shared(),
+            notice: self.ext_notice.clone(),
+        })
     }
 
     pub(crate) fn ext_panel_body(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1317,17 +1452,96 @@ impl WeaveWindow {
     /// Follow the server (another client's edits, evaluations).
     pub fn sync(&mut self, cx: &mut Context<Self>) {
         let generation = self.canvas.generation;
-        let r = self.canvas.sync();
-        self.report(r);
-        if self.canvas.generation != generation {
+        let synced = self.canvas.sync();
+        let stale = self.report(synced);
+        let asked = stale.as_ref().is_some_and(|stale| self.follow_view(stale));
+        if asked || self.canvas.generation != generation {
             // GPUI Fast reuses what did not change: say that this did.
             cx.notify();
         }
     }
 
+    /// §17.3: what a control client asked the front end to do, from the events
+    /// the sync just read. `true` when the canvas changed.
+    ///
+    /// * `view.select` — select these nodes (the groups they are in come with
+    ///   them, as a click's selection does);
+    /// * `view.focus` — select one node and bring it into view;
+    /// * `app.relaunch_requested` — say so in a banner, and *never* restart by
+    ///   itself (D79): a person answers it.
+    fn follow_view(&mut self, stale: &weave_view::graph::Stale) -> bool {
+        let mut changed = false;
+        if let Some(uids) = &stale.view_select {
+            let known: Vec<String> =
+                uids.iter().filter(|uid| self.canvas.graph.nodes.contains_key(*uid)).cloned().collect();
+            self.canvas.selection = self.canvas.layout.whole_groups(known);
+            changed = true;
+        }
+        if let Some(uid) = &stale.view_focus
+            && self.canvas.graph.nodes.contains_key(uid)
+        {
+            self.canvas.selection = self.canvas.layout.whole_groups([uid.clone()]);
+            let screen = self.screen();
+            match self.canvas.layout.node(uid).map(|b| b.rect) {
+                // Centre it, keeping the zoom a person chose: an agent pointing
+                // at a node must not undo their view.
+                Some(rect) => self.canvas.center_on(Point::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0), screen),
+                None => self.canvas.focus_selection(screen),
+            }
+            changed = true;
+        }
+        if let Some(reason) = &stale.relaunch_requested {
+            self.relaunch_banner = Some(reason.clone());
+            changed = true;
+        }
+        if changed {
+            self.canvas.generation += 1;
+        }
+        changed
+    }
+
+    /// Why an agent asked Weave to restart, while the banner is up (§17.3).
+    pub fn relaunch_banner(&self) -> Option<&str> {
+        self.relaunch_banner.as_deref()
+    }
+
+    /// What the banner's Restart recorded: the reason the agent gave, once a
+    /// person said yes. `None` until then.
+    pub fn relaunch_intent(&self) -> Option<&str> {
+        self.relaunch_intent.as_deref()
+    }
+
+    /// The banner's **Not now**: drop it, and keep working.
+    pub fn dismiss_relaunch_banner(&mut self) {
+        self.relaunch_banner = None;
+    }
+
+    /// The banner's **Restart**: a person said yes, so the intent is recorded
+    /// and the banner goes. Nothing is spawned and nothing is closed here — a
+    /// launcher restarts Weave (`--evaluate`, a packaged app's updater), which
+    /// is what keeps a test that presses it honest.
+    fn accept_relaunch(&mut self) {
+        if let Some(reason) = self.relaunch_banner.take() {
+            self.status = Some(format!("Restart asked for: {reason}. Save, then reopen Weave."));
+            self.relaunch_intent = Some(reason);
+        }
+    }
+
+    /// The uids the canvas has selected, in order (a shell test's assertion).
+    pub fn selected_uids(&self) -> Vec<String> {
+        self.canvas.selection.iter().cloned().collect()
+    }
+
     /// One poll: move the server's background evaluation on (what turned
     /// dirty evaluates by itself, as in Qt), then follow the server.
+    ///
+    /// A control call an extension made while drawing (`silk.decisions.list`, a
+    /// run action) could not write the toolbar from inside the render; its
+    /// refusal lands here, the frame after.
     pub fn poll(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.ext_notice.borrow_mut().take() {
+            self.status = Some(notice);
+        }
         let r = self.canvas.start();
         self.report(r);
         self.sync(cx);
@@ -5295,6 +5509,37 @@ impl WeaveWindow {
     }
 
     /// The toolbar over the dock.
+    /// §17.3's relaunch banner: what an agent asked for, and the two answers a
+    /// person has — **Restart** and **Not now**. Drawn above the dock while
+    /// [`WeaveWindow::relaunch_banner`] is set; Weave never restarts on its own
+    /// (D79).
+    fn relaunch_banner_element(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let reason = self.relaunch_banner.clone()?;
+        self.ensure_lace(cx);
+        let handle = cx.entity().downgrade();
+        let restart = banner_button("banner:relaunch:restart", "Restart", handle.clone(), |w| w.accept_relaunch());
+        let dismiss = banner_button("banner:relaunch:dismiss", "Not now", handle, |w| w.dismiss_relaunch_banner());
+        Some(
+            div()
+                .id("banner:relaunch")
+                .debug_selector(sel("banner:relaunch".into()))
+                .w_full()
+                .flex()
+                .gap_2()
+                .items_center()
+                .px_2()
+                .py_1()
+                .bg(cx.theme().title_bar)
+                .text_color(cx.theme().foreground)
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(div().flex_1().child(SharedString::from(format!("An agent asks to restart Weave: {reason}"))))
+                .child(restart)
+                .child(dismiss)
+                .into_any_element(),
+        )
+    }
+
     fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let style = format!("Wires: {}", self.canvas.wire_style.label());
         div()
@@ -5346,6 +5591,9 @@ impl Render for WeaveWindow {
         self.commit_text_areas(window, cx);
         self.sync_dock(window, cx);
         let toolbar = self.toolbar(cx);
+        // §17.3: an agent's restart request, above the dock until a person
+        // answers it (never acted on by itself, D79).
+        let banner = self.relaunch_banner_element(cx);
         let dock = self.sidebars.clone();
         let dialog = self.layouts_dialog(cx);
         let group_dialog = self.group_dialog_element(cx);
@@ -5357,6 +5605,7 @@ impl Render for WeaveWindow {
             .key_context(KEY_CONTEXT)
             .track_focus(&focus)
             .child(toolbar)
+            .children(banner)
             .child(div().flex_1().w_full().min_h_0().children(dock))
             .children(dialog)
             .children(group_dialog);

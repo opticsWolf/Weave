@@ -123,11 +123,36 @@ pub struct Stale {
     pub live: BTreeSet<String>,
     /// The history's revision and dirty flag, if it moved.
     pub history: Option<(i64, bool)>,
+    /// `view.select` (weave-control 1.1-draft): the nodes a control client asked
+    /// the shell to select — an agent pointing at its own nodes, a decision
+    /// naming what it is about. `None` when nobody asked (§17.3).
+    pub view_select: Option<Vec<String>>,
+    /// `view.focus`: the node a client asked the shell to show, centred and
+    /// selected.
+    pub view_focus: Option<String>,
+    /// `app.relaunch_requested`: why an agent asks the person to restart Weave.
+    /// A shell shows a banner with Restart and Not now, and never restarts by
+    /// itself (D79, §17.3).
+    pub relaunch_requested: Option<String>,
 }
 
 impl Stale {
     pub fn is_empty(&self) -> bool {
-        !self.graph && self.nodes.is_empty() && self.removed.is_empty() && self.live.is_empty() && self.history.is_none()
+        !self.graph
+            && self.nodes.is_empty()
+            && self.removed.is_empty()
+            && self.live.is_empty()
+            && self.history.is_none()
+            && self.view_select.is_none()
+            && self.view_focus.is_none()
+            && self.relaunch_requested.is_none()
+    }
+
+    /// What the view was *asked* to do, if anything: [`Stale::view_select`],
+    /// [`Stale::view_focus`], [`Stale::relaunch_requested`] — the three things a
+    /// shell acts on rather than reads back (§17.3).
+    pub fn view_asked(&self) -> bool {
+        self.view_select.is_some() || self.view_focus.is_some() || self.relaunch_requested.is_some()
     }
 }
 
@@ -357,6 +382,19 @@ impl GraphModel {
                 }
                 "step" => steps = true,
                 "settled" => {}
+                // §17.3: what a control client asked the front end to show. Not
+                // an edit and nothing to read back — a shell acts on it (its
+                // selection, its viewport, its banner).
+                "view.select" => {
+                    out.view_select = Some(
+                        event["uids"]
+                            .as_array()
+                            .map(|uids| uids.iter().filter_map(J::as_str).map(str::to_string).collect())
+                            .unwrap_or_default(),
+                    );
+                }
+                "view.focus" => out.view_focus = event["uid"].as_str().map(str::to_string),
+                "app.relaunch_requested" => out.relaunch_requested = event["reason"].as_str().map(str::to_string),
                 "node.live" => {
                     if let Some(uid) = uid {
                         if let Some(node) = self.nodes.get_mut(&uid) {

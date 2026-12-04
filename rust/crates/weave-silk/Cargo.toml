@@ -31,6 +31,9 @@ gpui = [
     "dep:lace-widgets",
     "gpui-kit?/test-support",
 ]
+# `native_plugins_session`: a session with a plugin host *and* Silk's kinds in
+# the same document (a shell built with both `plugins` and `silk`).
+plugins = ["weave-control/plugins"]
 
 [dependencies]
 weave-core = { path = "../weave-core" }

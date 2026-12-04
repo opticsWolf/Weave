@@ -127,7 +127,23 @@ impl NativeSession {
         grant_new: bool,
         project: Option<std::path::PathBuf>,
     ) -> Result<Self, String> {
-        let catalog = host_catalog();
+        Self::with_plugins_and(roots, grants, grant_new, project, |_| {})
+    }
+
+    /// [`NativeSession::with_plugins`], with *extend* run over the native
+    /// catalog before it is wrapped: another crate's kinds — `weave-silk`'s
+    /// thirty-eight — join the host's in the same document, so a plugin
+    /// set's nodes and a Silk node can be wired to each other.
+    #[cfg(feature = "plugins")]
+    pub fn with_plugins_and(
+        roots: Vec<std::path::PathBuf>,
+        grants: Option<&std::path::Path>,
+        grant_new: bool,
+        project: Option<std::path::PathBuf>,
+        extend: impl FnOnce(&mut Catalog),
+    ) -> Result<Self, String> {
+        let mut catalog = host_catalog();
+        extend(&mut catalog);
         let mut declarations: Vec<Declaration> = catalog
             .kinds()
             .into_iter()

@@ -42,10 +42,15 @@
 //! ## What this crate does not do
 //!
 //! It does not change `weave-core`, `weave-control`, `weave-view` or
-//! `weave-gpui`: it only adds a crate that uses them. The `Hooks::on_pulse`
-//! seam Wave 2 wires is already here as
-//! [`kinds::SilkKernelHooks::dispatch_pulse`], so that wiring is three lines
-//! once both Wave 1 branches are in.
+//! `weave-gpui`: it only adds a crate that uses them. The seams they give it —
+//! `Hooks::on_pulse`/`on_stream` (§17.2, §17.3), `view.select`/`view.focus`/
+//! `app.request_relaunch`, `NativeSession` — are wired in
+//! [`kinds::SilkKernelHooks`], [`runtime::native_session`] and
+//! [`gpui::register_extensions`]; a shell only opts in.
+//!
+//! `weave-view` therefore links none of Silk: a shell with `--features silk`
+//! (`weave-gpui`) hands the view the session [`runtime::native_session`]
+//! builds, through `weave_view::Local::with_session`.
 //!
 //! ## The one line this crate must never cross
 //!
@@ -68,7 +73,19 @@ pub use kinds::{
     register_catalog, register_types,
 };
 pub use live::{COALESCE_WINDOW, CoalescingDetachedLive, ContextLiveSink, json_to_value, value_to_json};
-pub use runtime::{SilkHost, attach, attached, detach};
+pub use runtime::{
+    SilkHost, attach, attach_to_catalog, attached, detach, finish_session, native_session, process_host,
+    shutdown_attached,
+};
+#[cfg(feature = "plugins")]
+pub use runtime::native_plugins_session;
+// The runtime's own types, so a front end names the `Arc` it hands
+// [`native_session`] without depending on `silk-runtime` itself.
+pub use silk_runtime::{RuntimeConfig, SilkRuntime};
+// Silk's decision and tool types: a host that opens a ticket or names a floor
+// (`weave-gpui`'s shell tests do both) reads them here, not through a second
+// dependency.
+pub use silk_core;
 
 #[cfg(feature = "gpui")]
 pub use gpui::{HostSilkBackend, register_extensions};

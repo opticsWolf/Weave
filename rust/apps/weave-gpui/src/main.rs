@@ -44,12 +44,41 @@ use serde_json::json;
 use weave_gpui::WeaveWindow;
 use weave_view::{Client, LineClient, Local};
 
-#[cfg(feature = "plugins")]
+#[cfg(all(feature = "plugins", feature = "silk"))]
+fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> Box<dyn Client> {
+    Box::new(weave_gpui::silk_client_with_plugins(roots, project, grant_new).unwrap_or_else(|e| {
+        eprintln!("weave-gpui: plugins: {e}");
+        std::process::exit(1)
+    }))
+}
+
+#[cfg(all(feature = "plugins", not(feature = "silk")))]
 fn local_with_plugins(roots: Vec<std::path::PathBuf>, project: Option<std::path::PathBuf>, grant_new: bool) -> Box<dyn Client> {
     Box::new(Local::with_plugins(roots, project, grant_new).unwrap_or_else(|e| {
         eprintln!("weave-gpui: plugins: {e}");
         std::process::exit(1)
     }))
+}
+
+/// The window's own document: Silk's session over the process's runtime in a
+/// build with `--features silk`, else the native one (`Local::native`).
+fn local_client() -> Box<dyn Client> {
+    #[cfg(feature = "silk")]
+    match weave_gpui::silk_default_client() {
+        Ok(local) => return Box::new(local),
+        // Silk's state root is the one thing that can refuse; the canvas still
+        // opens over the host's own kinds, and says why Silk's are not there.
+        Err(error) => eprintln!("weave-gpui: silk: {error}"),
+    }
+    Box::new(Local::native())
+}
+
+/// §4.1's shutdown, in order, for the runtime the window's session ran on.
+fn shutdown_silk() {
+    #[cfg(feature = "silk")]
+    if let Some(report) = weave_silk::runtime::shutdown_attached() {
+        eprintln!("weave-gpui: silk shut down in {} ms ({} steps)", report.elapsed_ms, report.steps.len());
+    }
 }
 
 /// The interpreter the plugin sets' Python workers run with, and where it
@@ -195,7 +224,7 @@ fn main() {
             eprintln!("weave-gpui: cannot connect to {addr}: {e}");
             std::process::exit(1)
         })),
-        None if roots.is_empty() => Box::new(Local::native()),
+        None if roots.is_empty() => local_client(),
         None => local_with_plugins(roots.clone(), project, grant_new),
     };
     if !roots.is_empty() {
@@ -227,8 +256,9 @@ fn main() {
     if let Some(out) = evaluate {
         let sections = opened.map(|(_, s)| s).unwrap_or_default();
         let code = evaluate_to(client.as_mut(), &out, sections);
-        // The Qt canvas host stops as the window would close.
+        // The Qt canvas host stops as the window would close, and so does Silk.
         drop(qt_host);
+        shutdown_silk();
         std::process::exit(code);
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
@@ -243,7 +273,7 @@ fn main() {
             eprintln!("weave-gpui: {e}");
             std::process::exit(1)
         })
-        .with_extensions(weave_gpui_ext::ExtensionRegistry::new());
+        .with_extensions(weave_gpui::default_extensions());
     let mut window = window;
     // The minimap's corner and pin, as the last window left them.
     if let Some(path) = weave_gpui::map::default_settings_path() {
@@ -307,4 +337,7 @@ fn main() {
         .expect("a window");
         cx.activate(true);
     });
+    // The window closed: §4.1's shutdown, in order and bounded, before the
+    // process goes.
+    shutdown_silk();
 }

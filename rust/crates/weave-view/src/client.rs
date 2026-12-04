@@ -139,6 +139,15 @@ impl Local {
         }
     }
 
+    /// A document over a session somebody else built: what a shell that owns
+    /// kinds of its own hands the view — `weave-gpui --features silk` passes
+    /// Silk's 38 kinds, 23 port types and `silk.*` namespace this way, so
+    /// `weave-view` links none of Silk and its layering stays acyclic
+    /// (SILK_RUST_PLAN §17.1).
+    pub fn with_session(session: Box<dyn weave_control::Session>) -> Self {
+        Local { control: weave_control::Control::new().with_drafts(true), session }
+    }
+
     /// As [`Local::native`], with a plugin host: the `plugins.*` methods
     /// load the sets under *roots* (`NativeSession::with_plugins`).
     #[cfg(feature = "plugins")]

@@ -305,3 +305,45 @@ fn an_unknown_silk_method_is_not_found() {
     let error = err(&mut control, &mut session, "silk.agent.run", json!({}));
     assert_eq!(error.code, RpcError::METHOD_NOT_FOUND);
 }
+
+#[test]
+fn a_native_session_carries_the_kinds_the_types_and_the_namespace() {
+    // What a front end's own session runs on: `native_session` is the host
+    // catalog plus Silk, in one call, so nothing has to remember the three
+    // registrations separately.
+    let root = std::env::temp_dir().join(format!("weave-silk-native-session-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("a temporary state root");
+    let host = SilkHost::new(RuntimeConfig::at(root)).expect("a runtime in a temporary directory");
+    let mut session = weave_silk::native_session(host.runtime().clone()).expect("the session builds");
+    let mut control = Control::new().with_drafts(true);
+
+    let handshake = ok(&mut control, &mut session, "weave.handshake", json!({}));
+    assert_eq!(handshake["namespaces"], json!(["silk"]), "the namespace is on the session");
+
+    let kinds = ok(&mut control, &mut session, "graph.kinds", json!({}));
+    let listed: Vec<&str> = kinds["kinds"]
+        .as_array()
+        .expect("a list of declarations")
+        .iter()
+        .filter_map(|declaration| declaration["kind"].as_str())
+        .collect();
+    let silk: Vec<&&str> = listed.iter().filter(|kind| kind.starts_with("silk.")).collect();
+    assert_eq!(silk.len(), 38, "every Silk kind, beside the host's own: {silk:?}");
+    assert!(listed.len() > silk.len(), "the host catalog's own kinds are still there");
+    // Sorted, as a session's declarations are: a canvas that draws a catalog
+    // menu shows one order whatever built it.
+    let mut sorted = listed.clone();
+    sorted.sort_unstable();
+    assert_eq!(listed, sorted, "the declarations are ordered by kind");
+
+    // Silk's port types reached the engine, so a V6 wire's datatype resolves.
+    let types = session.engine.lock().expect("the engine is not poisoned");
+    for port in silk_wire::PORT_TYPES.iter() {
+        let id = types.types.resolve(port.name);
+        assert_ne!(id, weave_core::types::GENERIC, "{}: registered on the engine", port.name);
+    }
+    // ... and the kind is placeable: a node of it builds through the catalog.
+    drop(types);
+    let added = ok(&mut control, &mut session, "node.add", json!({"kind": "silk.chat_display", "pos": [0.0, 0.0]}));
+    assert!(added["uid"].as_str().is_some(), "a Silk node is placed: {added}");
+}

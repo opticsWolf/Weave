@@ -35,6 +35,16 @@
 //! `Entity<T>` belongs to the `App` that made it — a `Send` bound on this crate's
 //! registries would be a promise no GPUI host can keep.
 //!
+//! The [`HostSilkBackend`] each view reads through is kept **with** it, under the
+//! same key ([`backend_for`]). A view holds the backend it was made with, so the
+//! `refresh` a renderer calls each frame must fill *that* one's snapshot: a fresh
+//! backend per frame would fill a throwaway `Reads`, and the cached entity would
+//! keep showing whatever the namespace answered when it was first built.
+//!
+//! Because those maps outlive one `App`, a process that builds more than one
+//! (GPUI's `TestAppContext`, one per `#[gpui_kit::test]` on the same thread) must
+//! clear them between apps: [`clear_cached_views`] does, and the tests call it.
+//!
 //! ## Not here
 //!
 //! No `weave-gpui` dependency: this crate hands a registry its renderers and the
@@ -391,6 +401,68 @@ thread_local! {
     static MODEL_VIEWS: RefCell<BTreeMap<String, Entity<ModelPicker>>> = const { RefCell::new(BTreeMap::new()) };
     static INBOXES: RefCell<BTreeMap<String, Entity<DecisionInboxDock>>> = const { RefCell::new(BTreeMap::new()) };
     static GRANTS: RefCell<BTreeMap<String, Entity<GrantManagerDock>>> = const { RefCell::new(BTreeMap::new()) };
+    /// The backend each cached view reads through, under the view's own key: a
+    /// view holds the one it was built with, so a frame's `refresh` must land on
+    /// this one and not on a throwaway.
+    static BACKENDS: RefCell<BTreeMap<String, Rc<HostSilkBackend>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// The backend cached under *key*, or the one *make* builds: one per body, per
+/// control and per dock, for the life of the app.
+///
+/// This is the fix for a silent staleness: an `Entity<AgentBodyView>` keeps the
+/// backend it was created with, so building a new one per frame meant
+/// `refresh` filled a `Reads` nobody read and the cached view never updated.
+fn backend_for(key: &str, make: impl FnOnce() -> Rc<HostSilkBackend>) -> Rc<HostSilkBackend> {
+    BACKENDS.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if let Some(backend) = map.get(key) {
+            return backend.clone();
+        }
+        let backend = make();
+        map.insert(key.to_string(), backend.clone());
+        backend
+    })
+}
+
+/// Forget every cached view and backend: what a host that builds more than one
+/// `App` in a process (GPUI's `TestAppContext`, one per test on the same thread)
+/// calls between them, so no `Entity` from a released app is drawn again.
+///
+/// A live window never needs this: its app outlives its views.
+pub fn clear_cached_views() {
+    fn clear<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>) {
+        slot.with(|cell| cell.borrow_mut().clear());
+    }
+    clear(&AGENTS);
+    clear(&PROMPTS);
+    clear(&TOOL_TREES);
+    clear(&HOOKS_LIST);
+    clear(&PRESETS);
+    clear(&TOOLCHAIN_VIEWS);
+    clear(&BAND_VIEWS);
+    clear(&MODEL_VIEWS);
+    clear(&INBOXES);
+    clear(&GRANTS);
+    BACKENDS.with(|cell| cell.borrow_mut().clear());
+}
+
+/// How many views a host has cached (a test checks that clearing emptied them).
+#[cfg(test)]
+fn cached_views() -> usize {
+    fn len<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>) -> usize {
+        slot.with(|cell| cell.borrow().len())
+    }
+    len(&AGENTS)
+        + len(&PROMPTS)
+        + len(&TOOL_TREES)
+        + len(&HOOKS_LIST)
+        + len(&PRESETS)
+        + len(&TOOLCHAIN_VIEWS)
+        + len(&BAND_VIEWS)
+        + len(&MODEL_VIEWS)
+        + len(&INBOXES)
+        + len(&GRANTS)
 }
 
 /// The entity cached under *key*, or the one *make* builds: a body keeps its
@@ -486,8 +558,10 @@ impl BodyRenderer for SilkBodyRenderer {
 
     fn build(&self, ctx: &BodyCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
-        let backend = HostSilkBackend::shared(ctx.host(), cx);
         let uid = ctx.node.uid.clone();
+        // The backend the cached body already holds, so this frame's `refresh`
+        // is the snapshot the body reads (see this module's note on identity).
+        let backend = backend_for(&format!("body:{uid}"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(Some(&uid), cx);
         if self.node_kind == PROMPT {
             let composer = cached(&PROMPTS, &uid, || {
@@ -527,9 +601,11 @@ impl ControlRenderer for SilkControlRenderer {
 
     fn build(&self, ctx: &FieldCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
-        let backend = HostSilkBackend::shared(ctx.host(), cx);
-        backend.refresh(Some(&ctx.uid), cx);
         let key = control_key(ctx);
+        // Per node and field, as the view itself is cached: the tool tree a
+        // person opened is the one whose snapshot this frame refills.
+        let backend = backend_for(&format!("control:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
+        backend.refresh(Some(&ctx.uid), cx);
         let value = ctx.value().clone();
         let on_change = own_param(ctx);
         match self.kind {
@@ -634,9 +710,11 @@ impl DockExtension for SilkDockExtension {
 
     fn build(&self, ctx: &DockCtx, _window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
         silk_gpui::style::ensure(cx);
-        let backend = HostSilkBackend::shared(ctx.host(), cx);
-        backend.refresh(None, cx);
         let key = ctx.id.clone();
+        // A dock's entity is cached per id, so its backend is too: a decision
+        // that arrives after the first frame reaches the dock that shows it.
+        let backend = backend_for(&format!("dock:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
+        backend.refresh(None, cx);
         if self.id == DECISION_INBOX {
             let inbox = cached(&INBOXES, &key, || {
                 let backend = backend.clone();
@@ -669,4 +747,21 @@ pub fn register_extensions(registry: &mut ExtensionRegistry) {
         .register_control(SilkControlRenderer::new(MODELS))
         .register_dock(SilkDockExtension::decision_inbox())
         .register_dock(SilkDockExtension::grant_manager());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_the_cache_empties_every_map() {
+        // The maps outlive an `App`, so a process that builds a second one must be
+        // able to start it empty; nothing here needs a live `App`, which is the
+        // point of the helper.
+        clear_cached_views();
+        assert_eq!(cached_views(), 0);
+        BACKENDS.with(|cell| assert!(cell.borrow().is_empty(), "the backends go with the views"));
+        clear_cached_views();
+        assert_eq!(cached_views(), 0);
+    }
 }

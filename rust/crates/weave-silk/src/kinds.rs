@@ -34,11 +34,15 @@
 //! * `on_action` → [`Hooks::on_action`], with `ActionOutcome::Reevaluate` as
 //!   `ui.execute()`, and every display and pulse the action asked for forwarded
 //!   onto the `Ui`.
+//! * `on_pulse` → [`Hooks::on_pulse`], which is
+//!   [`SilkKernelHooks::dispatch_pulse`]: a Prompt's `chat` wire carrying a
+//!   message runs the agent and a stop does not (§17.3).
+//! * live chunks → [`Hooks::on_stream`] for the four event sinks, whose
+//!   `events` input is fed one chunk at a time so a Chat Display's log grows
+//!   while the agent it is wired to is still streaming (§17.2).
 //! * `facts`/`shape` → the hooks' own, so a dynamic kind reshapes natively: a
 //!   `silk.model_fallback` grows its `×N` members through [`Hooks`] like any
 //!   other dynamic node (R6).
-//! * `on_pulse` → [`SilkKernelHooks::dispatch_pulse`], which is the three-line
-//!   wiring `Hooks::on_pulse` needs once Wave 2 adds it.
 
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -204,12 +208,15 @@ impl SilkKernelAdapter {
         let kind: Arc<str> = Arc::from(kind);
         let node_uid = Arc::new(RwLock::new(format!("{kind}:new")));
         let kernel = Arc::new(Mutex::new(kernel));
+        let (arrives_by_pulse, arrives_by_stream) = port_kinds(&kind);
         let hooks = Arc::new(SilkKernelHooks {
             kind: kind.clone(),
             kernel: kernel.clone(),
             runtime: runtime.clone(),
             node_uid: node_uid.clone(),
             pulses: Mutex::new(Vec::new()),
+            arrives_by_pulse,
+            arrives_by_stream,
         });
         SilkKernelAdapter { kind, kernel, runtime, node_uid, hooks }
     }
@@ -321,7 +328,7 @@ impl Kernel for SilkKernelAdapter {
 }
 
 /// A Silk kind's main-thread half: buttons, a dynamic node's shape, and the
-/// pulse seam Wave 2 wires.
+/// pulse and stream seams.
 pub struct SilkKernelHooks {
     kind: Arc<str>,
     kernel: Arc<Mutex<Box<dyn SilkKernel>>>,
@@ -330,6 +337,22 @@ pub struct SilkKernelHooks {
     /// Pulses an in-line compute fired, waiting for a host to fire them
     /// ([`SilkKernelHooks::take_pulses`]).
     pulses: Mutex<Vec<(String, Value)>>,
+    /// The kind reads exec pulses: its declaration has an `exec` input
+    /// (§17.3). Read once, when the node is made, because the engine asks on
+    /// every pulse.
+    arrives_by_pulse: bool,
+    /// The kind reads live stream chunks: its declaration has an `events`
+    /// input (§17.2, the four event sinks).
+    arrives_by_stream: bool,
+}
+
+/// Whether *kind* reads pulses and streams, from the input ports its
+/// declaration gives it: `exec` is a pulse a button or a wire sends (§17.3),
+/// `events` a live stream an agent produces while it runs (§17.2).
+fn port_kinds(kind: &str) -> (bool, bool) {
+    let Some(declaration) = declaration(kind) else { return (false, false) };
+    let has = |datatype: &str| declaration.inputs.iter().any(|port| port.datatype == datatype);
+    (has("exec"), has("events"))
 }
 
 impl SilkKernelHooks {
@@ -390,14 +413,12 @@ impl SilkKernelHooks {
         }
     }
 
-    /// An exec pulse arrived on *port*: the seam `Hooks::on_pulse` needs
-    /// (SILK_RUST_PLAN §17.3), ready for Wave 2's three-line wiring:
+    /// An exec pulse arrived on *port*: the seam [`Hooks::on_pulse`] needs
+    /// (SILK_RUST_PLAN §17.3).
     ///
-    /// ```ignore
-    /// fn on_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
-    ///     self.dispatch_pulse(port, payload, ui)
-    /// }
-    /// ```
+    /// The kind decides: a Prompt's `chat` wire carries a message the agent
+    /// takes (`Reevaluate`, which is `ui.execute()`) or a stop it obeys
+    /// (`Continue`, and the node is not run).
     pub fn dispatch_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
         let payload = value_to_json(payload);
         let (outcome, pulses) = {
@@ -442,6 +463,43 @@ impl Hooks for SilkKernelHooks {
                 Ok(())
             }
             Err(error) => Err(self.failed(name, error)),
+        }
+    }
+
+    /// A kind with an `exec` input reads the pulses that land there: a Prompt's
+    /// `chat` wire is a message the agent takes, or a stop it obeys (§17.3).
+    fn wants_pulse(&self) -> bool {
+        self.arrives_by_pulse
+    }
+
+    /// [`SilkKernelHooks::dispatch_pulse`]: the kind decides. `Reevaluate`
+    /// becomes `ui.execute()`, so a queued message runs the agent, and a
+    /// stop is a `Continue`, so it does not.
+    fn on_pulse(&self, port: &str, payload: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        self.dispatch_pulse(port, payload, ui)
+    }
+
+    /// A kind with an `events` input reads what an upstream agent streams while
+    /// it runs: the four sinks — Chat Display, Hook Monitor, Plan Viewer, Task
+    /// Hub (§17.2).
+    fn wants_stream(&self) -> bool {
+        self.arrives_by_stream
+    }
+
+    /// A live chunk arrived on *port*: the sink evaluates with it as that
+    /// input's value, and the displays it sets are what the node shows —
+    /// applied as the run goes, while the upstream agent is still streaming, so
+    /// a Chat Display's log grows mid-run rather than at the end.
+    ///
+    /// The engine ignores an error here on purpose (a hook must not fail the run
+    /// it was reading), so a sink that cannot read a chunk simply shows what it
+    /// had.
+    fn on_stream(&self, port: &str, value: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        let inputs = silk_nodes::PortValues::new().with(port, value_to_json(value));
+        let mut sink = UiSink::new(&mut *ui);
+        match self.with_cx(&mut sink, |kernel, cx| kernel.compute(&inputs, cx)) {
+            Ok(_outputs) => Ok(()),
+            Err(error) => Err(self.failed(port, error)),
         }
     }
 
@@ -516,11 +574,14 @@ fn param_from_control(control: &ControlDecl) -> Option<ParamSpec> {
     })
 }
 
-/// `silk_nodes::LiveSink` over a [`Ui`]: what a button's handler shows.
+/// `silk_nodes::LiveSink` over a [`Ui`]: what a button's handler — or a sink
+/// answering a live chunk — shows.
 ///
-/// A `Ui` has no stream, and progress is the bar a display row sets, so the two
-/// effects a hook may ask for that a form cannot show are dropped rather than
-/// invented: a run's stream belongs to the live channel, not to a button.
+/// `display` and `stream` are the `Ui`'s own calls, so the engine applies them
+/// exactly as it applies a native hook's (a stream goes on to the nodes wired
+/// here that read streams). Progress is the bar a display row sets, so it is
+/// dropped rather than invented; a pulse is held in order and fired onto the
+/// `Ui` when the hook returns.
 struct UiSink<'a> {
     ui: &'a mut Ui,
     pulses: Vec<(String, Value)>,
@@ -541,7 +602,9 @@ impl LiveSink for UiSink<'_> {
         self.ui.display(name, json_to_value(&value));
     }
 
-    fn stream(&mut self, _port: &str, _value: J) {}
+    fn stream(&mut self, port: &str, value: J) {
+        self.ui.stream(port, json_to_value(&value));
+    }
 
     fn progress(&mut self, _percent: f64, _message: Option<&str>) {}
 

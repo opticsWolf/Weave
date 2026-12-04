@@ -131,10 +131,15 @@ impl Render for Harness {
 }
 
 /// Mount *build* in a window and drive it, as a shell would.
+///
+/// The view caches are thread-locals, and every `#[gpui_kit::test]` in this
+/// binary builds an `App` of its own: they are cleared first, so no `Entity`
+/// from the previous test's app is drawn again.
 fn mount(
     cx: &mut TestAppContext,
     build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> VisualTestContext {
+    weave_silk::gpui::clear_cached_views();
     cx.update(gpui_kit::init);
     let window: WindowHandle<Harness> = cx.add_window(move |_window, _cx| Harness { build: Box::new(build) });
     let vcx = VisualTestContext::from_window(window.into(), cx);

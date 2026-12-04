@@ -21,6 +21,10 @@
 use std::sync::{Arc, RwLock, Weak};
 
 use silk_runtime::{RuntimeConfig, RuntimeError, RuntimeStatus, ShutdownReport, SilkRuntime};
+use weave_control::native::NativeSession;
+use weave_control::RpcError;
+use weave_core::declaration::Declaration;
+use weave_core::kernels::Catalog;
 
 use crate::control::{Timeout, wait};
 
@@ -45,6 +49,120 @@ pub fn attached() -> Option<Arc<SilkRuntime>> {
 pub fn detach() {
     let mut slot = PROCESS_RUNTIME.write().unwrap_or_else(|e| e.into_inner());
     *slot = None;
+}
+
+// ── sessions: Silk inside `weave-control` ────────────────────────────────
+
+/// Register Silk's 38 kinds on *catalog*, with the runtime their kernels reach.
+///
+/// [`crate::kinds::register_catalog`] under the name a session builder reads
+/// best; *runtime* also becomes the process's runtime, which is what the
+/// catalog's constructors look up ([`attached`]).
+pub fn attach_to_catalog(catalog: &mut Catalog, runtime: Arc<SilkRuntime>) {
+    crate::kinds::register_catalog(catalog, runtime);
+}
+
+/// A `weave-control` session with Silk in it: the native host catalog
+/// ([`host_catalog`](weave_control::native::host_catalog)) plus Silk's 38 kinds,
+/// Silk's 23 port types on its engine, and the `silk.*` namespace on its control
+/// API.
+///
+/// This is what a front end's in-process session runs on (`weave-view`'s
+/// `Local::native()` with the `silk` feature), and what a shell's tests build
+/// over a temporary runtime.
+pub fn native_session(runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+    let mut catalog = weave_control::native::host_catalog();
+    attach_to_catalog(&mut catalog, runtime.clone());
+    let mut declarations: Vec<Declaration> = catalog
+        .kinds()
+        .into_iter()
+        .filter_map(|kind| catalog.get(kind))
+        .map(|entry| entry.declaration.clone())
+        .collect();
+    declarations.sort_by(|a, b| a.kind.cmp(&b.kind));
+    finish_session(NativeSession::new(Arc::new(catalog), declarations), runtime)
+}
+
+/// Finish a session whose catalog already carries Silk's kinds
+/// ([`attach_to_catalog`]): the port types a V6 wire's datatype resolves to, and
+/// the `silk.*` namespace.
+///
+/// Split out because a session built by `weave-control` itself — a plugin host's
+/// (`NativeSession::with_plugins_and`) — is finished here rather than rebuilt.
+pub fn finish_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+    {
+        let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
+        crate::kinds::register_types(&mut engine.types);
+    }
+    crate::control::register_namespace(&mut session, runtime)?;
+    Ok(session)
+}
+
+/// A session with a plugin host *and* Silk in it: the sets under *roots* load
+/// through `plugins.*` into the same document as Silk's 38 kinds, so a plugin
+/// set's node and a Silk node are two nodes of one graph and wire to each other.
+///
+/// *grants* is the project's grants file (`None`: answers kept in memory) and
+/// *grant_new* says yes to a capability nobody has granted yet — the API itself
+/// never grants. The runtime is the process's ([`process_host`]).
+#[cfg(feature = "plugins")]
+pub fn native_plugins_session(
+    roots: Vec<std::path::PathBuf>,
+    project: Option<std::path::PathBuf>,
+    grant_new: bool,
+) -> Result<NativeSession, String> {
+    let runtime = process_host().map_err(|error| error.to_string())?;
+    let grants = project.as_ref().map(|path| path.join(".weave").join("grants.json"));
+    let session = weave_control::native::NativeSession::with_plugins_and(
+        roots,
+        grants.as_deref(),
+        grant_new,
+        project,
+        |catalog| attach_to_catalog(catalog, runtime.clone()),
+    )?;
+    finish_session(session, runtime).map_err(|error| error.message)
+}
+
+/// The host a shell's own session runs on, kept for the process: what
+/// `weave-view`'s `Local::native()` builds Silk with when nobody handed it a
+/// runtime.
+///
+/// The runtime is an `Arc` the catalog's constructors reach through a `Weak`
+/// ([`attached`]), so something has to own it: this cell does, which is also
+/// what makes it §4.1's one runtime per process. [`shutdown_attached`] ends it.
+static PROCESS_HOST: RwLock<Option<SilkHost>> = RwLock::new(None);
+
+/// The process's runtime: the one already kept, else
+/// [`SilkHost::default_host`]'s (`~/.weave/silk`).
+pub fn process_host() -> Result<Arc<SilkRuntime>, RuntimeError> {
+    {
+        let slot = PROCESS_HOST.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(host) = slot.as_ref() {
+            return Ok(host.runtime().clone());
+        }
+    }
+    let mut slot = PROCESS_HOST.write().unwrap_or_else(|e| e.into_inner());
+    if let Some(host) = slot.as_ref() {
+        return Ok(host.runtime().clone());
+    }
+    let host = SilkHost::default_host()?;
+    let runtime = host.runtime().clone();
+    *slot = Some(host);
+    Ok(runtime)
+}
+
+/// §4.1's shutdown for the runtime [`process_host`] kept, in order and bounded:
+/// what a window calls as it closes. `None` when no such runtime was built, so
+/// calling it twice (a window close and an explicit quit) says nothing the
+/// second time.
+pub fn shutdown_attached() -> Option<ShutdownReport> {
+    let host = {
+        let mut slot = PROCESS_HOST.write().unwrap_or_else(|e| e.into_inner());
+        slot.take()?
+    };
+    let report = host.shutdown();
+    detach();
+    Some(report)
 }
 
 /// Weave's Silk runtime: §4.1's lifecycle, one per process.
