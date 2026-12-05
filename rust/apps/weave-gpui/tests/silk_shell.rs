@@ -716,3 +716,236 @@ fn approvals_work_across_agent_strip_and_decision_inbox_dock(cx: &mut TestAppCon
     assert!(s.vcx.debug_bounds("silk.decision_strip").is_some(), "the strip stays");
     assert!(s.vcx.debug_bounds("silk.decision.allow_once").is_none(), "with nothing left to answer");
 }
+
+// ── layout: a node encloses what it draws, and an editable box is a box ────
+
+/// The Silk kinds drawn with a body (Form R), with controls (Form C), and the
+/// one kind whose Markdown box the tests below pin down.
+const SILK_FORM_R: [&str; 3] = ["silk.agent", "silk.orchestrator", "silk.prompt"];
+const SILK_FORM_C: [&str; 9] = [
+    "silk.classifier",
+    "silk.ensemble",
+    "silk.inference_settings",
+    "silk.mcp_aggregator",
+    "silk.model",
+    "silk.role",
+    "silk.toolbox",
+    "silk.toolchain",
+    "silk.toolset",
+];
+
+/// The drawn bounds of *selector*, or a panic naming it.
+fn bounds(s: &mut Shell, selector: String) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let found = s.vcx.debug_bounds(leak(selector.clone()));
+    found.unwrap_or_else(|| panic!("nothing drawn as {selector}"))
+}
+
+/// *b* as `(left, right, top, bottom)` in window pixels.
+fn edges(b: gpui_kit::Bounds<gpui_kit::Pixels>) -> (f32, f32, f32, f32) {
+    (f32::from(b.left()), f32::from(b.right()), f32::from(b.top()), f32::from(b.bottom()))
+}
+
+/// The debug selector of a silk-gpui control, from its `x-silk.*` kind.
+fn control_selector(kind: &str) -> String {
+    let drawn = match kind {
+        "x-silk.tool_tree" => "tool_tree",
+        "x-silk.hooks" => "hook_popover",
+        "x-silk.preset" => "preset_bar",
+        "x-silk.toolchains" => "toolchain_list",
+        "x-silk.bands" => "bands_table",
+        "x-silk.model_picker" => "model_picker",
+        other => panic!("{other}: no selector known"),
+    };
+    format!("silk.control.{drawn}")
+}
+
+/// Whether *kind*'s body takes the node's whole body, leaving no form rows
+/// beside it (a `Full` body renderer).
+fn full_body(s: &Shell, kind: &str) -> bool {
+    use weave_gpui::weave_gpui_ext::BodyPlacement;
+    s.view.read_with(&s.vcx, |w, _| {
+        w.extensions().body_renderer(kind).is_some_and(|b| b.placement() == BodyPlacement::Full)
+    })
+}
+
+/// The keys of the rows a node's form draws, in the order it draws them.
+fn field_keys(s: &Shell, uid: &str) -> Vec<String> {
+    s.view.read_with(&s.vcx, |w, _| {
+        w.canvas
+            .form(uid)
+            .map(|f| {
+                f.fields
+                    .into_iter()
+                    .filter(|f| f.visible)
+                    .map(|f| f.name.unwrap_or(f.kind))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Centre *uid* in the canvas and drop the selection again: the canvas culls
+/// what is off screen, and a selected node is drawn twice (canvas and
+/// inspector), which would leave two copies of its controls in the frame.
+fn show(s: &mut Shell, uid: &str) {
+    call(s, "view.focus", json!({ "uid": uid }));
+    refresh(s);
+    s.view.update(&mut s.vcx, |w, _| w.canvas.selection.clear());
+    s.vcx.update(|w, _| w.refresh());
+    s.vcx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_overlap(cx: &mut TestAppContext) {
+    let silk = Silk::new("enclosure");
+    let mut s = open_silk(cx, &silk);
+
+    // All 38 kinds place: each far from its neighbours, so the canvas draws
+    // only the one a test looks at (it culls what is off screen).
+    let kinds = silk_kinds(&mut s);
+    assert_eq!(kinds.len(), 38, "{kinds:?}");
+    // Every Form R kind and every Form C kind is one of them.
+    for kind in SILK_FORM_R.iter().chain(SILK_FORM_C.iter()) {
+        assert!(kinds.iter().any(|k| k == kind), "{kind} is a Silk kind");
+    }
+    let mut placed: Vec<(String, String)> = Vec::new();
+    for (i, kind) in kinds.iter().enumerate() {
+        let at = [40.0 + 2400.0 * i as f64, 40.0];
+        let uid = add(&mut s, kind, at, json!({}));
+        placed.push((uid, kind.clone()));
+    }
+
+    // Everything wrong with every node, reported at once.
+    let mut problems: Vec<String> = Vec::new();
+    type Rect = (f32, f32, f32, f32);
+    let outside = |problems: &mut Vec<String>, what: String, b: Rect, node: Rect, top: f32| {
+        let (b_left, b_right, b_top, b_bottom) = b;
+        let (left, right, _, bottom) = node;
+        if b_left < left - 1.0 || b_right > right + 1.0 {
+            problems.push(format!("{what} is outside its node across: {b_left}..{b_right} in {left}..{right}"));
+        }
+        if b_top < top - 1.0 {
+            problems.push(format!("{what} starts above {top}: {b_top}"));
+        }
+        if b_bottom > bottom + 1.0 {
+            problems.push(format!("{what} ends below its node: {b_bottom} > {bottom}"));
+        }
+    };
+
+    for (uid, kind) in &placed {
+        show(&mut s, uid);
+        let node = bounds(&mut s, format!("node:{uid}"));
+        let (left, right, node_top, bottom) = edges(node);
+        let node_rect = (left, right, node_top, bottom);
+        assert!(
+            s.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(),
+            "{kind} is drawn"
+        );
+        let header_bottom = edges(bounds(&mut s, format!("header:{uid}"))).3;
+        if header_bottom <= node_top {
+            problems.push(format!("{kind}: the header is not at the top of its node"));
+        }
+
+        // Every row of its form is drawn, inside the node's box, below the
+        // header, and clear of the row above it.
+        let mut above: Option<(String, f32)> = None;
+        let rows = if full_body(&s, kind) { Vec::new() } else { field_keys(&s, uid) };
+        for key in rows {
+            let row = edges(bounds(&mut s, format!("node-field:{uid}:{key}")));
+            outside(&mut problems, format!("{kind}: {key}"), row, node_rect, header_bottom);
+            if let Some((above_key, above_bottom)) = above.as_ref().filter(|(_, b)| *b > row.2 + 1.0) {
+                problems.push(format!(
+                    "{kind}: {key} overlaps {above_key} above it: {above_bottom} > {}",
+                    row.2
+                ));
+            }
+            above = Some((key.clone(), row.3));
+        }
+
+        // A body (Form R) is inside the node too, below the rows above it.
+        if SILK_FORM_R.contains(&kind.as_str()) {
+            let body = edges(bounds(&mut s, format!("node-body:{uid}")));
+            outside(&mut problems, format!("{kind}: its body"), body, node_rect, header_bottom);
+            if let Some((above_key, above_bottom)) = above.as_ref().filter(|(_, b)| *b > body.2 + 1.0) {
+                problems.push(format!("{kind}: its body overlaps {above_key}: {above_bottom} > {}", body.2));
+            }
+        }
+
+        // A custom control (Form C) is inside the node, below the header and
+        // inside its own row -- never centred in a field row and hanging out.
+        for (field, control) in silk_controls(kind) {
+            let name = control_selector(&control);
+            let drawn = edges(bounds(&mut s, name.clone()));
+            outside(&mut problems, format!("{kind}: {name}"), drawn, node_rect, header_bottom);
+            let row = edges(bounds(&mut s, format!("node-field:{uid}:{field}")));
+            if drawn.0 < row.0 - 1.0 || drawn.1 > row.1 + 1.0 {
+                problems.push(format!(
+                    "{kind}: {name} is outside its row across: {}..{} in {}..{}",
+                    drawn.0, drawn.1, row.0, row.1
+                ));
+            }
+            if drawn.2 < row.2 - 1.0 || drawn.3 > row.3 + 1.0 {
+                problems.push(format!(
+                    "{kind}: {name} is {} px too tall for its row (its preferred height is too small): {}..{} in {}..{}",
+                    drawn.3 - row.3,
+                    drawn.2,
+                    drawn.3,
+                    row.2,
+                    row.3
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} parts of {} nodes draw outside themselves:\n{}",
+        problems.len(),
+        placed.len(),
+        problems.join("\n")
+    );
+}
+
+#[gpui_kit::test]
+fn editable_markdown_textbox_is_always_visible_with_placeholder(cx: &mut TestAppContext) {
+    let silk = Silk::new("markdown-textbox");
+    let mut s = open_silk(cx, &silk);
+    let uid = add(&mut s, "silk.worker", [40.0, 40.0], json!({}));
+    refresh(&mut s);
+
+    // The box is drawn before anything is clicked into it, inside the node,
+    // with room in both directions.
+    let node = bounds(&mut s, format!("node:{uid}"));
+    let (left, right, _, bottom) = edges(node);
+    let view = format!("node-field:{uid}:description:markdown:view");
+    let boxed = bounds(&mut s, view.clone());
+    let (b_left, b_right, b_top, b_bottom) = edges(boxed);
+    assert!(b_right - b_left > 20.0 && b_bottom - b_top > 20.0, "the box has a size: {b_right} x {b_bottom}");
+    assert!(b_left >= left - 1.0 && b_right <= right + 1.0, "the box is inside its node");
+    assert!(b_bottom <= bottom + 1.0);
+
+    // Empty, it shows the grey hint -- inside the box, not floating.
+    assert_eq!(param(&mut s, &uid, "description"), json!(""));
+    let hint = format!("node-field:{uid}:description:markdown:placeholder");
+    let hinted = bounds(&mut s, hint.clone());
+    let (h_left, h_right, h_top, h_bottom) = edges(hinted);
+    assert!(h_left >= b_left - 1.0 && h_right <= b_right + 1.0, "the hint is inside the box across");
+    assert!(h_top >= b_top - 1.0 && h_bottom <= b_bottom + 1.0, "the hint is inside the box down");
+
+    // A click opens the source, and the hint gives way to it.
+    let source = format!("node-field:{uid}:description:markdown:source");
+    click(&mut s, view.clone());
+    assert!(s.vcx.debug_bounds(leak(source.clone())).is_some(), "the source to edit");
+    assert!(s.vcx.debug_bounds(leak(hint.clone())).is_none(), "the hint made way");
+
+    // Typing replaces it, live and on leaving.
+    s.vcx.simulate_keystrokes("ctrl-a");
+    s.vcx.simulate_input("researches the web");
+    s.vcx.run_until_parked();
+    assert_eq!(param(&mut s, &uid, "description"), json!("researches the web"), "sent while typing");
+    click(&mut s, format!("header:{uid}"));
+    refresh(&mut s);
+    assert!(s.vcx.debug_bounds(leak(source)).is_none(), "the source closed");
+    assert_eq!(param(&mut s, &uid, "description"), json!("researches the web"), "committed on leaving");
+    assert!(s.vcx.debug_bounds(leak(view.clone())).is_some(), "rendered again, in its box");
+    assert!(s.vcx.debug_bounds(leak(hint)).is_none(), "and no hint once it holds text");
+}

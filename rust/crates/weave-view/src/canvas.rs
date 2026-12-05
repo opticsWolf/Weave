@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value as J};
 
 use crate::client::{Client, ViewError};
-use crate::form::Form;
+use crate::form::{Field, Form};
 use crate::geometry::{Hit, Layout, Metrics, Point, Rect, RowSize, Viewport, Visible, WireStyle};
 use crate::graph::{GraphModel, NodeView, Stale, WireView};
 
@@ -218,8 +218,26 @@ fn read_kinds<C: Client>(client: &mut C) -> Result<BTreeMap<String, J>, ViewErro
         .collect())
 }
 
-/// Optional callback measuring an extension node body: returns `(height, replaces_form)`.
-pub type BodyMeasure = std::sync::Arc<dyn Fn(&NodeView) -> Option<(f64, bool)> + Send + Sync>;
+/// What an extension node body needs on the canvas: its height, its least
+/// width and whether it takes the node's body from its form.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyExtent {
+    /// Its height; zero means the shell's floor (`field_row * 2`).
+    pub height: f64,
+    /// Its least width; zero means it asks for none.
+    pub width: f64,
+    /// `true` for a body that replaces the form (`BodyPlacement::Full`).
+    pub full: bool,
+}
+
+/// Optional callback measuring an extension node body: what it needs, if its
+/// kind has a renderer.
+pub type BodyMeasure = std::sync::Arc<dyn Fn(&NodeView) -> Option<BodyExtent> + Send + Sync>;
+
+/// Optional callback measuring an extension control: its row size, its
+/// preferred height and its preferred width (a zero one meaning "no
+/// preference": the row's own height, and the field's own width).
+pub type ControlMeasure = std::sync::Arc<dyn Fn(&Field) -> Option<(RowSize, f64, f64)> + Send + Sync>;
 
 /// A canvas over a client.
 pub struct CanvasView<C: Client> {
@@ -261,6 +279,7 @@ pub struct CanvasView<C: Client> {
     /// canvas evaluates by itself.
     pub background: bool,
     body_measure: Option<BodyMeasure>,
+    control_measure: Option<ControlMeasure>,
 }
 
 impl<C: Client> CanvasView<C> {
@@ -293,6 +312,7 @@ impl<C: Client> CanvasView<C> {
             copied: None,
             background: true,
             body_measure: None,
+            control_measure: None,
         };
         // weave-control 1.1-draft; a server without it leaves every port open.
         if let Ok(t) = view.client.call("types.connects", json!({})) {
@@ -320,6 +340,12 @@ impl<C: Client> CanvasView<C> {
 
     /// Each node's form height in its body, and the least width its form
     /// takes, under the current metrics.
+    ///
+    /// An extension control is measured by [`Self::set_control_measure`] when
+    /// the shell has a renderer for it: the height it asks for instead of its
+    /// row's, and the width its widget needs instead of the field's own. An
+    /// extension body is measured by [`Self::set_body_measure`], and adds its
+    /// width to the node's as well as its height.
     fn measure_forms(&mut self) {
         let m = self.metrics;
         let sizes: Vec<(String, f64, f64)> = self
@@ -333,32 +359,50 @@ impl<C: Client> CanvasView<C> {
                 }
                 let fields = self.form(uid).map(|f| f.fields).unwrap_or_default();
                 let shown = || fields.iter().filter(|f| f.visible);
-                let base_h = m.form_height(shown().map(|f| f.row_size()));
-                let base_w = if m.form_char > 0.0 && base_h > 0.0 {
-                    crate::form::form_least_width(shown(), m.form_char) + 2.0 * m.form_inset
+                // The form's rows: a caption column beside the widgets, and
+                // the rows that span the whole form.
+                let mut row_h = 0.0_f64;
+                let mut width = crate::form::FormWidth::default();
+                for f in shown() {
+                    let (_, row_height, widget_w) = self.field_extent(f);
+                    row_h += row_height;
+                    width.add(f, m.form_char, widget_w);
+                }
+                let base_h = if row_h > 0.0 { row_h + m.form_gap } else { 0.0 };
+                let form_w = if m.form_char > 0.0 && base_h > 0.0 {
+                    width.width() + 2.0 * m.form_inset
                 } else {
                     0.0
                 };
+                // A node is also never too narrow for its title and the labels
+                // of its ports: a narrow node truncates them otherwise.
+                let labels_w = self
+                    .graph
+                    .nodes
+                    .get(uid)
+                    .map_or(0.0, |node| crate::geometry::labels_least_width(node, m.form_char));
+                let base_w = form_w.max(labels_w);
                 let (h, w) = match (&self.body_measure, self.graph.nodes.get(uid)) {
-                    (Some(measure), Some(node)) => {
-                        let floor = if m.field_row > 0.0 { m.field_row * 2.0 } else { 40.0 };
-                        match measure(node) {
-                            Some((body_h, true)) => {
-                                let body_h = if body_h > 0.0 { body_h } else { floor };
-                                (body_h + m.form_gap, 0.0)
-                            }
-                            Some((body_h, false)) => {
-                                let body_h = if body_h > 0.0 { body_h } else { floor };
+                    (Some(measure), Some(node)) => match measure(node) {
+                        Some(ext) => {
+                            let floor = if m.field_row > 0.0 { m.field_row * 2.0 } else { 40.0 };
+                            let body_h = if ext.height > 0.0 { ext.height } else { floor };
+                            let body_w = if ext.width > 0.0 { ext.width + 2.0 * m.form_inset } else { 0.0 };
+                            if ext.full {
+                                // A body that takes the node's whole body has
+                                // no form rows beside it.
+                                (body_h + m.form_gap, body_w.max(labels_w))
+                            } else {
                                 let total_h = if base_h > 0.0 {
                                     base_h + body_h
                                 } else {
                                     body_h + m.form_gap
                                 };
-                                (total_h, base_w)
+                                (total_h, base_w.max(body_w))
                             }
-                            None => (base_h, base_w),
                         }
-                    }
+                        None => (base_h, base_w),
+                    },
                     _ => (base_h, base_w),
                 };
                 (uid.clone(), h, w)
@@ -370,6 +414,27 @@ impl<C: Client> CanvasView<C> {
                 n.form_width = w;
             }
         }
+    }
+
+    /// How tall one visible field's row is, and how wide its widget is: what
+    /// its extension control asks for when the shell has one for its kind,
+    /// and its own row size and widget width otherwise.
+    fn field_extent(&self, f: &Field) -> (RowSize, f64, f64) {
+        let m = self.metrics;
+        match self.control_measure.as_ref().and_then(|measure| measure(f)) {
+            Some((row_sz, preferred_h, preferred_w)) => {
+                let row_h = if preferred_h > 0.0 { preferred_h } else { m.row_height(row_sz) };
+                let widget_w = if preferred_w > 0.0 { preferred_w } else { f.widget_width(m.form_char) };
+                (row_sz, row_h, widget_w)
+            }
+            None => (f.row_size(), m.row_height(f.row_size()), f.widget_width(m.form_char)),
+        }
+    }
+
+    /// Measure extension controls (`ControlRenderer`) when laying nodes out.
+    pub fn set_control_measure(&mut self, measure: Option<ControlMeasure>) {
+        self.control_measure = measure;
+        self.relayout();
     }
 
     /// Measure extension node bodies (`BodyRenderer`) when laying out nodes.

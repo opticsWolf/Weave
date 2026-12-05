@@ -92,6 +92,12 @@ pub trait BodyRenderer: Send + Sync + 'static {
         0.0
     }
 
+    /// Preferred minimum logical width of this body in pixels when above
+    /// zero; otherwise the node keeps the width its form asks for.
+    fn preferred_width(&self, _node: &NodeView) -> f64 {
+        0.0
+    }
+
     fn build(&self, ctx: &BodyCtx, window: &mut Window, cx: &mut App) -> AnyElement;
 }
 

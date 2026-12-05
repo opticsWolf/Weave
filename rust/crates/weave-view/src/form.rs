@@ -1056,18 +1056,42 @@ impl Field {
     }
 }
 
+/// The width *fields* need together on a node, as Qt's `QFormLayout` lays
+/// them out: one caption column as wide as the widest caption, beside the
+/// widest widget, or a wider spanning row. A shell that knows better than
+/// [`Field::widget_width`] what a widget needs feeds it in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FormWidth {
+    column: f64,
+    widget: f64,
+    span: f64,
+}
+
+impl FormWidth {
+    /// Add row *f*, a caption character *ch* wide, whose widget takes
+    /// *widget_w*.
+    pub fn add(&mut self, f: &Field, ch: f64, widget_w: f64) {
+        if f.in_caption_column() {
+            self.column = self.column.max(f.caption_width(ch));
+            self.widget = self.widget.max(widget_w);
+        } else {
+            self.span = self.span.max(f.caption_width(ch) + widget_w);
+        }
+    }
+
+    /// The width the rows added so far take.
+    pub fn width(&self) -> f64 {
+        (self.column + self.widget).max(self.span)
+    }
+}
+
 /// The least width *fields* take together on a node, as Qt's
 /// `QFormLayout` lays them out: one caption column as wide as the widest
 /// caption, beside the widest widget, or a wider spanning row.
 pub fn form_least_width<'a>(fields: impl IntoIterator<Item = &'a Field>, ch: f64) -> f64 {
-    let (mut column, mut widget, mut span) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut w = FormWidth::default();
     for f in fields {
-        if f.in_caption_column() {
-            column = column.max(f.caption_width(ch));
-            widget = widget.max(f.widget_width(ch));
-        } else {
-            span = span.max(f.least_width(ch));
-        }
+        w.add(f, ch, f.widget_width(ch));
     }
-    (column + widget).max(span)
+    w.width()
 }

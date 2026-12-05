@@ -117,7 +117,7 @@ pub const FORM_MIN_ZOOM: f64 = 0.55;
 /// Smooth-scroll pixels that make one zoom notch.
 pub const WHEEL_NOTCH_PX: f32 = 40.0;
 /// A port label's room from its port, and the side inset of the form.
-const LABEL_INSET: f64 = 15.0;
+const LABEL_INSET: f64 = weave_view::geometry::PORT_LABEL_INSET;
 const FORM_INSET: f64 = 14.0;
 /// The node font Qt asks for, then what fontconfig gives Qt in its place
 /// on Linux, then the usual sans faces; the first one installed is used.
@@ -139,8 +139,8 @@ const HEADER_RIGHT_PADDING: f32 = 15.0;
 /// (both `header_item_spacing`).
 const HEADER_ITEM_SPACING: f32 = 10.0;
 /// Qt's `PORT_LABEL_GAP`: the room kept between an input's label and an
-/// output's on one row.
-const PORT_LABEL_GAP: f32 = 40.0;
+/// output's on one row, as the canvas measures it for a node's width.
+const PORT_LABEL_GAP: f32 = weave_view::geometry::PORT_LABEL_GAP as f32;
 /// How far a group's second outline lies inside its first (world units).
 const GROUP_OUTLINE_GAP: f32 = weave_view::geometry::GROUP_OUTLINE_GAP as f32;
 /// V6's `DiamondButton`: a square with corners rounded by a quarter of a
@@ -485,12 +485,10 @@ enum PortWire {
     Unreachable,
 }
 
+/// A port's label beside its node: `name (type)`, as the canvas measures the
+/// room it keeps for one (`weave_view::geometry::labels_least_width`).
 fn port_label(name: &str, datatype: &str) -> String {
-    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
-        name.to_string()
-    } else {
-        format!("{name} ({datatype})")
-    }
+    weave_view::geometry::port_label(name, datatype)
 }
 
 /// A line the canvas strokes: a wire's shadow, outline or core, a guide.
@@ -829,6 +827,17 @@ fn input_text(f: &Field) -> String {
     }
 }
 
+/// The grey hint an empty editable Markdown box shows: the row's own
+/// `placeholder` when it names one, else what to do with the box.
+fn markdown_placeholder(f: &Field) -> String {
+    f.schema
+        .as_ref()
+        .and_then(|s| s.get("placeholder"))
+        .and_then(J::as_str)
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| "Click to edit Markdown...".to_string(), str::to_string)
+}
+
 /// The window's control client, shared with the extension host.
 ///
 /// An extension draws **inside** the window's own render, while `WeaveWindow` is
@@ -997,6 +1006,8 @@ impl WeaveWindow {
         if self.font_scale != scale {
             self.font_scale = scale;
             self.canvas.set_metrics(metrics_for(&self.theme, scale));
+            // Rows and bodies grow with it, so their measures do too.
+            self.install_measures();
             self.save_settings();
         }
     }
@@ -1016,6 +1027,7 @@ impl WeaveWindow {
         }
         self.canvas.set_metrics(metrics_for(&theme, self.font_scale));
         self.theme = theme;
+        self.install_measures();
         self.restyle_dock(cx);
         true
     }
@@ -1167,16 +1179,34 @@ impl WeaveWindow {
         }
         self.ext_open = open;
         self.extensions = extensions;
+        self.install_measures();
+    }
+
+    /// Measure extension bodies and controls for the canvas, in the world
+    /// units its metrics are in: a renderer's preferred sizes are logical
+    /// pixels at font scale 1, as the node row constants are, so each is
+    /// scaled by the window's font scale.
+    fn install_measures(&mut self) {
+        let fs = f64::from(self.font_scale.max(0.1));
         let reg = self.extensions.clone();
         self.canvas.set_body_measure(Some(std::sync::Arc::new(move |node| {
             let body = reg.body_renderer(&node.kind)?;
-            let h = body.preferred_height(node);
-            let full = body.placement() == weave_gpui_ext::BodyPlacement::Full;
             // Enforce a positive floor when a BodyRenderer keeps the default
             // `preferred_height() == 0.0` so `node-body:{uid}` remains enclosed
             // inside `NodeBox.rect`.
+            let h = body.preferred_height(node);
             let h = if h > 0.0 { h } else { FIELD_ROW * 2.0 };
-            Some((h, full))
+            Some(weave_view::BodyExtent {
+                height: h * fs,
+                width: body.preferred_width(node) * fs,
+                full: body.placement() == weave_gpui_ext::BodyPlacement::Full,
+            })
+        })));
+        let reg = self.extensions.clone();
+        self.canvas.set_control_measure(Some(std::sync::Arc::new(move |f: &Field| {
+            let control = reg.control_arc(&f.kind)?;
+            let (height, width) = (control.preferred_height(f) * fs, control.preferred_width(f) * fs);
+            Some((control.row_size(f), height, width))
         })));
     }
 
@@ -2098,10 +2128,14 @@ impl WeaveWindow {
         }
         let text = input_text(f);
         let shown = if text.trim().is_empty() && editable {
+            // The hint stays inside the box, grey, until the source has a
+            // first character.
             div()
+                .id(SharedString::from(format!("{id}:placeholder")))
+                .debug_selector(sel(format!("{id}:placeholder")))
                 .italic()
                 .text_color(cx.theme().muted_foreground)
-                .child("Click to edit Markdown...")
+                .child(SharedString::from(markdown_placeholder(f)))
                 .into_any_element()
         } else {
             TextView::markdown(SharedString::from(format!("{id}:text")), text).selectable(!editable).into_any_element()
@@ -2113,11 +2147,21 @@ impl WeaveWindow {
             .debug_selector(sel(format!("{id}:view")))
             .child(shown);
         let view = if editable {
+            // An editable field is a text box whether or not it has the
+            // keyboard: an input's fill, border, corners and padding, as the
+            // line edits and text areas beside it are drawn.
             let (u, fc, p) = (uid.to_string(), f.clone(), place.to_string());
-            view.cursor_text().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _: &MouseDownEvent, window, cx| this.edit_markdown(&u, &fc, &p, window, cx)),
-            )
+            view.bg(cx.theme().input_background())
+                .border_1()
+                .border_color(cx.theme().input)
+                .rounded(cx.theme().radius)
+                .px(px(8.0))
+                .py(px(6.0))
+                .cursor_text()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| this.edit_markdown(&u, &fc, &p, window, cx)),
+                )
         } else {
             view
         };
@@ -2132,7 +2176,13 @@ impl WeaveWindow {
         let text = input_text(f);
         // No kit menu: opening it would take the keyboard, which closes
         // the source (see `close_markdown_edits`).
-        let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text).context_menu(false));
+        let placeholder = markdown_placeholder(f);
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(SharedString::from(placeholder))
+                .default_value(text)
+                .context_menu(false)
+        });
         let s = slot.clone();
         let sub = cx.subscribe_in(&state, window, move |this, state, ev: &InputEvent, window, cx| match ev {
             // Live while typed in; leaving shows it rendered again.
@@ -3421,7 +3471,11 @@ impl WeaveWindow {
                         self.extension_host(cx),
                     );
                     let built = renderer.build(&ctx, window, cx);
-                    body = body.child(div().debug_selector(sel(format!("{prefix}node-body"))).child(built));
+                    // Its width is the panel's, never its own: a wide view
+                    // scrolls inside the panel rather than widening it.
+                    body = body.child(
+                        div().w_full().min_w_0().debug_selector(sel(format!("{prefix}node-body"))).child(built),
+                    );
                 }
             }
             None => {}
@@ -3574,7 +3628,16 @@ impl WeaveWindow {
         // `extra`, its share of a sized node's room beyond its form.
         let fs = self.font_scale;
         let tall_h = (TALL_ROW as f32 * fs + extra) * z;
-        let row_h = px(if row_sz == RowSize::Tall { tall_h } else { FIELD_ROW as f32 * fs * z });
+        // An extension control says how tall it is; its row grows to hold it
+        // rather than centring it in a field row, which would hang out of the
+        // node above and below.
+        let ext_h = ext_renderer.as_ref().map(|r| r.preferred_height(f));
+        let base_h = match ext_h.filter(|h| *h > 0.0) {
+            Some(h) => h as f32,
+            None if row_sz == RowSize::Tall => TALL_ROW as f32,
+            None => FIELD_ROW as f32,
+        };
+        let row_h = px((base_h * fs + if row_sz == RowSize::Tall { extra } else { 0.0 }) * z);
         let row = div()
             .flex()
             .items_center()
@@ -3598,8 +3661,11 @@ impl WeaveWindow {
         let el = if let Some(renderer) = ext_renderer {
             let ctx = self.build_field_ctx(uid, f, "node", z, cx);
             let built = renderer.build(&ctx, window, cx);
-            let row = if row_sz == RowSize::Tall { row.items_start() } else { row };
-            caption(row, f).child(div().flex_1().min_w_0().child(built)).into_any_element()
+            // A custom control is never centred in its row, and never spills
+            // past it: the row starts at its top and clips what would hang out.
+            caption(row.items_start().overflow_hidden(), f)
+                .child(div().flex_1().h_full().min_w_0().overflow_hidden().child(built))
+                .into_any_element()
         } else {
             match &f.widget {
             Widget::Separator => div()
@@ -4446,7 +4512,24 @@ impl WeaveWindow {
                             self.extension_host(cx),
                         );
                         let built = renderer.build(&ctx, window, cx);
-                        form = form.child(div().w_full().debug_selector(sel(format!("node-body:{uid}"))).child(built));
+                        // The height the canvas measured the body at, scaled
+                        // as the metrics are (logical pixels at font scale 1,
+                        // then the zoom), plus a sized node's spare room when
+                        // no tall row claimed it -- and clipped, so a body
+                        // never spills out of the node's box.
+                        let body_h = renderer.preferred_height(node);
+                        let body_h = if body_h > 0.0 { body_h } else { FIELD_ROW * 2.0 };
+                        let grow = if tall > 0 { 0.0 } else { spare.max(0.0) };
+                        let body_h = ((body_h + grow) * f64::from(self.font_scale) * f64::from(z)) as f32;
+                        form = form.child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .h(px(body_h))
+                                .overflow_hidden()
+                                .debug_selector(sel(format!("node-body:{uid}")))
+                                .child(built),
+                        );
                         any = true;
                     }
                     if any {

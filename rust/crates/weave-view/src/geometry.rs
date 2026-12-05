@@ -537,6 +537,55 @@ impl Metrics {
     }
 }
 
+/// The room kept between an input's label and an output's on one node row
+/// (Qt's `PORT_LABEL_GAP`), and how far either label stands off its node's
+/// edge.
+pub const PORT_LABEL_GAP: f64 = 40.0;
+/// How far a port's label stands off its node's edge (Qt's label inset).
+pub const PORT_LABEL_INSET: f64 = 15.0;
+/// The room a node's header keeps right of its title for the state slider,
+/// the minimize button and the paddings round them, so a title is not elided
+/// to nothing on a narrow node.
+pub const HEADER_ACTIONS_ROOM: f64 = 96.0;
+/// The widest a node grows to show its title and port labels: a very long
+/// port name widens its node, but never into an unreadable slab.
+pub const PORT_LABEL_MAX_WIDTH: f64 = 360.0;
+
+/// A port's label as a shell draws it beside its node: `name (type)`, or just
+/// `name` for a generic port.
+pub fn port_label(name: &str, datatype: &str) -> String {
+    if datatype.is_empty() || datatype.eq_ignore_ascii_case("any") {
+        name.to_string()
+    } else {
+        format!("{name} ({datatype})")
+    }
+}
+
+/// The least width a node needs to show its own labels when a caption
+/// character is *ch* wide: its title beside the header's controls, and its
+/// widest input label beside its widest output one with [`PORT_LABEL_GAP`]
+/// between them and [`PORT_LABEL_INSET`] at each edge. Capped at
+/// [`PORT_LABEL_MAX_WIDTH`], and zero without a character width (a shell that
+/// draws no labels from the form).
+pub fn labels_least_width(node: &NodeView, ch: f64) -> f64 {
+    if ch <= 0.0 {
+        return 0.0;
+    }
+    let chars = |ports: &[crate::graph::PortView]| {
+        ports
+            .iter()
+            .map(|p| port_label(&p.name, &p.datatype).chars().count() as f64)
+            .fold(0.0, f64::max)
+    };
+    let title = node.title.chars().count() as f64 * ch + HEADER_ACTIONS_ROOM;
+    let ports = if node.ports_collapsed || node.inputs.is_empty() || node.outputs.is_empty() {
+        0.0
+    } else {
+        chars(&node.inputs) * ch + PORT_LABEL_GAP + chars(&node.outputs) * ch + 2.0 * PORT_LABEL_INSET
+    };
+    title.max(ports).min(PORT_LABEL_MAX_WIDTH)
+}
+
 /// The box a node is drawn in.
 pub fn node_box(node: &NodeView, m: &Metrics) -> NodeBox {
     let rows = node.inputs.len().max(node.outputs.len()) as f64;

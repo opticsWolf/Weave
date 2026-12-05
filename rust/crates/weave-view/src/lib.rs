@@ -50,7 +50,7 @@ pub mod permissions;
 pub mod search;
 pub mod subway;
 
-pub use canvas::{Button, CanvasView, Gesture, Modifiers, Outcome};
+pub use canvas::{BodyExtent, BodyMeasure, Button, CanvasView, ControlMeasure, Gesture, Modifiers, Outcome};
 #[cfg(feature = "local")]
 pub use client::Local;
 #[cfg(feature = "plugins")]

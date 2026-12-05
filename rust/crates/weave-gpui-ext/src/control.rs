@@ -122,6 +122,19 @@ pub trait ControlRenderer: Send + Sync + 'static {
         field.row_size()
     }
 
+    /// Preferred logical height of this control in pixels when above zero;
+    /// otherwise the row is [`Metrics::row_height`](weave_view::geometry::Metrics::row_height)
+    /// of [`ControlRenderer::row_size`], as every other row is.
+    fn preferred_height(&self, _field: &Field) -> f64 {
+        0.0
+    }
+
+    /// Preferred minimum logical width of this control in pixels when above
+    /// zero; otherwise the row takes [`Field::widget_width`].
+    fn preferred_width(&self, _field: &Field) -> f64 {
+        0.0
+    }
+
     fn build(&self, ctx: &FieldCtx, window: &mut Window, cx: &mut App) -> AnyElement;
 }
 

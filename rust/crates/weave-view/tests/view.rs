@@ -297,6 +297,58 @@ fn a_node_is_never_narrower_than_its_form_nor_shorter_than_ports_and_form() {
 }
 
 #[test]
+fn a_node_keeps_room_for_its_port_labels_and_its_title() {
+    use weave_view::geometry::{
+        labels_least_width, port_label, RowSize, HEADER_ACTIONS_ROOM, PORT_LABEL_MAX_WIDTH,
+    };
+    use weave_view::graph::{NodeView, PortView};
+    let port = |n: &str, t: &str| PortView { name: n.into(), datatype: t.into(), connected: false };
+    assert_eq!(port_label("result", "any"), "result", "a generic port: the name alone");
+    assert_eq!(port_label("result", "float"), "result (float)");
+
+    let mut n = NodeView::from_json(&json!({"uid": "n", "kind": "K", "title": "Op", "pos": [0, 0]}));
+    assert_eq!(labels_least_width(&n, 0.0), 0.0, "no character width: no least width");
+    assert_eq!(
+        labels_least_width(&n, 6.5),
+        2.0 * 6.5 + HEADER_ACTIONS_ROOM,
+        "the title, and its header's buttons"
+    );
+
+    // The widest label a side, the gap and the insets between them.
+    n.inputs = vec![port("system_prompt", "string")];
+    n.outputs = vec![port("response", "string")];
+    let gap = weave_view::geometry::PORT_LABEL_GAP;
+    let room = 22.0 * 6.5 + gap + 17.0 * 6.5 + 2.0 * weave_view::geometry::PORT_LABEL_INSET;
+    assert!((labels_least_width(&n, 6.5) - room).abs() < 1e-6, "{}", labels_least_width(&n, 6.5));
+    // ... but never more than a readable node, however long the names.
+    let long = "a_port_name_far_longer_than_any_node_can_be";
+    n.inputs = vec![port(long, "some_very_long_datatype")];
+    n.outputs = vec![port(long, "some_very_long_datatype")];
+    assert_eq!(labels_least_width(&n, 6.5), PORT_LABEL_MAX_WIDTH);
+    // Folded ports give their labels up.
+    n.ports_collapsed = true;
+    assert!(labels_least_width(&n, 6.5) < PORT_LABEL_MAX_WIDTH);
+
+    // Laid out with a character width, a node keeps it: its box is never
+    // narrower than its labels.
+    let mut v = view();
+    let mut m = v.metrics;
+    m.field_row = 34.0;
+    m.form_char = 6.5;
+    v.set_metrics(m);
+    for uid in v.graph.order.clone() {
+        let node = v.graph.nodes[&uid].clone();
+        let least = labels_least_width(&node, m.form_char);
+        assert!(node.form_width >= least - 1e-6, "{uid}: {} < {least}", node.form_width);
+        assert!(v.layout.node(&uid).unwrap().rect.w >= least - 1e-6, "{uid}: its box");
+        // And its form's rows still measure as they did.
+        let fields = v.form(&uid).unwrap().fields;
+        let rows: Vec<RowSize> = fields.iter().filter(|f| f.visible).map(|f| f.row_size()).collect();
+        assert!((node.form_height - m.form_height(rows)).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn markdown_rows_are_a_text_value_and_a_rendered_readout() {
     use weave_view::geometry::{Metrics, RowSize};
     let rows = vec![
@@ -1487,30 +1539,79 @@ fn progress_display_and_ctx_progress_precedence_and_rerun_reset() {
 #[test]
 fn canvas_body_measure_expands_and_replaces_node_box_height() {
     use std::sync::Arc;
+    use weave_view::{BodyExtent, BodyMeasure};
+    let body = |height: f64, width: f64, full: bool| -> BodyMeasure {
+        Arc::new(move |_node: &weave_view::NodeView| Some(BodyExtent { height, width, full }))
+    };
     let mut v = view();
     let mut m = v.metrics;
     m.field_row = 34.0;
     m.tall_row = 156.0;
     m.form_gap = 24.0;
+    m.form_inset = 14.0;
     v.set_metrics(m);
     let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
     let base_h = v.layout.node(&a).unwrap().rect.h;
     let base_form_h = v.graph.nodes[&a].form_height;
+    let base_form_w = v.graph.nodes[&a].form_width;
     assert!(base_form_h > 0.0);
 
-    v.set_body_measure(Some(Arc::new(|_node| Some((50.0, false)))));
+    v.set_body_measure(Some(body(50.0, 0.0, false)));
     let below_h = v.layout.node(&a).unwrap().rect.h;
     assert!((below_h - (base_h + 50.0)).abs() < 1e-6, "BelowForm adds extra height: {base_h} -> {below_h}");
+    assert_eq!(v.graph.nodes[&a].form_width, base_form_w, "and no width without one");
 
-    v.set_body_measure(Some(Arc::new(|_node| Some((20.0, true)))));
+    // A body wider than the form widens the node too, inset either side.
+    v.set_body_measure(Some(body(50.0, 400.0, false)));
+    assert!((v.graph.nodes[&a].form_width - (400.0 + 2.0 * m.form_inset)).abs() < 1e-6);
+
+    v.set_body_measure(Some(body(20.0, 0.0, true)));
     let full_h = v.layout.node(&a).unwrap().rect.h;
     assert!(full_h < below_h, "Full replaces tall form height: {below_h} -> {full_h}");
     assert!((v.graph.nodes[&a].form_height - (20.0 + m.form_gap)).abs() < 1e-6);
 
+    // A full body's width is its own: the form's rows are not drawn beside it.
+    v.set_body_measure(Some(body(20.0, 320.0, true)));
+    assert!((v.graph.nodes[&a].form_width - (320.0 + 2.0 * m.form_inset)).abs() < 1e-6);
+
     // Zero preferred_height still reserves a positive floor for both Full and BelowForm.
-    v.set_body_measure(Some(Arc::new(|_node| Some((0.0, true)))));
+    v.set_body_measure(Some(body(0.0, 0.0, true)));
     assert!(v.graph.nodes[&a].form_height >= m.field_row * 2.0 + m.form_gap);
-    v.set_body_measure(Some(Arc::new(|_node| Some((0.0, false)))));
+    v.set_body_measure(Some(body(0.0, 0.0, false)));
     assert!(v.layout.node(&a).unwrap().rect.h > base_h);
+}
+
+#[test]
+fn canvas_control_measure_sets_a_rows_height_and_its_widgets_width() {
+    use std::sync::Arc;
+    use weave_view::geometry::RowSize;
+    let mut v = view();
+    let mut m = v.metrics;
+    m.field_row = 34.0;
+    m.tall_row = 156.0;
+    m.form_gap = 24.0;
+    m.form_char = 6.5;
+    m.form_inset = 14.0;
+    v.set_metrics(m);
+    let a = add(&mut v, "weave.math.arithmetic", (0.0, 0.0), json!({}));
+    let plain_h = v.graph.nodes[&a].form_height;
+    let plain_w = v.graph.nodes[&a].form_width;
+    assert!(plain_h > 0.0 && plain_w > 0.0);
+
+    // Every row a tall control 300 px high needing 500 px else: the node
+    // grows by what the controls ask for, not by what the fields would.
+    v.set_control_measure(Some(Arc::new(|_f: &weave_view::Field| Some((RowSize::Tall, 300.0, 500.0)))));
+    assert!(
+        v.graph.nodes[&a].form_height > plain_h,
+        "a taller row: {plain_h} -> {}",
+        v.graph.nodes[&a].form_height
+    );
+    assert!(v.graph.nodes[&a].form_width > plain_w, "a wider widget");
+    assert!(v.graph.nodes[&a].form_width >= 500.0 + 2.0 * m.form_inset);
+
+    // Without one, the field's own row and width stand.
+    v.set_control_measure(None);
+    assert!((v.graph.nodes[&a].form_height - plain_h).abs() < 1e-6);
+    assert!((v.graph.nodes[&a].form_width - plain_w).abs() < 1e-6);
 }
 
