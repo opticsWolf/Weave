@@ -594,26 +594,6 @@ fn presets(ctx: &FieldCtx) -> Vec<String> {
 
 // ── bodies ───────────────────────────────────────────────────────────────
 
-/// How tall a Silk body is on a node, and how wide (logical pixels, before a
-/// shell's font scale): enough for `AgentBodyView`'s model row, a few lines
-/// of transcript, its strip and its queue, and for `PromptComposer`'s box,
-/// its modes and its buttons.
-const AGENT_HEIGHT: f64 = 260.0;
-const PROMPT_HEIGHT: f64 = 250.0;
-const BODY_WIDTH: f64 = 360.0;
-
-/// How tall each `x-silk.*` control is on a node, and how wide (logical
-/// pixels, before a shell's font scale): the `item_box` each of silk-gpui's
-/// controls draws, plus its header, its search box and its padding — and, for
-/// the two that foot their view with a sentence, enough for that sentence to
-/// wrap in a narrow row.
-const TOOL_TREE_SIZE: (f64, f64) = (348.0, 340.0);
-const HOOKS_SIZE: (f64, f64) = (210.0, 320.0);
-const PRESET_SIZE: (f64, f64) = (124.0, 320.0);
-const TOOLCHAINS_SIZE: (f64, f64) = (240.0, 340.0);
-const BANDS_SIZE: (f64, f64) = (300.0, 320.0);
-const MODELS_SIZE: (f64, f64) = (320.0, 340.0);
-
 /// One of silk-gpui's bodies, as Weave's renderer.
 pub struct SilkBodyRenderer {
     node_kind: &'static str,
@@ -653,14 +633,18 @@ impl BodyRenderer for SilkBodyRenderer {
 
     fn preferred_height(&self, _node: &NodeView) -> f64 {
         if self.node_kind == PROMPT {
-            PROMPT_HEIGHT
+            PromptComposer::PREFERRED_HEIGHT
         } else {
-            AGENT_HEIGHT
+            AgentBodyView::PREFERRED_HEIGHT
         }
     }
 
     fn preferred_width(&self, _node: &NodeView) -> f64 {
-        BODY_WIDTH
+        if self.node_kind == PROMPT {
+            PromptComposer::PREFERRED_WIDTH
+        } else {
+            AgentBodyView::PREFERRED_WIDTH
+        }
     }
 
     fn build(&self, ctx: &BodyCtx, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {
@@ -704,15 +688,16 @@ impl SilkControlRenderer {
         SilkControlRenderer { kind }
     }
 
-    /// The height and least width this control asks a node for.
+    /// The height and least width this control asks a node for, straight from
+    /// `silk-gpui`'s own layout constants so renderer and canvas cannot drift.
     fn size(&self) -> (f64, f64) {
         match self.kind {
-            TOOL_TREE => TOOL_TREE_SIZE,
-            HOOKS => HOOKS_SIZE,
-            PRESET => PRESET_SIZE,
-            TOOLCHAINS => TOOLCHAINS_SIZE,
-            BANDS => BANDS_SIZE,
-            MODELS => MODELS_SIZE,
+            TOOL_TREE => (ToolTree::PREFERRED_HEIGHT, ToolTree::PREFERRED_WIDTH),
+            HOOKS => (HookPopover::PREFERRED_HEIGHT, HookPopover::PREFERRED_WIDTH),
+            PRESET => (PresetBar::PREFERRED_HEIGHT, PresetBar::PREFERRED_WIDTH),
+            TOOLCHAINS => (ToolchainList::PREFERRED_HEIGHT, ToolchainList::PREFERRED_WIDTH),
+            BANDS => (BandsTable::PREFERRED_HEIGHT, BandsTable::PREFERRED_WIDTH),
+            MODELS => (ModelPicker::PREFERRED_HEIGHT, ModelPicker::PREFERRED_WIDTH),
             _ => (0.0, 0.0),
         }
     }
