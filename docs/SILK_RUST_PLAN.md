@@ -271,16 +271,19 @@ T11 says. Use `blob_put` for content over the threshold (T11 §6) and for *every
 (this answers T11 open question 2: always blob tool results, so purge can remove them).
 See §7.4.
 
-### R7 — gossamer is still being ported
+### R7 — gossamer is published (`gossamer-web 0.14.0`)
 
-The Rust gossamer workspace is on `dev_rustify` with 40-odd `*-rs` crates at 0.1.0. It is
-not published. It already builds a `gossamer-mcp` binary.
+`gossamer-web` `0.14.0` (`lib` name `gossamer`, `MIT OR Apache-2.0`) is now published on
+crates.io from `opticsWolf/gossamer` `main` with full pure-Rust search, research,
+check-sources, HTML inspection, document extraction, resource-store, downloader, and SSRF
+guard support.
 
-**Decision.** In Phase 3 the six web tools (Appendix C) run **through `silk-mcp` against
-`gossamer-mcp`**, with the server auto-registered by a built-in `SilkWeb` capability. When
-gossamer publishes stable library crates (`fetch-service`, `search-service`, `guard-service`),
-the tools move in-process as Tier 1 (`silk-tools/web`). The tool names and schemas stay the
-same, so roles and saved toolsets do not change.
+**Decision (updated 2026-12-05):** Skip the temporary `gossamer-mcp` sidecar hop and wire
+the six web tools (`web_search`, `research_by_category`, `check_sources`,
+`inspect_html_page`, `extract_document`, `web_download`) directly in-process in
+`silk-tools/src/web.rs` against `gossamer-web = "0.14"` as **Wave 2 of `Silk v0.2.1`**
+(right after `#1`/`#2`/`#5` land, before tagging `v0.2.1` and fast-forwarding `main`). The
+tool names, schemas, and `External` (`web_download`: + `Mutating`) floors stay unchanged.
 
 ### R8 — "~45 built-in tools" is ~84
 
@@ -981,8 +984,9 @@ not know a type still logs it).
 - `EventSink` (T7/D85) writes redacted JSONL to `~/.weave/silk/runs/<run_id>.jsonl`:
   counts, durations, names, statuses, lengths and key names, never content. That rule is
   enforced by type: the sink takes a `RedactedEvent`, built only by `StreamEvent::redact()`.
-- `TranscriptLedger` (§7.4) holds full content, opt-in per Agent node, with retention and
-  purge.
+- `TranscriptLedger` (§7.4) holds full content, on by default when a sandbox root is wired
+  (with an opt-out toggle on the Agent node; unwired/scratch nodes stay pure in-memory,
+  and `.silk/` is created lazily on first write), with retention and purge.
 
 ### 6.7 Hooks (16 names, catalog, bindings)
 
@@ -2016,10 +2020,35 @@ checklist. Corrections and open items:
      `weave-gpui --features silk` tests, 54 `weave-silk --features gpui` tests, 8
      `weave-provider --test function` WASM tests, default `weave-gpui` 0 Silk crates,
      headless `weave-silk` 0 GPUI/Lace crates, `cargo xtask pins --weave` ok).
-- **Remaining optional follow-ups (post-M-S9d):**
-  1. Custom `okf` `executable` override (`DaemonOptions::exe` handover) if still desired.
-  2. Prune per-window cached Silk GPUI views on window close (only matters for long-lived
-     processes opening many windows in one `App`).
+- **Pre-Phase-6 cutover items (decided 2026-12-05, target `Silk v0.2.1` before `main` fast-forward):**
+  1. **Drop `silk.knowledge_graph` `executable` port/control:** Remove the per-node `executable`
+     port and control from `declarations/silk.knowledge_graph.json`, remove `EXECUTABLE_HANDOVER`
+     from `kinds/knowledge_graph.rs`, and strip `"executable": ""` from
+     `fixtures/v7/classifier_kg_pipeline.weave`. All three lanes (A/B/C) continue using
+     `OkfDaemonManager`'s process-level `SILK_OKF` / sidecar / `PATH` discovery.
+  2. **Prune per-window cached Silk GPUI views (`weave-silk/src/gpui.rs`):** Add
+     `prune_window(window_id)` across all 13 `thread_local!` caches and invoke it on
+     `WeaveWindow` close on the UI thread, freeing closed windows' `Entity` handles,
+     `Reads`/`ToolCatalogView` snapshots, and `HostSilkBackend` (`Rc<dyn ExtensionHost>`)
+     references. Implementation guards:
+     - Take a typed `WindowId` / `u64` and format `format!("{id}.")` with the trailing dot
+       inside `prune_window` so window `1` never evicts `10`/`11`/`12`.
+     - Run on the UI thread via GPUI window close/release lifecycle so thread-local storage
+       matches.
+     - Drain matching entries out of each `RefCell` into a local `Vec` and drop that `Vec`
+       *after* the `borrow_mut()` scope ends so synchronous `Drop` impls can never trigger a
+       re-entrant `BorrowMutError`.
+  3. **Wire `TranscriptLedger` on `silk.agent`:** Enable by default when a sandbox root is
+     wired, with an explicit opt-out toggle on the node; unwired/scratch nodes remain pure
+     in-memory. Create `.silk/` lazily on first turn/write (not on node instantiation) and
+     document/add `.silk/` to workspace `.gitignore` guidance so repos don't accidentally
+     commit `transcript.macrame` files.
+  4. **Wave 2 — In-process `gossamer-web 0.14` web tools (`silk-tools/src/web.rs`, R7):**
+     Once Wave 1 (#1, #2, #5) merges to `dev_rustify` and *before* tagging `v0.2.1`, wire
+     the 6 Tier-1 web tools (`web_search`, `research_by_category`, `check_sources`,
+     `inspect_html_page`, `extract_document`, `web_download`) directly against `gossamer-web`
+     `0.14` with `External` (`web_download`: + `Mutating`) approval floors and verify
+     `cargo xtask pins --weave` while the local submodule path is still active.
 
 ---
 
@@ -2534,8 +2563,17 @@ Not in the suite, unlike §19.3's list:
   `HumanGate`, `Debate`, `ContractNet`, `ModelRouter`, `OKFIngest`/`OKFQuery`/`OKFTools`,
   `Memory`, `ToolLoader` node, `AcpAgent` worker, continuable subagents, MCP resources and
   prompts.
-- **Phase 6 cutover** (§7.1): Python Silk tagged `v0.1-python-archive`; the
-  `weave/plugins/silk` submodule removed from Weave.
+- **Phase 6 cutover** (§7.1, decided 2026-12-05):
+  1. Tag Python Silk `origin/main` (`c85f21e`) as **`v0.1-python-archive`** and push the tag.
+  2. Land the pre-cutover items above (Wave 1: `executable` removal, `gpui.rs`
+     `prune_window`, and `silk.agent` `TranscriptLedger` wiring; Wave 2: in-process
+     `gossamer-web 0.14` web tools in `silk-tools/src/web.rs`) on `dev_rustify`, bump Silk
+     to **`v0.2.1`**, and tag **`v0.2.1`**.
+  3. Fast-forward `opticsWolf/Silk` `main` → `dev_rustify` (clean linear history; `c85f21e` is
+     a direct ancestor, zero force-push).
+  4. Switch `rust/crates/weave-silk/Cargo.toml` from local submodule path deps to
+     `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`, then remove the
+     `weave/plugins/silk` submodule from Weave in M9.
 
 ---
 
@@ -2568,11 +2606,18 @@ Not in the suite, unlike §19.3's list:
 4. ~~Agent kernel shape~~ — decided: detached runs (§15.3, §17.3); an upstream edit never
    cancels a run, it only marks the node *inputs changed* (decided 2026-11-29). Runs are
    cancelled only on purpose (§6.4.1).
-5. **Default for the transcript ledger**: on or off per new Agent node? (Python design: opt-in.)
-6. **Licence.** Python Silk is AGPL-3.0-only; the sibling crates are MIT/Apache. Does Rust
-   Silk stay AGPL? That matters for linking it into `weave-gpui.exe`.
-7. **Branch strategy in `opticsWolf/Silk`**: build the Rust workspace on a `rust` branch
-   and swap `main` at Phase 6 (as §7.1 says), or a `rust/` subfolder on `dev` until then?
+5. ~~Default for the transcript ledger~~ — decided 2026-12-05: **on by default when a
+   sandbox root is wired**, with an explicit opt-out toggle on `silk.agent`. Unwired/scratch
+   nodes stay pure in-memory; `.silk/` is created lazily on first turn/write (not on node
+   instantiation), and `.silk/` should be gitignored/documented so workspace repos don't
+   accidentally commit `transcript.macrame`.
+6. ~~Licence~~ — decided 2026-12-05: Rust Silk stays **`AGPL-3.0-only`**.
+7. ~~Branch strategy in `opticsWolf/Silk`~~ — decided 2026-12-05: Rust Silk was built on
+   `dev_rustify` (branched directly off Python `origin/main` `c85f21e`). At Phase 6 cutover:
+   tag `c85f21e` as `v0.1-python-archive`, land the pre-cutover items (#1 `executable` drop,
+   #2 `prune_window`, #5 `TranscriptLedger` wiring) and tag **`v0.2.1`**, fast-forward `main`
+   → `dev_rustify` (no force-push), switch `weave-silk/Cargo.toml` to `tag = "v0.2.1"`, and
+   remove the `weave/plugins/silk` submodule in M9.
 
 ---
 

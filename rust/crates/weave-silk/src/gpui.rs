@@ -493,10 +493,9 @@ fn drain_window<T: 'static>(
 /// a `Drop` that re-enters this module — pruning again, or reading
 /// [`cached_views_for`] — meets no borrow.
 ///
-/// What goes is this module's: the keys, the `Entity` handles and the `Rc`
-/// backends. A Silk view captured its own entity in a subscription it stores
-/// (`AgentBodyView::subscribe`), so a view outlives its handle and its graph is
-/// silk-gpui's to release, not this cache's.
+/// Because `silk-gpui`'s subscriptions hold weak entity handles rather than
+/// strong self-cycles, pruning a closed window releases the cached views,
+/// backends, and `ExtensionHost` references cleanly.
 pub fn prune_window(window_id: gpui_kit::WindowId) {
     let prefix = window_prefix(window_id);
     // Drained first, dropped last: see `drain_window`.
@@ -1334,30 +1333,38 @@ mod tests {
         };
         let window: WindowHandle<Harness> =
             cx.add_window(move |_window, _cx| Harness { build: Box::new(build) });
-        let vcx = VisualTestContext::from_window(window.into(), cx);
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
         vcx.run_until_parked();
-        let window = opened.get().expect("the window drew");
+        let window_id = opened.get().expect("the window drew");
 
-        for (name, count) in entries_for(window) {
+        for (name, count) in entries_for(window_id) {
             assert!(count > 0, "{name}: the frame that drew every Silk extension left an entry");
         }
-        assert!(cached_views_for(window) >= 13, "{}: at least one per map", cached_views_for(window));
+        assert!(cached_views_for(window_id) >= 13, "{}: at least one per map", cached_views_for(window_id));
 
-        prune_window(window);
+        // Close the window so its Harness (which held `host`) releases, then
+        // prune the window's caches. With silk-gpui subscriptions downgraded to
+        // WeakEntity, no strong cycle keeps the views or ExtensionHost alive.
+        vcx.update(|w, _| w.remove_window());
+        drop(vcx);
+        prune_window(window_id);
 
-        for (name, count) in entries_for(window) {
+        for (name, count) in entries_for(window_id) {
             assert_eq!(count, 0, "{name}: emptied by the prune");
         }
         assert_eq!(cached_views(), 0, "nothing of the closed window is cached");
 
-        // The *caches* are what this module owns, and they are empty: the keys
-        // and the handles are gone. The view graphs behind them are
-        // `silk-gpui`'s, and they hold a subscription of their own that
-        // captures their entity (`AgentBodyView::subscribe` and every control's
-        // do), so a view is not released by losing its handle — that cycle is
-        // silk-gpui's to break, and this module cannot.
-        cx.update(|_| {});
-        assert_eq!(drops.get(), 0, "silk-gpui's own subscription cycle holds the view, not this cache");
+        // Flush GPUI's deferred entity drops (root Harness -> Silk views ->
+        // child entities/subscriptions) so dropped Rc<HostSilkBackend> handles
+        // release deterministically in this test.
+        for _ in 0..4 {
+            cx.update(|_| {});
+        }
+        assert_eq!(
+            drops.get(),
+            1,
+            "closing and pruning the window releases every Silk view, backend, and ExtensionHost"
+        );
 
         clear_cached_views();
     }

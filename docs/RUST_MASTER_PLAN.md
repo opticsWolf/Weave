@@ -489,9 +489,10 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 
 ### Phase 6 — Native Graph Compiler (`M7`), Single Installer (`M8`) & Python Retirement (`M9`) (2 weeks)
 - **Scope:**
-  1. Ship `weave-dev compile <graph.weave> --target exe|lib|node|wasm` (`M7`) over the pure-Rust kernel crates.
-  2. Package single-folder and OS installers (`MSI/NSIS`, `.dmg`, `AppImage/deb`) containing `weave-gpui` (renamed **`weave`**), `weave-dev`, `silk-onnx-serve`, and optional sidecar binaries (`llama-server`, `okf`) — **no bundled Python runtime in the standard installer** (`uv` fetches an isolated worker env only if a user installs a legacy `.py` plugin).
-  3. Retire the legacy Python/PySide6 codebase according to the schedule below.
+  1. **Silk `v0.2.1` & git-tag cutover (pre-M9):** Land the decided pre-cutover items — Wave 1 (drop `silk.knowledge_graph`'s unused `executable` port/control, add borrow-safe per-window `prune_window(window_id)` cache eviction in `weave-silk/src/gpui.rs`, and wire `TranscriptLedger` on `silk.agent` as on-by-default when a sandbox root is connected with opt-out + lazy `.silk/` creation) and Wave 2 (in-process 6 Tier-1 web tools in `silk-tools/src/web.rs` via published `gossamer-web 0.14`, R7). Tag Python Silk `origin/main` (`c85f21e`) as **`v0.1-python-archive`**, tag Rust Silk **`v0.2.1`** on `dev_rustify`, fast-forward `opticsWolf/Silk` `main` → `dev_rustify` (clean linear history, no force-push), and switch `rust/crates/weave-silk/Cargo.toml` from submodule path deps to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
+  2. Ship `weave-dev compile <graph.weave> --target exe|lib|node|wasm` (`M7`) over the pure-Rust kernel crates.
+  3. Package single-folder and OS installers (`MSI/NSIS`, `.dmg`, `AppImage/deb`) containing `weave-gpui` (renamed **`weave`**), `weave-dev`, `silk-onnx-serve`, and optional sidecar binaries (`llama-server`, `okf`) — **no bundled Python runtime in the standard installer** (`uv` fetches an isolated worker env only if a user installs a legacy `.py` plugin).
+  4. Retire the legacy Python/PySide6 codebase according to the schedule below.
 
 ### 7.1 Python Codebase Retirement Schedule
 
@@ -501,7 +502,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
 | `weave/node/` (V6 Qt classes & `spec_host.py`) | Frozen at Phase 0 | **Deleted from `main`** (port cast rules already live in `weave-core`) |
 | `rust/crates/weave-py` (`weave_rs` PyO3 bridge) | Maintained only for existing Python parity tests during Phases 1–2 | **Deleted from `rust/Cargo.toml`** once `weave-qt` retires |
 | `weave/library/`, `weave/plugins/numpy/`, `weave/plugins/polars/` | Superseded in Phase 2 by `weave-stdlib`, `weave-numpy`, `weave-polars` | **Deleted from core repo** |
-| `weave/plugins/silk` (Python submodule) | Superseded in Phases 3–5 by tagged Rust `opticsWolf/Silk` Cargo dependency | **Submodule removed** (`opticsWolf/Silk` `main` becomes the pure-Rust workspace; Python Silk tagged `v0.1-python-archive`) |
+| `weave/plugins/silk` (Python submodule) | Superseded in Phases 3–5 by tagged Rust `opticsWolf/Silk` Cargo dependency (`v0.2.1`, AGPL-3.0-only) | **Submodule removed** (Python Silk `c85f21e` tagged `v0.1-python-archive`; `opticsWolf/Silk` `main` fast-forwarded to `dev_rustify` @ `v0.2.1`) |
 | `weave/sdk/worker.py` + minimal Qt-free `NodeDef` / `@node` (~600 LOC) | Upgraded to `weave-node 1.3` in Phase 1 | **Extracted as standalone lightweight `weave-node-py` package** for optional third-party Python worker plugins |
 
 ---
