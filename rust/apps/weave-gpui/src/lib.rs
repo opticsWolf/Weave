@@ -597,6 +597,14 @@ pub struct WeaveWindow {
     panel_views: HashMap<String, Entity<dock::NodePanel>>,
     /// Registered GPUI extensions (custom controls, node bodies, dock panels).
     pub(crate) extensions: weave_gpui_ext::ExtensionRegistry,
+    /// The window this view draws in, kept from its first frame: the extensions'
+    /// per-window caches are keyed by it ([`WeaveWindow::observe_window_close`]).
+    window_id: Option<gpui_kit::WindowId>,
+    /// The app's window-closed observer, while this view is waiting for one.
+    window_closed: Option<Subscription>,
+    /// Whether the window's cached extension views were released already: the
+    /// close event and a later release are one cleanup, never two.
+    pruned: Rc<Cell<bool>>,
     pub(crate) ext_open: BTreeMap<String, bool>,
     pub(crate) ext_panel_views: HashMap<String, Entity<dock::ExtPanel>>,
     /// A layout's dock arrangement, applied on the next frame.
@@ -620,6 +628,34 @@ pub struct WeaveWindow {
     ext_notice: Rc<std::cell::RefCell<Option<String>>>,
     /// The session file: where it is, Recent Files, the title shown.
     pub file: file::SessionFile,
+}
+
+/// Tell every extension that the window *window_id* closed, once.
+///
+/// A window is cleaned up by whichever comes first: GPUI's window-closed
+/// observers (a live window, and a `TestAppContext` window removed with
+/// `Window::remove_window`), or the release of the view itself
+/// ([`Drop`] for `WeaveWindow`, which an app torn down with windows still open
+/// takes). Both are the same cleanup, so the flag makes them one.
+fn prune_window_once(
+    extensions: &weave_gpui_ext::ExtensionRegistry,
+    pruned: &Cell<bool>,
+    window_id: gpui_kit::WindowId,
+) {
+    if !pruned.replace(true) {
+        extensions.notify_window_closed(window_id);
+    }
+}
+
+impl Drop for WeaveWindow {
+    fn drop(&mut self) {
+        // The view is going without a close event — the app is being torn down,
+        // or a host released it after the window had gone. Its cached extension
+        // views go with it rather than outliving it in the thread-locals.
+        if let Some(window_id) = self.window_id.take() {
+            prune_window_once(&self.extensions, &self.pruned, window_id);
+        }
+    }
 }
 
 fn sel(s: String) -> impl FnOnce() -> String {
@@ -981,6 +1017,9 @@ impl WeaveWindow {
             canvas_panel: None,
             panel_views: HashMap::new(),
             extensions: weave_gpui_ext::ExtensionRegistry::new(),
+            window_id: None,
+            window_closed: None,
+            pruned: Rc::new(Cell::new(false)),
             ext_open: BTreeMap::new(),
             ext_panel_views: HashMap::new(),
             pending_layout: None,
@@ -1179,7 +1218,36 @@ impl WeaveWindow {
         }
         self.ext_open = open;
         self.extensions = extensions;
+        // The window-close hook is the registry's: a new registry means a new
+        // hook, so the next frame registers again (`observe_window_close`).
+        self.window_closed = None;
         self.install_measures();
+    }
+
+    /// Keep the window this view draws in, and hear when it closes.
+    ///
+    /// An extension caches what it builds per window — Silk keeps an `Entity`
+    /// per body, control and dock, each with the host session behind it — so a
+    /// window that closes has to say so, or a shell that opens and closes
+    /// documents keeps every closed window's views and sessions until the
+    /// process exits. The registry's window-close hooks are Silk-agnostic
+    /// (`weave_gpui_ext::ExtensionRegistry::register_window_closed`); Silk
+    /// registers `weave_silk::gpui::prune_window` with them.
+    ///
+    /// GPUI runs `App::on_window_closed` observers on this thread, once, after
+    /// the window is gone from the app and never inside a frame — in a live
+    /// window (`main.rs`) and in a `TestAppContext` alike.
+    fn observe_window_close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let window_id = window.window_handle().window_id();
+        self.window_id = Some(window_id);
+        let extensions = self.extensions.clone();
+        let pruned = self.pruned.clone();
+        self.window_closed = Some(cx.on_window_closed(move |_cx, closed| {
+            // This view hears every window's close; only its own is its own.
+            if closed == window_id {
+                prune_window_once(&extensions, &pruned, closed);
+            }
+        }));
     }
 
     /// Measure extension bodies and controls for the canvas, in the world
@@ -5663,6 +5731,12 @@ impl WeaveWindow {
 impl Render for WeaveWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        // The window this view draws in, and the close it has to hear about:
+        // registered on the first frame, before any extension has cached a view
+        // in its name (`observe_window_close`).
+        if self.window_closed.is_none() {
+            self.observe_window_close(window, cx);
+        }
         // The keymap: each canvas command's keys act while the canvas holds
         // the focus (not while a node's or a panel's input does).
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();

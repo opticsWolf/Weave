@@ -24,6 +24,7 @@ use weave_gpui::weave_gpui_ext::ExtensionRegistry;
 use weave_gpui::WeaveWindow;
 use weave_silk::silk_core::decision::{Decision, DecisionRequest};
 use weave_silk::silk_core::toolbox::Floor;
+use weave_silk::gpui::{cached_views_for as cached_silk_views, clear_cached_views};
 use weave_silk::{RuntimeConfig, SilkHost, SilkRuntime};
 use weave_view::Local;
 
@@ -66,7 +67,13 @@ struct Shell {
 fn open(cx: &mut TestAppContext, client: Local, extensions: ExtensionRegistry) -> Shell {
     // The view caches are thread-locals and every test builds an `App` of its
     // own: they are cleared first, so no `Entity` from a released app is drawn.
-    weave_silk::gpui::clear_cached_views();
+    clear_cached_views();
+    open_again(cx, client, extensions)
+}
+
+/// [`open`] without the clearing: a second window of one test's `App`, which
+/// must keep the first window's views (that is what it is about).
+fn open_again(cx: &mut TestAppContext, client: Local, extensions: ExtensionRegistry) -> Shell {
     cx.update(gpui_kit::init);
     let win: WindowHandle<WeaveWindow> = cx
         .add_window(move |_w, _cx| WeaveWindow::open(Box::new(client)).expect("opens").with_extensions(extensions));
@@ -74,6 +81,11 @@ fn open(cx: &mut TestAppContext, client: Local, extensions: ExtensionRegistry) -
     let vcx = VisualTestContext::from_window(win.into(), cx);
     vcx.run_until_parked();
     Shell { view, vcx }
+}
+
+/// The window a shell is drawn in: what the Silk caches are keyed by.
+fn window_of(s: &mut Shell) -> gpui_kit::WindowId {
+    s.vcx.update(|window, _| window.window_handle().window_id())
 }
 
 /// A window over a Silk session with the default extensions: what
@@ -557,6 +569,120 @@ fn two_windows_of_the_same_document_keep_their_own_views(cx: &mut TestAppContext
         assert!(a.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{uid} still drawn in a");
         assert!(b.vcx.debug_bounds(leak(format!("node:{uid}"))).is_some(), "{uid} still drawn in b");
     }
+}
+
+/// Closing one of two windows gives its Silk views back, and leaves the other
+/// window drawing (M-S9d, the per-window cleanup).
+///
+/// The caches are thread-locals keyed by window, so nothing gave a closed
+/// window's entries back: a shell that opened and closed documents kept every
+/// closed window's transcripts, control rows, docks and — through the backend
+/// each view reads — its session, until the process exited. The registry's
+/// window-close hook runs `weave_silk::gpui::prune_window` when the view is
+/// told its window closed, and this is what holds it: window 1's entries go,
+/// window 2's stay, and window 2 still draws and still edits its own document.
+///
+/// What the prune frees is that module's: the keys, the `Entity` handles and the
+/// `Rc` backends. A Silk view keeps itself alive (`AgentBodyView::subscribe`,
+/// and every control's, captures `cx.entity()` in a subscription it stores), so
+/// the graph behind a view is silk-gpui's to release;
+/// `weave-silk`'s `a_host_that_prunes_while_being_dropped_does_not_panic` is
+/// where a host's own release, through this same prune, is held.
+#[gpui_kit::test]
+fn closing_one_window_frees_its_views_and_the_other_keeps_drawing(cx: &mut TestAppContext) {
+    let silk = Silk::new("window-close");
+    let name = "toolbox_role_agent";
+    let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+    let bodies = ["silk.agent_body"];
+    let controls = [
+        "silk.control.tool_tree",
+        "silk.control.hook_popover",
+        "silk.control.toolchain_list",
+        "silk.control.preset_bar",
+    ];
+
+    // Window 1's registry additionally counts what the window tells it: the
+    // hooks are the extensions' way of hearing a window close, and Silk's
+    // `prune_window` is one of them.
+    let closed: Arc<std::sync::Mutex<Vec<gpui_kit::WindowId>>> = Arc::default();
+    let mut counting = weave_gpui::default_extensions();
+    counting.register_window_closed({
+        let closed = closed.clone();
+        move |window| closed.lock().expect("the lock").push(window)
+    });
+
+    // Two windows of the same document: same uids, same Form R bodies, Form C
+    // controls and docks (the decision inbox opens itself), two sessions.
+    let mut a = open(cx, silk.client(), counting);
+    let first = call(&mut a, "session.load", json!({ "text": text }));
+    drawn_by(&mut a, name, &first, &bodies, &controls);
+    let mut b = open_again(cx, silk.client(), weave_gpui::default_extensions());
+    let second = call(&mut b, "session.load", json!({ "text": text }));
+    drawn_by(&mut b, name, &second, &bodies, &controls);
+    // Window 1 draws again, from its own session's views.
+    drawn_by(&mut a, name, &first, &bodies, &controls);
+
+    let (window_a, window_b) = (window_of(&mut a), window_of(&mut b));
+    assert_ne!(window_a, window_b, "two windows, two ids");
+    let cached_a: usize = cached_silk_views(window_a);
+    let cached_b: usize = cached_silk_views(window_b);
+    assert!(cached_a >= 13, "{cached_a}: window 1 caches its bodies, controls and docks");
+    assert!(cached_b >= 13, "{cached_b}: and so does window 2, under its own id");
+    // Window 1 closes. GPUI runs its window-closed observers on this thread,
+    // once the window is gone, and the registry's hook prunes window 1's
+    // entries: every cached view, the control values, and the backend holding
+    // its extension host.
+    a.vcx.update(|window, _| window.remove_window());
+    a.vcx.run_until_parked();
+    assert_eq!(*closed.lock().expect("the lock"), [window_a], "window 1's close reached the hooks, once");
+
+    assert_eq!(cached_silk_views(window_a), 0, "window 1's entries are gone");
+    assert_eq!(
+        cached_silk_views(window_b),
+        cached_b,
+        "window 2 keeps every entry of its own: the prefix carries the dot"
+    );
+    assert_eq!(cx.windows().len(), 1, "the app has one window left");
+
+    // Window 2 still draws the document it holds, still draws what it adds, and
+    // reads its own session: nothing of window 1's closed session reached it.
+    let uids: Vec<String> = second["nodes"]
+        .as_array()
+        .expect("a node list")
+        .iter()
+        .map(|node| node["uid"].as_str().expect("a uid").to_string())
+        .collect();
+    for uid in &uids {
+        let bounds = b.vcx.debug_bounds(leak(format!("node:{uid}")));
+        assert!(bounds.is_some(), "{uid} is still drawn in window 2");
+        assert!(!b.view.read_with(&b.vcx, |w, _| w.canvas.is_ghost(uid)), "{uid} is not a ghost in window 2");
+    }
+    let added = call(&mut b, "node.add", json!({ "kind": "silk.chat_display", "pos": [40.0, 900.0] }))["uid"]
+        .as_str()
+        .expect("a uid")
+        .to_string();
+    fit(&mut b);
+    let drawn = b.vcx.debug_bounds(leak(format!("node:{added}")));
+    assert!(drawn.is_some(), "window 2 draws after window 1 closed");
+    let nodes = call(&mut b, "graph.describe", json!({}))["nodes"].as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(nodes, uids.len() + 1, "window 2 still edits its own document");
+    assert!(
+        cached_silk_views(window_b) >= cached_b,
+        "and its views are the ones it rebuilds"
+    );
+
+    // Releasing the closed window's view is the same cleanup, not a second
+    // one: the close already told the hooks, and `WeaveWindow`'s release must
+    // not tell them again.
+    drop(a);
+    b.vcx.update(|_, _| {});
+    b.vcx.run_until_parked();
+    assert_eq!(*closed.lock().expect("the lock"), [window_a], "the close and the release are one cleanup");
+    assert_eq!(cached_silk_views(window_a), 0, "and still nothing of window 1 is cached");
+
+    // The caches of *this* test's app go with it rather than into the next
+    // test's window (the maps are thread-locals).
+    clear_cached_views();
 }
 
 /// What a `session.load` answer must be, and what the window that loaded it must

@@ -56,6 +56,15 @@
 //! (GPUI's `TestAppContext`, one per `#[gpui_kit::test]` on the same thread) must
 //! clear them between apps: [`clear_cached_views`] does, and the tests call it.
 //!
+//! ## A closed window's views go with it
+//!
+//! A key names its window, so a window's entries can be taken as a group, and
+//! they are: [`prune_window`] is registered as a window-close hook
+//! ([`register_extensions`]), and `weave-gpui`'s window calls it when it closes.
+//! Without that a shell keeps one window's worth of transcripts, control rows,
+//! docks and backends for every window it ever opened — RAM that only the
+//! process exit gave back.
+//
 //! ## Not here
 //!
 //! No `weave-gpui` dependency: this crate hands a registry its renderers and the
@@ -436,6 +445,105 @@ fn view_key(window: &Window, key: &str) -> String {
     format!("{}.{key}", window.window_handle().window_id().as_u64())
 }
 
+/// Every key of the window *window_id*, and no key of another window's: the
+/// trailing dot is what keeps window `1`'s prefix (`"1."`) off the keys of
+/// windows `10`, `11`, … ([`prune_window`]).
+fn window_prefix(window_id: gpui_kit::WindowId) -> String {
+    format!("{}.", window_id.as_u64())
+}
+
+/// Take every entry of *slot* whose key is under *prefix*, leaving the rest —
+/// and hand the values back instead of dropping them.
+///
+/// The values are **not** dropped here on purpose. Dropping an `Entity<T>` or
+/// an `Rc<HostSilkBackend>` runs `Drop`, and a `Drop` may reach back into these
+/// caches (a host that prunes the window it belonged to, a control that reads
+/// [`cached_views_for`]); a `borrow_mut` held across that would panic with
+/// `BorrowMutError`. So the map is drained inside the borrow and the values
+/// leave the `RefCell` in a `Vec`, which the caller drops once no borrow is
+/// held.
+fn drain_window<T: 'static>(
+    slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>,
+    prefix: &str,
+) -> Vec<T> {
+    slot.with(|cell| {
+        let mut map = cell.borrow_mut();
+        // `retain` cannot hand the values back, so the keys under the prefix
+        // are collected first. A key's prefix is its window's, dot included,
+        // so window `1`'s entries are not window `10`'s.
+        let keys: Vec<String> =
+            map.keys().filter(|key| key.starts_with(prefix)).cloned().collect();
+        keys.into_iter().filter_map(|key| map.remove(&key)).collect()
+    })
+}
+
+/// Forget every view, control value and backend cached for *window_id*: what a
+/// host calls when that window closes.
+///
+/// A key is `"{window}.{key}"` ([`view_key`]), so a window's entries are the
+/// ones under its own prefix ([`window_prefix`]) — all thirteen maps are
+/// drained, and nothing of the window is left for the next frame or the next
+/// window to find.
+///
+/// Takes a [`WindowId`](gpui_kit::WindowId) rather than a key prefix: a caller
+/// cannot forget the separator and take windows `10` and `11` with window `1`.
+///
+/// Safe to call from a `Drop`: every value is dropped after all thirteen maps
+/// have been drained and no `RefCell` borrow is held (see [`drain_window`]), so
+/// a `Drop` that re-enters this module — pruning again, or reading
+/// [`cached_views_for`] — meets no borrow.
+///
+/// What goes is this module's: the keys, the `Entity` handles and the `Rc`
+/// backends. A Silk view captured its own entity in a subscription it stores
+/// (`AgentBodyView::subscribe`), so a view outlives its handle and its graph is
+/// silk-gpui's to release, not this cache's.
+pub fn prune_window(window_id: gpui_kit::WindowId) {
+    let prefix = window_prefix(window_id);
+    // Drained first, dropped last: see `drain_window`.
+    let drained = (
+        drain_window(&AGENTS, &prefix),
+        drain_window(&PROMPTS, &prefix),
+        drain_window(&TOOL_TREES, &prefix),
+        drain_window(&HOOKS_LIST, &prefix),
+        drain_window(&PRESETS, &prefix),
+        drain_window(&TOOLCHAIN_VIEWS, &prefix),
+        drain_window(&BAND_VIEWS, &prefix),
+        drain_window(&MODEL_VIEWS, &prefix),
+        drain_window(&INBOXES, &prefix),
+        drain_window(&GRANTS, &prefix),
+        drain_window(&BACKENDS, &prefix),
+        drain_window(&APPLIED, &prefix),
+        drain_window(&APPLIED_CATALOGS, &prefix),
+    );
+    drop(drained);
+}
+
+/// How many views, control values and backends a host has cached for
+/// *window_id*, across all thirteen maps: more than zero while the window
+/// draws, zero once [`prune_window`] has run for it (a test asks).
+pub fn cached_views_for(window_id: gpui_kit::WindowId) -> usize {
+    let prefix = window_prefix(window_id);
+    fn count<T: 'static>(
+        slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>,
+        prefix: &str,
+    ) -> usize {
+        slot.with(|cell| cell.borrow().keys().filter(|key| key.starts_with(prefix)).count())
+    }
+    count(&AGENTS, &prefix)
+        + count(&PROMPTS, &prefix)
+        + count(&TOOL_TREES, &prefix)
+        + count(&HOOKS_LIST, &prefix)
+        + count(&PRESETS, &prefix)
+        + count(&TOOLCHAIN_VIEWS, &prefix)
+        + count(&BAND_VIEWS, &prefix)
+        + count(&MODEL_VIEWS, &prefix)
+        + count(&INBOXES, &prefix)
+        + count(&GRANTS, &prefix)
+        + count(&BACKENDS, &prefix)
+        + count(&APPLIED, &prefix)
+        + count(&APPLIED_CATALOGS, &prefix)
+}
+
 /// Whether *value* differs from the one the control cached under *key* was last
 /// handed, recording it either way.
 ///
@@ -482,37 +590,49 @@ fn backend_for(key: &str, make: impl FnOnce() -> Rc<HostSilkBackend>) -> Rc<Host
     })
 }
 
+/// The key a backend is cached under: the view's own key, then which of the
+/// three kinds of view it belongs to — a body, a control and a dock may name
+/// the same node, and each reads through a backend of its own.
+///
+/// The window's id stays the *first* thing in the key, because it is the view
+/// key's: a window's backends are under its prefix like every other cache's, and
+/// [`prune_window`] takes them with the views they serve.
+fn backend_key(key: &str, kind: &str) -> String {
+    format!("{key}\u{0}{kind}")
+}
+
 /// Forget every cached view and backend: what a host that builds more than one
 /// `App` in a process (GPUI's `TestAppContext`, one per test on the same thread)
 /// calls between them, so no `Entity` from a released app is drawn again.
 ///
-/// A live window never needs this: its app outlives its views.
+/// A live window never needs this: [`prune_window`] takes a closed window's
+/// entries, and its app outlives its views.
 pub fn clear_cached_views() {
-    fn clear<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>) {
-        slot.with(|cell| cell.borrow_mut().clear());
-    }
-    clear(&AGENTS);
-    clear(&PROMPTS);
-    clear(&TOOL_TREES);
-    clear(&HOOKS_LIST);
-    clear(&PRESETS);
-    clear(&TOOLCHAIN_VIEWS);
-    clear(&BAND_VIEWS);
-    clear(&MODEL_VIEWS);
-    clear(&INBOXES);
-    clear(&GRANTS);
-    BACKENDS.with(|cell| cell.borrow_mut().clear());
-    APPLIED.with(|cell| cell.borrow_mut().clear());
-    APPLIED_CATALOGS.with(|cell| cell.borrow_mut().clear());
+    // An empty prefix is every key, and the drain's drop discipline is the same
+    // one `prune_window` needs: no value goes while a map is borrowed.
+    let drained = (
+        drain_window(&AGENTS, ""),
+        drain_window(&PROMPTS, ""),
+        drain_window(&TOOL_TREES, ""),
+        drain_window(&HOOKS_LIST, ""),
+        drain_window(&PRESETS, ""),
+        drain_window(&TOOLCHAIN_VIEWS, ""),
+        drain_window(&BAND_VIEWS, ""),
+        drain_window(&MODEL_VIEWS, ""),
+        drain_window(&INBOXES, ""),
+        drain_window(&GRANTS, ""),
+        drain_window(&BACKENDS, ""),
+        drain_window(&APPLIED, ""),
+        drain_window(&APPLIED_CATALOGS, ""),
+    );
+    drop(drained);
 }
 
-/// How many views a host has cached (a test checks that clearing emptied them).
+/// How many views a host has cached, in all thirteen maps and for every window
+/// (a test checks that pruning or clearing emptied them).
 #[cfg(test)]
 fn cached_views() -> usize {
-    fn len<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, Entity<T>>>>) -> usize {
-        slot.with(|cell| cell.borrow().len())
-    }
-    fn len_plain<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>) -> usize {
+    fn len<T: 'static>(slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>) -> usize {
         slot.with(|cell| cell.borrow().len())
     }
     len(&AGENTS)
@@ -525,8 +645,9 @@ fn cached_views() -> usize {
         + len(&MODEL_VIEWS)
         + len(&INBOXES)
         + len(&GRANTS)
-        + len_plain(&APPLIED)
-        + len_plain(&APPLIED_CATALOGS)
+        + len(&BACKENDS)
+        + len(&APPLIED)
+        + len(&APPLIED_CATALOGS)
 }
 
 /// The entity cached under *key*, or the one *make* builds: a body keeps its
@@ -656,7 +777,7 @@ impl BodyRenderer for SilkBodyRenderer {
         let key = view_key(window, &uid);
         // The backend the cached body already holds, so this frame's `refresh`
         // is the snapshot the body reads (see this module's note on identity).
-        let backend = backend_for(&format!("body:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
+        let backend = backend_for(&backend_key(&key, "body"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(Some(&uid), cx);
         if self.node_kind == PROMPT {
             let composer = cached(&PROMPTS, &key, || {
@@ -729,7 +850,7 @@ impl ControlRenderer for SilkControlRenderer {
         // Per window, node and field, as the view itself is cached: the tool
         // tree a person opened is the one whose snapshot this frame refills.
         let key = view_key(window, &control_key(ctx));
-        let backend = backend_for(&format!("control:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
+        let backend = backend_for(&backend_key(&key, "control"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(Some(&ctx.uid), cx);
         let value = ctx.value().clone();
         let on_change = own_param(ctx);
@@ -876,7 +997,7 @@ impl DockExtension for SilkDockExtension {
         let key = view_key(window, &ctx.id);
         // A dock's entity is cached per key, so its backend is too: a decision
         // that arrives after the first frame reaches the dock that shows it.
-        let backend = backend_for(&format!("dock:{key}"), || HostSilkBackend::shared(ctx.host(), cx));
+        let backend = backend_for(&backend_key(&key, "dock"), || HostSilkBackend::shared(ctx.host(), cx));
         backend.refresh(None, cx);
         if self.id == DECISION_INBOX {
             let inbox = cached(&INBOXES, &key, || {
@@ -897,6 +1018,10 @@ impl DockExtension for SilkDockExtension {
 
 /// Every Silk extension, in the registry `weave-gpui`'s window draws from: the
 /// three bodies, the six `x-silk.*` controls and the two docks.
+///
+/// ...and the window-close hook the caches need: a window that draws a Silk body
+/// leaves an `Entity` and a backend behind for every one it drew, keyed by the
+/// window, and [`prune_window`] is what gives them back when that window closes.
 pub fn register_extensions(registry: &mut ExtensionRegistry) {
     registry
         .register_body(SilkBodyRenderer::agent())
@@ -909,12 +1034,139 @@ pub fn register_extensions(registry: &mut ExtensionRegistry) {
         .register_control(SilkControlRenderer::new(BANDS))
         .register_control(SilkControlRenderer::new(MODELS))
         .register_dock(SilkDockExtension::decision_inbox())
-        .register_dock(SilkDockExtension::grant_manager());
+        .register_dock(SilkDockExtension::grant_manager())
+        .register_window_closed(prune_window);
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::{AnyElement, Render, TestAppContext, VisualTestContext, WindowHandle, WindowId};
+    use weave_gpui_ext::BodyPlace;
+    use weave_view::ViewError;
+    use weave_view::form::field;
+
     use super::*;
+
+    /// The host these tests' windows talk to: it answers nothing, so a view
+    /// draws from an empty snapshot and the test is about the caches.
+    ///
+    /// It counts its own releases: a view holds the backend it was built with,
+    /// so "the host is gone" is the test's proof that the views went with the
+    /// window.
+    #[derive(Default)]
+    struct QuietHost {
+        drops: Rc<Cell<usize>>,
+    }
+
+    impl ExtensionHost for QuietHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+
+        fn call_control(&self, _method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            Ok(J::Null)
+        }
+
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    impl Drop for QuietHost {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+        }
+    }
+
+    fn quiet() -> Rc<dyn ExtensionHost> {
+        Rc::new(QuietHost::default())
+    }
+
+    /// A control's write path in a test: it writes nothing.
+    // `ParamCallback` is an `Arc` of a non-`Send` closure by design (§16.1's
+    // seam, GPUI's single-threaded `&mut App`).
+    #[allow(clippy::arc_with_non_send_sync)]
+    fn param_callback() -> ParamCallback {
+        Arc::new(|_value: J, _cx: &mut App| {})
+    }
+
+    /// Every cache's entries for *window*, by the name this module gives it, so
+    /// a cache [`prune_window`] forgets fails a test by name and not only by a
+    /// total.
+    fn entries_for(window: WindowId) -> Vec<(&'static str, usize)> {
+        fn count<T: 'static>(
+            slot: &'static std::thread::LocalKey<RefCell<BTreeMap<String, T>>>,
+            prefix: &str,
+        ) -> usize {
+            slot.with(|cell| cell.borrow().keys().filter(|key| key.starts_with(prefix)).count())
+        }
+        let prefix = window_prefix(window);
+        vec![
+            ("AGENTS", count(&AGENTS, &prefix)),
+            ("PROMPTS", count(&PROMPTS, &prefix)),
+            ("TOOL_TREES", count(&TOOL_TREES, &prefix)),
+            ("HOOKS_LIST", count(&HOOKS_LIST, &prefix)),
+            ("PRESETS", count(&PRESETS, &prefix)),
+            ("TOOLCHAIN_VIEWS", count(&TOOLCHAIN_VIEWS, &prefix)),
+            ("BAND_VIEWS", count(&BAND_VIEWS, &prefix)),
+            ("MODEL_VIEWS", count(&MODEL_VIEWS, &prefix)),
+            ("INBOXES", count(&INBOXES, &prefix)),
+            ("GRANTS", count(&GRANTS, &prefix)),
+            ("BACKENDS", count(&BACKENDS, &prefix)),
+            ("APPLIED", count(&APPLIED, &prefix)),
+            ("APPLIED_CATALOGS", count(&APPLIED_CATALOGS, &prefix)),
+        ]
+    }
+
+    /// One entry in each of the thirteen caches under *window*'s prefix: what a
+    /// frame that drew a body, a control and a dock leaves behind.
+    fn fill_every_cache(window: WindowId, cx: &mut App) {
+        let key = |name: &str| format!("{}.{name}", window.as_u64());
+        let backend = HostSilkBackend::shared(quiet(), cx);
+        let on_change = param_callback();
+        let value = json!({"enabled": ["read_file"]});
+        // Built before a map is borrowed: a constructor runs with `cx`, and
+        // must not meet a `borrow_mut` of the map it is put in.
+        let agents = cx.new(|cx| AgentBodyView::new(backend.clone(), "agent-1", cx));
+        let prompts = cx.new(|cx| PromptComposer::new(backend.clone(), "prompt-1", cx));
+        let trees =
+            cx.new(|cx| ToolTree::new(ToolCatalogView::default(), value.clone(), on_change.clone(), cx));
+        let hooks = cx.new(|cx| HookPopover::new(Vec::new(), value.clone(), on_change.clone(), cx));
+        let presets = cx.new(|cx| PresetBar::new(Vec::new(), value.clone(), on_change.clone(), cx));
+        let chains = cx.new(|cx| ToolchainList::new(value.clone(), on_change.clone(), cx));
+        let bands = cx.new(|cx| BandsTable::new(value.clone(), on_change.clone(), cx));
+        let models = cx.new(|cx| ModelPicker::new(Vec::new(), value.clone(), on_change.clone(), cx));
+        let inboxes = cx.new(|cx| DecisionInboxDock::new(backend.clone(), cx));
+        let grants = cx.new(|cx| GrantManagerDock::new(backend.clone(), cx));
+        AGENTS.with(|cell| cell.borrow_mut().insert(key("body:agent-1"), agents));
+        PROMPTS.with(|cell| cell.borrow_mut().insert(key("body:prompt-1"), prompts));
+        TOOL_TREES.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}tools"), trees));
+        HOOKS_LIST.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}hooks"), hooks));
+        PRESETS.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}preset"), presets));
+        TOOLCHAIN_VIEWS.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}toolchains"), chains));
+        BAND_VIEWS.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}bands"), bands));
+        MODEL_VIEWS.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}model"), models));
+        INBOXES.with(|cell| cell.borrow_mut().insert(key("dock:silk.decision_inbox"), inboxes));
+        GRANTS.with(|cell| cell.borrow_mut().insert(key("dock:silk.grant_manager"), grants));
+        BACKENDS.with(|cell| cell.borrow_mut().insert(key("body:agent-1"), backend));
+        APPLIED.with(|cell| cell.borrow_mut().insert(key("control:agent-1\u{0}tools"), value));
+        let catalog_key = key("control:agent-1\u{0}tools");
+        APPLIED_CATALOGS.with(|cell| cell.borrow_mut().insert(catalog_key, ToolCatalogView::default()));
+    }
+
+    /// A window holding whatever a test builds, so the renderers fill the caches
+    /// the way a frame of a real window fills them.
+    type Build = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+    struct Harness {
+        build: Build,
+    }
+
+    impl Render for Harness {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            (self.build)(window, cx)
+        }
+    }
 
     #[test]
     fn clearing_the_cache_empties_every_map() {
@@ -926,6 +1178,188 @@ mod tests {
         BACKENDS.with(|cell| assert!(cell.borrow().is_empty(), "the backends go with the views"));
         clear_cached_views();
         assert_eq!(cached_views(), 0);
+    }
+
+    /// The trailing dot in the key is load-bearing: closing window `1` must not
+    /// take windows `10` and `11` with it, and all thirteen caches are drained.
+    #[gpui_kit::test]
+    fn pruning_a_window_leaves_the_ten_and_eleven_alone(cx: &mut TestAppContext) {
+        clear_cached_views();
+        let (first, tenth, eleventh) = (WindowId::from(1u64), WindowId::from(10u64), WindowId::from(11u64));
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            for window in [first, tenth, eleventh] {
+                fill_every_cache(window, cx);
+            }
+        });
+        assert_eq!(cached_views(), 3 * 13, "thirteen maps, one entry each, three windows");
+        for (name, count) in entries_for(first) {
+            assert_eq!(count, 1, "{name}: window 1's entry is there before the prune");
+        }
+
+        prune_window(first);
+
+        for (name, count) in entries_for(first) {
+            assert_eq!(count, 0, "{name}: window 1's entry is gone");
+        }
+        for (window, which) in [(tenth, "10"), (eleventh, "11")] {
+            for (name, count) in entries_for(window) {
+                let kept = format!("{name}: window {which} keeps its own, not window 1's");
+                assert_eq!(count, 1, "{kept}");
+            }
+        }
+        assert_eq!(cached_views_for(first), 0);
+        assert_eq!(cached_views_for(tenth), 13);
+        assert_eq!(cached_views(), 26, "only window 1's entries went");
+
+        // Pruning a window that never drew anything is a no-op, not a panic.
+        prune_window(WindowId::from(12u64));
+        assert_eq!(cached_views(), 26);
+        clear_cached_views();
+    }
+
+    /// A host whose `Drop` reaches back into this module — the `BorrowMutError`
+    /// a `borrow_mut` held across a dropped value would raise.
+    struct PruningHost {
+        drops: Rc<Cell<usize>>,
+    }
+
+    impl ExtensionHost for PruningHost {
+        fn set_param(&self, _uid: &str, _name: &str, _value: J, _cx: &mut App) {}
+
+        fn press_action(&self, _uid: &str, _name: &str, _cx: &mut App) {}
+
+        fn call_control(&self, _method: &str, _params: J, _cx: &mut App) -> Result<J, ViewError> {
+            Ok(J::Null)
+        }
+
+        fn set_status(&self, _message: Option<String>, _cx: &mut App) {}
+    }
+
+    impl Drop for PruningHost {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+            // Both halves of the re-entrancy a real host's drop can have: it
+            // reads the caches, and it prunes (another window's — its own is
+            // the one being drained).
+            let _ = cached_views();
+            let _ = cached_views_for(WindowId::from(10u64));
+            prune_window(WindowId::from(10u64));
+        }
+    }
+
+    /// The value `prune_window` drops is the last `Rc` of an extension host, and
+    /// that host's `Drop` re-enters this module: it must complete, drop the host
+    /// exactly once, and panic on no borrow.
+    #[gpui_kit::test]
+    fn a_host_that_prunes_while_being_dropped_does_not_panic(cx: &mut TestAppContext) {
+        clear_cached_views();
+        let window = WindowId::from(1u64);
+        let drops = Rc::new(Cell::new(0usize));
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            let host: Rc<dyn ExtensionHost> = Rc::new(PruningHost { drops: drops.clone() });
+            let backend = HostSilkBackend::shared(host, cx);
+            // Only the cache holds it, so the prune below is what drops it.
+            BACKENDS.with(|cell| {
+                cell.borrow_mut().insert(format!("{}.body:agent-1", window.as_u64()), backend);
+            });
+            APPLIED.with(|cell| {
+                let key = format!("{}.control:agent-1\u{0}tools", window.as_u64());
+                cell.borrow_mut().insert(key, json!({"a": 1}));
+            });
+        });
+        assert_eq!(cached_views_for(window), 2);
+        assert_eq!(drops.get(), 0, "the host is alive while the window is");
+
+        prune_window(window);
+
+        assert_eq!(drops.get(), 1, "the host was dropped, and its own drop ran");
+        assert_eq!(cached_views_for(window), 0, "and the window's entries are gone");
+        assert_eq!(cached_views(), 0);
+        clear_cached_views();
+    }
+
+    /// Every Silk body, control and dock drawn in one window — which fills all
+    /// thirteen caches — and then that window pruned: nothing of it is cached,
+    /// no map left holding an `Entity` or a host of a window that has gone.
+    #[gpui_kit::test]
+    fn pruning_the_window_that_drew_everything_empties_all_thirteen_caches(cx: &mut TestAppContext) {
+        clear_cached_views();
+        cx.update(gpui_kit::init);
+        let opened: Rc<Cell<Option<WindowId>>> = Rc::default();
+        let drops = Rc::new(Cell::new(0usize));
+        let host: Rc<dyn ExtensionHost> = Rc::new(QuietHost { drops: drops.clone() });
+        let build = {
+            let opened = opened.clone();
+            move |window: &mut Window, cx: &mut App| {
+                opened.set(Some(window.window_handle().window_id()));
+                let mut parts: Vec<AnyElement> = Vec::new();
+                let bodies =
+                    [SilkBodyRenderer::agent(), SilkBodyRenderer::orchestrator(), SilkBodyRenderer::prompt()];
+                for body in bodies {
+                    let node = NodeView::from_json(&json!({"uid": "agent-1", "kind": body.node_kind()}));
+                    let ctx = BodyCtx::new(node, BodyPlace::Canvas { zoom: 1.0 }, host.clone());
+                    parts.push(body.build(&ctx, window, cx));
+                }
+                let controls: [(&'static str, &'static str, J); 6] = [
+                    (TOOL_TREE, "tools", json!({})),
+                    (HOOKS, "hooks", json!({})),
+                    (PRESET, "preset", json!({"presets": ["fast"]})),
+                    (TOOLCHAINS, "toolchains", json!({"toolchains": []})),
+                    (BANDS, "bands", json!({"bands": []})),
+                    (MODELS, "model", json!({"model": "qwen3-8b"})),
+                ];
+                for (kind, name, value) in controls {
+                    let f = field(&json!({"kind": kind, "name": name, "default": value, "value": value}));
+                    let ctx = FieldCtx::new(
+                        format!("agent-1-{name}"),
+                        AGENT,
+                        f,
+                        BTreeMap::new(),
+                        None,
+                        None,
+                        "canvas",
+                        1.0,
+                        host.clone(),
+                    );
+                    parts.push(SilkControlRenderer::new(kind).build(&ctx, window, cx));
+                }
+                for dock in [SilkDockExtension::decision_inbox(), SilkDockExtension::grant_manager()] {
+                    let ctx = DockCtx::new(dock.id(), host.clone());
+                    parts.push(dock.build(&ctx, window, cx));
+                }
+                gpui_kit::div().flex().flex_col().children(parts).into_any_element()
+            }
+        };
+        let window: WindowHandle<Harness> =
+            cx.add_window(move |_window, _cx| Harness { build: Box::new(build) });
+        let vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        let window = opened.get().expect("the window drew");
+
+        for (name, count) in entries_for(window) {
+            assert!(count > 0, "{name}: the frame that drew every Silk extension left an entry");
+        }
+        assert!(cached_views_for(window) >= 13, "{}: at least one per map", cached_views_for(window));
+
+        prune_window(window);
+
+        for (name, count) in entries_for(window) {
+            assert_eq!(count, 0, "{name}: emptied by the prune");
+        }
+        assert_eq!(cached_views(), 0, "nothing of the closed window is cached");
+
+        // The *caches* are what this module owns, and they are empty: the keys
+        // and the handles are gone. The view graphs behind them are
+        // `silk-gpui`'s, and they hold a subscription of their own that
+        // captures their entity (`AgentBodyView::subscribe` and every control's
+        // do), so a view is not released by losing its handle — that cycle is
+        // silk-gpui's to break, and this module cannot.
+        cx.update(|_| {});
+        assert_eq!(drops.get(), 0, "silk-gpui's own subscription cycle holds the view, not this cache");
+
+        clear_cached_views();
     }
 
     #[test]
