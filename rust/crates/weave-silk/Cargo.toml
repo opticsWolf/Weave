@@ -2,8 +2,8 @@
 name = "weave-silk"
 description = "Silk's 38 node kinds, live effects, its runtime and its `silk.*` control namespace, inside Weave (SILK_RUST_PLAN §17.1)."
 version.workspace = true
-# Silk's own workspace baseline: `silk-runtime`'s tree needs 1.88, and the
-# crates under `weave/plugins/silk` are edition 2024.
+# Silk's own workspace baseline: `silk-runtime`'s tree needs 1.88, and
+# `weave-silk` uses edition 2024.
 edition = "2024"
 rust-version = "1.88"
 license.workspace = true
@@ -41,13 +41,13 @@ weave-control = { path = "../weave-control" }
 # §17.1: what crosses the boundary is JSON, and these are the crates that
 # speak it. `silk-nodes` and `silk-runtime` reach none of `ort`, `lbug`, `pyo3`,
 # `rusqlite` or Qt, and `cargo xtask pins` holds that line for both.
-silk-wire = { path = "../../../weave/plugins/silk/crates/silk-wire" }
-silk-core = { path = "../../../weave/plugins/silk/crates/silk-core" }
-silk-ledger = { path = "../../../weave/plugins/silk/crates/silk-ledger" }
-silk-sandbox = { path = "../../../weave/plugins/silk/crates/silk-sandbox" }
-silk-models = { path = "../../../weave/plugins/silk/crates/silk-models" }
-silk-runtime = { path = "../../../weave/plugins/silk/crates/silk-runtime" }
-silk-nodes = { path = "../../../weave/plugins/silk/crates/silk-nodes" }
+silk-wire = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-core = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-ledger = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-sandbox = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-models = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-runtime = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
+silk-nodes = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -56,7 +56,7 @@ thiserror.workspace = true
 # receivers, time for the bounded waits.
 tokio = { version = "1.53", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time"] }
 
-silk-gpui = { path = "../../../weave/plugins/silk/crates/silk-gpui", optional = true }
+silk-gpui = { git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1", optional = true }
 weave-gpui-ext = { path = "../weave-gpui-ext", optional = true }
 weave-view = { path = "../weave-view", optional = true }
 # Exactly the versions `weave-gpui` links, so a window holds one copy of each.

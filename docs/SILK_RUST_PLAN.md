@@ -2563,17 +2563,22 @@ Not in the suite, unlike §19.3's list:
   `HumanGate`, `Debate`, `ContractNet`, `ModelRouter`, `OKFIngest`/`OKFQuery`/`OKFTools`,
   `Memory`, `ToolLoader` node, `AcpAgent` worker, continuable subagents, MCP resources and
   prompts.
-- **Phase 6 cutover** (§7.1, decided 2026-12-05):
-  1. Tag Python Silk `origin/main` (`c85f21e`) as **`v0.1-python-archive`** and push the tag.
-  2. Land the pre-cutover items above (Wave 1: `executable` removal, `gpui.rs`
-     `prune_window`, and `silk.agent` `TranscriptLedger` wiring; Wave 2: in-process
-     `gossamer-web 0.14` web tools in `silk-tools/src/web.rs`) on `dev_rustify`, bump Silk
-     to **`v0.2.1`**, and tag **`v0.2.1`**.
-  3. Fast-forward `opticsWolf/Silk` `main` → `dev_rustify` (clean linear history; `c85f21e` is
-     a direct ancestor, zero force-push).
-  4. Switch `rust/crates/weave-silk/Cargo.toml` from local submodule path deps to
-     `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`, then remove the
-     `weave/plugins/silk` submodule from Weave in M9.
+- **Phase 6 cutover** (§7.1, **Silk `v0.2.1` git-tag cutover Done 2026-12-05**):
+  1. **Done:** Tagged Python Silk `origin/main` (`c85f21e`) as **`v0.1-python-archive`** and
+     pushed the tag.
+  2. **Done:** Landed Wave 1 (`a062272`: KG `executable` drop + `silk.agent`/`silk.orchestrator`
+     `TranscriptLedger`; Weave `340c1be`: borrow-safe `prune_window`), Wave 2 (`326e653`:
+     6 in-process Tier-1 web tools on `gossamer-web 0.14`), review fixes (`3ca7c64`:
+     `Sandbox::open_append` + `silk-gpui` `WeakEntity` subscription cycle fix proving
+     closed-window `ExtensionHost` drops), updated `deny.toml` licenses (`bans ok, licenses ok,
+     sources ok`), bumped Silk to **`0.2.1`** (`6f2813c`), and tagged **`v0.2.1`**.
+  3. **Done:** Fast-forwarded `opticsWolf/Silk` `main` → `dev_rustify` (`6f2813c`, linear
+     history, zero force-push) and pushed `main`, `dev_rustify`, `v0.1-python-archive`, and
+     `v0.2.1`.
+  4. **Done (git-tag switch):** Switched `rust/crates/weave-silk/Cargo.toml` from local
+     submodule path deps to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
+     Removing the `weave/plugins/silk` submodule itself happens in M9 (alongside migrating
+     the v7 test fixture copies out of the submodule).
 
 ---
 
