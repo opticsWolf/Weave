@@ -1984,8 +1984,8 @@ checklist. Corrections and open items:
      `silk_client`, `SharedClient` avoiding render re-entrancy, `view.select`/`view.focus`,
      D79 `app.request_relaunch` banner, clean runtime shutdown on close, and
      `tests/silk_shell.rs`). Default `weave-gpui` links **0** `silk-*` crates.
-- **M-S9d completed (2026-12-04, Silk `807a8a9` tagged `v0.2.0`, Weave `02eca5b` + `4968626` + `9ed35ea`):**
-  1. **Silk v7 cleanup & `v0.2.0` (`807a8a9`, tag `v0.2.0`):** Removed all temporary V6
+- **M-S9d completed (2026-12-05, Silk `cb14cef` tagged `v0.2.0`, Weave `02eca5b` + `4968626` + `9ed35ea` + `d5e8765` + `dd55cf1`):**
+  1. **Silk v7 cleanup & `v0.2.0` (`807a8a9` + `cb14cef`, tag `v0.2.0`):** Removed all temporary V6
      Silk porting scaffolding (`migrate/`, `reference/v6/`, `export_v6.py`, `fixtures/v6/`,
      `tests/v6_fixtures.rs`, `PARITY_EXCEPTIONS`, and `meta.supersedes` across all 38
      declarations; −33,191 lines). Kept `registry::LEGACY_V6_CLASSES` (all 40 legacy V6
@@ -1993,28 +1993,33 @@ checklist. Corrections and open items:
      `legacy_v6_replacement`, replaced V6 port/migration validators with
      `declaration::control_violations`, added 4 native `weave-document-1` v7 Silk fixtures
      (`fixtures/v7/{prompt_agent_chat,toolbox_role_agent,orchestrator_workers,classifier_kg_pipeline}.weave`
-     + `tests/v7_fixtures.rs`), bumped Silk workspace to `0.2.0`, and passed all 6 Silk
-     gates (`fmt`, `silk-onnx-serve`, `clippy --workspace --all-targets -D warnings`,
-     1,226 tests across 74 suites, `cargo xtask pins --weave` ok).
+     + `tests/v7_fixtures.rs`), bumped Silk workspace to `0.2.0`, labelled all 26 action
+     controls across 19 kinds + Markdown placeholders on `silk.worker`/`silk.role`, added
+     `silk_gpui::layout` with exact derived dimensions and `ItemRows` column rules, and
+     passed all Silk gates (`fmt`, `silk-onnx-serve`, `clippy --workspace --all-targets -D warnings`,
+     1,241 tests across 75 suites, `cargo xtask pins --weave` ok).
   2. **Silk-scoped V6 guard (`02eca5b` + `4968626`):** Added Silk-agnostic
      `NodeFactory::reject_class` / `Catalog::reject_class` / `DocError::RejectedClass` /
      pre-flight `PersistError::UnsupportedLegacy` in `weave-core`; `weave-silk` pins Silk
-     `v0.2.0` (`807a8a9`) and registers all 40 `LEGACY_V6_CLASSES` with explicit
+     `v0.2.0` (`cb14cef`) and registers all 40 `LEGACY_V6_CLASSES` with explicit
      replacement + `weave-gpui --legacy` guidance. Non-Silk V6 graphs (`weave-stdlib`,
      `weave-numpy`, `weave-polars`, Veil) remain 100% compatible.
-  3. **GPUI multi-window cache & change-detection fix (`9ed35ea`):** Scoped `weave-silk`'s
-     GPUI thread-local view/backend caches by `window_id` and added change detection before
-     calling `set_value` / `set_catalog` (fixing a cross-window repaint loop when reopening
-     a saved v7 Silk session in a second window). All 4 native v7 fixtures open, draw every
-     Form R body & Form C control with 0 `:opaque` fallback rows, save, and reopen cleanly
-     (74 `weave-gpui --features silk` tests, 54 `weave-silk --features gpui` tests, 8
+  3. **GPUI multi-window cache & layout polish (`9ed35ea` + `d5e8765` + `dd55cf1`):**
+     Scoped `weave-silk`'s GPUI thread-local view/backend caches by `window_id` with
+     change-detected control sync; added `preferred_height`/`preferred_width` to
+     `weave-gpui-ext`, `ControlMeasure` + `BodyExtent` + capped port-label width floor in
+     `weave-view`, exact height/clipping for extension rows & bodies and an always-visible
+     bordered Markdown textbox with grey placeholder in `weave-gpui`, and synced
+     `weave-silk` directly to `silk_gpui::layout`. All 38 Silk kinds pass enclosure &
+     non-overlap geometry tests; all 4 native v7 fixtures open, draw every Form R body &
+     Form C control with 0 `:opaque` fallback rows, save, and reopen cleanly (76
+     `weave-gpui --features silk` tests, 54 `weave-silk --features gpui` tests, 8
      `weave-provider --test function` WASM tests, default `weave-gpui` 0 Silk crates,
      headless `weave-silk` 0 GPUI/Lace crates, `cargo xtask pins --weave` ok).
 - **Remaining optional follow-ups (post-M-S9d):**
   1. Custom `okf` `executable` override (`DaemonOptions::exe` handover) if still desired.
   2. Prune per-window cached Silk GPUI views on window close (only matters for long-lived
      processes opening many windows in one `App`).
-  3. Live by-eye sign-off in `weave-gpui.exe --features silk`.
 
 ---
 
@@ -2521,7 +2526,7 @@ Not in the suite, unlike §19.3's list:
 | **M-S9a** (1 w) | `silk-nodes`: 28 declarative kinds + `SilkKernel` + migrations. Its prerequisite, `silk-runtime` (§4.1), is done (Silk `2878ccd`). **Done** (Silk `6e235da`; hardened in **M-S9a.1**, Silk `5b0d930`): canonical `ModelHandle`, `embedder_model` port #23, `events` sinks, Lane A `ensure_with`, `silk_okf::models` dedup, `--flash-attn on`, hardened `SilkCx::wait`, and all 40 standard widget controls converted to native kinds (`silk.ensemble` & `silk.inference_settings` reclassified Form C); `PENDING` = the 10 R/C classes (§15.4) | each kind loads its V6 fixture; validators; 562 tests green |
 | **M-S9b** (1 w) | **Done** (Weave `ba40c37`, Silk `bef6450`): Weave §17.3 detached runs (`weave-core`/`weave-control`); `SilkKernel::shape()`, KG Lanes B/C, `/v1/convert` + HF download, `PoolStatus` `Serialize`, live ledger/MCP tests; all 7 Form C kinds + `x-silk.preset`/`x-silk.bands`; `crates/silk-gpui` §16 views, controls & docks (`FakeBackend`); detached-run/pulse seam + final 3 Form R kinds (`silk.agent`, `silk.orchestrator`, `silk.prompt`); `PENDING = &[]` (38/38 kinds, 40/40 V6 classes, 0 `widget_class`) | 205 Weave detached/engine/control tests green; 1,367 Silk workspace tests (incl. 26 `silk-gpui` view/control tests & 666 `silk-nodes` tests) green; `clippy --workspace -D warnings` & `xtask pins --weave` ok |
 | **M-S9c** (0.5–1 w) | **Done** (Weave `2749070`): Weave §17.2/§17.3 seams (`Hooks::on_pulse`/`on_stream`, `Catalog` `supersedes`, `node.state`, `view.select`, `view.focus`, `app.request_relaunch`, `graph.apply` `origin`); `crates/weave-silk` (38 kinds, 23 types, 30 Hz `CoalescingDetachedLive`, `silk.*` control namespace, optional `gpui` feature with `HostSilkBackend` + `register_extensions`); `weave-view` (`Local::with_session`, Silk-free) + `weave-gpui --features silk` (D79 relaunch banner, `SharedClient`, clean shutdown, `tests/silk_shell.rs`) | Default `weave-gpui` (0 Silk crates) & headless `weave-silk` (0 GPUI crates) verified; 225 `weave-core`/`control`/`contracts` + 44 `weave-view` + 46 `weave-silk` (incl. 10k-delta throughput & `live_wiring`) + 65 plain `shell` + 65+5 `silk_shell` tests green; `cargo xtask pins --weave` ok |
-| **M-S9d** (0.5 w) | **Done — ready for live by-eye sign-off** (Silk `807a8a9` tagged **`v0.2.0`**, Weave `02eca5b` + `4968626` + `9ed35ea`): Silk-scoped V6 guard (`weave-core` `NodeFactory::reject_class` / `PersistError::UnsupportedLegacy` + `weave-silk` registering all 40 `LEGACY_V6_CLASSES`), V6 Silk migrations/scaffolding removed (−33k lines), 4 native v7 Silk `.weave` fixtures + `tests/v7_fixtures.rs` + `tests/v7_guard.rs`, per-window Silk GPUI view cache & change-detected control sync fix, Silk `v0.2.0` tagged & pinned in Weave | Silk `v0.2.0`: 1,226 tests (74 suites), `fmt`, `clippy -D warnings`, `xtask pins` ok; Weave: 0 Silk crates in default `weave-gpui`, 0 GPUI/Lace in headless `weave-silk`, 317 `core`/`control`/`contracts`/`view` + 54 `weave-silk --features gpui` + 74 `weave-gpui --features silk` (`shell` + `silk_shell`, incl. all 4 v7 fixtures open/draw/save/reopen & V6 library intact) + 8 `weave-provider --test function` WASM tests green; live by-eye pass in `weave-gpui.exe --features silk` |
+| **M-S9d** (0.5 w) | **Done** (Silk `cb14cef` tagged **`v0.2.0`**, Weave `02eca5b` + `4968626` + `9ed35ea` + `d5e8765` + `dd55cf1`): Silk-scoped V6 guard (`weave-core` `NodeFactory::reject_class` / `PersistError::UnsupportedLegacy` + `weave-silk` registering all 40 `LEGACY_V6_CLASSES`), V6 Silk migrations/scaffolding removed (−33k lines), 4 native v7 Silk `.weave` fixtures + `tests/v7_fixtures.rs` + `tests/v7_guard.rs`, per-window Silk GPUI view cache & change-detected control sync, extension sizing/clipping + port-label width + always-visible Markdown textbox + `silk_gpui::layout` + all 26 action labels, Silk `v0.2.0` tagged & pinned in Weave | Silk `v0.2.0`: 1,241 tests (75 suites), `fmt`, `clippy -D warnings`, `xtask pins` ok; Weave: 0 Silk crates in default `weave-gpui`, 0 GPUI/Lace in headless `weave-silk`, 319 `core`/`control`/`contracts`/`view` + 5 `weave-gpui-ext` + 54 `weave-silk --features gpui` + 76 `weave-gpui --features silk` (`shell` + `silk_shell`, incl. all 38 Silk kinds enclosure/non-overlap, all 4 v7 fixtures open/draw/save/reopen, Markdown textbox, & V6 library intact) + 8 `weave-provider --test function` WASM tests green; live by-eye pass complete |
 
 ### After Phase 5
 
