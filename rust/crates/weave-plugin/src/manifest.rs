@@ -82,6 +82,15 @@ pub struct Component {
     pub sha256: Option<String>,
 }
 
+/// Opt-in static Rust crate source for `weave-dev compile` (`[build.static]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaticBuild {
+    /// Optional Cargo package/crate name (defaults to Cargo.toml's `[package].name`).
+    pub crate_name: Option<String>,
+    /// Path to the crate directory (containing `Cargo.toml`), relative to the plugin set directory.
+    pub path: String,
+}
+
 /// A port type the set adds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TypeDecl {
@@ -120,6 +129,9 @@ pub struct Manifest {
     pub types: Vec<TypeDecl>,
     pub state_manifest: Option<String>,
     pub provenance: Option<J>,
+    /// `[build.static]`: the crate `weave-dev compile` links in instead of
+    /// refusing the set with `WC002`.
+    pub static_build: Option<StaticBuild>,
 }
 
 impl Manifest {
@@ -156,6 +168,7 @@ impl Manifest {
             })).collect::<Vec<_>>(),
             "state_manifest": self.state_manifest,
             "provenance": self.provenance,
+            "build": self.static_build.as_ref().map(|s| json!({ "static": { "crate": s.crate_name, "path": s.path } })),
         })
     }
 }
@@ -340,7 +353,11 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         .unwrap_or("")
         .to_string();
     let mut r = Reader { plugin: plugin_id.clone(), format: "weave-plugin 1.0".into(), out: &mut out, fatal: false };
-    r.unknown_keys(&table, &["format", "plugin", "capabilities", "component", "types", "lint", "provenance"], "");
+    r.unknown_keys(
+        &table,
+        &["format", "plugin", "capabilities", "component", "types", "lint", "provenance", "build"],
+        "",
+    );
 
     let format = match r.str(&table, "format", "", false) {
         None => ContractRef::new("weave-plugin", 1, 0),
@@ -536,6 +553,36 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         }
     }
 
+    // [build.static]: opt-in static Rust crate source for `weave-dev compile`.
+    let mut static_build = None;
+    if let Some(raw) = table.get("build") {
+        match raw.as_table() {
+            None => r.error("WL302", "build", "[build] is a table"),
+            Some(b) => {
+                r.unknown_keys(b, &["static"], "build");
+                if let Some(raw) = b.get("static") {
+                    match raw.as_table() {
+                        None => r.error("WL302", "build.static", "[build.static] is a table"),
+                        Some(s) => {
+                            r.unknown_keys(s, &["crate", "path"], "build.static");
+                            let path = r.str(s, "path", "build.static", true);
+                            if path.as_deref().is_some_and(|p| p.trim().is_empty()) {
+                                r.error("WL302", "build.static.path", "path is a crate directory, not empty");
+                            }
+                            let crate_name = r.str(s, "crate", "build.static", false);
+                            if crate_name.as_deref().is_some_and(|c| c.trim().is_empty()) {
+                                r.error("WL302", "build.static.crate", "crate is a package name, not empty");
+                            }
+                            if let Some(path) = path {
+                                static_build = Some(StaticBuild { crate_name, path });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // [lint], [provenance]
     let mut state_manifest = None;
     if let Some(raw) = table.get("lint") {
@@ -571,6 +618,7 @@ pub fn parse(text: &str, policy: Policy) -> (Option<Manifest>, Vec<Finding>) {
         types,
         state_manifest,
         provenance,
+        static_build,
     };
     (Some(manifest), out)
 }
@@ -739,5 +787,105 @@ state_manifest = "weave_lint/node_state_manifest.json"
         assert!(r.versions.matches(&Version::new(1, 4, 0)) && !r.versions.matches(&Version::new(2, 0, 0)));
         assert!(parse_requirement("silk").unwrap().versions.matches(&Version::new(9, 9, 9)));
         assert!(parse_requirement("Silk").is_err());
+    }
+
+    /// `VEIL` with a `[build]` section appended at the end.
+    fn with_build(body: &str) -> String {
+        format!("{VEIL}\n{body}\n")
+    }
+
+    /// Whether *findings* hold nothing but the 1.0 `WL324` notice: a
+    /// `[build]` section adds no warning and no error.
+    fn only_info(findings: &[Finding]) -> bool {
+        findings.iter().all(|f| f.rule == "WL324")
+    }
+
+    #[test]
+    fn a_build_static_section_names_the_crate_to_link() {
+        let text = with_build("[build.static]\npath = \"crates/veil-kernels\"\ncrate = \"veil-kernels\"");
+        let (m, findings) = parse(&text, Policy::default());
+        assert!(only_info(&findings), "{findings:?}");
+        let m = m.unwrap();
+        let build = m.static_build.clone().unwrap();
+        assert_eq!(
+            (build.path.as_str(), build.crate_name.as_deref()),
+            ("crates/veil-kernels", Some("veil-kernels"))
+        );
+        assert_eq!(
+            m.to_json()["build"],
+            json!({ "static": { "crate": "veil-kernels", "path": "crates/veil-kernels" } })
+        );
+        // `crate` is optional: Cargo.toml's `[package].name` is the default.
+        let flat = with_build("[build]\nstatic = { path = \"crates/veil-kernels\" }");
+        let (m, findings) = parse(&flat, Policy::default());
+        assert!(only_info(&findings), "{findings:?}");
+        let m = m.unwrap();
+        assert_eq!(
+            m.static_build,
+            Some(StaticBuild { crate_name: None, path: "crates/veil-kernels".into() })
+        );
+        assert_eq!(
+            m.to_json()["build"],
+            json!({ "static": { "crate": null, "path": "crates/veil-kernels" } })
+        );
+        // A set with no [build] reads as before, and says so in its JSON.
+        let (m, findings) = parse(VEIL, Policy::default());
+        assert!(only_info(&findings), "{findings:?}");
+        assert_eq!(m.unwrap().to_json()["build"], J::Null);
+    }
+
+    #[test]
+    fn a_build_static_section_needs_a_path() {
+        let missing = with_build("[build.static]\ncrate = \"veil-kernels\"");
+        let (m, findings) = parse(&missing, Policy::default());
+        assert!(m.is_none(), "{findings:?}");
+        assert!(findings.iter().any(|f| f.rule == "WL302" && f.severity == Severity::Error), "{findings:?}");
+        // A path of blanks names no crate directory either.
+        for empty in ["", "  "] {
+            let text = with_build(&format!("[build.static]\npath = \"{empty}\""));
+            let (m, findings) = parse(&text, Policy::default());
+            assert!(m.is_none(), "{findings:?}");
+            let bad = findings.iter().find(|f| f.location == "build.static.path").expect("{findings:?}");
+            assert_eq!((bad.rule.as_str(), bad.severity), ("WL302", Severity::Error), "{findings:?}");
+        }
+        let blank_crate = with_build("[build.static]\npath = \"crates/veil\"\ncrate = \" \"");
+        let (m, findings) = parse(&blank_crate, Policy::default());
+        assert!(m.is_none(), "{findings:?}");
+        assert!(
+            findings.iter().any(|f| f.rule == "WL302" && f.location == "build.static.crate"),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn a_build_section_that_is_not_a_table_is_refused() {
+        for (text, at) in [
+            (format!("build = \"later\"\n{VEIL}"), "build"),
+            (with_build("[build]\nstatic = \"later\""), "build.static"),
+            (with_build("[build.static]\npath = 3"), "build.static.path"),
+            (with_build("[build.static]\npath = \"crates/veil\"\ncrate = 3"), "build.static.crate"),
+        ] {
+            let (m, findings) = parse(&text, Policy::default());
+            assert!(m.is_none(), "{at}: {findings:?}");
+            let bad =
+                findings.iter().find(|f| f.location == at).unwrap_or_else(|| panic!("{at}: {findings:?}"));
+            assert_eq!((bad.rule.as_str(), bad.severity), ("WL302", Severity::Error), "{findings:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_in_build_warns_and_still_reads() {
+        let text =
+            with_build("[build]\nnote = \"hi\"\n\n[build.static]\npath = \"crates/veil\"\nextra = true");
+        let (m, findings) = parse(&text, Policy::default());
+        let warned: Vec<(&str, &str)> = findings
+            .iter()
+            .filter(|f| f.rule == "WL301")
+            .map(|f| (f.location.as_str(), f.severity.name()))
+            .collect();
+        assert_eq!(warned, [("build.note", "warning"), ("build.static.extra", "warning")], "{findings:?}");
+        assert!(!findings.iter().any(|f| f.severity == Severity::Error), "{findings:?}");
+        let m = m.unwrap_or_else(|| panic!("{findings:?}"));
+        assert_eq!(m.static_build, Some(StaticBuild { crate_name: None, path: "crates/veil".into() }));
     }
 }

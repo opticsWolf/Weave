@@ -62,7 +62,7 @@ pub fn is_scratch(id: &str) -> bool {
 
 /// The tag a scratch set's kinds carry in their declarations' `meta.tags`.
 pub const UNREVIEWED: &str = "unreviewed";
-pub use manifest::{discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, FILE_NAME, FIRST_PARTY, LOCAL_PUBLISHER};
+pub use manifest::{discover, full_id, parse, split_id, Component, FoundSet, Manifest, ProviderKind, StaticBuild, FILE_NAME, FIRST_PARTY, LOCAL_PUBLISHER};
 pub use namespace::Namespaces;
 pub use resolve::{resolve, HostInfo, Planned, Resolution};
 
