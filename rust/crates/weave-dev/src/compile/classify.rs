@@ -33,8 +33,8 @@ use weave_core::kernels::Catalog;
 use weave_core::node::Role;
 
 use super::ir::{
-    BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoManifest, KernelClass, Schedule, StaticPluginSpec,
-    Suite,
+    AppSurfaceSpec, BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoManifest, KernelClass, Schedule,
+    StaticPluginSpec, Suite,
 };
 use super::{
     AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DecisionPolicy, DiagSeverity, Diagnostic,
@@ -313,7 +313,27 @@ struct LoadedNode {
 struct Loaded {
     nodes: Vec<LoadedNode>,
     edges: Vec<GraphEdge>,
-    mirrored: Vec<String>,
+    mirrors: Vec<Mirror>,
+}
+
+/// One mirror panel entry: the node it shows and the layout hints it
+/// carries (`section`, `order`), as `.weave` saves them.
+#[derive(Clone, Debug)]
+struct Mirror {
+    /// The node the dock shows.
+    uid: String,
+    /// The dock's title, when the file saved one.
+    title: Option<String>,
+    section: Option<String>,
+    /// The entry's place in the `static` list, used when it names none.
+    index: i32,
+    order: Option<i32>,
+}
+
+impl Mirror {
+    fn uids(mirrors: &[Mirror]) -> Vec<String> {
+        mirrors.iter().map(|m| m.uid.clone()).collect()
+    }
 }
 
 /// Read and verify a `.weave` file: `weave-document-1` (the canvas's saved
@@ -352,8 +372,8 @@ fn load(path: &Path) -> Result<Loaded, AnalyzeError> {
             });
         }
     }
-    let mirrored = mirrored_uids(&doc);
-    Ok(Loaded { nodes, edges, mirrored })
+    let mirrors = mirrors(&doc);
+    Ok(Loaded { nodes, edges, mirrors })
 }
 
 fn malformed(path: &Path, why: String) -> AnalyzeError {
@@ -459,7 +479,7 @@ fn port_of(value: &Json) -> Option<(String, String)> {
 /// for a file that has none. The layout entry is found by name, whether the
 /// file saves `layouts` as a list of `{name, panels}` (what Weave writes)
 /// or as a map keyed by name.
-fn mirrored_uids(doc: &Json) -> Vec<String> {
+fn mirrors(doc: &Json) -> Vec<Mirror> {
     let panels = doc.get("panels");
     let active = panels
         .and_then(|p| p.get("active_layout"))
@@ -486,15 +506,27 @@ fn layout_of<'a>(layouts: &'a Json, name: &str) -> Option<&'a Json> {
     }
 }
 
-/// The node uids a panel state's `static` list shows, in order.
-fn static_panels(panels: &Json) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for entry in panels.get("static").and_then(Json::as_array).into_iter().flatten() {
-        if let Some(uid) = entry.get("node_uuid").and_then(Json::as_str) {
-            if !out.iter().any(|u| u == uid) {
-                out.push(uid.to_string());
-            }
+/// The mirrors a panel state's `static` list shows, in order: a hidden dock
+/// shows nothing, and a group entry names no node.
+fn static_panels(panels: &Json) -> Vec<Mirror> {
+    let mut out: Vec<Mirror> = Vec::new();
+    for (index, entry) in panels.get("static").and_then(Json::as_array).into_iter().flatten().enumerate() {
+        if entry.get("hidden").and_then(Json::as_bool).unwrap_or(false) {
+            continue;
         }
+        let Some(uid) = entry.get("node_uuid").and_then(Json::as_str) else {
+            continue;
+        };
+        if out.iter().any(|m| m.uid == uid) {
+            continue;
+        }
+        out.push(Mirror {
+            uid: uid.to_string(),
+            title: entry.get("title").and_then(Json::as_str).map(str::to_string),
+            section: entry.get("section").and_then(Json::as_str).map(str::to_string),
+            index: index as i32,
+            order: entry.get("order").and_then(Json::as_i64).map(|n| n as i32),
+        });
     }
     out
 }
@@ -539,10 +571,11 @@ fn classify_node(
     }
 
     // Row 5: v7 Silk needs SilkRuntime and its sidecars. An M7.1
-    // `--target exe --features silk` compile links them; every other compile
-    // refuses the node while the M7.2 `app` target does not exist yet.
+    // `--target exe --features silk` compile links them headlessly and an
+    // M7.2 `--target app --features silk` compile links them in the window;
+    // every other compile refuses the node.
     if class.starts_with("silk.") {
-        if opts.has_silk() && opts.target == CompileTarget::Exe {
+        if opts.has_silk() && matches!(opts.target, CompileTarget::Exe | CompileTarget::App) {
             return Verdict {
                 class: KernelClass::Silk,
                 suite: Some(Suite::Silk),
@@ -596,6 +629,9 @@ fn classify_node(
                 (CompileTarget::Exe, Some(action)) if opts.headless_actions => {
                     verdict.action_to_fire = Some(action);
                 }
+                // M7.2: the mirrored `Action` control is the button, and a
+                // person presses it -- nothing fires on their behalf.
+                (CompileTarget::App, _) => {}
                 (CompileTarget::Exe, None) => {
                     diags.push(at(Diagnostic::error(
                         WC_INTERACTIVE,
@@ -877,23 +913,137 @@ fn canonical_datatype(name: &str) -> String {
     }
 }
 
+// --- stage 3a: the app's surfaces (§4 M7.2) ---------------------------------
+
+/// The `silk.*` nodes `--auto-surface` puts in the `inputs` pane: the ones a
+/// person starts a run from.
+const SILK_INPUT_SURFACES: &[&str] = &["silk.prompt", "silk.agent", "silk.orchestrator"];
+
+/// The `silk.*` nodes `--auto-surface` puts in the `outputs` pane: the
+/// readouts a run fills.
+const SILK_OUTPUT_SURFACES: &[&str] = &["silk.chat_display", "silk.hook_monitor", "silk.plan_viewer"];
+
+/// `--target app`'s surfaces: every mirror with the `section` and `order` it
+/// asked for, or -- when the graph has none and `--auto-surface` was passed
+/// -- the deterministic two-pane form. A graph with nothing to show is
+/// refused with `WC005`, the way §6 spells the empty-mirror rule.
+fn app_surfaces(
+    nodes: &[GraphNode],
+    edges: &[GraphEdge],
+    mirrors: &[Mirror],
+    opts: &CompileOptions,
+    diags: &mut Vec<Diagnostic>,
+) -> Vec<AppSurfaceSpec> {
+    let mut out: Vec<AppSurfaceSpec> = Vec::new();
+    for mirror in mirrors {
+        // A mirror whose node the graph no longer holds shows nothing.
+        let Some(node) = nodes.iter().find(|n| n.uid == mirror.uid) else {
+            continue;
+        };
+        let title = mirror.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        out.push(AppSurfaceSpec {
+            uid: node.uid.clone(),
+            title: title.unwrap_or(&node.title).to_string(),
+            section: mirror.section.clone(),
+            order: mirror.order.unwrap_or(mirror.index),
+        });
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    if nodes.is_empty() {
+        diags.push(
+            Diagnostic::error(WC_MIRROR, "the graph holds no nodes: there is nothing to surface")
+                .fixing("add a node to the graph, or pass `--auto-surface` on a graph that has one"),
+        );
+        return out;
+    }
+    if !opts.auto_surface {
+        diags.push(
+            Diagnostic::error(WC_MIRROR, "no mirrored controls or displays found")
+                .fixing("mirror at least one control or display in Weave, or pass `--auto-surface`"),
+        );
+        return out;
+    }
+    auto_surfaces(nodes, edges)
+}
+
+/// The two-pane form `--auto-surface` synthesizes: `inputs` holds what a
+/// person drives (top-level inputs, `Action` buttons, timers, Silk's
+/// prompts and drivers), `outputs` what the graph shows (display sinks,
+/// Silk's readouts, and terminal compute nothing consumes). Node order is
+/// the plan's, so two compiles of one graph emit the same surfaces.
+fn auto_surfaces(nodes: &[GraphNode], edges: &[GraphEdge]) -> Vec<AppSurfaceSpec> {
+    let wired: HashSet<(&str, &str)> = edges.iter().map(|e| (e.dst.as_str(), e.dst_port.as_str())).collect();
+    let consumed: HashSet<(&str, &str)> =
+        edges.iter().map(|e| (e.src.as_str(), e.src_port.as_str())).collect();
+    let interactive = |node: &GraphNode| {
+        matches!(node.class, KernelClass::InteractiveAction | KernelClass::InteractiveTimer)
+    };
+    let mut inputs: Vec<AppSurfaceSpec> = Vec::new();
+    let mut outputs: Vec<AppSurfaceSpec> = Vec::new();
+    for node in nodes {
+        let silk_input = SILK_INPUT_SURFACES.contains(&node.class_name.as_str());
+        let silk_output = SILK_OUTPUT_SURFACES.contains(&node.class_name.as_str());
+        let top_level = node.class != KernelClass::DisplaySink
+            && !node.inputs.iter().any(|(port, _)| wired.contains(&(node.uid.as_str(), port.as_str())));
+        let terminal = node.class != KernelClass::DisplaySink
+            && node.class != KernelClass::Silk
+            && !node.outputs.is_empty()
+            && !node.outputs.iter().any(|(port, _)| consumed.contains(&(node.uid.as_str(), port.as_str())));
+        if node.class == KernelClass::DisplaySink || silk_output {
+            outputs.push(AppSurfaceSpec {
+                uid: node.uid.clone(),
+                title: node.title.clone(),
+                section: Some("outputs".into()),
+                order: 1000 + outputs.len() as i32,
+            });
+            continue;
+        }
+        if top_level || interactive(node) || silk_input {
+            inputs.push(AppSurfaceSpec {
+                uid: node.uid.clone(),
+                title: node.title.clone(),
+                section: Some("inputs".into()),
+                order: inputs.len() as i32,
+            });
+            continue;
+        }
+        if terminal {
+            outputs.push(AppSurfaceSpec {
+                uid: node.uid.clone(),
+                title: node.title.clone(),
+                section: Some("outputs".into()),
+                order: 1000 + outputs.len() as i32,
+            });
+        }
+    }
+    inputs.append(&mut outputs);
+    // Stable, so two compiles of one graph emit byte-identical surfaces.
+    inputs.sort_by_key(|surface| surface.order);
+    inputs
+}
+
 // --- stage 3: boundary & prune ----------------------------------------------
 
-/// The ports the caller drives the artifact through.
+/// The ports the caller drives the artifact through. A `--target app` window
+/// drives the graph through its surfaces, so its boundary is what the mirrors
+/// imply and no `WC004` is ever raised for it (§4 M7.2).
 fn boundary(
     nodes: &[GraphNode],
     edges: &[GraphEdge],
-    mirrored: &[String],
+    mirrors: &[Mirror],
     opts: &CompileOptions,
     diags: &mut Vec<Diagnostic>,
 ) -> (Vec<BoundaryPort>, Vec<BoundaryPort>) {
     if let Some(path) = &opts.io_manifest {
         return from_manifest(path, nodes, diags);
     }
+    let mirrored = Mirror::uids(mirrors);
     if !mirrored.is_empty() {
-        let (inputs, outputs) = from_mirrors(nodes, edges, mirrored);
+        let (inputs, outputs) = from_mirrors(nodes, edges, &mirrored);
         let fired = nodes.iter().any(|n| n.action_to_fire.is_some());
-        if outputs.is_empty() && !fired {
+        if outputs.is_empty() && !fired && opts.target != CompileTarget::App {
             diags.push(
                 Diagnostic::error(
                     WC_BOUNDARY,
@@ -904,7 +1054,7 @@ fn boundary(
         }
         return (inputs, outputs);
     }
-    if opts.target == CompileTarget::Exe {
+    if matches!(opts.target, CompileTarget::Exe | CompileTarget::App) {
         return inferred(nodes, edges);
     }
     diags.push(
@@ -1404,9 +1554,9 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
                     }
                 },
             },
-            // §3 row 5: nothing but `exe` (M7.1) and `app` (M7.2) links Silk.
-            // `app` keeps its own M7.2 refusal below.
-            CompileTarget::App => {}
+            // §3 row 5: only `exe` (M7.1) and `app` (M7.2) link Silk. A
+            // window answers its own tool calls, so no policy is asked for.
+            CompileTarget::App => silk_licensed = true,
             other => {
                 diagnostics.push(
                     Diagnostic::error(
@@ -1428,16 +1578,15 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
                 .fixing("omit `--policy`, or compile with `--target exe --features silk`"),
         );
     }
-    if opts.target == CompileTarget::App {
-        if loaded.mirrored.is_empty() && !opts.auto_surface {
-            diagnostics.push(
-                Diagnostic::error(WC_MIRROR, "no mirrored controls or displays found")
-                    .fixing("mirror at least one control or display in Weave, or pass `--auto-surface`"),
-            );
-        }
+    // An app's decisions are answered in the window (`DecisionStrip`,
+    // `DecisionInboxDock`), so a headless policy has nothing to do there.
+    if opts.policy.is_some() && opts.target == CompileTarget::App {
         diagnostics.push(
-            Diagnostic::error(WC_UNSUPPORTED, "`--target app` is scheduled for M7.2")
-                .fixing("use `--target exe` for now"),
+            Diagnostic::error(
+                WC_UNSUPPORTED,
+                "`--policy` is only for the headless `--target exe --features silk` build",
+            )
+            .fixing("omit `--policy`: a compiled app answers its decisions in the window"),
         );
     }
     let mut nodes: Vec<GraphNode> = Vec::with_capacity(loaded.nodes.len());
@@ -1461,10 +1610,19 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         ));
     }
 
-    // Stage 3: boundary and prune.
-    let (inputs, outputs) = boundary(&nodes, &loaded.edges, &loaded.mirrored, opts, &mut diagnostics);
-    // A boundary the graph cannot answer is the end of the pass: without
-    // ports there is nothing to prune, schedule or generate.
+    // Stage 3: the app's surfaces, then boundary and prune.
+    let app_surfaces = if opts.target == CompileTarget::App {
+        app_surfaces(&nodes, &loaded.edges, &loaded.mirrors, opts, &mut diagnostics)
+    } else {
+        Vec::new()
+    };
+    // A graph with nothing to show, or a boundary it cannot answer, is the
+    // end of the pass: without ports there is nothing to prune, schedule or
+    // generate.
+    if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
+        return Err(AnalyzeError::Unsupported { diagnostics });
+    }
+    let (inputs, outputs) = boundary(&nodes, &loaded.edges, &loaded.mirrors, opts, &mut diagnostics);
     if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
         return Err(AnalyzeError::Unsupported { diagnostics });
     }
@@ -1472,8 +1630,14 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         Some(_) => outputs.iter().map(|p| p.node_uid.clone()).collect(),
         None => HashSet::new(),
     };
-    let (surviving, surviving_edges) =
-        prune(&nodes, &loaded.edges, &inputs, &outputs, &targeted, &mut diagnostics);
+    // An app keeps the whole graph: every node either renders as a surface or
+    // runs transparently behind one, and a display a mirror is not showing
+    // right now can be opened in the window (§4 M7.2).
+    let (surviving, surviving_edges) = if opts.target == CompileTarget::App {
+        (nodes.clone(), loaded.edges.clone())
+    } else {
+        prune(&nodes, &loaded.edges, &inputs, &outputs, &targeted, &mut diagnostics)
+    };
 
     // Stage 4: schedule and the minimal crate set.
     let schedule = match schedule(&surviving, &surviving_edges) {
@@ -1503,8 +1667,13 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     if opts.has_silk() {
         suites.insert(Suite::Silk);
     }
-    let needs_fs =
-        surviving.iter().any(|n| n.class == KernelClass::FilesystemIo || n.action_to_fire.is_some());
+    // A saver is a filesystem write wherever its button is: the caller's
+    // `--headless-actions` on `exe`, the person at a compiled app's window.
+    let needs_fs = surviving.iter().any(|n| {
+        n.class == KernelClass::FilesystemIo
+            || n.class == KernelClass::InteractiveAction
+            || n.action_to_fire.is_some()
+    });
     let mut static_plugins: Vec<StaticPluginSpec> = Vec::new();
     for node in &surviving {
         let Some(spec) = plugin_of.get(&node.uid) else {
@@ -1533,7 +1702,8 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
             edges: surviving_edges,
             inputs,
             outputs,
-            mirrored_uids: loaded.mirrored,
+            mirrored_uids: Mirror::uids(&loaded.mirrors),
+            app_surfaces,
         },
         schedule,
         suites,
