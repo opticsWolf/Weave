@@ -77,28 +77,32 @@ pub fn emit_only(
 pub fn build(plan: &CompilePlan, opts: &CompileOptions) -> Result<CompileResult, CompileError> {
     let cache = target_cache(opts);
     std::fs::create_dir_all(&cache).map_err(|e| CompileError::Build(format!("{}: {e}", cache.display())))?;
-    // The project lives beside the cache and is named after what it builds --
-    // target *and* contract, since `wasm --wit node` and `wasm --wit fn` are
-    // different crates that would otherwise share (and overwrite) a folder.
-    // A graph's rebuild then reuses it, and cargo's fingerprints with it.
     let project_dir = match &opts.emit_project {
         Some(dir) => dir.clone(),
-        None => {
-            // A Silk build of a graph is a different crate from its
-            // pure-compute build of the same stem: the two never share a
-            // folder (and so never share cargo's fingerprints either).
-            let silk = if plan.suites.contains(&Suite::Silk) { "-silk" } else { "" };
-            cache.join("projects").join(format!(
-                "{}-{}-{}{silk}",
-                plan.artifact_name,
-                plan.target.as_str(),
-                plan.wit.as_str()
-            ))
-        }
+        None => project_dir_of(plan, &cache),
     };
     let emitted = emit_project(plan, &project_dir, opts).map_err(CompileError::Emit)?;
     let built = cargo_build(plan, opts, &emitted, &cache)?;
     package(plan, opts, &emitted, &built)
+}
+
+/// Where a build's project lives inside the cache (§5.4).
+///
+/// The project is named after what it builds -- target *and* contract, since
+/// `wasm --wit node` and `wasm --wit fn` are different crates that would
+/// otherwise share (and overwrite) a folder. A Silk build of a graph is a
+/// different crate from its pure-compute build of the same stem, so the two
+/// never share a folder -- and so never share cargo's fingerprints either. An
+/// app gets a short name of its own for the same reason: `app` and
+/// `app --features silk` are two windows, not one.
+fn project_dir_of(plan: &CompilePlan, cache: &Path) -> PathBuf {
+    let silk = if plan.suites.contains(&Suite::Silk) { "-silk" } else { "" };
+    let name = if plan.target == CompileTarget::App {
+        format!("{}-app{silk}", plan.artifact_name)
+    } else {
+        format!("{}-{}-{}{silk}", plan.artifact_name, plan.target.as_str(), plan.wit.as_str())
+    };
+    cache.join("projects").join(name)
 }
 
 /// What cargo said it made.
@@ -133,6 +137,10 @@ fn cargo_build(
         CompileTarget::Exe => {
             cmd.arg("--bin").arg(&plan.artifact_name);
         }
+        CompileTarget::App => {
+            // The window is a binary of its own, named after the graph.
+            cmd.arg("--bin").arg(&plan.artifact_name);
+        }
         CompileTarget::Lib => {
             cmd.arg("--lib");
         }
@@ -141,9 +149,6 @@ fn cargo_build(
         }
         CompileTarget::Wasm => {
             cmd.arg("--lib").arg("--target").arg("wasm32-wasip2");
-        }
-        CompileTarget::App => {
-            return Err(CompileError::Build("`--target app` is M7.2".into()));
         }
     }
 
@@ -303,6 +308,13 @@ fn package(
             copy_in(artifact, &to)?;
             packaged.push(to);
         }
+        CompileTarget::App => {
+            // The window, exactly as `exe` packages its CLI: one executable
+            // that runs from a folder holding nothing else.
+            let to = out_dir.join(file_name(artifact));
+            copy_in(artifact, &to)?;
+            packaged.push(to);
+        }
         CompileTarget::Lib => {
             let to = out_dir.join(file_name(artifact));
             copy_in(artifact, &to)?;
@@ -371,11 +383,7 @@ fn package(
             }
             sha256 = Some(hex);
         }
-        CompileTarget::App => {
-            return Err(CompileError::Build("`--target app` is M7.2".into()));
-        }
     }
-
     Ok(CompileResult {
         artifact_name: plan.artifact_name.clone(),
         kind_name: plan.kind_name.clone(),
@@ -386,6 +394,8 @@ fn package(
         sha256,
         project_dir: Some(emitted.dir.clone()),
         suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+        silk: plan.suites.contains(&Suite::Silk),
+        license: plan.suites.contains(&Suite::Silk).then(|| super::AGPL_ONLY.to_string()),
         needs_fs: plan.needs_fs,
         diagnostics: plan.diagnostics.clone(),
         notes: built.notes.clone(),
@@ -493,6 +503,24 @@ mod tests {
             out_dir(&opts, &plan(CompileTarget::Exe, WitContract::Node)),
             PathBuf::from("dist/spectrum")
         );
+    }
+
+    #[test]
+    fn an_app_project_folder_is_its_own() {
+        let cache = Path::new("/c");
+        let app = project_dir_of(&plan(CompileTarget::App, WitContract::Node), cache);
+        assert_eq!(app, cache.join("projects").join("my-graph-app"));
+        let silk_app = {
+            let mut p = plan(CompileTarget::App, WitContract::Node);
+            p.suites.insert(Suite::Silk);
+            project_dir_of(&p, cache)
+        };
+        assert_eq!(silk_app, cache.join("projects").join("my-graph-app-silk"));
+        // ... and neither is the headless CLI's, which keeps the contract in
+        // its name.
+        let exe = project_dir_of(&plan(CompileTarget::Exe, WitContract::Node), cache);
+        assert_eq!(exe, cache.join("projects").join("my-graph-exe-node"));
+        assert_ne!(exe, app);
     }
 
     #[test]

@@ -112,6 +112,24 @@ impl Graph {
         self
     }
 
+    /// Mirror *uid* with the layout hints a compiled app reads: the section
+    /// it belongs in and its place within it.
+    fn surface(mut self, uid: &str, section: &str, order: i32) -> Graph {
+        self.panels["static"].as_array_mut().unwrap().push(json!({
+            "node_uuid": uid,
+            "title": format!("{uid} surface"),
+            "section": section,
+            "order": order,
+        }));
+        self
+    }
+
+    /// Mirror *uid* as a closed dock: a hidden mirror shows nothing.
+    fn hidden_mirror(mut self, uid: &str) -> Graph {
+        self.panels["static"].as_array_mut().unwrap().push(json!({"node_uuid": uid, "hidden": true}));
+        self
+    }
+
     /// Save a session layout named *name* showing *uids*, as the active one.
     fn layout(mut self, name: &str, uids: &[&str]) -> Graph {
         let shown: Vec<J> = uids.iter().map(|uid| json!({"node_uuid": uid, "title": uid})).collect();
@@ -695,7 +713,7 @@ fn a_dynamic_node_gets_the_ports_its_saved_facts_describe() {
 // --- the target gates --------------------------------------------------------
 
 #[test]
-fn silk_features_and_the_app_target_are_scheduled() {
+fn silk_features_and_every_target_are_gated() {
     let tmp = TempDir::new("gates");
     let path = tmp.write("sum.weave", &sum_graph().text());
 
@@ -728,11 +746,15 @@ fn silk_features_and_the_app_target_are_scheduled() {
         assert!(diags[0].message.contains("only supported for `--target exe`"), "{}", diags[0].message);
     }
 
+    // M7.2: the app target is a real one. A graph that mirrors nothing is
+    // refused for the mirror (`WC005`), not for the target, and
+    // `--auto-surface` answers that refusal.
     let diags = refusal(&options(&path, CompileTarget::App));
-    assert_eq!(codes(&diags), ["WC005", "WC001"], "no mirrors, then M7.2: {diags:#?}");
-
+    assert_eq!(codes(&diags), ["WC005"], "no mirrors: {diags:#?}");
     let auto = CompileOptions { auto_surface: true, ..options(&path, CompileTarget::App) };
-    assert_eq!(codes(&refusal(&auto)), ["WC001"], "`--auto-surface` answers the mirror refusal");
+    let plan = analyze(&auto).expect("`--auto-surface` answers the mirror refusal");
+    assert_eq!(plan.target, CompileTarget::App);
+    assert!(!plan.graph.app_surfaces.is_empty(), "{:?}", plan.graph.app_surfaces);
 
     let unknown_feat =
         CompileOptions { features: vec!["bogus".into()], ..options(&path, CompileTarget::Exe) };
@@ -1050,4 +1072,256 @@ fn an_m7_1_project_links_weave_silk_and_tokio() {
     for absent in ["weave-silk", "tokio", "silk"] {
         assert!(!manifest.contains(absent), "`{absent}` is not in a pure-compute build:\n{manifest}");
     }
+}
+
+// --- M7.2: `--target app` ----------------------------------------------------
+
+/// A graph holding every class a headless target refuses or prunes: a file
+/// reader, a display a person watches, an `Action` saver and a timer.
+fn interactive_graph() -> Graph {
+    Graph::new()
+        .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
+        .node(Node::new("n_folder", "FolderListNode").titled("Folder"))
+        .node(Node::new("n_show", "GenericDisplayNode").titled("Shown"))
+        .node(Node::new("n_save", "TextFileSaveNode").titled("Saved"))
+        .node(Node::new("n_timer", "CountdownTimerNode").titled("Timer"))
+        .wire("n_in", "value", "n_show", "data")
+        .mirror("n_in")
+        .mirror("n_show")
+}
+
+#[test]
+fn an_app_takes_every_class_a_headless_target_refuses_or_prunes() {
+    let tmp = TempDir::new("app-matrix");
+    let path = tmp.write("interactive.weave", &interactive_graph().text());
+    let plan = analyze(&options(&path, CompileTarget::App)).expect("an app takes the interactive classes");
+
+    // §3 row 4: no `WC003` on `app` -- the window is where a person clicks.
+    assert!(
+        !plan.diagnostics.iter().any(|d| d.code == "WC003"),
+        "no interactive refusal: {:#?}",
+        plan.diagnostics
+    );
+    // Row 3: a display is what a person watches, so it is never pruned.
+    assert!(!plan.diagnostics.iter().any(|d| d.code == "WC_PRUNED"), "{:#?}", plan.diagnostics);
+    let uids: Vec<&str> = plan.graph.nodes.iter().map(|n| n.uid.as_str()).collect();
+    assert_eq!(uids, ["n_in", "n_folder", "n_show", "n_save", "n_timer"], "the whole graph travels");
+
+    let class = |uid: &str| plan.graph.nodes.iter().find(|n| n.uid == uid).map(|n| n.class);
+    assert_eq!(class("n_folder"), Some(KernelClass::FilesystemIo));
+    assert_eq!(class("n_show"), Some(KernelClass::DisplaySink));
+    assert_eq!(class("n_save"), Some(KernelClass::InteractiveAction));
+    assert_eq!(class("n_timer"), Some(KernelClass::InteractiveTimer));
+    // Nothing fires on the person's behalf: the mirrored button is the trigger.
+    assert!(plan.graph.nodes.iter().all(|n| n.action_to_fire.is_none()));
+    assert!(plan.needs_fs, "the saver writes a file");
+    assert_eq!(plan.target, CompileTarget::App);
+}
+
+#[test]
+fn an_app_without_mirrors_is_refused_with_the_empty_mirror_rule() {
+    let tmp = TempDir::new("app-empty-mirror");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    let opts = options(&path, CompileTarget::App);
+    // The declaration table is built once per process: the refusal itself is
+    // what has to be quick, not a cold start in another test's wake.
+    let _ = analyze(&opts);
+    let started = Instant::now();
+    let diags = refusal(&opts);
+    let elapsed = started.elapsed();
+
+    assert_eq!(codes(&diags), ["WC005"], "{diags:#?}");
+    assert_eq!(diags[0].severity, DiagSeverity::Error);
+    assert!(diags[0].message.contains("no mirrored controls or displays"), "{}", diags[0].message);
+    let fix = diags[0].fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("mirror at least one"), "an actionable hint: {fix}");
+    assert!(fix.contains("--auto-surface"), "an actionable hint: {fix}");
+    // §6: a refusal is a parse, not a build.
+    assert!(elapsed.as_millis() < 100, "the refusal costs no build: {elapsed:?}");
+    assert_eq!(AnalyzeError::Unsupported { diagnostics: diags }.exit_code(), EX_UNSUPPORTED);
+
+    // An empty graph has nothing to surface, `--auto-surface` or not.
+    let empty = tmp.write("empty.weave", &Graph::new().text());
+    let diags = refusal(&CompileOptions { auto_surface: true, ..options(&empty, CompileTarget::App) });
+    assert_eq!(codes(&diags), ["WC005"], "{diags:#?}");
+    assert!(diags[0].message.contains("holds no nodes"), "{}", diags[0].message);
+}
+
+#[test]
+fn auto_surface_synthesizes_a_deterministic_two_pane_form() {
+    let tmp = TempDir::new("app-auto-surface");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    let opts = CompileOptions { auto_surface: true, ..options(&path, CompileTarget::App) };
+    let plan = analyze(&opts).expect("the synthesized surfaces compile");
+
+    let form: Vec<(&str, &str, i32)> = plan
+        .graph
+        .app_surfaces
+        .iter()
+        .map(|s| (s.uid.as_str(), s.section.as_deref().unwrap_or(""), s.order))
+        .collect();
+    // The two top-level inputs are the `inputs` pane; the display the graph
+    // ends on is the `outputs` pane, a thousand places later.
+    assert_eq!(form, [("n_a", "inputs", 0), ("n_b", "inputs", 1), ("n_show", "outputs", 1000)], "{form:?}");
+    // The same graph twice: the same form, in the same order.
+    let again = analyze(&opts).expect("the same graph again");
+    assert_eq!(plan.graph.app_surfaces, again.graph.app_surfaces, "deterministic");
+
+    // A compute node nothing consumes is a surface of its own.
+    let open = Graph::new()
+        .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
+        .node(Node::new("n_sum", "PythonArithmeticNode").titled("Result"))
+        .wire("n_in", "value", "n_sum", "A");
+    let open_path = tmp.write("open.weave", &open.text());
+    let plan = analyze(&CompileOptions { auto_surface: true, ..options(&open_path, CompileTarget::App) })
+        .expect("a graph with no display still opens a window");
+    let form: Vec<(&str, &str, i32)> = plan
+        .graph
+        .app_surfaces
+        .iter()
+        .map(|s| (s.uid.as_str(), s.section.as_deref().unwrap_or(""), s.order))
+        .collect();
+    assert_eq!(form, [("n_in", "inputs", 0), ("n_sum", "outputs", 1000)], "{form:?}");
+}
+
+#[test]
+fn an_app_surface_keeps_the_section_and_order_a_mirror_asked_for() {
+    let tmp = TempDir::new("app-surface-hints");
+    let graph =
+        sum_graph().surface("n_sum", "results", 7).surface("n_a", "controls", 2).hidden_mirror("n_show");
+    let path = tmp.write("ordered.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::App)).expect("the layout compiles");
+
+    let form: Vec<(&str, &str, Option<&str>, i32)> = plan
+        .graph
+        .app_surfaces
+        .iter()
+        .map(|s| (s.uid.as_str(), s.title.as_str(), s.section.as_deref(), s.order))
+        .collect();
+    assert_eq!(
+        form,
+        [("n_sum", "n_sum surface", Some("results"), 7), ("n_a", "n_a surface", Some("controls"), 2)],
+        "the mirror's own title, section and order, in file order"
+    );
+    assert!(
+        !plan.graph.app_surfaces.iter().any(|s| s.uid == "n_show"),
+        "a closed dock shows nothing: {:?}",
+        plan.graph.app_surfaces
+    );
+
+    // A mirror without hints keeps its own title and its place in the list.
+    let plain = tmp.write("plain.weave", &sum_graph().mirror("n_sum").text());
+    let plan = analyze(&options(&plain, CompileTarget::App)).expect("a plain mirror compiles");
+    assert_eq!(plan.graph.app_surfaces.len(), 1);
+    let surface = &plan.graph.app_surfaces[0];
+    assert_eq!(surface.uid, "n_sum");
+    assert_eq!(surface.title, "n_sum", "the title the fixture's mirror saved");
+    assert_eq!(surface.section, None);
+    assert_eq!(surface.order, 0, "its index in the static list");
+
+    // A mirror whose node the file no longer holds shows nothing, and the
+    // mirrors the graph does hold are still what it renders.
+    let dangling = tmp.write("dangling.weave", &sum_graph().mirror("n_gone").mirror("n_sum").text());
+    let plan = analyze(&options(&dangling, CompileTarget::App)).expect("an unknown uid is ignored");
+    let uids: Vec<&str> = plan.graph.app_surfaces.iter().map(|s| s.uid.as_str()).collect();
+    assert_eq!(uids, ["n_sum"], "the unknown uid is dropped");
+}
+
+#[test]
+fn an_app_links_silk_only_with_the_feature_and_never_takes_a_policy() {
+    let tmp = TempDir::new("app-silk");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().mirror("n_chat").text());
+
+    // Without the feature the Silk nodes are refused, with the app's own fix.
+    let diags = refusal(&options(&path, CompileTarget::App));
+    assert!(diags.iter().all(|d| d.code == "WC001"), "{diags:#?}");
+    let fix = diags[0].fix.as_deref().unwrap_or_default();
+    assert!(fix.contains("--target app --features silk"), "{fix}");
+
+    // With it, the graph compiles and says what the licence is (§8.1).
+    let with = CompileOptions { features: vec!["silk".into()], ..options(&path, CompileTarget::App) };
+    let plan = analyze(&with).expect("a Silk graph compiles into an app");
+    assert!(plan.suites.contains(&Suite::Silk), "{:?}", plan.suites);
+    let license =
+        plan.diagnostics.iter().find(|d| d.code == "WC_LICENSE").expect("the AGPL notice is emitted");
+    assert_eq!(license.severity, DiagSeverity::Info);
+    assert!(license.message.contains("AGPL-3.0-only"), "{}", license.message);
+    assert!(plan.graph.app_surfaces.iter().any(|s| s.uid == "n_chat"), "{:?}", plan.graph.app_surfaces);
+    assert!(plan.silk_policy.is_none(), "a window bakes in no decision policy");
+
+    // `--policy` is the headless build's: a window answers its own decisions.
+    for policy in ["deny-all", "stdio"] {
+        let opts = CompileOptions {
+            features: vec!["silk".into()],
+            policy: Some(policy.into()),
+            ..options(&path, CompileTarget::App)
+        };
+        let diags = refusal(&opts);
+        assert_eq!(codes(&diags), ["WC001"], "{policy}: {diags:#?}");
+        assert!(diags[0].message.contains("--policy"), "{}", diags[0].message);
+        assert!(diags[0].message.contains("--target exe"), "{}", diags[0].message);
+    }
+
+    // V6 Silk stays refused, feature or not.
+    let v6 = Graph::new()
+        .node(Node::new("n_agent", "SilkAgentNode"))
+        .node(Node::new("n_prompt", "silk.prompt").ports(&[], &[("prompt", "string")]))
+        .mirror("n_prompt");
+    let v6_path = tmp.write("v6.weave", &v6.text());
+    let opts = CompileOptions { features: vec!["silk".into()], ..options(&v6_path, CompileTarget::App) };
+    let diags = refusal(&opts);
+    assert_eq!(codes(&diags), ["WC006"], "{diags:#?}");
+}
+
+#[test]
+fn an_app_project_renders_the_surfaces_it_was_compiled_with() {
+    let tmp = TempDir::new("app-project");
+    let graph = sum_graph().surface("n_a", "controls", 0).surface("n_show", "outputs", 1000);
+    let path = tmp.write("sum.weave", &graph.text());
+    let opts = CompileOptions {
+        emit_project: Some(tmp.path().join("project")),
+        ..options(&path, CompileTarget::App)
+    };
+    let plan = analyze(&opts).expect("the app compiles");
+    let out = tmp.path().join("project");
+    let emitted =
+        weave_dev::compile::codegen::emit_project(&plan, &out, &opts).expect("the project is emitted");
+
+    // The spec carries the mirror contract the window renders.
+    let spec: J =
+        serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
+            .expect("the spec is JSON");
+    assert_eq!(spec["target"], json!("app"));
+    assert_eq!(spec["silk"], json!(false));
+    let surfaces: Vec<&str> = spec["surfaces"]
+        .as_array()
+        .expect("the surfaces")
+        .iter()
+        .map(|s| s["uid"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(surfaces, ["n_a", "n_show"]);
+    assert_eq!(spec["surfaces"][0]["section"], json!("controls"));
+    assert_eq!(spec["surfaces"][1]["order"], json!(1000));
+
+    // The document the window loads is one `session.load` takes as it is.
+    let document: J =
+        serde_json::from_str(&fs::read_to_string(out.join("src/graph_document.json")).expect("the document"))
+            .expect("the document is JSON");
+    assert_eq!(document["format"], json!("weave-document-1"));
+    assert_eq!(document["nodes"].as_array().map(|n| n.len()), Some(4), "{document}");
+    assert_eq!(document["connections"].as_array().map(|n| n.len()), Some(3));
+
+    let manifest = fs::read_to_string(out.join("Cargo.toml")).expect("the manifest");
+    assert!(manifest.contains("[[bin]]"), "{manifest}");
+    assert!(manifest.contains("weave-gpui = { path = "), "{manifest}");
+    assert!(!manifest.contains("weave-silk"), "a pure-compute window links no Silk: {manifest}");
+    let entry = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
+    for wanted in ["--theme", "--describe", "run_app", "engine_run::app_config"] {
+        assert!(entry.contains(wanted), "`{wanted}` in the app's main:\n{entry}");
+    }
+    let runtime = fs::read_to_string(out.join("src/engine_run.rs")).expect("the runtime");
+    for wanted in ["build_app_session", ".load(GRAPH_DOCUMENT)", "AppShellConfig", "GRAPH_DOCUMENT"] {
+        assert!(runtime.contains(wanted), "`{wanted}` in the runtime:\n{runtime}");
+    }
+    assert!(emitted.files.iter().any(|f| f.ends_with("src/graph_document.json")));
 }

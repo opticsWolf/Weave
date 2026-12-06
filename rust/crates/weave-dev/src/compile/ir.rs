@@ -171,6 +171,22 @@ pub struct IoManifest {
     pub outputs: Vec<IoEntry>,
 }
 
+/// One surface a `--target app` window shows: a mirrored control or display,
+/// with the Lace section and order the mirror asked for (§4 M7.2).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct AppSurfaceSpec {
+    /// The node the surface renders.
+    pub uid: String,
+    /// The surface's title: the mirror's, else the node's.
+    pub title: String,
+    /// The Lace section it belongs in (`inputs`, `outputs`, a dock name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// Its place within the section, ascending.
+    #[serde(default)]
+    pub order: i32,
+}
+
 /// The surviving graph: what code generation embeds and wires up.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct CompiledGraph {
@@ -181,6 +197,11 @@ pub struct CompiledGraph {
     /// The nodes a mirror panel shows, in file order: what `--target app`
     /// renders and what the boundary was inferred from.
     pub mirrored_uids: Vec<String>,
+    /// `--target app` only: the surfaces the window renders, in section and
+    /// order -- the graph's mirrors, or the `--auto-surface` two-pane form.
+    /// Empty for every headless target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_surfaces: Vec<AppSurfaceSpec>,
 }
 
 /// The static parallel plan: `order` is a topological order of the
@@ -202,7 +223,8 @@ impl Schedule {
 /// The build cache key of a compiled graph (plan §5.4): SHA-256 over the
 /// graph's canonical JSON, so a recompile of an unchanged graph reuses the
 /// target directory. The schedule is left out -- it is derived from the
-/// nodes and edges.
+/// nodes and edges -- and the `--target app` surfaces are in, because
+/// moving a mirror changes the app the graph builds.
 pub fn graph_digest(graph: &CompiledGraph) -> String {
     let body = serde_json::json!({
         "nodes": graph.nodes,
@@ -210,6 +232,7 @@ pub fn graph_digest(graph: &CompiledGraph) -> String {
         "inputs": graph.inputs,
         "outputs": graph.outputs,
         "mirrored_uids": graph.mirrored_uids,
+        "app_surfaces": graph.app_surfaces,
     });
     let text = canonical_json(&body);
     let mut hasher = sha2::Sha256::new();

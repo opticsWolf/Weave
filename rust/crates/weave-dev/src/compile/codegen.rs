@@ -128,7 +128,11 @@ pub fn emit_project(plan: &CompilePlan, dir: &Path, opts: &CompileOptions) -> Re
             write(&mut files, dir.join("src/lib.rs"), &fn_source(plan, &lib_ident))?;
         }
         (CompileTarget::App, _) => {
-            return Err("`--target app` is M7.2: nothing was emitted".into());
+            // The window's own runtime reads the graph back through
+            // `session.load`, so the document travels with the crate.
+            let document = serde_json::to_string_pretty(&app_document(plan)).map_err(|e| e.to_string())?;
+            write(&mut files, dir.join("src/graph_document.json"), &document)?;
+            write(&mut files, dir.join("src/main.rs"), &app_main_source(plan))?;
         }
     }
 
@@ -153,7 +157,7 @@ pub fn emit_project(plan: &CompilePlan, dir: &Path, opts: &CompileOptions) -> Re
 }
 
 /// The graph as the generated crate embeds it: nodes with their saved state,
-/// the wires, the boundary ports.
+/// the wires, the boundary ports, and -- for an app -- the surfaces it shows.
 fn graph_spec(plan: &CompilePlan) -> Json {
     json!({
         "format": "weave-compile-graph-1",
@@ -162,11 +166,13 @@ fn graph_spec(plan: &CompilePlan) -> Json {
         "target": plan.target.as_str(),
         "wit": plan.wit.as_str(),
         "needs_fs": plan.needs_fs,
+        "silk": has_silk(plan),
         "silk_policy": plan.silk_policy.as_ref().map(|policy| policy.as_str()),
         "nodes": plan.graph.nodes,
         "edges": plan.graph.edges,
         "inputs": plan.graph.inputs,
         "outputs": plan.graph.outputs,
+        "surfaces": plan.graph.app_surfaces,
         "schedule": plan.schedule,
     })
 }
@@ -193,7 +199,8 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     ));
 
     match plan.target {
-        CompileTarget::Exe => {
+        // A CLI and a window are both one binary named after the graph.
+        CompileTarget::Exe | CompileTarget::App => {
             out.push_str(&format!("\n[[bin]]\nname = \"{crate_name}\"\npath = \"src/main.rs\"\n"));
         }
         CompileTarget::Lib => {
@@ -216,7 +223,6 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
             // an undeclared feature would warn on the one that never sets it.
             out.push_str("\n[features]\nlibrary = []\n");
         }
-        CompileTarget::App => {}
     }
 
     out.push_str("\n[dependencies]\n");
@@ -236,17 +242,55 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     if matches!((plan.target, plan.wit), (CompileTarget::Wasm, WitContract::Fn)) {
         out.push_str("wit-bindgen = \"0.46\"\n");
     }
+    if plan.target == CompileTarget::App {
+        // The window: `weave-view`'s in-process client over `weave-control`'s
+        // native session, and the GPUI shell that draws the surfaces.
+        // `weave-gpui`'s own default feature set is empty, so naming the
+        // `silk` feature is the only way to link Silk into the window (§4
+        // M7.2).
+        out.push_str(&format!(
+            "weave-control = {{ path = \"{ws}/crates/weave-control\", default-features = false }}\n",
+            ws = normalize_text(ws)
+        ));
+        out.push_str(&format!(
+            "weave-view = {{ path = \"{ws}/crates/weave-view\", default-features = false, features = [\"local\"] }}\n",
+            ws = normalize_text(ws)
+        ));
+        if has_silk(plan) {
+            out.push_str(&format!(
+                "weave-gpui = {{ path = \"{ws}/apps/weave-gpui\", default-features = false, features = [\"silk\"] }}\n",
+                ws = normalize_text(ws)
+            ));
+        } else {
+            out.push_str(&format!(
+                "weave-gpui = {{ path = \"{ws}/apps/weave-gpui\", default-features = false }}\n",
+                ws = normalize_text(ws)
+            ));
+        }
+    }
     if has_silk(plan) {
-        // Headless by default: `weave-silk`'s own default feature set is
-        // empty, so nothing here can reach GPUI or `lace` (§8.1).
-        out.push_str(&format!("weave-silk = {{ path = \"{}/crates/weave-silk\" }}\n", normalize_text(ws)));
-        // The runtime Silk detaches its runs onto: `rt` for the two executors,
-        // `sync` for the actors, `time` for the bounded waits, `signal` for
-        // the CLI's interrupt.
-        out.push_str(
-            "tokio = { version = \"1.53\", default-features = false, features = \
-             [\"rt\", \"rt-multi-thread\", \"sync\", \"time\", \"signal\"] }\n",
-        );
+        if plan.target == CompileTarget::App {
+            // Silk in the window: its bodies, controls and docks in the
+            // registry `run_app` opens with.
+            out.push_str(&format!(
+                "weave-silk = {{ path = \"{}/crates/weave-silk\", features = [\"gpui\"] }}\n",
+                normalize_text(ws)
+            ));
+        } else {
+            // Headless by default: `weave-silk`'s own default feature set is
+            // empty, so nothing here can reach GPUI or `lace` (§8.1).
+            out.push_str(&format!(
+                "weave-silk = {{ path = \"{}/crates/weave-silk\" }}\n",
+                normalize_text(ws)
+            ));
+            // The runtime Silk detaches its runs onto: `rt` for the two executors,
+            // `sync` for the actors, `time` for the bounded waits, `signal` for
+            // the CLI's interrupt.
+            out.push_str(
+                "tokio = { version = \"1.53\", default-features = false, features = \
+                 [\"rt\", \"rt-multi-thread\", \"sync\", \"time\", \"signal\"] }\n",
+            );
+        }
     }
     for plugin in &plan.static_plugins {
         let path = normalize(&plugin.crate_path);
@@ -356,6 +400,13 @@ fn engine_run_source(plan: &CompilePlan) -> String {
     } else {
         source = source.replace("{{SILK}}", "");
     }
+    if plan.target == CompileTarget::App {
+        source = source.replace("{{APP}}", &app_session_source(plan));
+        source = source.replace("{{APP_DESCRIBE}}", APP_DESCRIBE);
+    } else {
+        source = source.replace("{{APP}}", "");
+        source = source.replace("{{APP_DESCRIBE}}", "");
+    }
     source
 }
 
@@ -419,6 +470,16 @@ pub struct SpecPort {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct SpecSurface {
+    pub uid: String,
+    pub title: String,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub order: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub struct GraphSpec {
     pub format: String,
     pub artifact: String,
@@ -427,11 +488,16 @@ pub struct GraphSpec {
     pub wit: String,
     pub needs_fs: bool,
     #[serde(default)]
+    pub silk: bool,
+    #[serde(default)]
     pub silk_policy: Option<String>,
     pub nodes: Vec<SpecNode>,
     pub edges: Vec<SpecEdge>,
     pub inputs: Vec<SpecPort>,
     pub outputs: Vec<SpecPort>,
+    /// `--target app`'s mirror contract: what the window renders, in order.
+    #[serde(default)]
+    pub surfaces: Vec<SpecSurface>,
     #[serde(default)]
     pub schedule: Json,
 }
@@ -469,7 +535,7 @@ pub fn default_inputs() -> IndexMap<String, Value> {
 /// that has only the binary.
 pub fn describe() -> Json {
     let spec = spec();
-    json!({
+    let mut value = json!({
         "format": "weave-compiled-1",
         "artifact": spec.artifact,
         "kind": spec.kind,
@@ -483,7 +549,8 @@ pub fn describe() -> Json {
         "outputs": spec.outputs.iter().map(|p| json!({
             "name": p.name, "datatype": p.datatype, "node": p.node_uid, "port": p.port_name,
         })).collect::<Vec<_>>(),
-    })
+    });
+{{APP_DESCRIBE}}    value
 }
 
 /// Rebuild the graph, evaluate it, and read the boundary outputs.
@@ -678,7 +745,7 @@ fn table_to_json(t: &dyn Table) -> Json {
         "rows": data,
     })
 }
-{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{SILK}}"#;
+{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{SILK}}{{APP}}"#;
 
 /// The M7.1 half of the runtime (`--features silk` only): the compiled
 /// graph is driven through `weave_silk::compiled`, one Silk runtime per
@@ -1057,6 +1124,283 @@ impl weave_core::node::Kernel for PluginKernel {
     }
 }
 "#;
+
+// --- app (M7.2) -------------------------------------------------------------
+
+/// The `--describe` fields only an app has: whether Silk is in the window,
+/// the licence it carries, the surfaces it renders, and the authoring tools
+/// a canvas-free build never offers (§4 M7.2).
+const APP_DESCRIBE: &str = r#"    value["silk"] = json!(spec().silk);
+    value["license"] = json!("AGPL-3.0-only");
+    value["surfaces"] = json!(spec()
+        .surfaces
+        .iter()
+        .map(|s| json!({"uid": s.uid, "title": s.title, "section": s.section, "order": s.order}))
+        .collect::<Vec<_>>());
+    value["excluded_tools"] = json!(["place_node", "connect", "node_dev_*"]);
+"#;
+
+/// The app's half of the runtime: the document the window loads, the
+/// surfaces it draws, and the session it drives them through.
+const APP_SESSION: &str = r#"
+// --- M7.2: the app's session ------------------------------------------------
+
+/// The compiled graph as a `weave-document-1`: every node keeps the uid,
+/// title, class, parameters, dynamic facts, kernel state and state the
+/// `.weave` file saved, and every wire is rebuilt by the same loader a
+/// `.weave` file goes through.
+pub const GRAPH_DOCUMENT: &str = include_str!("graph_document.json");
+
+/// The window's surfaces: the mirror contract `weave-dev compile` resolved.
+pub fn surfaces() -> Vec<weave_gpui::AppSurface> {
+    spec()
+        .surfaces
+        .iter()
+        .map(|s| weave_gpui::AppSurface {
+            uid: s.uid.clone(),
+            title: s.title.clone(),
+            section: s.section.clone(),
+            order: s.order,
+        })
+        .collect()
+}
+
+/// The window's configuration: the app's title and what it shows.
+pub fn app_config() -> weave_gpui::AppShellConfig {
+    weave_gpui::AppShellConfig {
+        title: spec().artifact.clone(),
+        surfaces: surfaces(),
+        show_ext_docks: {{DOCKS}},
+    }
+}
+
+/// The session the window runs on: the linked suites' kernels, suite port
+/// types, the compiled graph loaded into a native session, and -- in a Silk
+/// build -- Silk's runtime, its port types and its `silk.*` namespace.
+pub fn build_app_session({{SIG}}) -> Result<weave_view::Local, String> {
+    let mut catalog = catalog();
+{{CATALOG}}    let declarations: Vec<weave_core::declaration::Declaration> = catalog
+        .kinds()
+        .into_iter()
+        .filter_map(|kind| catalog.get(kind).map(|entry| entry.declaration.clone()))
+        .collect();
+    let mut session =
+        weave_control::native::NativeSession::new(std::sync::Arc::new(catalog), declarations);
+    {
+        let mut engine = session.engine.lock().map_err(|_| "the session's engine is poisoned")?;
+{{TYPES}}    }
+    use weave_control::Session as _;
+    session
+        .load(GRAPH_DOCUMENT)
+        .map_err(|e| format!("the compiled graph does not load: {}", e.message))?;
+{{FINISH}}    let mut client = weave_view::Local::with_session(Box::new(session));
+{{EVALUATE}}    Ok(client)
+}
+"#;
+
+/// The evaluation an app's session starts with: a pure-compute graph opens
+/// on finished values, and a Silk graph waits for the person at the window
+/// rather than spending an LLM call before the first frame (§4 M7.2).
+const APP_EVALUATE: &str = r#"    use weave_view::Client as _;
+    client
+        .call("graph.evaluate", json!({"parallel": true}))
+        .map_err(|e| format!("graph.evaluate: {}", e.message))?;
+"#;
+
+fn app_session_source(plan: &CompilePlan) -> String {
+    let mut source = String::from(APP_SESSION);
+    if has_silk(plan) {
+        source = source.replace("{{SIG}}", "runtime: std::sync::Arc<weave_silk::SilkRuntime>");
+        source = source
+            .replace("{{CATALOG}}", "    weave_silk::attach_to_catalog(&mut catalog, runtime.clone());\n");
+        source = source.replace(
+            "{{FINISH}}",
+            "    let session = weave_silk::runtime::finish_compiled_session(session, runtime)?;\n",
+        );
+        source = source.replace("{{EVALUATE}}", "");
+        source = source.replace("{{DOCKS}}", "true");
+    } else {
+        source = source.replace("{{SIG}}", "");
+        source = source.replace("{{CATALOG}}", "");
+        source = source.replace("{{FINISH}}", "");
+        source = source.replace("{{EVALUATE}}", APP_EVALUATE);
+        source = source.replace("{{DOCKS}}", "false");
+    }
+    let mut types = String::new();
+    if plan.suites.contains(&Suite::Stdlib) {
+        types.push_str("        weave_stdlib::register_types(&mut engine.types);\n");
+    }
+    if has_silk(plan) {
+        types.push_str("        weave_silk::kinds::register_types(&mut engine.types);\n");
+    }
+    source.replace("{{TYPES}}", &types)
+}
+
+/// The app's entry point: `--theme`, `--describe` and `--help`, then the
+/// window over the compiled graph.
+const APP_MAIN: &str = r#"// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `{{CRATE}}`: a compiled Weave graph as a standalone desktop app.
+//!
+//! The window draws the graph's mirror contract -- the surfaces the `.weave`
+//! file mirrored, or the two-pane form `--auto-surface` chose -- over the
+//! same in-process `weave-control` session `weave.exe` drives: every node
+//! keeps its uid, title, parameters and wires, and the ones no surface shows
+//! run transparently behind the ones that do. There is no canvas, no node
+//! palette and no Python.
+
+use std::process::ExitCode;
+
+mod engine_run;
+
+const USAGE: &str = "usage: {{CRATE}} [--theme <NAME>] [--describe]
+
+  --theme <NAME>  open the window in that Lace theme (default: the system's)
+  --describe      print what this app renders as JSON, without opening a window
+  -h, --help      print this
+";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{{CRATE}}: {message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut theme: Option<String> = None;
+    let mut describe = false;
+    let mut argv = std::env::args().skip(1);
+    while let Some(arg) = argv.next() {
+        match arg.as_str() {
+            "--theme" => theme = Some(argv.next().ok_or("--theme needs a name")?),
+            "--describe" => describe = true,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            other => return Err(format!("unknown argument {other:?}\n{USAGE}")),
+        }
+    }
+    // `--describe` answers what the app shows without opening a window: a
+    // smoke test can run it anywhere, on a host with no display and no Python.
+    if describe {
+        println!("{}", engine_run::describe());
+        return Ok(());
+    }
+{{APP_RUN}}}
+"#;
+
+/// What `run()` does once the arguments are read: open the window over a
+/// fresh session, and in a Silk build start the runtime the graph needs and
+/// shut it down again when the window closes.
+const APP_RUN_PLAIN: &str = r#"    let client = engine_run::build_app_session()?;
+    weave_gpui::run_app(
+        Box::new(client),
+        engine_run::app_config(),
+        theme,
+        weave_gpui::weave_gpui_ext::ExtensionRegistry::default(),
+    )
+"#;
+
+const APP_RUN_SILK: &str = r#"    // A `sidecars/` folder beside this executable is found before any path is
+    // needed: local models stay separate binaries (Standing Rule 3).
+    weave_silk::compiled::configure_sidecars_from_exe();
+    let runtime = weave_silk::runtime::process_host().map_err(|e| e.to_string())?;
+    let client = engine_run::build_app_session(runtime)?;
+    let opened = weave_gpui::run_app(
+        Box::new(client),
+        engine_run::app_config(),
+        theme,
+        weave_gpui::default_extensions(),
+    );
+    // The window is gone: Silk's runtime, its actors and its sidecars go with
+    // it, whether the run ended cleanly or not.
+    let _ = weave_silk::runtime::shutdown_attached();
+    opened
+"#;
+
+fn app_main_source(plan: &CompilePlan) -> String {
+    let run = if has_silk(plan) { APP_RUN_SILK } else { APP_RUN_PLAIN };
+    APP_MAIN.replace("{{CRATE}}", &plan.artifact_name).replace("{{APP_RUN}}", run)
+}
+
+/// The `weave-document-1` an app's window loads: the surviving graph with
+/// the state the `.weave` file saved. `session.load` is the loader a canvas
+/// session uses, so titles, uids, facts, parameters, kernel state, node
+/// states and wires all arrive exactly as they were.
+fn app_document(plan: &CompilePlan) -> Json {
+    let ports = |ports: &[(String, String)]| -> Json {
+        Json::Array(ports.iter().map(|(name, datatype)| json!([name, datatype])).collect())
+    };
+    let mut nodes: Vec<Json> = Vec::with_capacity(plan.graph.nodes.len());
+    for node in &plan.graph.nodes {
+        let recorded = !node.kernel_state.is_null();
+        let mut entry = match &node.kernel_state {
+            Json::Object(record) => record.clone(),
+            _ => serde_json::Map::new(),
+        };
+        entry.insert("id".into(), Json::String(node.uid.clone()));
+        entry.insert("class".into(), Json::String(node.class_name.clone()));
+        let mut document = serde_json::Map::new();
+        document.insert("uid".into(), Json::String(node.uid.clone()));
+        document.insert("class".into(), Json::String(node.class_name.clone()));
+        document.insert("title".into(), Json::String(node.title.clone()));
+        document.insert("state".into(), Json::String(node.state.clone()));
+        document.insert("recorded".into(), Json::Bool(recorded));
+        document.insert("meta".into(), json!({}));
+        document.insert("inputs".into(), ports(&node.inputs));
+        document.insert("outputs".into(), ports(&node.outputs));
+        let params: serde_json::Map<String, Json> = canvas_free_params(node).into_iter().collect();
+        document.insert("params".into(), Json::Object(params));
+        if !node.facts.is_null() {
+            document.insert("facts".into(), node.facts.clone());
+        }
+        entry.insert("document".into(), Json::Object(document));
+        nodes.push(Json::Object(entry));
+    }
+    let connections: Vec<Json> = plan
+        .graph
+        .edges
+        .iter()
+        .map(|edge| {
+            json!({
+                "source_node_id": edge.src,
+                "target_node_id": edge.dst,
+                "source_port_name": edge.src_port,
+                "target_port_name": edge.dst_port,
+                "type": "NodeTrace",
+            })
+        })
+        .collect();
+    json!({
+        "format": "weave-document-1",
+        "meta": {"version": "4.3", "compiled": plan.artifact_name},
+        "groups": [],
+        "nodes": nodes,
+        "connections": connections,
+    })
+}
+
+/// A node's parameters as a compiled app loads them: `silk.toolbox`'s
+/// canvas authoring controls are emptied, because a compiled window has no
+/// canvas and no `node_dev_*` tools (§4 M7.2).
+fn canvas_free_params(node: &super::GraphNode) -> IndexMap<String, Json> {
+    let mut params = node.params.clone();
+    if node.class_name == "silk.toolbox" {
+        if params.contains_key("placeable_nodes") {
+            params.insert("placeable_nodes".into(), Json::Array(Vec::new()));
+        }
+        if params.contains_key("node_dev_promote_root") {
+            params.insert("node_dev_promote_root".into(), Json::String(String::new()));
+        }
+    }
+    params
+}
 
 // --- exe --------------------------------------------------------------------
 

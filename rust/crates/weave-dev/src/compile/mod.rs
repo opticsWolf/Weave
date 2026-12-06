@@ -30,16 +30,20 @@ pub mod codegen;
 pub mod ir;
 
 pub use ir::{
-    BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoEntry, IoManifest, KernelClass, Schedule,
-    StaticPluginSpec, Suite,
+    AppSurfaceSpec, BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoEntry, IoManifest, KernelClass,
+    Schedule, StaticPluginSpec, Suite,
 };
 
 /// The exit code every refused compile uses (§6): the graph was read and
 /// refused before `cargo` ran.
 pub const EX_UNSUPPORTED: u8 = 2;
 
+/// The licence statically linking `silk-*` places an artifact under (§8.1).
+pub const AGPL_ONLY: &str = "AGPL-3.0-only";
+
 /// What a compiled graph becomes (§7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CompileTarget {
     /// A CLI reading JSON or Arrow on stdin and writing its outputs.
     #[default]
@@ -371,6 +375,10 @@ pub struct CompileResult {
     pub project_dir: Option<PathBuf>,
     /// The kernel suites the artifact links.
     pub suites: Vec<String>,
+    /// Whether the artifact links Silk (`--features silk`).
+    pub silk: bool,
+    /// The licence linking Silk places the artifact under, when it does.
+    pub license: Option<String>,
     /// Whether the graph touches the filesystem (declared for `wasm`).
     pub needs_fs: bool,
     /// The infos and warnings of the analysis (`WC_PRUNED`).
@@ -453,6 +461,8 @@ pub fn compile(opts: &CompileOptions) -> Result<CompileResult, CompileError> {
             sha256: None,
             project_dir: None,
             suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+            silk: plan.suites.contains(&Suite::Silk),
+            license: plan.suites.contains(&Suite::Silk).then(|| AGPL_ONLY.to_string()),
             needs_fs: plan.needs_fs,
             diagnostics: plan.diagnostics.clone(),
             notes: Vec::new(),
@@ -471,6 +481,8 @@ pub fn compile(opts: &CompileOptions) -> Result<CompileResult, CompileError> {
             sha256: None,
             project_dir: Some(emitted.dir),
             suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+            silk: plan.suites.contains(&Suite::Silk),
+            license: plan.suites.contains(&Suite::Silk).then(|| AGPL_ONLY.to_string()),
             needs_fs: plan.needs_fs,
             diagnostics: plan.diagnostics.clone(),
             notes: Vec::new(),
