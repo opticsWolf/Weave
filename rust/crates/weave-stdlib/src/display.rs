@@ -247,6 +247,27 @@ fn fmt_ndarray(a: &Array) -> String {
     lines.join("\n")
 }
 
+/// `GenericDisplayNode`'s main-thread half: V6's `on_stream`, the streamed
+/// preview shown while the upstream node still computes (§17.2).
+struct GenericDisplayHooks;
+impl Hooks for GenericDisplayHooks {
+    fn on_action(&self, _: &str, _: &mut Ui) -> Result<(), KernelError> {
+        Ok(())
+    }
+    /// The display reads the chunks of the node wired into `data`.
+    fn wants_stream(&self) -> bool {
+        true
+    }
+    /// `on_stream`: show an upstream node's streamed preview as it arrives,
+    /// in the same text [`GenericDisplay::compute`] shows (`_build_display_text`).
+    fn on_stream(&self, port: &str, value: &Value, ui: &mut Ui) -> Result<(), KernelError> {
+        if port == "data" {
+            ui.display("display", Value::str(convert(value)));
+        }
+        Ok(())
+    }
+}
+
 /// `GenericDisplayNode`: any value, as text.
 #[derive(Default)]
 pub struct GenericDisplay;
@@ -257,6 +278,9 @@ impl Kernel for GenericDisplay {
         }
         ctx.display("display", Value::str(convert(get(inputs, "data"))));
         Ok(KernelOutput::Map(ValueMap::new()))
+    }
+    fn hooks(&self) -> Option<Arc<dyn Hooks>> {
+        Some(Arc::new(GenericDisplayHooks))
     }
 }
 
