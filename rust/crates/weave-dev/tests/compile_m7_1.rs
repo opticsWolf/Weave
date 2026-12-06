@@ -404,45 +404,60 @@ fn chunk(text: &str) -> String {
 }
 
 #[test]
-#[ignore = "requires weave_silk::compiled from m71-weave-silk merge"]
 fn prompt_agent_chat_streams_and_shuts_silk_down() {
     let tmp = TempDir::new("gate");
     let hello = chunk("Hello");
     let world = chunk(", world");
     let base_url = spawn_sse_server(&[hello.as_str(), world.as_str()], 8);
-    let graph = tmp.write("prompt_agent_chat.weave", &prompt_agent_chat(&base_url).text());
-    let project = tmp.join("project");
-    let opts = CompileOptions {
-        out: Some(tmp.join("dist")),
-        emit_project: Some(project.clone()),
-        ..silk_options(&graph)
+    // Prefer the real repository fixture (`weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave`)
+    // when checked out, overriding `base_url` via `--input` JSON at runtime; fall
+    // back to the identical inline graph when the submodule is absent.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
+    let (graph, input_override) = if fixture.is_file() {
+        let override_path = tmp.write("override.json", &json!({"base_url": base_url}).to_string());
+        (fixture, Some(override_path))
+    } else {
+        (tmp.write("prompt_agent_chat.weave", &prompt_agent_chat(&base_url).text()), None)
     };
+    let opts = CompileOptions { out: Some(tmp.join("dist")), ..silk_options(&graph) };
     let result = weave_dev::compile::compile(&opts).expect("the M7.1 executable builds");
     let exe = result.artifacts.first().expect("the packaged executable").clone();
+    let project = result.project_dir.clone().expect("emitted project dir");
+    let state_dir = tmp.join("silk-state");
+    let empty_path = tmp.join("empty-path");
+    fs::create_dir_all(&empty_path).expect("empty PATH dir");
 
-    // The run: a prompt, `deny-all`, and deltas streamed as they arrive.
-    let run = Command::new(&exe)
-        .args(["--prompt", "say hello", "--policy", "deny-all", "--stream"])
-        .output()
-        .expect("the compiled executable runs");
+    // The run: a prompt, `deny-all`, isolated SILK_STATE_DIR, Python off PATH,
+    // and deltas streamed as they arrive.
+    let mut cmd = Command::new(&exe);
+    cmd.args(["--prompt", "say hello", "--policy", "deny-all", "--stream"])
+        .env("SILK_STATE_DIR", &state_dir)
+        .env("PATH", &empty_path)
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH");
+    if let Some(ref input_file) = input_override {
+        cmd.arg("--input").arg(input_file);
+    }
+    let run = cmd.output().expect("the compiled executable runs");
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "the run succeeds:\nstdout: {stdout}\nstderr: {stderr}");
     // §9: the deltas reached stderr while the agent ran, and the response is
     // a boundary output.
     assert!(stderr.contains("Hello"), "the deltas stream:\n{stderr}");
-    assert!(stderr.contains("world"), "the whole response streams:\n{stderr}");
+    assert!(stderr.contains(", world"), "the whole response streams:\n{stderr}");
     let outputs: J = serde_json::from_str(stdout.trim()).expect("the outputs are JSON");
-    assert!(
-        outputs.get("response").is_some() || outputs.get("Chat.display").is_some(),
-        "a boundary output came back:\n{stdout}"
-    );
+    assert_eq!(outputs["response"].as_str(), Some("Hello, world"), "exact streamed response:\n{stdout}");
     // The runtime shut down: complete, not merely attempted.
     assert!(stderr.contains("shutdown complete"), "Silk tore down cleanly:\n{stderr}");
 
     // --describe names the policy, the licence, and the excluded tools.
-    let described =
-        Command::new(&exe).args(["--describe", "--policy", "deny-all"]).output().expect("--describe runs");
+    let described = Command::new(&exe)
+        .args(["--describe", "--policy", "deny-all"])
+        .env("SILK_STATE_DIR", &state_dir)
+        .output()
+        .expect("--describe runs");
     assert!(described.status.success(), "{}", String::from_utf8_lossy(&described.stderr));
     let described: J =
         serde_json::from_str(String::from_utf8_lossy(&described.stdout).trim()).expect("describe JSON");
@@ -479,6 +494,7 @@ fn prompt_agent_chat_streams_and_shuts_silk_down() {
     // A policy the runtime cannot parse fails the run, exactly once.
     let refused = Command::new(&exe)
         .args(["--prompt", "x", "--policy", "bogus"])
+        .env("SILK_STATE_DIR", &state_dir)
         .output()
         .expect("the executable runs");
     assert_eq!(refused.status.code(), Some(1), "a bad policy is a failed run");

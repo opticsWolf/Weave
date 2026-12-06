@@ -271,6 +271,9 @@ pub struct CompiledSilkHost {
     runtime: Option<Arc<SilkRuntime>>,
     /// The policy guard task: it answers every decision the runtime opens.
     guard: Option<tokio::task::JoinHandle<()>>,
+    /// Per-run temp directory created for `DenyAll`'s isolated grants path,
+    /// cleaned up on shutdown/drop.
+    temp_grants_dir: Option<PathBuf>,
 }
 
 impl CompiledSilkHost {
@@ -297,8 +300,13 @@ impl CompiledSilkHost {
         // The grants file is the policy's, and it is set *before* the runtime is
         // built: the runtime builds its one `GrantStore` from this path, and a
         // store pointed at the wrong file cannot be re-pointed afterwards.
+        let mut temp_grants_dir = None;
         match &policy {
-            CompiledPolicy::DenyAll => config.grants_file = isolated_grants_file(),
+            CompiledPolicy::DenyAll => {
+                let (dir, file) = isolated_grants_file();
+                temp_grants_dir = Some(dir);
+                config.grants_file = file;
+            }
             CompiledPolicy::GrantsFile(path) => {
                 readable_grants_file(path)?;
                 config.grants_file = path.clone();
@@ -312,7 +320,7 @@ impl CompiledSilkHost {
             .map_err(|error| format!("the Silk runtime could not start: {error}"))?;
         let guard = spawn_guard(&runtime, &policy);
         crate::runtime::attach(&runtime);
-        Ok(CompiledSilkHost { runtime: Some(runtime), guard: Some(guard) })
+        Ok(CompiledSilkHost { runtime: Some(runtime), guard: Some(guard), temp_grants_dir })
     }
 
     /// The runtime every node's kernel reads.
@@ -359,6 +367,9 @@ impl CompiledSilkHost {
         let runtime = self.runtime.take().expect("a host shuts down once");
         let report = runtime.shutdown_blocking();
         detach_if_ours(&runtime);
+        if let Some(dir) = self.temp_grants_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         report
     }
 
@@ -380,6 +391,9 @@ impl Drop for CompiledSilkHost {
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_blocking();
             detach_if_ours(&runtime);
+        }
+        if let Some(dir) = self.temp_grants_dir.take() {
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
@@ -408,7 +422,7 @@ const DENIED_BY_STDIO: &str = "denied by compiled policy: stdio";
 ///
 /// The file itself does not exist, and a store that cannot read its file grants
 /// nothing — the second belt under the guard task's first.
-fn isolated_grants_file() -> PathBuf {
+fn isolated_grants_file() -> (PathBuf, PathBuf) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "weave-silk-compiled-{}-{}",
@@ -416,7 +430,8 @@ fn isolated_grants_file() -> PathBuf {
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     let _ = std::fs::create_dir_all(&dir);
-    dir.join(silk_sandbox::grant_store::GRANT_FILE)
+    let file = dir.join(silk_sandbox::grant_store::GRANT_FILE);
+    (dir, file)
 }
 
 /// The directory [`CompiledSilkHost::native_tool_names`] probes with, made once
@@ -503,9 +518,10 @@ async fn grants_file_loop(decisions: DecisionRegistry, grants: Arc<GrantStore>, 
     loop {
         for request in decisions.list() {
             if grants.covers_scoped(&project, &request.run_id, &request.tool, request.floor) {
-                continue;
+                decisions.answer(&request.id, Decision::AllowOnce);
+            } else {
+                decisions.answer(&request.id, Decision::deny(DENIED_BY_GRANTS_FILE));
             }
-            decisions.answer(&request.id, Decision::deny(DENIED_BY_GRANTS_FILE));
         }
         if changes.changed().await.is_err() {
             return;
@@ -666,10 +682,16 @@ where
         run_once(engine, id, &tx, &mut detached, &mut executed)?;
     }
 
-    // 3. The prompt.
+    // 3. The prompt (or a saved `silk.prompt` text when `--prompt` was omitted).
     match &opts.prompt {
         Some(text) => pulse_prompt(engine, &deferred, text, &mut queued)?,
-        None => queued.extend(deferred.iter().copied()),
+        None => {
+            if let Some(saved) = saved_prompt_text(engine) {
+                pulse_prompt(engine, &deferred, &saved, &mut queued)?;
+            } else {
+                queued.extend(deferred.iter().copied());
+            }
+        }
     }
 
     // 4. The tick.
@@ -688,6 +710,9 @@ where
         while let Some(id) = queued.pop_front() {
             if engine.contains(id) {
                 run_once(engine, id, &tx, &mut detached, &mut executed)?;
+                while let Ok(frame) = rx.try_recv() {
+                    apply_frame(engine, frame, &mut detached, &mut on_stream)?;
+                }
             }
         }
         collect_executes(engine, &mut queued);
@@ -770,6 +795,17 @@ fn topological(engine: &Engine) -> Vec<NodeId> {
         }
     }
     order
+}
+
+/// Non-empty saved text on the graph's `silk.prompt` node, if any.
+fn saved_prompt_text(engine: &Engine) -> Option<String> {
+    let id = engine
+        .node_ids()
+        .into_iter()
+        .find(|&id| engine.class_name(id).map(|class| class == "silk.prompt").unwrap_or(false))?;
+    let val = engine.param(id, "prompt").ok()?;
+    let text = val.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// Send *text* into the graph: a `chat` pulse at its Prompt, or each deferred

@@ -426,6 +426,8 @@ pub struct GraphSpec {
     pub target: String,
     pub wit: String,
     pub needs_fs: bool,
+    #[serde(default)]
+    pub silk_policy: Option<String>,
     pub nodes: Vec<SpecNode>,
     pub edges: Vec<SpecEdge>,
     pub inputs: Vec<SpecPort>,
@@ -724,14 +726,28 @@ fn silence_canvas_tools(node: &SpecNode, params: &mut IndexMap<String, Json>) {
     }
 }
 
-/// The text a streamed chunk carries, whatever its kind called the field:
-/// `--stream` prints it, and prints nothing for a chunk that is not text.
+/// The text a streamed chunk carries, whether it arrives as a plain string
+/// delta (e.g. `silk.agent`'s `response` port) or inside a structured event
+/// (top-level or nested under `body`): `--stream` prints it, and prints nothing
+/// for a chunk that is not text.
 fn delta_text(value: &Value) -> Option<String> {
+    if let Value::Str(text) = value {
+        if !text.is_empty() {
+            return Some(text.to_string());
+        }
+        return None;
+    }
     let json = value.to_json()?;
-    for field in ["delta", "text", "ai"] {
-        if let Some(Json::String(text)) = json.get(field) {
-            if !text.is_empty() {
-                return Some(text.clone());
+    if let Json::String(text) = &json {
+        return (!text.is_empty()).then(|| text.clone());
+    }
+    for container in [Some(&json), json.get("body")] {
+        let Some(obj) = container else { continue };
+        for field in ["delta", "text", "content", "ai"] {
+            if let Some(Json::String(text)) = obj.get(field) {
+                if !text.is_empty() {
+                    return Some(text.clone());
+                }
             }
         }
     }

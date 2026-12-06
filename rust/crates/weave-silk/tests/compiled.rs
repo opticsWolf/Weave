@@ -276,13 +276,14 @@ fn a_grants_file_allows_what_it_covers_and_denies_the_rest() {
         .expect("a runtime over that file");
     assert_eq!(host.runtime().config.grants_file, grants);
 
-    // Covered: the guard leaves it open for the runtime to have answered, so no
-    // deny arrives inside the bound.
-    let ticket = host.runtime().decisions.open(question("g1", "read_file", Floor::ReadOnly));
-    std::thread::sleep(Duration::from_millis(120));
-    assert!(ticket.answered().is_none(), "a granted tool must not be denied by the policy guard");
-    assert!(host.runtime().decisions.answer("g1", silk_core::decision::Decision::AllowOnce));
-    assert!(ticket.answered().is_some_and(|decision| decision.approved()));
+    // Covered: the policy guard approves the ticket immediately so a headless
+    // caller never stalls waiting on an interactive UI.
+    let covered = answer_within(
+        &host.runtime().decisions,
+        question("g1", "read_file", Floor::ReadOnly),
+        Duration::from_millis(200),
+    );
+    assert!(covered.approved(), "a granted tool must be approved by the policy guard");
 
     // Not covered: denied, with the file named as the reason.
     let decision = answer_within(
