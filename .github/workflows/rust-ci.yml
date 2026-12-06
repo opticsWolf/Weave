@@ -85,7 +85,6 @@ jobs:
           cargo fetch --target wasm32-wasip2
           for m in \
             crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
-            crates/weave-provider/tests/fixtures/parity-kernels/Cargo.toml \
             ../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest/Cargo.toml; do
             if [ -f "$m" ]; then
               cargo fetch --manifest-path "$m" --target wasm32-wasip2
@@ -230,7 +229,6 @@ jobs:
           cargo fetch --target wasm32-wasip2
           for m in \
             crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
-            crates/weave-provider/tests/fixtures/parity-kernels/Cargo.toml \
             ../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest/Cargo.toml; do
             if [ -f "$m" ]; then
               cargo fetch --manifest-path "$m" --target wasm32-wasip2
