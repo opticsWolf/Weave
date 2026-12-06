@@ -1,0 +1,773 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `weave-dev compile`'s frontend, end to end: stages 1-4 through
+//! [`analyze`], with real `.weave` files on disk, covering the plan's §3
+//! capability matrix, its boundary rules (§10) and its refusal contract
+//! (§6).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use serde_json::{json, Value as J};
+
+use weave_dev::compile::{
+    analyze, format_diagnostics_json, format_diagnostics_text, AnalyzeError, CompileOptions, CompilePlan,
+    CompileTarget, DiagSeverity, KernelClass, Suite, EX_UNSUPPORTED,
+};
+
+// --- a `.weave` file on disk ------------------------------------------------
+
+/// A node of a test graph: the fields a `.weave` file saves under
+/// `document`.
+struct Node {
+    uid: String,
+    class: String,
+    title: String,
+    inputs: Vec<(String, String)>,
+    outputs: Vec<(String, String)>,
+    params: Vec<(String, J)>,
+    facts: Option<J>,
+}
+
+impl Node {
+    fn new(uid: &str, class: &str) -> Node {
+        Node {
+            uid: uid.into(),
+            class: class.into(),
+            title: class.into(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            params: Vec::new(),
+            facts: None,
+        }
+    }
+
+    fn titled(mut self, title: &str) -> Node {
+        self.title = title.into();
+        self
+    }
+
+    fn ports(mut self, inputs: &[(&str, &str)], outputs: &[(&str, &str)]) -> Node {
+        self.inputs = inputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
+        self.outputs = outputs.iter().map(|(n, t)| ((*n).to_string(), (*t).to_string())).collect();
+        self
+    }
+
+    fn param(mut self, name: &str, value: J) -> Node {
+        self.params.push((name.into(), value));
+        self
+    }
+
+    fn facts(mut self, facts: J) -> Node {
+        self.facts = Some(facts);
+        self
+    }
+
+    fn to_json(&self) -> J {
+        let mut document = json!({
+            "uid": self.uid,
+            "class": self.class,
+            "title": self.title,
+            "state": "NORMAL",
+            "recorded": false,
+            "inputs": self.inputs,
+            "outputs": self.outputs,
+            "params": J::Object(self.params.iter().cloned().collect()),
+        });
+        if let Some(facts) = &self.facts {
+            document["facts"] = facts.clone();
+        }
+        json!({"id": self.uid, "class": self.class, "document": document})
+    }
+}
+
+/// A test graph, saved as `weave-document-1`.
+struct Graph {
+    nodes: Vec<Node>,
+    wires: Vec<(String, String, String, String)>,
+    panels: J,
+}
+
+impl Graph {
+    fn new() -> Graph {
+        Graph { nodes: Vec::new(), wires: Vec::new(), panels: json!({"dynamic": [], "static": []}) }
+    }
+
+    fn node(mut self, node: Node) -> Graph {
+        self.nodes.push(node);
+        self
+    }
+
+    fn wire(mut self, src: &str, src_port: &str, dst: &str, dst_port: &str) -> Graph {
+        self.wires.push((src.into(), src_port.into(), dst.into(), dst_port.into()));
+        self
+    }
+
+    /// Mirror *uid* in the save-time panel set.
+    fn mirror(mut self, uid: &str) -> Graph {
+        self.panels["static"].as_array_mut().unwrap().push(json!({"node_uuid": uid, "title": uid}));
+        self
+    }
+
+    /// Save a session layout named *name* showing *uids*, as the active one.
+    fn layout(mut self, name: &str, uids: &[&str]) -> Graph {
+        let shown: Vec<J> = uids.iter().map(|uid| json!({"node_uuid": uid, "title": uid})).collect();
+        self.panels["layouts"] = json!([{"name": name, "panels": {"dynamic": [], "static": shown}}]);
+        self.panels["active_layout"] = json!(name);
+        self
+    }
+
+    fn text(&self) -> String {
+        let nodes: Vec<J> = self.nodes.iter().map(Node::to_json).collect();
+        let connections: Vec<J> = self
+            .wires
+            .iter()
+            .map(|(src, src_port, dst, dst_port)| {
+                json!({"source_node_id": src, "target_node_id": dst,
+                       "source_port_name": src_port, "target_port_name": dst_port, "type": "NodeTrace"})
+            })
+            .collect();
+        let document = json!({
+            "format": "weave-document-1",
+            "meta": {"version": "4.3"},
+            "panels": self.panels,
+            "groups": [],
+            "nodes": nodes,
+            "connections": connections,
+        });
+        serde_json::to_string_pretty(&document).expect("a graph serializes")
+    }
+}
+
+/// A temporary folder, removed when the test ends.
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("weave-dev-compile-{}-{tag}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("a temp dir");
+        TempDir { path }
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.path.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("a temp subdir");
+        }
+        fs::write(&path, text).expect("a temp file");
+        path
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn options(graph: &Path, target: CompileTarget) -> CompileOptions {
+    CompileOptions { graph_path: graph.to_path_buf(), target, ..CompileOptions::default() }
+}
+
+/// Every diagnostic of a refusal.
+fn refusal(opts: &CompileOptions) -> Vec<weave_dev::compile::Diagnostic> {
+    match analyze(opts) {
+        Ok(plan) => panic!("expected a refusal, got a plan for {} nodes", plan.graph.nodes.len()),
+        Err(AnalyzeError::Unsupported { diagnostics }) => diagnostics,
+        Err(other) => panic!("expected a refusal, got {other}"),
+    }
+}
+
+fn codes(diags: &[weave_dev::compile::Diagnostic]) -> Vec<&str> {
+    diags.iter().map(|d| d.code.as_str()).collect()
+}
+
+// --- 1. the V6 Silk guard ----------------------------------------------------
+
+#[test]
+fn every_v6_silk_class_is_refused_with_its_replacement() {
+    let tmp = TempDir::new("v6-silk");
+    let mut graph = Graph::new().node(Node::new("n_keep", "Constant").titled("Kept"));
+    for (i, (class, _)) in weave_dev::compile::classify::LEGACY_V6_SILK_CLASSES.iter().enumerate() {
+        graph = graph.node(Node::new(&format!("n_{i:02}"), class));
+    }
+    let path = tmp.write("v6.weave", &graph.text());
+    let diags = refusal(&options(&path, CompileTarget::Wasm));
+
+    assert_eq!(diags.len(), 40, "one refusal per V6 class: {diags:#?}");
+    assert!(diags.iter().all(|d| d.code == "WC006"), "{:?}", codes(&diags));
+    assert!(diags.iter().all(|d| d.severity == DiagSeverity::Error));
+    assert!(
+        !diags.iter().any(|d| d.node_uid.as_deref() == Some("n_keep")),
+        "a class that is not V6 Silk is untouched"
+    );
+    for (class, replacement) in weave_dev::compile::classify::LEGACY_V6_SILK_CLASSES {
+        let diag = diags
+            .iter()
+            .find(|d| d.node_class.as_deref() == Some(*class))
+            .unwrap_or_else(|| panic!("{class} is refused"));
+        assert!(diag.message.contains(replacement), "{class} names {replacement}: {}", diag.message);
+        assert!(diag.fix.as_deref().unwrap_or_default().contains("`silk.*` replacement"));
+    }
+}
+
+// --- 2. one pass, every error, under 100 ms ---------------------------------
+
+#[test]
+fn one_pass_reports_every_offending_node_in_under_100_ms() {
+    let tmp = TempDir::new("multi-error");
+    let graph = Graph::new()
+        .node(Node::new("n_silk", "silk.agent"))
+        .node(Node::new("n_wasm", "WasmFunctionNode"))
+        .node(Node::new("n_timer", "CountdownTimerNode"))
+        .node(Node::new("n_save", "TextFileSaveNode"))
+        .node(Node::new("n_unknown", "MysteryPluginNode"));
+    let path = tmp.write("multi.weave", &graph.text());
+    let opts = options(&path, CompileTarget::Wasm);
+    let started = Instant::now();
+    let diags = refusal(&opts);
+    let elapsed = started.elapsed();
+
+    assert_eq!(codes(&diags), ["WC001", "WC001", "WC003", "WC003", "WC002"], "{diags:#?}");
+    let uids: Vec<&str> = diags.iter().map(|d| d.node_uid.as_deref().unwrap_or_default()).collect();
+    assert_eq!(uids, ["n_silk", "n_wasm", "n_timer", "n_save", "n_unknown"], "in file order");
+    assert!(elapsed.as_millis() < 100, "a refusal is a parse, not a build: {elapsed:?}");
+    assert_eq!(AnalyzeError::Unsupported { diagnostics: diags }.exit_code(), EX_UNSUPPORTED);
+}
+
+// --- 3. a real v7 Silk fixture ----------------------------------------------
+
+#[test]
+fn a_v7_silk_fixture_is_refused() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
+    if !fixture.is_file() {
+        // The Silk submodule is not checked out here.
+        return;
+    }
+    let started = Instant::now();
+    let diags = refusal(&options(&fixture, CompileTarget::Exe));
+    let elapsed = started.elapsed();
+    assert!(diags.iter().any(|d| d.code == "WC001"), "{:?}", codes(&diags));
+    assert!(elapsed.as_millis() < 100, "a refusal is a parse, not a build: {elapsed:?}");
+}
+
+// --- 4. Class 4 savers -------------------------------------------------------
+
+/// A graph whose only sink is the saver, so `--headless-actions` decides
+/// whether it survives at all.
+fn saver_graph(class: &str) -> Graph {
+    Graph::new()
+        .node(Node::new("n_in", "FloatInputNode").titled("Value"))
+        .node(Node::new("n_save", class))
+        .wire("n_in", "value", "n_save", "text")
+}
+
+#[test]
+fn savers_need_headless_actions_on_exe() {
+    let tmp = TempDir::new("savers");
+    for class in ["TextFileSaveNode", "AdvancedTextSaverNode", "PolarsExcelWriterNode"] {
+        let path = tmp.write(&format!("{class}.weave"), &saver_graph(class).text());
+
+        // Refused by default on every headless target.
+        for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+            let diags = refusal(&options(&path, target));
+            assert_eq!(codes(&diags), ["WC003"], "{class} on {}", target.as_str());
+            assert_eq!(diags[0].node_uid.as_deref(), Some("n_save"));
+
+            // `--headless-actions` is `exe` only.
+            let with_actions = CompileOptions { headless_actions: true, ..options(&path, target) };
+            if target == CompileTarget::Exe {
+                let plan = analyze(&with_actions).expect("exe fires the button");
+                let saver = plan.graph.nodes.iter().find(|n| n.uid == "n_save").expect("the saver survives");
+                assert_eq!(saver.class, KernelClass::InteractiveAction);
+                assert_eq!(saver.action_to_fire.as_deref(), Some("btn_save"), "{class}");
+                assert!(plan.needs_fs, "a saver writes a file: {class}");
+                assert!(plan.diagnostics.iter().all(|d| d.severity != DiagSeverity::Error));
+            } else {
+                let diags = refusal(&with_actions);
+                assert_eq!(codes(&diags), ["WC003"], "{class} on {} stays refused", target.as_str());
+            }
+        }
+    }
+}
+
+// --- 5. timers ---------------------------------------------------------------
+
+#[test]
+fn a_timer_is_refused_even_with_headless_actions() {
+    let tmp = TempDir::new("timer");
+    let graph = saver_graph("CountdownTimerNode").wire("n_save", "remaining", "n_in", "value");
+    let path = tmp.write("timer.weave", &graph.text());
+    for target in [CompileTarget::Exe, CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+        let diags = refusal(&CompileOptions { headless_actions: true, ..options(&path, target) });
+        assert_eq!(codes(&diags), ["WC003"], "on {}", target.as_str());
+        assert!(diags[0].message.contains("timer"), "{}", diags[0].message);
+    }
+}
+
+// --- 6. display-sink pruning ------------------------------------------------
+
+#[test]
+fn display_sinks_are_pruned_and_what_they_showed_is_kept() {
+    let tmp = TempDir::new("prune");
+    for class in ["GenericDisplayNode", "PolarsTableViewNode"] {
+        let graph = Graph::new()
+            .node(Node::new("n_in", "FloatInputNode").titled("Value").param("internal_value", json!(2.0)))
+            .node(Node::new("n_show", class).titled("Shown"))
+            .wire(
+                "n_in",
+                "value",
+                "n_show",
+                match class {
+                    "PolarsTableViewNode" => "table",
+                    _ => "data",
+                },
+            )
+            .mirror("n_show");
+        let path = tmp.write(&format!("{class}.weave"), &graph.text());
+        let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a mirrored display compiles");
+
+        let pruned = plan.diagnostics.iter().find(|d| d.code == "WC_PRUNED").expect("an info note");
+        assert_eq!(pruned.severity, DiagSeverity::Info);
+        assert_eq!(pruned.node_uid.as_deref(), Some("n_show"));
+        assert_eq!(pruned.node_class.as_deref(), Some(class));
+        assert_eq!(pruned.node_title.as_deref(), Some("Shown"));
+        assert!(!plan.graph.nodes.iter().any(|n| n.uid == "n_show"), "{class} is gone");
+        assert_eq!(plan.graph.nodes.len(), 1, "its upstream stays");
+        assert_eq!(plan.graph.outputs.len(), 1, "the display's wire is the output");
+        assert_eq!(plan.graph.outputs[0].node_uid, "n_in");
+        assert_eq!(plan.graph.outputs[0].port_name, "value");
+        assert_eq!(plan.graph.outputs[0].name, "shown");
+        assert_eq!(plan.graph.outputs[0].datatype, "float");
+    }
+}
+
+#[test]
+fn an_exe_infers_the_output_a_pruned_display_was_showing() {
+    let tmp = TempDir::new("prune-inferred");
+    let graph = Graph::new()
+        .node(Node::new("n_in", "FloatInputNode"))
+        .node(Node::new("n_show", "MarkdownDisplayNode"))
+        .wire("n_in", "value", "n_show", "data");
+    let path = tmp.write("hidden.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("an exe compiles without mirrors");
+    assert_eq!(codes(&plan.diagnostics), ["WC_PRUNED"]);
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].node_uid, "n_in");
+}
+
+// --- 7. boundary resolution --------------------------------------------------
+
+/// `n_sum = n_a + n_b`, with `n_show` consuming the result.
+fn sum_graph() -> Graph {
+    Graph::new()
+        .node(Node::new("n_a", "FloatInputNode").titled("A").param("internal_value", json!(1.0)))
+        .node(Node::new("n_b", "FloatInputNode").titled("B").param("internal_value", json!(2.0)))
+        .node(Node::new("n_sum", "PythonArithmeticNode").titled("Sum"))
+        .node(Node::new("n_show", "GenericDisplayNode").titled("Total"))
+        .wire("n_a", "value", "n_sum", "A")
+        .wire("n_b", "value", "n_sum", "B")
+        .wire("n_sum", "result", "n_show", "data")
+}
+
+#[test]
+fn an_io_manifest_names_the_ports_exactly() {
+    let tmp = TempDir::new("manifest");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    let manifest = tmp.write(
+        "io.json",
+        &json!({
+            "inputs": [{"name": "a", "node": "n_sum", "port": "A"}],
+            "outputs": [{"name": "total", "node": "n_sum", "port": "result", "datatype": "float"}],
+        })
+        .to_string(),
+    );
+    let opts = CompileOptions { io_manifest: Some(manifest), ..options(&path, CompileTarget::Wasm) };
+    let plan = analyze(&opts).expect("an explicit manifest compiles for wasm");
+
+    assert_eq!(plan.graph.inputs.len(), 1);
+    assert_eq!(plan.graph.inputs[0].name, "a");
+    assert_eq!(plan.graph.inputs[0].node_uid, "n_sum");
+    assert_eq!(plan.graph.inputs[0].port_name, "A");
+    assert!(!plan.graph.inputs[0].is_param, "A is an input port, not a control");
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].name, "total");
+    assert_eq!(plan.graph.outputs[0].datatype, "float");
+    // The display the manifest does not name is dead.
+    assert!(plan.graph.nodes.iter().all(|n| n.uid != "n_show"));
+}
+
+#[test]
+fn a_manifest_that_names_what_the_graph_lacks_is_refused() {
+    let tmp = TempDir::new("manifest-bad");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    let manifest = tmp.write(
+        "io.json",
+        &json!({
+            "inputs": [{"name": "a", "node": "n_nowhere", "port": "A"}],
+            "outputs": [{"name": "o", "node": "n_sum", "port": "A"}],
+        })
+        .to_string(),
+    );
+    let opts = CompileOptions { io_manifest: Some(manifest), ..options(&path, CompileTarget::Lib) };
+    let diags = refusal(&opts);
+    assert!(codes(&diags).iter().all(|c| *c == "WC004"), "{diags:#?}");
+    assert_eq!(diags.len(), 2, "the missing node and the port that is not an output: {diags:#?}");
+}
+
+#[test]
+fn mirrors_are_read_from_the_panels_and_from_the_active_layout() {
+    let tmp = TempDir::new("mirrors");
+    // Save-time panels: the display is mirrored.
+    let path = tmp.write("panels.weave", &sum_graph().mirror("n_show").text());
+    let plan = analyze(&options(&path, CompileTarget::Node)).expect("a mirrored graph compiles for node");
+    assert_eq!(plan.graph.mirrored_uids, ["n_show"]);
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].node_uid, "n_sum", "the display's wire is the output");
+    assert_eq!(plan.graph.outputs[0].name, "total");
+    assert!(plan.graph.inputs.is_empty(), "the display hides the two inputs it sums");
+
+    // A mirrored control with no output to mirror is not a contract: the
+    // node target has nothing to produce.
+    let path = tmp.write("control-only.weave", &sum_graph().mirror("n_a").text());
+    assert_eq!(codes(&refusal(&options(&path, CompileTarget::Node))), ["WC004"]);
+
+    // ... and a session layout replaces the save-time panels when it loads,
+    // so the layout's mirrors are the ones that count.
+    let path =
+        tmp.write("layout.weave", &sum_graph().mirror("n_a").layout("Main", &["n_a", "n_show"]).text());
+    let plan = analyze(&options(&path, CompileTarget::Node)).expect("the layout's mirrors compile");
+    assert_eq!(plan.graph.mirrored_uids, ["n_a", "n_show"], "the active layout replaces the saved panels");
+    assert_eq!(plan.graph.inputs.len(), 1);
+    assert_eq!(plan.graph.inputs[0].node_uid, "n_a");
+    assert_eq!(plan.graph.inputs[0].port_name, "internal_value");
+    assert_eq!(plan.graph.inputs[0].default_value, Some(json!(1.0)));
+    assert!(plan.graph.inputs[0].is_param);
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].node_uid, "n_sum");
+}
+
+#[test]
+fn an_exe_without_mirrors_infers_its_ports() {
+    let tmp = TempDir::new("inferred");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("an exe infers its boundary");
+
+    let names: Vec<&str> = plan.graph.inputs.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["internal_value", "b_internal_value"], "{names:?}");
+    assert_eq!(plan.graph.inputs[0].default_value, Some(json!(1.0)));
+    assert_eq!(plan.graph.inputs[1].default_value, Some(json!(2.0)));
+    assert_eq!(plan.graph.inputs[0].datatype, "float");
+    // The display was showing the sum: that wire is the exe's output.
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].node_uid, "n_sum");
+    assert_eq!(plan.graph.outputs[0].name, "result");
+    assert_eq!(codes(&plan.diagnostics), ["WC_PRUNED"]);
+}
+
+#[test]
+fn lib_node_and_wasm_need_a_mirror_or_a_manifest() {
+    let tmp = TempDir::new("no-boundary");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+    for target in [CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+        let diags = refusal(&options(&path, target));
+        assert_eq!(codes(&diags), ["WC004"], "on {}", target.as_str());
+        assert!(diags[0].message.contains(target.as_str()), "{}", diags[0].message);
+        assert!(diags[0].fix.as_deref().unwrap_or_default().contains("--io-manifest"));
+    }
+}
+
+// --- 8. suites and levels ----------------------------------------------------
+
+#[test]
+fn a_graph_links_only_the_suites_it_uses() {
+    let tmp = TempDir::new("suites");
+    let graph = Graph::new()
+        .node(Node::new("n_a", "FloatInputNode"))
+        .node(Node::new("n_b", "FloatInputNode"))
+        .node(Node::new("n_sum", "NumpyArithmeticNode"))
+        .node(Node::new("n_red", "NumpyReductionNode"))
+        .wire("n_a", "value", "n_sum", "A")
+        .wire("n_b", "value", "n_sum", "B")
+        .wire("n_sum", "result", "n_red", "A");
+    let path = tmp.write("numpy.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a pure numpy graph compiles");
+
+    let suites: Vec<Suite> = plan.suites.iter().copied().collect();
+    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Numpy], "no Polars, no Veil");
+    assert!(!plan.needs_fs, "nothing here touches the disk");
+    assert_eq!(plan.schedule.order, ["n_a", "n_b", "n_sum", "n_red"]);
+    assert_eq!(plan.schedule.levels, [vec!["n_a", "n_b"], vec!["n_sum"], vec!["n_red"]]);
+    assert_eq!(plan.schedule.level_of("n_red"), Some(2));
+}
+
+#[test]
+fn a_multi_suite_graph_links_every_suite_it_uses() {
+    let tmp = TempDir::new("multi-suite");
+    let graph = Graph::new()
+        .node(Node::new("n_a", "FloatInputNode"))
+        .node(Node::new("n_b", "FloatInputNode"))
+        .node(Node::new("n_sum", "NumpyArithmeticNode"))
+        .node(Node::new("n_red", "NumpyReductionNode"))
+        .node(Node::new("n_xl", "PolarsExcelReaderNode"))
+        .node(Node::new("n_veil", "VeilSolve"))
+        .wire("n_a", "value", "n_sum", "A")
+        .wire("n_b", "value", "n_sum", "B")
+        .wire("n_sum", "result", "n_red", "A");
+    let path = tmp.write("everything.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("every headless suite compiles");
+
+    let suites: Vec<Suite> = plan.suites.iter().copied().collect();
+    assert_eq!(suites, [Suite::Core, Suite::Stdlib, Suite::Numpy, Suite::Polars, Suite::Veil]);
+    assert!(plan.needs_fs, "the Excel reader reads a workbook");
+    assert_eq!(plan.schedule.levels.len(), 3, "{:?}", plan.schedule.levels);
+    assert_eq!(plan.schedule.levels[1], ["n_sum"]);
+    assert_eq!(plan.schedule.levels[2], ["n_red"]);
+    let diamonds = &plan.schedule.levels[0];
+    assert!(diamonds.contains(&"n_a".to_string()) && diamonds.contains(&"n_b".to_string()), "{diamonds:?}");
+}
+
+#[test]
+fn an_unused_suite_is_not_linked() {
+    let tmp = TempDir::new("unused-suite");
+    let graph = Graph::new()
+        .node(Node::new("n_a", "FloatInputNode"))
+        .node(Node::new("n_b", "FloatInputNode"))
+        .node(Node::new("n_sum", "PythonArithmeticNode"))
+        .wire("n_a", "value", "n_sum", "A")
+        .wire("n_b", "value", "n_sum", "B");
+    let path = tmp.write("core.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a core-only graph compiles");
+    assert_eq!(plan.suites.iter().copied().collect::<Vec<_>>(), [Suite::Core, Suite::Stdlib]);
+}
+
+// --- 9. cycles ---------------------------------------------------------------
+
+#[test]
+fn a_cycle_is_refused() {
+    let tmp = TempDir::new("cycle");
+    let graph = Graph::new()
+        .node(Node::new("n_one", "PythonArithmeticNode"))
+        .node(Node::new("n_two", "PythonUnaryMathNode"))
+        .node(Node::new("n_show", "GenericDisplayNode"))
+        .mirror("n_show")
+        .wire("n_one", "result", "n_two", "x")
+        .wire("n_two", "result", "n_one", "A")
+        .wire("n_two", "result", "n_show", "data");
+    let path = tmp.write("cycle.weave", &graph.text());
+    let diags = refusal(&options(&path, CompileTarget::Exe));
+    assert_eq!(
+        codes(&diags),
+        ["WC_PRUNED", "WC_CYCLE"],
+        "the display is dead, the loop is fatal: {diags:#?}"
+    );
+    let errors: Vec<&str> =
+        diags.iter().filter(|d| d.severity == DiagSeverity::Error).map(|d| d.code.as_str()).collect();
+    assert_eq!(errors, ["WC_CYCLE"]);
+}
+
+// --- 10. `[build.static]` plugin discovery -----------------------------------
+
+const PLUGIN_MANIFEST: &str = r#"format = "weave-plugin 1.1"
+
+[plugin]
+publisher = "acme"
+id = "acme"
+version = "0.1.0"
+weave = ">=0.1, <0.2"
+
+[capabilities]
+threads = true
+
+[[component]]
+id = "acme.kernels"
+provider = "native"
+crate = "acme-kernels"
+contract = "weave-node 1.0"
+nodes = ["AcmeGainNode"]
+
+[build.static]
+path = "kernels"
+crate = "acme-kernels"
+"#;
+
+/// A graph holding one node of the plugin's class, wired to an output.
+fn plugin_graph() -> Graph {
+    Graph::new()
+        .node(Node::new("n_in", "FloatInputNode"))
+        .node(Node::new("n_plug", "AcmeGainNode").ports(&[("A", "float")], &[("gain", "float")]))
+        .wire("n_in", "value", "n_plug", "A")
+}
+
+#[test]
+fn a_static_plugin_crate_is_linked() {
+    let tmp = TempDir::new("plugin-static");
+    let manifest = tmp.write("sets/acme/weave-plugin.toml", PLUGIN_MANIFEST);
+    let crate_root = manifest.parent().unwrap().join("kernels");
+    fs::create_dir_all(&crate_root).unwrap();
+    fs::write(crate_root.join("Cargo.toml"), "[package]\nname = \"acme-kernels\"\n").unwrap();
+    let path = tmp.write("plugin.weave", &plugin_graph().text());
+    let opts =
+        CompileOptions { plugin_roots: vec![tmp.path().join("sets")], ..options(&path, CompileTarget::Exe) };
+    let plan = analyze(&opts).expect("a static plugin compiles in");
+    let node = plan.graph.nodes.iter().find(|n| n.uid == "n_plug").expect("the plugin node survives");
+    assert_eq!(node.class, KernelClass::PureCompute);
+    assert_eq!(plan.static_plugins.len(), 1);
+    assert_eq!(plan.static_plugins[0].set_id, "acme");
+    assert_eq!(plan.static_plugins[0].crate_name, "acme-kernels");
+    assert_eq!(plan.static_plugins[0].kinds, ["AcmeGainNode"]);
+    assert_eq!(plan.static_plugins[0].crate_path, crate_root);
+    assert!(plan.suites.iter().all(|s| *s == Suite::Core || *s == Suite::Stdlib));
+}
+
+#[test]
+fn a_plugin_without_a_static_crate_is_refused() {
+    let tmp = TempDir::new("plugin-no-static");
+    let text = PLUGIN_MANIFEST.replace("[build.static]\npath = \"kernels\"\ncrate = \"acme-kernels\"\n", "");
+    tmp.write("sets/acme/weave-plugin.toml", &text);
+    let path = tmp.write("plugin.weave", &plugin_graph().text());
+    let opts =
+        CompileOptions { plugin_roots: vec![tmp.path().join("sets")], ..options(&path, CompileTarget::Exe) };
+    let diags = refusal(&opts);
+    assert_eq!(codes(&diags), ["WC002"], "{diags:#?}");
+    assert_eq!(diags[0].node_uid.as_deref(), Some("n_plug"));
+    assert_eq!(diags[0].node_class.as_deref(), Some("AcmeGainNode"));
+}
+
+#[test]
+fn a_plugin_whose_crate_path_has_no_cargo_toml_is_refused() {
+    let tmp = TempDir::new("plugin-empty-crate");
+    tmp.write("sets/acme/weave-plugin.toml", PLUGIN_MANIFEST);
+    // `kernels/` exists but holds no `Cargo.toml`.
+    fs::create_dir_all(tmp.path().join("sets/acme/kernels")).unwrap();
+    let path = tmp.write("plugin.weave", &plugin_graph().text());
+    let opts =
+        CompileOptions { plugin_roots: vec![tmp.path().join("sets")], ..options(&path, CompileTarget::Exe) };
+    assert_eq!(codes(&refusal(&opts)), ["WC002"]);
+}
+
+#[test]
+fn a_python_plugin_node_is_refused_as_python() {
+    let tmp = TempDir::new("plugin-python");
+    let text = PLUGIN_MANIFEST
+        .replace("provider = \"native\"", "provider = \"python\"")
+        .replace("crate = \"acme-kernels\"\ncontract", "module = \"acme\"\ncontract");
+    tmp.write("sets/acme/weave-plugin.toml", &text);
+    let path = tmp.write("plugin.weave", &plugin_graph().text());
+    let opts =
+        CompileOptions { plugin_roots: vec![tmp.path().join("sets")], ..options(&path, CompileTarget::Exe) };
+    let diags = refusal(&opts);
+    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
+    assert!(diags[0].message.contains("Python worker"), "{}", diags[0].message);
+}
+
+#[test]
+fn a_dynamic_node_gets_the_ports_its_saved_facts_describe() {
+    let tmp = TempDir::new("facts");
+    // No ports saved at all: they come from the declaration, spliced through
+    // the facts the file recorded.
+    let graph = Graph::new()
+        .node(Node::new("n_multi", "MultiFloatOutputNode").titled("Splits").facts(json!({"count": 3})))
+        .mirror("n_multi");
+    let path = tmp.write("multi.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Exe)).expect("a three-way split compiles");
+
+    let node = plan.graph.nodes.iter().find(|n| n.uid == "n_multi").expect("the node survives");
+    assert_eq!(node.outputs.len(), 3, "{:?}", node.outputs);
+    assert_eq!(plan.graph.outputs.len(), 3);
+    assert_eq!(plan.graph.outputs[0].name, "float_0");
+    assert_eq!(plan.graph.outputs[2].name, "float_2");
+}
+
+// --- the target gates --------------------------------------------------------
+
+#[test]
+fn silk_features_and_the_app_target_are_scheduled() {
+    let tmp = TempDir::new("gates");
+    let path = tmp.write("sum.weave", &sum_graph().text());
+
+    let diags =
+        refusal(&CompileOptions { features: vec!["silk".into()], ..options(&path, CompileTarget::Exe) });
+    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
+
+    let diags = refusal(&options(&path, CompileTarget::App));
+    assert_eq!(codes(&diags), ["WC005", "WC001"], "no mirrors, then M7.2: {diags:#?}");
+
+    let auto = CompileOptions { auto_surface: true, ..options(&path, CompileTarget::App) };
+    assert_eq!(codes(&refusal(&auto)), ["WC001"], "`--auto-surface` answers the mirror refusal");
+}
+
+// --- formatters --------------------------------------------------------------
+
+#[test]
+fn the_refusal_reads_as_the_plan_shows_it() {
+    let tmp = TempDir::new("format");
+    let graph = Graph::new()
+        .node(Node::new("n_04", "silk.agent").titled("Researcher"))
+        .node(Node::new("n_09", "WasmFunctionNode").titled("Custom Filter"));
+    let path = tmp.write("research_pipeline.weave", &graph.text());
+    let diags = refusal(&options(&path, CompileTarget::Wasm));
+
+    let text = format_diagnostics_text(&path, CompileTarget::Wasm, &diags);
+    assert!(
+        text.contains("error[WC001]: target `wasm` refuses 2 node(s) in `research_pipeline.weave`"),
+        "{text}"
+    );
+    assert!(text.contains("`n_04` (`silk.agent` — \"Researcher\")"), "{text}");
+    assert!(text.contains("    fix: "), "{text}");
+
+    let json = format_diagnostics_json(&path, CompileTarget::Wasm, &diags);
+    assert_eq!(json["target"], "wasm");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["errors"], 2);
+    assert_eq!(json["diagnostics"][0]["code"], "WC001");
+    assert_eq!(json["diagnostics"][0]["node_uid"], "n_04");
+}
+
+// --- the plan itself ---------------------------------------------------------
+
+#[test]
+fn the_plan_names_the_artifact_and_its_kind() {
+    let tmp = TempDir::new("names");
+    let path = tmp.write("my_graph.weave", &sum_graph().mirror("n_show").text());
+    let plan: CompilePlan = analyze(&options(&path, CompileTarget::Exe)).expect("a graph compiles");
+    assert_eq!(plan.artifact_name, "my-graph");
+    assert_eq!(plan.kind_name, "MyGraph");
+    assert_eq!(plan.target, CompileTarget::Exe);
+    assert!(plan.is_buildable());
+
+    let named = CompileOptions { name: Some("Cool Sum".into()), ..options(&path, CompileTarget::Exe) };
+    let plan = analyze(&named).expect("a named graph compiles");
+    assert_eq!(plan.artifact_name, "cool-sum");
+    assert_eq!(plan.kind_name, "CoolSum");
+}
+
+#[test]
+fn a_graph_that_is_not_json_is_refused_as_a_parse() {
+    let tmp = TempDir::new("parse");
+    let path = tmp.write("broken.weave", "{ not json");
+    let diags = refusal(&options(&path, CompileTarget::Exe));
+    assert_eq!(codes(&diags), ["WC_PARSE"], "{diags:#?}");
+}
+
+#[test]
+fn a_missing_graph_is_an_io_error() {
+    let opts = options(Path::new("no-such-graph.weave"), CompileTarget::Exe);
+    match analyze(&opts) {
+        Err(AnalyzeError::Io(why)) => assert!(why.contains("no-such-graph.weave"), "{why}"),
+        other => panic!("expected an io error, got {other:?}"),
+    }
+}

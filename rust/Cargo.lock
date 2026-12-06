@@ -10866,13 +10866,21 @@ name = "weave-dev"
 version = "0.1.0"
 dependencies = [
  "find-msvc-tools",
+ "indexmap",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "veil-kernels",
  "weave-contracts",
  "weave-control",
+ "weave-core",
  "weave-lint",
  "weave-lint-rust",
+ "weave-numpy",
  "weave-plugin",
+ "weave-polars",
  "weave-provider",
+ "weave-stdlib",
 ]
 
 [[package]]
