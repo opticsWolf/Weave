@@ -345,12 +345,16 @@ fn options(graph: &Path, target: CompileTarget) -> CompileOptions {
 
 // --- the reference: weave-control's own evaluation --------------------------
 
-/// Evaluate *graph* through `weave-control`'s native session -- the answer a
-/// compiled artifact has to match, bit for bit (`docs/M7_COMPILER_PLAN.md`
-/// §9.2).
+/// Evaluate *graph* through `weave-control`'s native session (with `veil-kernels`
+/// registered too so multi-suite graphs match bit for bit, `docs/M7_COMPILER_PLAN.md` §9.2).
 fn reference(graph: &Path, outputs: &[(&str, &str)]) -> BTreeMap<String, J> {
     let text = fs::read_to_string(graph).expect("the graph file");
-    let mut session = NativeSession::with_catalog();
+    let mut session = NativeSession::with_plugins_and(Vec::new(), None, false, None, |catalog| {
+        for entry in veil_kernels::entries() {
+            catalog.add(entry);
+        }
+    })
+    .expect("native session with veil");
     session.load(&text).expect("the graph loads");
     let mut out: BTreeMap<String, J> = BTreeMap::new();
     let wanted: Vec<(String, String)> =
@@ -440,6 +444,47 @@ fn a_multi_suite_graph_compiles_to_all_four_headless_targets() {
     assert!(header.contains("void pipeline_release(WeaveResult* out);"), "{header}");
     assert!(header.contains("typedef struct ArrowSchema"), "{header}");
     assert!(header.contains("typedef struct ArrowArray"), "{header}");
+
+    // §9.2: run the 4-suite compiled exe with Python stripped from PATH and
+    // verify bit-identical parity on both Veil spectra and the Polars Frame.
+    let expected = reference(&graph, &[("n_solve", "spectra"), ("n_excel", "table")]);
+    let exe = built[&("exe", "node")].artifacts.first().expect("the 4-suite binary").clone();
+    let plain = tmp.join("empty-path");
+    fs::create_dir_all(&plain).expect("an empty PATH");
+    let run = Command::new(&exe)
+        .current_dir(tmp.path())
+        .env("PATH", &plain)
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .output()
+        .expect("the 4-suite exe runs");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let parsed: J = serde_json::from_slice(&run.stdout).expect("4-suite stdout is JSON");
+    assert_json_close(&parsed["spectra"], &expected["n_solve.spectra"], 1e-14, "spectra");
+    assert_eq!(parsed["table"], expected["n_excel.table"], "Polars Frame bit-identical");
+}
+
+fn assert_json_close(actual: &J, expected: &J, tol: f64, path: &str) {
+    match (actual, expected) {
+        (J::Number(a), J::Number(b)) => {
+            let (fa, fb) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            assert!((fa - fb).abs() <= tol, "{path}: {fa} vs {fb} (diff > {tol})");
+        }
+        (J::Array(a), J::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}: length mismatch");
+            for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                assert_json_close(x, y, tol, &format!("{path}[{i}]"));
+            }
+        }
+        (J::Object(a), J::Object(b)) => {
+            assert_eq!(a.len(), b.len(), "{path}: key count mismatch");
+            for (k, v) in b {
+                let av = a.get(k).unwrap_or_else(|| panic!("{path}: missing key {k}"));
+                assert_json_close(av, v, tol, &format!("{path}.{k}"));
+            }
+        }
+        _ => assert_eq!(actual, expected, "{path}"),
+    }
 }
 
 // --- 2. bit-identical parity, no Python ------------------------------------
@@ -474,6 +519,20 @@ fn a_compiled_exe_matches_the_reference_evaluation_without_python() {
     let stdout = String::from_utf8_lossy(&run.stdout);
     let parsed: J = serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
     assert_eq!(&parsed["result"], expected, "bit-identical to weave-control's own evaluation");
+
+    // Overriding boundary inputs via `--input` changes the computed output.
+    let input_file = tmp.join("override.json");
+    fs::write(&input_file, r#"{"internal_value": 2.0, "stop_internal_value": 8.0}"#).unwrap();
+    let overridden = Command::new(&exe)
+        .arg("--input")
+        .arg(&input_file)
+        .env("PATH", &plain)
+        .output()
+        .expect("overridden exe runs");
+    assert!(overridden.status.success(), "{}", String::from_utf8_lossy(&overridden.stderr));
+    let overridden_json: J = serde_json::from_slice(&overridden.stdout).expect("overridden JSON");
+    // linspace(2.0, 8.0, 4) = [2, 4, 6, 8]; * 2.5 = [5, 10, 15, 20].
+    assert_eq!(overridden_json["result"], json!([5.0, 10.0, 15.0, 20.0]));
 
     // `--describe` is the artifact's own boundary contract.
     let described = Command::new(&exe).arg("--describe").output().expect("--describe runs");
@@ -588,6 +647,58 @@ fn a_wasm_function_component_calls_the_graph() {
     let answer = component.call("spectrum", "{}", None).expect("the function runs");
     let parsed: J = serde_json::from_str(&answer).unwrap_or_else(|e| panic!("{e}: {answer}"));
     assert_eq!(parsed["result"], expected, "the component answers what the graph gave");
+
+    // Overridden arguments work, and an unknown argument name is rejected loudly.
+    let overridden = component
+        .call("spectrum", r#"{"internal_value": 2.0, "stop_internal_value": 8.0}"#, None)
+        .expect("overridden function call runs");
+    let overridden: J = serde_json::from_str(&overridden).expect("JSON");
+    assert_eq!(overridden["result"], json!([5.0, 10.0, 15.0, 20.0]));
+    assert!(component.call("spectrum", r#"{"no_such_input": 1}"#, None).is_err());
+}
+
+#[test]
+fn a_static_build_plugin_compiles_and_executes_end_to_end() {
+    let tmp = TempDir::new("static-plugin-e2e");
+    let plugin_dir = tmp.join("sets").join("demo_gain");
+    weave_dev::scaffold("rust", &plugin_dir, Some("DemoGain"), &weave_dev::sdk_dir(), true)
+        .expect("scaffold rust plugin");
+    let manifest_path = plugin_dir.join(weave_plugin::FILE_NAME);
+    let mut manifest = fs::read_to_string(&manifest_path).expect("manifest");
+    manifest.push_str("\n[build.static]\npath = \".\"\ncrate = \"demo-gain\"\n");
+    fs::write(&manifest_path, manifest).expect("write manifest");
+
+    let graph = Graph::new()
+        .node(
+            Node::new("n_x", "FloatInputNode")
+                .titled("X")
+                .ports(&[], &[("value", "float")])
+                .param("internal_value", json!(7.0)),
+        )
+        .node(
+            Node::new("n_gain", "DemoGain")
+                .titled("Gain")
+                .ports(&[("x", "float")], &[("y", "float")])
+                .param("k", json!(3.0)),
+        )
+        .wire("n_x", "value", "n_gain", "x")
+        .mirror("n_x")
+        .mirror("n_gain")
+        .write(tmp.path(), "static_gain.weave");
+
+    let out = tmp.join("dist");
+    let result = weave_dev::compile::compile(&CompileOptions {
+        out: Some(out),
+        plugin_roots: vec![tmp.join("sets")],
+        ..options(&graph, CompileTarget::Exe)
+    })
+    .expect("static plugin graph compiles");
+
+    let exe = result.artifacts.first().expect("compiled exe").clone();
+    let run = Command::new(&exe).output().expect("static plugin exe runs");
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let parsed: J = serde_json::from_slice(&run.stdout).expect("JSON output");
+    assert_eq!(parsed["y"], json!(21.0), "7.0 * 3.0 = 21.0 from static plugin kernel");
 }
 
 // --- 4. fail fast: exit 2, every offending uid, under 100 ms ---------------

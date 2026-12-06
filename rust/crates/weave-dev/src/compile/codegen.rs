@@ -231,7 +231,12 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     }
     for plugin in &plan.static_plugins {
         let path = normalize(&plugin.crate_path);
-        out.push_str(&format!("{} = {{ path = \"{path}\" }}\n", plugin.crate_name.replace('-', "_")));
+        let ident = plugin.crate_name.replace('-', "_");
+        if ident == plugin.crate_name {
+            out.push_str(&format!("{ident} = {{ path = \"{path}\" }}\n"));
+        } else {
+            out.push_str(&format!("{ident} = {{ package = \"{}\", path = \"{path}\" }}\n", plugin.crate_name));
+        }
     }
 
     out.push_str("\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n");
@@ -249,14 +254,15 @@ fn normalize_text(path: &Path) -> String {
     normalize(path)
 }
 
-/// Whether the target's bindings speak the plugin SDK: a C library, a
-/// `cdylib` node, or a `weave:node@1.3` component. A `weave:fn@1.0` one
-/// exports JSON, so it needs no `weave-node`.
+/// Whether the target's bindings (or linked `[build.static]` plugins) speak
+/// the plugin SDK: a C library, a `cdylib` node, a `weave:node@1.3` component,
+/// or any graph linking a static `weave-node` plugin crate.
 fn needs_node(plan: &CompilePlan) -> bool {
-    matches!(
-        (plan.target, plan.wit),
-        (CompileTarget::Lib, _) | (CompileTarget::Node, _) | (CompileTarget::Wasm, WitContract::Node)
-    )
+    !plan.static_plugins.is_empty()
+        || matches!(
+            (plan.target, plan.wit),
+            (CompileTarget::Lib, _) | (CompileTarget::Node, _) | (CompileTarget::Wasm, WitContract::Node)
+        )
 }
 
 /// The suite crates, by [`Suite`], as `Cargo.toml` dependency lines.
@@ -289,11 +295,10 @@ fn engine_run_source(plan: &CompilePlan) -> String {
     if suites.contains(&Suite::Veil) {
         catalog.push_str("    for entry in veil_kernels::entries() {\n        catalog.add(entry);\n    }\n");
     }
+
+    let mut plugin_tables = String::new();
     for plugin in &plan.static_plugins {
-        catalog.push_str(&format!(
-            "    static_plugin_nodes(&mut catalog, {}::WEAVE_NODES.kinds);\n",
-            plugin.crate_name.replace('-', "_")
-        ));
+        plugin_tables.push_str(&format!("    {}::WEAVE_NODES.kinds,\n", plugin.crate_name.replace('-', "_")));
     }
 
     let mut types = String::new();
@@ -316,9 +321,11 @@ fn engine_run_source(plan: &CompilePlan) -> String {
         source = source.replace("{{FRAME_FN}}", FRAME_FN_PLAIN);
     }
     if plan.static_plugins.is_empty() {
+        source = source.replace("{{PLUGIN_LOOKUP}}", "");
         source = source.replace("{{ADAPTER}}", "");
     } else {
-        source = source.replace("{{ADAPTER}}", PLUGIN_ADAPTER);
+        source = source.replace("{{PLUGIN_LOOKUP}}", PLUGIN_LOOKUP);
+        source = source.replace("{{ADAPTER}}", &PLUGIN_ADAPTER.replace("{{PLUGIN_TABLES}}", &plugin_tables));
     }
     if needs_node(plan) {
         source = source.replace("{{NODE_VALUES}}", NODE_VALUES);
@@ -464,11 +471,15 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
     let mut engine = engine();
     let mut ids: IndexMap<String, NodeId> = IndexMap::new();
     for node in &graph.nodes {
-        let entry = catalog
-            .for_class(&node.class_name)
-            .or_else(|| catalog.get(&node.canonical_kind))
-            .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
-        let id = engine.add_node(&entry.spec, (entry.make)());
+        let (spec, kernel): (weave_core::node::NodeSpec, Box<dyn weave_core::node::Kernel>) =
+{{PLUGIN_LOOKUP}}            {
+                let entry = catalog
+                    .for_class(&node.class_name)
+                    .or_else(|| catalog.get(&node.canonical_kind))
+                    .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
+                (entry.spec.clone(), (entry.make)())
+            };
+        let id = engine.add_node(&spec, kernel);
         engine.set_uid(id, &node.uid).map_err(|e| format!("{}: {e}", node.uid))?;
         if !node.facts.is_null() {
             engine
@@ -549,6 +560,60 @@ pub fn evaluate(inputs: IndexMap<String, Value>) -> Result<IndexMap<String, Valu
         out.insert(port.name.clone(), value);
     }
     Ok(out)
+}
+
+/// Parse a caller-supplied JSON value according to the boundary port's
+/// canonical datatype: numeric arrays on an `ndarray` port become a real
+/// `weave_core::array::Array` (float64) instead of a plain `Value::List`.
+pub fn value_from_json_for_datatype(json: &Json, datatype: &str) -> Result<Value, String> {
+    if datatype.eq_ignore_ascii_case("ndarray") {
+        if let Some(arr) = json_to_f64_array(json)? {
+            return Ok(Value::Array(std::sync::Arc::new(arr)));
+        }
+    }
+    Ok(Value::from_json(json))
+}
+
+fn json_to_f64_array(json: &Json) -> Result<Option<weave_core::array::Array>, String> {
+    fn infer_shape(v: &Json, shape: &mut Vec<usize>) -> Result<(), String> {
+        let Some(items) = v.as_array() else {
+            return Ok(());
+        };
+        shape.push(items.len());
+        if let Some(first) = items.first() {
+            infer_shape(first, shape)?;
+        }
+        Ok(())
+    }
+    fn flatten(v: &Json, dims: &[usize], out: &mut Vec<f64>) -> Result<(), String> {
+        match dims.split_first() {
+            None => {
+                let n = v.as_f64().ok_or_else(|| format!("ndarray element is not a number: {v}"))?;
+                out.push(n);
+                Ok(())
+            }
+            Some((&expected, rest)) => {
+                let items = v.as_array().ok_or_else(|| format!("expected array of length {expected}"))?;
+                if items.len() != expected {
+                    return Err(format!("ragged ndarray: expected length {expected}, got {}", items.len()));
+                }
+                for item in items {
+                    flatten(item, rest, out)?;
+                }
+                Ok(())
+            }
+        }
+    }
+    let Json::Array(_) = json else {
+        return Ok(None);
+    };
+    let mut shape = Vec::new();
+    infer_shape(json, &mut shape)?;
+    let count: usize = shape.iter().product();
+    let mut data = Vec::with_capacity(count);
+    flatten(json, &shape, &mut data)?;
+    let arr = weave_core::array::Array::from_vec(data, shape).map_err(|e| e.0)?;
+    Ok(Some(arr))
 }
 
 /// The graph's outputs as clean JSON: scalars, lists and maps as they are,
@@ -659,35 +724,47 @@ pub fn node_to_core_value(v: &weave_node::Value) -> Value {
 }
 "#;
 
-/// A static Rust plugin crate's kinds, as catalogue entries: the SDK's table
-/// entry wrapped in the core's `Kernel`.
+/// Check linked `[build.static]` plugin crates before consulting the built-in catalog.
+const PLUGIN_LOOKUP: &str = "            if let Some(built) = make_static_plugin(&node.class_name) {
+                built
+            } else ";
+
+/// A static Rust plugin crate's kinds, instantiated directly as `weave_core::node::Kernel`.
 const PLUGIN_ADAPTER: &str = r#"
-/// Add a compiled-in plugin crate's kinds to *catalog*.
-fn static_plugin_nodes(catalog: &mut Catalog, kinds: &'static [weave_node::Kind]) {
-    for kind in kinds {
-        let declaration: weave_core::declaration::Declaration = match weave_node_json(kind) {
-            Some(d) => d,
-            None => continue,
-        };
-        let mut entry =
-            weave_core::kernels::Entry::new(kind.kind, declaration, make_plugin_kernel);
-        // The crate's own name is what the entry answers to as a class.
-        entry.spec.class_name = kind.kind.to_string();
-        catalog.add(entry);
+static STATIC_PLUGIN_TABLES: &[&[weave_node::Kind]] = &[
+{{PLUGIN_TABLES}}];
+
+/// Build `(NodeSpec, Box<dyn Kernel>)` for a class exported by a linked
+/// `[build.static]` plugin crate, if any crate exports *class_name*.
+fn make_static_plugin(
+    class_name: &str,
+) -> Option<(weave_core::node::NodeSpec, Box<dyn weave_core::node::Kernel>)> {
+    for table in STATIC_PLUGIN_TABLES {
+        for kind in *table {
+            if kind.kind == class_name {
+                let declaration: weave_core::declaration::Declaration =
+                    serde_json::from_value((kind.declaration)()).ok()?;
+                let mut spec = declaration.to_spec();
+                spec.class_name = kind.kind.to_string();
+                let input_names: Vec<String> =
+                    declaration.inputs.iter().map(|p| p.name.clone()).collect();
+                let param_names: Vec<String> = declaration
+                    .controls
+                    .iter()
+                    .filter_map(|c| c.name.clone())
+                    .collect();
+                return Some((spec, Box::new(PluginKernel { kind, input_names, param_names })));
+            }
+        }
     }
+    None
 }
 
-fn weave_node_json(kind: &'static weave_node::Kind) -> Option<weave_core::declaration::Declaration> {
-    serde_json::from_value((kind.declaration)()).ok()
-}
-
-fn make_plugin_kernel() -> Box<dyn weave_core::node::Kernel> {
-    Box::new(MissingPluginKernel)
-}
-
-/// A static plugin's kind, computed through the SDK.
+/// A static plugin's kind, computed directly through the `weave-node` SDK.
 struct PluginKernel {
     kind: &'static weave_node::Kind,
+    input_names: Vec<String>,
+    param_names: Vec<String>,
 }
 
 impl weave_core::node::Kernel for PluginKernel {
@@ -696,8 +773,21 @@ impl weave_core::node::Kernel for PluginKernel {
         inputs: &weave_core::value::ValueMap,
         _ctx: &mut weave_core::node::Context,
     ) -> Result<weave_core::node::KernelOutput, weave_core::node::KernelError> {
-        let ports = inputs.iter().map(|(k, v)| (k.clone(), core_to_node_value(v))).collect();
-        let ins = weave_node::Inputs::new(ports, serde_json::Map::new());
+        let mut ports = Vec::new();
+        let mut params = serde_json::Map::new();
+        for (k, v) in inputs {
+            let is_input = self.input_names.iter().any(|n| n == k);
+            let is_param = self.param_names.iter().any(|n| n == k);
+            if is_input || !is_param {
+                ports.push((k.clone(), core_to_node_value(v)));
+            }
+            if is_param || !is_input {
+                if let Some(j) = v.to_json() {
+                    params.insert(k.clone(), j);
+                }
+            }
+        }
+        let ins = weave_node::Inputs::new(ports, params);
         let mut host = weave_node::NoHost;
         let mut ctx = weave_node::Ctx::new(&mut host, None);
         let outs = (self.kind.compute)(&ins, &mut ctx).map_err(weave_core::node::KernelError::new)?;
@@ -706,20 +796,6 @@ impl weave_core::node::Kernel for PluginKernel {
             map.insert(name, node_to_core_value(&value));
         }
         Ok(weave_core::node::KernelOutput::Map(map))
-    }
-}
-
-/// Placeholder for a plugin entry's constructor: the catalogue's `make` is a
-/// plain function pointer, so the kind is looked up again here.
-struct MissingPluginKernel;
-
-impl weave_core::node::Kernel for MissingPluginKernel {
-    fn compute(
-        &mut self,
-        _inputs: &weave_core::value::ValueMap,
-        _ctx: &mut weave_core::node::Context,
-    ) -> Result<weave_core::node::KernelOutput, weave_core::node::KernelError> {
-        Err(weave_core::node::KernelError::new("static plugin kernel was not bound"))
     }
 }
 "#;
@@ -835,12 +911,14 @@ fn arguments(text: &str) -> Result<IndexMap<String, Value>, String> {
     let Json::Object(map) = parsed else {
         return Err("--input is a JSON object of the graph's inputs".into());
     };
-    let known: Vec<String> = engine_run::spec().inputs.iter().map(|p| p.name.clone()).collect();
+    let spec_inputs = &engine_run::spec().inputs;
     for (name, value) in map {
-        if !known.iter().any(|k| k == &name) {
+        let Some(port) = spec_inputs.iter().find(|p| p.name == name) else {
+            let known: Vec<&str> = spec_inputs.iter().map(|p| p.name.as_str()).collect();
             return Err(format!("{name:?} is not an input of this graph; it has {known:?}"));
-        }
-        out.insert(name, Value::from_json(&value));
+        };
+        let converted = engine_run::value_from_json_for_datatype(&value, &port.datatype)?;
+        out.insert(name, converted);
     }
     Ok(out)
 }
@@ -942,29 +1020,29 @@ pub unsafe extern "C" fn weave_graph_release(out: *mut abi::WeaveResult) {
 /// # Safety
 /// As `{{LIB}}_evaluate`.
 unsafe fn evaluate_ffi(inputs: *mut abi::WeaveNamed, count: usize, out: *mut abi::WeaveResult) {
-    let mut args: IndexMap<String, Value> = engine_run::default_inputs();
-    match abi::take_all(inputs, count) {
-        Ok(items) => {
-            for (name, value) in items {
-                args.insert(name, engine_run::node_to_core_value(&value));
-            }
+    // weave_node.h Rule #3: nothing unwinds across the C ABI boundary.
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut args: IndexMap<String, Value> = engine_run::default_inputs();
+        for (name, value) in abi::take_all(inputs, count)? {
+            args.insert(name, engine_run::node_to_core_value(&value));
         }
-        Err(e) => {
-            abi::fill(out, false, abi::Packed::default(), &e);
-            return;
+        let outputs = evaluate(args)?;
+        let mut packed = abi::Packed::default();
+        for (name, value) in &outputs {
+            packed.push(name, &engine_run::core_to_node_value(value))?;
         }
-    }
-    match evaluate(args) {
-        Ok(outputs) => {
-            let mut packed = abi::Packed::default();
-            for (name, value) in &outputs {
-                if let Err(e) = packed.push(name, &engine_run::core_to_node_value(value)) {
-                    abi::fill(out, false, abi::Packed::default(), &e);
-                    return;
-                }
-            }
-            abi::fill(out, true, packed, "");
-        }
+        Ok::<abi::Packed, String>(packed)
+    }))
+    .unwrap_or_else(|payload| {
+        let what = payload
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic".into());
+        Err(format!("panic: {what}"))
+    });
+    match result {
+        Ok(packed) => abi::fill(out, true, packed, ""),
         Err(e) => abi::fill(out, false, abi::Packed::default(), &e),
     }
 }
@@ -1181,11 +1259,12 @@ fn node_source(plan: &CompilePlan) -> String {
     let sets: Vec<String> = outputs
         .iter()
         .map(|p| {
+            let err_msg = format!("the graph gave no output {:?}", p.name);
             format!(
                 "        self.out_{} = engine_run::core_to_node_value(\n            \
-                 out.get({:?}).ok_or(\"the graph gave no output {{:?}}\")?,\n        );",
+                 out.get({:?}).ok_or({err_msg:?})?,\n        );",
                 field_name(&p.name),
-                p.name
+                p.name,
             )
         })
         .collect();
@@ -1292,9 +1371,14 @@ impl Guest for FnGuest {
         let Json::Object(map) = args else {
             return Err("the arguments are a JSON object of the graph's inputs".into());
         };
+        let spec_inputs = &engine_run::spec().inputs;
         let mut inputs: IndexMap<String, Value> = engine_run::default_inputs();
         for (name, value) in map {
-            inputs.insert(name, Value::from_json(&value));
+            let Some(port) = spec_inputs.iter().find(|p| p.name == name) else {
+                let known: Vec<&str> = spec_inputs.iter().map(|p| p.name.as_str()).collect();
+                return Err(format!("{name:?} is not an input of this graph; it has {known:?}"));
+            };
+            inputs.insert(name, engine_run::value_from_json_for_datatype(&value, &port.datatype)?);
         }
         let out = engine_run::evaluate(inputs)?;
         let mut object = serde_json::Map::new();
@@ -1450,8 +1534,15 @@ fn control_kind(datatype: &str) -> &'static str {
 }
 
 /// One conformance example: the graph evaluated once with its embedded
-/// defaults, when every input and output has a JSON form.
+/// defaults, when the graph is pure compute (no host filesystem paths, no
+/// side-effect savers, no external static plugins) and every output is JSON.
 fn example(plan: &CompilePlan) -> Option<Json> {
+    if plan.needs_fs
+        || !plan.static_plugins.is_empty()
+        || plan.graph.nodes.iter().any(|n| n.action_to_fire.is_some())
+    {
+        return None;
+    }
     let inputs = evaluate_plan(plan, IndexMap::new()).ok()?;
     let mut given = serde_json::Map::new();
     for port in &plan.graph.inputs {

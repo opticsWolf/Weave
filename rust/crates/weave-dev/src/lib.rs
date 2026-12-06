@@ -32,7 +32,9 @@ pub fn sdk_dir() -> PathBuf {
         return PathBuf::from(p);
     }
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/weave-node");
-    here.canonicalize().unwrap_or(here)
+    let canonical = here.canonicalize().unwrap_or(here);
+    let clean = canonical.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    PathBuf::from(clean)
 }
 
 /// The workspace's lock file, so a scaffolded crate builds the versions
