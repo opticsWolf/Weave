@@ -24,9 +24,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # A cold workspace is large (wasmtime, gpui, Silk); leave a little headroom on
-  # the runners' 14 GB.
+  # A cold workspace is large (wasmtime, gpui, Silk); leave headroom on the
+  # runners' 14 GB disks and cut link time by skipping DWARF/PDB debuginfo.
   CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
 jobs:
@@ -46,6 +48,13 @@ jobs:
           # weave/plugins/silk is a submodule, and `weave-silk`'s git
           # dependencies resolve per-machine.
           submodules: recursive
+
+      - name: Free disk space (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
 
       - name: Install Linux window-system libraries
         # gpui-kit and lace-gpui link Wayland, Vulkan, XKB, XCB, fontconfig and
@@ -172,6 +181,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Free disk space (Ubuntu)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
 
       - name: Install Linux window-system libraries
         # `--target app` (M7.2) links the real GPUI window, so the compile suites
