@@ -33,6 +33,11 @@
 //!   `silk.grants.*`, `silk.pins.*`, `silk.stop_all`, `silk.runtime.status`,
 //!   `silk.transcript.*`, `silk.catalog.*` — all of them on the runtime's
 //!   actors, never on the engine's mutex.
+//! * [`compiled`] — the runtime a *compiled* Silk executable (M7.1:
+//!   `weave-dev compile --target exe --features silk`) runs on: the three
+//!   `--policy` modes, §8.5's exclusion of the canvas and `node_dev_*` tools,
+//!   `sidecars/` discovery, and the headless graph driver. Unconditional, so a
+//!   compiled `main` links no GPUI.
 //! * [`gpui`] — feature `gpui`: silk-gpui's three bodies, six `x-silk.*`
 //!   controls and two docks registered in Weave's [`ExtensionRegistry`], drawn
 //!   through [`HostSilkBackend`], which is `SilkUiBackend` over Weave's
@@ -60,6 +65,7 @@
 //! on `weave-gpui`. `cargo xtask pins --weave` and `cargo tree -p weave-silk`
 //! are the checks; the feature table in `Cargo.toml` is the reason they pass.
 
+pub mod compiled;
 pub mod control;
 pub mod kinds;
 pub mod live;
@@ -68,6 +74,10 @@ pub mod runtime;
 #[cfg(feature = "gpui")]
 pub mod gpui;
 
+pub use compiled::{
+    CompiledPolicy, CompiledSilkHost, DEFAULT_TIMEOUT, DriveOptions, POLICIES, compiled_native_tools,
+    configure_sidecars_from_exe, drive_graph, is_excluded_tool,
+};
 pub use control::{NAMESPACE, namespace_handler, register_namespace};
 pub use kinds::{
     SILK_TYPE_BASE, SilkKernelAdapter, SilkKernelHooks, declaration, declarations, is_legacy_v6_class,
