@@ -80,7 +80,17 @@ jobs:
           workspaces: rust -> target
 
       - name: Prefetch wasm32-wasip2 guest crates
-        run: cargo fetch --target wasm32-wasip2
+        shell: bash
+        run: |
+          cargo fetch --target wasm32-wasip2
+          for m in \
+            crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
+            crates/weave-provider/tests/fixtures/parity-kernels/Cargo.toml \
+            ../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest/Cargo.toml; do
+            if [ -f "$m" ]; then
+              cargo fetch --manifest-path "$m" --target wasm32-wasip2
+            fi
+          done
 
       # ------------------------------------------------------------------ clippy
       - name: clippy (weave-dev)
@@ -215,7 +225,17 @@ jobs:
           workspaces: rust -> target
 
       - name: Prefetch wasm32-wasip2 guest crates
-        run: cargo fetch --target wasm32-wasip2
+        shell: bash
+        run: |
+          cargo fetch --target wasm32-wasip2
+          for m in \
+            crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
+            crates/weave-provider/tests/fixtures/parity-kernels/Cargo.toml \
+            ../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest/Cargo.toml; do
+            if [ -f "$m" ]; then
+              cargo fetch --manifest-path "$m" --target wasm32-wasip2
+            fi
+          done
 
       # ------------------------------------------------------- M7 compiler, end
       # These build and run real executables, so they are the gate that the

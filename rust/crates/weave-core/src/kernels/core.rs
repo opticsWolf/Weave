@@ -85,17 +85,24 @@ impl Kernel for SlowTask {
                 return Err(KernelError::new("cancelled"));
             }
             let elapsed_s = start.elapsed().as_secs_f64();
-            let pct = ((elapsed_s / duration) * 100.0).clamp(0.0, 99.0).round() as i32;
-            ctx.progress(pct);
-            ctx.display("status_text", Value::str(format!("Running {pct}% ({elapsed_s:.2}/{duration:.2} s)")));
             let remaining = (duration - elapsed_s).max(0.0);
             let step = std::time::Duration::from_secs_f64(remaining.min(0.015));
             if !step.is_zero() {
                 std::thread::sleep(step);
             }
+            if respect_cancel && ctx.is_cancelled() {
+                return Err(KernelError::new("cancelled"));
+            }
+            let elapsed_s = start.elapsed().as_secs_f64();
+            let pct = ((elapsed_s / duration) * 100.0).clamp(1.0, 99.0).round() as i32;
+            ctx.progress(pct);
+            ctx.display("status_text", Value::str(format!("Running {pct}% ({elapsed_s:.2}/{duration:.2} s)")));
         }
         let elapsed = (start.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
         if fail {
+            if duration > 0.0 {
+                ctx.progress(99);
+            }
             ctx.display("status_text", Value::str("Failed"));
             return Err(KernelError::new(format!("SlowTask: intentional failure after {duration:.1}s")));
         }
