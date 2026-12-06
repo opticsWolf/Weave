@@ -13,6 +13,10 @@
 //!                 [--time-ms MS] [--json] [--drafts]
 //! weave-dev bench <set_dir> [--runs N] [--time-ms MS] [--json] [--drafts]
 //! weave-dev compile <graph.weave> --target <exe|lib|node|wasm|app> [OPTIONS]
+//! weave-dev sidecar list [--manifest <FILE>] [--platform <TARGET>] [--json]
+//! weave-dev sidecar status [--dir <DIR>] [--manifest <FILE>] [--platform <TARGET>] [--json]
+//! weave-dev sidecar verify [--manifest <FILE>] [--strict] [--json]
+//! weave-dev sidecar install <llama-server|okf|all> [--backend <MODE>] [OPTIONS]
 //! weave-dev serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE]
 //!                 [--project DIR] [--grant-new]
 //! ```
@@ -22,7 +26,7 @@
 //! refusal is also 2 (`EX_UNSUPPORTED`): the graph was read and turned
 //! down before `cargo` ran.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -33,6 +37,10 @@ use weave_dev::build_any;
 use weave_dev::compile::{
     analyze, compile, format_diagnostics_json, format_diagnostics_text, CompileError, CompileOptions,
     CompileTarget, WitContract,
+};
+use weave_dev::sidecar::{
+    self, discover_status, install_sidecar, load_manifest, verify_manifest, InstallOptions,
+    SidecarEntry,
 };
 use weave_dev::{check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
 use weave_lint::Finding;
@@ -81,11 +89,25 @@ const USAGE: &str = "usage: weave-dev <command> ...
             --target-dir <DIR>    where cargo builds (default ~/.weave/cache/compile-target)
             --plugin-root <DIR>   a folder of weave-plugin.toml sets (repeatable)
             --json           machine-readable diagnostics and metadata
+  sidecar list [--manifest <FILE>] [--platform <TARGET>] [--json]
+      the pinned sidecar releases (llama-server, okf) for a platform
+  sidecar status [--dir <DIR>] [--manifest <FILE>] [--platform <TARGET>] [--json]
+      which sidecars this machine has, where they were found, and whether
+      their bytes still match the receipt an install wrote
+  sidecar verify [--manifest <FILE>] [--strict] [--json]
+      check the manifest: the schema, unique rows, URLs and 64-hex SHA-256
+      pins (--strict also fails on a PENDING_PIN row, which cannot install)
+  sidecar install <llama-server|okf|all> [--backend <MODE>] [--platform <TARGET>]
+                          [--dir <DIR>] [--manifest <FILE>] [--source <FILE>] [--force] [--json]
+      fetch the pinned archive, verify its SHA-256, and place the binary and
+      its libraries in <dir>/<sidecar>/ (default ~/.weave/silk/bin); nothing
+      is installed unless the hash matches, and an unpinned entry is refused
   serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE] [--project DIR] [--grant-new]
       a headless Weave with the sets loaded (default .), serving the control API
       (JSON-RPC, or MCP) on stdio or TCP
 
-exit: 0 clean, 1 an error finding or a failed build, 2 a usage error or unreadable input";
+exit: 0 clean, 1 an error finding, a failed build or a sidecar that did not verify,
+      2 a usage error or unreadable input";
 
 /// A usage or input error: exit 2.
 struct Usage(String);
@@ -232,6 +254,7 @@ fn run(command: &str, mut args: Args) -> Result<bool, Failure> {
             let opts = compile_options(args)?;
             compile_one(&opts)
         }
+        "sidecar" => sidecar_command(args),
         "check" => {
             let json = args.flag("--json");
             let opts = CheckOptions {
@@ -513,6 +536,224 @@ fn refusal(opts: &CompileOptions, error: CompileError) -> Result<Failure, Failur
             Err(Failure::Refused)
         }
         other => Err(Failure::Failed(format!("weave-dev compile: {other}"))),
+    }
+}
+
+// ── `sidecar`: the pinned manifest (M8) ──────────────────────────────────
+
+/// `weave-dev sidecar`: the pinned manifest, what this machine has, and
+/// installs that are verified before they are placed
+/// (`docs/RUST_MASTER_PLAN.md` Phase 6 M8; `docs/SILK_RUST_PLAN.md` §11).
+///
+/// Exit codes follow the CLI's contract: 2 for a usage error, an unknown
+/// subcommand, sidecar or backend, or an unreadable manifest; 1 for a checksum
+/// mismatch, a verification error or a failed fetch; 0 otherwise.
+fn sidecar_command(args: Args) -> Result<bool, Failure> {
+    let mut items = args.items;
+    // `--help` is the only flag that stands where a subcommand would: answer it
+    // before the scan, or `sidecar --help` would look like a missing command.
+    if items.iter().any(|a| matches!(a.as_str(), "-h" | "--help" | "help")) {
+        println!("{USAGE}");
+        return Ok(true);
+    }
+    // The subcommand is the first bare word, so `sidecar --json list` works.
+    let Some(index) = items.iter().position(|a| !a.starts_with('-')) else {
+        return Err(Failure::Usage("sidecar takes <list|status|verify|install>".into()));
+    };
+    let command = items.remove(index);
+    let args = Args { items };
+    match command.as_str() {
+        "list" => sidecar_list(args),
+        "status" => sidecar_status(args),
+        "verify" => sidecar_verify(args),
+        "install" => sidecar_install(args),
+        other => Err(Failure::Usage(format!("no sidecar command {other:?}"))),
+    }
+}
+
+/// `--platform`'s value, or this machine's.
+fn sidecar_platform(flag: Option<String>) -> String {
+    flag.unwrap_or_else(|| sidecar::current_platform().to_string())
+}
+
+/// Where a manifest's rows came from, for a report.
+fn manifest_source(path: Option<&Path>) -> String {
+    path.map_or_else(|| "embedded".to_string(), |p| p.display().to_string())
+}
+
+/// Whether a row can be installed, in a word: a pinned checksum's first bytes,
+/// or the honest `PENDING_PIN`.
+fn pin_state(entry: &SidecarEntry) -> String {
+    if entry.is_pending() {
+        format!("{} (not installable)", sidecar::PENDING_PIN)
+    } else {
+        format!("sha256 {}", entry.sha256.chars().take(12).collect::<String>())
+    }
+}
+
+fn sidecar_list(mut args: Args) -> Result<bool, Failure> {
+    let json = args.flag("--json");
+    let manifest_path = args.value("--manifest")?.map(PathBuf::from);
+    let platform = sidecar_platform(args.value("--platform")?);
+    let rest = args.rest()?;
+    if !rest.is_empty() {
+        return Err(Failure::Usage("sidecar list takes no arguments".into()));
+    }
+    let manifest = load_manifest(manifest_path.as_deref())?;
+    let entries = manifest.entries_for(&platform);
+    if json {
+        let value = serde_json::json!({
+            "format": sidecar::MANIFEST_FORMAT,
+            "updated": manifest.updated,
+            "manifest": manifest_source(manifest_path.as_deref()),
+            "platform": platform,
+            "entries": entries,
+        });
+        println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+        return Ok(true);
+    }
+    if entries.is_empty() {
+        eprintln!("weave-dev sidecar: no sidecar is pinned for platform {platform}");
+    }
+    for entry in entries {
+        println!(
+            "{:<14} {:<8} {:<8} {:<16} {}  ({}, {})",
+            entry.name,
+            entry.backend,
+            entry.release_tag,
+            entry.platform,
+            entry.url,
+            entry.archive_format.as_str(),
+            pin_state(entry)
+        );
+    }
+    Ok(true)
+}
+
+fn sidecar_status(mut args: Args) -> Result<bool, Failure> {
+    let json = args.flag("--json");
+    let dir = args.value("--dir")?.map(PathBuf::from);
+    let manifest_path = args.value("--manifest")?.map(PathBuf::from);
+    let platform = sidecar_platform(args.value("--platform")?);
+    let rest = args.rest()?;
+    if !rest.is_empty() {
+        return Err(Failure::Usage("sidecar status takes no arguments".into()));
+    }
+    let manifest = load_manifest(manifest_path.as_deref())?;
+    let statuses = discover_status(&manifest, dir.as_deref(), &platform);
+    // A binary that no longer matches the receipt beside it is a verification
+    // failure (exit 1). A sidecar that is absent — or that is present without a
+    // receipt, having been built or fetched by hand — is not: `status` reports
+    // it as unverified and says so.
+    let ok = !statuses.iter().any(|s| s.installed && s.receipt.is_some() && !s.verified);
+    if json {
+        let value = serde_json::json!({
+            "format": "weave-sidecar-status-1",
+            "manifest": manifest_source(manifest_path.as_deref()),
+            "platform": platform,
+            "dir": dir.as_ref().map(|d| d.display().to_string()),
+            "ok": ok,
+            "sidecars": statuses,
+        });
+        println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+        return Ok(ok);
+    }
+    for status in &statuses {
+        let state = match (status.installed, status.verified) {
+            (false, _) => "missing",
+            (true, true) => "verified",
+            (true, false) => "unverified",
+        };
+        let found = status.path.as_ref().map_or_else(|| "-".to_string(), |p| p.display().to_string());
+        println!(
+            "{:<16} {:<10} {:<10} {}",
+            status.name,
+            state,
+            status.found_by.as_deref().unwrap_or("-"),
+            found
+        );
+        for note in &status.notes {
+            println!("{:<16} {note}", "");
+        }
+    }
+    Ok(ok)
+}
+
+fn sidecar_verify(mut args: Args) -> Result<bool, Failure> {
+    let json = args.flag("--json");
+    let strict = args.flag("--strict");
+    let manifest_path = args.value("--manifest")?.map(PathBuf::from);
+    let rest = args.rest()?;
+    if !rest.is_empty() {
+        return Err(Failure::Usage("sidecar verify takes no arguments".into()));
+    }
+    let manifest = load_manifest(manifest_path.as_deref())?;
+    let report = verify_manifest(&manifest, strict);
+    let source = manifest_source(manifest_path.as_deref());
+    if json {
+        let mut value = serde_json::to_value(&report).unwrap_or_default();
+        if let Some(map) = value.as_object_mut() {
+            map.insert("format".into(), serde_json::json!("weave-sidecar-verify-1"));
+            map.insert("manifest".into(), serde_json::json!(source));
+            map.insert("strict".into(), serde_json::json!(strict));
+        }
+        println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    } else {
+        println!(
+            "{source}: {} entries, {} pinned, {} pending{}",
+            report.entries,
+            report.pinned,
+            report.pending,
+            if strict { " (strict)" } else { "" }
+        );
+        // Errors go to stderr, so `--json` output stays machine-readable.
+        for error in &report.errors {
+            eprintln!("error: {error}");
+        }
+        println!("{}", if report.ok { "ok" } else { "failed" });
+    }
+    Ok(report.ok)
+}
+
+fn sidecar_install(mut args: Args) -> Result<bool, Failure> {
+    let json = args.flag("--json");
+    let opts = InstallOptions {
+        name: String::new(),
+        backend: args.value("--backend")?,
+        platform: args.value("--platform")?,
+        dir: args.value("--dir")?.map(PathBuf::from),
+        manifest: args.value("--manifest")?.map(PathBuf::from),
+        source: args.value("--source")?.map(PathBuf::from),
+        force: args.flag("--force"),
+    };
+    let rest = args.rest()?;
+    let [name] = rest.as_slice() else {
+        return Err(Failure::Usage("sidecar install takes <llama-server|okf|all>".into()));
+    };
+    let opts = InstallOptions { name: name.clone(), ..opts };
+    let root = opts.dir.clone().unwrap_or_else(sidecar::default_install_root);
+    match install_sidecar(&opts) {
+        Ok(receipts) => {
+            if json {
+                let value = serde_json::json!({
+                    "format": "weave-sidecar-install-1",
+                    "dir": root.display().to_string(),
+                    "installed": receipts,
+                });
+                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            } else {
+                for receipt in &receipts {
+                    println!("{}", receipt.binary_path.display());
+                    eprintln!(
+                        "weave-dev sidecar: installed {} ({}, {}) verified sha256 {}",
+                        receipt.name, receipt.backend, receipt.release_tag, receipt.archive_sha256
+                    );
+                }
+            }
+            Ok(true)
+        }
+        Err(error) if error.is_usage() => Err(Failure::Usage(error.to_string())),
+        Err(error) => Err(Failure::Failed(format!("weave-dev sidecar install: {error}"))),
     }
 }
 

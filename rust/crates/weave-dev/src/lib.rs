@@ -23,6 +23,7 @@ use weave_plugin::ProviderKind;
 
 pub mod compile;
 pub mod lang;
+pub mod sidecar;
 pub use lang::Lang;
 
 /// The `weave-node` SDK this binary was built beside, for a scaffolded
