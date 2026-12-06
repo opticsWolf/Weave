@@ -36,7 +36,9 @@ use super::ir::{
     BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoManifest, KernelClass, Schedule, StaticPluginSpec,
     Suite,
 };
-use super::{AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DiagSeverity, Diagnostic};
+use super::{
+    AnalyzeError, CompileOptions, CompilePlan, CompileTarget, DecisionPolicy, DiagSeverity, Diagnostic,
+};
 
 // --- diagnostic codes (§6) ---------------------------------------------------
 
@@ -49,6 +51,8 @@ const WC_V6_SILK: &str = "WC006";
 const WC_PARSE: &str = "WC_PARSE";
 const WC_CYCLE: &str = "WC_CYCLE";
 const WC_PRUNED: &str = "WC_PRUNED";
+/// §8.1: a note, not a refusal: linking Silk makes the artifact AGPL.
+const WC_LICENSE: &str = "WC_LICENSE";
 
 /// The fix a `silk.*` refusal offers (§6, WC001).
 const SILK_FIX: &str = "run with `weave` / `silk-cli` (or `--target exe --features silk` in M7.1 \
@@ -117,6 +121,20 @@ const SAVERS: &[&str] = &["TextFileSaveNode", "AdvancedTextSaverNode", "PolarsEx
 
 /// Row 4: wall-clock nodes, refused on every headless target.
 const TIMERS: &[&str] = &["CountdownTimerNode"];
+
+/// Row 5's event sinks: the `silk.*` nodes an agent's `events` wire feeds.
+/// A compiled executable has no canvas and no window, so these are kept only
+/// because they are the graph's readout -- `silk.chat_display`'s log and a
+/// monitor's counts -- and never as dead code (§4 M7.1).
+const SILK_EVENT_SINKS: &[&str] =
+    &["silk.chat_display", "silk.hook_monitor", "silk.plan_viewer", "silk.pool_monitor"];
+
+/// Row 5's drivers: the nodes that run a Silk session, kept even when a
+/// boundary inference would call them unreachable.
+const SILK_DRIVERS: &[&str] = &["silk.agent", "silk.orchestrator", "silk.worker", "silk.knowledge_graph"];
+
+/// The `--policy` a `--target exe --features silk` compile must carry.
+const SILK_POLICY_FIX: &str = "pass `--policy deny-all`, `--policy grants-file:<path>` or `--policy stdio`";
 
 /// Row 2: in-process filesystem and table I/O.
 const FILESYSTEM_KINDS: &[&str] = &[
@@ -520,8 +538,18 @@ fn classify_node(
         return Verdict::of(KernelClass::LegacyV6Silk);
     }
 
-    // Row 5: v7 Silk needs SilkRuntime and its sidecars (M7.1 / M7.2).
+    // Row 5: v7 Silk needs SilkRuntime and its sidecars. An M7.1
+    // `--target exe --features silk` compile links them; every other compile
+    // refuses the node while the M7.2 `app` target does not exist yet.
     if class.starts_with("silk.") {
+        if opts.has_silk() && opts.target == CompileTarget::Exe {
+            return Verdict {
+                class: KernelClass::Silk,
+                suite: Some(Suite::Silk),
+                action_to_fire: None,
+                plugin: None,
+            };
+        }
         diags.push(
             at(Diagnostic::error(WC_UNSUPPORTED, "Silk nodes require SilkRuntime and native sidecars"))
                 .fixing(SILK_FIX),
@@ -1252,6 +1280,10 @@ fn prune(
     let mut stack: Vec<&str> = outputs.iter().map(|p| p.node_uid.as_str()).collect();
     stack.extend(inputs.iter().map(|p| p.node_uid.as_str()));
     stack.extend(nodes.iter().filter(|n| n.action_to_fire.is_some()).map(|n| n.uid.as_str()));
+    // A Silk run is a boundary of its own: an agent, its prompt and the event
+    // sinks its `events` port feeds are what the executable is for, so a
+    // graph reachable only through them keeps them (§4 M7.1).
+    stack.extend(silk_seeds(nodes, edges));
     while let Some(uid) = stack.pop() {
         if !keep.insert(uid) {
             continue;
@@ -1267,6 +1299,30 @@ fn prune(
         .cloned()
         .collect();
     (surviving, surviving_edges)
+}
+
+/// The `silk.*` nodes a Silk compile always keeps: the drivers, the event
+/// sinks an `events` wire feeds, and the prompts wired into a driver's `run`
+/// port -- what a run is made of, whether or not it is on the way to a
+/// boundary port (§4 M7.1).
+fn silk_seeds<'a>(nodes: &'a [GraphNode], edges: &'a [GraphEdge]) -> Vec<&'a str> {
+    let is = |uid: &str, classes: &[&str]| {
+        nodes.iter().find(|n| n.uid == uid).is_some_and(|n| classes.contains(&n.class_name.as_str()))
+    };
+    let mut seeds: Vec<&str> = nodes
+        .iter()
+        .filter(|n| SILK_DRIVERS.contains(&n.class_name.as_str()))
+        .map(|n| n.uid.as_str())
+        .collect();
+    for edge in edges {
+        if edge.src_port == "events" && is(&edge.dst, SILK_EVENT_SINKS) {
+            seeds.push(edge.dst.as_str());
+        }
+        if edge.dst_port == "run" && is(&edge.src, &["silk.prompt"]) && is(&edge.dst, SILK_DRIVERS) {
+            seeds.push(edge.src.as_str());
+        }
+    }
+    seeds
 }
 
 // --- stage 4: schedule & dep graph ------------------------------------------
@@ -1305,25 +1361,72 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     let mut plugins = PluginRoots::new(&opts.plugin_roots);
     // Target and feature gates come before the nodes: without them every
     // node below would be reported for the wrong reason.
+    let mut silk_policy: Option<DecisionPolicy> = None;
+    // §8.1's notice is for a graph that compiles: a refusal lists only what
+    // stands in its way.
+    let mut silk_licensed = false;
     for feature in &opts.features {
         let name = feature.trim();
         if name.is_empty() {
             continue;
         }
-        if name.eq_ignore_ascii_case("silk") {
-            diagnostics.push(
-                Diagnostic::error(
-                    WC_UNSUPPORTED,
-                    "`--features silk` is scheduled for M7.1/M7.2 and is not enabled in M7 v1",
-                )
-                .fixing("compile without `--features silk` for now"),
-            );
-        } else {
+        if !name.eq_ignore_ascii_case("silk") {
             diagnostics.push(
                 Diagnostic::error(WC_UNSUPPORTED, format!("unknown `--features` value `{name}`"))
                     .fixing("omit `--features` for pure-compute M7 v1 compiles"),
             );
+            continue;
         }
+        match opts.target {
+            // M7.1: an `exe` links Silk, and cannot run a tool call without a
+            // decision policy.
+            CompileTarget::Exe => match opts.policy.as_deref() {
+                None => {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            WC_UNSUPPORTED,
+                            "`--target exe --features silk` requires \
+                             `--policy <deny-all|grants-file:<path>|stdio>`",
+                        )
+                        .fixing(SILK_POLICY_FIX),
+                    );
+                }
+                Some(text) => match DecisionPolicy::parse(text) {
+                    Ok(policy) => {
+                        silk_policy = Some(policy);
+                        silk_licensed = true;
+                    }
+                    Err(why) => {
+                        diagnostics.push(
+                            Diagnostic::error(WC_UNSUPPORTED, format!("{why} for `--features silk`"))
+                                .fixing(SILK_POLICY_FIX),
+                        );
+                    }
+                },
+            },
+            // §3 row 5: nothing but `exe` (M7.1) and `app` (M7.2) links Silk.
+            // `app` keeps its own M7.2 refusal below.
+            CompileTarget::App => {}
+            other => {
+                diagnostics.push(
+                    Diagnostic::error(
+                        WC_UNSUPPORTED,
+                        format!(
+                            "`--features silk` is only supported for `--target exe` (M7.1) and \
+                             `--target app` (M7.2), not `--target {}`",
+                            other.as_str()
+                        ),
+                    )
+                    .fixing("compile without `--features silk`, or use `--target exe`"),
+                );
+            }
+        }
+    }
+    if opts.policy.is_some() && !opts.has_silk() {
+        diagnostics.push(
+            Diagnostic::error(WC_UNSUPPORTED, "`--policy` is only meaningful with `--features silk`")
+                .fixing("omit `--policy`, or compile with `--target exe --features silk`"),
+        );
     }
     if opts.target == CompileTarget::App {
         if loaded.mirrored.is_empty() && !opts.auto_surface {
@@ -1349,6 +1452,13 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     }
     if diagnostics.iter().any(|d| d.severity == DiagSeverity::Error) {
         return Err(AnalyzeError::Unsupported { diagnostics });
+    }
+    if silk_licensed {
+        diagnostics.push(Diagnostic::new(
+            WC_LICENSE,
+            DiagSeverity::Info,
+            "statically linking silk-* places the compiled executable under AGPL-3.0-only",
+        ));
     }
 
     // Stage 3: boundary and prune.
@@ -1387,6 +1497,12 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
             suites.insert(suite);
         }
     }
+    // An `--features silk` compile links the runtime even when the surviving
+    // graph holds no `silk.*` node: the generated `main` drives Silk's
+    // decision policy either way (§4 M7.1).
+    if opts.has_silk() {
+        suites.insert(Suite::Silk);
+    }
     let needs_fs =
         surviving.iter().any(|n| n.class == KernelClass::FilesystemIo || n.action_to_fire.is_some());
     let mut static_plugins: Vec<StaticPluginSpec> = Vec::new();
@@ -1423,6 +1539,7 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
         suites,
         static_plugins,
         needs_fs,
+        silk_policy,
         diagnostics,
     })
 }

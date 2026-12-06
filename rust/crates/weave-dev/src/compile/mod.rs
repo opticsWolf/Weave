@@ -109,6 +109,50 @@ impl WitContract {
     }
 }
 
+/// How an M7.1 Silk executable answers a tool's `DecisionRequest` without a
+/// person at the window (§4 Phase M7.1, §8.5): `--policy`'s three modes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum DecisionPolicy {
+    /// Refuse every request, and never inherit a grants file.
+    DenyAll,
+    /// Refuse what the named grants file does not grant.
+    GrantsFile(PathBuf),
+    /// Ask on the terminal, as `silk-cli run` does.
+    Stdio,
+}
+
+impl DecisionPolicy {
+    /// Parse `"deny-all"`, `"grants-file:<path>"` or `"stdio"`.
+    pub fn parse(text: &str) -> Result<DecisionPolicy, String> {
+        let text = text.trim();
+        if text.eq_ignore_ascii_case("deny-all") {
+            return Ok(DecisionPolicy::DenyAll);
+        }
+        if text.eq_ignore_ascii_case("stdio") {
+            return Ok(DecisionPolicy::Stdio);
+        }
+        let lower = text.to_ascii_lowercase();
+        if lower.starts_with("grants-file:") {
+            let path = text["grants-file:".len()..].trim();
+            if path.is_empty() {
+                return Err("`--policy grants-file:` needs a path".into());
+            }
+            return Ok(DecisionPolicy::GrantsFile(PathBuf::from(path)));
+        }
+        Err(format!("`--policy {text}` is not a policy: deny-all, grants-file:<path> or stdio"))
+    }
+
+    /// The policy as `--policy` spells it, and as the generated graph spec
+    /// saves it.
+    pub fn as_str(&self) -> String {
+        match self {
+            DecisionPolicy::DenyAll => "deny-all".into(),
+            DecisionPolicy::GrantsFile(path) => format!("grants-file:{}", path.display()),
+            DecisionPolicy::Stdio => "stdio".into(),
+        }
+    }
+}
+
 /// Everything the command line says about one compile.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
@@ -142,6 +186,14 @@ pub struct CompileOptions {
     pub target_dir: Option<PathBuf>,
     /// Folders holding `weave-plugin.toml` files to resolve unknown classes.
     pub plugin_roots: Vec<PathBuf>,
+}
+
+impl CompileOptions {
+    /// `true` when `--features` asks for Silk, i.e. an M7.1 headless Silk
+    /// `exe` rather than a pure-compute artifact.
+    pub fn has_silk(&self) -> bool {
+        self.features.iter().any(|feature| feature.trim().eq_ignore_ascii_case("silk"))
+    }
 }
 
 /// How bad a [`Diagnostic`] is.
@@ -232,6 +284,9 @@ pub struct CompilePlan {
     /// `true` when a surviving node touches the filesystem (`--target wasm`
     /// declares its preopens).
     pub needs_fs: bool,
+    /// M7.1 only: the decision policy the compiled executable runs under,
+    /// `None` for every pure-compute compile.
+    pub silk_policy: Option<DecisionPolicy>,
     /// Infos and warnings (`WC_PRUNED`), in node order.
     pub diagnostics: Vec<Diagnostic>,
 }

@@ -58,15 +58,19 @@ const USAGE: &str = "usage: weave-dev <command> ...
       time each kind's examples
   compile <graph.weave> --target <exe|lib|node|wasm|app> [OPTIONS]
       compile a .weave graph into a standalone artifact, linking only the
-      kernel crates it needs (no Python, no Silk, no GPUI)
+      kernel crates it needs (no Python, no GPUI; Silk only with `--features silk`)
         -o, --out <PATH>     output folder (default ./dist/<graph-stem>)
             --name <IDENT>   artifact/crate/node name (default the graph's stem)
-            --features <LIST>  optional feature sets (comma separated, repeatable)
+            --features <LIST>  optional feature sets: `silk` links Silk's runtime
+                              (`--target exe` only, M7.1), which needs `--policy`
             --wit <node|fn>  --target wasm's contract (default node)
             --io-manifest <FILE>  explicit input/output port mapping
             --headless-actions    fire each Action-gated saver once per run
             --auto-surface   --target app: expose inputs and displays with no mirror
-            --policy <MODE>  M7.1 Silk: deny-all | grants-file:<path> | stdio
+            --policy <MODE>  M7.1 `--target exe --features silk`: how a tool call is
+                              answered without a window -- deny-all |
+                              grants-file:<path> | stdio (required, and the
+                              executable is AGPL-3.0-only)
             --debug          skip LTO and release optimizations
             --check          validate and plan only; build nothing
             --emit-project <DIR>  write the generated crate without building
@@ -418,9 +422,6 @@ fn compile_options(mut args: Args) -> Result<CompileOptions, Usage> {
         plugin_roots,
         ..CompileOptions::default()
     };
-    if options.policy.is_some() && options.features.iter().all(|f| !f.eq_ignore_ascii_case("silk")) {
-        return Err(Usage("--policy is for `--features silk` (M7.1)".into()));
-    }
     let rest = args.rest()?;
     let [graph] = rest.as_slice() else {
         return Err(Usage("compile takes <graph.weave>".into()));

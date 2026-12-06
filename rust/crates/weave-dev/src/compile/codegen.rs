@@ -162,12 +162,19 @@ fn graph_spec(plan: &CompilePlan) -> Json {
         "target": plan.target.as_str(),
         "wit": plan.wit.as_str(),
         "needs_fs": plan.needs_fs,
+        "silk_policy": plan.silk_policy.as_ref().map(|policy| policy.as_str()),
         "nodes": plan.graph.nodes,
         "edges": plan.graph.edges,
         "inputs": plan.graph.inputs,
         "outputs": plan.graph.outputs,
         "schedule": plan.schedule,
     })
+}
+
+/// Whether this plan links Silk: the M7.1 `exe` target, and only with
+/// `--features silk` (§3 row 5).
+fn has_silk(plan: &CompilePlan) -> bool {
+    plan.suites.contains(&Suite::Silk)
 }
 
 // --- Cargo.toml -------------------------------------------------------------
@@ -228,6 +235,18 @@ fn cargo_toml(plan: &CompilePlan, ws: &Path, crate_name: &str, lib_ident: &str) 
     }
     if matches!((plan.target, plan.wit), (CompileTarget::Wasm, WitContract::Fn)) {
         out.push_str("wit-bindgen = \"0.46\"\n");
+    }
+    if has_silk(plan) {
+        // Headless by default: `weave-silk`'s own default feature set is
+        // empty, so nothing here can reach GPUI or `lace` (§8.1).
+        out.push_str(&format!("weave-silk = {{ path = \"{}/crates/weave-silk\" }}\n", normalize_text(ws)));
+        // The runtime Silk detaches its runs onto: `rt` for the two executors,
+        // `sync` for the actors, `time` for the bounded waits, `signal` for
+        // the CLI's interrupt.
+        out.push_str(
+            "tokio = { version = \"1.53\", default-features = false, features = \
+             [\"rt\", \"rt-multi-thread\", \"sync\", \"time\", \"signal\"] }\n",
+        );
     }
     for plugin in &plan.static_plugins {
         let path = normalize(&plugin.crate_path);
@@ -331,6 +350,11 @@ fn engine_run_source(plan: &CompilePlan) -> String {
         source = source.replace("{{NODE_VALUES}}", NODE_VALUES);
     } else {
         source = source.replace("{{NODE_VALUES}}", "");
+    }
+    if has_silk(plan) {
+        source = source.replace("{{SILK}}", SILK_RUN);
+    } else {
+        source = source.replace("{{SILK}}", "");
     }
     source
 }
@@ -652,7 +676,225 @@ fn table_to_json(t: &dyn Table) -> Json {
         "rows": data,
     })
 }
-{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}"#;
+{{FRAME_FN}}{{NODE_VALUES}}{{ADAPTER}}{{SILK}}"#;
+
+/// The M7.1 half of the runtime (`--features silk` only): the compiled
+/// graph is driven through `weave_silk::compiled`, one Silk runtime per
+/// process, shut down on every path out.
+const SILK_RUN: &str = r#"
+
+// --- M7.1: a compiled Silk run ---------------------------------------------
+
+/// What a compiled Silk run produced: the boundary outputs (with each chat
+/// display's log), the native tools this executable answers with, and
+/// whether Silk shut down cleanly.
+pub struct SilkRunOutput {
+    pub outputs: IndexMap<String, Value>,
+    pub native_tools: Vec<String>,
+    pub shutdown_ok: bool,
+}
+
+/// The catalogue a Silk graph runs on: the linked suites, plus Silk's 38
+/// kinds, with the runtime their constructors reach.
+pub fn silk_catalog(runtime: &std::sync::Arc<weave_silk::SilkRuntime>) -> Catalog {
+    let mut catalog = catalog();
+    weave_silk::attach_to_catalog(&mut catalog, runtime.clone());
+    catalog
+}
+
+/// An engine over [`silk_catalog`], with Silk's 23 port types registered.
+pub fn silk_engine() -> Engine {
+    let mut engine = engine();
+    weave_silk::register_types(&mut engine.types);
+    engine
+}
+
+/// A saved `silk.toolbox`'s canvas controls: a compiled executable has no
+/// canvas and no `node_dev_*` tools, so they are disabled rather than
+/// honoured (§8.5).
+fn silence_canvas_tools(node: &SpecNode, params: &mut IndexMap<String, Json>) {
+    if node.class_name != "silk.toolbox" {
+        return;
+    }
+    if params.contains_key("placeable_nodes") {
+        params.insert("placeable_nodes".into(), Json::Array(Vec::new()));
+    }
+    if params.contains_key("node_dev_promote_root") {
+        params.insert("node_dev_promote_root".into(), Json::String(String::new()));
+    }
+}
+
+/// The text a streamed chunk carries, whatever its kind called the field:
+/// `--stream` prints it, and prints nothing for a chunk that is not text.
+fn delta_text(value: &Value) -> Option<String> {
+    let json = value.to_json()?;
+    for field in ["delta", "text", "ai"] {
+        if let Some(Json::String(text)) = json.get(field) {
+            if !text.is_empty() {
+                return Some(text.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Evaluate the graph with Silk in it: start the runtime under the
+/// compile-time policy (or *policy_override*), rebuild the graph, drive it,
+/// and shut the runtime down again -- on every path out.
+pub fn evaluate_silk(
+    inputs: IndexMap<String, Value>,
+    prompt: Option<String>,
+    policy_override: Option<String>,
+    stream_to_stderr: bool,
+) -> Result<SilkRunOutput, String> {
+    weave_silk::compiled::configure_sidecars_from_exe();
+    let text = policy_override
+        .or_else(|| spec().silk_policy.clone())
+        .unwrap_or_else(|| "deny-all".to_string());
+    let policy = weave_silk::compiled::CompiledPolicy::parse(&text)?;
+    let host = weave_silk::compiled::CompiledSilkHost::start(policy, None)?;
+    // The runtime is shut down before the run's error is propagated: an
+    // executable that fails still leaves no sidecar or thread behind.
+    let result = run_silk(&host, inputs, prompt, stream_to_stderr);
+    let shutdown = host.shutdown();
+    let mut out = result?;
+    out.shutdown_ok = shutdown.complete;
+    Ok(out)
+}
+
+/// The run itself, between the runtime's start and its shutdown.
+fn run_silk(
+    host: &weave_silk::compiled::CompiledSilkHost,
+    inputs: IndexMap<String, Value>,
+    prompt: Option<String>,
+    stream_to_stderr: bool,
+) -> Result<SilkRunOutput, String> {
+    use std::io::Write as _;
+
+    let graph = spec();
+    let catalog = silk_catalog(host.runtime());
+    let mut engine = silk_engine();
+    let mut ids: IndexMap<String, NodeId> = IndexMap::new();
+    for node in &graph.nodes {
+        let entry = catalog
+            .for_class(&node.class_name)
+            .or_else(|| catalog.get(&node.canonical_kind))
+            .ok_or_else(|| format!("no kernel for `{}` ({})", node.class_name, node.canonical_kind))?;
+        let id = engine.add_node(&entry.spec, (entry.make)());
+        engine.set_uid(id, &node.uid).map_err(|e| format!("{}: {e}", node.uid))?;
+        if !node.facts.is_null() {
+            engine
+                .restore_shape(id, Value::from_json(&node.facts))
+                .map_err(|e| format!("{}: {e}", node.uid))?;
+        }
+        let mut params = node.params.clone();
+        silence_canvas_tools(node, &mut params);
+        for (name, value) in &params {
+            let _ = engine.set_param_quiet(id, name, Value::from_json(value));
+        }
+        if !node.kernel_state.is_null() {
+            engine
+                .set_kernel_state(id, &Value::from_json(&node.kernel_state))
+                .map_err(|e| format!("{}: {e}", node.uid))?;
+        }
+        if node.state != "NORMAL" {
+            if let Some(state) = NodeState::parse(&node.state) {
+                let _ = engine.set_state_quiet(id, state);
+            }
+        }
+        ids.insert(node.uid.clone(), id);
+    }
+    for edge in &graph.edges {
+        let (Some(&src), Some(&dst)) = (ids.get(&edge.src), ids.get(&edge.dst)) else {
+            continue;
+        };
+        engine
+            .connect(src, &edge.src_port, dst, &edge.dst_port, false)
+            .map_err(|e| format!("{} -> {}: {e}", edge.src, edge.dst))?;
+    }
+    for port in &graph.inputs {
+        let Some(value) = inputs.get(&port.name).cloned() else {
+            continue;
+        };
+        let Some(&id) = ids.get(&port.node_uid) else {
+            continue;
+        };
+        if port.is_param {
+            engine.set_param(id, &port.port_name, value).map_err(|e| format!("{}: {e}", port.name))?;
+        } else {
+            let entry = catalog.for_class("Constant").ok_or("no Constant kernel to feed an input port")?;
+            let out_port = entry
+                .spec
+                .outputs
+                .first()
+                .map(|p| p.name.clone())
+                .ok_or("the Constant kernel has no output")?;
+            let cid = engine.add_node(&entry.spec, (entry.make)());
+            engine
+                .set_uid(cid, &format!("__input_{}", port.name))
+                .map_err(|e| format!("{}: {e}", port.name))?;
+            engine
+                .set_param_quiet(cid, "value", value)
+                .map_err(|e| format!("{}: {e}", port.name))?;
+            engine
+                .connect(cid, &out_port, id, &port.port_name, false)
+                .map_err(|e| format!("{}: {e}", port.name))?;
+        }
+    }
+
+    // The run: pulses become `Event::Execute`, and a detached agent's chunks
+    // come back through `on_stream` so `--stream` prints them live (§4 M7.1).
+    let mut stderr = std::io::stderr();
+    weave_silk::compiled::drive_graph(
+        &mut engine,
+        host.runtime(),
+        &weave_silk::compiled::DriveOptions { prompt, timeout: None },
+        |_uid, _port, value| {
+            if !stream_to_stderr {
+                return;
+            }
+            if let Some(text) = delta_text(value) {
+                let _ = write!(stderr, "{text}");
+                let _ = stderr.flush();
+            }
+        },
+    )?;
+
+    let mut out: IndexMap<String, Value> = IndexMap::new();
+    for port in &graph.outputs {
+        let Some(&id) = ids.get(&port.node_uid) else {
+            continue;
+        };
+        // An `exec` boundary port carries a control signal, not a value to
+        // read back: nothing is written for it.
+        if let Ok(value) = engine.request(id, &port.port_name) {
+            out.insert(port.name.clone(), value);
+        }
+    }
+    // A chat display has no output port: its log is the node's `display`
+    // readout, so it is read off the engine and named after the node.
+    for node in &graph.nodes {
+        if node.class_name != "silk.chat_display" {
+            continue;
+        }
+        let Some(&id) = ids.get(&node.uid) else {
+            continue;
+        };
+        let Ok(displays) = engine.displays(id) else {
+            continue;
+        };
+        let Some(value) = displays.get("display") else {
+            continue;
+        };
+        let mut key = format!("{}.display", node.title);
+        while out.contains_key(&key) {
+            key.push('_');
+        }
+        out.insert(key, value.clone());
+    }
+    Ok(SilkRunOutput { outputs: out, native_tools: host.native_tool_names(), shutdown_ok: false })
+}
+"#;
 
 /// The `weave-polars` hook in `value_to_json`: a frame keeps its cells'
 /// types, so an output reads back bit for bit.
@@ -937,8 +1179,172 @@ fn fail(message: &str) -> ExitCode {
 }
 "#;
 
+/// The M7.1 `exe` entry point: the pure-compute CLI plus a prompt, a
+/// decision policy and `--stream` (§4 M7.1, §7).
+const MAIN_SILK_SOURCE: &str = r#"// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `{{CRATE}}`: a compiled Weave graph with Silk in it. Reads its boundary
+//! inputs as a JSON object (or its embedded defaults), drives the graph
+//! headlessly under a decision policy, and writes its boundary outputs as
+//! one.
+
+use std::io::{IsTerminal, Read, Write};
+use std::process::ExitCode;
+
+use indexmap::IndexMap;
+use serde_json::Value as Json;
+use weave_core::value::Value;
+
+mod engine_run;
+
+const USAGE: &str = "usage: {{CRATE}} [--prompt <TEXT>] [--policy <MODE>] [--stream]
+       [--input <PATH|->] [--output <PATH>] [--describe] [<TEXT>]
+
+  --prompt <TEXT>   the prompt to send to the graph's `silk.prompt` (or its agent)
+  --policy <MODE>   deny-all | grants-file:<path> | stdio
+                    (default: the policy this executable was compiled with)
+  --stream          stream the run's deltas to stderr as they arrive
+  --input <PATH|->  a JSON object of the graph's inputs (`-`: stdin)
+  --output <PATH>   write the outputs there (default: stdout)
+  --describe        print the graph's inputs, outputs, policy and native tools
+";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => fail(&message),
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut argv = std::env::args().skip(1);
+    let mut input: Option<String> = None;
+    let mut output: Option<String> = None;
+    let mut prompt: Option<String> = None;
+    let mut policy: Option<String> = None;
+    let mut describe = false;
+    let mut stream = false;
+    while let Some(arg) = argv.next() {
+        match arg.as_str() {
+            "--input" => input = Some(argv.next().ok_or("--input needs a value")?),
+            "--output" => output = Some(argv.next().ok_or("--output needs a value")?),
+            "--prompt" => prompt = Some(argv.next().ok_or("--prompt needs a value")?),
+            "--policy" => policy = Some(argv.next().ok_or("--policy needs a value")?),
+            "--stream" => stream = true,
+            "--describe" => describe = true,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            other if other.starts_with("--") => return Err(format!("unknown argument {other:?}")),
+            // A bare word is the prompt, the way `silk-cli run` takes it.
+            other => {
+                prompt = Some(match prompt {
+                    None => other.to_string(),
+                    Some(existing) => format!("{existing} {other}"),
+                });
+            }
+        }
+    }
+    // The policy this run answers under: `--policy`, else the one the
+    // compile baked in.
+    let effective_policy = policy
+        .clone()
+        .or_else(|| engine_run::spec().silk_policy.clone())
+        .unwrap_or_else(|| "deny-all".to_string());
+    if describe {
+        weave_silk::compiled::configure_sidecars_from_exe();
+        let parsed = weave_silk::compiled::CompiledPolicy::parse(&effective_policy)?;
+        let host = weave_silk::compiled::CompiledSilkHost::start(parsed, None)?;
+        let mut value = engine_run::describe();
+        value["silk"] = serde_json::json!(true);
+        value["policy"] = serde_json::json!(effective_policy);
+        value["license"] = serde_json::json!("AGPL-3.0-only");
+        value["excluded_tools"] = serde_json::json!(["place_node", "connect", "node_dev_*"]);
+        value["native_tools"] = serde_json::json!(host.native_tool_names());
+        println!("{value}");
+        let _ = host.shutdown();
+        return Ok(());
+    }
+    let text = match input.as_deref() {
+        Some("-") => read_stdin()?,
+        Some(path) => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
+        None => {
+            // A pipe is the caller's word; a terminal is nobody's.
+            if std::io::stdin().is_terminal() {
+                String::new()
+            } else {
+                read_stdin()?
+            }
+        }
+    };
+    let args = arguments(&text)?;
+    let out = engine_run::evaluate_silk(args, prompt, policy, stream)?;
+    let mut object = serde_json::Map::new();
+    for (name, value) in &out.outputs {
+        object.insert(name.clone(), engine_run::value_to_json(value));
+    }
+    let text = serde_json::to_string_pretty(&Json::Object(object)).unwrap_or_else(|_| "{}".into());
+    match output {
+        Some(path) => {
+            std::fs::write(&path, format!("{text}\n")).map_err(|e| format!("{path}: {e}"))?;
+        }
+        None => {
+            println!("{text}");
+        }
+    }
+    let _ = std::io::stdout().flush();
+    eprintln!(
+        "silk: {} native tool(s), shutdown {}",
+        out.native_tools.len(),
+        if out.shutdown_ok { "complete" } else { "incomplete" }
+    );
+    Ok(())
+}
+
+/// The caller's values: a JSON object of boundary input names, or -- with
+/// nothing to read -- the graph's own defaults.
+fn arguments(text: &str) -> Result<IndexMap<String, Value>, String> {
+    let mut out = engine_run::default_inputs();
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(out);
+    }
+    let parsed: Json = serde_json::from_str(text).map_err(|e| format!("--input is not JSON: {e}"))?;
+    let Json::Object(map) = parsed else {
+        return Err("--input is a JSON object of the graph's inputs".into());
+    };
+    let spec_inputs = &engine_run::spec().inputs;
+    for (name, value) in map {
+        let Some(port) = spec_inputs.iter().find(|p| p.name == name) else {
+            let known: Vec<&str> = spec_inputs.iter().map(|p| p.name.as_str()).collect();
+            return Err(format!("{name:?} is not an input of this graph; it has {known:?}"));
+        };
+        let converted = engine_run::value_from_json_for_datatype(&value, &port.datatype)?;
+        out.insert(name, converted);
+    }
+    Ok(out)
+}
+
+fn read_stdin() -> Result<String, String> {
+    let mut text = String::new();
+    std::io::stdin().read_to_string(&mut text).map_err(|e| format!("stdin: {e}"))?;
+    Ok(text)
+}
+
+fn fail(message: &str) -> ExitCode {
+    let error = serde_json::json!({"ok": false, "error": message});
+    eprintln!("{error}");
+    eprintln!("{USAGE}");
+    ExitCode::from(1)
+}
+"#;
+
 fn main_source(plan: &CompilePlan) -> String {
-    MAIN_SOURCE.replace("{{CRATE}}", &plan.artifact_name)
+    // An M7.1 executable also takes a prompt, a policy and `--stream`.
+    let source = if has_silk(plan) { MAIN_SILK_SOURCE } else { MAIN_SOURCE };
+    source.replace("{{CRATE}}", &plan.artifact_name)
 }
 
 // --- lib --------------------------------------------------------------------

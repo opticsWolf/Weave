@@ -15,7 +15,7 @@ use serde_json::{json, Value as J};
 
 use weave_dev::compile::{
     analyze, format_diagnostics_json, format_diagnostics_text, AnalyzeError, CompileOptions, CompilePlan,
-    CompileTarget, DiagSeverity, KernelClass, Suite, EX_UNSUPPORTED,
+    CompileTarget, DecisionPolicy, DiagSeverity, KernelClass, Suite, EX_UNSUPPORTED,
 };
 
 // --- a `.weave` file on disk ------------------------------------------------
@@ -699,9 +699,34 @@ fn silk_features_and_the_app_target_are_scheduled() {
     let tmp = TempDir::new("gates");
     let path = tmp.write("sum.weave", &sum_graph().text());
 
+    // M7.1: an `exe` with Silk needs a policy, and refuses to compile without one.
     let diags =
         refusal(&CompileOptions { features: vec!["silk".into()], ..options(&path, CompileTarget::Exe) });
     assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
+    assert!(diags[0].message.contains("--policy"), "{}", diags[0].message);
+
+    // With one, the same graph compiles and says what the licence is.
+    let with_policy = CompileOptions {
+        features: vec!["silk".into()],
+        policy: Some("deny-all".into()),
+        ..options(&path, CompileTarget::Exe)
+    };
+    let plan = analyze(&with_policy).expect("a pure-compute graph compiles with Silk linked");
+    assert!(plan.suites.contains(&Suite::Silk), "the runtime is linked: {:?}", plan.suites);
+    assert_eq!(plan.silk_policy, Some(DecisionPolicy::DenyAll));
+    assert!(plan.diagnostics.iter().any(|d| d.code == "WC_LICENSE"));
+
+    // Only `exe` links Silk in M7.1: `lib`, `node` and `wasm` say so.
+    for target in [CompileTarget::Lib, CompileTarget::Node, CompileTarget::Wasm] {
+        let opts = CompileOptions {
+            features: vec!["silk".into()],
+            policy: Some("deny-all".into()),
+            ..options(&path, target)
+        };
+        let diags = refusal(&opts);
+        assert_eq!(codes(&diags), ["WC001"], "{target:?}: {diags:#?}");
+        assert!(diags[0].message.contains("only supported for `--target exe`"), "{}", diags[0].message);
+    }
 
     let diags = refusal(&options(&path, CompileTarget::App));
     assert_eq!(codes(&diags), ["WC005", "WC001"], "no mirrors, then M7.2: {diags:#?}");
@@ -712,6 +737,13 @@ fn silk_features_and_the_app_target_are_scheduled() {
     let unknown_feat =
         CompileOptions { features: vec!["bogus".into()], ..options(&path, CompileTarget::Exe) };
     assert_eq!(codes(&refusal(&unknown_feat)), ["WC001"], "unknown --features refused");
+
+    // `--policy` without Silk asks for a feature the compile does not have.
+    let stray_policy =
+        CompileOptions { policy: Some("deny-all".into()), ..options(&path, CompileTarget::Exe) };
+    let diags = refusal(&stray_policy);
+    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
+    assert!(diags[0].message.contains("--features silk"), "{}", diags[0].message);
 }
 
 #[test]
@@ -787,5 +819,235 @@ fn a_missing_graph_is_an_io_error() {
     match analyze(&opts) {
         Err(AnalyzeError::Io(why)) => assert!(why.contains("no-such-graph.weave"), "{why}"),
         other => panic!("expected an io error, got {other:?}"),
+    }
+}
+
+// --- M7.1: Silk in a compiled `exe` -----------------------------------------
+
+/// `prompt_agent_chat.weave` as a test graph: endpoint -> model -> agent,
+/// a prompt pulsing the agent's `run`, and the agent's `events` feeding a
+/// chat display and a hook monitor. No panels: an `exe` infers its boundary.
+fn silk_graph() -> Graph {
+    Graph::new()
+        .node(
+            Node::new("n_endpoint", "silk.endpoint")
+                .titled("Endpoint")
+                .ports(
+                    &[("provider", "string"), ("base_url", "string"), ("credential", "string")],
+                    &[("endpoint", "endpoint")],
+                )
+                .param("provider", json!("lmstudio"))
+                .param("base_url", json!("http://127.0.0.1:1234/v1"))
+                .param("credential", json!("LMSTUDIO_API_KEY")),
+        )
+        .node(
+            Node::new("n_model", "silk.model")
+                .titled("Model")
+                .ports(
+                    &[
+                        ("endpoint", "endpoint"),
+                        ("model", "string"),
+                        ("context_max", "int"),
+                        ("context_length", "int"),
+                        ("supports_tools", "bool"),
+                    ],
+                    &[("model_obj", "model_handle")],
+                )
+                .param("model", json!("qwen3-8b"))
+                .param("context_max", json!(131072))
+                .param("context_length", json!(8192))
+                .param("supports_tools", json!(true)),
+        )
+        .node(
+            Node::new("n_agent", "silk.agent")
+                .titled("Agent")
+                .ports(
+                    &[
+                        ("model_obj", "model_handle"),
+                        ("toolset", "silk_toolset"),
+                        ("role", "silk_role"),
+                        ("system_prompt", "string"),
+                        ("user_prompt", "string"),
+                        ("inbox", "agent_message"),
+                        ("run", "exec"),
+                        ("permissions", "file_permissions"),
+                        ("budget", "string"),
+                        ("classifier", "silk_classifier"),
+                    ],
+                    &[
+                        ("response", "string"),
+                        ("outbox", "agent_message"),
+                        ("events", "events"),
+                        ("done", "exec"),
+                    ],
+                )
+                .param("budget", json!("")),
+        )
+        .node(
+            Node::new("n_prompt", "silk.prompt")
+                .titled("Prompt")
+                .ports(&[], &[("prompt", "string"), ("chat", "exec")]),
+        )
+        .node(Node::new("n_chat", "silk.chat_display").titled("Chat").ports(&[("event", "events")], &[]))
+        .node(
+            Node::new("n_hooks", "silk.hook_monitor")
+                .titled("Hooks")
+                .ports(&[("event", "events")], &[("counts", "dict")]),
+        )
+        .wire("n_endpoint", "endpoint", "n_model", "endpoint")
+        .wire("n_model", "model_obj", "n_agent", "model_obj")
+        .wire("n_prompt", "chat", "n_agent", "run")
+        .wire("n_agent", "events", "n_chat", "event")
+        .wire("n_agent", "events", "n_hooks", "event")
+}
+
+fn silk_options(graph: &Path, policy: &str) -> CompileOptions {
+    CompileOptions {
+        features: vec!["silk".into()],
+        policy: Some(policy.into()),
+        ..options(graph, CompileTarget::Exe)
+    }
+}
+
+#[test]
+fn a_prompt_agent_chat_graph_compiles_with_silk() {
+    let tmp = TempDir::new("silk-graph");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
+    let plan = analyze(&silk_options(&path, "deny-all")).expect("the fixture compiles with Silk");
+
+    assert!(plan.suites.contains(&Suite::Silk), "{:?}", plan.suites);
+    assert_eq!(plan.silk_policy, Some(DecisionPolicy::DenyAll));
+    assert!(plan.is_buildable(), "{:?}", plan.diagnostics);
+    let license =
+        plan.diagnostics.iter().find(|d| d.code == "WC_LICENSE").expect("the AGPL notice is emitted");
+    assert_eq!(license.severity, DiagSeverity::Info);
+    assert!(license.message.contains("AGPL-3.0-only"), "{}", license.message);
+
+    // Every node of the fixture survives: nothing is dead code.
+    let uids: Vec<&str> = plan.graph.nodes.iter().map(|n| n.uid.as_str()).collect();
+    assert_eq!(uids, ["n_endpoint", "n_model", "n_agent", "n_prompt", "n_chat", "n_hooks"]);
+    for node in &plan.graph.nodes {
+        assert_eq!(node.class, KernelClass::Silk, "{}", node.uid);
+        assert_eq!(node.suite, Some(Suite::Silk), "{}", node.uid);
+    }
+
+    // The boundary is inferred: the endpoint's and model's parameters are
+    // inputs, the agent's response and a monitor's counts are outputs.
+    let inputs: Vec<&str> = plan.graph.inputs.iter().map(|p| p.name.as_str()).collect();
+    for wanted in ["provider", "base_url", "credential", "model"] {
+        assert!(inputs.contains(&wanted), "{wanted} in {inputs:?}");
+    }
+    let outputs: Vec<&str> = plan.graph.outputs.iter().map(|p| p.name.as_str()).collect();
+    assert!(outputs.contains(&"response"), "{outputs:?}");
+    assert!(outputs.contains(&"counts"), "{outputs:?}");
+
+    // The schedule runs the config nodes before the agent that reads them.
+    let level = |uid: &str| plan.schedule.level_of(uid).unwrap_or_else(|| panic!("{uid} scheduled"));
+    assert!(level("n_endpoint") < level("n_model"), "{:?}", plan.schedule.levels);
+    assert!(level("n_model") < level("n_agent"), "{:?}", plan.schedule.levels);
+}
+
+#[test]
+fn the_real_prompt_agent_chat_fixture_compiles_with_silk() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
+    if !fixture.is_file() {
+        // The Silk submodule is not checked out here.
+        return;
+    }
+    let opts = silk_options(&fixture, "deny-all");
+    let plan = analyze(&opts).expect("the real fixture compiles with Silk");
+    assert!(plan.suites.contains(&Suite::Silk));
+    assert!(plan.diagnostics.iter().any(|d| d.code == "WC_LICENSE"));
+    let classes: Vec<&str> = plan.graph.nodes.iter().map(|n| n.class_name.as_str()).collect();
+    for wanted in
+        ["silk.endpoint", "silk.model", "silk.agent", "silk.prompt", "silk.chat_display", "silk.hook_monitor"]
+    {
+        assert!(classes.contains(&wanted), "{wanted} survives: {classes:?}");
+    }
+}
+
+#[test]
+fn silk_policy_modes_parse_and_the_others_are_refused() {
+    let tmp = TempDir::new("silk-policy");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
+
+    let grants = analyze(&silk_options(&path, "grants-file:grants.json")).expect("a grants file");
+    assert_eq!(grants.silk_policy, Some(DecisionPolicy::GrantsFile(PathBuf::from("grants.json"))));
+
+    let stdio = analyze(&silk_options(&path, "stdio")).expect("stdio is a policy");
+    assert_eq!(stdio.silk_policy, Some(DecisionPolicy::Stdio));
+
+    let diags = refusal(&silk_options(&path, "foo"));
+    assert_eq!(codes(&diags), ["WC001"], "{diags:#?}");
+    assert!(diags[0].message.contains("deny-all"), "{}", diags[0].message);
+
+    let diags = refusal(&silk_options(&path, "grants-file:  "));
+    assert_eq!(codes(&diags), ["WC001"], "a grants file needs a path: {diags:#?}");
+
+    // The plan serializes its policy the way `--policy` spells it.
+    assert_eq!(DecisionPolicy::DenyAll.as_str(), "deny-all");
+    assert_eq!(DecisionPolicy::GrantsFile(PathBuf::from("g.json")).as_str(), "grants-file:g.json");
+    assert_eq!(DecisionPolicy::parse("STDIO"), Ok(DecisionPolicy::Stdio));
+}
+
+#[test]
+fn v6_silk_classes_stay_refused_with_silk_features() {
+    let tmp = TempDir::new("silk-v6");
+    let graph = Graph::new()
+        .node(Node::new("n_agent", "SilkAgentNode"))
+        .node(Node::new("n_gguf", "GGUFLNode"))
+        .node(Node::new("n_prompt", "silk.prompt").ports(&[], &[("prompt", "string")]));
+    let path = tmp.write("v6.weave", &graph.text());
+    let diags = refusal(&silk_options(&path, "deny-all"));
+    assert_eq!(codes(&diags), ["WC006", "WC006"], "V6 Silk stays refused: {diags:#?}");
+    assert_eq!(diags[0].node_uid.as_deref(), Some("n_agent"));
+    assert!(diags[0].message.contains("silk.agent"), "{}", diags[0].message);
+    assert!(diags[1].message.contains("silk.gguf_loader"), "{}", diags[1].message);
+}
+
+#[test]
+fn an_m7_1_project_links_weave_silk_and_tokio() {
+    let tmp = TempDir::new("silk-manifest");
+    let path = tmp.write("prompt_agent_chat.weave", &silk_graph().text());
+    let opts = silk_options(&path, "deny-all");
+    let plan = analyze(&opts).expect("the fixture compiles");
+    let out = tmp.path().join("silk-proj");
+    let emitted =
+        weave_dev::compile::codegen::emit_project(&plan, &out, &opts).expect("the project is emitted");
+    assert!(emitted.files.iter().any(|f| f.ends_with("src/main.rs")));
+
+    let manifest = fs::read_to_string(out.join("Cargo.toml")).expect("the manifest");
+    assert!(manifest.contains("weave-silk = { path = "), "{manifest}");
+    let silk_line = manifest
+        .lines()
+        .find(|line| line.starts_with("weave-silk"))
+        .unwrap_or_else(|| panic!("a `weave-silk` dependency:\n{manifest}"));
+    assert!(!silk_line.contains("features"), "headless: no feature set is asked for:\n{silk_line}");
+    assert!(manifest.contains("tokio = { version = \"1.53\""), "{manifest}");
+    for absent in ["gpui", "lace", "silk-gpui", "weave-gpui-ext"] {
+        assert!(!manifest.contains(absent), "`{absent}` is not a dependency:\n{manifest}");
+    }
+
+    let spec: J =
+        serde_json::from_str(&fs::read_to_string(out.join("src/graph_spec.json")).expect("the spec"))
+            .expect("the spec is JSON");
+    assert_eq!(spec["silk_policy"], json!("deny-all"));
+    assert_eq!(spec["nodes"].as_array().map(|n| n.len()), Some(6));
+
+    let main = fs::read_to_string(out.join("src/main.rs")).expect("the entry point");
+    for wanted in ["--prompt", "--policy", "--stream", "AGPL-3.0-only", "excluded_tools"] {
+        assert!(main.contains(wanted), "{wanted} in the Silk CLI:\n{main}");
+    }
+
+    // A pure-compute compile is untouched: no `weave-silk`, no `tokio`.
+    let plain_path = tmp.write("sum.weave", &sum_graph().text());
+    let plain_opts = options(&plain_path, CompileTarget::Exe);
+    let plain = analyze(&plain_opts).expect("a pure-compute graph compiles");
+    let plain_out = tmp.path().join("plain-proj");
+    weave_dev::compile::codegen::emit_project(&plain, &plain_out, &plain_opts).expect("the project");
+    let manifest = fs::read_to_string(plain_out.join("Cargo.toml")).expect("the manifest");
+    for absent in ["weave-silk", "tokio", "silk"] {
+        assert!(!manifest.contains(absent), "`{absent}` is not in a pure-compute build:\n{manifest}");
     }
 }
