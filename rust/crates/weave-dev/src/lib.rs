@@ -21,6 +21,7 @@ use serde_json::Value as Json;
 use weave_lint::{Finding, Severity};
 use weave_plugin::ProviderKind;
 
+pub mod compile;
 pub mod lang;
 pub use lang::Lang;
 

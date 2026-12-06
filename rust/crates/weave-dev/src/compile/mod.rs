@@ -1,0 +1,366 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `weave-dev compile`: a `.weave` graph turned into a standalone artifact
+//! (`docs/M7_COMPILER_PLAN.md`).
+//!
+//! This module is the compiler *frontend*: stages 1-4 of the plan's §5
+//! pipeline -- load and verify, capability check, boundary resolution and
+//! pruning, static schedule and the minimal crate set. It reads a graph,
+//! refuses what the target cannot run (§3), works out the ports the caller
+//! drives it through, and hands code generation a [`CompilePlan`]. Nothing
+//! here invokes `cargo`, and nothing here depends on Silk, GPUI or Python:
+//! the whole check must finish in well under 100 ms so a refusal never
+//! costs a build.
+//!
+//! Every refusal is a [`Diagnostic`], and a graph is checked in one pass:
+//! a file with five unsupported nodes reports all five (§6).
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+pub mod classify;
+pub mod ir;
+
+pub use ir::{
+    BoundaryPort, CompiledGraph, GraphEdge, GraphNode, IoEntry, IoManifest, KernelClass, Schedule,
+    StaticPluginSpec, Suite,
+};
+
+/// The exit code every refused compile uses (§6): the graph was read and
+/// refused before `cargo` ran.
+pub const EX_UNSUPPORTED: u8 = 2;
+
+/// What a compiled graph becomes (§7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum CompileTarget {
+    /// A CLI reading JSON or Arrow on stdin and writing its outputs.
+    #[default]
+    Exe,
+    /// A C-ABI static library with one `evaluate(inputs, outputs)` entry.
+    Lib,
+    /// A `cdylib` collapsing the subgraph into one reusable Weave node.
+    Node,
+    /// A `wasm32-wasip2` component.
+    Wasm,
+    /// A standalone GPUI desktop app (M7.2).
+    App,
+}
+
+impl CompileTarget {
+    pub fn parse(text: &str) -> Option<CompileTarget> {
+        Some(match text.trim().to_ascii_lowercase().as_str() {
+            "exe" => CompileTarget::Exe,
+            "lib" => CompileTarget::Lib,
+            "node" => CompileTarget::Node,
+            "wasm" => CompileTarget::Wasm,
+            "app" => CompileTarget::App,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CompileTarget::Exe => "exe",
+            CompileTarget::Lib => "lib",
+            CompileTarget::Node => "node",
+            CompileTarget::Wasm => "wasm",
+            CompileTarget::App => "app",
+        }
+    }
+
+    /// `true` for the four targets a class 4 node is refused on (§3).
+    pub fn is_headless(self) -> bool {
+        !matches!(self, CompileTarget::App)
+    }
+}
+
+/// The contract a `--target wasm` component exports (§7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum WitContract {
+    /// `weave:node@1.3`, a node of the graph.
+    #[default]
+    Node,
+    /// `weave:fn@1.0`, a function.
+    Fn,
+}
+
+impl WitContract {
+    pub fn parse(text: &str) -> Option<WitContract> {
+        Some(match text.trim().to_ascii_lowercase().as_str() {
+            "node" => WitContract::Node,
+            "fn" => WitContract::Fn,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WitContract::Node => "node",
+            WitContract::Fn => "fn",
+        }
+    }
+}
+
+/// Everything the command line says about one compile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// The `.weave` file to compile.
+    pub graph_path: PathBuf,
+    pub target: CompileTarget,
+    /// The artifact's path (default `./dist/<graph-stem>`).
+    pub out: Option<PathBuf>,
+    /// The artifact/crate identifier (default the graph file's stem).
+    pub name: Option<String>,
+    /// `--features`: only `silk` exists, and it is M7.1/M7.2.
+    pub features: Vec<String>,
+    pub wit: WitContract,
+    /// An explicit input/output mapping (see [`IoManifest`]).
+    pub io_manifest: Option<PathBuf>,
+    /// Fire each `Action`-gated saver once per headless evaluation.
+    pub headless_actions: bool,
+    /// `--target app`: expose top-level inputs and displays with no mirror.
+    pub auto_surface: bool,
+    /// M7.1 Silk `exe`: `deny-all` | `grants-file:<path>` | `stdio`.
+    pub policy: Option<String>,
+    /// Skip LTO and release optimizations.
+    pub debug: bool,
+    /// Validate and plan only; write nothing.
+    pub check_only: bool,
+    /// Write the generated project here without building it.
+    pub emit_project: Option<PathBuf>,
+    /// Machine-readable diagnostics and metadata.
+    pub json: bool,
+    /// Where `cargo` builds (a shared cache by default).
+    pub target_dir: Option<PathBuf>,
+    /// Folders holding `weave-plugin.toml` files to resolve unknown classes.
+    pub plugin_roots: Vec<PathBuf>,
+}
+
+/// How bad a [`Diagnostic`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiagSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+impl DiagSeverity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DiagSeverity::Error => "error",
+            DiagSeverity::Warning => "warning",
+            DiagSeverity::Info => "info",
+        }
+    }
+}
+
+/// One refusal or note about one node (or about the graph as a whole when
+/// it names no node).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Diagnostic {
+    /// `WC001`..`WC006`, `WC_PARSE`, `WC_CYCLE`, `WC_PRUNED`, ...
+    pub code: String,
+    pub severity: DiagSeverity,
+    pub node_uid: Option<String>,
+    pub node_class: Option<String>,
+    pub node_title: Option<String>,
+    pub message: String,
+    /// What to do about it.
+    pub fix: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn new(code: &str, severity: DiagSeverity, message: impl Into<String>) -> Diagnostic {
+        Diagnostic {
+            code: code.into(),
+            severity,
+            node_uid: None,
+            node_class: None,
+            node_title: None,
+            message: message.into(),
+            fix: None,
+        }
+    }
+
+    /// An error about the graph as a whole.
+    pub fn error(code: &str, message: impl Into<String>) -> Diagnostic {
+        Diagnostic::new(code, DiagSeverity::Error, message)
+    }
+
+    /// The same diagnostic, pinned to the node it is about.
+    pub fn at(mut self, uid: &str, class_name: &str, title: &str) -> Diagnostic {
+        self.node_uid = Some(uid.into());
+        self.node_class = Some(class_name.into());
+        self.node_title = Some(title.into());
+        self
+    }
+
+    /// The same diagnostic, with its fix hint.
+    pub fn fixing(mut self, fix: impl Into<String>) -> Diagnostic {
+        self.fix = Some(fix.into());
+        self
+    }
+}
+
+/// Stages 1-4's result: everything code generation needs, and nothing it
+/// has to ask the graph file for again (§5.3).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CompilePlan {
+    /// The crate/artifact name, sanitized (`my-graph`).
+    pub artifact_name: String,
+    /// The node kind's Rust type name (`MyGraph`).
+    pub kind_name: String,
+    pub target: CompileTarget,
+    pub wit: WitContract,
+    /// The surviving graph, with its state embedded.
+    pub graph: CompiledGraph,
+    /// Its static parallel plan.
+    pub schedule: Schedule,
+    /// The kernel crates to link: only the ones a surviving node needs.
+    pub suites: std::collections::BTreeSet<Suite>,
+    /// The Rust plugin crates compiled in.
+    pub static_plugins: Vec<StaticPluginSpec>,
+    /// `true` when a surviving node touches the filesystem (`--target wasm`
+    /// declares its preopens).
+    pub needs_fs: bool,
+    /// Infos and warnings (`WC_PRUNED`), in node order.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl CompilePlan {
+    /// `true` when nothing in the plan is an error, i.e. it may be built.
+    pub fn is_buildable(&self) -> bool {
+        !self.diagnostics.iter().any(|d| d.severity == DiagSeverity::Error)
+    }
+}
+
+/// Why `analyze` refused a graph.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AnalyzeError {
+    /// The file could not be read at all.
+    Io(String),
+    /// The graph was read and refused; every offending node is listed
+    /// (exit code [`EX_UNSUPPORTED`]).
+    Unsupported { diagnostics: Vec<Diagnostic> },
+}
+
+impl AnalyzeError {
+    /// The process exit code this refusal uses (§6).
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            AnalyzeError::Io(_) => 1,
+            AnalyzeError::Unsupported { .. } => EX_UNSUPPORTED,
+        }
+    }
+
+    /// The diagnostics this refusal reported (`WC001`-`WC006`, `WC_PARSE`,
+    /// `WC_CYCLE`), empty for an unreadable file.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        match self {
+            AnalyzeError::Io(_) => &[],
+            AnalyzeError::Unsupported { diagnostics } => diagnostics,
+        }
+    }
+}
+
+impl std::fmt::Display for AnalyzeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AnalyzeError::Io(why) => write!(f, "{why}"),
+            AnalyzeError::Unsupported { diagnostics } => {
+                let errors = diagnostics.iter().filter(|d| d.severity == DiagSeverity::Error).count();
+                write!(
+                    f,
+                    "the graph is unsupported ({errors} error(s) over {} diagnostic(s))",
+                    diagnostics.len()
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for AnalyzeError {}
+
+/// Run stages 1-4 on `opts.graph_path`: load, check every node against the
+/// target, resolve the boundary ports, prune what nothing needs, and plan
+/// the schedule and the crate set.
+pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
+    classify::analyze(opts)
+}
+
+/// The refusal as the plan's §6 shows it: one `error[CODE]:` heading per
+/// code, one `- node` line per offending node, its `fix:` line beneath.
+pub fn format_diagnostics_text(graph_path: &Path, target: CompileTarget, diags: &[Diagnostic]) -> String {
+    use std::fmt::Write as _;
+
+    let stem = graph_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut out = String::new();
+    // Grouped by code in first-seen order, so the first node's problem
+    // reads first and the count per code is exact.
+    let mut groups: Vec<(String, DiagSeverity, Vec<&Diagnostic>)> = Vec::new();
+    for diag in diags {
+        match groups.iter_mut().find(|(code, _, _)| *code == diag.code) {
+            Some((_, severity, items)) => {
+                if diag.severity < *severity {
+                    *severity = diag.severity;
+                }
+                items.push(diag);
+            }
+            None => groups.push((diag.code.clone(), diag.severity, vec![diag])),
+        }
+    }
+    for (code, severity, items) in groups {
+        // The heading names what the target refuses, the way §6 shows it; a
+        // diagnostic about the graph as a whole has no node count to state.
+        let nodes = items.iter().filter(|d| d.node_uid.is_some()).count();
+        if nodes == 0 {
+            let _ =
+                writeln!(out, "{}[{code}]: `{stem}` for `--target {}`", severity.as_str(), target.as_str());
+        } else {
+            let _ = writeln!(
+                out,
+                "{}[{code}]: target `{}` refuses {nodes} node(s) in `{stem}`",
+                severity.as_str(),
+                target.as_str()
+            );
+        }
+        for diag in items {
+            match (&diag.node_uid, &diag.node_class, &diag.node_title) {
+                (Some(uid), Some(class), Some(title)) => {
+                    let _ = writeln!(out, "  - node `{uid}` (`{class}` — \"{title}\"): {}", diag.message);
+                }
+                _ => {
+                    let _ = writeln!(out, "  - {}", diag.message);
+                }
+            }
+            if let Some(fix) = &diag.fix {
+                let _ = writeln!(out, "    fix: {fix}");
+            }
+        }
+    }
+    if out.is_empty() {
+        let _ = writeln!(out, "{}: `{}` compiles cleanly", target.as_str(), stem);
+    }
+    out
+}
+
+/// The same refusal for `--json`: the diagnostics whole, plus what a CI job
+/// needs to decide.
+pub fn format_diagnostics_json(
+    graph_path: &Path,
+    target: CompileTarget,
+    diags: &[Diagnostic],
+) -> serde_json::Value {
+    let errors = diags.iter().filter(|d| d.severity == DiagSeverity::Error).count();
+    serde_json::json!({
+        "format": "weave-compile-diagnostics-1",
+        "graph": graph_path.to_string_lossy(),
+        "target": target.as_str(),
+        "ok": errors == 0,
+        "errors": errors,
+        "diagnostics": diags,
+    })
+}
