@@ -1518,8 +1518,9 @@ checks that the slot is free after a clear).
 ### 11.1 `llama-server`
 
 This is a sidecar we do not build. §10.3 covers it. The plan for packaging (Phase 6, M8):
-an optional download in the installer, per backend (CUDA 12 / Vulkan / CPU), placed in
-`<install>/sidecars/llama-server/`.
+a **pinned sidecar manifest** (tested release tag + SHA-256 per backend: CUDA 12 / Vulkan /
+CPU, alongside `okf`), fetched via `weave-dev sidecar install` or an optional download in
+the installer and placed in `<install>/sidecars/llama-server/`.
 
 ### 11.2 `silk-onnx-serve` (new binary, ~2–2.5k lines)
 
@@ -2559,10 +2560,35 @@ Not in the suite, unlike §19.3's list:
 
 ### After Phase 5
 
-- **M-S10, new topologies** (R1): `SubAgent`, `GraphInvoke`, `Map`, `VerifyGate`,
-  `HumanGate`, `Debate`, `ContractNet`, `ModelRouter`, `OKFIngest`/`OKFQuery`/`OKFTools`,
-  `Memory`, `ToolLoader` node, `AcpAgent` worker, continuable subagents, MCP resources and
-  prompts.
+- **M-S10, new topologies & resource orchestration** (R1): `SubAgent`, `GraphInvoke`, `Map`,
+  `VerifyGate`, `HumanGate`, `Debate`, `ContractNet`, `ModelRouter`,
+  `OKFIngest`/`OKFQuery`/`OKFTools`, `Memory`, `ToolLoader` node, `AcpAgent` worker,
+  continuable subagents, MCP resources and prompts, and **VRAM telemetry + optional
+  `silk.vram_manager` node**:
+  - Extend `silk.runtime.status` (`RuntimeStatus`) to report per-sidecar PID, active device
+    (`cuda`/`vulkan`/`cpu`), loaded models, and resident/estimated VRAM across `llama-server`,
+    `silk-onnx-serve`, and `okf serve`.
+  - Keep loader GPU placement unchanged by default (no forced global CPU fallback); add
+    optional per-loader policy hooks and a dedicated **`silk.vram_manager`** node into which
+    loaders (`silk.gguf_loader`, `silk.onnx_loader`, `silk.embedder_loader`,
+    `silk.reranker_loader`, `silk.classifier_loader`) can be wired to view live VRAM usage
+    and explicitly decide what stays pinned on GPU, demotes to CPU, or unloads under
+    pressure (executed via `SilkRuntime`).
+- **Compiled Silk Targets (`M7.1` & `M7.2`, see [`docs/M7_COMPILER_PLAN.md`](M7_COMPILER_PLAN.md)):**
+  - `M7.1` (`weave-dev compile --target exe --features silk --policy ...`): headless
+    standalone Silk CLI executable linking `silk-runtime` + `silk-nodes` + `tokio`.
+  - `M7.2` (`weave-dev compile --target app --features silk`): standalone canvas-free GPUI
+    desktop `.exe` rendering mirrored surfaces plus full in-process Silk UI/runtime
+    (`AgentBodyView`, `PromptComposer`, `DecisionStrip`, `RunQueueView`,
+    `DecisionInboxDock`, `GrantManagerDock`, `macrame`, `gossamer-web`, MCP, WASM
+    `ToolLoader`), with three boundaries: (1) local ML/DB sidecars (`llama-server`,
+    `silk-onnx-serve`, `okf serve`) stay external (cloud-only graphs are a single `.exe`);
+    (2) canvas-editing (`place_node`, `connect`) and `node_dev_*` tools are disabled/excluded;
+    (3) statically linking Silk places the compiled executable under `AGPL-3.0-only`.
+- **Pre-M8 carry-over polish:** Align `silk-onnx-serve` vision-partner `max_length` when
+  both text and vision leases pin explicit lengths; wire `silk-cli run` / `acp` to live
+  `SilkRuntime` model clients (`--model` / `acp.toml`); run 3-OS GitHub Actions CI
+  (`windows`/`ubuntu`/`macos`) before M8 packaging.
 - **Phase 6 cutover** (§7.1, **Silk `v0.2.1` git-tag cutover Done 2026-12-05**):
   1. **Done:** Tagged Python Silk `origin/main` (`c85f21e`) as **`v0.1-python-archive`** and
      pushed the tag.
@@ -2577,8 +2603,9 @@ Not in the suite, unlike §19.3's list:
      `v0.2.1`.
   4. **Done (git-tag switch):** Switched `rust/crates/weave-silk/Cargo.toml` from local
      submodule path deps to `git = "https://github.com/opticsWolf/Silk", tag = "v0.2.1"`.
-     Removing the `weave/plugins/silk` submodule itself happens in M9 (alongside migrating
-     the v7 test fixture copies out of the submodule).
+     In M9: drop the `--legacy` loading path completely (no legacy Qt Silk graphs require
+     runtime support post-M9), migrate the 4 v7 fixture files & `fn-guest` out of the
+     submodule, and remove `weave/plugins/silk`.
 
 ---
 
@@ -2588,16 +2615,17 @@ Not in the suite, unlike §19.3's list:
 |---|---|---|---|---|
 | 1 | A second SQLite (rusqlite) enters the binary next to libsql (R5) | low | high (link failure or subtle corruption) | no `SqliteTaskStore`; `deny.toml` bans `rusqlite` in `silk-*` |
 | 2 | okfgraph upstream split slips (R4) | **mitigated** | medium | the split shipped in okfgraph 0.17.0; `vendored-okf-meta` is not needed |
-| 3 | Two `wasmtime` / `gpui-kit` / `tokio` versions in `weave-gpui.exe` | medium | medium (size, type mismatches across crates) | pin xtask in both CIs; bump in lockstep |
+| 3 | Two `wasmtime` / `gpui-kit` / `tokio` versions in `weave-gpui.exe` | medium | medium (size, type mismatches across crates) | pin xtask in both CIs; bump in lockstep (use gitignored local `.cargo/config.toml` `[patch]` during local UI dev) |
 | 4 | Streaming deltas flood `Flight` / the UI | medium | medium | coalescing at ≤ 30 Hz; throughput test |
 | 5 | `Flight` does not forward `Stream` frames downstream mid-run | unknown | high for ChatDisplay / HookMonitor | check in M-S0; finish in Weave before M-S9c |
 | 6 | Long agent runs hold Weave's compute threads and stall the graph | high if done the simple way | high | detached runs (§15.3, §17.3): an agent never holds an engine thread while it waits |
-| 7 | `llama-server` CLI and API drift (b11361+) | high over time | medium | a version check; a capability probe at start (`/props`); integration CI pinned to one build |
-| 8 | gossamer Rust port timeline | medium | low | MCP route first (R7) |
+| 7 | `llama-server` CLI and API drift (b11361+) | high over time | medium | version check + `/props` capability probe + pinned M8 sidecar manifest (tag + SHA-256 per backend) |
+| 8 | gossamer Rust port timeline | **mitigated** | low | shipped in-process via `gossamer-web 0.14` in Silk `v0.2.1` (R7) |
 | 9 | ACP crate churn | medium | low | isolated in `silk-acp`; pin exactly |
 | 10 | Parity gaps that hide in Qt code (behaviour inside `nodes/*.py`) | high | medium | read every node file for logic while writing its kind (Appendix B notes); parity scenarios |
 | 11 | Windows path edge cases in the sandbox | medium | high (escape) | §19.5 suite runs on Windows CI |
 | 12 | Scope creep from the master plan's new kinds | high | medium | R1: those are M-S10, outside the parity gate |
+| 13 | Unshared GPU VRAM across `llama-server` & `silk-onnx-serve` | medium | medium (OOM) | per-sidecar VRAM telemetry in `silk.runtime.status` + optional per-loader policy & `silk.vram_manager` governor node |
 
 ---
 
