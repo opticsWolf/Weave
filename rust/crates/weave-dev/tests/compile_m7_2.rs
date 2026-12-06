@@ -536,7 +536,6 @@ fn describe(exe: &Path, tmp: &TempDir) -> J {
 }
 
 #[test]
-#[ignore = "requires m72-app-shell merge (WeaveWindow::open_app / run_app / finish_compiled_session)"]
 fn compiled_pure_compute_app_builds_and_describes() {
     let tmp = TempDir::new("build-plain");
     let graph = tmp.write("compute_app.weave", &compute_app().text());
@@ -561,7 +560,6 @@ fn compiled_pure_compute_app_builds_and_describes() {
 }
 
 #[test]
-#[ignore = "requires m72-app-shell merge (WeaveWindow::open_app / run_app / finish_compiled_session)"]
 fn compiled_silk_app_builds_and_describes() {
     let tmp = TempDir::new("build-silk");
     let graph = tmp.write("prompt_agent_chat.weave", &prompt_agent_chat().text());

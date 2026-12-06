@@ -395,7 +395,7 @@ fn engine_run_source(plan: &CompilePlan) -> String {
     } else {
         source = source.replace("{{NODE_VALUES}}", "");
     }
-    if has_silk(plan) {
+    if has_silk(plan) && plan.target == CompileTarget::Exe {
         source = source.replace("{{SILK}}", SILK_RUN);
     } else {
         source = source.replace("{{SILK}}", "");
@@ -1130,9 +1130,9 @@ impl weave_core::node::Kernel for PluginKernel {
 /// The `--describe` fields only an app has: whether Silk is in the window,
 /// the licence it carries, the surfaces it renders, and the authoring tools
 /// a canvas-free build never offers (§4 M7.2).
-const APP_DESCRIBE: &str = r#"    value["silk"] = json!(spec().silk);
+const APP_DESCRIBE: &str = r#"    value["silk"] = json!(spec.silk);
     value["license"] = json!("AGPL-3.0-only");
-    value["surfaces"] = json!(spec()
+    value["surfaces"] = json!(spec
         .surfaces
         .iter()
         .map(|s| json!({"uid": s.uid, "title": s.title, "section": s.section, "order": s.order}))
@@ -1178,22 +1178,22 @@ pub fn app_config() -> weave_gpui::AppShellConfig {
 /// types, the compiled graph loaded into a native session, and -- in a Silk
 /// build -- Silk's runtime, its port types and its `silk.*` namespace.
 pub fn build_app_session({{SIG}}) -> Result<weave_view::Local, String> {
-    let mut catalog = catalog();
+    let {{CATALOG_MUT}}catalog = catalog();
 {{CATALOG}}    let declarations: Vec<weave_core::declaration::Declaration> = catalog
         .kinds()
         .into_iter()
         .filter_map(|kind| catalog.get(kind).map(|entry| entry.declaration.clone()))
         .collect();
-    let mut session =
+    let {{SESSION_MUT}}session =
         weave_control::native::NativeSession::new(std::sync::Arc::new(catalog), declarations);
     {
         let mut engine = session.engine.lock().map_err(|_| "the session's engine is poisoned")?;
 {{TYPES}}    }
-    use weave_control::Session as _;
+{{FINISH}}    use weave_control::Session as _;
     session
         .load(GRAPH_DOCUMENT)
         .map_err(|e| format!("the compiled graph does not load: {}", e.message))?;
-{{FINISH}}    let mut client = weave_view::Local::with_session(Box::new(session));
+    let {{CLIENT_MUT}}client = weave_view::Local::with_session(Box::new(session));
 {{EVALUATE}}    Ok(client)
 }
 "#;
@@ -1211,27 +1211,32 @@ fn app_session_source(plan: &CompilePlan) -> String {
     let mut source = String::from(APP_SESSION);
     if has_silk(plan) {
         source = source.replace("{{SIG}}", "runtime: std::sync::Arc<weave_silk::SilkRuntime>");
+        source = source.replace("{{CATALOG_MUT}}", "mut ");
         source = source
             .replace("{{CATALOG}}", "    weave_silk::attach_to_catalog(&mut catalog, runtime.clone());\n");
+        source = source.replace("{{SESSION_MUT}}", "");
         source = source.replace(
             "{{FINISH}}",
-            "    let session = weave_silk::runtime::finish_compiled_session(session, runtime)?;\n",
+            "    let mut session = weave_silk::runtime::finish_compiled_session(session, runtime)\n        .map_err(|e| format!(\"Silk session failed: {}\", e.message))?;\n",
         );
+        source = source.replace("{{CLIENT_MUT}}", "");
         source = source.replace("{{EVALUATE}}", "");
         source = source.replace("{{DOCKS}}", "true");
     } else {
         source = source.replace("{{SIG}}", "");
+        source = source.replace("{{CATALOG_MUT}}", "");
         source = source.replace("{{CATALOG}}", "");
+        source = source.replace("{{SESSION_MUT}}", "mut ");
         source = source.replace("{{FINISH}}", "");
+        source = source.replace("{{CLIENT_MUT}}", "mut ");
         source = source.replace("{{EVALUATE}}", APP_EVALUATE);
         source = source.replace("{{DOCKS}}", "false");
     }
     let mut types = String::new();
     if plan.suites.contains(&Suite::Stdlib) {
         types.push_str("        weave_stdlib::register_types(&mut engine.types);\n");
-    }
-    if has_silk(plan) {
-        types.push_str("        weave_silk::kinds::register_types(&mut engine.types);\n");
+    } else {
+        types.push_str("        let _ = &mut *engine;\n");
     }
     source.replace("{{TYPES}}", &types)
 }
