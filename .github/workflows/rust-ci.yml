@@ -1,0 +1,288 @@
+# Rust CI (RUST_MASTER_PLAN §6, M8).
+#
+# Three operating systems, because the things that break here are the things a
+# single Linux runner cannot see: GPUI's window links Wayland/Vulkan/XKB on
+# Linux, Objective-C frameworks on macOS, and Win32/Job Objects on Windows.
+# `rust/` builds headless by default (`default-members` leaves weave-gpui and
+# weave-silk out), so every GUI target is asked for by name.
+#
+# The second job holds the line the plan actually cares about: the M7 compiler
+# end-to-end suites (`compile_m7*`), which build real executables, and the
+# packaging scripts, which must at least stage and smoke-test a bundle.
+
+name: rust-ci
+
+on:
+  push:
+    branches: [main, dev, dev_rustify]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # A cold workspace is large (wasmtime, gpui, Silk); leave a little headroom on
+  # the runners' 14 GB.
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  rust-matrix:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # weave/plugins/silk is a submodule, and `weave-silk`'s git
+          # dependencies resolve per-machine.
+          submodules: recursive
+
+      - name: Install Linux window-system libraries
+        # gpui-kit and lace-gpui link Wayland, Vulkan, XKB, XCB, fontconfig and
+        # OpenSSL; a bare ubuntu-latest has none of them. This is the check that
+        # the Linux desktop build is real, not assumed.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      # ------------------------------------------------------------------ clippy
+      - name: clippy (weave-dev)
+        run: cargo clippy -p weave-dev --no-deps -- -D warnings
+
+      - name: clippy (weave-silk, headless)
+        run: cargo clippy -p weave-silk --no-deps -- -D warnings
+
+      - name: clippy (weave-silk with gpui)
+        run: cargo clippy -p weave-silk --features gpui --no-deps -- -D warnings
+
+      # ------------------------------------------------------------ core suites
+      - name: cargo test (kernel, control and view crates)
+        run: >
+          cargo test
+          -p weave-contracts
+          -p weave-core
+          -p weave-plugin
+          -p weave-stdlib
+          -p weave-numpy
+          -p weave-polars
+          -p veil-kernels
+          -p weave-control
+          -p weave-view
+          -p weave-provider
+          -p weave-silk
+
+      - name: cargo test (weave-dev library and compile surface)
+        run: cargo test -p weave-dev --lib --test compile
+
+      - name: cargo test (weave-dev sidecar manifest)
+        shell: bash
+        run: |
+          # tests/sidecar.rs lands with the pinned sidecar manifest
+          # (packaging/sidecars.json). Skip it with a visible warning until it is
+          # in the tree, so branches that predate the manifest stay green.
+          if [ -f crates/weave-dev/tests/sidecar.rs ]; then
+            cargo test -p weave-dev --test sidecar
+          else
+            echo "::warning::crates/weave-dev/tests/sidecar.rs is not in the tree yet; skipping the sidecar tests"
+          fi
+
+      # ------------------------------------------------------------- GPUI shell
+      # TestAppContext is headless, but the shell still links the real window
+      # stack, which is what makes this row worth running on all three OSes.
+      - name: cargo test (weave-silk extensions under gpui)
+        run: cargo test -p weave-silk --features gpui
+
+      - name: cargo test (weave-gpui app shell)
+        run: cargo test -p weave-gpui --test app_shell
+
+      - name: cargo test (weave-gpui app shell with Silk)
+        run: cargo test -p weave-gpui --features silk --test silk_app_shell
+
+      # -------------------------------------------------------- dependency gates
+      - name: dependency hygiene
+        shell: bash
+        # cargo tree --prefix none prints `name vX.Y.Z` per crate. The checks are
+        # on exact crate names: `^ort$` must not fire on `wasmtime-wasi-...`,
+        # and `^gpui` must not fire on `gpui-kit` when the question is
+        # "is GPUI linked into the headless compiler?" (it is not; it is `gpui`
+        # and `gpui-*` we ban there, so both spellings are spelled out).
+        run: |
+          set -euo pipefail
+
+          # $1 label, $2 package, $3 forbidden-name regex, rest: cargo tree args
+          hygiene() {
+            local label="$1" package="$2" forbidden="$3"
+            shift 3
+            echo "::group::$label ($package $*)"
+            local names hits
+            names="$(cargo tree -p "$package" "$@" --prefix none | awk 'NF >= 2 && $2 ~ /^v/ { print $1 }' | sort -u)"
+            if [ -z "$names" ]; then
+              echo "no crates resolved for $package" >&2
+              exit 1
+            fi
+            printf '  %s crates in the tree\n' "$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
+            hits="$(printf '%s\n' "$names" | grep -E "$forbidden" || true)"
+            if [ -n "$hits" ]; then
+              printf '::error::%s links forbidden crates:\n%s\n' "$label" "$hits" >&2
+              exit 1
+            fi
+            echo "  none of: $forbidden"
+            echo "::endgroup::"
+          }
+
+          # weave-dev is the headless compiler: no Silk, no GPUI, no ML runtimes,
+          # no Python.
+          hygiene "weave-dev stays headless" weave-dev \
+            '^(silk-.*|weave-silk|gpui|gpui-.*|lace|lace-.*|ort|ort-.*|lbug|pyo3|pyo3-.*)$'
+
+          # weave-gpui without `--features silk` links no Silk.
+          hygiene "weave-gpui without silk" weave-gpui \
+            '^(silk-.*|weave-silk)$'
+
+          # weave-silk's default (headless) build links none of the window stack,
+          # no ML runtime, no database, no Qt, no llama.cpp.
+          hygiene "weave-silk stays headless" weave-silk \
+            '^(gpui|gpui-.*|lace|lace-.*|ort|ort-.*|lbug|pyo3|pyo3-.*|rusqlite|libsqlite3-sys|qt.*|llama.*)$'
+
+  compiler-gates:
+    name: compiler gates (${{ matrix.os }})
+    needs: rust-matrix
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux window-system libraries
+        # `--target app` (M7.2) links the real GPUI window, so the compile suites
+        # need what the window needs.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      # ------------------------------------------------------- M7 compiler, end
+      # These build and run real executables, so they are the gate that the
+      # compiler still works rather than merely compiles.
+      - name: M7 compiler (exe, lib, node, wasm)
+        run: cargo test -p weave-dev --test compile_m7
+
+      - name: M7.1 compiler (headless Silk)
+        run: cargo test -p weave-dev --test compile_m7_1
+
+      - name: M7.2 compiler (standalone GPUI app)
+        run: cargo test -p weave-dev --test compile_m7_2
+
+      # ------------------------------------------------- packaging script gates
+      - name: packaging scripts are sh-syntax clean
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          bash -n packaging/stage.sh
+          bash -n packaging/linux/build-deb.sh
+          bash -n packaging/linux/build-appimage.sh
+          bash -n packaging/macos/build-dmg.sh
+
+      - name: packaging/stage.ps1 parses under PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: .
+        run: |
+          $errors = $null
+          $tokens = $null
+          $path = (Resolve-Path 'packaging/stage.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host "PARSE ERROR: $($_.Extent.StartLineNumber): $($_.Message)" }
+            throw "packaging/stage.ps1 has $($errors.Count) parse error(s)"
+          }
+          Write-Host "packaging/stage.ps1 parsed with 0 errors"
+
+      - name: staging dry run stages a bundle and smoke-tests it (Linux)
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          # A full GPUI release link is not what this gate is about: the staging
+          # script only needs two executables that answer `--help`. The real
+          # release workflow stages the real binaries.
+          cargo build --manifest-path rust/Cargo.toml -p weave-dev
+          stub="$(mktemp -d)"
+          cp rust/target/debug/weave-dev "$stub/weave-dev"
+          cp rust/target/debug/weave-dev "$stub/weave-gpui"
+          packaging/stage.sh --target-dir "$stub" --out-dir dist/weave-stage-smoke \
+            --version 0.0.0-ci --smoke-test --tarball
+          test -x dist/weave-stage-smoke/weave
+          test -x dist/weave-stage-smoke/weave-dev
+          test -f dist/weave-stage-smoke/README.txt
+          test -f dist/weave-stage-smoke/LICENSE
+          rm -rf "$stub" dist/weave-stage-smoke dist/weave-0.0.0-ci-linux-x86_64.tar.gz
+
+      - name: staging dry run stages a bundle and smoke-tests it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: .
+        run: |
+          # Same reasoning as the Linux gate: the script needs two binaries that
+          # answer `--help`, and the release workflow stages the real ones.
+          $ErrorActionPreference = "Stop"
+          cargo build --manifest-path rust/Cargo.toml -p weave-dev
+          $stub = Join-Path $env:RUNNER_TEMP "weave-stage-stub"
+          New-Item -ItemType Directory -Force -Path $stub | Out-Null
+          Copy-Item rust/target/debug/weave-dev.exe (Join-Path $stub "weave-dev.exe")
+          Copy-Item rust/target/debug/weave-dev.exe (Join-Path $stub "weave-gpui.exe")
+          & packaging/stage.ps1 -TargetDir $stub -OutDir dist/weave-stage-smoke `
+              -Version 0.0.0-ci -SmokeTest -Zip
+          if (-not (Test-Path dist/weave-stage-smoke/weave.exe)) { throw "bundle has no weave.exe" }
+          if (-not (Test-Path dist/weave-stage-smoke/weave-dev.exe)) { throw "bundle has no weave-dev.exe" }
+          if (-not (Test-Path dist/weave-stage-smoke/README.txt)) { throw "bundle has no README.txt" }
+          Remove-Item -Recurse -Force dist/weave-stage-smoke
+          Remove-Item -Force (Join-Path $stub "weave-dev.exe"), (Join-Path $stub "weave-gpui.exe")
+          Remove-Item -Recurse -Force $stub

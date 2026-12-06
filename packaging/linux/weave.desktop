@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Weave
+GenericName=Node Graph
+Comment=Synthesise workflows as node graphs and run them natively
+Exec=weave %f
+TryExec=weave
+Icon=weave
+Terminal=false
+Categories=Development;Science;
+MimeType=application/x-weave-graph;
+Keywords=node;graph;workflow;pipeline;dataflow;
+StartupNotify=true
+StartupWMClass=weave
