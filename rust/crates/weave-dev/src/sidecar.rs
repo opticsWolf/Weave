@@ -548,6 +548,14 @@ pub fn install_sidecar(opts: &InstallOptions) -> Result<Vec<InstallReceipt>, Sid
         if entry.is_pending() {
             return Err(SidecarError::Unpinned { name: entry.name.clone() });
         }
+        if !is_sha256_hex(&entry.sha256) {
+            return Err(SidecarError::Manifest {
+                message: format!(
+                    "{} {} {}: sha256 {:?} is not 64 lowercase hex characters (or {PENDING_PIN})",
+                    entry.name, entry.backend, entry.platform, entry.sha256
+                ),
+            });
+        }
         if !is_plain_dir_name(&entry.install_subdir) {
             return Err(SidecarError::UnsafeEntry {
                 name: entry.name.clone(),
@@ -578,6 +586,7 @@ fn select_entries<'a>(
     backend: Option<&str>,
     platform: &str,
 ) -> Result<Vec<&'a SidecarEntry>, SidecarError> {
+    let backend = backend.filter(|b| !b.eq_ignore_ascii_case("auto"));
     if name != "all" {
         if manifest.entries_of(name).is_empty() {
             return Err(SidecarError::UnknownSidecar { name: name.to_string() });
@@ -592,16 +601,28 @@ fn select_entries<'a>(
         };
     }
     let mut out: Vec<&SidecarEntry> = Vec::new();
+    let mut matched_explicit = backend.is_none();
     for entry_name in manifest.names() {
         let row = match backend {
-            Some(backend) => manifest.entry(entry_name, backend, platform),
+            Some(requested) => {
+                if let Some(found) = manifest.entry(entry_name, requested, platform) {
+                    matched_explicit = true;
+                    Some(found)
+                } else if manifest.entries_of(entry_name).iter().all(|e| e.backend != requested) {
+                    // Sidecars without a GPU backend matrix (e.g. `okf`'s `cli`) still
+                    // install alongside `llama-server --backend cuda12` under `install all`.
+                    manifest.entry(entry_name, default_backend(entry_name, platform), platform)
+                } else {
+                    None
+                }
+            }
             None => manifest.entry(entry_name, default_backend(entry_name, platform), platform),
         };
         if let Some(row) = row {
             out.push(row);
         }
     }
-    if out.is_empty() {
+    if out.is_empty() || !matched_explicit {
         return Err(match backend {
             Some(backend) => {
                 SidecarError::UnknownBackend { name: "all".to_string(), backend: backend.to_string() }

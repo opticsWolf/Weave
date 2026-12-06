@@ -184,6 +184,9 @@ jobs:
             case "${entry}" in
               *[Pp][Yy][Tt][Hh][Oo][Nn]*) continue ;;
             esac
+            if [ -e "${entry}/python" ] || [ -e "${entry}/python3" ] || [ -e "${entry}/python.exe" ]; then
+              continue
+            fi
             scrubbed="${scrubbed:+${scrubbed}:}${entry}"
           done
 

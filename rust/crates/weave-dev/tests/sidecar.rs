@@ -803,3 +803,71 @@ fn a_row_naming_a_path_outside_the_install_root_is_refused() {
     assert!(!install_root.exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn backend_auto_install_all_gpu_and_malformed_sha256_are_handled_cleanly() {
+    let dir = workspace("auto-and-malformed");
+    let llama_src = dir.join("llama.bin");
+    let okf_src = dir.join("okf.bin");
+    fs::write(&llama_src, b"llama-cuda12-bytes").unwrap();
+    fs::write(&okf_src, b"okf-cli-bytes").unwrap();
+    let llama_sha = sha256_file(&llama_src).unwrap();
+    let okf_sha = sha256_file(&okf_src).unwrap();
+
+    // 1. `--backend auto` resolves to the platform default (`vulkan` on linux-x86_64),
+    //    and `install all --backend cuda12` installs both `llama-server (cuda12)` AND `okf (cli)`.
+    let manifest_path = manifest_file(
+        &dir,
+        vec![
+            row("llama-server", "vulkan", "linux-x86_64", &file_url(&llama_src), &llama_sha, "raw", "llama-server"),
+            row("llama-server", "cuda12", "linux-x86_64", &file_url(&llama_src), &llama_sha, "raw", "llama-server"),
+            row("okf", "cli", "linux-x86_64", &file_url(&okf_src), &okf_sha, "raw", "okf"),
+        ],
+    );
+    let auto_root = dir.join("auto-install");
+    let receipts = install_sidecar(&InstallOptions {
+        name: "llama-server".into(),
+        backend: Some("auto".into()),
+        platform: Some("linux-x86_64".into()),
+        dir: Some(auto_root.clone()),
+        manifest: Some(manifest_path.clone()),
+        ..InstallOptions::default()
+    })
+    .expect("--backend auto resolves to default backend");
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].backend, "vulkan");
+
+    let all_root = dir.join("all-cuda-install");
+    let receipts = install_sidecar(&InstallOptions {
+        name: "all".into(),
+        backend: Some("cuda12".into()),
+        platform: Some("linux-x86_64".into()),
+        dir: Some(all_root.clone()),
+        manifest: Some(manifest_path),
+        ..InstallOptions::default()
+    })
+    .expect("install all --backend cuda12 installs llama-server (cuda12) and okf (cli)");
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(receipts[0].name, "llama-server");
+    assert_eq!(receipts[0].backend, "cuda12");
+    assert_eq!(receipts[1].name, "okf");
+    assert_eq!(receipts[1].backend, "cli");
+
+    // 2. A malformed (non-64-hex, non-PENDING_PIN) checksum fails BEFORE touching disk.
+    let bad_manifest = manifest_file(
+        &dir,
+        vec![row("okf", "cli", "linux-x86_64", "https://invalid.example/okf.bin", "not-a-sha", "raw", "okf")],
+    );
+    let bad_root = dir.join("bad-install");
+    let err = install_sidecar(&InstallOptions {
+        name: "okf".into(),
+        platform: Some("linux-x86_64".into()),
+        dir: Some(bad_root.clone()),
+        manifest: Some(bad_manifest),
+        ..InstallOptions::default()
+    })
+    .unwrap_err();
+    assert!(matches!(err, SidecarError::Manifest { .. }), "{err:?}");
+    assert!(!bad_root.exists());
+    let _ = fs::remove_dir_all(&dir);
+}

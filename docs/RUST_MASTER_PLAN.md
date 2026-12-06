@@ -415,7 +415,7 @@ Port all general-purpose `weave.library` nodes to pure Rust in `rust/crates/weav
          - whether a node was mid-compute.
        - **Not ported:**
          - the old pre-`facts` state of `AdvancedPathNode` / `TypeAdapterNode` (`legacy_facts`);
-         - `GenericDisplayNode`'s `on_stream` preview, which has no Rust hook yet.
+         - *(Ported in M8: `GenericDisplayNode` `on_stream` preview hook renders live upstream chunks mid-run.)*
        - **Differs from V6:** `MarkdownDisplayNode`'s HTML comes from the `markdown` crate, not V6's own converter, so it can differ in detail.
   2. **Phase 2b — `plugins/weave-numpy` (33 nodes) & `plugins/weave-polars` (3 nodes):** Port the NumPy and Polars suites natively to Rust (`weave-array` + `ndarray` + `realfft` + `statrs`, and `polars` + `calamine` + `rust_xlsxwriter` with native `$table` windowing in `weave-control`).
      - **Status: done.**

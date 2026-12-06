@@ -96,20 +96,8 @@ jobs:
           -p weave-provider
           -p weave-silk
 
-      - name: cargo test (weave-dev library and compile surface)
-        run: cargo test -p weave-dev --lib --test compile
-
-      - name: cargo test (weave-dev sidecar manifest)
-        shell: bash
-        run: |
-          # tests/sidecar.rs lands with the pinned sidecar manifest
-          # (packaging/sidecars.json). Skip it with a visible warning until it is
-          # in the tree, so branches that predate the manifest stay green.
-          if [ -f crates/weave-dev/tests/sidecar.rs ]; then
-            cargo test -p weave-dev --test sidecar
-          else
-            echo "::warning::crates/weave-dev/tests/sidecar.rs is not in the tree yet; skipping the sidecar tests"
-          fi
+      - name: cargo test (weave-dev library, compile surface and sidecar manifest)
+        run: cargo test -p weave-dev --lib --test compile --test sidecar
 
       # ------------------------------------------------------------- GPUI shell
       # TestAppContext is headless, but the shell still links the real window
