@@ -129,8 +129,30 @@ pub fn register_namespace(session: &mut NativeSession, runtime: Arc<SilkRuntime>
     session.register_namespace(NAMESPACE, move |method, params| handler(method, params))
 }
 
+/// [`register_namespace`] for a compiled app (`--target exe|app --features
+/// silk`, M7.1/M7.2): every method is the same one, except that
+/// `silk.catalog.tools` lists no tool a compiled, canvas-free app must not
+/// offer ([`crate::compiled::is_excluded_tool`]), so the toolbox the app
+/// draws and the tools an agent can call agree.
+pub fn register_compiled_namespace(session: &mut NativeSession, runtime: Arc<SilkRuntime>) -> Result<(), RpcError> {
+    let handler = compiled_namespace_handler(runtime);
+    session.register_namespace(NAMESPACE, move |method, params| handler(method, params))
+}
+
+/// The namespace a compiled app registers: [`namespace_handler`] with §8.5's
+/// canvas-editing and `node_dev_*` tools held back.
+pub fn compiled_namespace_handler(runtime: Arc<SilkRuntime>) -> NamespaceHandler {
+    Arc::new(move |method, params| call_with(&runtime, method, params, true))
+}
+
 /// One call: `method` is the part after `silk.`.
 pub fn call(runtime: &Arc<SilkRuntime>, method: &str, params: &J) -> Result<J, RpcError> {
+    call_with(runtime, method, params, false)
+}
+
+/// [`call`], with *compiled* choosing whether `silk.catalog.tools` holds the
+/// canvas-editing and `node_dev_*` tools back (§8.5).
+fn call_with(runtime: &Arc<SilkRuntime>, method: &str, params: &J, compiled: bool) -> Result<J, RpcError> {
     match method {
         "run_action" => run_action(runtime, params),
         "queue" => queue(runtime, params),
@@ -148,7 +170,7 @@ pub fn call(runtime: &Arc<SilkRuntime>, method: &str, params: &J) -> Result<J, R
         "transcript.fork" => transcript_fork(runtime, params),
         "transcript.export" => transcript_export(runtime, params),
         "transcript.purge" => transcript_purge(runtime, params),
-        "catalog.tools" => catalog_tools(runtime, params),
+        "catalog.tools" => catalog_tools(runtime, params, compiled),
         "catalog.hooks" => Ok(catalog_hooks()),
         other => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("unknown silk method {other:?}"))),
     }
@@ -624,7 +646,7 @@ fn transcript_purge(runtime: &Arc<SilkRuntime>, params: &J) -> Result<J, RpcErro
 /// *process's* catalog: what could be given to a run. The MCP half lists the
 /// sessions the supervisor holds (their tool count, not their names: a server's
 /// tools belong to its node's toolbox).
-fn catalog_tools(runtime: &Arc<SilkRuntime>, _params: &J) -> Result<J, RpcError> {
+fn catalog_tools(runtime: &Arc<SilkRuntime>, _params: &J, compiled: bool) -> Result<J, RpcError> {
     let mut groups: Vec<J> = Vec::new();
     // A state root that cannot be opened as a sandbox is not a tool catalog:
     // say nothing rather than name tools that cannot run.
@@ -633,6 +655,9 @@ fn catalog_tools(runtime: &Arc<SilkRuntime>, _params: &J) -> Result<J, RpcError>
             .tools
             .native_tools(Arc::new(sandbox))
             .iter()
+            // §8.5: a compiled, canvas-free app offers no graph-authoring tool
+            // and no `node_dev_*` tool — a window's editor owns those.
+            .filter(|tool| !(compiled && crate::compiled::is_excluded_tool(tool.name())))
             .map(|tool| {
                 json!({
                     "name": tool.name(),

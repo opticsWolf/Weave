@@ -48,6 +48,15 @@ pub struct Panel {
     pub kind: PanelKind,
     /// Kept, but off screen.
     pub hidden: bool,
+    /// The dock section a compiled app (`--target app`) lays this panel out
+    /// in (M7.2's layout hint): panels of one section share a pane, sections
+    /// sit side by side. `None` is the one default section, and is what
+    /// every panel the editor opens has; the JSON leaves the key out then,
+    /// so an editor's panels round-trip byte for byte.
+    pub section: Option<String>,
+    /// Where the panel sits among its section's panels, lowest first;
+    /// `None` keeps the order the panels are in.
+    pub order: Option<i32>,
 }
 
 impl Panel {
@@ -64,7 +73,7 @@ impl Panel {
     }
 
     fn to_json(&self) -> J {
-        match &self.kind {
+        let mut e = match &self.kind {
             PanelKind::Inspector { pinned } => {
                 let mut e = json!({"title": self.title, "name": self.key, "hidden": self.hidden, "pinned": pinned.is_some()});
                 if let Some(uid) = pinned {
@@ -73,7 +82,16 @@ impl Panel {
                 e
             }
             PanelKind::Mirror { uid } => json!({"node_uuid": uid, "title": self.title, "hidden": self.hidden}),
+        };
+        // The compiled app's layout hints, only when a panel has them: an
+        // editor's panels write exactly the keys they always did.
+        if let Some(section) = &self.section {
+            e["section"] = json!(section);
         }
+        if let Some(order) = self.order {
+            e["order"] = json!(order);
+        }
+        e
     }
 }
 
@@ -124,6 +142,13 @@ fn panel_state(panels: &[Panel], dock: &J, qt_dock: &J) -> J {
     state
 }
 
+/// The compiled app's layout hints in one panel's JSON, where it has them.
+fn layout_hints(e: &J) -> (Option<String>, Option<i32>) {
+    let section = e["section"].as_str().map(String::from);
+    let order = e["order"].as_i64().and_then(|n| i32::try_from(n).ok());
+    (section, order)
+}
+
 /// A panel state's panels, this app's arrangement and the Qt app's.
 fn read_panel_state(v: &J) -> Option<(Vec<Panel>, J, J)> {
     {
@@ -133,15 +158,26 @@ fn read_panel_state(v: &J) -> Option<(Vec<Panel>, J, J)> {
             let title = e["title"].as_str().unwrap_or(INSPECTOR).to_string();
             let key = e["name"].as_str().map(String::from).unwrap_or_else(|| format!("inspector:{title}"));
             let pinned = e["pinned_node_uuid"].as_str().filter(|_| e["pinned"].as_bool() != Some(false)).map(String::from);
-            panels.push(Panel { key, title, kind: PanelKind::Inspector { pinned }, hidden: e["hidden"].as_bool().unwrap_or(false) });
+            let (section, order) = layout_hints(e);
+            panels.push(Panel {
+                key,
+                title,
+                kind: PanelKind::Inspector { pinned },
+                hidden: e["hidden"].as_bool().unwrap_or(false),
+                section,
+                order,
+            });
         }
         for e in state.get("static").and_then(J::as_array).into_iter().flatten() {
             let Some(uid) = e["node_uuid"].as_str() else { continue };
+            let (section, order) = layout_hints(e);
             panels.push(Panel {
                 key: mirror_key(uid),
                 title: e["title"].as_str().unwrap_or(uid).to_string(),
                 kind: PanelKind::Mirror { uid: uid.to_string() },
                 hidden: e["hidden"].as_bool().unwrap_or(false),
+                section,
+                order,
             });
         }
         let get = |k: &str| state.get(k).cloned().unwrap_or(J::Null);
@@ -196,7 +232,14 @@ impl Panels {
         while self.get(&key).is_some() {
             key.push('+');
         }
-        self.panels.push(Panel { key: key.clone(), title, kind: PanelKind::Inspector { pinned: None }, hidden: false });
+        self.panels.push(Panel {
+            key: key.clone(),
+            title,
+            kind: PanelKind::Inspector { pinned: None },
+            hidden: false,
+            section: None,
+            order: None,
+        });
         key
     }
 
@@ -209,7 +252,14 @@ impl Panels {
             return (key, false);
         }
         let title = self.next_title(title);
-        self.panels.push(Panel { key: key.clone(), title, kind: PanelKind::Mirror { uid: uid.to_string() }, hidden: false });
+        self.panels.push(Panel {
+            key: key.clone(),
+            title,
+            kind: PanelKind::Mirror { uid: uid.to_string() },
+            hidden: false,
+            section: None,
+            order: None,
+        });
         (key, true)
     }
 
@@ -574,6 +624,63 @@ mod tests {
         assert_eq!(q.read_document(&J::Null, |_| true), None);
         assert_eq!(q.panels.len(), 1);
         assert!(q.layouts.is_empty());
+    }
+
+    #[test]
+    fn section_and_order_round_trip_and_stay_out_of_the_json_when_absent() {
+        // An editor's panels carry neither: their JSON is the one it always had.
+        let mut plain = Panels::with_inspector();
+        plain.mirror("n1", "Float");
+        assert_eq!(plain.panels[0].section, None);
+        assert_eq!(plain.panels[0].order, None);
+        let doc = plain.document_json(J::Null);
+        assert_eq!(doc["dynamic"][0], json!({"title": "Inspector", "name": "inspector:Inspector", "hidden": false, "pinned": false}));
+        assert_eq!(doc["static"][0], json!({"node_uuid": "n1", "title": "Float", "hidden": false}));
+        let mut back = Panels::default();
+        back.read_document(&doc, |_| true);
+        assert_eq!(back.panels, plain.panels, "and read back the same");
+
+        // A compiled app's panels carry the app's layout hints, which the file keeps.
+        let mut app = Panels::default();
+        app.panels.push(Panel {
+            key: mirror_key("n2"),
+            title: "Prompt".into(),
+            kind: PanelKind::Mirror { uid: "n2".into() },
+            hidden: false,
+            section: Some("inputs".into()),
+            order: Some(2),
+        });
+        app.panels.push(Panel {
+            key: mirror_key("n3"),
+            title: "Output".into(),
+            kind: PanelKind::Mirror { uid: "n3".into() },
+            hidden: false,
+            section: Some("outputs".into()),
+            order: Some(0),
+        });
+        let doc = app.document_json(J::Null);
+        assert_eq!(doc["static"][0]["section"], json!("inputs"));
+        assert_eq!(doc["static"][0]["order"], json!(2));
+        assert_eq!(doc["static"][1]["section"], json!("outputs"));
+        assert_eq!(doc["static"][1]["order"], json!(0));
+        let mut read = Panels::default();
+        read.read_document(&doc, |_| true);
+        assert_eq!(read.panels, app.panels, "section and order come back");
+        // An inspector keeps them too (a layout saved by an app's window).
+        let mut with_inspector = Panels::default();
+        with_inspector.panels.push(Panel {
+            key: "inspector:Inspector".into(),
+            title: "Inspector".into(),
+            kind: PanelKind::Inspector { pinned: None },
+            hidden: false,
+            section: Some("side".into()),
+            order: Some(7),
+        });
+        let doc = with_inspector.document_json(J::Null);
+        assert_eq!(doc["dynamic"][0]["section"], json!("side"), "the inspector writes its hints");
+        let mut read = Panels::default();
+        read.read_document(&doc, |_| true);
+        assert_eq!(read.panels, with_inspector.panels);
     }
 
     #[test]

@@ -105,6 +105,23 @@ pub fn finish_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> 
     Ok(session)
 }
 
+/// [`finish_session`] for a *compiled* app (`--target exe|app --features
+/// silk`, M7.1/M7.2): the same 23 port types and `silk.*` namespace, with
+/// `register_compiled_namespace`'s exclusion of §8.5's canvas-editing and
+/// `node_dev_*` tools.
+///
+/// The catalog is the caller's — `weave_control::native::host_catalog()` with
+/// [`attach_to_catalog`], or a host's own — so a compiled `main` builds its
+/// session exactly as a shell test does.
+pub fn finish_compiled_session(mut session: NativeSession, runtime: Arc<SilkRuntime>) -> Result<NativeSession, RpcError> {
+    {
+        let mut engine = session.engine.lock().unwrap_or_else(|e| e.into_inner());
+        crate::kinds::register_types(&mut engine.types);
+    }
+    crate::control::register_compiled_namespace(&mut session, runtime)?;
+    Ok(session)
+}
+
 /// A session with a plugin host *and* Silk in it: the sets under *roots* load
 /// through `plugins.*` into the same document as Silk's 38 kinds, so a plugin
 /// set's node and a Silk node are two nodes of one graph and wire to each other.

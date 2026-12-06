@@ -30,6 +30,10 @@
 //!   mirrors -- and the session layouts that put them back (Ctrl+1...9);
 //! * the toolbar (kit buttons): undo, redo, evaluate, fit, arrange, wire
 //!   style, copy, paste, delete, and the theme (palette, Basic or Neo).
+//! * a compiled graph as a standalone desktop application ([`app_shell`],
+//!   M7.2's `weave-dev compile --target app`): the graph's mirrored surfaces
+//!   are the whole UI, in the same dock, with an app bar (title, Run, theme,
+//!   extension-dock toggles) where the editor's toolbar and canvas would be.
 //!
 //! Every element a test needs carries a debug selector (`node:<uid>`,
 //! `port:<uid>:<in|out>:<name>`, `field:<name>`, `field:<name>:input`,
@@ -65,6 +69,7 @@ use serde_json::{json, Value as J};
 pub use weave_gpui_ext;
 pub use weave_view;
 
+pub mod app_shell;
 pub mod dock;
 pub mod file;
 pub mod group_dialog;
@@ -88,6 +93,7 @@ use weave_view::{
     Button as PointerButton, CanvasView, Client, Form, Metrics, Modifiers, Outcome, Point, Rect,
 };
 
+pub use app_shell::{AppShellConfig, AppSurface, run_app};
 pub use menu::{CanvasMenu, MenuItem, MenuTarget};
 use theme::{blend, highlight, mix_rgb, shift, state_visual, title_on, wire_fade, with_alpha, NodeTheme, Rgba};
 
@@ -628,6 +634,10 @@ pub struct WeaveWindow {
     ext_notice: Rc<std::cell::RefCell<Option<String>>>,
     /// The session file: where it is, Recent Files, the title shown.
     pub file: file::SessionFile,
+    /// M7.2: the compiled app this window is, when `--target app` opened it:
+    /// its title and the surfaces its dock is built from. `None` is Weave's
+    /// own editor window, canvas and all.
+    pub(crate) app: Option<app_shell::AppShellConfig>,
 }
 
 /// Tell every extension that the window *window_id* closed, once.
@@ -1031,6 +1041,7 @@ impl WeaveWindow {
             relaunch_intent: None,
             ext_notice: Rc::new(std::cell::RefCell::new(None)),
             file: file::SessionFile::default(),
+            app: None,
         }
     }
 
@@ -1211,10 +1222,13 @@ impl WeaveWindow {
 
     pub fn set_extensions(&mut self, extensions: weave_gpui_ext::ExtensionRegistry) {
         let mut open = BTreeMap::new();
+        let show_docks = self.app.as_ref().is_none_or(|app| app.show_ext_docks);
         for ext in extensions.dock_extensions() {
             let id = ext.id().to_string();
             let was = self.ext_open.get(&id).copied().unwrap_or_else(|| ext.default_open());
-            open.insert(id, was);
+            // A compiled app with no extension docks shows none of them,
+            // whatever its registry opens by default.
+            open.insert(id, was && show_docks);
         }
         self.ext_open = open;
         self.extensions = extensions;
@@ -5737,6 +5751,12 @@ impl Render for WeaveWindow {
         if self.window_closed.is_none() {
             self.observe_window_close(window, cx);
         }
+        // M7.2: a compiled app is no editor. Its own frame -- the app bar and
+        // the mirrored panels' dock, with no canvas in it -- replaces the
+        // toolbar, the canvas's actions and the file commands below.
+        if self.app.is_some() {
+            return self.render_app(window, cx);
+        }
         // The keymap: each canvas command's keys act while the canvas holds
         // the focus (not while a node's or a panel's input does).
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -5785,6 +5805,7 @@ impl Render for WeaveWindow {
             .on_action(cx.listener(|this, _: &file::OpenSession, window, cx| this.open_asking(window, cx)))
             .on_action(cx.listener(|this, _: &file::SaveSession, window, cx| this.save_then(None, window, cx)))
             .on_action(cx.listener(|this, _: &file::SaveSessionAs, window, cx| this.save_as_then(None, window, cx)))
+            .into_any_element()
     }
 }
 

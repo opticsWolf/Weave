@@ -78,15 +78,17 @@ pub use compiled::{
     CompiledPolicy, CompiledSilkHost, DEFAULT_TIMEOUT, DriveOptions, POLICIES, compiled_native_tools,
     configure_sidecars_from_exe, drive_graph, is_excluded_tool,
 };
-pub use control::{NAMESPACE, namespace_handler, register_namespace};
+pub use control::{
+    NAMESPACE, compiled_namespace_handler, namespace_handler, register_compiled_namespace, register_namespace,
+};
 pub use kinds::{
     SILK_TYPE_BASE, SilkKernelAdapter, SilkKernelHooks, declaration, declarations, is_legacy_v6_class,
     legacy_v6_reason, legacy_v6_replacement, register_catalog, register_types,
 };
 pub use live::{COALESCE_WINDOW, CoalescingDetachedLive, ContextLiveSink, json_to_value, value_to_json};
 pub use runtime::{
-    SilkHost, attach, attach_to_catalog, attached, detach, finish_session, native_session, process_host,
-    shutdown_attached,
+    SilkHost, attach, attach_to_catalog, attached, detach, finish_compiled_session, finish_session, native_session,
+    process_host, shutdown_attached,
 };
 #[cfg(feature = "plugins")]
 pub use runtime::native_plugins_session;
