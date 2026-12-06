@@ -4,14 +4,18 @@
 //! `weave-dev compile`: a `.weave` graph turned into a standalone artifact
 //! (`docs/M7_COMPILER_PLAN.md`).
 //!
-//! This module is the compiler *frontend*: stages 1-4 of the plan's §5
-//! pipeline -- load and verify, capability check, boundary resolution and
-//! pruning, static schedule and the minimal crate set. It reads a graph,
-//! refuses what the target cannot run (§3), works out the ports the caller
-//! drives it through, and hands code generation a [`CompilePlan`]. Nothing
-//! here invokes `cargo`, and nothing here depends on Silk, GPUI or Python:
-//! the whole check must finish in well under 100 ms so a refusal never
-//! costs a build.
+//! The plan's §5 pipeline lives here, in five stages. [`analyze`] runs the
+//! first four: load and verify, the capability check, boundary resolution
+//! and pruning, then the static schedule and the minimal crate set. It
+//! reads a graph, refuses what the target cannot run (§3), works out the
+//! ports the caller drives it through, and hands code generation a
+//! [`CompilePlan`]. Nothing in it invokes `cargo`, and nothing in it
+//! depends on Silk, GPUI or Python: the whole check must finish in well
+//! under 100 ms so a refusal never costs a build.
+//!
+//! [`codegen`] writes the project and [`build`] compiles and packages it;
+//! [`compile`] is the two of them behind one call, with `--check` and
+//! `--emit-project` stopping short.
 //!
 //! Every refusal is a [`Diagnostic`], and a graph is checked in one pass:
 //! a file with five unsupported nodes reports all five (§6).
@@ -20,7 +24,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub mod build;
 pub mod classify;
+pub mod codegen;
 pub mod ir;
 
 pub use ir::{
@@ -289,6 +295,138 @@ impl std::error::Error for AnalyzeError {}
 /// the schedule and the crate set.
 pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     classify::analyze(opts)
+}
+
+/// What a finished compile produced, and where (§7).
+#[derive(Clone, Debug, Serialize)]
+pub struct CompileResult {
+    /// The crate/artifact name.
+    pub artifact_name: String,
+    /// The node kind a `node`/`wasm` build serves.
+    pub kind_name: String,
+    pub target: CompileTarget,
+    pub wit: WitContract,
+    /// The folder the target was packaged into.
+    pub out_dir: PathBuf,
+    /// The packaged files, in write order.
+    pub artifacts: Vec<PathBuf>,
+    /// A `wasm` component's SHA-256 pin.
+    pub sha256: Option<String>,
+    /// The generated crate, when one was written.
+    pub project_dir: Option<PathBuf>,
+    /// The kernel suites the artifact links.
+    pub suites: Vec<String>,
+    /// Whether the graph touches the filesystem (declared for `wasm`).
+    pub needs_fs: bool,
+    /// The infos and warnings of the analysis (`WC_PRUNED`).
+    pub diagnostics: Vec<Diagnostic>,
+    /// What cargo rendered, for `--json` consumers.
+    pub notes: Vec<String>,
+}
+
+/// Why `compile` stopped.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CompileError {
+    /// The graph was read and refused (exit code [`EX_UNSUPPORTED`]).
+    Unsupported { diagnostics: Vec<Diagnostic> },
+    /// The graph file could not be read.
+    Io(String),
+    /// The generated project could not be written.
+    Emit(String),
+    /// `cargo` failed, or produced nothing the target packages.
+    Build(String),
+}
+
+impl CompileError {
+    /// The process exit code this error uses: 2 for a refusal (§6), 1 for
+    /// anything that went wrong after the graph was accepted.
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            CompileError::Unsupported { .. } => EX_UNSUPPORTED,
+            _ => 1,
+        }
+    }
+
+    /// The diagnostics a refusal reported, empty for every other error.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        match self {
+            CompileError::Unsupported { diagnostics } => diagnostics,
+            _ => &[],
+        }
+    }
+}
+
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CompileError::Unsupported { diagnostics } => {
+                let errors = diagnostics.iter().filter(|d| d.severity == DiagSeverity::Error).count();
+                write!(
+                    f,
+                    "the graph is unsupported ({errors} error(s) over {} diagnostic(s))",
+                    diagnostics.len()
+                )
+            }
+            CompileError::Io(why) | CompileError::Emit(why) | CompileError::Build(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+impl From<AnalyzeError> for CompileError {
+    fn from(error: AnalyzeError) -> CompileError {
+        match error {
+            AnalyzeError::Io(why) => CompileError::Io(why),
+            AnalyzeError::Unsupported { diagnostics } => CompileError::Unsupported { diagnostics },
+        }
+    }
+}
+
+/// The whole pipeline: analyze (§5 stages 1-4), then emit the project
+/// (`--check` / `--emit-project`) or emit, build and package it.
+pub fn compile(opts: &CompileOptions) -> Result<CompileResult, CompileError> {
+    let plan = analyze(opts)?;
+    if opts.check_only {
+        return Ok(CompileResult {
+            artifact_name: plan.artifact_name.clone(),
+            kind_name: plan.kind_name.clone(),
+            target: plan.target,
+            wit: plan.wit,
+            out_dir: build::out_dir(opts, &plan),
+            artifacts: Vec::new(),
+            sha256: None,
+            project_dir: None,
+            suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+            needs_fs: plan.needs_fs,
+            diagnostics: plan.diagnostics.clone(),
+            notes: Vec::new(),
+        });
+    }
+    if let Some(dir) = &opts.emit_project {
+        let emitted = build::emit_only(&plan, dir, opts)?;
+        return Ok(CompileResult {
+            artifact_name: plan.artifact_name.clone(),
+            kind_name: plan.kind_name.clone(),
+            target: plan.target,
+            wit: plan.wit,
+            // Nothing was packaged: `--emit-project` stops at the crate.
+            out_dir: plan_out_dir(opts, &plan),
+            artifacts: emitted.files,
+            sha256: None,
+            project_dir: Some(emitted.dir),
+            suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+            needs_fs: plan.needs_fs,
+            diagnostics: plan.diagnostics.clone(),
+            notes: Vec::new(),
+        });
+    }
+    build::build(&plan, opts)
+}
+
+/// [`build::out_dir`], for the paths a `--check` run reports.
+fn plan_out_dir(opts: &CompileOptions, plan: &CompilePlan) -> PathBuf {
+    build::out_dir(opts, plan)
 }
 
 /// The refusal as the plan's §6 shows it: one `error[CODE]:` heading per

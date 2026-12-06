@@ -1,0 +1,510 @@
+// Copyright (c) 2026 opticsWolf
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Stage 5's second half: the emitted project built by `cargo`, and its
+//! artifacts packaged (`docs/M7_COMPILER_PLAN.md` §5.4, §7).
+//!
+//! Two things make a compile quick to repeat and cheap to keep: one shared
+//! target directory (`~/.weave/cache/compile-target`, so `weave-core` and
+//! the suites are compiled once on this machine and reused by every graph),
+//! and cargo's own JSON messages, which say exactly which file each crate
+//! produced -- no guessing where a `.dll`, `.a`, `.rlib` or `.wasm` landed.
+//!
+//! What leaves here is the packaged target (`<out>/`): the artifact, the
+//! `weave-plugin.toml` a host reads for `node` and `wasm`, the
+//! `weave-declaration-1` JSON, the C header for `lib`, and the SHA-256 that
+//! pins a component.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sha2::Digest;
+
+use super::codegen::{emit_project, lib_ident_of, EmittedProject};
+use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, WitContract};
+
+/// The shared build cache: `--target-dir`, else `CARGO_TARGET_DIR`, else
+/// `~/.weave/cache/compile-target` (§5.4).
+pub fn target_cache(opts: &CompileOptions) -> PathBuf {
+    if let Some(dir) = &opts.target_dir {
+        return dir.clone();
+    }
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        let dir = PathBuf::from(dir);
+        if !dir.as_os_str().is_empty() {
+            return dir;
+        }
+    }
+    match home_dir() {
+        Some(home) => home.join(".weave").join("cache").join("compile-target"),
+        None => std::env::temp_dir().join("weave-compile-target"),
+    }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
+/// Where the packaged artifact goes: `--out`, else `./dist/<graph-stem>`.
+pub fn out_dir(opts: &CompileOptions, plan: &CompilePlan) -> PathBuf {
+    match &opts.out {
+        Some(dir) => dir.clone(),
+        None => {
+            let stem = opts
+                .graph_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| plan.artifact_name.clone());
+            PathBuf::from("dist").join(if stem.is_empty() { plan.artifact_name.clone() } else { stem })
+        }
+    }
+}
+
+/// Write the project (§5.5's first half) without building it.
+pub fn emit_only(
+    plan: &CompilePlan,
+    dir: &Path,
+    opts: &CompileOptions,
+) -> Result<EmittedProject, CompileError> {
+    emit_project(plan, dir, opts).map_err(CompileError::Emit)
+}
+
+/// Emit the project, build it with `cargo`, package what it produced into
+/// [`out_dir`] and answer its metadata.
+pub fn build(plan: &CompilePlan, opts: &CompileOptions) -> Result<CompileResult, CompileError> {
+    let cache = target_cache(opts);
+    std::fs::create_dir_all(&cache).map_err(|e| CompileError::Build(format!("{}: {e}", cache.display())))?;
+    // The project lives beside the cache and is named after what it builds --
+    // target *and* contract, since `wasm --wit node` and `wasm --wit fn` are
+    // different crates that would otherwise share (and overwrite) a folder.
+    // A graph's rebuild then reuses it, and cargo's fingerprints with it.
+    let project_dir = match &opts.emit_project {
+        Some(dir) => dir.clone(),
+        None => cache.join("projects").join(format!(
+            "{}-{}-{}",
+            plan.artifact_name,
+            plan.target.as_str(),
+            plan.wit.as_str()
+        )),
+    };
+    let emitted = emit_project(plan, &project_dir, opts).map_err(CompileError::Emit)?;
+    let built = cargo_build(plan, opts, &emitted, &cache)?;
+    package(plan, opts, &emitted, &built)
+}
+
+/// What cargo said it made.
+struct Built {
+    /// The artifact the target is packaged from, as cargo reported it.
+    artifact: PathBuf,
+    /// Everything else this crate produced (its `.rlib` beside a `.dll`).
+    others: Vec<PathBuf>,
+    /// Diagnostics cargo rendered (kept for `--json`).
+    notes: Vec<String>,
+}
+
+/// `cargo build` with the target's flags, parsing its JSON messages.
+fn cargo_build(
+    plan: &CompilePlan,
+    opts: &CompileOptions,
+    emitted: &EmittedProject,
+    cache: &Path,
+) -> Result<Built, CompileError> {
+    let manifest = emitted.dir.join("Cargo.toml");
+    let mut cmd = Command::new(cargo_binary());
+    cmd.arg("build")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--message-format=json-render-diagnostics")
+        .arg("--target-dir")
+        .arg(cache);
+    if !opts.debug {
+        cmd.arg("--release");
+    }
+    match plan.target {
+        CompileTarget::Exe => {
+            cmd.arg("--bin").arg(&plan.artifact_name);
+        }
+        CompileTarget::Lib => {
+            cmd.arg("--lib");
+        }
+        CompileTarget::Node => {
+            cmd.arg("--lib").arg("--features").arg("library");
+        }
+        CompileTarget::Wasm => {
+            cmd.arg("--lib").arg("--target").arg("wasm32-wasip2");
+        }
+        CompileTarget::App => {
+            return Err(CompileError::Build("`--target app` is M7.2".into()));
+        }
+    }
+
+    let out = cmd.output().map_err(|e| CompileError::Build(format!("cargo: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if !out.status.success() {
+        // cargo already rendered the diagnostics; say where the project is,
+        // so a `--emit-project` run can be inspected or fixed by hand.
+        return Err(CompileError::Build(format!(
+            "cargo build failed for {}:\n{}\n(the project is at {})",
+            plan.artifact_name,
+            stderr.trim(),
+            emitted.dir.display()
+        )));
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    let mut artifacts: Vec<PathBuf> = Vec::new();
+    for line in stdout.lines() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match message.get("reason").and_then(|r| r.as_str()).unwrap_or_default() {
+            "compiler-artifact" => {
+                let Some(files) = message.get("filenames").and_then(|f| f.as_array()) else {
+                    continue;
+                };
+                let kind: Vec<&str> = message
+                    .get("target")
+                    .and_then(|t| t.get("kind"))
+                    .and_then(|k| k.as_array())
+                    .map(|k| k.iter().filter_map(|x| x.as_str()).collect())
+                    .unwrap_or_default();
+                for file in files.iter().filter_map(|f| f.as_str()) {
+                    let path = PathBuf::from(file);
+                    // Only this crate's own product: a dependency's rlib is
+                    // not a packaged artifact.
+                    if is_own_product(plan, &kind, &path) {
+                        artifacts.push(path);
+                    }
+                }
+            }
+            "compiler-message" => {
+                if let Some(rendered) =
+                    message.get("message").and_then(|m| m.get("rendered")).and_then(|r| r.as_str())
+                {
+                    notes.push(rendered.trim().to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let artifact = pick_artifact(plan, &artifacts).ok_or_else(|| {
+        CompileError::Build(format!(
+            "cargo built {} but reported no {} artifact",
+            plan.artifact_name,
+            plan.target.as_str()
+        ))
+    })?;
+    let others = artifacts.iter().filter(|p| **p != artifact).cloned().collect();
+    Ok(Built { artifact, others, notes })
+}
+
+/// This crate's own product, by cargo's target kinds and the file name.
+fn is_own_product(plan: &CompilePlan, kinds: &[&str], path: &Path) -> bool {
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let lib_ident = lib_ident_of(&plan.artifact_name);
+    // cdylib / staticlib / rlib are named after `[lib] name` (with the
+    // platform's own prefix); a binary is named after the package.
+    let ours = |n: &str| {
+        n == lib_ident || n == plan.artifact_name || n.strip_prefix("lib").unwrap_or(n) == lib_ident
+    };
+    let wanted: &[&str] = match plan.target {
+        CompileTarget::Exe => &["bin"],
+        CompileTarget::Lib => &["staticlib", "rlib", "cdylib"],
+        CompileTarget::Node => &["cdylib", "rlib"],
+        CompileTarget::Wasm => &["cdylib"],
+        CompileTarget::App => &["bin"],
+    };
+    let kind_ok = kinds.iter().any(|k| wanted.contains(k));
+    kind_ok && ours(&name) && our_artifacts(plan, path)
+}
+
+/// The extensions a target's own products have: cargo also reports `.d`
+/// files and other bookkeeping beside them.
+fn our_artifacts(plan: &CompilePlan, path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let allowed: &[&str] = match plan.target {
+        CompileTarget::Exe => &["exe", ""],
+        CompileTarget::Lib => &["a", "lib", "rlib"],
+        CompileTarget::Node => &["dll", "so", "dylib", "rlib"],
+        CompileTarget::Wasm => &["wasm"],
+        CompileTarget::App => &["exe", ""],
+    };
+    allowed.contains(&ext.as_str())
+}
+
+/// The one artifact the target packages, out of what cargo reported.
+fn pick_artifact(plan: &CompilePlan, artifacts: &[PathBuf]) -> Option<PathBuf> {
+    let ext = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let prefer: &[&str] = match plan.target {
+        CompileTarget::Exe => &["exe", ""],
+        CompileTarget::Lib => &["a", "lib", "rlib"],
+        CompileTarget::Node => &["dll", "so", "dylib", "rlib"],
+        CompileTarget::Wasm => &["wasm"],
+        CompileTarget::App => &["exe", ""],
+    };
+    for want in prefer {
+        if let Some(found) = artifacts.iter().find(|p| &ext(p) == want) {
+            return Some(found.clone());
+        }
+    }
+    artifacts.first().cloned()
+}
+
+/// Copy the target's artifacts into `<out>/` and write the metadata beside
+/// them (`weave-plugin.toml`, the declaration, the header, the SHA-256).
+fn package(
+    plan: &CompilePlan,
+    opts: &CompileOptions,
+    emitted: &EmittedProject,
+    built: &Built,
+) -> Result<CompileResult, CompileError> {
+    let out_dir = out_dir(opts, plan);
+    std::fs::create_dir_all(&out_dir)
+        .map_err(|e| CompileError::Build(format!("{}: {e}", out_dir.display())))?;
+    let mut packaged: Vec<PathBuf> = Vec::new();
+    let mut sha256: Option<String> = None;
+
+    let copy_in = |from: &Path, to: &Path| -> Result<(), CompileError> {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CompileError::Build(format!("{}: {e}", parent.display())))?;
+        }
+        std::fs::copy(from, to)
+            .map(|_| ())
+            .map_err(|e| CompileError::Build(format!("{} -> {}: {e}", from.display(), to.display())))
+    };
+    let write_in = |to: &Path, text: &str| -> Result<(), CompileError> {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CompileError::Build(format!("{}: {e}", parent.display())))?;
+        }
+        std::fs::write(to, text).map_err(|e| CompileError::Build(format!("{}: {e}", to.display())))
+    };
+
+    let artifact = &built.artifact;
+    let declaration = emitted.dir.join("src/declaration.json");
+    match plan.target {
+        CompileTarget::Exe => {
+            let to = out_dir.join(file_name(artifact));
+            copy_in(artifact, &to)?;
+            packaged.push(to);
+        }
+        CompileTarget::Lib => {
+            let to = out_dir.join(file_name(artifact));
+            copy_in(artifact, &to)?;
+            packaged.push(to);
+            if let Some(rlib) = companion(built, "rlib") {
+                let to = out_dir.join(file_name(&rlib));
+                copy_in(&rlib, &to)?;
+                packaged.push(to);
+            }
+            let header = emitted.dir.join(format!("{}.h", plan.artifact_name));
+            let to = out_dir.join(format!("{}.h", plan.artifact_name));
+            copy_in(&header, &to)?;
+            packaged.push(to);
+        }
+        CompileTarget::Node => {
+            let name = file_name(artifact);
+            let to = out_dir.join("bin").join(&name);
+            copy_in(artifact, &to)?;
+            packaged.push(to);
+            let to = out_dir.join("weave-plugin.toml");
+            write_in(&to, &manifest_text(plan, &emitted.lib_ident, &format!("bin/{name}"), None))?;
+            packaged.push(to);
+            let to = out_dir.join(format!("{}.declaration.json", plan.artifact_name));
+            copy_in(&declaration, &to)?;
+            packaged.push(to);
+            if let Some(rlib) = companion(built, "rlib") {
+                let to = out_dir.join(file_name(&rlib));
+                copy_in(&rlib, &to)?;
+                packaged.push(to);
+            }
+        }
+        CompileTarget::Wasm => {
+            let name = format!("{}.wasm", plan.artifact_name);
+            let to = out_dir.join("bin").join(&name);
+            copy_in(artifact, &to)?;
+            packaged.push(to.clone());
+            let hex = sha256_of(&to)?;
+            let to_hash = out_dir.join(format!("{}.sha256", plan.artifact_name));
+            write_in(&to_hash, &format!("{hex}\n"))?;
+            packaged.push(to_hash);
+            if plan.wit == WitContract::Fn {
+                let meta = serde_json::json!({
+                    "format": "weave-compiled-fn-1",
+                    "contract": "weave-fn 1.0",
+                    "function": emitted.lib_ident,
+                    "name": plan.kind_name,
+                    "artifact": name,
+                    "sha256": hex,
+                    "needs_fs": plan.needs_fs,
+                    "wasi": if plan.needs_fs {
+                        serde_json::json!({"preopens": ["$PROJECT"]})
+                    } else {
+                        serde_json::json!({"preopens": []})
+                    },
+                });
+                let to = out_dir.join(format!("{}.fn.json", plan.artifact_name));
+                write_in(&to, &serde_json::to_string_pretty(&meta).unwrap_or_default())?;
+                packaged.push(to);
+            } else {
+                let to = out_dir.join("weave-plugin.toml");
+                write_in(&to, &manifest_text(plan, &emitted.lib_ident, &format!("bin/{name}"), Some(&hex)))?;
+                packaged.push(to);
+                let to = out_dir.join(format!("{}.declaration.json", plan.artifact_name));
+                copy_in(&declaration, &to)?;
+                packaged.push(to);
+            }
+            sha256 = Some(hex);
+        }
+        CompileTarget::App => {
+            return Err(CompileError::Build("`--target app` is M7.2".into()));
+        }
+    }
+
+    Ok(CompileResult {
+        artifact_name: plan.artifact_name.clone(),
+        kind_name: plan.kind_name.clone(),
+        target: plan.target,
+        wit: plan.wit,
+        out_dir,
+        artifacts: packaged,
+        sha256,
+        project_dir: Some(emitted.dir.clone()),
+        suites: plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect(),
+        needs_fs: plan.needs_fs,
+        diagnostics: plan.diagnostics.clone(),
+        notes: built.notes.clone(),
+    })
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// A companion artifact cargo reported beside the chosen one (the `.rlib`
+/// next to a `.dll`, say).
+fn companion(built: &Built, ext: &str) -> Option<PathBuf> {
+    built.others.iter().find(|p| p.extension().map(|e| e == ext).unwrap_or(false)).cloned()
+}
+
+/// The set manifest a host reads: one component serving the graph's node
+/// kind, with the capabilities it needs and nothing more (§8.3).
+fn manifest_text(plan: &CompilePlan, lib_ident: &str, path: &str, sha256: Option<&str>) -> String {
+    let provider = if plan.target == CompileTarget::Wasm { "wasm" } else { "native" };
+    let mut text = String::new();
+    // `format` belongs to the manifest, not the plugin: it sits above the
+    // table, which is what makes the set a 1.1 one (and names a publisher).
+    text.push_str("format = \"weave-plugin 1.1\"\n\n");
+    text.push_str("[plugin]\n");
+    text.push_str("publisher = \"local\"\n");
+    text.push_str(&format!("id = \"{lib_ident}\"\n"));
+    text.push_str("version = \"0.1.0\"\n");
+    text.push_str("weave = \">=0.1, <0.2\"\n");
+    text.push_str("\n[capabilities]\n");
+    if plan.target == CompileTarget::Node {
+        text.push_str("threads = true\n");
+    }
+    if plan.needs_fs {
+        // A WASI component never inherits ambient filesystem access: the
+        // preopens are what the host grants (§8.3).
+        text.push_str("fs = [\"$PROJECT\"]\n");
+    }
+    text.push_str("\n[[component]]\n");
+    text.push_str(&format!("id = \"{lib_ident}.graph\"\n"));
+    text.push_str(&format!("provider = \"{provider}\"\n"));
+    text.push_str(&format!("path = \"{path}\"\n"));
+    text.push_str("contract = \"weave-node 1.3\"\n");
+    text.push_str(&format!("nodes = [\"{}\"]\n", plan.kind_name));
+    if let Some(hex) = sha256 {
+        text.push_str(&format!("sha256 = \"{hex}\"\n"));
+    }
+    text
+}
+
+/// The SHA-256 of a file, lower-case hex: what pins a component (§7).
+pub fn sha256_of(path: &Path) -> Result<String, CompileError> {
+    let bytes = std::fs::read(path).map_err(|e| CompileError::Build(format!("{}: {e}", path.display())))?;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(&bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
+}
+
+/// The `cargo` to run: cargo's own, as cargo tells the build.
+fn cargo_binary() -> String {
+    std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compile::{CompiledGraph, Schedule, Suite};
+    use std::collections::BTreeSet;
+
+    fn plan(target: CompileTarget, wit: WitContract) -> CompilePlan {
+        CompilePlan {
+            artifact_name: "my-graph".into(),
+            kind_name: "MyGraph".into(),
+            target,
+            wit,
+            graph: CompiledGraph::default(),
+            schedule: Schedule::default(),
+            suites: BTreeSet::from([Suite::Core, Suite::Stdlib]),
+            static_plugins: Vec::new(),
+            needs_fs: false,
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_cache_follows_the_options_first() {
+        let opts =
+            CompileOptions { target_dir: Some(PathBuf::from("/tmp/explicit")), ..CompileOptions::default() };
+        assert_eq!(target_cache(&opts), PathBuf::from("/tmp/explicit"));
+    }
+
+    #[test]
+    fn an_out_dir_defaults_to_dist() {
+        let opts = CompileOptions {
+            graph_path: PathBuf::from("graphs/spectrum.weave"),
+            ..CompileOptions::default()
+        };
+        assert_eq!(
+            out_dir(&opts, &plan(CompileTarget::Exe, WitContract::Node)),
+            PathBuf::from("dist/spectrum")
+        );
+    }
+
+    #[test]
+    fn a_manifest_names_one_component_and_its_capabilities() {
+        let mut p = plan(CompileTarget::Wasm, WitContract::Node);
+        p.needs_fs = true;
+        let text = manifest_text(&p, "my_graph", "bin/my-graph.wasm", Some("abc"));
+        assert!(text.contains("provider = \"wasm\""));
+        assert!(text.contains("fs = [\"$PROJECT\"]"), "{text}");
+        assert!(text.contains("nodes = [\"MyGraph\"]"));
+        assert!(text.contains("sha256 = \"abc\""));
+        assert!(!text.contains("threads"), "a component has no thread capability: {text}");
+    }
+
+    #[test]
+    fn only_this_crates_own_products_are_packaged() {
+        let p = plan(CompileTarget::Node, WitContract::Node);
+        assert!(is_own_product(&p, &["cdylib"], Path::new("/t/my_graph.dll")));
+        assert!(!is_own_product(&p, &["rlib"], Path::new("/t/libweave_core-1234.rlib")));
+        assert!(!is_own_product(&p, &["cdylib"], Path::new("/t/my_graph.d")));
+    }
+}

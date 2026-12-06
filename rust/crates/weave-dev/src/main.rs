@@ -12,12 +12,15 @@
 //! weave-dev prove <candidate_set> --against <reference_set> [--variants N] [--tolerance X]
 //!                 [--time-ms MS] [--json] [--drafts]
 //! weave-dev bench <set_dir> [--runs N] [--time-ms MS] [--json] [--drafts]
+//! weave-dev compile <graph.weave> --target <exe|lib|node|wasm|app> [OPTIONS]
 //! weave-dev serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE]
 //!                 [--project DIR] [--grant-new]
 //! ```
 //!
 //! Exit status: 0 with no error finding, 1 with one (or a failed build),
-//! 2 on a usage error, or input that cannot be read or started.
+//! 2 on a usage error, or input that cannot be read or started. A compile
+//! refusal is also 2 (`EX_UNSUPPORTED`): the graph was read and turned
+//! down before `cargo` ran.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,7 +29,12 @@ use std::time::Duration;
 use weave_control::native::NativeSession;
 use weave_control::server::{Protocol, Server};
 use weave_control::{Control, Session};
-use weave_dev::{build_any, check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
+use weave_dev::build_any;
+use weave_dev::compile::{
+    analyze, compile, format_diagnostics_json, format_diagnostics_text, CompileError, CompileOptions,
+    CompileTarget, WitContract,
+};
+use weave_dev::{check, has_errors, policy, scaffold, sdk_dir, CheckOptions, Target};
 use weave_lint::Finding;
 use weave_provider::conform::{conform_set, lines, Options};
 use weave_provider::prove::{bench_set, prove_sets, ProveOptions};
@@ -48,6 +56,23 @@ const USAGE: &str = "usage: weave-dev <command> ...
       hold a candidate to a reference over its examples and scaled variants
   bench <set_dir> [--runs N] [--time-ms MS] [--json]
       time each kind's examples
+  compile <graph.weave> --target <exe|lib|node|wasm|app> [OPTIONS]
+      compile a .weave graph into a standalone artifact, linking only the
+      kernel crates it needs (no Python, no Silk, no GPUI)
+        -o, --out <PATH>     output folder (default ./dist/<graph-stem>)
+            --name <IDENT>   artifact/crate/node name (default the graph's stem)
+            --features <LIST>  optional feature sets (comma separated, repeatable)
+            --wit <node|fn>  --target wasm's contract (default node)
+            --io-manifest <FILE>  explicit input/output port mapping
+            --headless-actions    fire each Action-gated saver once per run
+            --auto-surface   --target app: expose inputs and displays with no mirror
+            --policy <MODE>  M7.1 Silk: deny-all | grants-file:<path> | stdio
+            --debug          skip LTO and release optimizations
+            --check          validate and plan only; build nothing
+            --emit-project <DIR>  write the generated crate without building
+            --target-dir <DIR>    where cargo builds (default ~/.weave/cache/compile-target)
+            --plugin-root <DIR>   a folder of weave-plugin.toml sets (repeatable)
+            --json           machine-readable diagnostics and metadata
   serve [<set_dir>...] [--headless|--mcp] [--tcp ADDR] [--session FILE] [--project DIR] [--grant-new]
       a headless Weave with the sets loaded (default .), serving the control API
       (JSON-RPC, or MCP) on stdio or TCP
@@ -60,6 +85,30 @@ struct Usage(String);
 impl From<String> for Usage {
     fn from(s: String) -> Self {
         Usage(s)
+    }
+}
+
+/// Why a command did not finish, and with which exit code.
+enum Failure {
+    /// The command line is wrong: print the usage, exit 2.
+    Usage(String),
+    /// The graph was refused (`WC001`-`WC006`): the diagnostics are already
+    /// printed, and the exit code is `EX_UNSUPPORTED`.
+    Refused,
+    /// Anything that went wrong after the input was accepted: exit 1.
+    Failed(String),
+}
+
+impl From<Usage> for Failure {
+    fn from(Usage(message): Usage) -> Failure {
+        Failure::Usage(message)
+    }
+}
+
+/// A command that could not read or start its input: exit 2, as before.
+impl From<String> for Failure {
+    fn from(message: String) -> Failure {
+        Failure::Usage(message)
     }
 }
 
@@ -88,6 +137,14 @@ impl Args {
             None => Ok(None),
             Some(v) => v.parse().map(Some).map_err(|_| Usage(format!("{name}: not a number: {v:?}"))),
         }
+    }
+    /// Every occurrence of a repeatable flag's values, in command-line order.
+    fn values(&mut self, name: &str) -> Result<Vec<String>, Usage> {
+        let mut out = Vec::new();
+        while let Some(value) = self.value(name)? {
+            out.push(value);
+        }
+        Ok(out)
     }
     /// The positional arguments left; an unknown `--flag` is an error.
     fn rest(self) -> Result<Vec<String>, Usage> {
@@ -119,7 +176,7 @@ fn harness(args: &mut Args) -> Result<Options, Usage> {
     Ok(opts)
 }
 
-fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
+fn run(command: &str, mut args: Args) -> Result<bool, Failure> {
     match command {
         "scaffold" => {
             let kind = args.value("--kind")?;
@@ -127,7 +184,7 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
             let force = args.flag("--force");
             let rest = args.rest()?;
             let [lang, dir] = rest.as_slice() else {
-                return Err(Usage("scaffold takes <lang> <dir>".into()));
+                return Err(Failure::Usage("scaffold takes <lang> <dir>".into()));
             };
             let made = scaffold(lang, &PathBuf::from(dir), kind.as_deref(), &sdk, force)?;
             for p in &made.written {
@@ -139,12 +196,13 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
         "build" => {
             let target = match args.value("--target")? {
                 None => Target::Library,
-                Some(t) => Target::parse(&t).ok_or_else(|| Usage(format!("--target {t:?}: library, process or wasm")))?,
+                Some(t) => Target::parse(&t)
+                    .ok_or_else(|| Usage(format!("--target {t:?}: library, process or wasm")))?,
             };
             let release = args.flag("--release");
             let target_dir = args.value("--target-dir")?.map(PathBuf::from);
             let rest = args.rest()?;
-            let [dir] = rest.as_slice() else { return Err(Usage("build takes <dir>".into())) };
+            let [dir] = rest.as_slice() else { return Err(Failure::Usage("build takes <dir>".into())) };
             match build_any(&PathBuf::from(dir), target, release, target_dir.as_deref()) {
                 Ok(built) => {
                     if built.from_source {
@@ -162,6 +220,10 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
                 }
             }
         }
+        "compile" => {
+            let opts = compile_options(args)?;
+            compile_one(&opts)
+        }
         "check" => {
             let json = args.flag("--json");
             let opts = CheckOptions {
@@ -171,7 +233,7 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
                 drafts: args.flag("--drafts"),
             };
             let rest = args.rest()?;
-            let [dir] = rest.as_slice() else { return Err(Usage("check takes <dir>".into())) };
+            let [dir] = rest.as_slice() else { return Err(Failure::Usage("check takes <dir>".into())) };
             let found = check(&PathBuf::from(dir), &opts)?;
             report(&found, json, 1);
             Ok(!has_errors(&found))
@@ -188,16 +250,22 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
                 opts.memory = mb << 20;
             }
             if let Some(f) = args.value("--fuel")? {
-                opts.fuel = if f == "none" { None } else { Some(f.parse().map_err(|_| Usage(format!("--fuel {f:?}")))?) };
+                opts.fuel = if f == "none" {
+                    None
+                } else {
+                    Some(f.parse().map_err(|_| Usage(format!("--fuel {f:?}")))?)
+                };
             }
             let sets = args.rest()?;
             if sets.is_empty() {
-                return Err(Usage("conform takes <set_dir>...".into()));
+                return Err(Failure::Usage("conform takes <set_dir>...".into()));
             }
             let mut all = Vec::new();
             for set in &sets {
-                all.extend(conform_set(&PathBuf::from(set), component.as_deref(), &opts, policy(drafts))
-                    .map_err(|e| Usage(format!("{set}: {e}")))?);
+                all.extend(
+                    conform_set(&PathBuf::from(set), component.as_deref(), &opts, policy(drafts))
+                        .map_err(|e| Usage(format!("{set}: {e}")))?,
+                );
             }
             report(&all, json, 2);
             Ok(!has_errors(&all))
@@ -205,14 +273,19 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
         "prove" => {
             let json = args.flag("--json");
             let drafts = args.flag("--drafts");
-            let against = args.value("--against")?.ok_or_else(|| Usage("prove needs --against <reference_set>".into()))?;
+            let against = args
+                .value("--against")?
+                .ok_or_else(|| Usage("prove needs --against <reference_set>".into()))?;
             let mut opts = ProveOptions { harness: harness(&mut args)?, ..Default::default() };
             if let Some(n) = args.parsed("--variants")? {
                 opts.variants = n;
             }
             let rest = args.rest()?;
-            let [candidate] = rest.as_slice() else { return Err(Usage("prove takes <candidate_set>".into())) };
-            let proof = prove_sets(&PathBuf::from(candidate), &PathBuf::from(&against), &opts, policy(drafts))?;
+            let [candidate] = rest.as_slice() else {
+                return Err(Failure::Usage("prove takes <candidate_set>".into()));
+            };
+            let proof =
+                prove_sets(&PathBuf::from(candidate), &PathBuf::from(&against), &opts, policy(drafts))?;
             report(&proof.findings, json, 2);
             eprintln!("weave-dev prove: {} of {} case(s) agree", proof.agreed, proof.cases);
             Ok(!has_errors(&proof.findings) && proof.cases > 0)
@@ -225,14 +298,14 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
                 opts.runs = n;
             }
             let rest = args.rest()?;
-            let [set] = rest.as_slice() else { return Err(Usage("bench takes <set_dir>".into())) };
+            let [set] = rest.as_slice() else { return Err(Failure::Usage("bench takes <set_dir>".into())) };
             let found = bench_set(&PathBuf::from(set), &opts, policy(drafts))?;
             report(&found, json, 2);
             Ok(!has_errors(&found))
         }
         "serve" => {
             let protocol = match (args.flag("--headless"), args.flag("--mcp")) {
-                (true, true) => return Err(Usage("--headless and --mcp: one or the other".into())),
+                (true, true) => return Err(Failure::Usage("--headless and --mcp: one or the other".into())),
                 (_, true) => Protocol::Mcp,
                 _ => Protocol::Control,
             };
@@ -251,7 +324,7 @@ fn run(command: &str, mut args: Args) -> Result<bool, Usage> {
             println!("{USAGE}");
             Ok(true)
         }
-        other => Err(Usage(format!("no command {other:?}"))),
+        other => Err(Failure::Usage(format!("no command {other:?}"))),
     }
 }
 
@@ -287,7 +360,8 @@ fn serve(
     let mut server = Server::new();
     match tcp {
         Some(addr) => {
-            let local = server.listen_tcp(&addr, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
+            let local =
+                server.listen_tcp(&addr, protocol).map_err(|e| Usage(format!("--tcp {addr}: {e}")))?;
             eprintln!("weave-dev serve: listening on {local}");
         }
         None => {
@@ -296,6 +370,143 @@ fn serve(
     }
     server.serve(&mut control, &mut session, None);
     Ok(())
+}
+
+/// `compile`'s flags (`docs/M7_COMPILER_PLAN.md` §2), as a plan's options.
+fn compile_options(mut args: Args) -> Result<CompileOptions, Usage> {
+    let target = args
+        .value("--target")?
+        .ok_or_else(|| Usage("compile needs --target <exe|lib|node|wasm|app>".to_string()))?;
+    let target = CompileTarget::parse(&target)
+        .ok_or_else(|| Usage(format!("--target {target:?}: exe, lib, node, wasm or app")))?;
+    let wit = match args.value("--wit")? {
+        None => WitContract::Node,
+        Some(text) => {
+            WitContract::parse(&text).ok_or_else(|| Usage(format!("--wit {text:?}: node or fn")))?
+        }
+    };
+    // `--features` takes a list, and may be given more than once.
+    let mut features: Vec<String> = Vec::new();
+    for value in args.values("--features")? {
+        for part in value.split(',') {
+            let part = part.trim();
+            if !part.is_empty() {
+                features.push(part.to_string());
+            }
+        }
+    }
+    let plugin_roots: Vec<PathBuf> = args.values("--plugin-root")?.into_iter().map(PathBuf::from).collect();
+    let out = match args.value("--out")? {
+        Some(path) => Some(PathBuf::from(path)),
+        None => args.value("-o")?.map(PathBuf::from),
+    };
+    let options = CompileOptions {
+        target,
+        wit,
+        out,
+        name: args.value("--name")?,
+        features,
+        io_manifest: args.value("--io-manifest")?.map(PathBuf::from),
+        headless_actions: args.flag("--headless-actions"),
+        auto_surface: args.flag("--auto-surface"),
+        policy: args.value("--policy")?,
+        debug: args.flag("--debug"),
+        check_only: args.flag("--check"),
+        emit_project: args.value("--emit-project")?.map(PathBuf::from),
+        json: args.flag("--json"),
+        target_dir: args.value("--target-dir")?.map(PathBuf::from),
+        plugin_roots,
+        ..CompileOptions::default()
+    };
+    if options.policy.is_some() && options.features.iter().all(|f| !f.eq_ignore_ascii_case("silk")) {
+        return Err(Usage("--policy is for `--features silk` (M7.1)".into()));
+    }
+    let rest = args.rest()?;
+    let [graph] = rest.as_slice() else {
+        return Err(Usage("compile takes <graph.weave>".into()));
+    };
+    Ok(CompileOptions { graph_path: PathBuf::from(graph), ..options })
+}
+
+/// Run one compile: the diagnostics of a refusal, else the artifact's
+/// metadata (§6, §7).
+fn compile_one(opts: &CompileOptions) -> Result<bool, Failure> {
+    if opts.check_only {
+        // A check stops at the analysis: no project, no cargo.
+        return match analyze(opts) {
+            Ok(plan) => {
+                let text = format_diagnostics_text(&opts.graph_path, opts.target, &plan.diagnostics);
+                if opts.json {
+                    let value = serde_json::json!({
+                        "format": "weave-compile-plan-1",
+                        "graph": opts.graph_path.to_string_lossy(),
+                        "target": opts.target.as_str(),
+                        "wit": opts.wit.as_str(),
+                        "ok": true,
+                        "artifact": plan.artifact_name,
+                        "kind": plan.kind_name,
+                        "suites": plan.suites.iter().map(|s| format!("{s:?}").to_ascii_lowercase()).collect::<Vec<_>>(),
+                        "needs_fs": plan.needs_fs,
+                        "nodes": plan.graph.nodes.len(),
+                        "inputs": plan.graph.inputs,
+                        "outputs": plan.graph.outputs,
+                        "diagnostics": plan.diagnostics,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+                } else {
+                    print!("{text}");
+                }
+                Ok(true)
+            }
+            Err(error) => Err(refusal(opts, error.into())?),
+        };
+    }
+    match compile(opts) {
+        Ok(result) => {
+            if opts.json {
+                println!("{}", serde_json::to_string_pretty(&result).unwrap_or_default());
+            } else {
+                for artifact in &result.artifacts {
+                    println!("{}", artifact.display());
+                }
+                let wit = match result.target {
+                    CompileTarget::Wasm => format!(" --wit {}", result.wit.as_str()),
+                    _ => String::new(),
+                };
+                eprintln!(
+                    "weave-dev compile: {} ({}{wit}) in {}",
+                    result.artifact_name,
+                    result.target.as_str(),
+                    result.out_dir.display()
+                );
+                for note in &result.notes {
+                    eprintln!("{note}");
+                }
+            }
+            for diagnostic in &result.diagnostics {
+                eprintln!("{}[{}]: {}", diagnostic.severity.as_str(), diagnostic.code, diagnostic.message);
+            }
+            Ok(true)
+        }
+        Err(error) => Err(refusal(opts, error)?),
+    }
+}
+
+/// Print a refusal the way §6 shows it, and answer the failure that carries
+/// its exit code.
+fn refusal(opts: &CompileOptions, error: CompileError) -> Result<Failure, Failure> {
+    match error {
+        CompileError::Unsupported { diagnostics } => {
+            if opts.json {
+                let value = format_diagnostics_json(&opts.graph_path, opts.target, &diagnostics);
+                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+            } else {
+                eprint!("{}", format_diagnostics_text(&opts.graph_path, opts.target, &diagnostics));
+            }
+            Err(Failure::Refused)
+        }
+        other => Err(Failure::Failed(format!("weave-dev compile: {other}"))),
+    }
 }
 
 fn main() -> ExitCode {
@@ -307,9 +518,14 @@ fn main() -> ExitCode {
     match run(&command, Args { items: argv.collect() }) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
-        Err(Usage(e)) => {
+        Err(Failure::Usage(e)) => {
             eprintln!("weave-dev {command}: {e}\n\n{USAGE}");
             ExitCode::from(2)
+        }
+        Err(Failure::Refused) => ExitCode::from(2),
+        Err(Failure::Failed(e)) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
         }
     }
 }
