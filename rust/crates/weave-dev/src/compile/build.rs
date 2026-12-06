@@ -21,7 +21,7 @@ use std::process::Command;
 use sha2::Digest;
 
 use super::codegen::{emit_project, lib_ident_of, EmittedProject};
-use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, WitContract};
+use super::{CompileError, CompileOptions, CompilePlan, CompileResult, CompileTarget, Suite, WitContract};
 
 /// The shared build cache: `--target-dir`, else `CARGO_TARGET_DIR`, else
 /// `~/.weave/cache/compile-target` (§5.4).
@@ -83,12 +83,18 @@ pub fn build(plan: &CompilePlan, opts: &CompileOptions) -> Result<CompileResult,
     // A graph's rebuild then reuses it, and cargo's fingerprints with it.
     let project_dir = match &opts.emit_project {
         Some(dir) => dir.clone(),
-        None => cache.join("projects").join(format!(
-            "{}-{}-{}",
-            plan.artifact_name,
-            plan.target.as_str(),
-            plan.wit.as_str()
-        )),
+        None => {
+            // A Silk build of a graph is a different crate from its
+            // pure-compute build of the same stem: the two never share a
+            // folder (and so never share cargo's fingerprints either).
+            let silk = if plan.suites.contains(&Suite::Silk) { "-silk" } else { "" };
+            cache.join("projects").join(format!(
+                "{}-{}-{}{silk}",
+                plan.artifact_name,
+                plan.target.as_str(),
+                plan.wit.as_str()
+            ))
+        }
     };
     let emitted = emit_project(plan, &project_dir, opts).map_err(CompileError::Emit)?;
     let built = cargo_build(plan, opts, &emitted, &cache)?;
@@ -465,6 +471,7 @@ mod tests {
             suites: BTreeSet::from([Suite::Core, Suite::Stdlib]),
             static_plugins: Vec::new(),
             needs_fs: false,
+            silk_policy: None,
             diagnostics: Vec::new(),
         }
     }

@@ -58,6 +58,9 @@ pub enum Suite {
     Numpy,
     Polars,
     Veil,
+    /// `weave-silk` (M7.1 / M7.2 only): the one suite a pure-compute
+    /// artifact never links.
+    Silk,
 }
 
 /// A third-party Rust plugin crate linked into the build (`weave-plugin.toml`
