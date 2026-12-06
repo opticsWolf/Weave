@@ -142,6 +142,7 @@ const MANIFEST: &str = r#"format = "weave-plugin 1.1"
 publisher = "acme"   # a comment
 id = "acme"
 version = "0.1.0"
+weave = ">=0.1, <0.2"
 
 [capabilities]
 fs = ["$PROJECT"]
@@ -150,12 +151,14 @@ fs = ["$PROJECT"]
 id = "acme.kernels"
 provider = "native"
 crate = "acme-kernels"
+contract = "weave-node 1.3"
 nodes = ["AcmeGainNode", "AcmeOffsetNode"]
 
 [[component]]
 id = "acme.ui"
 provider = "python"
 module = "acme"
+contract = "weave-node 1.3"
 
 [build.static]
 path = "kernels"
@@ -170,49 +173,35 @@ fn the_manifest_reader_reads_what_a_compile_asks() {
     fs::create_dir_all(&kernels).unwrap();
     fs::write(kernels.join("Cargo.toml"), "[package]\nname = \"acme-kernels\"\n").unwrap();
 
-    let manifest = parse_manifest(&dir, MANIFEST);
+    let manifest = parse_manifest(&dir, MANIFEST).expect("valid manifest parses");
     assert_eq!(manifest.set_id, "acme");
     assert_eq!(manifest.components.len(), 2);
-    assert_eq!(manifest.components[0].provider, "native");
+    assert_eq!(manifest.components[0].provider, weave_plugin::ProviderKind::Native);
     assert_eq!(manifest.components[0].nodes, ["AcmeGainNode", "AcmeOffsetNode"]);
     assert_eq!(manifest.components[0].crate_name.as_deref(), Some("acme-kernels"));
-    assert_eq!(manifest.components[1].provider, "python");
+    assert_eq!(manifest.components[1].provider, weave_plugin::ProviderKind::Python);
     assert_eq!(manifest.static_crate.as_deref(), Some(kernels.as_path()));
     assert_eq!(manifest.static_crate_name.as_deref(), Some("acme-kernels"));
 
+    // Inline `[build] static = { path = ... }` works through `weave_plugin::parse`.
+    let inline = MANIFEST.replace(
+        "[build.static]\npath = \"kernels\"\ncrate = \"acme-kernels\"",
+        "[build]\nstatic = { path = \"kernels\" }",
+    );
+    let parsed = parse_manifest(&dir, &inline).expect("inline table parses");
+    assert_eq!(parsed.static_crate.as_deref(), Some(kernels.as_path()));
+    assert_eq!(parsed.static_crate_name, None);
+
     // A path that names the manifest itself resolves to its folder.
     let direct = MANIFEST.replace("path = \"kernels\"", "path = \"kernels/Cargo.toml\"");
-    assert_eq!(parse_manifest(&dir, &direct).static_crate.as_deref(), Some(kernels.as_path()));
+    assert_eq!(parse_manifest(&dir, &direct).unwrap().static_crate.as_deref(), Some(kernels.as_path()));
 
     // A path with no `Cargo.toml` behind it is no crate: nothing to link.
     let missing = MANIFEST.replace("path = \"kernels\"", "path = \"elsewhere\"");
-    assert!(parse_manifest(&dir, &missing).static_crate.is_none());
+    assert!(parse_manifest(&dir, &missing).unwrap().static_crate.is_none());
+
+    // A broken manifest returns None rather than guessing.
+    assert!(parse_manifest(Path::new("sets/acme"), "[component]\nprovider = \"native\"\n").is_none());
 
     let _ = fs::remove_dir_all(&tmp);
-}
-
-#[test]
-fn a_manifest_without_an_id_is_named_by_its_folder() {
-    let manifest = parse_manifest(Path::new("sets/acme"), "[component]\nprovider = \"native\"\n");
-    assert_eq!(manifest.set_id, "acme");
-    assert_eq!(manifest.components[0].nodes.len(), 0);
-    assert!(manifest.static_crate.is_none());
-}
-
-#[test]
-fn the_toml_reader_keeps_sections_in_file_order() {
-    let sections = scan_toml("a = \"1\"\n[one]\nb = [\"x\", \"y\"]\n[[two]]\nc = \"z\"\n[[two]]\nd = 3\n");
-    let names: Vec<&str> = sections.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["", "one", "two", "two"]);
-    assert_eq!(array_value(&sections[1].1, "b"), ["x", "y"]);
-    assert_eq!(str_value(&sections[2].1, "c").as_deref(), Some("z"));
-    assert_eq!(str_value(&sections[3].1, "d"), None, "a number is not a string");
-    assert_eq!(str_value(&sections[0].1, "a").as_deref(), Some("1"));
-}
-
-#[test]
-fn a_comment_inside_a_string_is_kept() {
-    assert_eq!(strip_comment("key = \"a # b\" # gone"), "key = \"a # b\" ");
-    assert_eq!(strip_comment("key = 1 # gone"), "key = 1 ");
-    assert_eq!(strip_comment("no comment"), "no comment");
 }

@@ -377,9 +377,9 @@ fn loaded_node(entry: &Json) -> Option<LoadedNode> {
         .cloned()
         .unwrap_or(Json::Null);
     // The host's record is the entry minus the document's own fields: what
-    // a code generator embeds beside the graph.
+    // a code generator embeds beside the graph (matches `persist::entry_of`).
     let kernel_state = match doc {
-        Some(_) => {
+        Some(doc_obj) if doc_obj.get("recorded").and_then(Json::as_bool).unwrap_or(true) => {
             let mut record = entry.as_object().cloned().unwrap_or_default();
             for key in ["document", "id", "class", "uid", "kind"] {
                 record.remove(key);
@@ -390,7 +390,7 @@ fn loaded_node(entry: &Json) -> Option<LoadedNode> {
                 Json::Object(record)
             }
         }
-        None => Json::Null,
+        _ => Json::Null,
     };
     // `document.inputs` is `[[name, datatype]]`; a V6 record's is a list of
     // port objects. Both are `[(name, datatype)]` here.
@@ -539,13 +539,14 @@ fn classify_node(
     }
 
     if let Some(info) = info {
-        let row = if DISPLAY_SINKS.contains(&class) {
+        let canonical = info.class_name.as_str();
+        let row = if DISPLAY_SINKS.contains(&canonical) {
             KernelClass::DisplaySink
-        } else if TIMERS.contains(&class) {
+        } else if TIMERS.contains(&canonical) {
             KernelClass::InteractiveTimer
-        } else if SAVERS.contains(&class) {
+        } else if SAVERS.contains(&canonical) {
             KernelClass::InteractiveAction
-        } else if FILESYSTEM_KINDS.contains(&class) {
+        } else if FILESYSTEM_KINDS.contains(&canonical) {
             KernelClass::FilesystemIo
         } else {
             KernelClass::PureCompute
@@ -660,7 +661,7 @@ impl<'a> PluginRoots<'a> {
                 if !component.nodes.iter().any(|node| node == class) {
                     continue;
                 }
-                if component.provider == "python" {
+                if component.provider == weave_plugin::ProviderKind::Python {
                     return Some(Claim::Python { set_id: manifest.set_id.clone() });
                 }
                 // A kernel crate to compile in, or nothing a build can use.
@@ -681,7 +682,8 @@ impl<'a> PluginRoots<'a> {
     }
 }
 
-/// One plugin set, as far as a compile reads it.
+/// One plugin set, as far as a compile reads it (backed by
+/// `weave_plugin::parse` and [`weave_plugin::StaticBuild`]).
 struct PluginManifest {
     set_id: String,
     components: Vec<PluginComponent>,
@@ -691,7 +693,7 @@ struct PluginManifest {
 }
 
 struct PluginComponent {
-    provider: String,
+    provider: weave_plugin::ProviderKind,
     nodes: Vec<String>,
     crate_name: Option<String>,
 }
@@ -712,164 +714,39 @@ fn scan_root(root: &Path, out: &mut Vec<PluginManifest>) {
 }
 
 fn read_manifest(dir: &Path, out: &mut Vec<PluginManifest>) {
-    let path = dir.join(weave_plugin::manifest::FILE_NAME);
+    let path = dir.join(weave_plugin::FILE_NAME);
     let Ok(text) = fs::read_to_string(&path) else {
         return;
     };
-    out.push(parse_manifest(dir, &text));
+    if let Some(manifest) = parse_manifest(dir, &text) {
+        out.push(manifest);
+    }
 }
 
-/// The few facts a compile needs from a manifest, read by [`scan_toml`]:
-/// the set's id, each component's provider and node list, and
-/// `[build.static]`.
-///
-/// Read from the text rather than through `weave_plugin::Manifest`: the
-/// `[build.static]` table lands in that type in a sibling change, and a
-/// compile must not wait for it (nor miss a manifest that has it).
-fn parse_manifest(dir: &Path, text: &str) -> PluginManifest {
-    let mut manifest = PluginManifest {
-        set_id: String::new(),
-        components: Vec::new(),
-        static_crate: None,
-        static_crate_name: None,
+/// Read a plugin manifest through `weave_plugin::parse`, extracting the set
+/// id, each component's provider and node list, and `[build.static]`.
+fn parse_manifest(dir: &Path, text: &str) -> Option<PluginManifest> {
+    let (manifest, _) = weave_plugin::parse(text, weave_contracts::Policy::default());
+    let manifest = manifest?;
+    let (static_crate, static_crate_name) = match manifest.static_build {
+        Some(sb) => {
+            let raw = dir.join(&sb.path);
+            // `path` names the crate's folder, or its `Cargo.toml` itself.
+            let root = if raw.is_file() { raw.parent().map(Path::to_path_buf) } else { Some(raw) };
+            (root.filter(|root| root.join("Cargo.toml").is_file()), sb.crate_name)
+        }
+        None => (None, None),
     };
-    let mut static_path = None;
-    for (section, table) in scan_toml(text) {
-        match section.as_str() {
-            "plugin" => {
-                if let Some(id) = str_value(&table, "id") {
-                    manifest.set_id = id;
-                }
-            }
-            "component" => manifest.components.push(PluginComponent {
-                provider: str_value(&table, "provider").unwrap_or_default(),
-                nodes: array_value(&table, "nodes"),
-                crate_name: str_value(&table, "crate"),
-            }),
-            "build.static" => {
-                static_path = str_value(&table, "path");
-                manifest.static_crate_name = str_value(&table, "crate");
-            }
-            _ => {}
-        }
-    }
-    if manifest.set_id.is_empty() {
-        manifest.set_id = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    }
-    if let Some(path) = static_path {
-        let raw = dir.join(path);
-        // `path` names the crate's folder, or its `Cargo.toml` itself.
-        let root = if raw.is_file() { raw.parent().map(Path::to_path_buf) } else { Some(raw) };
-        manifest.static_crate = root.filter(|root| root.join("Cargo.toml").is_file());
-    }
-    manifest
-}
-
-/// A TOML value this reader keeps: a string, or an array of them.
-enum TomlValue {
-    Str(String),
-    Array(Vec<String>),
-}
-
-/// The sections of a TOML document and their string keys, in file order.
-///
-/// Only what a plugin declaration needs: `[[component]]` tables (one entry
-/// per occurrence), `[build.static]`, and scalar string or string-array
-/// values. Anything else -- inline tables, numbers, dates -- is skipped,
-/// which is exactly the part a compile does not ask about.
-fn scan_toml(text: &str) -> Vec<(String, Vec<(String, TomlValue)>)> {
-    let mut sections: Vec<(String, Vec<(String, TomlValue)>)> = vec![(String::new(), Vec::new())];
-    for line in text.lines() {
-        let line = strip_comment(line);
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("[[") {
-            let name = rest.trim_end_matches(']').trim().to_string();
-            sections.push((name, Vec::new()));
-        } else if let Some(rest) = line.strip_prefix('[') {
-            let name = rest.trim_end_matches(']').trim().to_string();
-            sections.push((name, Vec::new()));
-        } else if let Some((key, value)) = line.split_once('=') {
-            if let Some(value) = toml_value(value.trim()) {
-                if let Some(last) = sections.last_mut() {
-                    last.1.push((key.trim().to_string(), value));
-                }
-            }
-        }
-    }
-    sections
-}
-
-/// *line* without its `#` comment (outside a string).
-fn strip_comment(line: &str) -> &str {
-    let mut quoted = false;
-    for (i, c) in line.char_indices() {
-        match c {
-            '"' => quoted = !quoted,
-            '#' if !quoted => return &line[..i],
-            _ => {}
-        }
-    }
-    line
-}
-
-fn toml_value(text: &str) -> Option<TomlValue> {
-    if let Some(rest) = text.strip_prefix('"') {
-        let end = rest.find('"')?;
-        return Some(TomlValue::Str(rest[..end].replace("\\\"", "\"").replace("\\\\", "\\")));
-    }
-    let inner = text.strip_prefix('[')?.strip_suffix(']')?;
-    let mut items = Vec::new();
-    for item in split_items(inner) {
-        let item = item.trim();
-        if item.is_empty() {
-            continue;
-        }
-        let unquoted = item.trim_start_matches('"').trim_end_matches('"');
-        items.push(unquoted.to_string());
-    }
-    Some(TomlValue::Array(items))
-}
-
-/// Split a TOML array's body on its commas, ignoring those inside strings.
-fn split_items(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    for c in text.chars() {
-        match c {
-            '"' => {
-                quoted = !quoted;
-                current.push(c);
-            }
-            ',' if !quoted => {
-                out.push(std::mem::take(&mut current));
-            }
-            _ => current.push(c),
-        }
-    }
-    out.push(current);
-    out
-}
-
-fn str_value(table: &[(String, TomlValue)], key: &str) -> Option<String> {
-    table.iter().find(|(k, _)| k == key).and_then(|(_, v)| match v {
-        TomlValue::Str(s) => Some(s.clone()),
-        TomlValue::Array(_) => None,
+    Some(PluginManifest {
+        set_id: manifest.id,
+        components: manifest
+            .components
+            .into_iter()
+            .map(|c| PluginComponent { provider: c.provider, nodes: c.nodes, crate_name: c.crate_name })
+            .collect(),
+        static_crate,
+        static_crate_name,
     })
-}
-
-fn array_value(table: &[(String, TomlValue)], key: &str) -> Vec<String> {
-    table
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| match v {
-            TomlValue::Array(items) => items.clone(),
-            TomlValue::Str(s) => vec![s.clone()],
-        })
-        .unwrap_or_default()
 }
 
 // --- the graph node ----------------------------------------------------------
@@ -947,11 +824,10 @@ fn datatype_for(node: &GraphNode, name: &str) -> String {
     }
     match node.params.get(name) {
         Some(Json::Bool(_)) => "bool",
-        Some(Json::Number(n)) if n.is_f64() => "float",
-        Some(Json::Number(_)) => "int",
+        Some(Json::Number(n)) if n.is_i64() || n.is_u64() => "int",
+        Some(Json::Number(_)) => "float",
         Some(Json::String(_)) => "string",
         Some(Json::Array(_)) => "list",
-        Some(Json::Object(_)) => "table",
         _ => "any",
     }
     .to_string()
@@ -1076,7 +952,11 @@ fn from_manifest(
             name: entry.name.clone(),
             node_uid: node.uid.clone(),
             port_name: entry.port.clone(),
-            datatype: entry.datatype.clone().unwrap_or_else(|| datatype_for(node, &entry.port)),
+            datatype: entry
+                .datatype
+                .as_deref()
+                .map(canonical_datatype)
+                .unwrap_or_else(|| datatype_for(node, &entry.port)),
             default_value: if is_param { node.params.get(&entry.port).cloned() } else { None },
             is_param,
         });
@@ -1113,7 +993,11 @@ fn from_manifest(
             name: entry.name.clone(),
             node_uid: node.uid.clone(),
             port_name: entry.port.clone(),
-            datatype: entry.datatype.clone().unwrap_or_else(|| datatype_for(node, &entry.port)),
+            datatype: entry
+                .datatype
+                .as_deref()
+                .map(canonical_datatype)
+                .unwrap_or_else(|| datatype_for(node, &entry.port)),
             default_value: None,
             is_param: false,
         });
@@ -1139,6 +1023,11 @@ fn from_mirrors(
     edges: &[GraphEdge],
     mirrored: &[String],
 ) -> (Vec<BoundaryPort>, Vec<BoundaryPort>) {
+    let unmirrored_sinks: HashSet<&str> = nodes
+        .iter()
+        .filter(|n| n.class == KernelClass::DisplaySink && !mirrored.iter().any(|u| u == &n.uid))
+        .map(|n| n.uid.as_str())
+        .collect();
     let mut inputs: Vec<BoundaryPort> = Vec::new();
     let mut outputs: Vec<BoundaryPort> = Vec::new();
     let mut taken: Vec<String> = Vec::new();
@@ -1194,9 +1083,13 @@ fn from_mirrors(
                 });
             }
         }
-        // An output nothing consumes is the graph's output.
+        // An output nothing (except an un-mirrored display sink that will be
+        // pruned) consumes is the graph's output.
         for (port, datatype) in &node.outputs {
-            if edges.iter().any(|e| &e.src == uid && &e.src_port == port) {
+            if edges
+                .iter()
+                .any(|e| &e.src == uid && &e.src_port == port && !unmirrored_sinks.contains(e.dst.as_str()))
+            {
                 continue;
             }
             let name = unique_name(&mut taken, port, &node.title);
@@ -1413,13 +1306,22 @@ pub fn analyze(opts: &CompileOptions) -> Result<CompilePlan, AnalyzeError> {
     // Target and feature gates come before the nodes: without them every
     // node below would be reported for the wrong reason.
     for feature in &opts.features {
-        if feature.trim().eq_ignore_ascii_case("silk") {
+        let name = feature.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("silk") {
             diagnostics.push(
                 Diagnostic::error(
                     WC_UNSUPPORTED,
                     "`--features silk` is scheduled for M7.1/M7.2 and is not enabled in M7 v1",
                 )
                 .fixing("compile without `--features silk` for now"),
+            );
+        } else {
+            diagnostics.push(
+                Diagnostic::error(WC_UNSUPPORTED, format!("unknown `--features` value `{name}`"))
+                    .fixing("omit `--features` for pure-compute M7 v1 compiles"),
             );
         }
     }

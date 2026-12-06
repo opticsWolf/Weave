@@ -708,6 +708,24 @@ fn silk_features_and_the_app_target_are_scheduled() {
 
     let auto = CompileOptions { auto_surface: true, ..options(&path, CompileTarget::App) };
     assert_eq!(codes(&refusal(&auto)), ["WC001"], "`--auto-surface` answers the mirror refusal");
+
+    let unknown_feat =
+        CompileOptions { features: vec!["bogus".into()], ..options(&path, CompileTarget::Exe) };
+    assert_eq!(codes(&refusal(&unknown_feat)), ["WC001"], "unknown --features refused");
+}
+
+#[test]
+fn a_mirrored_compute_node_feeding_an_unmirrored_display_exposes_its_output() {
+    let tmp = TempDir::new("mirror-compute-unmirrored-display");
+    // Only n_a and n_sum are mirrored; n_show is an un-mirrored GenericDisplayNode.
+    let graph = sum_graph().mirror("n_a").mirror("n_sum");
+    let path = tmp.write("sum.weave", &graph.text());
+    let plan = analyze(&options(&path, CompileTarget::Lib)).expect("mirrored compute output survives");
+    assert_eq!(plan.graph.outputs.len(), 1);
+    assert_eq!(plan.graph.outputs[0].node_uid, "n_sum");
+    assert_eq!(plan.graph.outputs[0].port_name, "result");
+    assert!(!plan.graph.nodes.iter().any(|n| n.uid == "n_show"), "unmirrored display sink pruned");
+    assert!(plan.diagnostics.iter().any(|d| d.code == "WC_PRUNED"));
 }
 
 // --- formatters --------------------------------------------------------------
