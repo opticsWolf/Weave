@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Weave's WiX v4 MSI manifest.
+
+  It wraps the single-folder bundle packaging/stage.ps1 produced, so the MSI and
+  the portable .zip can never disagree about what ships:
+
+    wix build -arch x64 packaging/windows/weave.wxs ^
+              -d SourceDir=dist\weave-windows-x86_64 ^
+              -d Version=1.0.0 ^
+              -o dist\weave-1.0.0-windows-x86_64.msi
+
+  No Python is installed or required: weave.exe and weave-dev.exe are the same
+  native binaries the zip carries. The sidecars/ folder is included as-is; the
+  pinned download stays the NSIS/`weave-dev sidecar install` opt-in.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <?ifndef Version ?>
+    <?define Version = "0.0.0" ?>
+  <?endif ?>
+  <?ifndef SourceDir ?>
+    <?define SourceDir = "..\..\dist\weave-windows-x86_64" ?>
+  <?endif ?>
+
+  <!--
+    UpgradeCode is the product's identity across releases: never change it, or
+    MajorUpgrade stops replacing an older install.
+  -->
+  <Package Name="Weave"
+           Manufacturer="opticsWolf"
+           Version="$(var.Version)"
+           UpgradeCode="9f2a6f1c-58c4-4c0b-9a1e-1d0e1f0c7b31"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Weave is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Weave">
+        <Directory Id="SIDECARSFOLDER" Name="sidecars" />
+        <Directory Id="LICENSESFOLDER" Name="LICENSES" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="PROGRAMMENUDIR" Name="Weave" />
+    </StandardDirectory>
+
+    <!-- The window is `weave-gpui` renamed; the CLI sits beside it. -->
+    <ComponentGroup Id="CoreComponents" Directory="INSTALLFOLDER">
+      <Component Id="WeaveExe" Guid="*">
+        <File Id="WeaveExeFile"
+              Source="$(var.SourceDir)\weave.exe"
+              KeyPath="yes" />
+      </Component>
+      <Component Id="WeaveDevExe" Guid="*">
+        <File Id="WeaveDevExeFile"
+              Source="$(var.SourceDir)\weave-dev.exe"
+              KeyPath="yes" />
+      </Component>
+      <Component Id="WeaveLicense" Guid="*">
+        <File Id="WeaveLicenseFile"
+              Source="$(var.SourceDir)\LICENSE"
+              KeyPath="yes" />
+      </Component>
+      <Component Id="WeaveReadme" Guid="*">
+        <File Id="WeaveReadmeFile"
+              Source="$(var.SourceDir)\README.txt"
+              KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!--
+      `<Files>` harvests a folder, so the manifest lists no sidecar by name and
+      still ships whatever the release built (sidecars.json, silk-onnx-serve.exe,
+      or the installer's later download). It also carries LICENSES/.
+    -->
+    <ComponentGroup Id="SidecarComponents" Directory="SIDECARSFOLDER">
+      <Files Include="$(var.SourceDir)\sidecars\*" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ThirdPartyLicenseComponents" Directory="LICENSESFOLDER">
+      <Files Include="$(var.SourceDir)\LICENSES\*" />
+    </ComponentGroup>
+
+    <!-- Start Menu entries. -->
+    <ComponentGroup Id="ShortcutComponents" Directory="PROGRAMMENUDIR">
+      <Component Id="StartMenuShortcuts" Guid="*">
+        <Shortcut Id="WeaveShortcut"
+                  Name="Weave"
+                  Description="Weave: node graph window"
+                  Target="[INSTALLFOLDER]weave.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <Shortcut Id="WeaveDevShortcut"
+                  Name="Weave developer CLI"
+                  Description="weave-dev: scaffold, build, check, compile"
+                  Target="[INSTALLFOLDER]weave-dev.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\opticsWolf\Weave"
+                       Name="StartMenu"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- `.weave` documents open in the window (advertised, so the verb carries
+         the target file explicitly). -->
+    <ComponentGroup Id="AssociationComponents" Directory="INSTALLFOLDER">
+      <Component Id="WeaveFileAssociation" Guid="*">
+        <RegistryValue Root="HKLM"
+                       Key="Software\opticsWolf\Weave"
+                       Name="FileAssociation"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+        <ProgId Id="Weave.Graph"
+                Description="Weave graph"
+                Advertise="yes">
+          <Extension Id="weave" ContentType="application/x-weave-graph">
+            <Verb Id="open" Command="Open" Argument="&quot;%1&quot;" TargetFile="WeaveExeFile" />
+          </Extension>
+        </ProgId>
+      </Component>
+    </ComponentGroup>
+
+    <!-- weave-dev on the machine PATH, so a fresh terminal finds it. -->
+    <ComponentGroup Id="EnvironmentComponents" Directory="INSTALLFOLDER">
+      <Component Id="WeavePathEnvironment" Guid="*">
+        <Environment Id="WeavePath"
+                     Name="PATH"
+                     Value="[INSTALLFOLDER]"
+                     Part="last"
+                     Action="set"
+                     Permanent="no"
+                     System="yes" />
+        <RegistryValue Root="HKLM"
+                       Key="Software\opticsWolf\Weave"
+                       Name="Path"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="Weave" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="CoreComponents" />
+      <ComponentGroupRef Id="SidecarComponents" />
+      <ComponentGroupRef Id="ThirdPartyLicenseComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+      <ComponentGroupRef Id="AssociationComponents" />
+      <ComponentGroupRef Id="EnvironmentComponents" />
+    </Feature>
+
+  </Package>
+</Wix>

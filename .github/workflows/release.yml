@@ -1,0 +1,404 @@
+# Release workflow (RUST_MASTER_PLAN §6, M8).
+#
+# On a `v*` tag (or by hand) this builds the release binaries on all three
+# operating systems, stages the single-folder bundle with packaging/stage.ps1 or
+# packaging/stage.sh, smoke-tests that bundle with Python removed from PATH, and
+# wraps it in the platform's installers:
+#
+#   windows-x86_64   portable .zip, NSIS .exe, WiX v4 .msi
+#   linux-x86_64     portable .tar.gz, .deb, .AppImage
+#   macos-aarch64    portable .tar.gz, .dmg
+#
+# No Python runtime is bundled anywhere. Code signing is opt-in through secrets
+# and never fails an unsigned build: with no certificate the artefacts are
+# produced unsigned, which is what a dry run wants.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp the artefacts with (for example 1.0.0)"
+        required: true
+        default: "0.0.0-dev"
+      include_silk_onnx:
+        description: "Build and bundle silk-onnx-serve from the pinned Silk submodule"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A release in flight is not something to cancel under the next one.
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  INCLUDE_SILK_ONNX: ${{ github.event.inputs.include_silk_onnx }}
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x86_64
+          - os: ubuntu-latest
+            target: linux-x86_64
+          - os: macos-latest
+            target: macos-aarch64
+    env:
+      # Every POSIX step below works on dist/weave-${TARGET}.
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux window-system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig1-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev pkg-config
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Resolve the version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ github.event.inputs.version }}"
+          if [ -z "$version" ]; then
+            case "${GITHUB_REF}" in
+              refs/tags/*) version="${GITHUB_REF_NAME#v}" ;;
+              *)           version="0.0.0-dev" ;;
+            esac
+          fi
+          echo "VERSION=${version}" >> "${GITHUB_ENV}"
+          echo "release version: ${version}"
+
+      # ---------------------------------------------------------------- build --
+      - name: "cargo build --release (weave: the window)"
+        working-directory: rust
+        run: cargo build --release -p weave-gpui --features silk,plugins-wasm
+
+      - name: "cargo build --release (weave-dev: the CLI)"
+        working-directory: rust
+        run: cargo build --release -p weave-dev
+
+      - name: make the POSIX binaries executable
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod 0755 rust/target/release/weave-gpui rust/target/release/weave-dev
+
+      - name: build silk-onnx-serve (optional)
+        # The ONNX sidecar lives in the pinned Silk submodule, and it is the only
+        # thing that links onnxruntime. It stays a separate binary: Standing Rule
+        # 3 keeps it out of weave.exe.
+        if: env.INCLUDE_SILK_ONNX == 'true'
+        shell: bash
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          silk_root="../weave/plugins/silk"
+          if [ -d "${silk_root}/bins/silk-onnx-serve" ]; then
+            cargo build --release --manifest-path "${silk_root}/Cargo.toml" \
+              -p silk-onnx-serve --target-dir target
+          elif [ -d "${silk_root}" ]; then
+            cargo build --release --manifest-path "${silk_root}/Cargo.toml" \
+              --bin silk-onnx-serve --target-dir target
+          else
+            echo "::error::include_silk_onnx was requested but ${silk_root} is not checked out"
+            exit 1
+          fi
+          ls -l target/release/silk-onnx-serve* 2>/dev/null || true
+
+      # ---------------------------------------------------------------- stage --
+      - name: stage the bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $arguments = @(
+            "-Version", $env:VERSION,
+            "-TargetDir", "rust/target/release",
+            "-OutDir", "dist/weave-windows-x86_64",
+            "-SmokeTest",
+            "-Zip",
+            "-Sign"
+          )
+          $onnx = "rust/target/release/silk-onnx-serve.exe"
+          if (Test-Path $onnx) { $arguments += @("-OnnxServe", $onnx) }
+          & packaging/stage.ps1 @arguments
+
+      - name: stage the bundle (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          arguments=(
+            "--version" "${VERSION}"
+            "--target-dir" "rust/target/release"
+            "--out-dir" "dist/weave-${TARGET}"
+            "--smoke-test"
+            "--tarball"
+          )
+          if [ -f rust/target/release/silk-onnx-serve ]; then
+            arguments+=("--onnx-serve" "rust/target/release/silk-onnx-serve")
+          fi
+          packaging/stage.sh "${arguments[@]}"
+
+      - name: smoke-test the staged bundle with no Python on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The claim under test is "this needs no interpreter": with every
+          # Python directory removed from PATH, the CLI must answer and the
+          # window must answer. Nothing here starts a window.
+          bundle="dist/weave-${TARGET}"
+          scrubbed=""
+          IFS=':' read -r -a entries <<< "${PATH}"
+          for entry in "${entries[@]}"; do
+            [ -n "${entry}" ] || continue
+            case "${entry}" in
+              *[Pp][Yy][Tt][Hh][Oo][Nn]*) continue ;;
+            esac
+            scrubbed="${scrubbed:+${scrubbed}:}${entry}"
+          done
+
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            dev="${bundle}/weave-dev.exe"
+            weave="${bundle}/weave.exe"
+          else
+            dev="${bundle}/weave-dev"
+            weave="${bundle}/weave"
+          fi
+
+          if PATH="${scrubbed}" command -v python3 >/dev/null 2>&1; then
+            echo "::error::python3 is still reachable with a scrubbed PATH; the smoke test proves nothing"
+            exit 1
+          fi
+
+          echo "== foreach: weave-dev --help"
+          PATH="${scrubbed}" "${dev}" --help > /dev/null
+          echo "== foreach: weave --help"
+          PATH="${scrubbed}" "${weave}" --help > /dev/null
+          echo "== sidecar verify --json"
+          # The pinned manifest (packaging/sidecars.json) is what makes this a
+          # verified verification rather than a directory listing.
+          PATH="${scrubbed}" "${dev}" sidecar verify --json > sidecar-verify.json
+          cat sidecar-verify.json
+
+      # ------------------------------------------------------------ installers --
+      - name: build the NSIS installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $nsis)) {
+            choco install nsis -y --no-progress
+          }
+          if (-not (Test-Path $nsis)) { throw "makensis.exe not found after installing NSIS" }
+
+          $source = (Resolve-Path "dist/weave-windows-x86_64").Path
+          $out = (Join-Path (Resolve-Path "dist").Path "weave-$env:VERSION-windows-x86_64-setup.exe")
+          & $nsis "/DVERSION=$env:VERSION" "/DSRCDIR=$source" "/DOUTFILE=$out" "packaging/windows/weave.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
+          if (-not (Test-Path $out)) { throw "NSIS reported success but wrote no $out" }
+
+      - name: build the WiX MSI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # MSI versions are numeric: 1.2.3-rc1 stamps as 1.2.3.
+          if ($env:VERSION -match '^(\d+)\.(\d+)\.(\d+)') {
+            $msiVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+          } else {
+            $msiVersion = "0.0.0"
+          }
+          "MSI_VERSION=$msiVersion" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
+            dotnet tool install --global wix --version "4.*"
+          }
+          $source = (Resolve-Path "dist/weave-windows-x86_64").Path
+          $out = (Join-Path (Resolve-Path "dist").Path "weave-$env:VERSION-windows-x86_64.msi")
+          wix build -arch x64 `
+            -d "SourceDir=$source" `
+            -d "Version=$msiVersion" `
+            -o $out `
+            packaging/windows/weave.wxs
+          if ($LASTEXITCODE -ne 0) { throw "wix build failed with $LASTEXITCODE" }
+          if (-not (Test-Path $out)) { throw "wix reported success but wrote no $out" }
+
+      - name: sign the installers (Windows, opt-in)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          # No certificate secret: an unsigned installer is the expected result
+          # for a dry run, not a failure.
+          if (-not $env:WINDOWS_CERT_PFX -or -not $env:WINDOWS_CERT_PASSWORD) {
+            Write-Host "no WINDOWS_CERT_PFX/WINDOWS_CERT_PASSWORD in the environment: installers stay unsigned"
+            exit 0
+          }
+          $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+              Where-Object { $_.FullName -like "*\x64\*" } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1
+          }
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $tool = if ($signtool.Source) { $signtool.Source } else { $signtool.FullName }
+
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $env:WINDOWS_CERT_PFX `
+            -CertStoreLocation Cert:\CurrentUser\My -Password $password -Exportable
+          try {
+            Get-ChildItem dist -File -Include "weave-*-setup.exe", "weave-*.msi" -Recurse | ForEach-Object {
+              & $tool sign /sha1 $cert.Thumbprint /fd SHA256 /td SHA256 `
+                /tr http://timestamp.digicert.com $_.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($_.Name)" }
+            }
+          } finally {
+            Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: install appimagetool (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.local/bin"
+          curl -fsSL -o "${HOME}/.local/bin/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "${HOME}/.local/bin/appimagetool"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: build the .deb (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          packaging/linux/build-deb.sh \
+            --stage "dist/weave-${TARGET}" \
+            --version "${VERSION}" \
+            --arch amd64 \
+            --out dist
+
+      - name: build the .AppImage (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # appimagetool ships as an AppImage itself; the runner has no FUSE.
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          packaging/linux/build-appimage.sh \
+            --stage "dist/weave-${TARGET}" \
+            --version "${VERSION}" \
+            --out dist
+
+      - name: build the .dmg (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          packaging/macos/build-dmg.sh \
+            --stage "dist/weave-${TARGET}" \
+            --version "${VERSION}" \
+            --out dist
+
+      # --------------------------------------------------------------- publish --
+      - name: checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          files=()
+          for file in *.zip *.tar.gz *.deb *.AppImage *.dmg *.exe *.msi; do
+            [ -f "${file}" ] || continue
+            files+=("${file}")
+          done
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::no release artefacts to checksum"
+            exit 1
+          fi
+          sha256sum "${files[@]}" > "SHA256SUMS-${TARGET}.txt"
+          cat "SHA256SUMS-${TARGET}.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weave-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish artefacts
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: combine the checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          sums=(SHA256SUMS-*.txt)
+          if [ "${#sums[@]}" -eq 0 ]; then
+            echo "::error::no per-platform checksum files arrived from the build jobs"
+            exit 1
+          fi
+          cat "${sums[@]}" | sort -k2 > SHA256SUMS.txt
+          echo "== SHA256SUMS.txt"
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weave-SHA256SUMS
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: attach to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
