@@ -74,7 +74,6 @@ pub mod dock;
 pub mod file;
 pub mod group_dialog;
 pub mod icons;
-pub mod legacy;
 pub mod map;
 pub mod pulse;
 pub mod menu;

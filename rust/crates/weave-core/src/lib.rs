@@ -29,8 +29,6 @@
 //!   schema, structure keys, metadata, capabilities, state version
 //!   (manifest P1); what `weave-lint` checks and front ends render.
 //!
-//! The `weave-py` crate wraps this as the Python module `weave_rs`.
-//!
 //! ```
 //! use weave_core::{engine::Engine, kernels::Catalog, value::Value};
 //!

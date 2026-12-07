@@ -1,17 +1,8 @@
 // Copyright (c) 2026 opticsWolf
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `weave-gpui [--connect HOST:PORT | --legacy [--load MODULE ...]]
-//! [--session FILE] [--theme NAME] [--plugins ROOT ... [--project DIR]
-//! [--grant-new] [--python EXE]]`
-//!
-//! `--legacy` opens the session on a Qt canvas, offscreen, in a Python
-//! process of its own (`python -m weave.control serve --canvas`), for graphs
-//! whose nodes are still Qt node classes: `--python EXE` (else
-//! `$WEAVE_PYTHON`, else `python`) runs it, and needs PySide6 and
-//! `weave_rs`; `--load MODULE` imports more node classes there (Weave's own
-//! suites always load); `--plugins` are that host's. It stops with the
-//! window.
+//! `weave-gpui [--connect HOST:PORT] [--session FILE] [--theme NAME]
+//! [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]`
 //!
 //! Python node sets run in workers on the app's own runtime when it has
 //! one (`runtime/python` and `runtime/site-packages` next to the
@@ -21,8 +12,8 @@
 //!
 //! Without `--connect`, a native document in this process (the native
 //! kernels); with it, whatever Weave serves the control API there -- a
-//! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`) or
-//! a Qt canvas serving TCP. `--session` loads a saved session first.
+//! headless one (`python -m weave.control serve --tcp 127.0.0.1:7341`).
+//! `--session` loads a saved session first.
 //! `--plugins` (built with the `plugins` feature) loads the plugin sets
 //! under ROOT into the window's own session; `--grant-new` says yes to
 //! capabilities the project has not granted. `--theme` picks one of the
@@ -167,12 +158,9 @@ fn main() {
     let mut theme: Option<String> = None;
     let (mut roots, mut project, mut grant_new) = (Vec::<std::path::PathBuf>::new(), None, false);
     let mut python_exe: Option<std::path::PathBuf> = None;
-    let (mut legacy, mut load) = (false, Vec::<String>::new());
     while let Some(a) = args.next() {
         match a.as_str() {
             "--connect" => connect = args.next(),
-            "--legacy" => legacy = true,
-            "--load" => load.extend(args.next()),
             "--python" => python_exe = args.next().map(Into::into),
             "--session" => session = args.next(),
             "--evaluate" => evaluate = args.next(),
@@ -181,7 +169,7 @@ fn main() {
             "--project" => project = args.next().map(std::path::PathBuf::from),
             "--grant-new" => grant_new = true,
             "-h" | "--help" => {
-                println!("weave-gpui [--connect HOST:PORT | --legacy [--load MODULE ...]] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
+                println!("weave-gpui [--connect HOST:PORT] [--session FILE] [--evaluate OUT] [--theme NAME] [--plugins ROOT ... [--project DIR] [--grant-new] [--python EXE]]");
                 println!("themes: {}", weave_gpui::theme::theme_names().join(", "));
                 return;
             }
@@ -190,34 +178,6 @@ fn main() {
                 std::process::exit(2);
             }
         }
-    }
-    if legacy && connect.is_some() {
-        eprintln!("weave-gpui: --legacy starts its own host; it does not go with --connect");
-        std::process::exit(2);
-    }
-    if !load.is_empty() && !legacy {
-        eprintln!("weave-gpui: --load is for --legacy's Qt canvas host");
-        std::process::exit(2);
-    }
-    // `--legacy`: a Qt canvas host of the window's own, kept while it runs.
-    let mut qt_host = None;
-    if legacy {
-        let options = weave_gpui::legacy::HostOptions {
-            python: weave_gpui::legacy::HostOptions::python_from(python_exe.clone()),
-            load,
-            plugins: roots.clone(),
-            project: project.clone(),
-            grant_new,
-            dir: None,
-        };
-        eprintln!("weave-gpui: starting a Qt canvas host ({})", options.python.to_string_lossy());
-        let host = weave_gpui::legacy::QtHost::start(&options).unwrap_or_else(|e| {
-            eprintln!("weave-gpui: {e}");
-            std::process::exit(1)
-        });
-        eprintln!("weave-gpui: the Qt canvas host listens on {}", host.addr);
-        connect = Some(host.addr.clone());
-        qt_host = Some(host);
     }
     let mut client: Box<dyn Client> = match connect {
         Some(addr) => Box::new(LineClient::connect(&addr).unwrap_or_else(|e| {
@@ -228,9 +188,8 @@ fn main() {
         None => local_with_plugins(roots.clone(), project, grant_new),
     };
     if !roots.is_empty() {
-        // Before the sets load: a Python set's workers start with them
-        // (the Qt canvas host runs its sets itself).
-        let python = if qt_host.is_some() { String::new() } else { choose_python(python_exe) };
+        // Before the sets load: a Python set's workers start with them.
+        let python = choose_python(python_exe);
         if !python.is_empty() {
             eprintln!("weave-gpui: Python workers run {python}");
         }
@@ -256,8 +215,6 @@ fn main() {
     if let Some(out) = evaluate {
         let sections = opened.map(|(_, s)| s).unwrap_or_default();
         let code = evaluate_to(client.as_mut(), &out, sections);
-        // The Qt canvas host stops as the window would close, and so does Silk.
-        drop(qt_host);
         shutdown_silk();
         std::process::exit(code);
     }
@@ -290,10 +247,6 @@ fn main() {
     // `--theme` first, then the settings' theme, then dark; `--theme
     // FILE.json` loads a theme file.
     let theme = theme.or_else(|| window.saved_theme.clone()).unwrap_or_else(|| weave_gpui::DEFAULT_THEME.to_string());
-    // The Qt canvas host lives as long as the app: never dropped (which
-    // would stop it), it stops by itself once the window's connection has
-    // gone, with the app.
-    std::mem::forget(qt_host);
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::init(cx);
         weave_gpui::bind_keys(cx);

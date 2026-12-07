@@ -742,9 +742,10 @@ fn v6_silk_session_is_rejected_while_v6_library_still_opens(cx: &mut TestAppCont
         .view
         .update(&mut s.vcx, |w, _| w.canvas.client.call("session.load", json!({ "text": legacy })))
         .expect_err("a V6 Silk session is refused");
-    for needle in ["SilkAgentNode", "silk.agent", "GGUFLNode", "silk.gguf_loader", "--legacy"] {
+    for needle in ["SilkAgentNode", "silk.agent", "GGUFLNode", "silk.gguf_loader", "legacy-qt-v0.1"] {
         assert!(refused.message.contains(needle), "{needle} is named: {}", refused.message);
     }
+    assert!(!refused.message.contains("--legacy"), "no retired flag in the refusal: {}", refused.message);
 
     // The canvas is exactly as it was, and both nodes are still drawn.
     refresh(&mut s);
