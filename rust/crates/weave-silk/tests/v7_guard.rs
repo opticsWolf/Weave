@@ -179,7 +179,12 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
             "{}: the reason names its replacement, {reason}",
             class.class
         );
-        assert!(reason.contains("--legacy"), "{}: and how to open the file, {reason}", class.class);
+        assert!(
+            reason.contains("legacy-qt-v0.1"),
+            "{}: and where the Qt canvas is archived, {reason}",
+            class.class
+        );
+        assert!(!reason.contains("--legacy"), "{}: no retired flag in the reason, {reason}", class.class);
         assert!(catalog.for_class(class.class).is_none(), "{}: a refused class is never an alias", class.class);
         assert!(catalog.get(class.class).is_none(), "{}: it is not a kind either", class.class);
     }
@@ -201,7 +206,8 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
     assert_eq!(legacy_v6_replacement("Constant"), None);
     let reason = legacy_v6_reason("SilkTaskNode").expect("a V6 class has a reason");
     assert!(reason.contains("\"silk.task\""), "{reason}");
-    assert!(reason.contains("--legacy"), "{reason}");
+    assert!(reason.contains("legacy-qt-v0.1"), "{reason}");
+    assert!(!reason.contains("--legacy"), "{reason}");
     assert!(!reason.contains('\n'), "one line: {reason}");
     assert_eq!(legacy_v6_reason("Constant"), None, "nothing else has a reason");
     assert_eq!(legacy_v6_reason("silk.task"), None, "a v7 kind is not a V6 class");
@@ -266,7 +272,16 @@ fn a_v6_silk_session_is_refused_naming_every_class_and_leaves_the_graph_as_it_wa
             refused.message
         );
     }
-    assert!(refused.message.contains("--legacy"), "and how to open the file: {}", refused.message);
+    assert!(
+        refused.message.contains("legacy-qt-v0.1"),
+        "and where the Qt canvas is archived: {}",
+        refused.message
+    );
+    assert!(
+        !refused.message.contains("--legacy"),
+        "no retired flag in the refusal: {}",
+        refused.message
+    );
     assert!(
         refused.message.contains("unsupported legacy node class"),
         "the core's own refusal: {}",
@@ -333,7 +348,8 @@ fn a_mixed_session_is_refused_in_pre_flight_with_no_node_added() {
     assert_eq!(refused.code, RpcError::DOCUMENT, "{}", refused.message);
     assert!(refused.message.contains("SilkToolBoxNode"), "{}", refused.message);
     assert!(refused.message.contains("\"silk.toolbox\""), "{}", refused.message);
-    assert!(refused.message.contains("--legacy"), "{}", refused.message);
+    assert!(refused.message.contains("legacy-qt-v0.1"), "{}", refused.message);
+    assert!(!refused.message.contains("--legacy"), "{}", refused.message);
     let described = ok(&mut other, &mut held, "graph.describe", json!({}));
     assert_eq!(nodes_of(&described), vec![(kept, "Constant".to_string())], "the Constant it held");
     assert!(wires_of(&described).is_empty());
@@ -371,7 +387,8 @@ fn node_add_refuses_a_v6_silk_class_with_the_v7_message() {
             "{class}: the explicit v7 message"
         );
         assert!(refused.message.contains(&format!("{replacement:?}")), "{class}: {}", refused.message);
-        assert!(refused.message.contains("--legacy"), "{class}: {}", refused.message);
+        assert!(refused.message.contains("legacy-qt-v0.1"), "{class}: {}", refused.message);
+        assert!(!refused.message.contains("--legacy"), "{class}: {}", refused.message);
     }
     let described = ok(&mut control, &mut session, "graph.describe", json!({}));
     assert!(nodes_of(&described).is_empty(), "no ghost, no node: {described}");

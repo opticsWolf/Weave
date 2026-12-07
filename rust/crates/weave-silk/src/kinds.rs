@@ -92,8 +92,8 @@ pub fn legacy_v6_replacement(class: &str) -> Option<&'static str> {
 
 /// Why a session holding *class* is refused, when it is a V6 Silk class: what
 /// a person reads in the load's error, with the v7 kind that replaces it and
-/// the one way to open the file as it is (`weave-gpui --legacy`, the Qt canvas
-/// host that still runs Python).
+/// where the Qt canvas that ran the V6 classes now lives (the `legacy-qt-v0.1`
+/// archive tag).
 ///
 /// `None` for everything that is not one of Silk's 40 V6 classes, so every
 /// non-Silk class — and every v7 `silk.*` kind — loads exactly as it always did.
@@ -101,7 +101,7 @@ pub fn legacy_v6_reason(class: &str) -> Option<String> {
     let replacement = legacy_v6_replacement(class)?;
     Some(format!(
         "Rust Silk v7 does not migrate V6 Silk nodes; rebuild with {replacement:?} \
-         or open this file with `weave-gpui --legacy`"
+         (the Qt canvas that opens them is archived on tag `legacy-qt-v0.1`)"
     ))
 }
 
