@@ -409,11 +409,12 @@ fn prompt_agent_chat_streams_and_shuts_silk_down() {
     let hello = chunk("Hello");
     let world = chunk(", world");
     let base_url = spawn_sse_server(&[hello.as_str(), world.as_str()], 8);
-    // Prefer the real repository fixture (`weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave`)
-    // when checked out, overriding `base_url` via `--input` JSON at runtime; fall
-    // back to the identical inline graph when the submodule is absent.
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
+    // Prefer the real in-repo fixture
+    // (`rust/crates/weave-silk/tests/fixtures/v7/prompt_agent_chat.weave`), overriding
+    // `base_url` via `--input` JSON at runtime; fall back to the identical inline
+    // graph when the fixture is absent.
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
     let (graph, input_override) = if fixture.is_file() {
         let override_path = tmp.write("override.json", &json!({"base_url": base_url}).to_string());
         (fixture, Some(override_path))
