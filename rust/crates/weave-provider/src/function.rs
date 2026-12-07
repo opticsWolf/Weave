@@ -173,11 +173,16 @@ fn list_or_none(names: &[&str]) -> String {
 
 // --- the canvas node ----------------------------------------------------------
 
+/// A component's load key: its file's modification time and size.
+type Key = (Option<SystemTime>, u64);
+
+/// The loaded components, by path, each with the key it was loaded under.
+type Cache = HashMap<PathBuf, (Key, Arc<FunctionComponent>)>;
+
 /// Components the node has loaded, by path, kept while the file is
 /// unchanged (its modification time and size).
 fn loaded(path: &Path) -> Result<Arc<FunctionComponent>, String> {
-    type Key = (Option<SystemTime>, u64);
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Key, Arc<FunctionComponent>)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let key = (meta.modified().ok(), meta.len());
     let cache = CACHE.get_or_init(Default::default);

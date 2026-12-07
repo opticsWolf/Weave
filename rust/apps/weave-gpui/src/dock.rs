@@ -34,6 +34,9 @@ use weave_view::panels::{LayoutDraft, PanelKind};
 
 use crate::{sel, WeaveWindow, INSPECTOR};
 
+/// What the layouts dialog's buttons run when clicked.
+type ButtonAction = Box<dyn Fn(&mut WeaveWindow, &mut Window, &mut Context<WeaveWindow>)>;
+
 /// The key of the canvas in a dock state.
 pub const CANVAS_KEY: &str = "canvas";
 
@@ -687,10 +690,8 @@ impl WeaveWindow {
                 }
             }
             // The canvas always has a place.
-            if !used.contains(CANVAS_KEY) {
-                if let Some(c) = views.get(CANVAS_KEY) {
-                    a.add_panel_view(c.clone(), DockPlacement::Center, None, window, cx);
-                }
+            if !used.contains(CANVAS_KEY) && let Some(c) = views.get(CANVAS_KEY) {
+                a.add_panel_view(c.clone(), DockPlacement::Center, None, window, cx);
             }
         });
     }
@@ -936,7 +937,7 @@ impl WeaveWindow {
         let draft = self.layout_draft.clone()?;
         let handle = cx.entity().downgrade();
         self.ensure_lace(cx);
-        let button = |id: String, label: &str, on: Box<dyn Fn(&mut WeaveWindow, &mut Window, &mut Context<WeaveWindow>)>| {
+        let button = |id: String, label: &str, on: ButtonAction| {
             let h = handle.clone();
             div().debug_selector(sel(id.clone())).child(crate::lace_button(id, label).on_click(move |window, cx| {
                 let _ = h.update(cx, |w, cx| on(w, window, cx));

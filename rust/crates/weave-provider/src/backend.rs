@@ -170,7 +170,7 @@ fn process_alive(pid: u32, _dir: &Path) -> bool {
 #[cfg(not(target_os = "linux"))]
 fn process_alive(_pid: u32, dir: &Path) -> bool {
     let week = std::time::Duration::from_secs(7 * 24 * 3600);
-    std::fs::metadata(dir).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).map_or(true, |age| age < week)
+    std::fs::metadata(dir).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age < week)
 }
 
 /// Copy *path* to a new, versioned name in [`cache_dir`] and return it.

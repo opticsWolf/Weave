@@ -283,6 +283,15 @@ fn caption_text(c: &str) -> String {
     if c.ends_with(':') { c.to_string() } else { format!("{c}:") }
 }
 
+/// How a node's form rows are drawn: the canvas zoom, each tall row's
+/// share of the node's spare height, and the caption column's width.
+#[derive(Clone, Copy)]
+struct RowGeometry {
+    zoom: f32,
+    extra: f32,
+    column: Pixels,
+}
+
 /// The width of a node's caption column at zoom *z*: its widest caption
 /// among the visible *fields* in a caption column, measured in the node's
 /// 12 px text (Qt's `QFormLayout` label column).
@@ -1084,7 +1093,7 @@ impl WeaveWindow {
     /// Every theme the window can draw in: the sixteen, then those loaded
     /// from files.
     pub fn theme_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = theme::theme_names().into_iter().map(String::from).collect();
+        let mut names: Vec<String> = theme::theme_names();
         for t in &self.file_themes {
             if !names.contains(&t.name) {
                 names.push(t.name.clone());
@@ -1800,22 +1809,21 @@ impl WeaveWindow {
     pub fn context_menu(&mut self, p: Point, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.canvas.viewport.to_world(p);
         // Pressed on a form row: that field's own menu.
-        if let Some((node, field)) = self.right_field.take() {
-            if self.menu_field(&node, &field).is_some() {
-                let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
-                let text = self.inputs.get(&(node.clone(), field.clone(), "node".to_string())).map(|state| {
-                    let s = state.read(cx);
-                    let caps = s.context_menu_capabilities();
-                    menu::TextBox {
-                        editable: caps.is_editable(),
-                        copyable: caps.is_copyable(),
-                        has_text: !s.value().is_empty(),
-                    }
-                });
-                let row = self.selected_path(&node, &field, cx);
-                self.open_menu(MenuTarget::Field { node, field, can_paste, text, row }, at, window, cx);
-                return;
-            }
+        if let Some((node, field)) = self.right_field.take()
+            && self.menu_field(&node, &field).is_some() {
+            let can_paste = cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
+            let text = self.inputs.get(&(node.clone(), field.clone(), "node".to_string())).map(|state| {
+                let s = state.read(cx);
+                let caps = s.context_menu_capabilities();
+                menu::TextBox {
+                    editable: caps.is_editable(),
+                    copyable: caps.is_copyable(),
+                    has_text: !s.value().is_empty(),
+                }
+            });
+            let row = self.selected_path(&node, &field, cx);
+            self.open_menu(MenuTarget::Field { node, field, can_paste, text, row }, at, window, cx);
+            return;
         }
         // On a group member with its caption showing (not on the group's
         // own header): Set Header Color colours that member's caption.
@@ -2050,10 +2058,9 @@ impl WeaveWindow {
     /// recent paths), and remembered when the field keeps a history.
     pub fn choose_path(&mut self, uid: &str, f: &Field, path: &str, cx: &mut Context<Self>) {
         self.edit_field(uid, f, json!(path), cx);
-        if let (Widget::Path { history, .. }, Some(name)) = (&f.widget, &f.name) {
-            if *history > 0 {
-                self.remember_path(uid, name, path, cx);
-            }
+        if let (Widget::Path { history, .. }, Some(name)) = (&f.widget, &f.name)
+            && *history > 0 {
+            self.remember_path(uid, name, path, cx);
         }
     }
 
@@ -2555,10 +2562,9 @@ impl WeaveWindow {
                             started = true;
                         }
                     }
-                    if drawn {
-                        if let Ok(path) = b.build() {
-                            window.paint_path(path, colors[i % colors.len()]);
-                        }
+                    if drawn
+                        && let Ok(path) = b.build() {
+                        window.paint_path(path, colors[i % colors.len()]);
                     }
                 }
             },
@@ -3506,60 +3512,56 @@ impl WeaveWindow {
         if let Some(g) = &group {
             body = body.child(self.inspector_group(g, &prefix, key, window, cx));
         }
-        match &shown {
-            Some(uid) => {
-                if let Some(node) = self.canvas.graph.nodes.get(uid) {
-                    if let Some(e) = &node.error {
-                        body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
-                        if node.waiting {
-                            body = body.child(
-                                div()
-                                    .debug_selector(sel("inspector:waiting".to_string()))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(WAITING_NOTE),
-                            );
-                        }
-                    }
-                }
-                // The form's rows a control high, closer than the panel's
-                // other parts.
-                let body_ext = self
-                    .canvas
-                    .graph
-                    .nodes
-                    .get(uid)
-                    .and_then(|n| self.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
-                let full_body = body_ext
-                    .as_ref()
-                    .is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
-                if !full_body {
-                    let form: Option<Form> = self.canvas.form(uid);
-                    let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
-                    for mut f in form.map(|f| f.fields).unwrap_or_default() {
-                        if let Some(name) = f.name.as_deref() {
-                            f.enabled &= !self.field_wired(uid, name);
-                        }
-                        if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
-                            rows = rows.child(row);
-                        }
-                    }
-                    body = body.child(self.panel_accented(uid, rows));
-                }
-                if let Some((node, renderer)) = body_ext {
-                    let ctx = weave_gpui_ext::BodyCtx::new(
-                        node,
-                        weave_gpui_ext::BodyPlace::Panel { key: key.to_string() },
-                        self.extension_host(cx),
-                    );
-                    let built = renderer.build(&ctx, window, cx);
-                    // Its width is the panel's, never its own: a wide view
-                    // scrolls inside the panel rather than widening it.
+        if let Some(uid) = &shown {
+            if let Some(node) = self.canvas.graph.nodes.get(uid)
+                && let Some(e) = &node.error {
+                body = body.child(div().text_color(cx.theme().danger).child(SharedString::from(e.clone())));
+                if node.waiting {
                     body = body.child(
-                        div().w_full().min_w_0().debug_selector(sel(format!("{prefix}node-body"))).child(built),
+                        div()
+                            .debug_selector(sel("inspector:waiting".to_string()))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(WAITING_NOTE),
                     );
                 }
             }
-            None => {}
+            // The form's rows a control high, closer than the panel's
+            // other parts.
+            let body_ext = self
+                .canvas
+                .graph
+                .nodes
+                .get(uid)
+                .and_then(|n| self.extensions.body_arc(&n.kind).map(|b| (n.clone(), b)));
+            let full_body = body_ext
+                .as_ref()
+                .is_some_and(|(_, b)| b.placement() == weave_gpui_ext::BodyPlacement::Full);
+            if !full_body {
+                let form: Option<Form> = self.canvas.form(uid);
+                let mut rows = div().flex().flex_col().w_full().min_w_0().gap_1();
+                for mut f in form.map(|f| f.fields).unwrap_or_default() {
+                    if let Some(name) = f.name.as_deref() {
+                        f.enabled &= !self.field_wired(uid, name);
+                    }
+                    if let Some(row) = self.field_row(uid, &f, &prefix, key, window, cx) {
+                        rows = rows.child(row);
+                    }
+                }
+                body = body.child(self.panel_accented(uid, rows));
+            }
+            if let Some((node, renderer)) = body_ext {
+                let ctx = weave_gpui_ext::BodyCtx::new(
+                    node,
+                    weave_gpui_ext::BodyPlace::Panel { key: key.to_string() },
+                    self.extension_host(cx),
+                );
+                let built = renderer.build(&ctx, window, cx);
+                // Its width is the panel's, never its own: a wide view
+                // scrolls inside the panel rather than widening it.
+                body = body.child(
+                    div().w_full().min_w_0().debug_selector(sel(format!("{prefix}node-body"))).child(built),
+                );
+            }
         }
         // Inputs of nodes no longer shown here are dropped.
         let kept: Vec<String> = group.as_ref().map_or_else(|| shown.iter().cloned().collect(), |g| g.members.clone());
@@ -3686,12 +3688,11 @@ impl WeaveWindow {
         &mut self,
         uid: &str,
         f: &Field,
-        z: f32,
-        extra: f32,
-        column: Pixels,
+        g: RowGeometry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let RowGeometry { zoom: z, extra, column } = g;
         if !f.visible {
             return None;
         }
@@ -4562,7 +4563,7 @@ impl WeaveWindow {
                     let extra = if tall > 0 { (spare.max(0.0) / tall as f64) as f32 } else { 0.0 };
                     let mut any = false;
                     for f in &fields {
-                        if let Some(row) = self.node_field(&uid, f, z, extra, column, window, cx) {
+                        if let Some(row) = self.node_field(&uid, f, RowGeometry { zoom: z, extra, column }, window, cx) {
                             // A right-click on it opens the field's menu
                             // (on release, as the canvas's menus open).
                             let row = match f.name.clone() {

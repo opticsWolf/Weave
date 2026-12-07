@@ -523,7 +523,7 @@ pub fn open_set(set_dir: &std::path::Path, component: Option<&str>, opts: &Optio
     let chosen: Vec<&Component> = manifest
         .components
         .iter()
-        .filter(|c| crate::serves(c) && component.map_or(true, |id| id == c.id))
+        .filter(|c| crate::serves(c) && component.is_none_or(|id| id == c.id))
         .collect();
     if chosen.is_empty() {
         return Err(format!("{} has no WASM, library or process component{}", manifest.id,

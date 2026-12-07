@@ -673,35 +673,6 @@ pub fn title_on(ink: Rgba, header: Rgba) -> Rgba {
     qt_from_hsl(h, s, l, ink[3])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn colorsys_round_trips() {
-        for c in [[0, 120, 212, 255], [25, 26, 27, 255], [240, 242, 246, 255], [255, 0, 0, 255]] {
-            let (h, s, v) = rgb_to_hsv(c);
-            assert_eq!(from_hsv(h, s, v, 255), c);
-            let (h, l, s) = rgb_to_hls(c);
-            let (r, g, b) = hls_to_rgb(h, l, s);
-            assert_eq!([round8(r * 255.0), round8(g * 255.0), round8(b * 255.0), 255], c);
-        }
-    }
-
-    #[test]
-    fn sixteen_themes() {
-        let names = theme_names();
-        assert_eq!(names.len(), 16);
-        for n in &names {
-            let t = NodeTheme::by_name(n).unwrap();
-            assert_eq!(&t.name, n);
-            assert_eq!(t.headers.len(), 12);
-            assert_eq!(t.traces.len(), 256);
-        }
-        assert!(NodeTheme::by_name("dracula").is_none(), "not a Basics palette");
-    }
-}
-
 /// A node state's tint and opacity (Qt's `state_visuals`): the tint is
 /// blended into the header, body and ports, the opacity fades the whole
 /// node. A failed node (NORMAL with an error) takes ERROR's red tint.
@@ -729,4 +700,33 @@ pub fn blend(base: Rgba, overlay: Rgba) -> Rgba {
 /// fade: at least 0.35).
 pub fn wire_fade(overlay: Rgba) -> f64 {
     if overlay[3] == 0 { 1.0 } else { (1.0 - overlay[3] as f64 / 255.0 * 0.5).max(0.35) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colorsys_round_trips() {
+        for c in [[0, 120, 212, 255], [25, 26, 27, 255], [240, 242, 246, 255], [255, 0, 0, 255]] {
+            let (h, s, v) = rgb_to_hsv(c);
+            assert_eq!(from_hsv(h, s, v, 255), c);
+            let (h, l, s) = rgb_to_hls(c);
+            let (r, g, b) = hls_to_rgb(h, l, s);
+            assert_eq!([round8(r * 255.0), round8(g * 255.0), round8(b * 255.0), 255], c);
+        }
+    }
+
+    #[test]
+    fn sixteen_themes() {
+        let names = theme_names();
+        assert_eq!(names.len(), 16);
+        for n in &names {
+            let t = NodeTheme::by_name(n).unwrap();
+            assert_eq!(&t.name, n);
+            assert_eq!(t.headers.len(), 12);
+            assert_eq!(t.traces.len(), 256);
+        }
+        assert!(NodeTheme::by_name("dracula").is_none(), "not a Basics palette");
+    }
 }
