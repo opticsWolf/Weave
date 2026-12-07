@@ -1,6 +1,6 @@
 {
   "format": "weave-sidecar-manifest-1",
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "sidecars": [
     {
       "name": "llama-server",
@@ -8,12 +8,12 @@
       "backend": "cuda12",
       "platform": "windows-x86_64",
       "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-win-cuda-12.4-x64.zip",
-      "sha256": "PENDING_PIN",
+      "sha256": "e9b6a0eb9506dcabcc3dbe9b561c50e85ff06517753ab56a3fe4104c7631787f",
       "archive_format": "zip",
       "binary": "llama-server.exe",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "CUDA 12 runtime (cudart/cublas packaged by upstream) is required; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "CUDA 12 runtime (cudart/cublas packaged by upstream) is required; where the CUDA 12 toolkit is not installed, also fetch cudart-llama-bin-win-cuda-12.4-x64.zip (sha256 8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6)."
     },
     {
       "name": "llama-server",
@@ -21,12 +21,12 @@
       "backend": "vulkan",
       "platform": "windows-x86_64",
       "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-win-vulkan-x64.zip",
-      "sha256": "PENDING_PIN",
+      "sha256": "5a0825d7d8f0e27aaf9b1afb0712dc41c384876f36a45b81dc222c90b1b41994",
       "archive_format": "zip",
       "binary": "llama-server.exe",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "Default backend on Windows x86_64 (SILK_RUST_PLAN §11.1); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Default backend on Windows x86_64 (SILK_RUST_PLAN §11.1)."
     },
     {
       "name": "llama-server",
@@ -34,142 +34,129 @@
       "backend": "cpu",
       "platform": "windows-x86_64",
       "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-win-cpu-x64.zip",
-      "sha256": "PENDING_PIN",
+      "sha256": "0e0a61a1da9832724a292ce371361ba53bfea03c19fa72ddcfd22a4d846fc596",
       "archive_format": "zip",
       "binary": "llama-server.exe",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "No GPU required; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "No GPU required."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "cuda12",
       "platform": "linux-x86_64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-cuda-12.4-x64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-cuda-12.8-x64.tar.gz",
+      "sha256": "b8616ebde36d7fe35ce6954ed045f359469e7fb681dd577d7b8f7d4eaf041b4d",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "CUDA 12 runtime is required; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "CUDA 12.8 runtime is required: upstream builds this backend for CUDA 12.8 only, and publishes it as a .tar.gz."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "vulkan",
       "platform": "linux-x86_64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-vulkan-x64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-vulkan-x64.tar.gz",
+      "sha256": "0d2ef1ccef53e878d94e921eee4b0554ffc58452d1a9c628f3c221cb48c15eff",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "Default backend on Linux x86_64 (SILK_RUST_PLAN §11.1); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Default backend on Linux x86_64 (SILK_RUST_PLAN §11.1)."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "cpu",
       "platform": "linux-x86_64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-x64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-ubuntu-x64.tar.gz",
+      "sha256": "1b22cc0a6de07ff2f8a5b8cdebc75ba9cf157bab872b99f56e3ba15de6f2c469",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "No GPU required; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "No GPU required."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "metal",
       "platform": "macos-aarch64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-arm64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-arm64.tar.gz",
+      "sha256": "9608054c5cb193223963c26bf8293b777e794c4646798b9f3df40fe3985bf767",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "Default backend on Apple silicon (SILK_RUST_PLAN §11.1); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Default backend on Apple silicon (SILK_RUST_PLAN §11.1)."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "cpu",
       "platform": "macos-aarch64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-arm64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-arm64.tar.gz",
+      "sha256": "9608054c5cb193223963c26bf8293b777e794c4646798b9f3df40fe3985bf767",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "The Metal build falls back to CPU with --n-gpu-layers 0, so it is the CPU entry too; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "The Metal build falls back to CPU with --n-gpu-layers 0, so it is the CPU entry too."
     },
     {
       "name": "llama-server",
       "release_tag": "b11361",
       "backend": "cpu",
       "platform": "macos-x86_64",
-      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-x64.zip",
-      "sha256": "PENDING_PIN",
-      "archive_format": "zip",
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11361/llama-b11361-bin-macos-x64.tar.gz",
+      "sha256": "38c65d700f7c3553537f00f4114bafd0f2cdbb652b516480494b92c121ade717",
+      "archive_format": "tar.gz",
       "binary": "llama-server",
       "install_subdir": "llama-server",
       "license": "MIT",
-      "notes": "Intel Macs have no Metal backend in this build; unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Intel Macs have no Metal backend in this build."
     },
     {
       "name": "okf",
       "release_tag": "v0.18.1",
       "backend": "cli",
       "platform": "windows-x86_64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okf-v0.18.1-x86_64-pc-windows-msvc.zip",
-      "sha256": "PENDING_PIN",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-x86_64-pc-windows-msvc.zip",
+      "sha256": "00bb85fdc7f376578355a692127f0945141ec7b4eaac46b9bc7516925dfee228",
       "archive_format": "zip",
       "binary": "okf.exe",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract)."
     },
     {
       "name": "okf",
       "release_tag": "v0.18.1",
       "backend": "cli",
       "platform": "linux-x86_64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okf-v0.18.1-x86_64-unknown-linux-gnu.tar.gz",
-      "sha256": "PENDING_PIN",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "19d485a2f54d29e173929ef3a1422c1f70c7fb15c91c255fa6cf22c22067ba1e",
       "archive_format": "tar.gz",
       "binary": "okf",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract)."
     },
     {
       "name": "okf",
       "release_tag": "v0.18.1",
       "backend": "cli",
       "platform": "macos-aarch64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okf-v0.18.1-aarch64-apple-darwin.tar.gz",
-      "sha256": "PENDING_PIN",
+      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okfgraph-0.18.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "5510acce1f1b8f32df3dfde0deb375275cc2cca6106064aafbb2ce9d43d981a5",
       "archive_format": "tar.gz",
       "binary": "okf",
       "install_subdir": "okf",
       "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); unverified release asset name, pin the SHA-256 from the published release before shipping."
-    },
-    {
-      "name": "okf",
-      "release_tag": "v0.18.1",
-      "backend": "cli",
-      "platform": "macos-x86_64",
-      "url": "https://github.com/opticsWolf/OKFgraph/releases/download/v0.18.1/okf-v0.18.1-x86_64-apple-darwin.tar.gz",
-      "sha256": "PENDING_PIN",
-      "archive_format": "tar.gz",
-      "binary": "okf",
-      "install_subdir": "okf",
-      "license": "AGPL-3.0-only",
-      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); unverified release asset name, pin the SHA-256 from the published release before shipping."
+      "notes": "Version matches the workspace's okfgraph (SILK_RUST_PLAN §12.2: okf-ops/1 contract); upstream publishes no macOS x86_64 archive, so okf is pinned for the three platforms it ships for."
     }
   ]
 }

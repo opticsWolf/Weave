@@ -154,6 +154,14 @@ weave-dev sidecar install all --dir sidecars     # download + verify the pins
 weave-dev sidecar verify --json                  # what is present, and whether it matches
 ```
 
+Every row pins the SHA-256 of the archive that release publishes for that
+platform, so `weave-dev sidecar verify --strict` is clean and a release can
+block on it; a row left at `PENDING_PIN` fails `--strict` and is refused before
+anything is downloaded, never installed. `llama-server` is pinned for
+`windows-x86_64`, `linux-x86_64`, `macos-aarch64` and `macos-x86_64`, and `okf`
+for the three platforms upstream publishes it for (there is no `macos-x86_64`
+`okf` archive).
+
 Users never hunt for a matching build; a release never guesses. The manifest is
 generated and pinned by the sidecar worker, not by hand — do not edit it to make
 a download succeed.
