@@ -144,17 +144,22 @@ fn a_rust_only_weave_loads_unloads_and_reloads_a_plugin_set() {
 }
 
 /// The interpreter Python workers run with, importing this checkout's
-/// Weave (`$WEAVE_PYTHON`, else the one on `PATH`), or `None` when it
-/// cannot import `weave.sdk`.
+/// standalone `weave-node-py` SDK (`$WEAVE_PYTHON`, else the one on
+/// `PATH`), or `None` when it cannot import `weave.sdk`. The SDK's `src`
+/// is what goes on `PYTHONPATH`, so a worker imports it alone — the legacy
+/// `weave` package at the repository root is only the fallback, for a
+/// checkout from before the SDK was extracted.
 fn worker_python() -> Option<()> {
     static P: OnceLock<bool> = OnceLock::new();
     let ok = *P.get_or_init(|| {
         let repo = workspace().join("..").canonicalize().unwrap();
+        let sdk = repo.join("sdk").join("weave-node-py").join("src");
+        let path = if sdk.is_dir() { sdk } else { repo };
         let (exe, _) = weave_control::python::python();
-        let probe = Command::new(&exe).args(["-c", "import weave.sdk"]).env("PYTHONPATH", &repo).output();
+        let probe = Command::new(&exe).args(["-c", "import weave.sdk"]).env("PYTHONPATH", &path).output();
         match probe {
             Ok(o) if o.status.success() => {
-                weave_control::python::set_python(exe, Some(repo.into_os_string()));
+                weave_control::python::set_python(exe, Some(path.into_os_string()));
                 true
             }
             other => {
