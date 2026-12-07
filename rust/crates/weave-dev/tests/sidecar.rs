@@ -6,8 +6,10 @@
 //!
 //! Three layers, all without a network:
 //!
-//! * the embedded `packaging/sidecars.json` parses and verifies, and every
-//!   platform the plan ships for has both `llama-server` and `okf`;
+//! * the embedded `packaging/sidecars.json` parses and verifies *strictly* —
+//!   every row carries the digest its release publishes — and every platform
+//!   the plan ships for has `llama-server`, with `okf` on the three platforms
+//!   upstream publishes it for;
 //! * an install from a `file://` URL, a `--source` file and a real `.tar.gz`
 //!   places the binary and its sibling libraries, records a receipt, and is
 //!   idempotent; a tampered archive and an unpinned row place nothing at all;
@@ -155,18 +157,19 @@ fn named_in_environment(name: &str) -> bool {
 fn the_embedded_manifest_verifies_and_covers_every_platform() {
     let manifest = parse_manifest(DEFAULT_MANIFEST_JSON).expect("the embedded manifest parses");
     assert_eq!(manifest.format, MANIFEST_FORMAT);
-    assert_eq!(manifest.updated, "2026-12-06");
-    let report = verify_manifest(&manifest, false);
-    assert!(report.ok, "the embedded manifest verifies: {:?}", report.errors);
-    assert_eq!(report.entries, 13, "9 llama-server rows and 4 okf rows");
-    assert_eq!(report.pinned + report.pending, report.entries);
+    assert_eq!(manifest.updated, "2026-12-07");
+    let report = verify_manifest(&manifest, true);
+    assert!(report.ok, "the embedded manifest verifies strictly: {:?}", report.errors);
+    assert_eq!(report.entries, 12, "9 llama-server rows and 3 okf rows");
+    assert_eq!((report.pinned, report.pending), (12, 0), "every row is pinned: {:?}", report.errors);
 
-    // Every backend the plan ships for, on the platform it ships on.
+    // Every backend the plan ships for, on the platform it ships on. `okf` has
+    // no macOS x86_64 archive upstream, so it is pinned for three platforms.
     let expected: [(&str, &[(&str, &str)]); 4] = [
         ("windows-x86_64", &[("llama-server", "cuda12"), ("llama-server", "vulkan"), ("llama-server", "cpu"), ("okf", "cli")]),
         ("linux-x86_64", &[("llama-server", "cuda12"), ("llama-server", "vulkan"), ("llama-server", "cpu"), ("okf", "cli")]),
         ("macos-aarch64", &[("llama-server", "metal"), ("llama-server", "cpu"), ("okf", "cli")]),
-        ("macos-x86_64", &[("llama-server", "cpu"), ("okf", "cli")]),
+        ("macos-x86_64", &[("llama-server", "cpu")]),
     ];
     for (platform, wanted) in expected {
         for (name, backend) in wanted {
@@ -183,19 +186,39 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
                 entry.platform,
                 entry.url
             );
-            // Honesty gate: nothing is pinned to a hash we did not compute.
-            assert!(entry.is_pending(), "{name} {backend} {platform}: {}", entry.sha256);
+            // Every row carries the digest the release publishes, and the
+            // format names the asset the URL points at.
+            assert!(!entry.is_pending(), "{name} {backend} {platform}: {}", entry.sha256);
+            assert!(
+                entry.sha256.len() == 64
+                    && entry.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{name} {backend} {platform}: {:?} is not 64 lowercase hex",
+                entry.sha256
+            );
+            assert!(
+                entry.url.ends_with(match entry.archive_format {
+                    ArchiveFormat::Zip => ".zip",
+                    ArchiveFormat::TarGz => ".tar.gz",
+                    ArchiveFormat::Raw => "",
+                }),
+                "{name} {backend} {platform}: {} is not a {:?}",
+                entry.url,
+                entry.archive_format
+            );
         }
-        assert!(
-            manifest.entries_for(platform).iter().filter(|e| e.name == "okf").count() == 1,
-            "one okf row per platform"
-        );
+        let okf_rows = manifest.entries_for(platform).iter().filter(|e| e.name == "okf").count();
+        assert_eq!(okf_rows, usize::from(platform != "macos-x86_64"), "{platform}: one okf row where it ships");
     }
-    // The default backend on each platform is a row that platform has.
+    // The default backend on each platform is a row that platform has, and no
+    // row invents an `okf` for a platform upstream does not publish.
     for platform in ["windows-x86_64", "linux-x86_64", "macos-aarch64", "macos-x86_64"] {
         let backend = default_backend("llama-server", platform);
         assert!(manifest.entry("llama-server", backend, platform).is_some(), "{platform}: {backend}");
-        assert!(manifest.entry("okf", default_backend("okf", platform), platform).is_some());
+        if platform == "macos-x86_64" {
+            assert!(manifest.entry("okf", default_backend("okf", platform), platform).is_none());
+        } else {
+            assert!(manifest.entry("okf", default_backend("okf", platform), platform).is_some());
+        }
     }
     // And the install root is the one Silk searches (§11).
     assert!(default_install_root().ends_with(Path::new(".weave").join("silk").join("bin")));
@@ -205,18 +228,48 @@ fn the_embedded_manifest_verifies_and_covers_every_platform() {
 
 #[test]
 fn strict_verification_flags_unpinned_rows_and_a_pinned_manifest_passes() {
+    // The embedded manifest is fully pinned, so the release gate is clean.
     let embedded = parse_manifest(DEFAULT_MANIFEST_JSON).unwrap();
     let strict = verify_manifest(&embedded, true);
-    assert!(!strict.ok, "strict verification fails on the honest PENDING_PIN rows");
-    assert_eq!(strict.pending, strict.entries);
-    assert_eq!(strict.pinned, 0);
-    assert!(
-        strict.errors.iter().all(|e| e.contains(PENDING_PIN)),
-        "every strict error names the unpinned row: {:?}",
-        strict.errors
-    );
+    assert!(strict.ok, "the embedded manifest passes strict verification: {:?}", strict.errors);
+    assert_eq!((strict.entries, strict.pinned, strict.pending), (12, 12, 0));
+    assert!(strict.errors.is_empty(), "{:?}", strict.errors);
 
-    // The same manifest with a real 64-hex pin passes strict verification.
+    // The safety invariant keeps a manifest of its own, so it stays covered
+    // now that every checked-in row is pinned: a PENDING_PIN row is an error
+    // under `--strict`, and an install of it is refused before anything is
+    // fetched or written.
+    let dir = workspace("strict-pending");
+    let unpinned_path = manifest_file(
+        &dir,
+        vec![row("okf", "cli", "linux-x86_64", "file:///nowhere/okf.tar.gz", PENDING_PIN, "tar.gz", "okf")],
+    );
+    let unpinned = parse_manifest(&fs::read_to_string(&unpinned_path).unwrap()).unwrap();
+    let strict = verify_manifest(&unpinned, true);
+    assert!(!strict.ok, "strict verification fails on a PENDING_PIN row");
+    assert_eq!((strict.pinned, strict.pending), (0, 1));
+    assert_eq!(strict.errors.len(), 1, "{:?}", strict.errors);
+    assert!(strict.errors[0].contains(PENDING_PIN), "{:?}", strict.errors);
+    // Plain verification reports the row and still passes: `list` and `status`
+    // stay usable while a pin is being hunted down.
+    let loose = verify_manifest(&unpinned, false);
+    assert!(loose.ok, "{:?}", loose.errors);
+    assert_eq!((loose.pinned, loose.pending), (0, 1));
+
+    let install_root = dir.join("never");
+    let error = install_sidecar(&InstallOptions {
+        name: "okf".into(),
+        platform: Some("linux-x86_64".into()),
+        dir: Some(install_root.clone()),
+        manifest: Some(unpinned_path),
+        ..InstallOptions::default()
+    })
+    .unwrap_err();
+    assert!(matches!(error, SidecarError::Unpinned { .. }), "{error:?}");
+    assert!(!install_root.exists(), "an unpinned row places nothing");
+    let _ = fs::remove_dir_all(&dir);
+
+    // A manifest with a real 64-hex pin passes strict verification.
     let pinned = json!({
         "format": MANIFEST_FORMAT,
         "updated": "2026-12-06",
@@ -576,23 +629,57 @@ fn the_cli_lists_verifies_and_reports_status_in_json() {
     let entries = listed["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 4, "cuda12, vulkan, cpu and okf: {listed}");
     assert!(entries.iter().all(|e| e["platform"] == "windows-x86_64"));
-    // An unpinned row is visible as unpinned, not as a made-up hash.
-    assert!(entries.iter().any(|e| e["sha256"] == PENDING_PIN));
+    // Every row is the released archive's digest, never a made-up hash.
+    assert!(entries.iter().all(|e| {
+        let sha = e["sha256"].as_str().unwrap();
+        sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }), "{listed}");
 
     let (code, stdout, _) = weave_dev(&["sidecar", "verify", "--json"]);
     assert_eq!(code, 0);
     let verified: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(verified["ok"], true);
-    assert_eq!(verified["entries"], 13);
-    assert_eq!(verified["pinned"], 0);
-    assert_eq!(verified["pending"], 13);
+    assert_eq!(verified["entries"], 12);
+    assert_eq!(verified["pinned"], 12);
+    assert_eq!(verified["pending"], 0);
     assert_eq!(verified["strict"], false);
 
-    let (code, stdout, _) = weave_dev(&["sidecar", "verify", "--strict", "--json"]);
+    // The embedded manifest is pinned, so `--strict` — the gate a release
+    // blocks a bundle on — exits 0.
+    let (code, stdout, stderr) = weave_dev(&["sidecar", "verify", "--strict", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let strict: J = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(strict["ok"], true);
+    assert_eq!(strict["pinned"], 12);
+    assert_eq!(strict["pending"], 0);
+    assert_eq!(strict["strict"], true);
+    assert_eq!(strict["errors"].as_array().unwrap().len(), 0, "{strict}");
+
+    // A manifest of our own holds the strict failure to a PENDING_PIN row:
+    // exit 1 naming the row, while plain verification reports it and exits 0.
+    let unpinned_dir = workspace("cli-strict-pending");
+    let unpinned = manifest_file(
+        &unpinned_dir,
+        vec![row("okf", "cli", "linux-x86_64", "file:///nowhere/okf.tar.gz", PENDING_PIN, "tar.gz", "okf")],
+    );
+    let (code, stdout, _) = weave_dev(&[
+        "sidecar", "verify", "--strict", "--manifest", unpinned.to_string_lossy().as_ref(), "--json",
+    ]);
     assert_eq!(code, 1, "a PENDING_PIN row fails strict verification");
     let strict: J = serde_json::from_str(&stdout).unwrap();
     assert_eq!(strict["ok"], false);
-    assert!(strict["errors"].as_array().unwrap().iter().all(|e| e.as_str().unwrap().contains(PENDING_PIN)));
+    assert_eq!(strict["pinned"], 0);
+    assert_eq!(strict["pending"], 1);
+    assert!(strict["errors"].as_array().unwrap().iter().all(|e| e.as_str().unwrap().contains(PENDING_PIN)), "{strict}");
+    let (code, stdout, _) = weave_dev(&[
+        "sidecar", "verify", "--manifest", unpinned.to_string_lossy().as_ref(), "--json",
+    ]);
+    assert_eq!(code, 0, "plain verification reports the pending row and passes");
+    let loose: J = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(loose["ok"], true);
+    assert_eq!(loose["pinned"], 0);
+    assert_eq!(loose["pending"], 1);
+    let _ = fs::remove_dir_all(&unpinned_dir);
 
     let dir = workspace("cli-status");
     // An empty home and PATH: nothing is installed anywhere this can see.
@@ -684,11 +771,19 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(fs::read(&placed).unwrap(), LLAMA_BYTES, "the pinned bytes are back");
 
-    // `install` against the embedded manifest cannot be honest about a hash:
-    // exit 1, with the actionable message, and nothing created.
+    // An unpinned row is refused before anything is fetched: exit 1, with the
+    // actionable message, and nothing created. The embedded manifest is fully
+    // pinned, so the row comes from a manifest of this test's own.
     let empty = dir.join("never");
+    let unpinned_dir = dir.join("unpinned");
+    fs::create_dir_all(&unpinned_dir).unwrap();
+    let unpinned = manifest_file(
+        &unpinned_dir,
+        vec![row("llama-server", "vulkan", "windows-x86_64", "file:///nowhere/llama.zip", PENDING_PIN, "zip", "llama-server.exe")],
+    );
     let (code, _, stderr) = weave_dev(&[
         "sidecar", "install", "llama-server", "--dir", empty.to_string_lossy().as_ref(), "--platform", "windows-x86_64",
+        "--manifest", unpinned.to_string_lossy().as_ref(),
     ]);
     assert_eq!(code, 1, "{stderr}");
     assert!(stderr.contains("unpinned (PENDING_PIN)") && stderr.contains("supply a pinned manifest via --manifest"), "{stderr}");
@@ -741,7 +836,6 @@ fn the_cli_installs_from_a_pinned_manifest_and_holds_its_exit_codes() {
         "sidecar", "install", "llama-server", "--manifest", only_okf.to_string_lossy().as_ref(), "--dir", empty.to_string_lossy().as_ref(),
     ]);
     assert_eq!(code, 2, "{stderr}");
-    // And a manifest whose entry is unpinned is 1 when asked for directly.
     let _ = fs::remove_dir_all(&dir);
 }
 
