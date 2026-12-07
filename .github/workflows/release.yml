@@ -25,7 +25,7 @@ on:
         required: true
         default: "0.0.0-dev"
       include_silk_onnx:
-        description: "Build and bundle silk-onnx-serve from the pinned Silk submodule"
+        description: "Build and bundle silk-onnx-serve from the Silk tag weave-silk pins"
         type: boolean
         required: false
         default: false
@@ -60,8 +60,6 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Install Linux window-system libraries
         if: runner.os == 'Linux'

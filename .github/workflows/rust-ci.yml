@@ -44,10 +44,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-        with:
-          # weave/plugins/silk is a submodule, and `weave-silk`'s git
-          # dependencies resolve per-machine.
-          submodules: recursive
 
       - name: Free disk space (Ubuntu)
         if: runner.os == 'Linux'
@@ -192,8 +188,6 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Free disk space (Ubuntu)
         if: runner.os == 'Linux'

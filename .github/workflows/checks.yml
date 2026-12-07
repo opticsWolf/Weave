@@ -1,20 +1,24 @@
-# Weave CI (HOT_RELOAD_PLAN §4, Phase 4).
+# Weave CI: the standalone `weave-node-py` SDK (RUST_MASTER_PLAN §7.1, M9).
 #
-# The point of this job is the node linter.  §5's manifest rules —
-# WV520/WV521/WV522 — only mean anything if something runs them: a
-# version field nobody enforces manufactures confidence, which is the
-# failure mode the plan set out to avoid.
+# The PySide6/Qt tree this workflow used to lint and test is retired; the Qt
+# test suite lives on the `legacy-qt-v0.1` branch. What is left of Weave's
+# Python is `sdk/weave-node-py`: the Qt-free node SDK (declarative nodes, the
+# weave-node worker and the node linters, standard library only). Its contract
+# is what a Python plugin author writes against, so this job holds two lines:
 #
-# The linter runs against a committed baseline (weave_lint/baseline.json)
-# so the gate is "no *new* findings", not "fix 138 pre-existing ones
-# first".  Regenerate it deliberately, never to silence a fresh finding:
-#     python -m weave_lint node weave/ --write-baseline weave_lint/baseline.json
+#   * purity — the SDK must never re-acquire Qt, the retired `weave.*`
+#     modules, or `weave_rs`;
+#   * the contract itself — the suite, plus a clean install of the package
+#     and a smoke test of both entry points, exactly as a plugin author gets
+#     them from pip.
+#
+# It needs no Qt, no display server, no Rust toolchain and no submodules.
 
 name: checks
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, dev_rustify]
   pull_request:
   workflow_dispatch:
 
@@ -22,74 +26,48 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # Nodes are QGraphicsItems, so even the headless tests need a Qt
-  # platform plugin; offscreen is the one that needs no display server.
-  QT_QPA_PLATFORM: offscreen
-
 jobs:
-  checks:
+  weave-node-py:
+    name: weave-node-py SDK
     runs-on: ubuntu-latest
+    env:
+      PYTHONPATH: sdk/weave-node-py/src
+      # The SDK is dependency-free by design; a user site-packages could
+      # silently supply one and hide the break.
+      PYTHONNOUSERSITE: "1"
     steps:
       - uses: actions/checkout@v4
-        with:
-          # weave/plugins/silk is a submodule, and the silk tests do not
-          # collect without it.
-          submodules: recursive
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
-      - name: Install dependencies
+      - name: purity check (no Qt, no retired weave modules, no weave_rs)
         run: |
+          set -euo pipefail
+          pattern='PySide6|weave\.canvas|weave\.engine|weave\.node|weave\.registry|weave\.library|weave_rs'
+          hits="$(grep -rEn "$pattern" sdk/weave-node-py/src || true)"
+          if [ -n "$hits" ]; then
+            printf '%s\n' "$hits" >&2
+            printf '::error::sdk/weave-node-py/src has %s forbidden reference(s)\n' \
+              "$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
+            exit 1
+          fi
+          echo "sdk/weave-node-py/src: 0 forbidden references"
+
+      - name: unittest
+        run: python -m unittest discover -s sdk/weave-node-py/tests -v
+
+      - name: clean install and entry-point smoke test
+        # Installed the way a plugin author installs it, from the checkout,
+        # with no dependencies to resolve and the source tree off PYTHONPATH
+        # so the two entry points are proved to come from the installed
+        # package rather than from the working directory.
+        env:
+          PYTHONPATH: ""
+        run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
-          pip install PySide6 numpy scipy pillow markupsafe jinja2 "lace-dock>=0.7"
-          # The plot and DataFrame extras: the theme, widget-interaction and
-          # import tests exercise them.
-          pip install pyqtgraph polars
-          # weave_rs, the Rust core's Python wheel, built from source with
-          # maturin on the runner's own Rust toolchain.
-          pip install ./rust/crates/weave-py
-          pip install ruff pytest pytest-asyncio pytest-timeout
-          # silk's declared extras (G5): the runtime suite in
-          # weave/plugins/silk/tests skips without them; with them it runs
-          # in full against the pinned submodule.
-          pip install "mcp>=1.2" "macrame-db>=0.16" "mordant>=0.2"
-
-      - name: Install Qt's runtime libraries
-        # PySide6's wheels link against system libs the bare runner image
-        # does not ship; without these the import fails before any test.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
-
-      - name: ruff
-        # weave/plugins/silk is a submodule with its own repo and its own
-        # CI; findings there belong on that side of the boundary.
-        run: |
-          ruff check weave/ weave_lint/ tests/ --exclude weave/plugins/silk
-
-      - name: Weave node linter
-        # --check-baseline fails the run on baseline entries that
-        # suppress nothing any more. A baseline is silent by design, so
-        # a rename or a rule fix can hollow it out and nobody finds out
-        # until someone next reads the file. Rerun locally with
-        # --prune-baseline to drop them, and commit the result.
-        run: |
-          python -m weave_lint node weave/ \
-            --baseline weave_lint/baseline.json \
-            --check-baseline \
-            --format github
-
-      - name: pytest
-        run: python -m pytest tests/ -q --timeout=300
-
-      - name: pytest — silk runtime suite (pinned submodule)
-        # The runtime half of silk's suite lives in the submodule itself
-        # (G4's split); tests/conftest.py binds the package `silk` to this
-        # checkout, so this tests the exact pin Weave ships.
-        run: python -m pytest weave/plugins/silk/tests -q --timeout=300
+          pip install --no-deps ./sdk/weave-node-py
+          python -c "import weave.sdk; print(weave.sdk.SDK_VERSION)"
+          weave-node-py --help
