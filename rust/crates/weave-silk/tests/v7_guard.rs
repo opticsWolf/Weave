@@ -92,7 +92,7 @@ const V7_FIXTURES: [&str; 4] = [
 ];
 
 fn v7_fixture(name: &str) -> String {
-    let path = repo_file(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+    let path = repo_file(&format!("rust/crates/weave-silk/tests/fixtures/v7/{name}.weave"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 

@@ -269,12 +269,9 @@ fn one_pass_reports_every_offending_node_in_under_100_ms() {
 
 #[test]
 fn a_v7_silk_fixture_is_refused() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
-    if !fixture.is_file() {
-        // The Silk submodule is not checked out here.
-        return;
-    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
+    assert!(fixture.is_file(), "{}: the in-repo v7 fixture", fixture.display());
     let started = Instant::now();
     let diags = refusal(&options(&fixture, CompileTarget::Exe));
     let elapsed = started.elapsed();
@@ -971,12 +968,9 @@ fn a_prompt_agent_chat_graph_compiles_with_silk() {
 
 #[test]
 fn the_real_prompt_agent_chat_fixture_compiles_with_silk() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../weave/plugins/silk/fixtures/v7/prompt_agent_chat.weave");
-    if !fixture.is_file() {
-        // The Silk submodule is not checked out here.
-        return;
-    }
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../weave-silk/tests/fixtures/v7/prompt_agent_chat.weave");
+    assert!(fixture.is_file(), "{}: the in-repo v7 fixture", fixture.display());
     let opts = silk_options(&fixture, "deny-all");
     let plan = analyze(&opts).expect("the real fixture compiles with Silk");
     assert!(plan.suites.contains(&Suite::Silk));

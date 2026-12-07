@@ -445,7 +445,7 @@ const V7_SHELLS: [(&str, &[&str], &[&str]); 4] = [
 fn v7_silk_fixtures_open_draw_and_round_trip(cx: &mut TestAppContext) {
     let silk = Silk::new("fixtures");
     for (name, bodies, controls) in V7_SHELLS {
-        let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+        let text = fixture(&format!("rust/crates/weave-silk/tests/fixtures/v7/{name}.weave"));
         let mut s = open_silk(cx, &silk);
 
         // The session opens with nothing on the floor, and every node of it draws.
@@ -508,7 +508,7 @@ fn v7_silk_fixtures_open_draw_and_round_trip(cx: &mut TestAppContext) {
 fn two_windows_of_the_same_document_keep_their_own_views(cx: &mut TestAppContext) {
     let silk = Silk::new("two-windows");
     let name = "toolbox_role_agent";
-    let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+    let text = fixture(&format!("rust/crates/weave-silk/tests/fixtures/v7/{name}.weave"));
     let bodies = ["silk.agent_body"];
     let controls = [
         "silk.control.tool_tree",
@@ -592,7 +592,7 @@ fn two_windows_of_the_same_document_keep_their_own_views(cx: &mut TestAppContext
 fn closing_one_window_frees_its_views_and_the_other_keeps_drawing(cx: &mut TestAppContext) {
     let silk = Silk::new("window-close");
     let name = "toolbox_role_agent";
-    let text = fixture(&format!("weave/plugins/silk/fixtures/v7/{name}.weave"));
+    let text = fixture(&format!("rust/crates/weave-silk/tests/fixtures/v7/{name}.weave"));
     let bodies = ["silk.agent_body"];
     let controls = [
         "silk.control.tool_tree",

@@ -113,24 +113,28 @@ jobs:
           chmod 0755 rust/target/release/weave-gpui rust/target/release/weave-dev
 
       - name: build silk-onnx-serve (optional)
-        # The ONNX sidecar lives in the pinned Silk submodule, and it is the only
-        # thing that links onnxruntime. It stays a separate binary: Standing Rule
-        # 3 keeps it out of weave.exe.
+        # The ONNX sidecar lives in Silk, checked out at the tag `weave-silk`
+        # pins, and it is the only thing that links onnxruntime. It stays a
+        # separate binary: Standing Rule 3 keeps it out of weave.exe.
         if: env.INCLUDE_SILK_ONNX == 'true'
         shell: bash
         working-directory: rust
         run: |
           set -euo pipefail
-          silk_root="../weave/plugins/silk"
+          tag="$(sed -n 's|.*github\.com/opticsWolf/Silk".*tag *= *"\([^"]*\)".*|\1|p' \
+            crates/weave-silk/Cargo.toml | head -n1)"
+          tag="${tag:-v0.2.1}"
+          silk_root="${RUNNER_TEMP:-/tmp}/silk-onnx-src"
+          echo "silk-onnx-serve: tag ${tag} -> ${silk_root}"
+          rm -rf "${silk_root}"
+          git clone --quiet --depth 1 --branch "${tag}" \
+            https://github.com/opticsWolf/Silk.git "${silk_root}"
           if [ -d "${silk_root}/bins/silk-onnx-serve" ]; then
             cargo build --release --manifest-path "${silk_root}/Cargo.toml" \
               -p silk-onnx-serve --target-dir target
-          elif [ -d "${silk_root}" ]; then
+          else
             cargo build --release --manifest-path "${silk_root}/Cargo.toml" \
               --bin silk-onnx-serve --target-dir target
-          else
-            echo "::error::include_silk_onnx was requested but ${silk_root} is not checked out"
-            exit 1
           fi
           ls -l target/release/silk-onnx-serve* 2>/dev/null || true
 

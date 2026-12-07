@@ -184,18 +184,13 @@ fn the_node_declaration_is_whole() {
     assert_eq!(persisted, ["component", "function"]);
 }
 
-/// Silk's ToolLoader fixture (the Silk submodule's
-/// `crates/silk-tools/tests/fixtures/fn-guest`, with its own lock), built
-/// against Weave's copy of the contract; `None` without the submodule or
-/// the target.
+/// Silk's ToolLoader fixture, in-repo as
+/// `crates/weave-provider/tests/fixtures/silk-fn-guest` (with its own lock),
+/// built against Weave's copy of the contract; `None` without the target.
 fn silk_component() -> Option<PathBuf> {
     static P: OnceLock<Option<PathBuf>> = OnceLock::new();
     P.get_or_init(|| {
-        let src = workspace().join("../weave/plugins/silk/crates/silk-tools/tests/fixtures/fn-guest");
-        if !src.join("Cargo.lock").is_file() {
-            eprintln!("skipped: the Silk submodule is not checked out");
-            return None;
-        }
+        let src = workspace().join("crates/weave-provider/tests/fixtures/silk-fn-guest");
         let dst = guest_target().join("silk-fn-crate");
         std::fs::create_dir_all(dst.join("src")).unwrap();
         std::fs::create_dir_all(dst.join("wit")).unwrap();
