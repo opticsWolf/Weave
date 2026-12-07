@@ -15,7 +15,6 @@
 *.txt text eol=lf
 *.svg text eol=lf
 .gitignore text eol=lf
-.gitmodules text eol=lf
 .gitattributes text eol=lf
 
 # Keep Windows script endings native if introduced later.

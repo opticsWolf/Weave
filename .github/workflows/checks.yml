@@ -1,7 +1,7 @@
 # Weave CI: the standalone `weave-node-py` SDK (RUST_MASTER_PLAN §7.1, M9).
 #
 # The PySide6/Qt tree this workflow used to lint and test is retired; the Qt
-# test suite lives on the `legacy-qt-v0.1` branch. What is left of Weave's
+# test suite lives on the `legacy-qt-v0.1` archive tag. What is left of Weave's
 # Python is `sdk/weave-node-py`: the Qt-free node SDK (declarative nodes, the
 # weave-node worker and the node linters, standard library only). Its contract
 # is what a Python plugin author writes against, so this job holds two lines:
