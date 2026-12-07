@@ -1,127 +1,38 @@
-# Tooling configuration for the weave repository.
-# The repo is run in place (no build system); this file only configures
-# dev tools. Install them with:  pip install ruff mypy
+# Repository-level tooling configuration for Weave.
 #
-# - ruff: picked up automatically by `ruff check` and by the weave_lint
-#   ruff pass (python -m weave_lint <paths>).
-# - mypy: scoped to the typed core (contracts + Qt-free engine) so the
-#   output is actionable; widen `files` as more modules gain types.
-
-[project]
-# Weave's runtime requirements. Weave owns them; hosts (the Veil rig) and
-# plugins (Silk) install what is listed here rather than setting their own
-# floors for Weave's sake. Not built or released, so the version is a
-# placeholder.
-name = "weave"
-version = "0.0.0"
-license = "AGPL-3.0-only"
-requires-python = ">=3.12"
-dependencies = [
-    "PySide6",
-    "numpy",
-    # 0.9.1: framed scroll areas round by fill and mask. Earlier versions
-    # paint their corners black inside a node (a QGraphicsProxyWidget).
-    "lace-dock>=0.9.7",
-]
-
-[project.scripts]
-# `weave lint`: both node linters in one run (weave.lint, decision D2).
-weave = "weave.__main__:main"
-
-[project.optional-dependencies]
-# Imported lazily, only by the features named.
-plot = ["pyqtgraph"]          # the themed plot node and plot export
-# DataFrame ports, and Excel through polars: fastexcel is read_excel's
-# default (calamine) engine -- xlsx/xlsm/xls/xlsb/ods, Arrow-native, no
-# openpyxl. rustpy-xlsxwriter (Rust, MIT) is the default writer, about
-# ten times write_excel; xlsxwriter is write_excel's engine, the fallback.
-polars = [
-    "polars>=1.30",
-    "fastexcel>=0.21",
-    "rustpy-xlsxwriter>=0.9.1",
-    "xlsxwriter>=3.2",
-]
-image = ["pillow"]            # image ports
-subprocess = ["setproctitle"] # names worker processes
-# Silk's knowledge and document features (ONNX unification plan, S6).
-# Silk names the packages; their floors are Weave's to set. Each runs in
-# its own process (okf serve, embroider.serve, a bobine child), never in
-# Weave's. okfgraph 0.17.0: the Rust core (since 0.16) with external
-# text/rerank/image lanes on an embroider host, the int8 precision and
-# image fusion pins Silk's EmbeddingGemma 2 int8 rows need, declared-host
-# spaces kept apart from embroider ones, and ladybug 0.23 storage (a
-# graph's first open upgrades it one way; 0.15 cannot reopen it).
-# okfgraph 0.18.0: okf serve wants the bearer token from <db>.serve.token
-# (okfgraph.connect reads it; a 0.17 client gets 401), long ops as jobs,
-# leases with --idle-exit, and the GGUF space pin.
-# embroider 0.15.1: `python -m embroider.serve`, describe(), the EG2 int8
-# artifacts and the fused vision identity (0.16.0 gives the same vectors).
-# bobine 0.9.1: DEVICES/PRECISIONS and the warm converter.
-knowledge-cpu = ["okfgraph[cpu]>=0.18.0", "embroider>=0.15.1"]
-knowledge-gpu = ["okfgraph[gpu]>=0.18.0", "embroider>=0.15.1"]
-documents = ["bobine>=0.9.1"]
-# Silk's bitemporal task ledger (spec D62-D66); in Weave's process, unlike
-# the three above. macrame 0.22: ledger.py's one-open-interval writes
-# (D-291, 0.19.2+) and the bitemporal traversal pair.
-ledger = ["macrame-db>=0.22"]
+# Weave's Python is now `sdk/weave-node-py` alone (RUST_MASTER_PLAN §7.1, M9):
+# the Qt application's Python tree is retired, and the legacy PySide6 test
+# suite is archived on the `legacy-qt-v0.1` branch. The SDK is a standalone,
+# dependency-free distribution with its own `pyproject.toml`, tests and CI
+# (`.github/workflows/checks.yml`), so what is left here is the dev-tool
+# configuration that a `ruff check` from the repository root picks up.
+#
+#   pip install ./sdk/weave-node-py     # the SDK, from a checkout
+#
+# Python plugin authors write against `weave.sdk`; see
+# `sdk/weave-node-py/README.md` for the node, worker and linter contract.
 
 [tool.ruff]
-target-version = "py312"
+# The SDK's floor, not this machine's interpreter: targeting 3.12 here would
+# let 3.12-only syntax into a package that declares `requires-python >= 3.10`.
+target-version = "py310"
 line-length = 100
 extend-exclude = ["__pycache__", "*.bak"]
 
 [tool.ruff.lint]
-# Grown deliberately from the initial ["F", "E9"]: W (whitespace/style
-# warnings, auto-fixable) and B (bugbear — likely-bug patterns) added
-# once the codebase was clean under them. Next candidate: the E series
-# (E501/E7xx are ~750 style findings — churn, low value; decide later).
+# Kept as the retired tree left them, so the SDK is held to the same bar:
+# F (pyflakes), E9 (syntax errors), W (whitespace/style warnings,
+# auto-fixable) and B (bugbear — likely-bug patterns).
 select = ["F", "E9", "W", "B"]
 
-[tool.ruff.lint.per-file-ignores]
-# NAME = PortType(...) registration style — assignments document the type.
-"weave/node/port_registry.py" = ["F841"]
-# QApplication keep-alive assignments in test bootstrap.
-"tests/*" = ["F841"]
-# Theme/dock bridge keep-alive in the example app: StyleManager holds its
-# subscribers in WeakSets, so the tuple of bridges must outlive the scope
-# for the live theme sync to work — that's the assignment's whole job.
-"weave_gui_example_app.py" = ["F841"]
-# CanvasInteractionState's empty methods are optional hooks by design,
-# not forgotten abstract methods.
-"weave/canvas/states/base.py" = ["B027"]
-# Silk capability/toolset lifecycle methods are optional hooks by design
-# (ported from silk-playground), not forgotten abstract methods.
-"weave/plugins/silk/functions/capabilities.py" = ["B027"]
-"weave/plugins/silk/functions/toolset.py" = ["B027"]
-
 [tool.mypy]
-python_version = "3.12"
-# Scoped adoption: only the modules in `files` report; imports of the
-# not-yet-typed rest of the codebase are followed silently.
+# Scoped adoption: only the SDK's modules report; imports of anything else
+# are followed silently.
+python_version = "3.10"
 follow_imports = "silent"
 files = [
-    "weave/contracts.py",
-    "weave/evalcontext.py",
-    "weave/engine",
-    "weave/spec",
-    "weave/_lazy.py",
-    "weave/_discovery.py",
-    "weave/registry",
-    "weave/group/model.py",
-    "weave/group/layout.py",
-    "weave/panel/mirror_reconcile.py",
-    "weave/widgets/editable_table.py",
-    "weave/logger.py",
-    "weave_lint",
+    "sdk/weave-node-py/src",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = true
 no_implicit_optional = true
-
-[tool.weave_lint]
-# Domain-specific lint config (python -m weave_lint [node|widget]).
-# mode = "relaxed"
-# ignore = []
-
-[tool.weave_widget_lint]
-# mode = "relaxed"
