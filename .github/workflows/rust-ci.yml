@@ -79,9 +79,10 @@ jobs:
         with:
           workspaces: rust -> target
 
-      - name: Prefetch wasm32-wasip2 guest crates
+      - name: Prefetch host and wasm32-wasip2 crates
         shell: bash
         run: |
+          cargo fetch
           cargo fetch --target wasm32-wasip2
           for m in \
             crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
@@ -223,9 +224,10 @@ jobs:
         with:
           workspaces: rust -> target
 
-      - name: Prefetch wasm32-wasip2 guest crates
+      - name: Prefetch host and wasm32-wasip2 crates
         shell: bash
         run: |
+          cargo fetch
           cargo fetch --target wasm32-wasip2
           for m in \
             crates/weave-provider/tests/fixtures/fn-guest/Cargo.toml \
