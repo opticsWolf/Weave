@@ -163,8 +163,10 @@ fn the_catalog_registers_the_38_v7_kinds_and_refuses_the_40_v6_classes() {
         assert_eq!(catalog.rejection(entry.id), None, "{}: a v7 kind is not refused", entry.id);
         registered += 1;
     }
-    assert_eq!(registered, 38, "§15.1: 38 v7 kinds");
-    assert_eq!(catalog.kinds().len(), core_kinds + 38, "and nothing else was added");
+    let expected = silk_nodes::KINDS.len();
+    assert!(expected >= 39, "§15.1 + M8 vram_manager: >= 39 v7 kinds, got {expected}");
+    assert_eq!(registered, expected, "every v7 kind registered");
+    assert_eq!(catalog.kinds().len(), core_kinds + expected, "and nothing else was added");
 
     // ... and 40/40 V6 classes refused, each with the kind that replaces it, and
     // none of them resolving to a kind.

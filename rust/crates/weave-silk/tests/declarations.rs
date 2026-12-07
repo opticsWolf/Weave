@@ -34,7 +34,9 @@ fn host(name: &str) -> SilkHost {
 
 #[test]
 fn every_silk_kind_parses_into_a_weave_declaration() {
-    assert_eq!(silk_nodes::catalog().len(), 38, "§15.1: 38 kinds");
+    let expected = silk_nodes::KINDS.len();
+    assert!(expected >= 39, "§15.1 + M8 vram_manager: >= 39 kinds, got {expected}");
+    assert_eq!(silk_nodes::catalog().len(), expected);
     for entry in silk_nodes::catalog() {
         let declaration: Declaration =
             serde_json::from_str(entry.declaration).unwrap_or_else(|error| panic!("{}: {error}", entry.id));
@@ -46,7 +48,7 @@ fn every_silk_kind_parses_into_a_weave_declaration() {
     }
     // ... and the crate's own reader agrees with the text, kind for kind.
     let parsed = declarations();
-    assert_eq!(parsed.len(), 38);
+    assert_eq!(parsed.len(), silk_nodes::KINDS.len());
     let kinds: Vec<&str> = parsed.iter().map(|declaration| declaration.kind.as_str()).collect();
     let expected: Vec<&str> = silk_nodes::catalog().iter().map(|entry| entry.id).collect();
     assert_eq!(kinds, expected, "the same order, the same kinds");
@@ -58,7 +60,8 @@ fn register_catalog_registers_every_kind() {
     let mut catalog = Catalog::builtin();
     let before = catalog.kinds().len();
     register_catalog(&mut catalog, host.runtime().clone());
-    assert_eq!(catalog.kinds().len(), before + 38, "38 kinds joined the core's own");
+    let expected = silk_nodes::KINDS.len();
+    assert_eq!(catalog.kinds().len(), before + expected, "{expected} kinds joined the core's own");
     for entry in silk_nodes::catalog() {
         let registered = catalog.get(entry.id).unwrap_or_else(|| panic!("{} is not registered", entry.id));
         assert_eq!(registered.kind, entry.id);

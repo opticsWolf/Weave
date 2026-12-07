@@ -328,7 +328,9 @@ fn a_native_session_carries_the_kinds_the_types_and_the_namespace() {
         .filter_map(|declaration| declaration["kind"].as_str())
         .collect();
     let silk: Vec<&&str> = listed.iter().filter(|kind| kind.starts_with("silk.")).collect();
-    assert_eq!(silk.len(), 38, "every Silk kind, beside the host's own: {silk:?}");
+    let expected = silk_nodes::KINDS.len();
+    assert!(expected >= 39, "expected >= 39 Silk kinds, got {expected}");
+    assert_eq!(silk.len(), expected, "every Silk kind, beside the host's own: {silk:?}");
     assert!(listed.len() > silk.len(), "the host catalog's own kinds are still there");
     // Sorted, as a session's declarations are: a canvas that draws a catalog
     // menu shows one order whatever built it.

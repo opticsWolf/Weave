@@ -152,7 +152,9 @@ fn the_catalog_and_the_extensions_are_the_silk_ones(cx: &mut TestAppContext) {
 
     // All 38 kinds are placeable: the session carries Silk, not just its views.
     let kinds = silk_kinds(&mut s);
-    assert_eq!(kinds.len(), 38, "§15.1: 38 kinds, {kinds:?}");
+    let expected = weave_silk::declarations().len();
+    assert!(expected >= 39, "expected >= 39 Silk kinds, got {expected}");
+    assert_eq!(kinds.len(), expected, "all Silk kinds, {kinds:?}");
     assert!(kinds.contains(&"silk.agent".to_string()) && kinds.contains(&"silk.toolbox".to_string()));
 
     // The registry resolves all three bodies, all six controls and both docks.
@@ -930,7 +932,7 @@ fn every_silk_form_r_and_form_c_node_encloses_its_controls_and_body_without_over
     // All 38 kinds place: each far from its neighbours, so the canvas draws
     // only the one a test looks at (it culls what is off screen).
     let kinds = silk_kinds(&mut s);
-    assert_eq!(kinds.len(), 38, "{kinds:?}");
+    assert_eq!(kinds.len(), weave_silk::declarations().len(), "{kinds:?}");
     // Every Form R kind and every Form C kind is one of them.
     for kind in SILK_FORM_R.iter().chain(SILK_FORM_C.iter()) {
         assert!(kinds.iter().any(|k| k == kind), "{kind} is a Silk kind");

@@ -210,7 +210,7 @@ macro_rules! silk_makers {
 
 silk_makers!(
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-    29, 30, 31, 32, 33, 34, 35, 36, 37,
+    29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
 );
 
 /// The kernel for row `I` of `silk_nodes::catalog()`.
@@ -659,7 +659,9 @@ mod tests {
     fn every_silk_kind_parses_and_has_a_constructor() {
         assert_eq!(MAKERS.len(), silk_nodes::catalog().len());
         let parsed = declarations();
-        assert_eq!(parsed.len(), 38, "§15.1: 38 kinds");
+        let expected = silk_nodes::KINDS.len();
+        assert!(expected >= 39, "§15.1 + M8 vram_manager: >= 39 kinds, got {expected}");
+        assert_eq!(parsed.len(), expected);
         for (declaration, entry) in parsed.iter().zip(silk_nodes::catalog()) {
             assert_eq!(declaration.kind, entry.id);
             assert_eq!(declaration.format, weave_core::declaration::FORMAT);

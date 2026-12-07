@@ -15,7 +15,7 @@ optional **Silk** agent suite is Rust too.
 - 📦 **Pinned sidecars** — `llama-server` and `okf` fetched from a manifest with SHA-256 pins, never bundled
 - 🔌 **Plugin sets** — Rust compiled-in kernels, WASM components, native libraries, child processes, and Qt-free Python workers
 - 🏗️ **Native graph compiler** — `weave-dev compile` turns a `.weave` graph into an `exe`, `lib`, node plugin, WASM component or app
-- 🤖 **Optional Silk** — 38 agent node kinds behind `--features silk`, linked from [opticsWolf/Silk](https://github.com/opticsWolf/Silk) by Cargo git tag
+- 🤖 **Optional Silk** — 39+ agent and VRAM-orchestration node kinds behind `--features silk`, linked from [opticsWolf/Silk](https://github.com/opticsWolf/Silk) by Cargo git tag
 
 ## Requirements
 
@@ -163,7 +163,7 @@ rust/
 │   ├── weave-provider/     out-of-process and out-of-build providers: WASM, native, child process
 │   ├── weave-view/         what the canvas needs from a session, local or over TCP
 │   ├── weave-dev/          the node developer CLI and the graph compiler
-│   ├── weave-silk/         Silk's 38 kinds, runtime and `silk.*` control namespace
+│   ├── weave-silk/         Silk's node kinds, runtime and `silk.*` control namespace
 │   ├── weave-stdlib/       the standard node library
 │   ├── weave-array/        the array buffer and dtype layer
 │   ├── weave-numpy/        NumPy ports and kernels, in Rust
