@@ -24,6 +24,9 @@ use weave_view::group::{GroupSpec, Split};
 
 use crate::{sel, WeaveWindow};
 
+/// What the dialog's buttons run when clicked.
+type ButtonAction = Box<dyn Fn(&mut WeaveWindow, &mut Context<WeaveWindow>)>;
+
 /// The dialog's tabs, in their order.
 pub const GROUP_TABS: [&str; 3] = ["Ports", "Layout", "Members"];
 /// The Members tab.
@@ -192,12 +195,11 @@ impl WeaveWindow {
         self.edit_group_dialog(cx, |d| {
             let Some(s) = &mut d.spec else { return };
             let Some((path, ..)) = s.layout.splits().into_iter().nth(k) else { return };
-            if let Some(Split::Split { horizontal: h, .. }) = s.layout.at_mut(&path) {
-                if *h != horizontal {
-                    *h = horizontal;
-                    // The panes now share the other axis: fit the group again.
-                    s.size = (0.0, 0.0);
-                }
+            if let Some(Split::Split { horizontal: h, .. }) = s.layout.at_mut(&path)
+                && *h != horizontal {
+                *h = horizontal;
+                // The panes now share the other axis: fit the group again.
+                s.size = (0.0, 0.0);
             }
         });
     }
@@ -294,7 +296,7 @@ impl WeaveWindow {
         self.ensure_lace(cx);
         let d = self.group_dialog.as_ref()?;
         let handle = cx.entity().downgrade();
-        let button = |id: String, label: &str, primary: bool, on: Box<dyn Fn(&mut WeaveWindow, &mut Context<WeaveWindow>)>| {
+        let button = |id: String, label: &str, primary: bool, on: ButtonAction| {
             let h = handle.clone();
             let b = crate::lace_button(id.clone(), label);
             let b = if primary { b.default_button() } else { b };

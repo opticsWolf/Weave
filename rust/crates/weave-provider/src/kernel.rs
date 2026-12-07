@@ -248,6 +248,10 @@ fn apply_sdk_effect(ui: &mut Ui, eff: SdkUiEffect) {
     }
 }
 
+/// The controls' current values, and the outputs' cached ones, as the
+/// contract's `on-action` and `on-finished` take them.
+type UiValues = (serde_json::Map<String, Json>, Vec<(String, Sdk)>);
+
 struct PluginHooks {
     backend: Arc<dyn Backend>,
     decl: Arc<Declaration>,
@@ -262,7 +266,7 @@ struct PluginHooks {
 }
 
 impl PluginHooks {
-    fn gather_ui(&self, ui: &Ui) -> Result<(serde_json::Map<String, Json>, Vec<(String, Sdk)>), KernelError> {
+    fn gather_ui(&self, ui: &Ui) -> Result<UiValues, KernelError> {
         let mut params = serde_json::Map::new();
         for name in self.live_controls.read().unwrap_or_else(|e| e.into_inner()).iter() {
             if let Some(j) = ui.get(name).native().to_json() {

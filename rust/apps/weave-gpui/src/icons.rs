@@ -18,8 +18,10 @@ const STROKE: f64 = 1.5;
 /// The SVG for icon *stem* with its strokes for a title of font *weight*
 /// (400 regular, 700 bold); `None` for a stem Weave has no icon for.
 pub fn header_icon(stem: &str, weight: u16) -> Option<Rc<[u8]>> {
+    /// The SVGs already built, by icon stem and title weight.
+    type Cache = RefCell<HashMap<(String, u16), Rc<[u8]>>>;
     thread_local! {
-        static CACHE: RefCell<HashMap<(String, u16), Rc<[u8]>>> = RefCell::new(HashMap::new());
+        static CACHE: Cache = RefCell::new(HashMap::new());
     }
     CACHE.with(|c| {
         if let Some(svg) = c.borrow().get(&(stem.to_string(), weight)) {

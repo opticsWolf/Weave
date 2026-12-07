@@ -59,7 +59,7 @@ impl Matches for Entry {
         match self {
             Entry::Any => true,
             Entry::Net { addr: net, prefix, port } => {
-                port.map_or(true, |p| p == addr.port()) && in_net(addr.ip().to_canonical(), *net, *prefix)
+                port.is_none_or(|p| p == addr.port()) && in_net(addr.ip().to_canonical(), *net, *prefix)
             }
             _ => false,
         }

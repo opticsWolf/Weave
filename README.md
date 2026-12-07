@@ -2,149 +2,220 @@
 
 <img width="400" height="280" alt="weave_logo" src="https://github.com/user-attachments/assets/fb399758-9079-4db5-8adf-b959256003f8" />
 
-**Weave** is a modular, node-based PySide6 framework for the visual synthesis and execution of workflows. Build complex processing pipelines as a drag-and-drop node graph: wire typed ports, configure nodes with real Qt widgets, and execute the graph on a Qt-free engine that also runs headless.
+**Weave** is a native Rust visual node-graph workspace and compiler. Build a
+pipeline by wiring typed ports in a window built on [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui),
+then run it on `weave-core`'s dataflow engine, or hand it to `weave-dev` and
+compile the graph into a standalone artifact. There is no Python and no Qt in
+the core: the window, the engine and the standard library are Rust, and the
+optional **Silk** agent suite is Rust too.
 
-- 🧩 **Node graph canvas** — drag-and-drop, minimap, search, undo
-- ⚙️ **Qt-free execution engine** — graph, dataflow, serialization, headless mode
-- 📦 **Registry + auto-discovery** — drop a package in place, its nodes register themselves
-- 🔌 **Plugin architecture** — `numpy` ships in-repo; the **Silk** agent suite rides along as a git submodule
-- 🎨 **Theming + widget toolkit** — `widgetcore` binding policies keep node UIs consistent
-- 🧹 **`weave_lint`** — domain linter with node rules (`WVxxx`) and widget rules (`WVWxxx`)
+- 🧩 **Node graph canvas** — GPUI window, minimap, search, node groups, sixteen node themes, undo
+- ⚙️ **Dataflow engine** — `weave-core`: dirty propagation, lazy pull, caches, parallel scheduling, no GUI
+- 🎛️ **Control API** — `weave-control`: the same graph driven over JSON-RPC or MCP, in process, over TCP or stdio
+- 📦 **Pinned sidecars** — `llama-server` and `okf` fetched from a manifest with SHA-256 pins, never bundled
+- 🔌 **Plugin sets** — Rust compiled-in kernels, WASM components, native libraries, child processes, and Qt-free Python workers
+- 🏗️ **Native graph compiler** — `weave-dev compile` turns a `.weave` graph into an `exe`, `lib`, node plugin, WASM component or app
+- 🤖 **Optional Silk** — 38 agent node kinds behind `--features silk`, linked from [opticsWolf/Silk](https://github.com/opticsWolf/Silk) by Cargo git tag
 
 ## Requirements
 
-- Python 3.12+
-- [PySide6](https://pypi.org/project/PySide6/)
-- [NumPy](https://pypi.org/project/numpy/) *(optional — needed by the bundled numpy plugin)*
-- [Polars](https://pypi.org/project/polars/) *(optional — needed by the bundled polars plugin and the `DataFrame` port type)*
-
-## Installation
-
-Weave is **run in place** — there is no build system and nothing to install from the repo itself:
-
-```bash
-git clone --recurse-submodules https://github.com/opticsWolf/Weave.git
-cd Weave
-pip install PySide6 numpy polars
-```
-
-`--recurse-submodules` fetches the [Silk](https://github.com/opticsWolf/Silk) agent plugin. Cloned without it? Run `git submodule update --init`.
+- [Rust](https://rustup.rs/) — the workspace MSRV is **1.85**; `weave-gpui` and
+  `weave-silk` use edition 2024, and Silk's runtime needs **1.88**. Stable
+  current is what CI builds with.
+- A GPU-capable desktop for the window (GPUI renders through Metal on macOS,
+  Vulkan/DX12 on Windows, Vulkan on Linux). Everything headless — `weave-dev`,
+  `weave-control`, the engine — builds and runs without GUI system libraries.
+- **No Python** is required to build or run Weave. The optional Python worker
+  SDK is a separate, dependency-free package (see [Plugins](#plugins)).
 
 ## Quick start
 
-A runnable example app lives at the repo root:
+```bash
+git clone https://github.com/opticsWolf/Weave.git
+cd Weave/rust
+
+cargo run -p weave-gpui --features silk,plugins-wasm
+```
+
+`weave-gpui` is the app: a canvas and node forms over the control API
+(`weave-view`), in process or over TCP. The two features are what a release
+ships with — `silk` links Silk's node kinds and docks, `plugins-wasm` loads
+WASM component plugin sets alongside them. Drop either for a smaller build:
 
 ```bash
-python weave_gui_example_app.py   # full app: canvas in a dock + live log pane
+cargo run -p weave-gpui                         # native kernels only
+cargo run -p weave-gpui --features plugins      # + plugin sets, no WASM, no Silk
 ```
+
+Build the developer CLI, and the app in release:
+
+```bash
+cargo build --release -p weave-dev
+cargo build --release -p weave-gpui --features silk,plugins-wasm
+```
+
+`weave-dev` is the CLI used below; put `rust/target/release/` on `PATH`, or call
+it by path. The workspace's `default-members` leave `apps/weave-gpui` out, so a
+headless host can still run `cargo build` and `cargo test` at the workspace
+root without GUI system libraries.
+
+## Native graph compiler
+
+`weave-dev compile` analyses a saved `.weave` graph and builds it into a
+standalone artifact, linking only the kernel crates the graph actually uses:
+
+```bash
+weave-dev compile graph.weave --target exe            # a headless executable
+weave-dev compile graph.weave --target lib            # a shared library
+weave-dev compile graph.weave --target node           # a weave-native plugin set
+weave-dev compile graph.weave --target wasm           # a WASM component
+weave-dev compile graph.weave --target app            # a standalone GPUI app
+```
+
+`--features silk` links Silk's runtime into the artifact: in a headless
+`--target exe` it also needs `--policy` (how a tool call is answered without a
+window — `deny-all`, `grants-file:<path>` or `stdio`), and a `--target app`
+answers its decisions in the window instead. Other useful flags are `--out`,
+`--name`, `--check` (validate and plan only), `--emit-project <DIR>` (write the
+generated crate without building), `--debug` and `--json`. Builds go to
+`~/.weave/cache/compile-target` unless `--target-dir` says otherwise.
+
+A refused graph exits `2` with `WC001`–`WC006` diagnostics; `0` is clean and
+`1` is an error finding or a failed build.
+
+## Sidecars
+
+Local inference and document ingestion stay **out of the binary** and out of
+the build: a graph talks to external sidecar processes discovered at runtime, or
+to copies in a sibling `sidecars/` folder. `packaging/sidecars.json` pins each
+release by platform, archive format and 64-hex SHA-256 — `llama-server`
+(GGUF, llama.cpp `b11361`, in Vulkan, CUDA 12, Metal and CPU builds) and `okf`
+(OKFgraph `v0.18.1`). Silk's `silk-onnx-serve` is optional and only present when
+a release built it.
+
+```bash
+weave-dev sidecar list                       # the pinned releases for this platform
+weave-dev sidecar status                     # what this machine has, and whether it still verifies
+weave-dev sidecar verify --strict            # check the manifest itself (--strict fails on a PENDING_PIN row)
+weave-dev sidecar install llama-server       # fetch, verify the SHA-256, then place it in <dir>/<sidecar>/
+weave-dev sidecar install all --backend vulkan
+```
+
+Nothing is installed unless the hash matches, and an unpinned entry is refused.
+The default target is `~/.weave/silk/bin`; `--dir`, `--manifest`, `--platform`,
+`--source` and `--force` adjust that.
+
+## Plugins
+
+A plugin set is a folder with a `weave-plugin.toml` and the declarations its
+nodes expose. Weave loads four kinds, all through the same declaration contract
+(`weave-node 1.3`):
+
+| Kind | Built with | Notes |
+|---|---|---|
+| **Compiled-in kernels** | `rust/sdk/weave-node` | Rust, in process; `rust/plugins/*` are examples |
+| **WASM components** | `rust/sdk/weave-node`, target `wasm32-wasip2` | run on wasmtime, loaded with `--plugins-wasm` |
+| **Native libraries** | the C ABI, in any language | `dlopen`ed into the process |
+| **Child processes** | any language over pipes | survives a crash; optional shared memory |
+
+The Rust SDK is one crate that builds to any of those — a WASM component, a
+native library, a child process or a compiled-in kernel:
+
+```bash
+weave-dev scaffold rust my-set          # writes a node set to start from
+cd my-set && weave-dev check .          # manifest, declarations and source
+weave-dev build . --target wasm         # build it
+weave-dev conform .                     # run its examples in the harness
+```
+
+### Python worker SDK
+
+Python nodes are **Qt-free** and optional: `sdk/weave-node-py` is a standalone,
+dependency-free distribution that speaks `weave-declaration-1` and
+`weave-node 1.3`, so a node file written against it runs in any host that does —
+`weave-gpui`, `weave-control`, or a Python process of your own.
+
+```bash
+pip install ./sdk/weave-node-py         # from a checkout
+weave-node-py --help                    # the worker
+```
+
+`requires-python >= 3.10`, and nothing else is installed; NumPy, when it is
+already there, only adds array ports. The packaging bundle contains **no Python
+runtime, no interpreter DLL and no `site-packages`** — a Python set runs in a
+worker on the app's own runtime (`runtime/python` and `runtime/site-packages`
+next to the executable) or under a Python you name with `--python`.
+
+Contracts, tiers and the lint rules are in
+[`docs/PYTHON_SDK.md`](docs/PYTHON_SDK.md) and
+[`docs/WRITING_A_PLUGIN.md`](docs/WRITING_A_PLUGIN.md); the node rulebook is
+[`docs/WEAVE_LINTER_RULEBOOK.md`](docs/WEAVE_LINTER_RULEBOOK.md).
 
 ## Repository layout
 
 ```
-weave/                    the framework
-├── canvas/               node graph canvas, view, minimap, interaction states
-├── engine/               Qt-free core: graph, dataflow, serializer, headless, cancellation
-├── node/                 node base classes, ports, threaded & multiprocess execution
-├── widgetcore/           widget toolkit: WidgetCore, port roles, binding policies
-├── widgets/              shared Qt widgets (sync buttons, file tree, code editor, …)
-├── library/              built-in general-purpose nodes (code, files, display, …)
-├── plugins/              plugin packages (see Plugins below)
-├── registry/             NODE_REGISTRY, @register_node, search & metadata
-├── panel/                panel / docking adapters
-├── themes/               theme definitions + application bridge
-├── resources/            icons and assets
-├── contracts.py          typed core contracts (mypy-checked)
-└── _discovery.py         package walking → node registration
-weave_lint/               domain linter: node (WVxxx) + widget (WVWxxx) rules
-tests/                    pytest suite (engine, headless, UI, multiprocess, perf)
-docs/                     plans, rulebook, custom-node contract guidelines
+rust/
+├── Cargo.toml              the workspace; apps/weave-gpui is out of default-members
+├── apps/weave-gpui/        the window: canvas, node forms, themes, docks
+├── crates/
+│   ├── weave-core/         the dataflow engine: graph, dirty propagation, lazy pull, caches
+│   ├── weave-control/      the control API: JSON-RPC and MCP, in process, TCP or stdio
+│   ├── weave-provider/     out-of-process and out-of-build providers: WASM, native, child process
+│   ├── weave-view/         what the canvas needs from a session, local or over TCP
+│   ├── weave-dev/          the node developer CLI and the graph compiler
+│   ├── weave-silk/         Silk's 38 kinds, runtime and `silk.*` control namespace
+│   ├── weave-stdlib/       the standard node library
+│   ├── weave-array/        the array buffer and dtype layer
+│   ├── weave-numpy/        NumPy ports and kernels, in Rust
+│   ├── weave-contracts/    the declaration and manifest contracts, typed
+│   ├── weave-plugin/       plugin set discovery and `weave-plugin.toml`
+│   ├── weave-lint/         tier 1: lint node declarations (WV rules)
+│   ├── weave-lint-rust/    tier 3: Weave's rules plus clippy over a Rust crate
+│   └── weave-gpui-ext/     the extension registry the window renders nodes from
+├── plugins/                example sets: demo-kernels, veil-kernels, weave-polars
+├── sdk/weave-node/         the Rust guest SDK (weave-node 1.3)
+└── bench/                  bench.py, the engine benchmark driver
+sdk/weave-node-py/          the Qt-free Python worker SDK and its linters
+packaging/                  sidecars.json (pinned SHA-256s), per-platform staging and installers
+docs/                       plans, the rulebook, the node contracts, change notes
+weave_lint/                 the node state manifest the declaration linter checks against
+weave/resources/            icons and assets the window loads
 ```
-
-## Writing a node
-
-A node is a class decorated with `@register_node`; metadata as class vars, ports and UI built in `__init__`. Abbreviated from `weave/library/countdown_timer.py`:
-
-```python
-from weave.node.threaded import ThreadedManualNode
-from weave.registry import register_node
-from weave.widgetcore import WidgetCore, PortRole
-
-@register_node
-class CountdownTimerNode(ThreadedManualNode):
-    node_class:       ClassVar[str] = "Demo"
-    node_name:        ClassVar[Optional[str]] = "Countdown Timer"
-    node_tags:        ClassVar[Optional[List[str]]] = ["timer", "manual", "threaded"]
-
-    def __init__(self, title: str = "Countdown Timer", **kwargs: Any) -> None:
-        super().__init__(title=title, **kwargs)
-
-        # 1. Graph ports
-        self.add_input("duration", datatype="float")
-        self.add_output("progress", datatype="float")
-
-        # 2. Node UI (real Qt widgets, bound to ports)
-        self._widget_core = WidgetCore(layout=QFormLayout())
-        self._widget_core.set_node(self)
-        spin = QDoubleSpinBox()
-        self._widget_core.register_widget(
-            "duration", spin,
-            role=PortRole.BIDIRECTIONAL, datatype="float", default=10.0,
-        )
-```
-
-Full contract (required class vars, port types, binding policies, threading rules):
-[`docs/Weave_Custom_Node_Implementation_Guidelines - v6.md`](docs/Weave_Custom_Node_Implementation_Guidelines%20-%20v6.md)
-
-## Plugins
-
-Plugins are ordinary Python packages under `weave/plugins/`. On import, discovery walks each plugin package and registers every node it finds — import failures are reported loudly instead of being swallowed.
-
-| Plugin | Location | Notes |
-|---|---|---|
-| **numpy** | `weave/plugins/numpy/` | bundled in-repo |
-| **polars** | `weave/plugins/polars/` | bundled in-repo |
-| **Silk** | `weave/plugins/silk/` | LLM agent suite; **git submodule** → [opticsWolf/Silk](https://github.com/opticsWolf/Silk), tracks `dev` |
-
-Because Silk is a submodule, `weave/plugins/silk/` in a Weave checkout *is* the Silk repository checkout — develop there, push to Silk, then bump the pinned commit in Weave:
-
-```bash
-cd weave/plugins/silk
-git checkout dev          # first time only
-git add -A && git commit -m "..." && git push
-cd ../.. && git add weave/plugins/silk && git commit -m "Bump Silk" && git push
-```
-
-Silk's runtime test suite lives inside the submodule (`weave/plugins/silk/tests/` — run `python -m pytest tests -q` from there); the seam tests that drive a real `Canvas` or `weave.registry` stay in Weave's `tests/`.
-
-## Headless execution
-
-`weave/engine` has **no Qt dependency**: you can construct graphs, wire ports, serialize, and evaluate them without a display or event loop — handy for scripting, testing, and CI. See `tests/test_headless.py` for a worked example.
-
-## Linting & static analysis
-
-```bash
-ruff check .                          # general lint (config in pyproject.toml)
-mypy                                  # scoped to the typed core
-
-python -m weave_lint <paths...>       # node rules  (WVxxx)
-python -m weave_lint widget <paths...>  # widget rules (WVWxxx)
-```
-
-Rulebook: [`docs/WEAVE_LINTER_RULEBOOK.md`](docs/WEAVE_LINTER_RULEBOOK.md)
 
 ## Testing
 
+From `rust/`:
+
 ```bash
-pip install pytest
-pytest tests/
+cargo test                                   # the default-members, headless
+cargo test -p weave-gpui --test app_shell    # the app's own shell tests
+cargo test -p weave-gpui --features silk --test silk_shell
+cargo clippy --workspace --all-targets --no-deps -- -D warnings
 ```
+
+The Python SDK has its own suite: `python -m pytest sdk/weave-node-py/tests`.
+
+## The retired Python/PySide6 codebase
+
+Weave was a PySide6 framework through `v0.1`. That tree — the Qt canvas, the
+`widgetcore` widget toolkit, `weave_lint`'s Python rules and the Silk
+submodule — is no longer on `main`; it is archived, whole, on the git tag
+**`legacy-qt-v0.1`**:
+
+```bash
+git worktree add ../weave-legacy legacy-qt-v0.1
+```
+
+Nothing in the current tree imports it, and the archive is kept for reference
+only — bug fixes land on the Rust tree.
 
 ## License
 
-[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE); full
-text in [`LICENSES/AGPL-3.0-only.txt`](LICENSES/AGPL-3.0-only.txt).
+[GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE); full text in
+[`LICENSES/AGPL-3.0-only.txt`](LICENSES/AGPL-3.0-only.txt).
 
 Code ported from other projects keeps its own licence alongside, listed in
-[`rust/THIRD_PARTY_NOTICES.md`](rust/THIRD_PARTY_NOTICES.md). The Silk
-plugin (`weave/plugins/silk/`, a separate repository included as a
-submodule) is also AGPL-3.0-only and carries [its own LICENSE](weave/plugins/silk/LICENSE).
+[`rust/THIRD_PARTY_NOTICES.md`](rust/THIRD_PARTY_NOTICES.md). The pinned
+sidecars are fetched at install time and keep their upstream licences
+(`llama-server` is MIT, `okf` is AGPL-3.0-only), as does Silk
+([its own LICENSE](https://github.com/opticsWolf/Silk/blob/main/LICENSE)).

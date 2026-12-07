@@ -99,6 +99,9 @@ mod v11 {
     });
 }
 
+// 1.3's `facts`/`structure` give the generated component calls more
+// parameters than clippy likes; the ABI's shape is the contract's, not ours.
+#[allow(clippy::too_many_arguments)]
 mod v13 {
     wasmtime::component::bindgen!({
         path: "../weave-contracts/contracts/weave-node/1.3",
@@ -1135,7 +1138,7 @@ impl Backend for WasmBackend {
             for (name, v) in values {
                 vals.push((name, wit_value_13(store, v).map_err(wasmtime::Error::msg)?));
             }
-            Ok(n.call_facts(&mut *store, kind, &vals, state.as_deref())?)
+            n.call_facts(&mut *store, kind, &vals, state.as_deref())
         })?;
         serde_json::from_str(&text).map_err(|e| format!("facts JSON: {e}"))
     }
@@ -1155,7 +1158,7 @@ impl Backend for WasmBackend {
             let Bound::V13(n) = &inst.bound else {
                 return Ok(Err("not a 1.3 component".into()));
             };
-            Ok(n.call_structure(&mut *store, kind, &facts_str, state.as_deref())?)
+            n.call_structure(&mut *store, kind, &facts_str, state.as_deref())
         })?;
         serde_json::from_str(&text).map_err(|e| format!("structure JSON: {e}"))
     }

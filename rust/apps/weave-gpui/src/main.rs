@@ -219,11 +219,10 @@ fn main() {
         std::process::exit(code);
     }
     let _ = client.call("events.subscribe", json!({"since": 0}));
-    if let Some(t) = theme.as_deref().filter(|t| weave_gpui::theme::NodeTheme::by_name(t).is_none()) {
-        if !t.ends_with(".json") {
-            eprintln!("weave-gpui: no theme {t:?} (themes: {}; or a theme file)", weave_gpui::theme::theme_names().join(", "));
-            std::process::exit(2);
-        }
+    if let Some(t) = theme.as_deref().filter(|t| weave_gpui::theme::NodeTheme::by_name(t).is_none())
+        && !t.ends_with(".json") {
+        eprintln!("weave-gpui: no theme {t:?} (themes: {}; or a theme file)", weave_gpui::theme::theme_names().join(", "));
+        std::process::exit(2);
     }
     let window = WeaveWindow::open(client)
         .unwrap_or_else(|e| {

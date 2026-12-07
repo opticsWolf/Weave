@@ -2102,7 +2102,7 @@ fn a_session_is_saved_opened_and_started_anew_and_keeps_keys_it_does_not_own(cx:
     s.view.update(&mut s.vcx, |w, cx| w.save_to(&first, cx)).unwrap();
     assert!(!dirty(&mut s), "a save is the clean mark");
     assert_eq!(title(&mut s), "graph.json — Weave");
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.recent.clone()), [first.clone()]);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.file.recent.clone()), std::slice::from_ref(&first));
 
     // An undo back to the saved state is clean again.
     call(&mut s, "param.set", json!({"uid": a, "name": "B", "value": 5.0}));
@@ -2288,7 +2288,7 @@ fn the_lace_dock_pins_panels_to_sidebars_and_the_graph_file_keeps_the_layouts(cx
     // Opened again: the active layout's panels, the mirror among them.
     s.view.update(&mut s.vcx, |w, cx| w.open_path(&path, cx)).unwrap();
     s.vcx.run_until_parked();
-    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), [name.clone()]);
+    assert_eq!(s.view.read_with(&s.vcx, |w, _| w.panels.layout_names()), std::slice::from_ref(&name));
     assert!(s.view.read_with(&s.vcx, |w, _| w.panels.has_mirror(&m)));
     assert!(s.vcx.debug_bounds(leak(format!("{}/field:B", mirror_key(&m)))).is_some(), "in the dock");
     assert!(!s.view.read_with(&s.vcx, |w, _| w.unsaved()));

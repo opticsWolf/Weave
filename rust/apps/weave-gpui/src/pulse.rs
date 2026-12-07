@@ -106,6 +106,11 @@ pub fn orbital_breath(t: f64) -> f64 {
     in_out_sine(1.0 - (2.0 * t - 1.0).abs())
 }
 
+/// One straight run or corner arc of a rounded rectangle's outline: its
+/// length, and the point at a distance *d* into it. The legs borrow the
+/// corner radius, so they live no longer than *'a*.
+type Leg<'a> = (f64, Box<dyn Fn(f64) -> (f64, f64) + 'a>);
+
 /// The point *t* (0..1) of the way round a *w* by *h* rounded rectangle
 /// (corner radius *r*), clockwise from the top left corner's end.
 pub fn around(w: f64, h: f64, r: f64, t: f64) -> (f64, f64) {
@@ -118,7 +123,7 @@ pub fn around(w: f64, h: f64, r: f64, t: f64) -> (f64, f64) {
         let a = from + d / r.max(1e-9);
         (cx + r * a.cos(), cy + r * a.sin())
     };
-    let legs: [(f64, Box<dyn Fn(f64) -> (f64, f64)>); 8] = [
+    let legs: [Leg<'_>; 8] = [
         (sw, Box::new(move |d| (r + d, 0.0))),
         (arc, Box::new(move |d| corner(w - r, r, -PI / 2.0, d))),
         (sh, Box::new(move |d| (w, r + d))),
