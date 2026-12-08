@@ -78,7 +78,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust -> target
+          workspaces: . -> target
 
       - name: Resolve the version
         shell: bash
@@ -96,11 +96,9 @@ jobs:
 
       # ---------------------------------------------------------------- build --
       - name: "cargo build --release (weave: the window)"
-        working-directory: rust
         run: cargo build --release -p weave-gpui --features silk,plugins-wasm
 
       - name: "cargo build --release (weave-dev: the CLI)"
-        working-directory: rust
         run: cargo build --release -p weave-dev
 
       - name: make the POSIX binaries executable
@@ -108,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod 0755 rust/target/release/weave-gpui rust/target/release/weave-dev
+          chmod 0755 target/release/weave-gpui target/release/weave-dev
 
       - name: build silk-onnx-serve (optional)
         # The ONNX sidecar lives in Silk, checked out at the tag `weave-silk`
@@ -116,7 +114,6 @@ jobs:
         # separate binary: Standing Rule 3 keeps it out of weave.exe.
         if: env.INCLUDE_SILK_ONNX == 'true'
         shell: bash
-        working-directory: rust
         run: |
           set -euo pipefail
           tag="$(sed -n 's|.*github\.com/opticsWolf/Silk".*tag *= *"\([^"]*\)".*|\1|p' \
@@ -144,13 +141,13 @@ jobs:
           $ErrorActionPreference = "Stop"
           $arguments = @(
             "-Version", $env:VERSION,
-            "-TargetDir", "rust/target/release",
+            "-TargetDir", "target/release",
             "-OutDir", "dist/weave-windows-x86_64",
             "-SmokeTest",
             "-Zip",
             "-Sign"
           )
-          $onnx = "rust/target/release/silk-onnx-serve.exe"
+          $onnx = "target/release/silk-onnx-serve.exe"
           if (Test-Path $onnx) { $arguments += @("-OnnxServe", $onnx) }
           & packaging/stage.ps1 @arguments
 
@@ -161,13 +158,13 @@ jobs:
           set -euo pipefail
           arguments=(
             "--version" "${VERSION}"
-            "--target-dir" "rust/target/release"
+            "--target-dir" "target/release"
             "--out-dir" "dist/weave-${TARGET}"
             "--smoke-test"
             "--tarball"
           )
-          if [ -f rust/target/release/silk-onnx-serve ]; then
-            arguments+=("--onnx-serve" "rust/target/release/silk-onnx-serve")
+          if [ -f target/release/silk-onnx-serve ]; then
+            arguments+=("--onnx-serve" "target/release/silk-onnx-serve")
           fi
           packaging/stage.sh "${arguments[@]}"
 

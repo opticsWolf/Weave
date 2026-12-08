@@ -7,6 +7,6 @@ only.
 SPDX-License-Identifier: AGPL-3.0-only
 
 Files that carry code ported from other projects name those projects and
-their licences in their headers; see rust/THIRD_PARTY_NOTICES.md. The
+their licences in their headers; see THIRD_PARTY_NOTICES.md. The
 Silk plugin (weave/plugins/silk) is a separate repository with its own
 LICENSE.

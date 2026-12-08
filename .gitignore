@@ -21,8 +21,8 @@ weave/.claude/
 *.egg-info/
 build/
 dist/
-rust/target/
-rust/apps/weave-gpui/target/
+/target/
+apps/weave-gpui/target/
 
 # Backups
 *.bak

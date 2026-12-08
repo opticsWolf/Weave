@@ -42,20 +42,20 @@ They are discovered at runtime from `sidecars/` and are never linked into
 Windows (Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
-cargo build --release -p weave-gpui --features silk,plugins-wasm --manifest-path rust/Cargo.toml
-cargo build --release -p weave-dev --manifest-path rust/Cargo.toml
+cargo build --release -p weave-gpui --features silk,plugins-wasm
+cargo build --release -p weave-dev
 powershell -NoProfile -File packaging/stage.ps1 -Version 1.0.0 -SmokeTest -Zip
 ```
 
 Linux and macOS:
 
 ```bash
-cargo build --release -p weave-gpui --features silk,plugins-wasm --manifest-path rust/Cargo.toml
-cargo build --release -p weave-dev --manifest-path rust/Cargo.toml
+cargo build --release -p weave-gpui --features silk,plugins-wasm
+cargo build --release -p weave-dev
 packaging/stage.sh --version 1.0.0 --smoke-test --tarball
 ```
 
-Both default to `rust/target/release` and `dist/weave-<platform>`, both take
+Both default to `target/release` and `dist/weave-<platform>`, both take
 `--onnx-serve` / `-OnnxServe` to copy a built `silk-onnx-serve` into
 `sidecars/`, and both take a smoke-test switch that runs `weave-dev --help` and
 `weave --help` **with every Python directory removed from `PATH`**. That is the
