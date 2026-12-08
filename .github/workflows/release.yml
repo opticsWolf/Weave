@@ -9,6 +9,12 @@
 #   linux-x86_64     portable .tar.gz, .deb, .AppImage
 #   macos-aarch64    portable .tar.gz, .dmg
 #
+# Beside them, and independent of the Rust toolchain, `build-python-sdk` builds
+# `sdk/python` into the same release as a pure-Python wheel and an sdist, so a
+# plugin author can `pip install` the SDK straight from the release download:
+#
+#   python-sdk       weave_node_py-<version>-py3-none-any.whl, .tar.gz
+#
 # No Python runtime is bundled anywhere. Code signing is opt-in through secrets
 # and never fails an unsigned build: with no certificate the artefacts are
 # produced unsigned, which is what a dry run wants.
@@ -367,9 +373,89 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-python-sdk:
+    name: build (python-sdk)
+    # The wheel is `py3-none-any`: one job builds what every platform installs,
+    # and it needs none of the Rust toolchain, the window-system libraries or
+    # the bundling the matrix above is doing, so it runs beside them rather
+    # than after them. The install below is from the built wheel only, with the
+    # checkout's source tree out of reach, which is the claim a release makes.
+    #
+    # PyPI stays opt-in: the same two artefacts upload with
+    # `twine upload dist/*` behind a `PYPI_API_TOKEN` secret. Nothing here
+    # pushes to an index, so a dry run publishes nothing beyond a draft.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: build the wheel and the sdist
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip build
+          python -m build sdk/python --outdir dist
+          ls -l dist
+
+      - name: verify the wheel's contents
+        # Cheap insurance before the artefacts become public: the worker is
+        # there, the licence file travels with it, and `weave` is still a
+        # PEP 420 namespace portion with no top-level `__init__.py`.
+        run: |
+          set -euo pipefail
+          wheel="$(ls dist/*.whl)"
+          entries="$(python -m zipfile --list "${wheel}")"
+          printf '%s\n' "${entries}"
+          # grep -c, never -q: -q closes the pipe on the first match, and under
+          # `pipefail` the writer's SIGPIPE then reads as a failed check.
+          for required in 'weave/sdk/worker.py' 'licenses/LICENSE'; do
+            if [ "$(printf '%s\n' "${entries}" | grep -cF -- "${required}")" -eq 0 ]; then
+              printf '::error::the wheel is missing %s\n' "${required}"
+              exit 1
+            fi
+          done
+          if [ "$(printf '%s\n' "${entries}" | grep -cF -- 'weave/__init__.py')" -ne 0 ]; then
+            echo "::error::the wheel ships a top-level weave/__init__.py; the weave namespace must stay a PEP 420 portion"
+            exit 1
+          fi
+          echo "wheel: worker and LICENSE present, no top-level weave/__init__.py"
+
+      - name: smoke-test the built wheel in a fresh venv
+        run: |
+          set -euo pipefail
+          venv="${RUNNER_TEMP}/sdk-venv"
+          python -m venv "${venv}"
+          wheel="$(ls dist/*.whl)"
+          echo "installing ${wheel}"
+          "${venv}/bin/python" -m pip install --upgrade pip
+          "${venv}/bin/python" -m pip install --no-deps "${wheel}"
+          "${venv}/bin/python" -c "import weave.sdk, weave.spec; print('weave.sdk', weave.sdk.SDK_VERSION)"
+          "${venv}/bin/weave-node-py" --help
+
+      - name: checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s nullglob
+          files=(*.whl *.tar.gz)
+          if [ "${#files[@]}" -ne 2 ]; then
+            echo "::error::expected one wheel and one sdist, found ${#files[@]} file(s)"
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS-python-sdk.txt
+          cat SHA256SUMS-python-sdk.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weave-python-sdk
+          path: dist/*
+          if-no-files-found: error
+
   release:
     name: publish artefacts
-    needs: build
+    needs: [build, build-python-sdk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -384,7 +470,7 @@ jobs:
           shopt -s nullglob
           sums=(SHA256SUMS-*.txt)
           if [ "${#sums[@]}" -eq 0 ]; then
-            echo "::error::no per-platform checksum files arrived from the build jobs"
+            echo "::error::no per-platform or Python SDK checksum files arrived from the build jobs"
             exit 1
           fi
           cat "${sums[@]}" | sort -k2 > SHA256SUMS.txt
